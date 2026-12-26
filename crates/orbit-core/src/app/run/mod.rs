@@ -4,7 +4,6 @@
 //!
 //! Tier: core. Names: task.
 
-mod activity_tool_requirements;
 mod agent;
 mod auto;
 mod binding;
@@ -14,13 +13,11 @@ mod catalog_command;
 mod claimed;
 mod dashboard;
 mod dashboard_drain;
-mod delivery;
 mod delivery_attention;
 mod detail;
 mod exec;
 mod execution;
 mod failure;
-mod fields;
 mod final_recovery;
 mod forge_hold_resume;
 mod history;
@@ -59,7 +56,6 @@ mod triage_submit;
 mod upgrade_resume;
 mod why_stuck;
 mod workflow;
-mod workflow_rule;
 
 use std::marker::PhantomData;
 
@@ -78,13 +74,6 @@ use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
 pub use crate::app::task::pilot::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
-#[cfg(test)]
-pub(crate) use activity_tool_requirements::set_grant_classification_override;
-pub(crate) use activity_tool_requirements::{
-    DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
-    drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
-    unliftable_required_tool_error,
-};
 pub use agent::{AgentInvokeResult, agent_invoke_result};
 pub use binding::{RunBindingView, run_binding_view};
 pub(crate) use binding::{
@@ -92,6 +81,12 @@ pub(crate) use binding::{
     require_operator_dispatch,
 };
 pub use cancel_request::{JobRunCancelOptions, JobRunCancelRequest};
+#[cfg(test)]
+pub(crate) use catalog::set_grant_classification_override;
+pub(crate) use catalog::{
+    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
+    drain_window_input_error, find_workflow, validate_drain_window,
+};
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
     job_catalog_to_json_with_last_run,
@@ -102,16 +97,21 @@ pub(crate) use catalog::{
     load_v2_job_execution_membership, resolved_job_spec, seed_default_jobs, shipped_job_spec,
     v2_job_by_name_cached,
 };
+pub(crate) use catalog::{
+    DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
+    drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
+    unliftable_required_tool_error,
+};
+pub(crate) use catalog::{
+    PrForgeCheck, pr_forge_refusal, resolve_admitted_delivery_route, resolve_delivery_route,
+    task_delivery_job_ids,
+};
 pub use catalog::{list_job_catalog_with_last_run, show_job_catalog_entry};
 pub use catalog_command::{JobCatalog, JobRunsPage};
 pub(crate) use claimed::{
     ClaimedLeaf, authorize_claimed_leaf, captured_final_validation_commands,
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
     current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
-};
-pub(crate) use delivery::{
-    PrForgeCheck, pr_forge_refusal, resolve_admitted_delivery_route, resolve_delivery_route,
-    task_delivery_job_ids,
 };
 pub(crate) use delivery_attention::{
     LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
@@ -337,13 +337,10 @@ pub(crate) use upgrade_resume::{
     auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
     yield_run_at_step_boundary,
 };
-pub(crate) use workflow_rule::{
-    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
-    drain_window_input_error, find_workflow, validate_drain_window,
-};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
+pub use catalog::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };
@@ -362,7 +359,6 @@ pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptSta
 pub use port::claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
 pub use port::pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
-pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
 
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]

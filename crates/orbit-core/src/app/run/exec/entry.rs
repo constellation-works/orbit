@@ -19,10 +19,12 @@ use crate::app::port::JobDrain;
 use crate::app::port::JobReview;
 use crate::app::run::DrainEntryPoint;
 use crate::app::run::SYSTEM_AUDIT_IDENTITY;
+use crate::app::run::catalog::normalize_delivery_input;
 use crate::app::run::execution::ExecutionTarget;
 use crate::app::run::finalize_pipeline_worker_startup_failure;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::load_v2_job_asset_by_name;
+use crate::app::run::log_best_effort;
 use crate::app::run::reserved_reconciliation_key_error;
 use crate::app::run::reserved_trusted_host_key_error;
 use crate::app::run::show_job_run;
@@ -35,7 +37,6 @@ use crate::app::run::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
-use crate::app::run::{delivery, log_best_effort};
 use crate::runtime::Run;
 use crate::unit::crew_pool;
 
@@ -219,7 +220,7 @@ fn run_job_v2_from_yaml_with_retry_source(
     }
     let mut input = input;
     validate_pilot_string_task_ids_input(rt.host(), &job_name, &spec, &input)?;
-    delivery::normalize_delivery_input(&spec, &mut input)?;
+    normalize_delivery_input(&spec, &mut input)?;
     JobAutoConcurrency(rt.host()).install_auto_concurrency(
         &job_name,
         &mut input,
