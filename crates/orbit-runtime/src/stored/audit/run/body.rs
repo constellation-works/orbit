@@ -36,6 +36,8 @@ pub enum RunTrailBody {
         outcome: Option<String>,
         #[serde(default, deserialize_with = "lenient")]
         error_message: Option<String>,
+        #[serde(default, deserialize_with = "lenient")]
+        error_code: Option<String>,
         /// Any non-null JSON value.
         #[serde(default)]
         error_diagnostic: Option<Value>,

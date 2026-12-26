@@ -719,7 +719,7 @@ a.pill:hover, a.badge:hover { text-decoration: underline; }
   }
 }
 
-/* `.card-table` rows (audit events, errors) restack as cards on phones, so
+/* `.card-table` rows (audit events) restack as cards on phones, so
    they need no sideways scroll; each table's own CSS places its cells. */
 @media (max-width: 600px) {
   table.card-table,
@@ -1263,7 +1263,7 @@ button.stat-tile:hover { border-color: var(--border-strong); }
 .list-row-detail .auto-task-actions { margin-top: var(--space-8); }
 .list-row-toggle {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) fit-content(55%);
   gap: var(--space-2) var(--space-8);
   align-content: center;
   width: 100%;
@@ -1298,6 +1298,18 @@ div.list-row-alert > p { margin: 0 0 var(--space-4); }
 .list-row-detail[hidden] { display: none; }
 .list-row-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: var(--space-8); }
 .list-row-title.mono { font-family: var(--font-mono); }
+.list-row-title.whole { display: block; overflow: visible; }
+/* A name is nowhere else on the row, so an open row shows all of it. */
+.list-row-toggle[aria-expanded="true"] .list-row-title.mono { display: block; overflow: visible; }
+.list-row-figure > .mono { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+.list-row.config-row { border-top: 0; }
+.list-row-detail :is(.settings-btn, .settings-more) { min-height: 44px; }
+.list-row-detail .config-crew-usage a { display: inline-flex; align-items: center; min-height: 44px; }
+.diag-rows { border-top: 1px solid var(--hair); }
+.list-row-detail .error-message-full { margin-bottom: var(--space-8); color: var(--fg); font-size: var(--text-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.list-row-detail .error-message-note a { display: inline-flex; align-items: center; min-height: 44px; }
+/* The controls around the rows are taps too. */
+@media (max-width: 760px) { .config-crew-more .settings-btn { min-height: 44px; } }
 /* A failing job says why in full on a phone, and its run link is a target. */
 .list-row > .job-failure-notice { margin: 0 0 var(--space-8); }
 .list-row .job-failure-error { flex-basis: 100%; overflow: visible; font-family: var(--font-sans); white-space: normal; overflow-wrap: anywhere; }

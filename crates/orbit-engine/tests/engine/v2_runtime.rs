@@ -828,9 +828,10 @@ fn an_implementer_blocker_ends_implement_one_without_recovery() {
     let finished_blocked = has_event(&events, |kind| {
         matches!(
             kind,
-            V2AuditEventKind::StepFinished { step_id, outcome, error_message, .. }
+            V2AuditEventKind::StepFinished { step_id, outcome, error_message, error_code, .. }
                 if step_id == "implement_one"
                     && outcome == "failed"
+                    && error_code.as_deref() == Some("task_blocked_by_agent")
                     && error_message.as_deref().is_some_and(|message| {
                         message.contains(marker) && message.contains("kind=environment")
                     })
