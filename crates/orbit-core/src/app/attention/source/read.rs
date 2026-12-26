@@ -358,19 +358,24 @@ fn prepare_task_candidates<'a>(
     let wants_decisions = filter.selected(K::DecisionOpen);
     let wants_acts = filter.selected(K::ActOpen);
     let wants_act_failures = filter.selected(K::ActFailed);
-    // `held_ready` reads the dependency projection admission reads, once.
-    let dependencies = if filter.selected(K::HeldReady) {
+    // `held_ready` and the cause of a `blocked` item read the dependency
+    // projection admission reads, once.
+    let dependencies = if filter.selected(K::HeldReady) || filter.selected(K::Blocked) {
         match task::observe_dependency_status_index(runtime.stored(), tasks)
             .map(DependencyReadiness::new)
         {
             Ok(dependencies) => Some(dependencies),
             Err(error) => {
-                result.degraded.push(item::workspace_degraded(
-                    workspace,
-                    K::HeldReady.as_str(),
-                    "source_unavailable",
-                    error.to_string(),
-                ));
+                if filter.selected(K::HeldReady) {
+                    result.degraded.push(item::workspace_degraded(
+                        workspace,
+                        K::HeldReady.as_str(),
+                        "source_unavailable",
+                        error.to_string(),
+                    ));
+                }
+                // A blocked item is still complete without the cause.
+                tracing::warn!(%error, "attention could not read dependency statuses");
                 None
             }
         }
@@ -413,7 +418,9 @@ fn derive_task_attention_items(
         if metadata.status.is_terminal() {
             continue;
         }
-        let held = dependencies.is_some() && metadata.tags.iter().any(|tag| tag == NO_DRAIN_TAG);
+        let held = filter.selected(K::HeldReady)
+            && dependencies.is_some()
+            && metadata.tags.iter().any(|tag| tag == NO_DRAIN_TAG);
         let candidate_kind = match metadata.status {
             TaskStatus::Proposed => vec![K::PilotWarning, K::PilotHold],
             TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady, K::FinalRecoveryWait],
@@ -528,7 +535,13 @@ fn derive_task_attention_items(
                 (K::FinalRecoveryWait, _) => final_recovery_wait_item(&subject, &history),
                 (K::MergeSettlementRefused, _) => merge_settlement_refused_item(&subject, &history),
                 _ => subject::derive_subject_kind(
-                    &subject, kind, &comments, &history, request, tasks,
+                    &subject,
+                    kind,
+                    &comments,
+                    &history,
+                    request,
+                    tasks,
+                    dependencies,
                 ),
             };
             match derived {

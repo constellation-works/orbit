@@ -126,6 +126,8 @@ pub(super) fn notice_attention_items(
                 "expires_at": notice.expires_at,
             }),
             next: show,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         };
         item.fingerprint = cursor::attention_fingerprint(
@@ -209,6 +211,8 @@ pub(super) fn friction_attention_items(
             reason: attention_reason(&title),
             detail: json!({"status": "open", "tags": record.tags}),
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         };
         item.fingerprint = cursor::attention_fingerprint(
@@ -401,6 +405,8 @@ pub(super) fn resident_stalled_items(
             )),
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         };
         item.fingerprint = cursor::attention_fingerprint(

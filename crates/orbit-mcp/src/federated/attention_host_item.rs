@@ -134,6 +134,8 @@ fn host_item(
                 format!("orbit host show '{}'", host.name),
             )
         },
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!({"cause": cause}));

@@ -50,7 +50,15 @@ import {
   itemAgeText,
   linkHostFor,
 } from './attention-actions.js';
-import { attentionAsksChoice, attentionSentence, attentionSubject, attentionSubjectKey, listed } from './attention-words.js';
+import {
+  attentionAsksChoice,
+  attentionCause,
+  attentionCauseSentence,
+  attentionSentence,
+  attentionSubject,
+  attentionSubjectKey,
+  listed,
+} from './attention-words.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -184,6 +192,37 @@ function linesOf(items) {
       severity: group[0].severity,
       sentence: attentionSentence(lead, hosts),
     };
+  });
+}
+
+/// The cause a line may share with others: the line holds one item, and nothing
+/// to answer or press here.
+function sharedCause(line) {
+  return line.items.length === 1 && actionWeight(line.lead) < 3 ? attentionCause(line.lead) : null;
+}
+
+/// Lines whose tasks wait for one same task become one line that opens it, where
+/// the first of them stood.
+function byCause(lines) {
+  const members = new Map();
+  for (const line of lines) {
+    const cause = sharedCause(line);
+    if (!cause) continue;
+    if (!members.has(cause.key)) members.set(cause.key, []);
+    members.get(cause.key).push(line);
+  }
+  return lines.flatMap((line) => {
+    const cause = sharedCause(line);
+    const waiting = cause ? members.get(cause.key) : [];
+    if (waiting.length < 2) return [line];
+    if (waiting[0] !== line) return [];
+    return [{
+      ...line,
+      cause,
+      waiting,
+      items: waiting.flatMap((member) => member.items),
+      sentence: attentionCauseSentence(cause, waiting.length),
+    }];
   });
 }
 
@@ -379,11 +418,13 @@ function detailNode(item) {
 }
 
 /// Another item of the same line: its sentence, and what it asks or offers.
-function otherNode(item) {
+/// A line that names none of its tasks heads each with `heading` and `notes`.
+function otherNode(item, heading = attentionSentence(item), notes = []) {
   const action = itemAction(item);
   const parts = action.open ? buildAttentionDetailParts(item, itemHooksFor(item)) : null;
   return el("section", { class: "for-you-other" }, [
-    el("h3", { class: "for-you-sentence", text: attentionSentence(item) }),
+    el("h3", { class: "for-you-sentence", text: heading }),
+    ...notes,
     item.kind === "host_unhealthy" && item.workspace?.name
       ? el("span", { class: "for-you-subject", text: item.workspace.name })
       : null,
@@ -391,15 +432,33 @@ function otherNode(item) {
   ].filter(Boolean));
 }
 
+/// The tasks behind a line for a shared cause, each by its title and facts.
+/// What all of them say is said once, above them.
+function waitingNodes(waiting) {
+  const sentences = waiting.map((member) => attentionSentence(member.lead));
+  const shared = sentences.every((sentence) => sentence === sentences[0]);
+  const note = (text) => el("span", { class: "for-you-subject", text });
+  return [
+    shared ? el("p", { class: "for-you-subject", text: sentences[0] }) : null,
+    ...waiting.map(({ lead }, index) => otherNode(lead, attentionSubject(lead).title || lead.refs?.task_id, [
+      el("span", { class: "for-you-facts" }, factNodes(lead, "", 0)),
+      shared ? null : note(sentences[index]),
+    ].filter(Boolean))),
+  ].filter(Boolean);
+}
+
 /// One line. On its own it says its sentence; in a group its head has said it,
 /// and the line is a row that starts with what it is about. A line without a
 /// title keeps its action beside the sentence.
 function lineNode(line, grouped = false) {
-  const { lead, others, sentence } = line;
+  const { lead, others, sentence, cause } = line;
   const open = isOpenLine(line);
-  const { title, prefix } = attentionSubject(lead);
+  // A line for a shared cause is about the task waited for, not the first waiting.
+  const { title, prefix } = attentionSubject(cause ? { task: cause.task } : lead);
+  // Its sentence names that task, so the facts name none.
+  const about = cause ? { ...lead, refs: {}, expires_at: null } : lead;
   const place = lead.workspace?.name || lead.host?.name || lead.id;
-  const facts = factNodes(lead, prefix, open ? 0 : others.length);
+  const facts = factNodes(about, prefix, open ? 0 : others.length);
   const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
   const compact = !grouped && !title;
   const toggle = el("button", { class: "for-you-open", type: "button", "aria-expanded": String(open) }, [
@@ -408,9 +467,15 @@ function lineNode(line, grouped = false) {
     compact ? factsNode : null,
   ].filter(Boolean));
   toggle.addEventListener("click", () => toggleItem(open ? openItemId : lead.id));
-  const detail = open ? detailNode(lead) : null;
-  if (detail) detail.append(...others.map(otherNode));
-  const action = open ? null : actionNode(lead);
+  let detail = null;
+  if (open && cause) {
+    detail = el("div", { class: "for-you-detail" }, waitingNodes(line.waiting));
+  } else if (open) {
+    detail = detailNode(lead);
+    detail.append(...others.map((item) => otherNode(item)));
+  }
+  let action = open ? null : actionNode(lead);
+  if (cause) action = actionNode(lead, { label: "Open task", hash: `#tasks/${encodeURIComponent(cause.task.task_id)}` });
   const node = el(grouped ? "li" : "article", { class: `for-you-item severity-${line.severity || "low"}${compact ? " compact" : ""}` }, [
     grouped ? toggle : el("h2", { class: "for-you-head" }, [toggle]),
     compact ? action : el("div", { class: "for-you-foot" }, [factsNode, action].filter(Boolean)),
@@ -581,7 +646,7 @@ function emptyNode(read, gaps) {
 /// and needs nothing from the operator, by subject as the lines are, over the
 /// same reads. Without a whole read it claims no number. It leads to Attention.
 function restNode(read, mine, whole) {
-  const forYou = new Set(mine.map((line) => attentionSubjectKey(line.lead)));
+  const forYou = new Set(mine.flatMap((line) => line.items.map(attentionSubjectKey)));
   const rest = new Set(read.items.filter((item) => !waitsForOperator(item)).map(attentionSubjectKey).filter((key) => !forYou.has(key))).size;
   let text = "What else is open";
   if (whole) text = rest ? `${plural(rest, "open item")} ${rest === 1 ? "needs" : "need"} nothing from you` : "Nothing else is open";
@@ -643,7 +708,7 @@ export function renderForYou() {
     syncNodes(body, nodes);
     return;
   }
-  const mine = linesOf(read.items.filter(waitsForOperator));
+  const mine = byCause(linesOf(read.items.filter(waitsForOperator)));
   const groups = groupsOf(mine);
   if (!mine.some(isOpenLine)) openItemId = null;
   const gaps = gapsOf(read);

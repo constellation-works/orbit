@@ -987,6 +987,41 @@ fn a_retired_consensus_request_is_offered_by_no_queue() {
     assert!(!att.to_string().contains(&req.id), "{att}");
 }
 
+fn attention_says_what_each_answer_of_a_stopped_task_changes() {
+    let fx = registered_fixture();
+    let blocked = fx.blocked();
+    let ctx = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let read = execute_tool_command_dispatch_with_session_context(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "blocked"}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ctx,
+    )
+    .unwrap()
+    .value;
+    let item = &read["items"][0];
+    assert_eq!(item["refs"]["task_id"], blocked.task.as_str(), "{read}");
+    assert_eq!(
+        item["answers"],
+        json!([
+            {"option_id": "1", "changes": true},
+            {"option_id": "dismiss", "changes": false},
+        ]),
+        "{read}"
+    );
+    assert_eq!(
+        item["cause"],
+        json!({"decision_id": blocked.request.id}),
+        "{read}"
+    );
+}
+
 fn the_digest_raises_one_proposed_approval_per_proposed_task_idempotently() {
     let fx = registered_fixture();
     let (one, two) = (
@@ -1978,6 +2013,7 @@ crate::scenario_table!(
     an_empty_plugin_sender_is_refused_with_or_without_an_allowlist,
     registration_refuses_an_automation_human_and_a_duplicate,
     submission_is_refused_while_the_decision_channel_is_disabled,
+    attention_says_what_each_answer_of_a_stopped_task_changes,
     the_digest_raises_one_proposed_approval_per_proposed_task_idempotently,
     a_changed_proposal_supersedes_its_request_and_the_digest_raises_a_fresh_one,
     a_superseded_proposal_request_stays_superseded_after_the_task_is_restored,

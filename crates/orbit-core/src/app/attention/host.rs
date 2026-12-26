@@ -107,6 +107,8 @@ fn doctor_item(
             "sign_in_needed": failing.iter().any(|check| is_sign_in_check(&check.check)),
         }),
         next,
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!(state));

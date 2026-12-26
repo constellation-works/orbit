@@ -81,6 +81,8 @@ impl RuntimeAttention<'_> {
             reason: attention_reason(reason),
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         }
     }
