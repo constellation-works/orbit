@@ -495,8 +495,18 @@ so "unknown" never reads as "no open decisions":
   task's row with `open_decisions: null` (unknown) plus the warning (`[]` still
   means no open decisions; task-list CLI warnings go to stderr, preserving its
   JSON record array). I/O, authorization and every other failure still fail the
-  scan. The observation's recheck of a retained member missing from the page
-  still reads that member's task strictly.
+  scan.
+- **The `decision_requested` recheck of retained members** (pending, assessed,
+  withheld, failed and in flight) isolates the same damage. A member whose indexed
+  owner cannot be read logs a warning naming the task and cause and keeps its
+  state. A member with no indexed owner (none recorded, more than one, a stale
+  entry, or task records held by a remote owner) is looked up in a workspace scan
+  of requests in every state, which logs its warnings: a listed request is judged
+  from that record, and an unlisted one retires only if the scan skipped no task.
+  A due member of an unreadable task is withheld as `task_unreadable` while its
+  siblings dispatch. A notification run that completed for it is recorded as sent;
+  one that did not retries under the routine's budget, held the same way. I/O,
+  authorization and every other failure still fail the evaluation.
 - **Strict single-task decision reads and writes:** `task_id`-scoped decision
   listings, request lookup (`get_decision_request`), the strict
   `list_decision_requests`, admission, approval and decision answering refuse

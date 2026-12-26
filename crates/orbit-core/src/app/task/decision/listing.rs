@@ -167,6 +167,14 @@ impl DecisionListPlan {
     }
 }
 
+/// One task's decision requests as a workspace scan reads them.
+pub(crate) enum TaskDecisionRecheck {
+    /// Every request on the task, in any state.
+    Read(Vec<DecisionRequest>),
+    /// A scan leaves the task out; the warning names it and the cause.
+    Unreadable(String),
+}
+
 /// Which requests a workspace scan reads, and how.
 #[derive(Clone, Copy)]
 struct DecisionScan {
@@ -190,6 +198,31 @@ struct ScannedDecision {
 struct ScannedDecisions {
     requests: Vec<ScannedDecision>,
     warnings: Vec<String>,
+}
+
+/// Read one task's requests from local records under the isolation a
+/// workspace scan applies: a corrupt bundle or unreadable pilot evidence is
+/// reported, and every other error still fails.
+pub(crate) fn recheck_task_decision_requests(
+    rt: &Run,
+    task_id: &str,
+) -> Result<TaskDecisionRecheck, OrbitError> {
+    let mut warnings = Vec::new();
+    let read = super::query::get_task_decision_requests_for_scan(
+        rt,
+        task_id,
+        false,
+        PilotEvidencePolicy::IsolateUnreadable,
+    );
+    let Some((projected, _)) = task_bundle_scan_result(read, &mut warnings)? else {
+        return Ok(TaskDecisionRecheck::Unreadable(warnings.concat()));
+    };
+    Ok(match projected.unreadable_pilot_evidence {
+        Some(cause) => {
+            TaskDecisionRecheck::Unreadable(unreadable_pilot_evidence_warning(task_id, &cause))
+        }
+        None => TaskDecisionRecheck::Read(projected.requests),
+    })
 }
 
 /// Decision requests across the workspace, oldest first. Open requests

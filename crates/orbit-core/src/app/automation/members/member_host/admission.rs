@@ -109,6 +109,11 @@ impl Host<'_> {
                 return Ok(MemberAdmission::Retire("decision_channel_disabled".into()));
             }
             for id in &member.task_ids {
+                // Hold the member of an unreadable task, so healthy siblings
+                // still dispatch.
+                if !act_council && self.decision_task_unreadable(id)? {
+                    return Ok(MemberAdmission::Withhold("task_unreadable".into()));
+                }
                 let (task, request) = match self.cached_task(id) {
                     Ok(task) => match self.decision_request_of(member)? {
                         Some(request) => (task, request),

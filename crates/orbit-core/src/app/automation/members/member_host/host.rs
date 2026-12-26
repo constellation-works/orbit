@@ -525,6 +525,29 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
+            if self.trigger.kind == StateTriggerKind::DecisionRequested
+                && self.decision_task_unreadable(task_id)?
+            {
+                if !stopped {
+                    return Ok(MemberOutcome::Pending);
+                }
+                if run_state != orbit_types::workflow::JobRunState::Success {
+                    not_completed = true;
+                    continue;
+                }
+                // The notification completed. Record it, so the request does
+                // not notify again once its task can be read.
+                applied.push(MemberEvidence {
+                    action_id: action_id.into(),
+                    attempt_id: attempt.id.clone(),
+                    member_key: member.key.clone(),
+                    input_fingerprint: member.fingerprint.clone(),
+                    resulting_fingerprint: member.fingerprint.clone(),
+                    ready: true,
+                    result: member.evidence.clone(),
+                });
+                continue;
+            }
             match task::get_task(self.runtime.stored(), task_id) {
                 Ok(_) => {}
                 Err(OrbitError::NotFound {
