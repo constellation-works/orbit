@@ -38,7 +38,10 @@ export function createRoutineCatalogue({ payload, routines, workspaceId, renderR
   const count = el("span", { class: "routine-list-count", role: "status" });
   const groups = el("div", { id: "routine-list-groups" });
   search.setAttribute("aria-controls", groups.id);
-  catalogue.append(el("div", { class: "routine-list-toolbar" }, [label, search, clear, count]), renderTimeline(routines), groups);
+  // On a phone the routines come first and the next hour follows them.
+  const timeline = renderTimeline(routines);
+  catalogue.append(el("div", { class: "routine-list-toolbar" }, [label, search, clear, count]),
+    ...(phoneRows.matches ? [groups, timeline] : [timeline, groups]));
 
   const syncControls = () => {
     const editing = editorVisibleIn(groups);

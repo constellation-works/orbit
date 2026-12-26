@@ -144,6 +144,12 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     steps; a Forecast task reads downward; the step timeline's time labels stand
     apart; Reliability wraps a tile's name and centres an empty chart; the drain's
     steppers sit in the middle of their box).
+17. What a second walk found out of order or said twice (built: Routines lists the
+    routines before the next hour and the clock; Agents folds its choices; every
+    time window is one control; a failed read and an incident's title are said
+    once; the friction filter button says which workspace is which; no wrapped
+    line starts with a separator; waiting tasks and an opened Jobs row give each
+    link a full row).
 
 ## Task References
 

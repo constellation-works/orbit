@@ -453,6 +453,12 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (max-width: 900px) {
   .operations-layout { grid-template-columns: 1fr; }
 }
+/* Names under the next-hour line cannot stand at their marks on a phone, so
+   they are left out: the list above names every routine and its next fire. */
+@media (max-width: 760px) {
+  .operation-timeline-label { display: none; }
+  .routine-catalogue > .operation-timeline { margin: var(--space-12) 0 0; }
+}
 @media (max-width: 720px) {
   .operation-columns { display: none; }
   .operation-row .operation-row-head { grid-template-columns: minmax(0, 1fr); }

@@ -669,10 +669,23 @@ export function persistScopeToUrl() {
 }
 
 function windowTabs(selector) {
-  return Array.from(selector.querySelectorAll(".scoreboard-window-seg"));
+  return Array.from(selector.querySelectorAll(".window-seg"));
 }
 
-function syncWindowTabState(selector, target) {
+// The one control for a time window: the word, then a segmented group that
+// `wireWindowSelector` drives. index.html writes the same shape where a page's
+// windows never change; `describe` says what one choice shows.
+export function windowControlNode(id, values, describe) {
+  const selector = el("div", { class: "mx-seg window-control", id, role: "tablist", "aria-label": "Time window" }, values.map((value) => {
+    const button = el("button", { class: "mx-seg-btn window-seg", type: "button", role: "tab", text: value, "aria-description": describe(value) });
+    button.dataset.window = value;
+    return button;
+  }));
+  return el("div", { class: "scoreboard-control-group" }, [el("span", { class: "scoreboard-control-label", text: "window" }), selector]);
+}
+
+/// Marks the chosen window of a control this module does not sync by itself.
+export function syncWindowTabState(selector, target) {
   for (const tab of windowTabs(selector)) {
     const on = tab.dataset.window === target;
     tab.classList.toggle("on", on);
@@ -746,12 +759,12 @@ export function wireWindowSelector(selectorId, opts = {}) {
   selector.dataset.wired = "true";
   const allowed = opts.windows || (opts.allowAll === false ? RELIABILITY_WINDOWS : DASHBOARD_WINDOWS);
   selector.addEventListener("click", (event) => {
-    const tab = event.target && event.target.closest(".scoreboard-window-seg");
+    const tab = event.target && event.target.closest(".window-seg");
     if (!tab || !selector.contains(tab)) return;
     activateWindowTab(tab, allowed, opts);
   });
   selector.addEventListener("keydown", (event) => {
-    const tab = event.target && event.target.closest(".scoreboard-window-seg");
+    const tab = event.target && event.target.closest(".window-seg");
     if (!tab || !selector.contains(tab)) return;
     const tabs = windowTabs(selector);
     const index = tabs.indexOf(tab);

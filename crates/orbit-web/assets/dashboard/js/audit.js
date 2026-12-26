@@ -855,7 +855,7 @@ function buildAuditSummaryTable(items, cols, onRowClick) {
 function boundedAuditSummaryTable(items, cols, onRowClick, cardKey, unit) {
   return (body) => {
     if (!items || items.length === 0) {
-      body.appendChild(el("div", { class: "empty", text: "No data" }));
+      body.appendChild(el("div", { class: "empty-state compact", text: "No data" }));
       return;
     }
     if (items.length <= AUDIT_TOOL_FAILURES_VISIBLE_ROWS) {
@@ -926,7 +926,7 @@ function renderAuditSummary(data, ctx) {
   const renderTable = (items, cols, onRowClick) => {
     return (body) => {
       if (!items || items.length === 0) {
-        body.appendChild(el("div", { class: "empty", text: "No data" }));
+        body.appendChild(el("div", { class: "empty-state compact", text: "No data" }));
         return;
       }
       body.appendChild(buildAuditSummaryTable(items, cols, onRowClick));

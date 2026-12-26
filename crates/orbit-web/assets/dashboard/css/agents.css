@@ -382,9 +382,6 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
   #agents-window-selector,
   #agents-execution-selector,
   #agents-reviews-selector { flex-wrap: nowrap; }
-  #agents-window-selector .scoreboard-window-seg,
-  #agents-execution-selector .scoreboard-window-seg,
-  #agents-reviews-selector .scoreboard-window-seg { white-space: nowrap; }
 }
 
 /* Pilots: one assessed-by-observed tier matrix per row. */

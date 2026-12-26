@@ -13,6 +13,7 @@
 // terms. Pure vanilla JS, no build step; HTML uses `el()`, charts use inline SVG.
 
 import { el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors, wireWindowSelector, requestPanel, getWorkspaceRevision, onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, clockStamp, relativeTime, setBadgeDescription } from './common.js';
+import { createFilterFold } from './filter-fold.js';
 import * as common from './common.js';
 import { reviewersPanel } from './agents-reviewers.js';
 import { pilotsPanel } from './agents-pilots.js';
@@ -347,6 +348,24 @@ function wireAgentTablist(id, tabSelector, pick) {
   });
 }
 
+// A phone folds the page's choices behind one button, which names what is set.
+let choicesFold = null;
+function syncChoicesFold() {
+  const bar = $("agents-controls");
+  if (!bar) return;
+  const groups = [...bar.querySelectorAll(":scope > .scoreboard-control-group")];
+  if (!choicesFold) {
+    choicesFold = createFilterFold($("agents-panel"));
+    for (const group of groups) group.dataset.foldRegion = "";
+    bar.prepend(choicesFold.button(groups.map((group) => group.id)));
+  }
+  choicesFold.summarize(groups.filter((group) => !group.hidden).map((group) => {
+    const tier = group.querySelector("select");
+    if (tier) return tier.value ? `${tier.selectedOptions[0].textContent.trim()} tier` : "";
+    return group.querySelector(".on")?.textContent.trim();
+  }).filter(Boolean));
+}
+
 function syncRankChrome() {
   const ranking = role === "rank" && !isAggregateView();
   const scorecardWindow = $("agents-window-control");
@@ -373,6 +392,7 @@ function syncRankChrome() {
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
   syncReviewsSelector();
+  syncChoicesFold();
 }
 
 function syncReviewsSelector() {

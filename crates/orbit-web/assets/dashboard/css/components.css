@@ -1237,7 +1237,7 @@ button.stat-tile:hover { border-color: var(--border-strong); }
 .dialog-drawer { position: sticky; bottom: 0; max-height: 70vh; }
 
 /* A page's filters folded behind one button on a phone (filter-fold.js). The
-   button spans the row, stands 44px high and ends a long label in an ellipsis. */
+   button spans the row, stands at least 44px high and wraps a long label. */
 .chip.filter-fold { display: none; }
 @media (max-width: 760px) {
   .chip.filter-fold {
@@ -1252,7 +1252,7 @@ button.stat-tile:hover { border-color: var(--border-strong); }
     font-size: var(--text-sm);
     -webkit-tap-highlight-color: transparent;
   }
-  .filter-fold > .chip-label { white-space: nowrap; }
+  .filter-fold > .chip-label { padding-block: var(--space-6); text-align: left; white-space: normal; overflow-wrap: anywhere; }
   /* A closed fold hides its controls whatever display a page gives them. */
   [data-fold="closed"] [data-fold-region] { display: none !important; }
 }

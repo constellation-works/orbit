@@ -44,14 +44,15 @@ function releaseSettledGrantGuards() {
 
 function capabilityText(caps) {
   if (!caps) return "none";
-  const parts = [`network ${caps.network || "none"}`, `host ${caps.host_role || "owner"}`];
-  if (caps.read_roots?.length) parts.push(`read ${caps.read_roots.join(", ")}`);
-  if (caps.write_roots?.length) parts.push(`write ${caps.write_roots.join(", ")}`);
-  if (caps.env_pass?.length) parts.push(`env ${caps.env_pass.join(", ")}`);
-  if (caps.timeout_seconds != null) parts.push(`timeout ${caps.timeout_seconds}s`);
-  if (caps.output_max_files != null) parts.push(`≤${caps.output_max_files} outputs`);
-  if (caps.output_max_file_bytes != null) parts.push(`≤${caps.output_max_file_bytes} B/output`);
-  return parts.join(" · ");
+  const parts = [`network\u00a0${caps.network || "none"}`, `host\u00a0${caps.host_role || "owner"}`];
+  if (caps.read_roots?.length) parts.push(`read\u00a0${caps.read_roots.join(", ")}`);
+  if (caps.write_roots?.length) parts.push(`write\u00a0${caps.write_roots.join(", ")}`);
+  if (caps.env_pass?.length) parts.push(`env\u00a0${caps.env_pass.join(", ")}`);
+  if (caps.timeout_seconds != null) parts.push(`timeout\u00a0${caps.timeout_seconds}s`);
+  if (caps.output_max_files != null) parts.push(`≤${caps.output_max_files}\u00a0outputs`);
+  if (caps.output_max_file_bytes != null) parts.push(`≤${caps.output_max_file_bytes}\u00a0B/output`);
+  // A name stays with its value, and the mark closes its line.
+  return parts.join("\u00a0· ");
 }
 
 function fact(label, value) {

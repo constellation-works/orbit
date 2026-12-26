@@ -1,5 +1,6 @@
-/* Analytics › Cost: shared window selector and managed-execution cost panel.
-   Metrics, Doctor and Reliability reuse the window-selector rules. */
+/* Analytics › Cost: the managed-execution cost panel, and the bar of controls
+   the analytics pages share. A time window is a `.mx-seg` there; the joined
+   `.scoreboard-window-selector` is the rail's time-zone switch. */
 
 .scoreboard-window-selector {
   display: inline-flex;
@@ -12,10 +13,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   margin-left: var(--space-8);
-}
-.scoreboard-window-selector[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
 }
 .scoreboard-window-seg {
   appearance: none;
@@ -58,6 +55,7 @@
   gap: var(--space-8);
 }
 .scoreboard-control-label {
+  font-weight: 400;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: 0.08em;
@@ -137,24 +135,6 @@
   color: var(--fg-dim);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
-}
-#scoreboard-window-selector {
-  gap: var(--space-4);
-  margin-left: 0;
-  border: 0;
-  border-radius: 0;
-  overflow: visible;
-}
-#scoreboard-window-selector .scoreboard-window-seg {
-  padding: var(--space-4) var(--space-10);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--fg-dim);
-}
-#scoreboard-window-selector .scoreboard-window-seg.on {
-  border-color: var(--border-strong);
-  background: var(--bg-selected);
-  color: var(--fg-strong);
 }
 .scoreboard-orchestration-scope {
   display: flex;

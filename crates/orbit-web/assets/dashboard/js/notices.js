@@ -322,7 +322,18 @@ export function renderNoticeBanner(payload) {
   paintBanner(payload);
 }
 
+// For you leaves out of its own line what the banner shows, so it hears of a paint.
+let bannerListener = null;
+export function onBannerPaint(listener) {
+  bannerListener = listener;
+}
+
 function paintBanner(payload) {
+  paintBannerRows(payload);
+  bannerListener?.();
+}
+
+function paintBannerRows(payload) {
   const banner = $("notice-banner");
   const reasons = degradedReasons(payload);
   const openCount = Array.isArray(payload?.open) ? payload.open.length : 0;

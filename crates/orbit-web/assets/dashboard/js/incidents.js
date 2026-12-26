@@ -19,7 +19,7 @@
 // Counts stay per signature: a cause header counts signatures, never runs or
 // events added across them.
 
-import { currentHostToken, incidentClassLabel, INCIDENT_CLASS_TITLES, auditActorLabel, el, fetchJson, syncNodes, getWindow, setWindow, notifyScopeChange, DASHBOARD_WINDOWS, getWorkspace, getHost, getWorkspaceRevision, onWorkspaceChange, formatAge, formatDateTime, bindRunLink, bindTaskLink, makeCopyButton, truncate } from './common.js';
+import { currentHostToken, incidentClassLabel, INCIDENT_CLASS_TITLES, auditActorLabel, el, fetchJson, syncNodes, getWindow, setWindow, notifyScopeChange, DASHBOARD_WINDOWS, getWorkspace, getHost, getWorkspaceRevision, onWorkspaceChange, syncWindowTabState, windowControlNode, wireWindowSelector, formatAge, formatDateTime, bindRunLink, bindTaskLink, makeCopyButton, truncate } from './common.js';
 import { navigateToDrilldown } from './audit.js';
 import { createFilterFold } from './filter-fold.js';
 
@@ -506,28 +506,29 @@ function axisNode(axis, parts, className) {
 
 // ===== Header window control and class tiles.
 
-function windowSegmentsNode() {
+// Six hours is this page's own window; the others are the dashboard's.
+const WINDOW_TABS = [...new Set([...INCIDENT_WINDOWS, ...DASHBOARD_WINDOWS])];
+
+function incidentWindowNode() {
   const current = getIncidentWindow();
   const values = INCIDENT_WINDOWS.includes(current) ? INCIDENT_WINDOWS : [...INCIDENT_WINDOWS, current];
-  const group = el("div", { class: "mx-seg", role: "group", "aria-label": "Time window", id: "incident-window", "data-fold-region": "" });
-  for (const value of values) {
-    const on = value === current;
-    const help = `Show incidents ${windowPhrase(value)}`;
-    const button = el("button", {
-      class: `mx-seg-btn${on ? " on" : ""}`,
-      type: "button",
-      "aria-pressed": on ? "true" : "false",
-      text: value,
-      "aria-label": value,
-      "aria-description": help,
-    });
-    button.dataset.window = value;
-    button.addEventListener("click", () => selectWindow(value));
-    group.appendChild(button);
-  }
+  const group = windowControlNode("incident-window-selector", values, (value) => `Show incidents ${windowPhrase(value)}`);
+  group.id = "incident-window";
+  group.dataset.foldRegion = "";
   group.dataset.key = "incident-window";
-  group.dataset.hash = current;
+  group.dataset.hash = values.join(" ");
   return group;
+}
+
+// The group is kept across redraws, so the choice is marked on what is on screen.
+function wireIncidentWindow() {
+  const selector = $("incident-window-selector");
+  if (!selector) return;
+  syncWindowTabState(selector, getIncidentWindow());
+  wireWindowSelector("incident-window-selector", {
+    panelWindows: WINDOW_TABS,
+    onPanelWindow: (value) => { selectWindow(value); return false; },
+  });
 }
 
 // Keep the control available during loading and errors, independently of
@@ -544,7 +545,8 @@ export function renderIncidentWindowHeader(visible) {
   }
   if (!slot) return;
   slot.hidden = !visible;
-  syncNodes(slot, visible ? [foldButtonNode(), windowSegmentsNode()] : []);
+  syncNodes(slot, visible ? [foldButtonNode(), incidentWindowNode()] : []);
+  if (visible) wireIncidentWindow();
   settle(slot);
 }
 
