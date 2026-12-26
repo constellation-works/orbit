@@ -8,7 +8,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{
+use crate::app::run::{
     LANDING_REVIEW_SETTLE_STEP, failure_root_line, landing_review_gate_facts,
     newest_single_task_delivery_run, read_run_state, run_display_steps,
 };
@@ -23,7 +23,7 @@ use crate::{JobRun, JobRunState, OrbitError, Task, TaskStatus};
 ///
 /// Other tasks are left unchanged, including their forge: the pull-request
 /// read runs only for a card the page will show.
-pub(super) fn attach_why_stuck(
+pub(in crate::app::run) fn attach_why_stuck(
     runtime: &Run,
     row: &TaskRow,
     detail: &mut Map<String, Value>,
