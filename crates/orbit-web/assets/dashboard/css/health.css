@@ -1092,8 +1092,10 @@ td .rel-rate { font-size: var(--text-sm); }
     padding: var(--space-12) var(--space-14) var(--space-14);
     border-left: 2px solid var(--accent); border-bottom: 1px solid var(--border);
   }
-  .attention-row[aria-expanded="true"] .attention-preview.is-reason { display: none; }
   .attention-detail-head { display: none; }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .attention-row[aria-expanded="true"] .attention-preview.is-reason { display: none; }
 }
 @media (max-width: 760px) {
   .attention-row-lead { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
