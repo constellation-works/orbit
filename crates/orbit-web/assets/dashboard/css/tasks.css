@@ -934,10 +934,10 @@ main.tasks-layout > .controls {
      would stand before nothing. */
   .row-meta.wraps > .run-cell { flex: 1 1 8ch; max-width: max-content; overflow: hidden; }
   .row-meta.wraps > .row-reason { overflow: hidden; }
-  /* The wait and a hold keep their width: one that does not fit beside the
-     others takes a line of its own, and only what is longer than the line is
-     cut. */
-  .row-meta > :is(.row-reason, .row-hold) { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+  /* On wrapping rows, the wait and a hold keep their width: one that does not
+     fit beside the others takes a line of its own, and only what is longer than
+     the line is cut. */
+  .row-meta.wraps > :is(.row-reason, .row-hold) { flex: 0 0 auto; min-width: 0; max-width: 100%; }
   /* A badge's border sets the hold apart, so no dot can start a wrapped line. */
   .row-meta > :is(.badge, .pill) ~ .row-hold::before { content: none; }
   /* The end of the line takes only what that line has left. */

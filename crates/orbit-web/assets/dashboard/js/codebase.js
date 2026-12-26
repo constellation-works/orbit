@@ -815,7 +815,7 @@ function hotspotTable(model) {
     cell.setAttribute("role", "columnheader");
   }
   head.setAttribute("role", "row");
-  const body = el("tbody");
+  const body = withRole(el("tbody"), "rowgroup");
   if (multi.length) {
     body.appendChild(sectionRow(model, `Flagged by two or more signals · ${count(multi.length)}`, "multi"));
     for (const path of multi) body.appendChild(hotRow(model, path));
@@ -831,7 +831,7 @@ function hotspotTable(model) {
     cell.setAttribute("role", "cell");
     body.appendChild(withRole(el("tr", {}, [cell]), "row"));
   }
-  const table = el("table", { class: "codebase-hot-table" }, [el("thead", {}, [head]), body]);
+  const table = el("table", { class: "codebase-hot-table" }, [withRole(el("thead", {}, [head]), "rowgroup"), body]);
   table.setAttribute("aria-label", "Paths by signal");
   table.setAttribute("role", "table");
   // The table scrolls sideways inside its box on a narrow screen.
