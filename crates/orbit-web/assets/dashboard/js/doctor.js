@@ -122,6 +122,9 @@ async function requestDoctor(visit, mode) {
     if (controller.signal.aborted) {
       throw new Error(`doctor did not answer within ${DOCTOR_TIMEOUT_MS / 1000} seconds`);
     }
+    // Fetch and response-body transport failures are TypeErrors; HTTP and JSON
+    // errors describe an available server and stay local to the panel.
+    error.networkFailure = error instanceof TypeError;
     throw error;
   } finally {
     clearTimeout(timeout);
