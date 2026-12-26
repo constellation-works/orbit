@@ -57,7 +57,7 @@ The first draft's `job`, `activity` and `automation` trees in the engine, and it
 
 | Concern | Path |
 | --- | --- |
-| Start and execute a run | [`app/run/exec/`](../../../crates/orbit-core/src/app/run/exec/mod.rs) and [`app/run/execution/`](../../../crates/orbit-core/src/app/run/execution/mod.rs) |
+| Start and execute a run | [`app/run/pipeline/exec/`](../../../crates/orbit-core/src/app/run/pipeline/exec/mod.rs) and [`app/run/pipeline/execution/`](../../../crates/orbit-core/src/app/run/pipeline/execution/mod.rs) |
 | Resume planning | [`app/run/resume/`](../../../crates/orbit-core/src/app/run/resume/mod.rs) |
 | Final recovery | [`app/run/resume/final_recovery.rs`](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs) |
 | Run state writes | [`stored/job_runs/state.rs`](../../../crates/orbit-runtime/src/stored/job_runs/state.rs) in `orbit-runtime` |
@@ -68,7 +68,7 @@ The first draft's `job`, `activity` and `automation` trees in the engine, and it
 
 ## Binding the target run
 
-Foreground runs and detached workers enter the engine through one function, [`execute_started_job`](../../../crates/orbit-core/src/app/run/exec/entry.rs). It reads the run's current state, refuses a missing, finished or unstarted run, and loads that run's own checkpoint. It then passes an [admitted invocation](../../../crates/orbit-core/src/app/run/execution/port.rs) to [Core composition](../../../crates/orbit-core/src/composition/execution.rs) ([ORB-39845], [ORB-39846]):
+Foreground runs and detached workers enter the engine through one function, [`execute_started_job`](../../../crates/orbit-core/src/app/run/pipeline/exec/entry.rs). It reads the run's current state, refuses a missing, finished or unstarted run, and loads that run's own checkpoint. It then passes an [admitted invocation](../../../crates/orbit-core/src/app/run/pipeline/execution/port.rs) to [Core composition](../../../crates/orbit-core/src/composition/execution.rs) ([ORB-39845], [ORB-39846]):
 
 ```rust
 let request = invocation.into_request();
@@ -146,7 +146,7 @@ Run state is one stored document with many writers. While a run is going, the en
 
 **Ordinary step progress carries no expected version.** If a step had to match the version it last saw, an operator's stop or a steering note would make the next normal step fail as stale. A version check is allowed only when seeding a new run or settling a recovery, and it compares only the fields that decision used.
 
-The three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/exec/finalize.rs) that once read first and wrote later are single transactions ([ORB-39868]):
+The three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/pipeline/exec/finalize.rs) that once read first and wrote later are single transactions ([ORB-39868]):
 
 | Write | What it preserves |
 | --- | --- |

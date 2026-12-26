@@ -3,20 +3,22 @@
 use super::*;
 use crate::app::port::JobAutomation;
 use crate::app::port::JobPullSettlement;
+use crate::app::run::V2RunFinalizationOptions;
 use crate::app::run::WorkerLifetime;
 use crate::app::run::authorize_claimed_leaf;
 use crate::app::run::cancel_job_run;
 use crate::app::run::claimed_leaf_admission;
-use crate::app::run::execution::ExecutionTarget;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::pipeline::admission::record_deduplicated_start;
+use crate::app::run::pipeline::exec::execute_started_job;
+use crate::app::run::pipeline::execution::ExecutionTarget;
 use crate::app::run::read_run_state;
 use crate::app::run::reconcile_stale_job_runs;
 use crate::app::run::resolve_run_definition;
 use crate::app::run::show_job_run;
-use crate::app::run::{JobAutomationPort, JobPullSettlementPort, exec};
+use crate::app::run::{JobAutomationPort, JobPullSettlementPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::crew_pool;
@@ -217,7 +219,7 @@ pub(super) fn execute_started_pipeline_run(
             )?;
         }
 
-        exec::execute_started_job(rt, &target, yaml_path)
+        execute_started_job(rt, &target, yaml_path)
     })();
     drop(sampler);
     drop(memory_stall);

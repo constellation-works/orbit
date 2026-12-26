@@ -9,11 +9,11 @@ mod entry;
 mod finalize;
 
 pub use entry::V2JobRunResult;
-pub(super) use entry::execute_started_job;
+pub(in crate::app::run) use entry::execute_started_job;
 pub use entry::{replay_job_run_with_claim, submit_replay_run};
 #[cfg(test)]
-pub(super) use finalize::record_delivered_worktree_cleanup;
-pub(super) use finalize::seeded_resume_state;
+pub(in crate::app::run) use finalize::record_delivered_worktree_cleanup;
+pub(in crate::app::run) use finalize::seeded_resume_state;
 pub(crate) use finalize::{V2RunFinalizationOptions, audit_terminal_outcome};
 pub(crate) use finalize::{finalize_v2_pipeline_run, seed_v2_pipeline_run};
 

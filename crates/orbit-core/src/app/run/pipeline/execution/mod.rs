@@ -4,4 +4,4 @@ mod port;
 mod target;
 
 pub(crate) use port::{AdmittedInvocation, ExecutionPort};
-pub(super) use target::ExecutionTarget;
+pub(in crate::app::run) use target::ExecutionTarget;

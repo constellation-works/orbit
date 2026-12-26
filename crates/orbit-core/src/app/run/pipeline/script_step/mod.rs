@@ -15,9 +15,9 @@ pub(crate) use act::{
 };
 pub(crate) use attach::attach_script_files;
 #[cfg(test)]
-pub(super) use council_line::{ceiling_write_roots_or_message, council_masked_trees};
+pub(in crate::app::run) use council_line::{ceiling_write_roots_or_message, council_masked_trees};
 #[cfg(test)]
-pub(super) use execution::{script_env, script_launcher_env_from};
+pub(in crate::app::run) use execution::{script_env, script_launcher_env_from};
 pub use grant_request::ScriptGrantOverview;
 pub(crate) use grant_request::{apply_script_grant_answer, raise_script_grant_request};
 pub use grant_request::{grant_script_from_dashboard, script_grant_overview};
@@ -26,7 +26,7 @@ pub(crate) use line::{
     prepare_free_form_act, run_script_line,
 };
 #[cfg(test)]
-pub(super) use output::keep_declared_outputs;
+pub(in crate::app::run) use output::keep_declared_outputs;
 pub(crate) use output::verify_script_output_set;
 pub(crate) use step::run_script_step;
 pub use step::script_sandbox_report;

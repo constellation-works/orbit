@@ -91,7 +91,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/unit/sweep_filing",
     "crates/orbit-core/src/app/routine",
     "crates/orbit-core/src/app/run/pipeline",
-    "crates/orbit-core/src/app/run/pipeline_action",
+    "crates/orbit-core/src/app/run/pipeline/pipeline_action",
     "crates/orbit-core/src/app/run/catalog",
     "crates/orbit-core/src/app/run/record",
     "crates/orbit-core/src/app/run/resume",
