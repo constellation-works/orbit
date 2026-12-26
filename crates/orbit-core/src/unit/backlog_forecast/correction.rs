@@ -209,9 +209,11 @@ impl Holdout {
             "base_p50_median_log_error": self.base_median_log_p50_error.map(round3),
             "corrected_p50_median_log_error": self.corrected_median_log_p50_error.map(round3),
             "base_median_abs_log_p50_error": self.base_median_abs_log_p50_error.map(round3),
-            "corrected_median_abs_log_p50_error": self.corrected_median_abs_log_p50_error.map(round3),
+            "corrected_median_abs_log_p50_error":
+                self.corrected_median_abs_log_p50_error.map(round3),
             "base_p50_median_abs_log_error": self.base_median_abs_log_p50_error.map(round3),
-            "corrected_p50_median_abs_log_error": self.corrected_median_abs_log_p50_error.map(round3),
+            "corrected_p50_median_abs_log_error":
+                self.corrected_median_abs_log_p50_error.map(round3),
             "base_p50_pinball_loss": self.base_p50_pinball_loss.map(round3),
             "corrected_p50_pinball_loss": self.corrected_p50_pinball_loss.map(round3),
         })
