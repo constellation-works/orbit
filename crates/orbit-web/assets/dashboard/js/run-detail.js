@@ -278,10 +278,12 @@ export { RUN_EVENTS_LIMIT, RUN_RETRIES_LIMIT };
 
 // --- renderers (exported for app orchestrators and runDetailContext) ---
 
-export function renderRunDetailEmpty(message, { preserveFeedback = true } = {}) {
+/// `failure` is a failed read's error. It is said as a failure note instead of
+/// `message`, so the run's other notes do not repeat its cause.
+export function renderRunDetailEmpty(message, { preserveFeedback = true, failure = null } = {}) {
   const meta = $("run-detail-meta");
   const feedback = preserveFeedback && meta?.querySelector('[data-key="run-detail-feedback"]');
-  if (meta) syncNodes(meta, [el("div", { class: "empty-state" }, [
+  if (meta) syncNodes(meta, [failure ? readFailureNote(failure) : el("div", { class: "empty-state" }, [
     el("div", { class: "icon", text: "✧" }),
     el("div", { class: "text", text: message }),
   ]), ...(feedback ? [feedback] : [])]);
@@ -849,10 +851,12 @@ function openRunStep(step) {
   showRunStep(step, true, "start")?.focus({ preventScroll: true });
 }
 
-function keyedFailure(key, error) {
+// `unread` marks a view that has nothing else to show (STD-07 R22).
+function keyedFailure(key, error, { unread = false } = {}) {
   const note = readFailureNote(error);
+  note.classList.toggle("unread", unread);
   note.dataset.key = key;
-  note.dataset.hash = note.textContent;
+  note.dataset.hash = `${unread} ${note.textContent}`;
   return note;
 }
 
@@ -1411,7 +1415,9 @@ export function renderRunEvents() {
   const body = $("run-events-body");
   if (!body) return;
   const events = activeRunEvents || [];
-  const failed = activeRunEventsError ? [keyedFailure("run-events-failure", activeRunEventsError)] : [];
+  const failed = activeRunEventsError
+    ? [keyedFailure("run-events-failure", activeRunEventsError, { unread: events.length === 0 })]
+    : [];
   if (failed.length && events.length === 0) {
     syncNodes(body, failed);
     return;
