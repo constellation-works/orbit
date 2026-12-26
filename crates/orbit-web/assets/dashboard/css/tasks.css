@@ -1136,7 +1136,7 @@ main.tasks-layout.dock-route:has(#side-dock:is([data-mode="drain"], [data-mode="
 /* The floating message takes no rows with it: the page under it ends with room
    for it (`--tasks-message-room`, log-tail.js), so scrolling there frees all. */
 @media (max-width: 760px) {
-  main.tasks-layout.message-room :is(#tasks-body, #dock-pane-drain, #dock-pane-residents, #notices-panel > .body, .log-stream)::after {
+  main.tasks-layout.message-room :is(#tasks-body, #dock-pane-drain, #residents-panel > .body, #notices-panel > .body, .log-stream)::after {
     content: "";
     display: block;
     flex: 0 0 var(--tasks-message-room);
