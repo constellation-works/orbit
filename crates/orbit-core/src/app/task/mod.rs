@@ -167,8 +167,9 @@ pub(crate) use decision::{
 };
 pub(crate) use decision::{ActRaiser, live_allowed_line};
 pub(crate) use decision::{
-    DecisionHistoryMatches, DecisionRaiseInput, archive_ended_act_request_holders,
-    decision_holder_params, decision_human_crew, decision_request_json, is_plugin_decision_holder,
+    DecisionHistoryMatches, DecisionRaiseInput, TaskDecisionRecheck,
+    archive_ended_act_request_holders, decision_holder_params, decision_human_crew,
+    decision_request_json, is_plugin_decision_holder, recheck_task_decision_requests,
     resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]

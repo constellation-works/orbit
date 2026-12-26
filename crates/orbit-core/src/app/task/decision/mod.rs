@@ -58,6 +58,7 @@ pub(crate) use council::{
 };
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
+pub(crate) use listing::{TaskDecisionRecheck, recheck_task_decision_requests};
 pub(crate) use listing::{decision_request_json, find_decision_request};
 pub use listing::{
     decision_request_shown, get_decision_request, list_decision_requests,
