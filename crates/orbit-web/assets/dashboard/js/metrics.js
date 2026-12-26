@@ -362,7 +362,23 @@ function trendTabs() {
     const active = list.querySelector(".active");
     if (active) list.scrollLeft = active.offsetLeft - list.offsetLeft;
   });
-  return list;
+  return el("div", { class: "mx-trend-choice" }, [list, trendSelect()]);
+}
+
+// The same choice as the tabs, for a phone: the strip does not fit there.
+function trendSelect() {
+  const pick = el("select", { class: "mx-select mx-trend-pick", "aria-label": "Trend", "aria-controls": "metrics-trend-view" },
+    TRENDS.map(([key, text]) => {
+      const option = el("option", { text });
+      option.value = key;
+      return option;
+    }));
+  pick.value = view.trend;
+  pick.addEventListener("change", () => {
+    pickTrend(pick.value);
+    $("metrics-body")?.querySelector(".mx-trend-pick")?.focus();
+  });
+  return pick;
 }
 
 function pickTrend(key) {

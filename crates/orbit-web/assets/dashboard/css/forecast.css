@@ -78,6 +78,9 @@
 .fc-tasks .fc-table tbody th { width: 46%; max-width: 0; min-width: 240px; vertical-align: middle; }
 .fc-task-line { display: flex; align-items: center; gap: var(--space-6); min-width: 0; }
 .fc-task { min-width: 0; overflow: hidden; color: var(--fg); text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .fc-task { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 .fc-task:hover { color: var(--accent-hover); text-decoration: underline; }
 /* Outside this drain: each reason once, its tasks listed beneath it. */
 .fc-scope-group + .fc-scope-group { margin-top: var(--space-12); }

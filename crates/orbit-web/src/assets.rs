@@ -49,6 +49,7 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/fleet.css"),
     include_str!("../assets/dashboard/css/plugins.css"),
     include_str!("../assets/dashboard/css/notices.css"),
+    include_str!("../assets/dashboard/css/touch.css"),
 );
 
 /// Every embedded dashboard file as `(route, content type, body)`.

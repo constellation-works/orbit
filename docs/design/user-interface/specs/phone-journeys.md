@@ -84,7 +84,8 @@ rule it follows, is in
 5. **One control for one choice.** Windows, modes and views each have one form on all pages
    (STD-07 R30).
 6. **Room to touch.** A control at 760px and below is at least 44px high, or has that much
-   space of its own.
+   space of its own. A link inside a running sentence is the exception and keeps the line's
+   height, so the sentence has no holes in it.
 7. **One line for a notice.** It folds to its title. An open incident stays visible, with its
    whole title (STD-07 R14).
 8. **Nothing lost.** What a phone moves behind a tap stays reachable there. The card of an
@@ -118,6 +119,14 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     floating message).
 12. An Attention row starts with its sentence, and For you closes with one line
     each for the drain, open incidents and what agents hold (built).
+13. Room to touch, and nothing cut at the edge (built: `css/touch.css` gives each
+    kind of control its 44px of height, links in running sentences excepted; titles
+    take two lines; held rows, the hot files and the Metrics trends are laid out
+    for the width). What is still cut is cut on
+    purpose: a two-line title or sentence, a one-line preview that opens on a tap
+    (health checks, log lines, the host on an Attention row), a figure's label,
+    and the wide tables and diffs of Reliability, Forecast, incident evidence
+    and scripts, which scroll in their own box.
 
 ## Task References
 

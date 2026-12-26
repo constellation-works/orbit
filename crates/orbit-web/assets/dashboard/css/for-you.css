@@ -154,7 +154,8 @@
      space of the row (STD-07 R6, R40). */
   .for-you-read + .action, .for-you-action, .for-you-detail .action, .for-you-detail .doctor-copy { position: relative; height: 34px; }
   .for-you-read + .action::before, .for-you-action::before, .for-you-detail .action::before, .for-you-detail .doctor-copy::before { content: ""; position: absolute; inset: -6px -3px; }
-  .for-you-foot { min-height: 44px; padding: 0 var(--space-12) var(--space-6) var(--space-14); }
+  .for-you-foot { flex-wrap: wrap; row-gap: var(--space-8); min-height: 44px; padding: 0 var(--space-12) var(--space-6) var(--space-14); }
+  .for-you-foot > .for-you-action { margin-left: auto; }
   .for-you-open { min-height: 44px; padding: var(--space-12) var(--space-14) 0; }
   .for-you-state, .for-you-rest, .for-you-gaps, .for-you-more { padding-inline: var(--space-14); }
   .for-you-group > .for-you-head { padding: var(--space-12) var(--space-14) 0; }

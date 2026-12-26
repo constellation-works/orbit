@@ -575,7 +575,14 @@ td .rel-rate { font-size: var(--text-sm); }
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
   gap: var(--space-8) var(--space-12);
 }
+.mx-trend-choice { display: flex; flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .mx-trend-tabs { flex: 1 1 auto; max-width: 100%; }
+.mx-trend-pick { display: none; }
+@media (max-width: 760px) {
+  .mx-trend-choice { flex-basis: 100%; }
+  .mx-trend-tabs { display: none; }
+  .mx-select.mx-trend-pick { display: block; width: 100%; max-width: none; min-height: 44px; }
+}
 .mx-tab-short { display: none; }
 @container trends (width < 1100px) {
   .mx-tab-long { display: none; }

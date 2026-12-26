@@ -839,7 +839,9 @@ export function renderTasks(tasks, context) {
         ].filter(Boolean);
         const shared = Boolean(hold || inFacts.length);
         const meta = el("span", { class: shared ? "row-meta wraps" : "row-meta" }, [
-          makeCopyButton(t.id, { class: "id mono", description: "Copy task ID" }),
+          // On a phone a tap anywhere on the row opens the task, where the ID
+          // is copied: two small controls in the row would take each other's taps.
+          small ? el("span", { class: "id mono", text: t.id }) : makeCopyButton(t.id, { class: "id mono", description: "Copy task ID" }),
           t.status === "backlog" ? taskReadiness.buildRowReason(t) : null,
           run ? buildRunCell(t) : null,
           ...inFacts,
