@@ -59,6 +59,8 @@ import {
   attentionSubjectKey,
   listed,
 } from './attention-words.js';
+import { closingNode } from './for-you-closing.js';
+import { onDrainRead } from './operations-drain.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -662,23 +664,6 @@ function emptyNode(read, gaps) {
   ]);
 }
 
-/// How the rest is doing, so that a short list reads as good news: what is open
-/// and needs nothing from the operator, by subject as the lines are, over the
-/// same reads. Without a whole read it claims no number. It leads to Attention.
-function restNode(read, mine, whole) {
-  const forYou = new Set(mine.flatMap((line) => line.items.map(attentionSubjectKey)));
-  const rest = new Set(read.items.filter((item) => !waitsForOperator(item)).map(attentionSubjectKey).filter((key) => !forYou.has(key))).size;
-  let text = "What else is open";
-  if (whole) text = rest ? `${plural(rest, "open item")} ${rest === 1 ? "needs" : "need"} nothing from you` : "Nothing else is open";
-  const link = el("a", { class: "for-you-rest", href: "#attention" }, [
-    el("span", { text }),
-    el("span", { class: "for-you-rest-target", text: "Attention" }),
-  ]);
-  link.dataset.key = "for-you-rest";
-  link.dataset.hash = text;
-  return link;
-}
-
 function renderForYouCount(lines) {
   const count = $("for-you-count");
   if (count) count.textContent = lines?.length ? String(lines.length) : "";
@@ -716,6 +701,8 @@ export function renderForYou() {
     return;
   }
   const nodes = [];
+  // The drain's facts and its readiness land after the page does.
+  const closing = (mine = []) => closingNode(read, mine, renderForYou);
   if (read.failure) nodes.push(failureNode(read));
   if (!read.known) {
     renderForYouCount(null);
@@ -725,6 +712,7 @@ export function renderForYou() {
         ["for-you-note", "This can take a few seconds."],
       ]));
     }
+    nodes.push(closing());
     syncNodes(body, nodes);
     return;
   }
@@ -733,9 +721,9 @@ export function renderForYou() {
   if (!mine.some(isOpenLine)) openItemId = null;
   const gaps = gapsOf(read);
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
-  nodes.push(restNode(read, mine, !gaps.length && !read.failure));
   if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
   else nodes.push(emptyNode(read, gaps));
+  nodes.push(closing(mine));
   renderForYouCount(mine);
   syncForYou(body, nodes, groups);
 }
@@ -758,6 +746,9 @@ async function refreshForYou() {
 }
 
 export function wireForYouPanel() {
+  onDrainRead(() => {
+    if ($("for-you-body")?.offsetParent) renderForYou();
+  });
   $("for-you-refresh")?.addEventListener("click", () => { void refreshForYou(); });
   onAttentionRead(({ redraw }) => {
     if (redraw) redraws += 1;

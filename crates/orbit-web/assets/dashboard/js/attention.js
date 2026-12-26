@@ -37,6 +37,7 @@ import {
   severityPill,
 } from './attention-actions.js';
 import { attentionRowText } from './attention-words.js';
+import { phoneRows } from './list-row.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -376,27 +377,37 @@ function queueRowNode(item) {
   const cue = actionCue(item);
   const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
   if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
-
-  const head = el("span", { class: "attention-row-head" }, [
-    severityPill(item.severity),
-    el("span", { class: "attention-kind mono", text: item.kind || "-" }),
-    ref ? el("span", { class: "attention-ref mono", text: ref.value }) : null,
-    ageNode,
-  ]);
+  // A phone's row names a task only; other ids are on the opened item.
+  const refNode = ref && (!phoneRows.matches || ref.key === "task_id") ? el("span", { class: "attention-ref mono", text: ref.value }) : null;
+  const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
+  const cueNode = cue ? el("span", { class: "attention-cue", text: cue }) : null;
   const text = attentionRowText(item);
   // The detail opens with the reason: a row that says the same hides it then.
   const words = el("span", { class: text === String(item.reason || "").trim() ? "attention-preview is-reason" : "attention-preview", text });
-  const sub = el("span", { class: "attention-row-meta" }, [
-    scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null,
-    item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
-    cue ? el("span", { class: "attention-cue", text: cue }) : null,
-  ]);
 
-  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, [
-    head,
-    words,
-    sub,
-  ]);
+  // A phone's row starts with what happened; the kind and the task's title are
+  // on the opened item.
+  const parts = phoneRows.matches
+    ? [
+      el("span", { class: "attention-row-lead" }, [words, ageNode]),
+      el("span", { class: "attention-row-meta" }, [severityPill(item.severity), refNode, scopeNode, cueNode]),
+    ]
+    : [
+      el("span", { class: "attention-row-head" }, [
+        severityPill(item.severity),
+        el("span", { class: "attention-kind mono", text: item.kind || "-" }),
+        refNode,
+        ageNode,
+      ]),
+      words,
+      el("span", { class: "attention-row-meta" }, [
+        scopeNode,
+        item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+        cueNode,
+      ]),
+    ];
+
+  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, parts);
   button.dataset.item = item.id;
   button.setAttribute("aria-controls", "attention-detail");
   button.addEventListener("click", (event) => selectItem(item.id, event.detail === 0));
@@ -669,7 +680,7 @@ function renderBody() {
   });
   const triage = el("div", { class: "attention-triage" }, [queue, detail]);
   triage.dataset.key = "attention-triage";
-  triage.dataset.hash = JSON.stringify(items);
+  triage.dataset.hash = JSON.stringify([phoneRows.matches, items]);
   nodes.push(triage);
 
   applySelection(triage);
@@ -690,4 +701,5 @@ export function wireAttentionPanel() {
   const meta = $("attention-meta");
   if (meta) meta.after(pinnedInfoHint(PANEL_HINT));
   NARROW_LAYOUT.addEventListener("change", () => applySelection());
+  phoneRows.addEventListener("change", () => renderAttention());
 }

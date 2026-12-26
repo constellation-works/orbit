@@ -127,19 +127,24 @@
 .for-you-gaps-line { color: var(--warn-fg); font: var(--text-sm)/1.4 var(--font-sans); }
 .for-you-gaps > .attention-degraded-list { margin: 0 0 var(--space-12); }
 
+/* The closing lines: a sentence on the left, the page it leads to on the
+   right. A long sentence wraps; the page's name stays whole. */
+.for-you-closing { display: flex; flex-direction: column; }
 .for-you-rest {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-12);
   min-height: 44px;
-  padding: 0 var(--space-16);
+  padding: var(--space-8) var(--space-16);
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--hair);
   color: var(--fg-dim);
   font: var(--text-sm)/1.4 var(--font-sans);
   text-decoration: none;
 }
-.for-you-rest-target { color: var(--accent); }
+.for-you-rest > :first-child { min-width: 0; }
+.for-you-rest-target { flex: none; color: var(--accent); }
 .for-you-rest:hover .for-you-rest-target { text-decoration: underline; }
 .for-you-rest:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 

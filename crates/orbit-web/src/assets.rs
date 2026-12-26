@@ -507,6 +507,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/for-you.js"),
     ),
     (
+        "/static/js/for-you-closing.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-closing.js"),
+    ),
+    (
         "/static/js/log-tail.js",
         JS,
         include_bytes!("../assets/dashboard/js/log-tail.js"),

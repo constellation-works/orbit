@@ -182,12 +182,33 @@ function flightRow(run, workspaceId) {
   return link;
 }
 
-/// The section at the top of the card.
-export function drainPhoneNow(payload, scope) {
+// When each readiness answer arrived: what it says was last known then, however
+// often and however late it is drawn.
+const arrivedAt = new WeakMap();
+
+/// Note that `payload` has just arrived.
+export function noteDrainAnswer(payload) {
+  if (payload && !arrivedAt.has(payload)) arrivedAt.set(payload, new Date().toISOString());
+}
+
+// The sentence from what is held for this card and state, which it remembers
+// for a later read that does not answer.
+function say(payload, scope) {
   const read = readScope(payload, scope);
   const known = facts.key === read.key ? facts : emptyFacts(read.key);
-  const { state, text, detail } = sentence(payload, known);
-  lastSaid = { card: read.card, state, at: new Date().toISOString() };
+  const words = sentence(payload, known);
+  lastSaid = { card: read.card, state: words.state, at: arrivedAt.get(payload) };
+  return { words, known };
+}
+
+/// The words the card leads with, for a view that says how the drain is.
+export function drainSentence(payload, scope) {
+  return say(payload, scope).words;
+}
+
+/// The section at the top of the card.
+export function drainPhoneNow(payload, scope) {
+  const { words: { state, text, detail }, known } = say(payload, scope);
   const line = el("p", { class: "drain-sentence", text });
   line.dataset.state = state;
   const section = el("div", { class: "drain-now" }, [
@@ -226,11 +247,22 @@ async function readLastEnd(read, job) {
 /// `repaint`. Only for the Drain page on screen, and no more often than the
 /// page refreshes.
 export function refreshDrainPhoneFacts(payload, scope, repaint) {
-  if (!drainOnPhone() || !drainPageShown() || payload?.host_unreachable || (!scope && isAggregateView())) return;
+  if (drainOnPhone() && drainPageShown()) refreshDrainSentenceFacts(payload, scope, repaint);
+}
+
+/// The same reads for a view that shows the sentence outside the card.
+export function refreshDrainSentenceFacts(payload, scope, repaint) {
+  if (document.hidden || payload?.host_unreachable || (!scope && isAggregateView())) return;
   const read = readScope(payload, scope);
   if (facts.key !== read.key) facts = emptyFacts(read.key);
-  if (flight === read.key || Date.now() - facts.readAt < REFRESH_INTERVAL_MS) return;
-  flight = read.key;
+  // A second view of the same card waits for the read already under way.
+  if (flight?.key === read.key) {
+    void flight.done.then(() => {
+      if (read.isCurrent()) repaint();
+    });
+    return;
+  }
+  if (Date.now() - facts.readAt < REFRESH_INTERVAL_MS) return;
   const mine = facts;
   mine.readAt = Date.now();
   const active = read.get("/api/job-runs", "state=active&limit=200").then(page => {
@@ -249,21 +281,28 @@ export function refreshDrainPhoneFacts(payload, scope, repaint) {
     mine.last = undefined;
     console.error(error);
   });
-  void Promise.all([active, last]).then(() => {
-    if (facts === mine && read.isCurrent()) repaint();
-  }).finally(() => {
-    if (flight === read.key) flight = null;
+  const done = Promise.all([active, last]).finally(() => {
+    if (flight?.done === done) flight = null;
   });
+  flight = { key: read.key, done };
+  void done.then(() => {
+    if (facts === mine && read.isCurrent()) repaint();
+  });
+}
+
+/// What is said of a card whose readiness read did not answer.
+export function drainUnansweredWords(error, hostName, workspaceId) {
+  const known = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown"
+    ? ` At ${readTime(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
+    : " Whether it is draining is not known.";
+  return `${readFailureCause(error)}${known} ${error?.remedy || READ_RETRIES}`;
 }
 
 /// The readiness read did not answer: the sentence says so, and what it last
 /// knew, in place of a state that may have changed.
 export function drainPhoneUnanswered(body, error, hostName, workspaceId) {
   if (!drainOnPhone() || !body) return;
-  const known = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown"
-    ? ` At ${readTime(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
-    : " Whether it is draining is not known.";
-  const line = el("p", { class: "drain-sentence", text: `${readFailureCause(error)}${known} ${error?.remedy || READ_RETRIES}` });
+  const line = el("p", { class: "drain-sentence", text: drainUnansweredWords(error, hostName, workspaceId) });
   line.dataset.state = "unknown";
   const section = el("div", { class: "drain-now" }, [line]);
   // The sentence leads, above the panel's own note of the failed refresh.
