@@ -63,6 +63,12 @@ export function listPair(label, children) {
 
 const CONTROLS = "button, a[href], input, select, textarea, summary";
 
+// A control's kind is its tag and first class. A rebuilt row can gain or lose a
+// control before the focused one (a `Used by` link, say), so the control is
+// found among the row's controls of its own kind, not by its place among all.
+const kindOf = (node) => `${node.tagName} ${String(node.className || "").split(/\s+/)[0]}`;
+const controlsOfKind = (row, kind) => Array.from(row.querySelectorAll(CONTROLS)).filter((node) => kindOf(node) === kind);
+
 /// Call before a view rebuilds its rows, and call the result afterwards: the
 /// control that held the focus takes it back, or its row does.
 export function holdRowFocus(container) {
@@ -70,12 +76,13 @@ export function holdRowFocus(container) {
   const row = container.contains(active) ? active.closest("[data-list-row]") : null;
   if (!row) return () => {};
   const key = row.dataset.listRow;
-  const at = Array.from(row.querySelectorAll(CONTROLS)).indexOf(active);
+  const kind = kindOf(active);
+  const at = controlsOfKind(row, kind).indexOf(active);
   return () => {
     if (document.activeElement !== document.body && document.activeElement !== active) return;
     const next = Array.from(container.querySelectorAll("[data-list-row]")).find((node) => node.dataset.listRow === key);
     if (!next) return;
-    const control = next.querySelectorAll(CONTROLS)[at];
+    const control = controlsOfKind(next, kind)[at];
     const target = control && !control.disabled ? control : next.querySelector(".list-row-toggle");
     target?.focus({ preventScroll: true });
   };
