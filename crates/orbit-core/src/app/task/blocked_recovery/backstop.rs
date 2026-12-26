@@ -35,7 +35,7 @@ use crate::app::task::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
 use crate::app::task::final_recovery::{
-    apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
+    apply_final_recovery, final_recovery_revision, final_recovery_revision_after, first_sentences,
 };
 use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
 use crate::runtime::Base;
@@ -424,9 +424,12 @@ pub(crate) fn apply_blocked_task_recovery(
             summary,
             act,
         } => FinalRecoveryDecision::Escalate {
+            // The card keeps the diagnosis's own opening. Taken before the
+            // retained-candidate line joins the diagnosis, so that line reaches
+            // only the operator detail.
+            summary: summary.or_else(|| Some(first_sentences(&diagnosis).to_string())),
             diagnosis: with_line(&diagnosis, &episode_candidate(rt, input).summary()),
             human_action,
-            summary,
             act,
         },
         decision => decision,

@@ -65,6 +65,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::app::run::held_refusal;
+use crate::app::run::log_best_effort;
 use crate::app::run::plan_job_run_resume;
 use crate::app::run::read_run_state;
 use crate::app::run::reconcile_stale_job_runs;
@@ -618,7 +619,7 @@ fn audit_orphan_adoption(rt: &Stored, run: &JobRun, drain_run_id: &str, decision
     if let (Some(arguments), Value::Object(decision)) = (arguments.as_object_mut(), decision) {
         arguments.extend(decision);
     }
-    super::log_best_effort(
+    log_best_effort(
         "record orphan adoption audit",
         &run.run_id,
         record_pipeline_audit(

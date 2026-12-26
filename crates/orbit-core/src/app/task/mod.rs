@@ -401,7 +401,8 @@ pub(crate) use query::{
 };
 pub(crate) use query::{
     list_task_metadata_by_tags, list_task_metadata_with_any_tag, observe_dependency_status_index,
-    observe_task_metadata_for_ids, resolve_dependency_task, warning_prerequisite_is_done,
+    observe_dependency_task, observe_task_metadata_for_ids, resolve_dependency_task,
+    warning_prerequisite_is_done,
 };
 pub(crate) use readiness_waiver::{
     readiness_waiver_history, refuse_filed_readiness_waiver, refuse_unauthorized_readiness_waiver,

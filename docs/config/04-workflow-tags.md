@@ -424,7 +424,7 @@ Each `task_pilot` dispatch in a workspace that maps notes records an `activity.p
 
 ## Hold proposals for a person
 
-List a tag here, and no automation approves a proposal carrying it. A person reads it and decides.
+List a tag here, and no drain, CI sweep, resident or act council approves a proposal carrying it. It waits until a person, or a session that may approve work, approves it.
 
 ```toml
 [workflow]
@@ -433,7 +433,7 @@ approval_hold_tags = ["security"]
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.approval_hold_tags` | `["security"]` | Tags whose `proposed` tasks no `--approve-proposed` drain, CI sweep or resident approves, however clean the pilot's assessment. `[]` holds no tag |
+| `workflow.approval_hold_tags` | `["security"]` | Tags whose `proposed` tasks no `--approve-proposed` drain, CI sweep, resident or act council approves, however clean the pilot's assessment. `[]` holds no tag |
 
 Tags match trimmed and ignoring case. A blank entry is a config error.
 
@@ -441,7 +441,7 @@ Tags match trimmed and ignoring case. A blank entry is a config error.
 
 Approve it. The tag can stay: a task in the backlog is not affected, and a drain takes it like any other. Nobody is asked twice.
 
-Any approval that does not come from a drain, a CI sweep or a resident works as before.
+Any approval that does not come from a drain, a CI sweep, a resident or an act council works as before.
 
 ### What the hold does
 
@@ -449,6 +449,7 @@ Any approval that does not come from a drain, a CI sweep or a resident works as 
 - **Still assessed.** A drain sends no pilot for a held proposal. The task-pilot routine and an explicit pilot assess it as usual.
 - **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
 - **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
+- **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal, move it elsewhere or remove the tag waits for your press, whatever the approval table says. This holds for `no-drain` and `no-auto-approve` too.
 - **Short in the pull request.** The PR carries the title and the execution summary, not the description or criteria. See [Keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request).
 - **Not closed on its own.** Orbit archives a verified-as-fixed finding only when no listed tag is on it.
 

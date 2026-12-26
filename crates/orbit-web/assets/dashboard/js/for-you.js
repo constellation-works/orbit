@@ -451,6 +451,18 @@ function waitingNodes(waiting) {
   ].filter(Boolean);
 }
 
+/// The workspace all the tasks behind a line wait in, or none where they differ.
+function sharedWorkspace(waiting) {
+  const [first, ...rest] = waiting.map((member) => member.lead.workspace);
+  return rest.every((workspace) => workspace?.id === first?.id) ? first : null;
+}
+
+/// `item` as a link to the task it waits for binds it: in that task's workspace,
+/// which the cause names where it is not the item's own.
+function awaitedIn(item, task) {
+  return task.workspace_id ? { ...item, workspace: { id: task.workspace_id } } : item;
+}
+
 /// One line. On its own it says its sentence; in a group its head has said it,
 /// and the line is a row that starts with what it is about. A line without a
 /// title keeps its action beside the sentence.
@@ -460,7 +472,7 @@ function lineNode(line, grouped = false) {
   // A line for a shared cause is about the task waited for, not the first waiting.
   const { title, prefix } = attentionSubject(cause ? { task: cause.task } : lead);
   // Its sentence names that task, so the facts name none.
-  const about = cause ? { ...lead, refs: {}, expires_at: null } : lead;
+  const about = cause ? { ...lead, refs: {}, expires_at: null, workspace: sharedWorkspace(line.waiting) } : lead;
   const place = lead.workspace?.name || lead.host?.name || lead.id;
   const facts = factNodes(about, prefix, open ? 0 : others.length);
   const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
@@ -479,7 +491,9 @@ function lineNode(line, grouped = false) {
     detail.append(...others.map((item) => otherNode(item)));
   }
   let action = open ? null : actionNode(lead);
-  if (cause) action = actionNode(lead, { label: "Open task", hash: `#tasks/${encodeURIComponent(cause.task.task_id)}` });
+  if (cause) {
+    action = actionNode(awaitedIn(lead, cause.task), { label: "Open task", hash: `#tasks/${encodeURIComponent(cause.task.task_id)}` });
+  }
   const node = el(grouped ? "li" : "article", { class: `for-you-item severity-${line.severity || "low"}${compact ? " compact" : ""}` }, [
     grouped ? toggle : el("h2", { class: "for-you-head" }, [toggle]),
     compact ? action : el("div", { class: "for-you-foot" }, [factsNode, action].filter(Boolean)),

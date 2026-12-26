@@ -229,15 +229,6 @@ pub(super) struct ScheduleState {
 }
 
 impl ScheduleState {
-    /// Put task `index` back in the pending queue at its dispatch position.
-    fn requeue(&mut self, index: usize) {
-        let rank = &self.dispatch_rank;
-        let position = self
-            .pending
-            .partition_point(|other| rank[*other] < rank[index]);
-        self.pending.insert(position, index);
-    }
-
     pub(super) fn new(admission: &ForecastAdmission) -> Self {
         let len = admission.len();
         Self {
@@ -271,6 +262,15 @@ impl ScheduleState {
             filed: vec![false; len],
             detection_wait: 0.0,
         }
+    }
+
+    /// Put task `index` back in the pending queue at its dispatch position.
+    fn requeue(&mut self, index: usize) {
+        let rank = &self.dispatch_rank;
+        let position = self
+            .pending
+            .partition_point(|other| rank[*other] < rank[index]);
+        self.pending.insert(position, index);
     }
 }
 

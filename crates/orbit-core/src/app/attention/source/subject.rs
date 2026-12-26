@@ -27,6 +27,7 @@ use crate::app::task::pilot::pilot_admission_hold_in;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
 use crate::app::task::triage_candidacy;
 use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(in crate::app::attention) struct Subject<'a> {
     pub(in crate::app::attention) runtime: &'a Run,
@@ -352,14 +353,45 @@ pub(super) fn derive_subject_kind(
     )))
 }
 
-/// A task a cause names, titled when it is one of the open `tasks`.
-fn cause_task(tasks: &[Task], task_id: &str) -> AttentionCauseTask {
-    AttentionCauseTask {
+/// A task a cause names, titled while it is open. It may belong to another
+/// workspace of this host, so one that is not among this workspace's open
+/// `tasks` is resolved through its registered owner.
+fn cause_task(subject: &Subject<'_>, tasks: &[Task], task_id: &str) -> AttentionCauseTask {
+    let mut named = AttentionCauseTask {
         task_id: task_id.to_string(),
-        title: tasks
-            .iter()
-            .find(|task| task.id == task_id)
-            .map(|task| task.title.clone()),
+        title: None,
+        workspace_id: None,
+    };
+    if let Some(open) = tasks.iter().find(|task| task.id == task_id) {
+        named.title = Some(open.title.clone());
+        return named;
+    }
+    let stored = subject.runtime.stored();
+    match task::observe_dependency_task(stored, task_id) {
+        Ok(Some((found, partition))) => {
+            named.title = (!found.status.is_terminal()).then_some(found.title);
+            named.workspace_id = partition
+                .filter(|partition| !stored.base().serves_workspace(partition))
+                .map(|partition| workspace_of_partition(stored, partition));
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, task_id, "attention could not read an awaited task"),
+    }
+    named
+}
+
+/// The id the items and pages of a task partition's workspace go by, or the
+/// partition id where no catalog names another.
+fn workspace_of_partition(stored: &Stored, partition: String) -> String {
+    let Some(catalog) = stored.workspace_catalog() else {
+        return partition;
+    };
+    match catalog.workspace_of_task_partition(&partition) {
+        Ok(found) => found.unwrap_or(partition),
+        Err(error) => {
+            tracing::warn!(%error, "attention could not name an awaited task's workspace");
+            partition
+        }
     }
 }
 
@@ -496,7 +528,7 @@ fn derive_pilot_hold(
         .then(|| assessment?["duplicate_of"]["task_id"].as_str())
         .flatten()
         .filter(|id| is_valid_orb_task_id(id))
-        .map(|id| cause_task(tasks, id));
+        .map(|id| cause_task(subject, tasks, id));
     let source = reason
         .or(assessment_reason)
         .or_else(|| entry.and_then(|entry| entry.note.clone()))
@@ -600,7 +632,7 @@ fn derive_blocked(
             .map(|readiness| readiness.unmet(task))
             .unwrap_or_default()
             .iter()
-            .map(|id| cause_task(tasks, id))
+            .map(|id| cause_task(subject, tasks, id))
             .collect(),
         ..Default::default()
     }

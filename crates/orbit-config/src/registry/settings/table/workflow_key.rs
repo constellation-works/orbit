@@ -358,7 +358,7 @@ macro_rules! with_workflow_keys {
     },
     workflow_approval_hold_tags: Vec<String> => Vec<String> {
         key: "workflow.approval_hold_tags", value_type: "array<string>",
-        description: "Tags whose proposals only a person approves, never a drain or a resident.",
+        description: "Tags whose proposals no drain, CI sweep, resident or act council approves.",
         section: ConfigSection::Delivery, order: 73,
         allowed: format("task tags, matched ignoring case"),
         detail: "An empty list holds no tag. Approving a held task releases it.",
