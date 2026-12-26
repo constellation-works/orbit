@@ -417,6 +417,25 @@ Routine toggles require one concrete workspace; clock controls also require the 
 
 Jobs › Catalogue combines routine targets with recent job runs, filtered to the jobs the server reports as manual-runnable (`manual_runnable` on `GET /api/jobs`). Automation has only Routines and Auto-tasks. An operator session can use **Run** on a sweep or other no-input catalog job; `POST /api/jobs/:id/run?workspace=…` resolves the id from the catalog only, records dashboard provenance, and returns the run id and queued/submitted state. A file with the same name in the server's working directory cannot replace the catalog definition. The CLI's `orbit run job <path>` continues to accept direct YAML paths. The pane shows the receipt or server error and refreshes recent runs after submission. Pausing a routine does not disable manual Run. Delivery and other jobs that need a task id or delivery window do not appear in the Catalogue at all — they are started through Ship or Drain and their runs stay visible in Live and History; the same server decision refuses them on the manual run route. The Jobs "N failing" badge counts only the manual-runnable jobs the Catalogue shows. Read-only sessions see the authorization reason, and each job retains a copyable CLI command.
 
+**A list row on a phone.** At 760px and below Auto-tasks, Jobs › Catalogue and Routines draw each
+definition or job as a row of two lines that opens in place; above that they keep their columns.
+Line one is the name, in at most two lines, with one figure or state on its right; line two is one
+line of facts, cut at its end. The two lines are one button (`aria-expanded`, at least 44px), with
+no link or control inside it. The opened row holds everything the wide row and its Details hold, one
+label and its value per row, with every action at 44px. Words take the text face; code type is for
+ids, times and commands. A row starts closed and stays as the reader left it, and keeps the focus,
+when the page reads again. A stall, a tripped breaker or a run of failures is said in words, in
+full, on the closed row.
+
+- **Auto-tasks:** the figure is when the definition next mints, or `off` or `stalled`; the facts are
+  its trigger and priority. The four figures above the list are one line (`15 of 17 on · next in
+  25 min · 2 open duplicates`), the panel header's count is left out, and `Showing N of M` appears
+  only while the field filters.
+- **Catalogue:** the figure is the state and age of the last run; the facts are how many run now and
+  what schedules it.
+- **Routines:** the figure is the next fire, or `paused`, `blocked`, `tripped` or `stalled`; the
+  facts are the cadence and the job.
+
 **Replay run** uses the same `job.run` operator capability and requires an explicit workspace. `POST /api/runs/:id/replay?workspace=…` accepts an optional `claim_token` body field, checks workspace and drain admission, and returns `{run_id, state}` as soon as a detached replay is persisted. Jobs › History navigates to that run for progress while every step executes again against the current catalog definition. Recorded `completion: done` input also requires the completion capability; a read-only session cannot reuse that authority by replaying a historical run.
 
 Run detail's Events tab opens on the newest page, in chronological order, and labels the displayed range and total count. **Load earlier** pages backward; **Newest events** returns to the end. Refresh preserves the selected page's distance from the tail. Event times include seconds and the local time zone, with a date on the first row and each day change. Columns are time, kind, agent and detail; `event_type` has no column because it is the dotted spelling of the kind. The supervisor's activity samples repeat the agent's newest message every interval its output grows, so consecutive samples carrying one message fold into a single row with their time range, a count and the observed-bytes range only when they share a nonempty invocation parent, agent identity and provider. A sample with no message keeps the previous one only within that group. Samples from different invocations or without a parent identity remain separate, preserving each agent and its byte counter. Each detail is a one-line preview that opens to every field on its own line and stays open across refreshes.

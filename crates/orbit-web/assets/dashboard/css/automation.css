@@ -195,7 +195,8 @@ body.operations-active .rail {
    (matching the Hosts table pattern). Keep the 12px card gutters outside the
    tracks so the 44px switch track stays intact and hairlines span edge to
    edge. */
-@media (min-width: 721px) {
+/* Below this the rows are two-line list rows (list-row.js). */
+@media (min-width: 761px) {
   #auto-tasks-body .operation-group:not(.inactive-plugin-group),
   #jobs-body .operation-group {
     display: grid;
