@@ -5,9 +5,7 @@
 //! Tier: core. Names: task.
 
 mod agent;
-mod auto;
 mod binding;
-mod cancel_request;
 mod catalog;
 mod catalog_command;
 mod claimed;
@@ -17,31 +15,24 @@ mod detail;
 mod failure;
 mod history;
 mod inspection;
-mod job;
 mod leaves;
 mod lineage;
 mod locate;
 mod lock_holders;
 mod logs;
 mod metrics;
-mod pilot_submit;
 mod pipeline;
-mod pipeline_command;
 mod port;
 mod read;
 mod record;
 mod reliability;
 mod resume;
 mod review_hold;
-mod script;
 mod show;
-mod standing_drain_keeper;
-mod submission;
+mod submit;
 mod summary;
 mod task_labels;
 mod task_port;
-mod triage_submit;
-mod workflow;
 
 use std::marker::PhantomData;
 
@@ -66,7 +57,6 @@ pub(crate) use binding::{
     admit_submission_binding, plugin_call_binding, recheck_plugin_call_binding,
     require_operator_dispatch,
 };
-pub use cancel_request::{JobRunCancelOptions, JobRunCancelRequest};
 #[cfg(test)]
 pub(crate) use catalog::set_grant_classification_override;
 pub(crate) use catalog::{
@@ -104,9 +94,6 @@ pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
 };
-pub use job::{
-    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
-};
 pub use leaves::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 pub use locate::{LookupError, RunLookup, admit_dashboard_replay};
 pub use logs::{LogFollower, LogSnapshot};
@@ -118,9 +105,6 @@ pub use metrics::{
     OrchestrationSummary, OutcomeCounts, Rate, RatioSummary, RecoveryReliability,
     ReliabilityWindow, RuntimeReliability, TaskTokenSpend, TaskTokenTotals, TokenInputSummary,
 };
-#[cfg(not(feature = "test-support"))]
-pub(crate) use pilot_submit::submit_explicit_task_pilot;
-pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
 pub use pipeline::ScriptGrantOverview;
 pub use pipeline::V2JobRunResult;
 #[cfg(not(feature = "test-support"))]
@@ -176,7 +160,6 @@ pub use pipeline::{
 pub(crate) use pipeline::{grant_script_from_dashboard, script_grant_overview};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pipeline::{replay_job_run_with_claim, submit_replay_run};
-pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
 pub(crate) use port::admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
 pub(crate) use port::auto_concurrency_port::JobAutoConcurrencyPort;
 pub(crate) use port::auto_task_port::JobAutoTaskPort;
@@ -302,14 +285,25 @@ pub(crate) use review_hold::{
     current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
     settle_merged_command,
 };
-pub use script::DashboardScriptGrant;
 pub use show::{RunDetail, ShownRun, WaitingTasks};
+pub use submit::DashboardScriptGrant;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
-pub(crate) use standing_drain_keeper::{
+pub(crate) use submit::standing_drain_keeper_view;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use submit::submit_explicit_task_pilot;
+pub use submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
+pub use submit::{
+    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
+};
+pub use submit::{JobRunCancelOptions, JobRunCancelRequest};
+pub(crate) use submit::{
     KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,
     standing_drain_work_waiting,
 };
+pub(crate) use submit::{answer_pipeline_wait_check, validate_resident_job_call};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
+pub(crate) use submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
 pub(crate) use task_port::TaskPort;
 pub(crate) use task_port::job_run_stage;
 pub(crate) use task_port::{
@@ -320,11 +314,6 @@ pub(crate) use task_port::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use task_port::{delivery_attention, delivery_attention_map};
 pub(crate) use task_port::{job_run_worktree, local_run_branches, recorded_run_worktree};
-pub use triage_submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use triage_submit::{
-    escalation_triage_eligibility_json, submit_explicit_escalation_triage,
-};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
@@ -349,9 +338,6 @@ pub use port::pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pipeline::auto_drain_submission_receipt;
@@ -402,13 +388,16 @@ pub use resume::with_merge_quota_recovery_time;
 pub use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use standing_drain_keeper::standing_drain_keeper_view;
+pub use submit::standing_drain_keeper_view;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use submit::submit_explicit_task_pilot;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use task_port::{delivery_attention, delivery_attention_map, with_review_read_budget_for_test};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
 
 /// The job a follower drain runs. Run records persist this string, so its
 /// value never changes.

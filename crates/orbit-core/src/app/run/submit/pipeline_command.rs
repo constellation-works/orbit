@@ -7,13 +7,16 @@ use orbit_types::identity::normalize_optional_attribution_label;
 use orbit_types::workflow::{JobRunTrigger, RESIDENT_CYCLE_JOB, is_drain_job};
 use serde_json::{Value, json};
 
-use super::catalog::{
+use crate::app::run::catalog::{
     parse_optional_poll_interval_seconds, parse_optional_timeout_seconds, parse_string_array_field,
     require_object_field,
 };
-use super::{Command, Operation};
 use crate::app::run::normalize_pipeline_wait_poll_interval;
 use crate::app::run::normalize_pipeline_wait_timeout;
+use crate::app::run::pipeline::{
+    PipelineWaitResult, pipeline_wait_runs_settled, record_pipeline_wait_started,
+    settle_pipeline_wait, wait_pipeline_runs_through_broker,
+};
 use crate::app::run::submit_catalog_job_run_with_priority;
 use crate::app::run::submit_child_pipeline_run;
 use crate::app::run::wait_pipeline_runs;
@@ -21,6 +24,9 @@ use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelOptions,
     JobRunCancelRequest, JobRunCancelResultProfile, PipelineSubmissionProfile, SubmissionKind,
     submission_notices,
+};
+use crate::app::run::{
+    Command, Operation, load_v2_job_asset_by_name, show_job_run_observed, stale_job_run_candidates,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
 use crate::runtime::Host;
@@ -67,7 +73,7 @@ impl<'a> Command<'a, Value> {
             // status check, and this process only sleeps between them.
             #[cfg(unix)]
             if let Some(socket) = runtime.base().env().orbit_plugin_broker() {
-                return serde_json::to_value(super::pipeline::wait_pipeline_runs_through_broker(
+                return serde_json::to_value(wait_pipeline_runs_through_broker(
                     runtime,
                     std::path::Path::new(socket),
                     &run_ids,
@@ -122,7 +128,7 @@ pub(crate) fn validate_resident_job_call(
 ) -> Result<(), OrbitError> {
     if tool == OrbitBuiltinAction::PipelineCancel.tool_name() {
         let run_id = confirmed_cancel_run_id(input)?;
-        let run = super::show_job_run_observed(runtime.stored(), &run_id)?;
+        let run = show_job_run_observed(runtime.stored(), &run_id)?;
         require_resident_job(&run.job_id)?;
     } else {
         validate_resident_invoke(runtime, input)?;
@@ -164,7 +170,7 @@ fn validate_resident_invoke(runtime: &Host, input: &Value) -> Result<(), OrbitEr
             ));
         }
     }
-    let (path, spec) = super::load_v2_job_asset_by_name(runtime, &job_name)?;
+    let (path, spec) = load_v2_job_asset_by_name(runtime, &job_name)?;
     let job = JobCatalogEntry {
         job_id: job_name,
         path,
@@ -304,18 +310,18 @@ pub(crate) fn answer_pipeline_wait_check(
     let deadline_passed = flag("deadline_passed")?;
     let stored = runtime.stored();
     if first {
-        super::pipeline::record_pipeline_wait_started(stored, actor, &run_ids, timeout_seconds)?;
+        record_pipeline_wait_started(stored, actor, &run_ids, timeout_seconds)?;
     }
-    if !super::pipeline::pipeline_wait_runs_settled(stored, &run_ids)? {
-        for run_id in super::stale_job_run_candidates(stored)? {
+    if !pipeline_wait_runs_settled(stored, &run_ids)? {
+        for run_id in stale_job_run_candidates(stored)? {
             finalize_stale(&run_id);
         }
     }
     Ok(
-        match super::pipeline::settle_pipeline_wait(stored, &run_ids, deadline_passed, actor)? {
+        match settle_pipeline_wait(stored, &run_ids, deadline_passed, actor)? {
             Some(readout) => json!({
                 "settled": true,
-                "result": super::pipeline::PipelineWaitResult::from(readout),
+                "result": PipelineWaitResult::from(readout),
             }),
             None => json!({"settled": false}),
         },

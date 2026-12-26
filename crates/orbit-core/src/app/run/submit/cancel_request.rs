@@ -3,10 +3,12 @@
 //!
 //! A run is host-local execution, so an operator may cancel one on any
 //! checkout, a replica included; what a resident may cancel is decided by its
-//! grant ([`super::validate_resident_job_call`]) before a request is built.
+//! grant ([`crate::app::run::validate_resident_job_call`]) before a request is built.
 
-use super::{JobRunCancelResult, cancel_job_run_with_options_and_policy, cancel_queued_job_run};
 use crate::OrbitError;
+use crate::app::run::{
+    JobRunCancelResult, cancel_job_run_with_options_and_policy, cancel_queued_job_run,
+};
 use crate::runtime::Run;
 
 /// What a surface asks of a cancel, before it is checked.
@@ -39,7 +41,7 @@ impl<'a> JobRunCancelRequest<'a> {
     }
 
     /// Cancel `run_id`, recording `actor` and `source` as its provenance.
-    pub(super) fn run(
+    pub(in crate::app::run) fn run(
         self,
         rt: &Run,
         run_id: &str,

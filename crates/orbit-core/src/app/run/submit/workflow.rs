@@ -6,15 +6,11 @@ use orbit_types::workflow::{JobRun, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::catalog::{parse_optional_string_array_field, parse_string_array_field};
-use super::{
-    Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
-    RunListProfile,
-};
 use crate::ShipMode;
 use crate::app::run::CompletionPolicy;
 use crate::app::run::activity_invocation_evidence;
 use crate::app::run::agent_invoke_result;
+use crate::app::run::catalog::{parse_optional_string_array_field, parse_string_array_field};
 use crate::app::run::list_job_runs;
 use crate::app::run::read_job_run_list_states;
 use crate::app::run::read_run_state;
@@ -26,6 +22,10 @@ use crate::app::run::submit_resume_run;
 use crate::app::run::{
     ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
     run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+};
+use crate::app::run::{
+    Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
+    RunListProfile, RunPullDrainSource, read_run_pull_drain_evidence,
 };
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::task::land_task_pull_request;
@@ -177,7 +177,7 @@ fn ship(
 }
 
 /// The optional `review` layer a ship or drain start adds [ORB-16572].
-pub(super) fn review_layer(
+pub(in crate::app::run) fn review_layer(
     input: &Value,
 ) -> Result<Option<orbit_types::workflow::ReviewLayer>, OrbitError> {
     optional_string(input, "review")?
@@ -243,8 +243,8 @@ fn show(runtime: &Run, input: Value, observed: bool) -> Result<Value, OrbitError
         .collect_run_tag_instructions(&run.run_id)
         .unwrap_or_else(|_| RunTagInstructions::unavailable())
         .to_json();
-    let pull = super::read_run_pull_drain_evidence(
-        super::RunPullDrainSource::Registered(runtime),
+    let pull = read_run_pull_drain_evidence(
+        RunPullDrainSource::Registered(runtime),
         &run.run_id,
         state.as_ref(),
     );
