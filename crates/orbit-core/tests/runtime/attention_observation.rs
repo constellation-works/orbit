@@ -864,6 +864,113 @@ fn attention_names_what_a_stopped_task_waits_for() {
     );
 }
 
+/// When the dependency status index cannot be read, a blocked item is
+/// still returned but its cause is incomplete, and the response must say
+/// so — for a blocked-only read and for an all-kinds read alike.
+fn blocked_attention_reports_incomplete_causes_when_dependencies_unreadable() {
+    let (_root, runtime) = attention_runtime();
+    let dependency = add_named_task(&runtime, "Ship the parser", TaskStatus::Backlog);
+    let done = add_named_task(&runtime, "Finished work", TaskStatus::InProgress);
+    task::update_task_with_identity(
+        &runtime,
+        &done,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    settle_task(&runtime, &done);
+    let blocked = add_task_with(
+        &runtime,
+        "Use the parser",
+        TaskStatus::InProgress,
+        &[],
+        &[&dependency],
+    );
+    task::update_task_with_identity(
+        &runtime,
+        &blocked,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &blocked,
+            TaskAutomationUpdate {
+                append_history: vec![TaskHistoryEntry::new(
+                    Utc::now(),
+                    "system",
+                    "final_recovery_escalated",
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let before = op_kind(&runtime, "blocked");
+    let named = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["refs"]["task_id"] == blocked)
+        .unwrap_or_else(|| panic!("no blocked item before corrupting the index: {before}"))
+        .clone();
+    assert_eq!(
+        named["cause"]["dependencies"],
+        json!([{"task_id": dependency, "title": "Ship the parser"}]),
+        "{before}"
+    );
+
+    // Break only the global status projection: an invalid indexed status
+    // on a terminal row, which the open-task listing never selects.
+    let db = runtime
+        .base()
+        .global_root()
+        .join("tasks")
+        .join("index.sqlite");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE task_bundle_index SET status = 'not-a-status' WHERE task_id = ?1",
+            rusqlite::params![done],
+        )
+        .unwrap();
+
+    let assert_report = |response: &Value, ctx: &str| {
+        let item = response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == "blocked" && item["refs"]["task_id"] == blocked)
+            .unwrap_or_else(|| panic!("{ctx}: blocked item missing: {response}"));
+        assert!(
+            item["cause"]["dependencies"].is_null(),
+            "{ctx}: an unreadable index must not name dependencies: {response}"
+        );
+        let entry = response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == "blocked")
+            .unwrap_or_else(|| panic!("{ctx}: no blocked degraded entry: {response}"));
+        assert_eq!(entry["code"], "source_unavailable", "{ctx}: {response}");
+        has(&entry["message"], "causes are incomplete");
+    };
+    assert_report(&op_kind(&runtime, "blocked"), "blocked-only");
+    assert_report(
+        &call(&runtime, json!({}), &session(McpCapability::Operator)),
+        "all-kinds",
+    );
+}
+
 fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
     let (_root, runtime) = attention_runtime();
     let msg =
@@ -2589,6 +2696,7 @@ crate::scenario_table!(
     pilot_warning_distinguishes_operator_held_proposals,
     attention_reads_say_and_filter_who_each_item_waits_for,
     attention_names_what_a_stopped_task_waits_for,
+    blocked_attention_reports_incomplete_causes_when_dependencies_unreadable,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
