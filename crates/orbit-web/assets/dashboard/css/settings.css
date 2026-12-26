@@ -119,6 +119,8 @@
 .settings-readback-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-12) var(--space-16); }
 .settings-section-body + .settings-actions { border-top: 1px solid var(--hair); }
+/* A shut section's bar shuts with its rows: its bulk action never shows over hidden keys. */
+.settings-section-body[hidden] + .settings-actions { display: none; }
 
 /* ------------------------------------------------------------ the row */
 .settings-row {
