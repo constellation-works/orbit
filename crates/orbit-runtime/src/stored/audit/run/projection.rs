@@ -90,6 +90,8 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                 step.finished_at = event.timestamp;
                 step.outcome = Some(AuditStepOutcome::Skipped);
                 step.error_message = reason.clone();
+                step.error_code = None;
+                step.error_diagnostic = None;
             }
             RunTrailBody::StepDenied {
                 step_id: Some(step_id),
@@ -101,6 +103,8 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                 step.finished_at = event.timestamp;
                 step.outcome = Some(AuditStepOutcome::Denied);
                 step.error_message = reason.clone();
+                step.error_code = None;
+                step.error_diagnostic = None;
             }
             _ => {}
         }
