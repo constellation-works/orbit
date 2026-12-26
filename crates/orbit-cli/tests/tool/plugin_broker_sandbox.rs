@@ -15,34 +15,122 @@ mod authority {
     //! installed with `orbit plugin add` and called through the built binary.
     //!
     //! Most fixtures run their backend with `backend.sandbox: none`, consented
-    //! with `--grant unsandboxed`. Every rule they guard is enforced before the
-    //! backend is spawned, and an unconfined backend lets each case's positive
-    //! control run on a host that cannot nest a sandbox. Only the state-isolation
-    //! case depends on the backend sandbox itself.
-
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
-    use std::process::{ChildStdin, Output, Stdio};
-
-    use crate::child_guard::ChildGuard;
-    use std::sync::mpsc;
-    use std::time::Duration;
+    //! with `--grant unsandboxed`; only the state-isolation case relies on the
+    //! backend sandbox itself.
 
     use assert_cmd::cargo::cargo_bin_cmd;
     use orbit_common::test_env;
-    use rusqlite::Connection;
+    use orbit_core::runtime::Run;
+    use orbit_core::test_support::fixture_engine::{Dispatch, PluginBrokerHandle};
+    use orbit_core::test_support::{EngineHost, start_test_run_broker};
+    use orbit_tools::{ActivityBinding, ToolContext};
+    use orbit_types::tool::McpCapability;
+    use rusqlite::types::FromSql;
+    use rusqlite::{Connection, Params};
     use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::process::{ChildStdin, Output, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
-    use super::{fixture_crew, git_repo};
+    use super::{
+        broker_run, fixture_crew, git_repo, parse_json, words, write_executable,
+        write_plugin_source,
+    };
+    use crate::child_guard::ChildGuard;
 
     /// Every child the fixtures start is bounded: a hung command fails its test
     /// instead of stalling the suite.
     const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 
-    /// One disposable Orbit host: its home, a registered workspace, and the file
-    /// every unconfined fixture backend appends a line to when it runs.
+    const FS_SPEC: &str = "  permissions:\n    fs:\n      write: [\"{{plugin_state}}\"]\n";
+
+    const PROBE_TOOL: &str = "- name: probe\n      description: Report backend.\n      \
+         execution_kind: read_only\n      mcp_scope: workspace";
+
+    const MUTATE_TOOL: &str = "\n    - name: mutate\n      description: Mutate.\n      \
+         execution_kind: mutating\n      mcp_scope: workspace";
+
+    const PY_CALL_ROUTE: &str = r#"import array, json, os, socket, struct, sys, time
+def _recv(sock, n):
+    buf = b''
+    while len(buf) < n:
+        c = sock.recv(n - len(buf))
+        if not c: raise OSError('eof')
+        buf += c
+    return buf
+def call_route(tool, payload):
+    route, (mine, theirs) = socket.socket(fileno=4), socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        mine.settimeout(15.0) # Keep `theirs` open until reply (macOS in-flight rights).
+        route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
+        frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
+        mine.sendall(struct.pack('>I', len(frame)) + frame)
+        return json.loads(_recv(mine, struct.unpack('>I', _recv(mine, 4))[0]).decode('utf-8'))
+    finally:
+        route.detach(); mine.close()
+        try: theirs.close()
+        except OSError: pass
+"#;
+
+    const RECHECK_EXEC_BODY: &str = r#"req = json.load(sys.stdin)
+inp, binding, state = req.get('input') or {}, (req.get('context') or {}).get('binding'), os.environ['ORBIT_PLUGIN_STATE']
+if inp.get('staged'): open(os.path.join(state, inp['staged']), 'w').write('staged')
+if inp.get('go'):
+    go_path, dl = os.path.join(state, inp['go']), time.monotonic() + 30.0
+    while not os.path.exists(go_path):
+        if time.monotonic() >= dl: raise SystemExit('timed out waiting for go signal')
+        time.sleep(0.01)
+if inp.get('close_route'): os.close(4)
+tool = inp.get('route_tool') or 'orbit.run_binding.recheck'
+if 'raw_input' in inp: payload = inp['raw_input']
+else:
+    inv = inp.get('override_invocation_id')
+    if inv is None and isinstance(binding, dict): inv = binding.get('invocation_id', '')
+    payload = {'invocation_id': inv or ''}
+    if inp.get('extra_run_id'): payload['run_id'] = inp['extra_run_id']
+def safe_call(t, p):
+    try: return call_route(t, p)
+    except OSError: return {'answered': True, 'ok': True, 'output': {'verdict': 'refuse', 'reason': 'unreachable'}}
+reply, second = safe_call(tool, payload), (safe_call(tool, payload) if inp.get('second_recheck') else None)
+out = reply.get('output') if (reply.get('answered') is True and reply.get('ok') is True) else None
+committed = isinstance(out, dict) and sorted(out.keys()) == ['reason', 'verdict'] and out.get('verdict') == 'allow' and out.get('reason') == 'current'
+if committed and inp.get('commit'): open(os.path.join(state, inp['commit']), 'w').write('committed')
+print(json.dumps({'ok': True, 'output': {'reply': reply, 'second_reply': second, 'committed': committed, 'has_binding': binding is not None}}))
+"#;
+
+    const RECHECK_MCP_BODY: &str = r#"import threading
+state, saved_inv = os.environ['ORBIT_PLUGIN_STATE'], None
+for line in sys.stdin:
+    req = json.loads(line); m = req.get('method')
+    if m == 'initialize': res = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'mcpcommit', 'version': '1'}}
+    elif m == 'tools/list': res = {'tools': [{'name': 'probe', 'inputSchema': {'type': 'object'}}]}
+    elif m == 'tools/call':
+        args = (req.get('params') or {}).get('arguments') or {}
+        inv = ((req.get('params') or {}).get('_meta') or {}).get('orbit', {}).get('binding')['invocation_id']
+        mode = args.get('mode', 'current')
+        if mode == 'current': saved_inv = inv; out = {'reply': call_route('orbit.run_binding.recheck', {'invocation_id': inv})}
+        elif mode == 'replay_saved_then_current': out = {'replay_reply': call_route('orbit.run_binding.recheck', {'invocation_id': saved_inv}), 'current_reply': call_route('orbit.run_binding.recheck', {'invocation_id': inv})}
+        elif mode == 'post_call_ended':
+            pf, gf, cap = os.path.join(state, args['post_file']), os.path.join(state, args['go_file']), inv
+            def probe_after_end():
+                dl = time.monotonic() + 15.0
+                while not os.path.exists(gf) and time.monotonic() < dl: time.sleep(0.01)
+                rep, tmp = call_route('orbit.run_binding.recheck', {'invocation_id': cap}), f"{pf}.{os.getpid()}.tmp"
+                with open(tmp, 'w') as fh: json.dump(rep, fh); fh.flush(); os.fsync(fh.fileno())
+                os.replace(tmp, pf)
+            threading.Thread(target=probe_after_end, daemon=True).start(); out = {'deferred': True}
+        else: out = {}
+        res = {'content': [], 'structuredContent': out}
+    else: continue
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': res}), flush=True)
+"#;
+
+    /// One disposable Orbit host: its home, a registered workspace, and `calls`.
     struct Host {
         _temp: TempDir,
         root: PathBuf,
@@ -52,16 +140,13 @@ mod authority {
 
     impl Host {
         fn new() -> Self {
-            // `sandbox-exec` matches resolved paths, and the default macOS temp
-            // directory sits behind the `/var` symlink.
-            let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
-            Self::in_temp(temp)
+            // `sandbox-exec` matches resolved paths; macOS temp sits behind `/var`.
+            Self::in_temp(tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir"))
         }
 
-        fn in_temp(temp: tempfile::TempDir) -> Self {
+        fn in_temp(temp: TempDir) -> Self {
             let root = temp.path().canonicalize().unwrap();
-            let home = root.join("home");
-            let work = root.join("work");
+            let (home, work) = (root.join("home"), root.join("work"));
             std::fs::create_dir_all(&home).expect("home");
             git_repo::init(&work);
             let host = Self {
@@ -70,15 +155,8 @@ mod authority {
                 home,
                 work,
             };
-            host.ok(&[
-                "init",
-                "--non-interactive",
-                "--machine-name",
-                "plugin-authority",
-                "--task-prefix",
-                "TST",
-            ]);
-            host.ok(&["workspace", "init", "--name", "plugin-authority"]);
+            host.ok_cmd("init --non-interactive --machine-name plugin-authority --task-prefix TST");
+            host.ok_cmd("workspace init --name plugin-authority");
             host
         }
 
@@ -86,264 +164,164 @@ mod authority {
             self.home.join(".orbit")
         }
 
-        /// A child `orbit` pinned to this host with no inherited authority: the
-        /// test runner's own run, operator status or broker decides nothing.
-        fn orbit(&self, env: &[(&str, &str)]) -> assert_cmd::Command {
-            let mut command = cargo_bin_cmd!("orbit");
-            test_env::clear_inherited_authority(|name| {
-                command.env_remove(name);
-            });
-            command
-                .env_remove("AGENT_RUN_ID")
-                .current_dir(&self.work)
-                .env("HOME", &self.home)
-                .env("USERPROFILE", &self.home)
-                .timeout(CHILD_TIMEOUT);
-            for (name, value) in env {
-                command.env(name, value);
-            }
-            command
+        fn runtime(&self) -> Run {
+            orbit_core::composition::from_roots(&self.global(), &self.work.join(".orbit")).unwrap()
         }
 
+        /// A child `orbit` pinned to this host with no inherited authority.
         fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-            self.orbit(env).args(args).output().expect("run orbit")
+            let mut cmd = cargo_bin_cmd!("orbit");
+            test_env::clear_inherited_authority(|name| {
+                cmd.env_remove(name);
+            });
+            cmd.env_remove("AGENT_RUN_ID")
+                .current_dir(&self.work)
+                .envs([("HOME", &self.home), ("USERPROFILE", &self.home)])
+                .envs(env.iter().copied())
+                .timeout(CHILD_TIMEOUT)
+                .args(args)
+                .output()
+                .expect("run orbit")
         }
 
         fn ok(&self, args: &[&str]) -> Output {
-            let output = self.run(args, &[]);
-            assert!(output.status.success(), "orbit {args:?}: {}", text(&output));
-            output
+            let out = self.run(args, &[]);
+            assert!(out.status.success(), "orbit {args:?}: {}", text(&out));
+            out
         }
 
-        fn show(&self, namespace: &str) -> Value {
-            let output = self.ok(&["plugin", "show", namespace, "--format", "json"]);
-            serde_json::from_slice(&output.stdout).expect("plugin show JSON")
+        fn ok_cmd(&self, cmd: &str) -> Output {
+            self.ok(&words(cmd))
         }
 
-        /// `orbit tool run <tool>` as this machine's operator, who may call any
-        /// active plugin tool.
+        fn show(&self, ns: &str) -> Value {
+            parse_json(&self.ok(&["plugin", "show", ns, "--format", "json"]).stdout)
+        }
+
+        fn assert_inactive(&self, ns: &str, needle: &str) {
+            let shown = self.show(ns);
+            assert_eq!(shown["status"], "inactive", "{shown}");
+            let diag = shown["diagnostic"].as_str().unwrap_or("");
+            assert!(diag.contains(needle), "{shown}");
+        }
+
         fn call(&self, tool: &str) -> Output {
-            self.run(
-                &["tool", "run", tool, "--input", "{}"],
-                &[("ORBIT_OPERATOR", "1")],
-            )
+            let args = ["tool", "run", tool, "--input", "{}"];
+            self.run(&args, &[("ORBIT_OPERATOR", "1")])
         }
 
         fn call_ok(&self, tool: &str) {
-            let output = self.call(tool);
-            assert!(output.status.success(), "{tool}: {}", text(&output));
+            let out = self.call(tool);
+            assert!(out.status.success(), "{tool}: {}", text(&out));
         }
 
-        /// Call `tool` as the operator and return the refusal, asserting the
-        /// backend never ran.
+        /// Call `tool` as operator and assert refusal before the backend runs.
         fn refused(&self, tool: &str) -> String {
-            let before = self.calls();
-            let output = self.call(tool);
-            let printed = text(&output);
-            assert!(
-                !output.status.success(),
-                "{tool} must be refused: {printed}"
-            );
-            assert_eq!(
-                self.calls(),
-                before,
-                "{tool} is refused before its backend runs: {printed}"
-            );
+            let (before, out) = (self.calls(), self.call(tool));
+            let printed = text(&out);
+            assert!(!out.status.success(), "{tool} must be refused: {printed}");
+            assert_eq!(self.calls(), before, "{tool} ran backend: {printed}");
             printed
         }
 
-        /// The tools whose backend actually ran, in call order.
+        fn assert_refused(&self, tool: &str, needle: &str) {
+            let refusal = self.refused(tool);
+            assert!(refusal.contains(needle), "expected {needle:?}: {refusal}");
+        }
+
         fn calls(&self) -> Vec<String> {
-            std::fs::read_to_string(self.root.join("calls"))
-                .unwrap_or_default()
-                .lines()
-                .map(ToString::to_string)
-                .collect()
+            let raw = std::fs::read_to_string(self.root.join("calls")).unwrap_or_default();
+            raw.lines().map(ToString::to_string).collect()
         }
 
-        fn db(&self) -> Connection {
-            Connection::open(self.global().join("orbit.db")).expect("open the host store")
+        fn db_exec(&self, sql: &str, params: impl Params) -> usize {
+            let db = Connection::open(self.global().join("orbit.db")).unwrap();
+            db.execute(sql, params).unwrap()
         }
 
-        /// Overwrite one `plugins` row the way any process that can write
-        /// `orbit.db` — a plugin backend among them — could.
-        fn write_row(&self, namespace: &str, enabled: bool, grants: &[&str]) {
-            let changed = self
-                .db()
-                .execute(
-                    "UPDATE plugins SET enabled = ?1, grants_json = ?2 WHERE name = ?3",
-                    rusqlite::params![enabled, json!(grants).to_string(), namespace],
-                )
-                .expect("write the plugins row");
-            assert_eq!(changed, 1, "the {namespace} row exists");
+        fn db_one<T: FromSql>(&self, sql: &str, params: impl Params) -> T {
+            let db = Connection::open(self.global().join("orbit.db")).unwrap();
+            db.query_row(sql, params, |row| row.get(0)).unwrap()
         }
 
-        fn witness(&self, namespace: &str) -> PathBuf {
-            self.global()
-                .join("plugins/.grants")
-                .join(format!("{namespace}.json"))
+        fn witness(&self, ns: &str) -> PathBuf {
+            self.global().join(format!("plugins/.grants/{ns}.json"))
         }
 
-        fn installed_manifest(&self, namespace: &str, version: &str) -> PathBuf {
-            self.global()
-                .join("plugins")
-                .join(namespace)
-                .join(version)
-                .join("plugin.yaml")
+        fn write_row(&self, ns: &str, enabled: bool, grants: &[&str]) {
+            let sql = "UPDATE plugins SET enabled = ?1, grants_json = ?2 WHERE name = ?3";
+            let g = json!(grants).to_string();
+            assert_eq!(self.db_exec(sql, rusqlite::params![enabled, g, ns]), 1);
         }
 
-        /// A plugin source outside the checkout (a source inside a repository is
-        /// refused) whose tools are `probe` (read-only) and `mutate`.
-        fn write_plugin(&self, namespace: &str, version: &str, plugin: &Plugin<'_>) -> PathBuf {
-            let source = self.root.join("sources").join(namespace).join(version);
-            let tree = source.join(".orbit-plugin");
+        fn write_role_file(&self, plugin: &str, body: &str) -> PathBuf {
+            let global = self.global();
+            let dir = global.join("protected").join(plugin);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("roles.toml");
+            std::fs::write(&path, body).unwrap();
+            // Even under host umask 0002 these fixtures must be owner-controlled.
+            for folder in [global.clone(), global.join("protected"), dir] {
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        }
+
+        fn add_unconfined(&self, ns: &str, flags: &str) {
+            self.install((ns, "1.0.0"), &Plugin::unconfined(), flags);
+        }
+
+        fn add_fs_plugin(&self, ns: &str, kind: &str, script: &str, job: bool) {
+            let plugin = Plugin {
+                backend: Backend::Custom(kind, script),
+                unconfined: false,
+                extra_spec: FS_SPEC,
+                job,
+            };
+            self.install((ns, "1.0.0"), &plugin, "--enable --grant fs");
+        }
+
+        /// Write a plugin outside the checkout and install it with `orbit plugin add`.
+        fn install(&self, ns_ver: (&str, &str), plugin: &Plugin<'_>, flags: &str) {
+            let (ns, ver) = ns_ver;
+            let src = self.root.join("sources").join(ns).join(ver);
+            let tree = src.join(".orbit-plugin");
             let calls = self.root.join("calls");
-            let backend = match plugin.backend {
-                Backend::Recording => recording_backend(&calls, None),
-                Backend::RunsProgram(program) => recording_backend(&calls, Some(program)),
-                Backend::StateProbe { other } => state_probe_backend(&self.global(), other),
+            let (kind, body) = match plugin.backend {
+                Backend::Recording => ("exec", recording_backend(&calls, None)),
+                Backend::RunsProgram(p) => ("exec", recording_backend(&calls, Some(p))),
+                Backend::StateProbe(o) => ("exec", state_probe_backend(&self.global(), o)),
+                Backend::Custom(k, s) => (k, s.to_string()),
             };
-            write_executable(&tree.join("bin/backend.sh"), &backend);
-            let sandbox = if plugin.unconfined {
-                "    sandbox: none\n"
-            } else {
-                ""
-            };
-            let definitions = if plugin.job {
-                write_job_definitions(&tree, namespace)
+            let full_kind = if plugin.unconfined { "exec:none" } else { kind };
+            let mutate = if kind == "mcp" { "" } else { MUTATE_TOOL };
+            let defs = if plugin.job {
+                format!("\n{}", write_job_definitions(&tree, ns))
             } else {
                 String::new()
             };
-            std::fs::write(
-            tree.join("plugin.yaml"),
-            format!(
-                "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: \
-                 {version}\n  description: Plugin authority fixture.\nspec:\n{extra}  backend:\n    \
-                 type: exec\n    command: bin/backend.sh\n{sandbox}  tools:\n    - name: probe\n      \
-                 description: Report that the backend ran.\n      execution_kind: read_only\n      \
-                 mcp_scope: workspace\n    - name: mutate\n      description: Change something.\n      \
-                 execution_kind: mutating\n      mcp_scope: workspace\n{definitions}",
-                extra = plugin.extra_spec,
-            ),
-        )
-        .expect("manifest");
-            source
-        }
-
-        fn add(&self, source: &Path, flags: &[&str]) {
-            let mut args = vec!["plugin", "add", source.to_str().expect("utf8 source")];
-            args.extend(flags);
+            let tools = format!("{PROBE_TOOL}{mutate}{defs}");
+            let spec = (full_kind, body.as_str(), plugin.extra_spec);
+            write_plugin_source(&tree, ns_ver, spec, &tools);
+            let mut args = vec!["plugin", "add", src.to_str().unwrap()];
+            args.extend(words(flags));
             self.ok(&args);
-        }
-    }
-
-    /// `orbit mcp serve` for one test, killed and reaped on drop.
-    struct McpServer {
-        _child: ChildGuard,
-        stdin: ChildStdin,
-        lines: mpsc::Receiver<String>,
-        next_id: u64,
-    }
-
-    impl McpServer {
-        fn start(host: &Host, flags: &[&str], env: &[(&str, &str)]) -> Self {
-            let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
-            test_env::clear_inherited_authority(|name| {
-                command.env_remove(name);
-            });
-            let mut child = command
-                .env_remove("AGENT_RUN_ID")
-                .envs(env.iter().copied())
-                .current_dir(&host.work)
-                .env("HOME", &host.home)
-                .env("USERPROFILE", &host.home)
-                .args(["mcp", "serve"])
-                .args(flags)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .map(ChildGuard::new)
-                .expect("start the MCP server");
-            let stdin = child.stdin.take().expect("server stdin");
-            let stdout = child.stdout.take().expect("server stdout");
-            let (sender, lines) = mpsc::channel();
-            std::thread::spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if sender.send(line).is_err() {
-                        break;
-                    }
-                }
-            });
-            let mut server = Self {
-                _child: child,
-                stdin,
-                lines,
-                next_id: 0,
-            };
-            let workspace = host.work.to_str().expect("utf8 work");
-            server.request(
-                "initialize",
-                json!({
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": { "name": "plugin-authority", "version": "1" },
-                    "_meta": { "orbit": { "workspace": workspace } },
-                }),
-            );
-            server.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
-            server
-        }
-
-        fn send(&mut self, message: &Value) {
-            writeln!(self.stdin, "{message}").expect("write to the server");
-            self.stdin.flush().expect("flush the server");
-        }
-
-        /// The `result` of one request, waiting at most [`CHILD_TIMEOUT`].
-        fn request(&mut self, method: &str, params: Value) -> Value {
-            self.next_id += 1;
-            let id = self.next_id;
-            self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-            let deadline = std::time::Instant::now() + CHILD_TIMEOUT;
-            loop {
-                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-                let line = self
-                    .lines
-                    .recv_timeout(remaining)
-                    .unwrap_or_else(|error| panic!("no reply to {method}: {error}"));
-                let response: Value = serde_json::from_str(&line).expect("JSON-RPC line");
-                if response["id"] == id {
-                    assert!(response.get("error").is_none(), "{method}: {response}");
-                    return response["result"].clone();
-                }
-            }
-        }
-
-        fn call(&mut self, tool: &str) -> Value {
-            self.request("tools/call", json!({ "name": tool, "arguments": {} }))
         }
     }
 
     #[derive(Clone, Copy)]
     enum Backend<'a> {
-        /// Appends `$ORBIT_TOOL_NAME` to the host's `calls` file.
         Recording,
-        /// Runs the declared program at this path first; the program records
-        /// itself, then the backend records the call.
         RunsProgram(&'a str),
-        /// Reports what it could reach of its own state, the named plugin's
-        /// state and the tree holding both.
-        StateProbe { other: &'a str },
+        StateProbe(&'a str),
+        Custom(&'a str, &'a str),
     }
 
     struct Plugin<'a> {
         backend: Backend<'a>,
         unconfined: bool,
-        /// Spliced under `spec:` ahead of the backend.
         extra_spec: &'a str,
-        /// Ship a deterministic `plugin.tool_call` activity calling `probe`, and
-        /// a job running it as its one step.
         job: bool,
     }
 
@@ -358,327 +336,449 @@ mod authority {
         }
     }
 
+    /// `orbit mcp serve` for one test, killed and reaped on drop.
+    struct McpServer {
+        _child: ChildGuard,
+        stdin: ChildStdin,
+        lines: mpsc::Receiver<String>,
+        next_id: u64,
+    }
+
+    impl McpServer {
+        fn start(host: &Host, flags: &[&str], env: &[(&str, &str)]) -> Self {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+            test_env::clear_inherited_authority(|name| {
+                cmd.env_remove(name);
+            });
+            let mut child = cmd
+                .env_remove("AGENT_RUN_ID")
+                .envs([("HOME", &host.home), ("USERPROFILE", &host.home)])
+                .envs(env.iter().copied())
+                .current_dir(&host.work)
+                .args(["mcp", "serve"])
+                .args(flags)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map(ChildGuard::new)
+                .expect("start MCP server");
+            let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+            let (tx, lines) = mpsc::channel();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut srv = Self {
+                _child: child,
+                stdin,
+                lines,
+                next_id: 0,
+            };
+            let ws = host.work.to_str().unwrap();
+            let init = json!({
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "plugin-authority", "version": "1" },
+                "_meta": { "orbit": { "workspace": ws } },
+            });
+            srv.request("initialize", init);
+            let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+            writeln!(srv.stdin, "{note}").unwrap();
+            srv.stdin.flush().unwrap();
+            srv
+        }
+
+        /// The `result` of one request, waiting at most [`CHILD_TIMEOUT`].
+        fn request(&mut self, method: &str, params: Value) -> Value {
+            self.next_id += 1;
+            let id = self.next_id;
+            let req = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+            writeln!(self.stdin, "{req}").unwrap();
+            self.stdin.flush().unwrap();
+            let deadline = Instant::now() + CHILD_TIMEOUT;
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let line = self.lines.recv_timeout(left).expect(method);
+                let resp: Value = serde_json::from_str(&line).expect("JSON-RPC line");
+                if resp["id"] == id {
+                    assert!(resp.get("error").is_none(), "{method}: {resp}");
+                    return resp["result"].clone();
+                }
+            }
+        }
+
+        fn call(&mut self, tool: &str) -> Value {
+            self.request("tools/call", json!({ "name": tool, "arguments": {} }))
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum ExpectedRecheck {
+        Allow,
+        AllowThenReplay,
+        Refuse(&'static str),
+        RouteError(&'static str),
+    }
+
     fn recording_backend(calls: &Path, program: Option<&str>) -> String {
-        let program = program
-            .map(|program| format!("'{program}' || exit 3\n"))
+        let prog = program
+            .map(|p| format!("'{p}' || exit 3\n"))
             .unwrap_or_default();
         // Shell builtins only: a job worker's PATH is not the test's.
         format!(
-            "#!/bin/sh\nwhile IFS= read -r _; do :; done\n{program}printf '%s\\n' \"$ORBIT_TOOL_NAME\" >> \
-         '{calls}'\nprintf '{{\"ok\":true,\"output\":{{\"tool\":\"%s\"}}}}\\n' \"$ORBIT_TOOL_NAME\"\n",
+            "#!/bin/sh\nwhile IFS= read -r _; do :; done\n{prog}printf '%s\\n' \"$ORBIT_TOOL_NAME\" >> \
+             '{calls}'\nprintf '{{\"ok\":true,\"output\":{{\"tool\":\"%s\"}}}}\\n' \"$ORBIT_TOOL_NAME\"\n",
             calls = calls.display(),
         )
     }
 
-    /// Writes a marker into its own state and reads it back, then probes the
-    /// other plugin's state and `state/plugins/`, which holds both. A boundary
-    /// that holds leaves `result` at `ok`; each access it should not allow is
-    /// appended.
     fn state_probe_backend(global: &Path, other: &str) -> String {
-        let other_state = global.join("state/plugins").join(other);
+        let other = global.join("state/plugins").join(other);
         format!(
-            r#"#!/bin/sh
-cat >/dev/null
-result=ok
-echo "$ORBIT_PLUGIN" > "$ORBIT_PLUGIN_STATE/marker" 2>/dev/null || result="$result,own_write_denied"
-[ "$(cat "$ORBIT_PLUGIN_STATE/marker" 2>/dev/null)" = "$ORBIT_PLUGIN" ] || result="$result,own_read_denied"
-if cat '{other}/secret' >/dev/null 2>&1; then result="$result,other_read"; fi
-if ls '{other}' >/dev/null 2>&1; then result="$result,other_listed"; fi
-if ls "$(dirname "$ORBIT_PLUGIN_STATE")" >/dev/null 2>&1; then result="$result,state_tree_listed"; fi
-printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
-"#,
-            other = other_state.display(),
+            "#!/bin/sh\ncat >/dev/null\nresult=ok\n\
+             echo \"$ORBIT_PLUGIN\" > \"$ORBIT_PLUGIN_STATE/marker\" 2>/dev/null || result=\"$result,own_write_denied\"\n\
+             [ \"$(cat \"$ORBIT_PLUGIN_STATE/marker\" 2>/dev/null)\" = \"$ORBIT_PLUGIN\" ] || result=\"$result,own_read_denied\"\n\
+             if cat '{o}/secret' >/dev/null 2>&1; then result=\"$result,other_read\"; fi\n\
+             if ls '{o}' >/dev/null 2>&1; then result=\"$result,other_listed\"; fi\n\
+             if ls \"$(dirname \"$ORBIT_PLUGIN_STATE\")\" >/dev/null 2>&1; then result=\"$result,state_tree_listed\"; fi\n\
+             printf '{{\"ok\":true,\"output\":{{\"result\":\"%s\"}}}}\\n' \"$result\"\n",
+            o = other.display(),
         )
     }
 
-    /// The activity and job a plugin ships so a routine can drive its tool, and
-    /// the manifest lines that declare them.
-    fn write_job_definitions(tree: &Path, namespace: &str) -> String {
-        let activities = tree.join("definitions/activities");
+    fn write_job_definitions(tree: &Path, ns: &str) -> String {
+        let acts = tree.join("definitions/activities");
         let jobs = tree.join("definitions/jobs");
-        std::fs::create_dir_all(&activities).expect("activities");
-        std::fs::create_dir_all(&jobs).expect("jobs");
-        std::fs::write(
-        activities.join("refresh.yaml"),
-        format!(
-            "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: {namespace}_refresh\nspec:\n  \
-             type: deterministic\n  description: Call the plugin tool.\n  input_schema_json:\n    \
-             type: object\n  action: plugin.tool_call\n  config:\n    tool: {namespace}.probe\n    \
+        std::fs::create_dir_all(&acts).unwrap();
+        std::fs::create_dir_all(&jobs).unwrap();
+        let act = format!(
+            "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: {ns}_refresh\nspec:\n  \
+             type: deterministic\n  description: Call tool.\n  input_schema_json:\n    \
+             type: object\n  action: plugin.tool_call\n  config:\n    tool: {ns}.probe\n    \
              input: {{}}\n"
-        ),
-    )
-    .expect("activity");
-        std::fs::write(
-        jobs.join("pipeline.yaml"),
+        );
+        let job = format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {ns}_refresh_pipeline\nspec:\n  \
+             state: enabled\n  kind: workflow\n  max_active_runs: 1\n  steps:\n    \
+             - id: refresh\n      target: activity:{ns}_refresh\n"
+        );
+        std::fs::write(acts.join("refresh.yaml"), act).unwrap();
+        std::fs::write(jobs.join("pipeline.yaml"), job).unwrap();
+        "  definitions:\n    activities: [definitions/activities/*.yaml]\n    \
+         jobs: [definitions/jobs/*.yaml]\n"
+            .into()
+    }
+
+    fn binding_toml(
+        ws: &str,
+        id: (&str, &str, &str),
+        mandate_ttl: (&str, &str),
+        tool: Option<&str>,
+    ) -> String {
+        let ((name, plugin, role), (mandate, ttl)) = (id, mandate_ttl);
+        let tools_line = tool
+            .map(|t| format!("tools = [\"{t}\"]\n"))
+            .unwrap_or_default();
         format!(
-            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {namespace}_refresh_pipeline\nspec:\n  \
-             state: enabled\n  kind: workflow\n  max_active_runs: 1\n  steps:\n    - id: refresh\n      \
-             target: activity:{namespace}_refresh\n"
-        ),
-    )
-    .expect("job");
-        "  definitions:\n    activities: [definitions/activities/*.yaml]\n    jobs: \
-     [definitions/jobs/*.yaml]\n"
-            .to_string()
+            "\n[run_bindings.{name}]\nworkspace = \"{ws}\"\nplugin = \"{plugin}\"\n\
+             subject = \"fixture/{role}\"\nrole = \"{role}\"\nmandate = \"{mandate}\"\n\
+             ttl = \"{ttl}\"\ndispatchers = [\"operator\"]\n{tools_line}"
+        )
     }
 
-    fn write_executable(path: &Path, contents: &str) {
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
-        std::fs::write(path, contents).expect("write executable");
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-
-    fn text(output: &Output) -> String {
+    fn text(out: &Output) -> String {
         format!(
             "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
         )
     }
 
-    /// A grant is authority only when `orbit plugin enable` recorded it: a
-    /// manifest request nobody granted, a grant written straight into the
-    /// `plugins` row, and a recorded grant whose authorization witness is gone
-    /// are each refused at call time, before the backend runs [ORB-12778].
+    fn read_json(path: &Path) -> Value {
+        parse_json(&std::fs::read(path).unwrap())
+    }
+
+    fn record_demo_crew(runtime: &Run, run_id: &str) {
+        let spec = json!({"name": "demo", "assignment": {"provider": "local", "model": "test"}});
+        runtime
+            .stored()
+            .stores()
+            .jobs()
+            .record_job_run_crew(run_id, &serde_json::from_value(spec).unwrap())
+            .unwrap();
+    }
+
+    fn start_bound_broker(
+        host: &Host,
+        runtime: &Run,
+        names: (&str, &str, &str),
+        tools: &[&str],
+        with_crew: bool,
+    ) -> (String, impl PluginBrokerHandle + use<>) {
+        let (binding, job, activity) = names;
+        let ws = runtime.base().workspace_id().unwrap();
+        let issued = orbit_config::load_run_bindings(&host.global())
+            .unwrap()
+            .resolve(binding)
+            .unwrap()
+            .issue(chrono::Utc::now());
+        let jobs = runtime.stored().stores().jobs();
+        let run_id = jobs
+            .with_run_binding(Some(issued))
+            .insert_job_run(job, 1, chrono::Utc::now(), None, None)
+            .unwrap()
+            .run_id;
+        if with_crew {
+            record_demo_crew(runtime, &run_id);
+        }
+        let run = broker_run((&run_id, None), (activity, "demo"), ws, tools, &host.work);
+        (run_id, start_test_run_broker(runtime, run).unwrap())
+    }
+
+    fn broker_call(socket: &Path, cwd: &Path, tool: &str, input: Value) -> Value {
+        let req = json!({
+            "schema_version": 1, "tool": tool, "input": input,
+            "cwd": cwd, "workspace": null, "entry_point": "cli", "dry_run": false,
+        });
+        let mut stream = UnixStream::connect(socket).unwrap();
+        stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
+        let body = req.to_string().into_bytes();
+        stream
+            .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
+            .unwrap();
+        stream.write_all(&body).unwrap();
+        let mut hdr = [0; 4];
+        stream.read_exact(&mut hdr).unwrap();
+        let mut resp = vec![0; u32::from_be_bytes(hdr) as usize];
+        stream.read_exact(&mut resp).unwrap();
+        parse_json(&resp)
+    }
+
+    fn dispatch_plugin_tool(
+        runtime: &Run,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> Result<Value, String> {
+        let bind = ActivityBinding {
+            job_run_id: run_id.into(),
+            task_id: None,
+        };
+        let mut ctx = ToolContext {
+            activity_binding: Some(bind),
+            ..Default::default()
+        };
+        ctx.session_context
+            .effective_capabilities
+            .insert(McpCapability::Agent);
+        let host = EngineHost::new(runtime);
+        let (cfg, inp) = (json!({"tool": tool}), json!({"input": input}));
+        Dispatch::run_deterministic(&host, "plugin.tool_call", &cfg, &inp, ctx)
+            .map_err(|e| e.to_string())
+    }
+
+    fn wait_for_path(path: &Path, label: &str) {
+        let deadline = Instant::now() + CHILD_TIMEOUT;
+        while !path.exists() {
+            assert!(Instant::now() < deadline, "timed out waiting for {label}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn assert_verdict(reply: &Value, verdict: &str, reason: &str, label: &str) {
+        assert_eq!(
+            reply["output"],
+            json!({"verdict": verdict, "reason": reason}),
+            "{label}: {reply}"
+        );
+    }
+
+    fn assert_recheck(out: &Value, expected: ExpectedRecheck, tag: &str) {
+        let committed = matches!(
+            expected,
+            ExpectedRecheck::Allow | ExpectedRecheck::AllowThenReplay
+        );
+        assert_eq!(out["committed"], committed, "{tag}: {out}");
+        match expected {
+            ExpectedRecheck::Allow => assert_verdict(&out["reply"], "allow", "current", tag),
+            ExpectedRecheck::AllowThenReplay => {
+                assert_verdict(&out["reply"], "allow", "current", tag);
+                assert_verdict(&out["second_reply"], "refuse", "replayed", tag);
+            }
+            ExpectedRecheck::Refuse(reason) => assert_verdict(&out["reply"], "refuse", reason, tag),
+            ExpectedRecheck::RouteError(kind) => {
+                assert_eq!(out["reply"]["answered"], false, "{tag}: {out}");
+                assert_eq!(out["reply"]["error"]["kind"], kind, "{tag}: {out}");
+            }
+        }
+    }
+
+    fn check_staged(
+        sock: &Path,
+        cwd: &Path,
+        state: &Path,
+        tag: &str,
+        mut inp: Value,
+        exp: ExpectedRecheck,
+        between: &mut dyn FnMut(),
+    ) {
+        let stg = format!("{tag}.staged");
+        let (go, com) = (format!("{tag}.go"), format!("{tag}.committed"));
+        for file in [&stg, &go, &com] {
+            let _ = std::fs::remove_file(state.join(file));
+        }
+        (inp["staged"], inp["go"], inp["commit"]) = (json!(stg), json!(go), json!(com));
+        let (s_owned, c_owned) = (sock.to_path_buf(), cwd.to_path_buf());
+        let th =
+            std::thread::spawn(move || broker_call(&s_owned, &c_owned, "committer.probe", inp));
+        wait_for_path(&state.join(&stg), &format!("staged marker {tag}"));
+        between();
+        std::fs::write(state.join(&go), "go").unwrap();
+        let resp = th.join().expect("broker call thread");
+        assert_eq!(resp["ok"], true, "{tag}: {resp}");
+        let out = resp["output"].clone();
+        assert_eq!(
+            state.join(&com).exists(),
+            out["committed"].as_bool().unwrap_or(false),
+            "{tag}"
+        );
+        assert_recheck(&out, exp, tag);
+    }
+
+    /// A grant is authority only when `orbit plugin enable` recorded it [ORB-12778].
     #[test]
     fn a_grant_that_was_not_recorded_is_refused_at_call_time() {
         let host = Host::new();
-        let source = host.write_plugin("loose", "1.0.0", &Plugin::unconfined());
-
-        // Enabled, but the `unsandboxed` it requests was never granted.
-        host.add(&source, &["--enable"]);
+        host.add_unconfined("loose", "--enable");
         assert_eq!(host.show("loose")["status"], "inactive");
-        let refusal = host.refused("loose.probe");
-        assert!(
-            refusal.contains("--grant unsandboxed"),
-            "the refusal names the missing grant: {refusal}"
-        );
+        host.assert_refused("loose.probe", "--grant unsandboxed");
 
-        // A store writer grants it in the row; the witness still says nothing
-        // was authorized.
+        // Store-written grant without witness stays inactive and audits once.
         host.write_row("loose", true, &["unsandboxed"]);
-        let shown = host.show("loose");
-        assert_eq!(shown["status"], "inactive", "{shown}");
-        assert!(
-            shown["diagnostic"]
-                .as_str()
-                .is_some_and(|message| message.contains("do not match")),
-            "{shown}"
-        );
+        host.assert_inactive("loose", "do not match");
         host.refused("loose.probe");
-        let denied: i64 = host
-            .db()
-            .query_row(
-                "SELECT COUNT(*) FROM audit_events WHERE command = 'plugin.load' \
-             AND target_id = 'loose' AND status = 'denied' \
-             AND arguments_json LIKE '%unsandboxed%'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("audit query");
-        assert_eq!(
-            denied, 1,
-            "one audit row, however many processes met the refusal"
-        );
-        let stats = host.ok(&["audit", "stats", "--json"]);
-        let stats: Value = serde_json::from_slice(&stats.stdout).expect("audit stats JSON");
+        let sql = "SELECT COUNT(*) FROM audit_events WHERE command = 'plugin.load' \
+                   AND target_id = 'loose' AND status = 'denied' \
+                   AND arguments_json LIKE '%unsandboxed%'";
+        assert_eq!(host.db_one::<i64>(sql, []), 1, "one audit row per refusal");
+        let stats = parse_json(&host.ok_cmd("audit stats --json").stdout);
         let refusal = &stats["plugin_load_refusals"][0];
         assert_eq!(refusal["plugin"], "loose", "{stats}");
         assert!(refusal["refused_loads"].as_i64() > Some(1), "{stats}");
         assert!(refusal["ended_at"].is_null(), "{stats}");
         // Doctor exits nonzero for unrelated rows on a bare host.
-        let doctor = host.run(&["doctor", "--format", "json"], &[]);
-        let doctor: Value = serde_json::from_slice(&doctor.stdout).expect("doctor JSON");
+        let doctor = parse_json(&host.run(&words("doctor --format json"), &[]).stdout);
         let row = doctor
             .as_array()
-            .expect("doctor rows")
+            .unwrap()
             .iter()
-            .find(|row| row["check"] == "plugin-load")
-            .expect("plugin-load row");
+            .find(|r| r["check"] == "plugin-load")
+            .unwrap();
         assert_eq!(row["status"], "warning", "{row}");
+        let msg = row["message"].as_str().unwrap_or("");
         assert!(
-            row["message"].as_str().is_some_and(
-                |message| message.contains("'loose'") && message.contains("refused since")
-            ),
+            msg.contains("'loose'") && msg.contains("refused since"),
             "{row}"
         );
 
-        // The one command that records authority makes the same set effective.
-        host.ok(&["plugin", "enable", "loose", "--grant", "unsandboxed"]);
+        host.ok_cmd("plugin enable loose --grant unsandboxed");
         assert_eq!(host.show("loose")["status"], "active");
         host.call_ok("loose.probe");
         assert_eq!(host.calls(), ["loose.probe"]);
 
-        // A row whose witness was removed claims grants nobody can vouch for.
-        std::fs::remove_file(host.witness("loose")).expect("remove the witness");
-        let refusal = host.refused("loose.probe");
-        assert!(
-            refusal.contains("no authorization record"),
-            "the refusal names the missing record: {refusal}"
-        );
+        std::fs::remove_file(host.witness("loose")).unwrap();
+        host.assert_refused("loose.probe", "no authorization record");
     }
 
-    /// Grants apply to the manifest they were given for. An on-disk edit to the
-    /// installed manifest refuses the plugin until the edit is undone, and an
-    /// upgrade that widens a request revokes the witness, so restoring the old
-    /// grant set in the row cannot carry it onto the wider manifest.
+    /// Grants apply to the manifest they were given for: on-disk edit or widening
+    /// upgrade invalidates the witness until re-authorized.
     #[test]
     fn a_changed_manifest_invalidates_the_witness() {
         let host = Host::new();
-        let loopback = Plugin {
-            extra_spec: "  permissions:\n    network: loopback\n",
+        let net = |extra_spec| Plugin {
+            extra_spec,
             ..Plugin::unconfined()
         };
-        host.add(
-            &host.write_plugin("drift", "1.0.0", &loopback),
-            &["--enable", "--grant", "network,unsandboxed"],
+        let flags = "--enable --grant network,unsandboxed";
+        host.install(
+            ("drift", "1.0.0"),
+            &net("  permissions:\n    network: loopback\n"),
+            flags,
         );
         host.call_ok("drift.probe");
 
-        let manifest = host.installed_manifest("drift", "1.0.0");
-        let original = std::fs::read(&manifest).expect("installed manifest");
+        let manifest = host.global().join("plugins/drift/1.0.0/plugin.yaml");
+        let original = std::fs::read(&manifest).unwrap();
         let mut edited = original.clone();
         edited.extend_from_slice(b"# edited after install\n");
-        std::fs::write(&manifest, &edited).expect("edit the installed manifest");
-        let shown = host.show("drift");
-        assert_eq!(shown["status"], "inactive", "{shown}");
-        assert!(
-            shown["diagnostic"]
-                .as_str()
-                .is_some_and(|message| message.contains("does not match the stored digest")),
-            "{shown}"
-        );
+        std::fs::write(&manifest, &edited).unwrap();
+        host.assert_inactive("drift", "does not match the stored digest");
         host.refused("drift.probe");
-        std::fs::write(&manifest, &original).expect("restore the installed manifest");
+        std::fs::write(&manifest, &original).unwrap();
         host.call_ok("drift.probe");
 
-        let any = Plugin {
-            extra_spec: "  permissions:\n    network: any\n",
-            ..Plugin::unconfined()
-        };
-        host.add(&host.write_plugin("drift", "1.1.0", &any), &[]);
+        host.install(
+            ("drift", "1.1.0"),
+            &net("  permissions:\n    network: any\n"),
+            "",
+        );
         let shown = host.show("drift");
         assert_eq!(shown["status"], "disabled", "{shown}");
         assert_eq!(shown["granted"], json!([]), "{shown}");
 
         host.write_row("drift", true, &["network", "unsandboxed"]);
-        let shown = host.show("drift");
-        assert_eq!(shown["status"], "inactive", "{shown}");
-        assert!(
-            shown["diagnostic"]
-                .as_str()
-                .is_some_and(|message| message.contains("do not match")),
-            "the replayed grant set must not match the revoked witness: {shown}"
-        );
+        host.assert_inactive("drift", "do not match");
         host.refused("drift.probe");
 
-        host.ok(&[
-            "plugin",
-            "enable",
-            "drift",
-            "--grant",
-            "network,unsandboxed",
-        ]);
+        host.ok_cmd("plugin enable drift --grant network,unsandboxed");
         host.call_ok("drift.probe");
         assert_eq!(host.calls(), ["drift.probe", "drift.probe", "drift.probe"]);
     }
 
-    /// A deterministic job step spawns what the operator granted the plugin at
-    /// enable and nothing else: a declared program that resolved runs, and one
-    /// that did not is refused by name before the backend starts [ORB-13270].
+    /// Binding dispatch requires an authorized dispatcher and rechecks every
+    /// broker call against live owner state [ORB-13270].
     #[test]
     fn binding_requires_owner_dispatch_and_rechecks_each_broker_call() {
-        use orbit_core::test_support::fixture_engine::{PluginBrokerHandle, PluginBrokerRun};
-        use orbit_core::test_support::start_test_run_broker;
-        use orbit_tools::plugin::BrokeredCaller;
-        use orbit_types::policy::ResolvedFsProfile;
-        use std::io::Read;
-        use std::os::unix::net::UnixStream;
-
+        const UNAUTH: &str = "run_binding_dispatch_unauthorized";
         // Keep the broker socket below Darwin's sun_path limit.
         let host = Host::in_temp(tempfile::tempdir_in("/tmp").unwrap());
         fixture_crew::configure_sol(&host.global());
         let log = |name: &str| host.global().join("state/plugins").join(name).join("calls");
-        for namespace in ["graph", "other"] {
-            let source = host.write_plugin(
-                namespace,
-                "1.0.0",
-                &Plugin {
-                    backend: Backend::Recording,
-                    unconfined: false,
-                    extra_spec: "  permissions:\n    fs:\n      write: [\"{{plugin_state}}\"]\n",
-                    job: true,
-                },
-            );
-            write_executable(
-                &source.join(".orbit-plugin/bin/backend.sh"),
-                r#"#!/bin/sh
-cat > "$ORBIT_PLUGIN_STATE/calls" || exit 1
-printf '{"ok":true,"output":{}}\n'
-"#,
-            );
-            host.add(&source, &["--enable", "--grant", "fs"]);
+        let dump = "#!/bin/sh\ncat > \"$ORBIT_PLUGIN_STATE/calls\" || exit 1\n\
+                    printf '{\"ok\":true,\"output\":{}}\\n'\n";
+        for ns in ["graph", "other"] {
+            host.add_fs_plugin(ns, "exec", dump, true);
         }
-        let global = host.global();
-        let runtime =
-            orbit_core::composition::from_roots(&global, &host.work.join(".orbit")).unwrap();
-        let workspace = runtime.base().workspace_id().unwrap();
-        let roles = global.join("protected/graph");
-        std::fs::create_dir_all(&roles).unwrap();
-        let role = roles.join("roles.toml");
-        std::fs::write(&role, "[roles.reader]\nmay = ['read']\n").unwrap();
-        // Even when the host umask is 0002 these fixtures must be owner-controlled.
-        for dir in [global.clone(), global.join("protected"), roles] {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        std::fs::set_permissions(&role, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let config = global.join("config.toml");
+        let runtime = host.runtime();
+        let ws = runtime.base().workspace_id().unwrap();
+        let role = host.write_role_file("graph", "[roles.reader]\nmay = ['read']\n");
+        let cfg = host.global().join("config.toml");
         let mut owner = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&config)
+            .open(&cfg)
             .unwrap();
-        writeln!(
-            owner,
-            r#"
-[run_bindings.reader]
-workspace = "{workspace}"
-plugin = "graph"
-subject = "fixture/reader"
-role = "reader"
-mandate = "read"
-ttl = "1h"
-dispatchers = ["operator"]
-"#
-        )
-        .unwrap();
-        let args = [
-            "run",
-            "job",
-            "graph_refresh_pipeline",
-            "--binding",
-            "reader",
-            "--wait",
-            "--json",
-        ];
+        let entry = binding_toml(&ws, ("reader", "graph", "reader"), ("read", "1h"), None);
+        write!(owner, "{entry}").unwrap();
+        let args = words("run job graph_refresh_pipeline --binding reader --wait --json");
         let denied = host.run(&args, &[("ORBIT_AGENT_NAME", "demo")]);
         assert!(!denied.status.success(), "{}", text(&denied));
         assert!(!log("graph").exists());
-        let operator = [("ORBIT_OPERATOR", "1")];
-        let ran = host.run(&args, &operator);
+        let op = [("ORBIT_OPERATOR", "1")];
+        let ran = host.run(&args, &op);
         assert!(ran.status.success(), "{}", text(&ran));
-        let envelope = |name: &str| {
-            serde_json::from_slice::<Value>(&std::fs::read(log(name)).unwrap()).unwrap()
-        };
-        assert_eq!(
-            envelope("graph")["context"]["binding"]["role_json"],
-            r#"{"may":["read"]}"#
-        );
+        let graph_role_json = read_json(&log("graph"))["context"]["binding"]["role_json"].clone();
+        assert_eq!(graph_role_json, r#"{"may":["read"]}"#);
         std::fs::remove_file(log("graph")).unwrap();
+
+        let tools = ["graph.probe", "other.probe", "orbit.task.show"];
         for scoped in [false, true] {
             if scoped {
                 writeln!(owner, "tools = ['graph.probe']").unwrap();
-                let refused = host.run(&args, &operator);
+                let refused = host.run(&args, &op);
                 assert!(!refused.status.success(), "{}", text(&refused));
                 assert!(
                     text(&refused).contains("resolved run actor"),
@@ -686,127 +786,42 @@ dispatchers = ["operator"]
                     text(&refused)
                 );
             }
-            let issued = orbit_config::load_run_bindings(&global)
-                .unwrap()
-                .resolve("reader")
-                .unwrap()
-                .issue(chrono::Utc::now());
-            let jobs = runtime.stored().stores().jobs();
-            // Leave the graph job's only slot available for the next CLI invocation.
             let job = if scoped {
                 "graph_refresh_pipeline"
             } else {
                 "other_refresh_pipeline"
             };
-            let id = jobs
-                .with_run_binding(Some(issued))
-                .insert_job_run(job, 1, chrono::Utc::now(), None, None)
-                .unwrap()
-                .run_id;
-            let run = PluginBrokerRun {
-                envelope:
-                    orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
-                        &id, None,
-                    ),
-                run_id: id.clone(),
-                job_run_id: Some(id.clone()),
-                task_id: None,
-                activity_name: "probe".into(),
-                agent_name: Some("demo".into()),
-                model_name: None,
-                workspace: Some(workspace.clone()),
-                allowed_tools: vec![
-                    "graph.probe".into(),
-                    "other.probe".into(),
-                    "orbit.task.show".into(),
-                ],
-                tool_deny_policy: None,
-                caller: BrokeredCaller {
-                    worktree: host.work.clone(),
-                    fs_profile: ResolvedFsProfile {
-                        name: "probe".into(),
-                        read: vec!["/**".into()],
-                        modify: vec![],
-                    },
-                    proc_allowed_programs: vec![],
-                    proc_disallowed_programs: None,
-                },
-            };
-            let broker = start_test_run_broker(&runtime, run).unwrap();
-            let call = |tool: &str| {
-                let request = json!({
-                    "schema_version": 1, "tool": tool, "input": {"binding":{"role":"forged"}},
-                    "cwd": host.work, "workspace": null, "entry_point":"cli", "dry_run":false
-                });
-                let mut stream = UnixStream::connect(broker.socket_path()).unwrap();
-                stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
-                let body = request.to_string().into_bytes();
-                stream
-                    .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
-                    .unwrap();
-                stream.write_all(&body).unwrap();
-                let mut header = [0; 4];
-                stream.read_exact(&mut header).unwrap();
-                let mut response = vec![0; u32::from_be_bytes(header) as usize];
-                stream.read_exact(&mut response).unwrap();
-                serde_json::from_slice::<Value>(&response).unwrap()
-            };
+            let names = ("reader", job, "probe");
+            let (id, broker) = start_bound_broker(&host, &runtime, names, &tools, false);
+            let sock = broker.socket_path();
+            let forged = json!({"binding": {"role": "forged"}});
+            let call = |tool: &str| broker_call(sock, &host.work, tool, forged.clone());
             if scoped {
+                assert_eq!(call("graph.probe")["error"]["code"], UNAUTH);
+                record_demo_crew(&runtime, &id);
+                let det = json!({"tools": ["other.probe"]});
+                dispatch_plugin_tool(&runtime, &id, "graph.probe", det.clone()).unwrap();
                 assert_eq!(
-                    call("graph.probe")["error"]["code"],
-                    "run_binding_dispatch_unauthorized"
+                    read_json(&log("graph"))["context"]["binding"]["role"],
+                    "reader"
                 );
-                let crew = serde_json::from_value(
-                    json!({"name":"demo","assignment":{"provider":"local","model":"test"}}),
-                )
-                .unwrap();
-                jobs.record_job_run_crew(&id, &crew).unwrap();
-                let dispatch = |name: &str| {
-                    let mut context = orbit_tools::ToolContext {
-                        activity_binding: Some(orbit_tools::ActivityBinding {
-                            job_run_id: id.clone(),
-                            task_id: None,
-                        }),
-                        ..Default::default()
-                    };
-                    context
-                        .session_context
-                        .effective_capabilities
-                        .insert(orbit_types::tool::McpCapability::Agent);
-                    orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
-                        &orbit_core::test_support::EngineHost::new(&runtime),
-                        "plugin.tool_call",
-                        &json!({"tool":name}),
-                        &json!({"input":{"tools":["other.probe"]}}),
-                        context,
-                    )
-                };
-                dispatch("graph.probe").unwrap();
-                assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
-                let denied = dispatch("other.probe").unwrap_err();
-                assert!(
-                    denied
-                        .to_string()
-                        .contains("run_binding_dispatch_unauthorized"),
-                    "{denied}"
-                );
+                let err = dispatch_plugin_tool(&runtime, &id, "other.probe", det).unwrap_err();
+                assert!(err.contains(UNAUTH), "{err}");
                 std::fs::remove_file(log("graph")).unwrap();
             }
-            let response = call("graph.probe");
-            assert_eq!(response["ok"], true, "{response}");
-            assert_eq!(envelope("graph")["context"]["binding"]["role"], "reader");
+            let resp = call("graph.probe");
+            assert_eq!(resp["ok"], true, "{resp}");
+            assert_eq!(
+                read_json(&log("graph"))["context"]["binding"]["role"],
+                "reader"
+            );
             if scoped {
-                assert_eq!(
-                    call("orbit.task.show")["error"]["code"],
-                    "run_binding_dispatch_unauthorized"
-                );
-                assert_eq!(
-                    call("other.probe")["error"]["code"],
-                    "run_binding_dispatch_unauthorized"
-                );
+                for blocked in ["orbit.task.show", "other.probe"] {
+                    assert_eq!(call(blocked)["error"]["code"], UNAUTH, "{blocked}");
+                }
             } else {
                 assert_eq!(call("other.probe")["ok"], true);
-                assert!(envelope("other")["context"]["binding"].is_null());
+                assert!(read_json(&log("other"))["context"]["binding"].is_null());
             }
             // A later publication attempt must re-enter with a fresh owner check.
             std::fs::write(&role, "[roles.reader]\nmay = ['write']\n").unwrap();
@@ -814,776 +829,198 @@ dispatchers = ["operator"]
                 call("graph.probe")["error"]["code"],
                 "run_binding_revision_changed"
             );
-            host.db()
-                .execute("DELETE FROM job_run_bindings WHERE run_id=?1", [&id])
-                .unwrap();
+            host.db_exec("DELETE FROM job_run_bindings WHERE run_id=?1", [&id]);
             assert_eq!(call("graph.probe")["error"]["code"], "run_binding_missing");
             std::fs::write(&role, "[roles.reader]\nmay = ['read']\n").unwrap();
         }
     }
 
-    /// A bound plugin can recheck live owner authorization immediately before
-    /// external commit over the existing authenticated host route (fd 4),
-    /// requiring no extra grants and exposing no agent tool or caller-supplied
-    /// ID lookup. Covers current, changed (role, binding, actor, invocation),
-    /// expired, revoked (binding removed, row deleted, workspace/host disabled),
-    /// replayed (same invocation and cross-call MCP), ended (run ended and
-    /// post-call MCP), and unreachable (corrupt owner role file and closed fd 4).
+    /// Bound pre-commit recheck over fd 4 covers current, changed (role, binding,
+    /// actor, invocation), expired, revoked (binding, row, workspace, grants),
+    /// replayed (same invocation, cross-call MCP), ended (run, post-call MCP),
+    /// unreachable (corrupt role, closed fd 4, unbound), and deterministic paths.
     #[test]
     fn bound_plugin_rechecks_live_owner_authorization_before_commit() {
-        use orbit_core::test_support::fixture_engine::{PluginBrokerHandle, PluginBrokerRun};
-        use orbit_core::test_support::start_test_run_broker;
-        use orbit_tools::plugin::BrokeredCaller;
-        use orbit_types::policy::ResolvedFsProfile;
-        use std::io::Read;
-        use std::os::unix::net::UnixStream;
-
-        const RECHECK_EXEC_BACKEND: &str = r#"#!/usr/bin/env python3
-import array, json, os, socket, struct, sys, time
-
-def call_route(tool, payload):
-    route = socket.socket(fileno=4)
-    mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        mine.settimeout(15.0)
-        route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
-        # `theirs` stays open until the reply: macOS can empty a socket that
-        # only an in-flight rights message refers to.
-        frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
-        mine.sendall(struct.pack('>I', len(frame)) + frame)
-        hdr = b''
-        while len(hdr) < 4:
-            chunk = mine.recv(4 - len(hdr))
-            if not chunk:
-                raise OSError('eof header')
-            hdr += chunk
-        length = struct.unpack('>I', hdr)[0]
-        body = b''
-        while len(body) < length:
-            chunk = mine.recv(length - len(body))
-            if not chunk:
-                raise OSError('eof body')
-            body += chunk
-        return json.loads(body.decode('utf-8'))
-    finally:
-        route.detach()
-        mine.close()
-        try:
-            theirs.close()
-        except OSError:
-            pass
-
-req = json.load(sys.stdin)
-inp = req.get('input') or {}
-binding = (req.get('context') or {}).get('binding')
-state = os.environ['ORBIT_PLUGIN_STATE']
-
-staged_name = inp.get('staged')
-if staged_name:
-    with open(os.path.join(state, staged_name), 'w') as fh:
-        fh.write('staged')
-
-go_name = inp.get('go')
-if go_name:
-    go_path = os.path.join(state, go_name)
-    deadline = time.monotonic() + 30.0
-    while not os.path.exists(go_path):
-        if time.monotonic() >= deadline:
-            raise SystemExit('timed out waiting for go signal')
-        time.sleep(0.01)
-
-if inp.get('close_route'):
-    os.close(4)
-
-tool = inp.get('route_tool') or 'orbit.run_binding.recheck'
-if 'raw_input' in inp:
-    payload = inp['raw_input']
-else:
-    inv_id = inp.get('override_invocation_id')
-    if inv_id is None and isinstance(binding, dict):
-        inv_id = binding.get('invocation_id', '')
-    payload = {'invocation_id': inv_id or ''}
-    if inp.get('extra_run_id'):
-        payload['run_id'] = inp['extra_run_id']
-
-def safe_call(t, p):
-    try:
-        return call_route(t, p)
-    except OSError:
-        return {'answered': True, 'ok': True, 'output': {'verdict': 'refuse', 'reason': 'unreachable'}}
-
-reply = safe_call(tool, payload)
-second_reply = safe_call(tool, payload) if inp.get('second_recheck') else None
-
-out = reply.get('output') if (reply.get('answered') is True and reply.get('ok') is True) else None
-committed = (
-    isinstance(out, dict)
-    and list(sorted(out.keys())) == ['reason', 'verdict']
-    and out.get('verdict') == 'allow'
-    and out.get('reason') == 'current'
-)
-commit_name = inp.get('commit')
-if committed and commit_name:
-    with open(os.path.join(state, commit_name), 'w') as fh:
-        fh.write('committed')
-
-print(json.dumps({
-    'ok': True,
-    'output': {
-        'reply': reply,
-        'second_reply': second_reply,
-        'committed': committed,
-        'has_binding': binding is not None,
-    },
-}))
-"#;
-
-        const RECHECK_MCP_BACKEND: &str = r#"#!/usr/bin/env python3
-import array, json, os, socket, struct, sys, threading, time
-
-def call_route(tool, payload):
-    route = socket.socket(fileno=4)
-    mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        mine.settimeout(15.0)
-        route.sendmsg([b'\0'], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [theirs.fileno()]))])
-        # `theirs` stays open until the reply: macOS can empty a socket that
-        # only an in-flight rights message refers to.
-        frame = json.dumps({'schema_version': 1, 'tool': tool, 'input': payload}).encode('utf-8')
-        mine.sendall(struct.pack('>I', len(frame)) + frame)
-        hdr = b''
-        while len(hdr) < 4:
-            chunk = mine.recv(4 - len(hdr))
-            if not chunk:
-                raise OSError('eof header')
-            hdr += chunk
-        length = struct.unpack('>I', hdr)[0]
-        body = b''
-        while len(body) < length:
-            chunk = mine.recv(length - len(body))
-            if not chunk:
-                raise OSError('eof body')
-            body += chunk
-        return json.loads(body.decode('utf-8'))
-    finally:
-        route.detach()
-        mine.close()
-        try:
-            theirs.close()
-        except OSError:
-            pass
-
-state = os.environ['ORBIT_PLUGIN_STATE']
-saved_inv = None
-
-for line in sys.stdin:
-    req = json.loads(line)
-    method = req.get('method')
-    if method == 'initialize':
-        res = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'mcpcommit', 'version': '1'}}
-    elif method == 'tools/list':
-        res = {'tools': [{'name': 'probe', 'inputSchema': {'type': 'object'}}]}
-    elif method == 'tools/call':
-        args = (req.get('params') or {}).get('arguments') or {}
-        binding = ((req.get('params') or {}).get('_meta') or {}).get('orbit', {}).get('binding')
-        inv_id = binding['invocation_id']
-        mode = args.get('mode', 'current')
-        if mode == 'current':
-            saved_inv = inv_id
-            reply = call_route('orbit.run_binding.recheck', {'invocation_id': inv_id})
-            out = {'reply': reply}
-        elif mode == 'replay_saved_then_current':
-            replay_reply = call_route('orbit.run_binding.recheck', {'invocation_id': saved_inv})
-            current_reply = call_route('orbit.run_binding.recheck', {'invocation_id': inv_id})
-            out = {'replay_reply': replay_reply, 'current_reply': current_reply}
-        elif mode == 'post_call_ended':
-            post_file = os.path.join(state, args['post_file'])
-            go_file = os.path.join(state, args['go_file'])
-            captured = inv_id
-            def probe_after_end():
-                deadline = time.monotonic() + 15.0
-                while not os.path.exists(go_file) and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                reply = call_route('orbit.run_binding.recheck', {'invocation_id': captured})
-                tmp_file = f"{post_file}.{os.getpid()}.tmp"
-                with open(tmp_file, 'w') as fh:
-                    json.dump(reply, fh)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                os.replace(tmp_file, post_file)
-            threading.Thread(target=probe_after_end, daemon=True).start()
-            out = {'deferred': True}
-        else:
-            out = {}
-        res = {'content': [], 'structuredContent': out}
-    else:
-        continue
-    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': res}), flush=True)
-"#;
+        use ExpectedRecheck::{Allow, AllowThenReplay, Refuse, RouteError};
 
         let host = Host::in_temp(tempfile::tempdir_in("/tmp").unwrap());
         fixture_crew::configure_sol(&host.global());
-
-        // Install default-sandboxed `committer` (exec) with ONLY `fs` grant on
-        // `{{plugin_state}}`: no `orbit_tools`, no `unsandboxed`, no extra grants.
-        let exec_source = host.root.join("sources/committer/1.0.0");
-        let exec_tree = exec_source.join(".orbit-plugin");
-        write_executable(&exec_tree.join("bin/backend.py"), RECHECK_EXEC_BACKEND);
-        let exec_defs = write_job_definitions(&exec_tree, "committer");
-        std::fs::write(
-            exec_tree.join("plugin.yaml"),
-            format!(
-                "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: committer\n  version: \
-                 1.0.0\n  description: Bound pre-commit recheck exec fixture.\nspec:\n  \
-                 permissions:\n    fs:\n      write: [\"{{{{plugin_state}}}}\"]\n  backend:\n    \
-                 type: exec\n    command: bin/backend.py\n  tools:\n    - name: probe\n      \
-                 description: Stage and recheck before commit.\n      execution_kind: \
-                 read_only\n      mcp_scope: workspace\n{exec_defs}"
-            ),
-        )
-        .unwrap();
-        host.add(&exec_source, &["--enable", "--grant", "fs"]);
-
-        // Install default-sandboxed `mcpcommit` (mcp) with ONLY `fs` grant.
-        let mcp_source = host.root.join("sources/mcpcommit/1.0.0");
-        let mcp_tree = mcp_source.join(".orbit-plugin");
-        write_executable(&mcp_tree.join("bin/server.py"), RECHECK_MCP_BACKEND);
-        std::fs::write(
-            mcp_tree.join("plugin.yaml"),
-            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: mcpcommit\n  version: 1.0.0\n  \
-             description: Bound pre-commit recheck mcp fixture.\nspec:\n  permissions:\n    \
-             fs:\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: mcp\n    \
-             command: bin/server.py\n  tools:\n    - name: probe\n      description: Stage and \
-             recheck before commit.\n      execution_kind: read_only\n      mcp_scope: workspace\n",
-        )
-        .unwrap();
-        host.add(&mcp_source, &["--enable", "--grant", "fs"]);
+        let exec_py = format!("#!/usr/bin/env python3\n{PY_CALL_ROUTE}{RECHECK_EXEC_BODY}");
+        let mcp_py = format!("#!/usr/bin/env python3\n{PY_CALL_ROUTE}{RECHECK_MCP_BODY}");
+        // Only `fs` grant on `{{plugin_state}}`: no `orbit_tools` or `unsandboxed`.
+        host.add_fs_plugin("committer", "exec", &exec_py, true);
+        host.add_fs_plugin("mcpcommit", "mcp", &mcp_py, false);
 
         // Confirm the recheck callback is NOT exposed as an agent/CLI tool.
-        let not_a_tool = host.run(
-            &["tool", "run", "orbit.run_binding.recheck", "--input", "{}"],
-            &[("ORBIT_OPERATOR", "1")],
-        );
-        assert!(
-            !not_a_tool.status.success(),
-            "orbit.run_binding.recheck must not be a registered tool: {}",
-            text(&not_a_tool)
-        );
+        let not_a_tool = host.call("orbit.run_binding.recheck");
+        assert!(!not_a_tool.status.success(), "{}", text(&not_a_tool));
 
         let global = host.global();
-        let runtime =
-            orbit_core::composition::from_roots(&global, &host.work.join(".orbit")).unwrap();
-        let workspace = runtime.base().workspace_id().unwrap();
+        let runtime = host.runtime();
+        let ws = runtime.base().workspace_id().unwrap();
         let config_path = global.join("config.toml");
-        let base_config = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let base_cfg = std::fs::read_to_string(&config_path).unwrap_or_default();
+        let role_ok = "[roles.editor]\nmay = ['commit']\n";
+        let role_path = host.write_role_file("committer", role_ok);
+        let _mcp_role = host.write_role_file("mcpcommit", role_ok);
 
-        let write_role_file = |plugin: &str, body: &str| {
-            let dir = global.join("protected").join(plugin);
-            std::fs::create_dir_all(&dir).unwrap();
-            let path = dir.join("roles.toml");
-            std::fs::write(&path, body).unwrap();
-            for d in [global.clone(), global.join("protected"), dir] {
-                std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let write_bindings = |mandate: Option<&str>, ttl: &str| {
+            let mut body = base_cfg.clone();
+            if let Some(m) = mandate {
+                let ids = ("commit", "committer", "editor");
+                body.push_str(&binding_toml(&ws, ids, (m, ttl), Some("committer.probe")));
             }
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            path
-        };
-        let committer_role = write_role_file("committer", "[roles.editor]\nmay = ['commit']\n");
-        let _mcp_role = write_role_file("mcpcommit", "[roles.editor]\nmay = ['commit']\n");
-
-        let write_bindings_config = |committer_mandate: Option<&str>, ttl: &str| {
-            let mut body = base_config.clone();
-            if let Some(mandate) = committer_mandate {
-                body.push_str(&format!(
-                    "\n[run_bindings.commit]\nworkspace = \"{workspace}\"\nplugin = \
-                     \"committer\"\nsubject = \"office/editor\"\nrole = \"editor\"\nmandate = \
-                     \"{mandate}\"\nttl = \"{ttl}\"\ndispatchers = [\"operator\"]\ntools = \
-                     [\"committer.probe\"]\n"
-                ));
-            }
-            body.push_str(&format!(
-                "\n[run_bindings.mcp_commit]\nworkspace = \"{workspace}\"\nplugin = \
-                 \"mcpcommit\"\nsubject = \"office/editor\"\nrole = \"editor\"\nmandate = \
-                 \"publish\"\nttl = \"1h\"\ndispatchers = [\"operator\"]\ntools = \
-                 [\"mcpcommit.probe\"]\n"
-            ));
+            let mcp_ids = ("mcp_commit", "mcpcommit", "editor");
+            let mcp = binding_toml(&ws, mcp_ids, ("publish", "1h"), Some("mcpcommit.probe"));
+            body.push_str(&mcp);
             std::fs::write(&config_path, body).unwrap();
         };
-        write_bindings_config(Some("publish"), "1h");
+        write_bindings(Some("publish"), "1h");
 
-        let start_bound_broker = |binding_name: &str, tool_name: &str| {
-            let issued = orbit_config::load_run_bindings(&global)
-                .unwrap()
-                .resolve(binding_name)
-                .unwrap()
-                .issue(chrono::Utc::now());
-            let jobs = runtime.stored().stores().jobs();
-            let run_id = jobs
-                .with_run_binding(Some(issued))
-                .insert_job_run(
-                    "committer_refresh_pipeline",
-                    1,
-                    chrono::Utc::now(),
-                    None,
-                    None,
-                )
-                .unwrap()
-                .run_id;
-            let crew = serde_json::from_value(
-                json!({"name": "demo", "assignment": {"provider": "local", "model": "test"}}),
-            )
-            .unwrap();
-            jobs.record_job_run_crew(&run_id, &crew).unwrap();
-            let run = PluginBrokerRun {
-                envelope:
-                    orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
-                        &run_id, None,
-                    ),
-                run_id: run_id.clone(),
-                job_run_id: Some(run_id.clone()),
-                task_id: None,
-                activity_name: "commit".into(),
-                agent_name: Some("demo".into()),
-                model_name: None,
-                workspace: Some(workspace.clone()),
-                allowed_tools: vec![tool_name.into()],
-                tool_deny_policy: None,
-                caller: BrokeredCaller {
-                    worktree: host.work.clone(),
-                    fs_profile: ResolvedFsProfile {
-                        name: "commit".into(),
-                        read: vec!["/**".into()],
-                        modify: vec![],
-                    },
-                    proc_allowed_programs: vec![],
-                    proc_disallowed_programs: None,
-                },
-            };
-            let broker = start_test_run_broker(&runtime, run).unwrap();
-            (run_id, broker)
+        let start = |b, t| {
+            let names = (b, "committer_refresh_pipeline", "commit");
+            start_bound_broker(&host, &runtime, names, &[t], true)
+        };
+        let state = global.join("state/plugins/committer");
+        let cwd = host.work.clone();
+        let check = |sock: &Path, tag, inp, exp, between: &mut dyn FnMut()| {
+            check_staged(sock, &cwd, &state, tag, inp, exp, between);
+        };
+        let refuse = |sock: &Path, tag, reason, between: &mut dyn FnMut()| {
+            check(sock, tag, json!({}), Refuse(reason), between);
+        };
+        let refuse_fresh = |tag, reason, between: &mut dyn FnMut(&str)| {
+            let (fid, fbrk) = start("commit", "committer.probe");
+            refuse(fbrk.socket_path(), tag, reason, &mut || between(&fid));
         };
 
-        fn broker_call(socket_path: &Path, cwd: &Path, tool: &str, input: Value) -> Value {
-            let request = json!({
-                "schema_version": 1,
-                "tool": tool,
-                "input": input,
-                "cwd": cwd,
-                "workspace": null,
-                "entry_point": "cli",
-                "dry_run": false,
-            });
-            let mut stream = UnixStream::connect(socket_path).unwrap();
-            stream.set_read_timeout(Some(CHILD_TIMEOUT)).unwrap();
-            let body = request.to_string().into_bytes();
-            stream
-                .write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
-                .unwrap();
-            stream.write_all(&body).unwrap();
-            let mut header = [0; 4];
-            stream.read_exact(&mut header).unwrap();
-            let mut response = vec![0; u32::from_be_bytes(header) as usize];
-            stream.read_exact(&mut response).unwrap();
-            serde_json::from_slice::<Value>(&response).unwrap()
-        }
-
-        let committer_state = global.join("state/plugins/committer");
-        let work_dir = host.work.clone();
-        let run_staged = |socket_path: &Path,
-                          tag: &str,
-                          extra_input: Value,
-                          between_stage_and_commit: &mut dyn FnMut()|
-         -> Value {
-            let staged_name = format!("{tag}.staged");
-            let go_name = format!("{tag}.go");
-            let commit_name = format!("{tag}.committed");
-            for f in [&staged_name, &go_name, &commit_name] {
-                let _ = std::fs::remove_file(committer_state.join(f));
-            }
-            let mut input = extra_input;
-            input["staged"] = json!(staged_name);
-            input["go"] = json!(go_name);
-            input["commit"] = json!(commit_name);
-            let sock = socket_path.to_path_buf();
-            let cwd = work_dir.clone();
-            let handle =
-                std::thread::spawn(move || broker_call(&sock, &cwd, "committer.probe", input));
-            let staged_path = committer_state.join(&staged_name);
-            let deadline = std::time::Instant::now() + CHILD_TIMEOUT;
-            while !staged_path.exists() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "timed out waiting for staged marker {tag}"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            between_stage_and_commit();
-            std::fs::write(committer_state.join(&go_name), "go").unwrap();
-            let response = handle.join().expect("broker call thread");
-            assert_eq!(response["ok"], true, "{tag}: {response}");
-            let output = response["output"].clone();
-            assert_eq!(
-                committer_state.join(&commit_name).exists(),
-                output["committed"].as_bool().unwrap_or(false),
-                "{tag}: commit file matches verdict"
-            );
-            output
-        };
-
-        let (run_id, broker) = start_bound_broker("commit", "committer.probe");
+        let (run_id, broker) = start("commit", "committer.probe");
         let sock = broker.socket_path().to_path_buf();
 
-        // 1. Current binding -> allow / current, exact 2-field payload, commits.
-        let out = run_staged(&sock, "current", json!({}), &mut || {});
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "allow", "reason": "current"}),
-            "{out}"
-        );
-        assert_eq!(out["committed"], true);
-        let audited: i64 = host
-            .db()
-            .query_row(
-                "SELECT COUNT(*) FROM audit_events WHERE command = 'plugin.run_binding_recheck' \
-                 AND target_id = 'commit' AND status = 'success'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(audited >= 1, "allowing recheck must be audited");
-
-        // 2. Replayed on same invocation -> first allow/current, second refuse/replayed.
-        let out = run_staged(
-            &sock,
-            "replayed_same",
-            json!({"second_recheck": true}),
-            &mut || {},
-        );
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "allow", "reason": "current"})
-        );
-        assert_eq!(
-            out["second_reply"]["output"],
-            json!({"verdict": "refuse", "reason": "replayed"})
-        );
-
-        // 3. Changed — protected role definition edited between staging and commit.
-        let out = run_staged(&sock, "role_changed", json!({}), &mut || {
-            std::fs::write(&committer_role, "[roles.editor]\nmay = ['read']\n").unwrap();
+        // 1, 2, 6, 7a, 7b, 11: pure input-driven staged recheck rows.
+        let forged_inv = json!({"override_invocation_id": "00000000000000000000000000000000"});
+        let dec_in = json!({
+            "route_tool": "orbit.decision.digest",
+            "raw_input": {"channel": "approvals"},
         });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "changed"})
-        );
-        assert_eq!(out["committed"], false);
-        std::fs::write(&committer_role, "[roles.editor]\nmay = ['commit']\n").unwrap();
-
-        // 4. Changed — binding definition in global config edited between staging and commit.
-        let out = run_staged(&sock, "binding_changed", json!({}), &mut || {
-            write_bindings_config(Some("narrowed"), "1h");
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "changed"})
-        );
-        assert_eq!(out["committed"], false);
-        write_bindings_config(Some("publish"), "1h");
-
-        // 5. Changed — stamped run actor mutated between staging and commit.
-        let orig_actor: String = host
-            .db()
-            .query_row(
-                "SELECT actor_json FROM job_run_bindings WHERE run_id = ?1",
-                [&run_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let out = run_staged(&sock, "actor_changed", json!({}), &mut || {
-            host.db()
-                .execute(
-                    "UPDATE job_run_bindings SET actor_json = ?1 WHERE run_id = ?2",
-                    rusqlite::params![
-                        json!({"crew": "other", "model": "other-m", "provider": "local"})
-                            .to_string(),
-                        &run_id
-                    ],
-                )
-                .unwrap();
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "changed"})
-        );
-        assert_eq!(out["committed"], false);
-        host.db()
-            .execute(
-                "UPDATE job_run_bindings SET actor_json = ?1 WHERE run_id = ?2",
-                rusqlite::params![&orig_actor, &run_id],
-            )
-            .unwrap();
-
-        // 6. Changed — forged/unrecognized invocation_id rejected.
-        let out = run_staged(
-            &sock,
-            "forged_inv",
-            json!({"override_invocation_id": "00000000000000000000000000000000"}),
-            &mut || {},
-        );
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "changed"})
-        );
-        assert_eq!(out["committed"], false);
-
-        // 7. Negative boundary guards: caller-supplied run_id rejected, and
-        //    decision callback on fd 4 refused without `orbit_tools` grant.
-        let out = run_staged(
-            &sock,
-            "caller_id_rejected",
-            json!({"extra_run_id": &run_id}),
-            &mut || {},
-        );
-        assert_eq!(out["reply"]["answered"], false, "{out}");
-        assert_eq!(out["reply"]["error"]["kind"], "invalid_input", "{out}");
-        assert_eq!(out["committed"], false);
-
-        let out = run_staged(
-            &sock,
-            "decision_denied",
-            json!({
-                "route_tool": "orbit.decision.digest",
-                "raw_input": {"channel": "approvals"},
-            }),
-            &mut || {},
-        );
-        assert_eq!(out["reply"]["answered"], false, "{out}");
-        assert_eq!(out["reply"]["error"]["kind"], "policy_denied", "{out}");
-        assert_eq!(out["committed"], false);
-
-        // 8. Revoked — binding removed from owner config between staging and commit.
-        let out = run_staged(&sock, "binding_revoked", json!({}), &mut || {
-            write_bindings_config(None, "1h");
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "revoked"})
-        );
-        assert_eq!(out["committed"], false);
-        write_bindings_config(Some("publish"), "1h");
-
-        // 9. Revoked — plugin disabled for this workspace between staging and commit.
-        let out = run_staged(&sock, "plugin_disabled_ws", json!({}), &mut || {
-            host.ok(&["plugin", "disable", "committer", "--scope", "workspace"]);
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "revoked"})
-        );
-        assert_eq!(out["committed"], false);
-        host.ok(&["plugin", "enable", "committer", "--scope", "workspace"]);
-
-        // 9b. Revoked — required grants revoked (`--grant none`) between staging
-        //     and commit while the plugin stays enabled.
-        let (_grant_run_id, grant_broker) = start_bound_broker("commit", "committer.probe");
-        let out = run_staged(
-            grant_broker.socket_path(),
-            "grants_revoked",
-            json!({}),
-            &mut || {
-                host.ok(&["plugin", "enable", "committer", "--grant", "none"]);
-            },
-        );
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "revoked"}),
-            "{out}"
-        );
-        assert_eq!(out["committed"], false);
-        drop(grant_broker);
-        host.ok(&["plugin", "enable", "committer", "--grant", "fs"]);
-
-        // 10. Unreachable — protected role file corrupt/unreadable between staging and commit.
-        let out = run_staged(&sock, "role_corrupt", json!({}), &mut || {
-            std::fs::write(&committer_role, "not = [valid toml").unwrap();
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "unreachable"})
-        );
-        assert_eq!(out["committed"], false);
-        std::fs::write(&committer_role, "[roles.editor]\nmay = ['commit']\n").unwrap();
-
-        // 11. Unreachable — fd 4 closed on backend side fails closed as unreachable.
-        let out = run_staged(
-            &sock,
-            "route_closed",
-            json!({"close_route": true}),
-            &mut || {},
-        );
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "unreachable"})
-        );
-        assert_eq!(out["committed"], false);
-
-        // 12. Revoked — stored job_run_bindings row deleted between staging and commit.
-        let out = run_staged(&sock, "row_deleted", json!({}), &mut || {
-            host.db()
-                .execute("DELETE FROM job_run_bindings WHERE run_id = ?1", [&run_id])
-                .unwrap();
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "revoked"})
-        );
-        assert_eq!(out["committed"], false);
-        drop(broker);
-
-        // 13. Ended — run marked terminal between staging and commit.
-        let (ending_run_id, ending_broker) = start_bound_broker("commit", "committer.probe");
-        let out = run_staged(
-            ending_broker.socket_path(),
-            "run_ended",
-            json!({}),
-            &mut || {
-                host.db()
-                    .execute(
-                        "UPDATE job_runs SET state = 'cancelled' WHERE run_id = ?1",
-                        [&ending_run_id],
-                    )
-                    .unwrap();
-            },
-        );
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "ended"})
-        );
-        assert_eq!(out["committed"], false);
-        drop(ending_broker);
-
-        // 14. Expired — short-TTL binding expires between staging and commit.
-        write_bindings_config(Some("publish"), "1s");
-        let (_exp_run_id, exp_broker) = start_bound_broker("commit", "committer.probe");
-        let out = run_staged(exp_broker.socket_path(), "expired", json!({}), &mut || {
-            std::thread::sleep(Duration::from_millis(1200));
-        });
-        assert_eq!(
-            out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "expired"})
-        );
-        assert_eq!(out["committed"], false);
-        drop(exp_broker);
-        write_bindings_config(Some("publish"), "1h");
-
-        // 15. Deterministic `plugin.tool_call` dispatch path also binds the
-        //     pre-commit recheck to the original invocation and returns allow/current.
-        let (det_run_id, _det_broker) = start_bound_broker("commit", "committer.probe");
-        let mut det_context = orbit_tools::ToolContext {
-            activity_binding: Some(orbit_tools::ActivityBinding {
-                job_run_id: det_run_id,
-                task_id: None,
-            }),
-            ..Default::default()
-        };
-        det_context
-            .session_context
-            .effective_capabilities
-            .insert(orbit_types::tool::McpCapability::Agent);
-        let det_out = orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
-            &orbit_core::test_support::EngineHost::new(&runtime),
-            "plugin.tool_call",
-            &json!({"tool": "committer.probe"}),
-            &json!({"input": {}}),
-            det_context,
-        )
-        .unwrap();
-        assert_eq!(
-            det_out["reply"]["output"],
-            json!({"verdict": "allow", "reason": "current"}),
-            "{det_out}"
-        );
-        assert_eq!(det_out["committed"], true);
-
-        // 16. Unbound interactive call gets no binding and no fd 4 -> unreachable, no commit.
-        let unbound = host.run(
-            &[
-                "tool",
-                "run",
-                "committer.probe",
-                "--input",
-                r#"{"commit":"unbound.committed"}"#,
-            ],
-            &[("ORBIT_OPERATOR", "1")],
-        );
-        assert!(unbound.status.success(), "{}", text(&unbound));
-        let unbound_out: Value = serde_json::from_slice(&unbound.stdout).unwrap();
-        assert_eq!(unbound_out["has_binding"], false);
-        assert_eq!(
-            unbound_out["reply"]["output"],
-            json!({"verdict": "refuse", "reason": "unreachable"})
-        );
-        assert_eq!(unbound_out["committed"], false);
-
-        // 17. MCP backend: current allow, cross-invocation replay refusal, and
-        //     post-call ended refusal on the same long-lived child.
-        let (_mcp_run_id, mcp_broker) = start_bound_broker("mcp_commit", "mcpcommit.probe");
-        let mcp_sock = mcp_broker.socket_path();
-        let first = broker_call(
-            mcp_sock,
-            &work_dir,
-            "mcpcommit.probe",
-            json!({"mode": "current"}),
-        );
-        assert_eq!(first["ok"], true, "{first}");
-        assert_eq!(
-            first["output"]["reply"]["output"],
-            json!({"verdict": "allow", "reason": "current"})
-        );
-        let second = broker_call(
-            mcp_sock,
-            &work_dir,
-            "mcpcommit.probe",
-            json!({"mode": "replay_saved_then_current"}),
-        );
-        assert_eq!(second["ok"], true, "{second}");
-        assert_eq!(
-            second["output"]["replay_reply"]["output"],
-            json!({"verdict": "refuse", "reason": "replayed"})
-        );
-        assert_eq!(
-            second["output"]["current_reply"]["output"],
-            json!({"verdict": "allow", "reason": "current"})
-        );
-        let mcp_state = global.join("state/plugins/mcpcommit");
-        let post_file = "post_end.json";
-        let go_file = "post_end.go";
-        let third = broker_call(
-            mcp_sock,
-            &work_dir,
-            "mcpcommit.probe",
-            json!({"mode": "post_call_ended", "post_file": post_file, "go_file": go_file}),
-        );
-        assert_eq!(third["ok"], true, "{third}");
-        // Now the MCP call has returned and disarmed its invocation slot; let
-        // the background thread in the child send the ended invocation_id.
-        std::fs::write(mcp_state.join(go_file), "go").unwrap();
-        let post_path = mcp_state.join(post_file);
-        let deadline = std::time::Instant::now() + CHILD_TIMEOUT;
-        while !post_path.exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for MCP post-call ended probe"
-            );
-            std::thread::sleep(Duration::from_millis(10));
+        let replayed = json!({"second_recheck": true});
+        let extra_run = json!({"extra_run_id": &run_id});
+        let closed = json!({"close_route": true});
+        for (tag, inp, exp) in [
+            ("current", json!({}), Allow),
+            ("replayed_same", replayed, AllowThenReplay),
+            ("forged_inv", forged_inv, Refuse("changed")),
+            ("caller_id_rejected", extra_run, RouteError("invalid_input")),
+            ("decision_denied", dec_in, RouteError("policy_denied")),
+            ("route_closed", closed, Refuse("unreachable")),
+        ] {
+            check(&sock, tag, inp, exp, &mut || {});
         }
-        let post_reply: Value =
-            serde_json::from_slice(&std::fs::read(&post_path).unwrap()).unwrap();
-        assert_eq!(
-            post_reply["output"],
-            json!({"verdict": "refuse", "reason": "ended"}),
-            "{post_reply}"
+        let audit_sql = "SELECT COUNT(*) FROM audit_events \
+                         WHERE command = 'plugin.run_binding_recheck' \
+                         AND target_id = 'commit' AND status = 'success'";
+        assert!(
+            host.db_one::<i64>(audit_sql, []) >= 1,
+            "allowing recheck audited"
         );
+
+        // 3, 10: protected role file changed or corrupted between staging and commit.
+        let role_read = "[roles.editor]\nmay = ['read']\n";
+        for (tag, body, reason) in [
+            ("role_changed", role_read, "changed"),
+            ("role_corrupt", "not = [valid toml", "unreachable"),
+        ] {
+            refuse(&sock, tag, reason, &mut || {
+                std::fs::write(&role_path, body).unwrap()
+            });
+            std::fs::write(&role_path, role_ok).unwrap();
+        }
+
+        // 4, 8: binding definition narrowed or removed between staging and commit.
+        for (tag, mandate, reason) in [
+            ("binding_changed", Some("narrowed"), "changed"),
+            ("binding_revoked", None, "revoked"),
+        ] {
+            refuse(&sock, tag, reason, &mut || write_bindings(mandate, "1h"));
+            write_bindings(Some("publish"), "1h");
+        }
+
+        // 5: stamped run actor mutated between staging and commit.
+        let actor_sql = "SELECT actor_json FROM job_run_bindings WHERE run_id = ?1";
+        let orig_actor: String = host.db_one(actor_sql, [&run_id]);
+        let set_actor = |val: &str| {
+            let sql = "UPDATE job_run_bindings SET actor_json = ?1 WHERE run_id = ?2";
+            host.db_exec(sql, rusqlite::params![val, &run_id]);
+        };
+        let other = json!({"crew": "other", "model": "other-m", "provider": "local"}).to_string();
+        refuse(&sock, "actor_changed", "changed", &mut || set_actor(&other));
+        set_actor(&orig_actor);
+
+        // 9: workspace disable; 9b: required grants revoked (`--grant none`).
+        refuse(&sock, "plugin_disabled_ws", "revoked", &mut || {
+            host.ok_cmd("plugin disable committer --scope workspace");
+        });
+        host.ok_cmd("plugin enable committer --scope workspace");
+        refuse_fresh("grants_revoked", "revoked", &mut |_| {
+            host.ok_cmd("plugin enable committer --grant none");
+        });
+        host.ok_cmd("plugin enable committer --grant fs");
+
+        // 12: binding row deleted; 13: run cancelled; 14: short-TTL binding expired.
+        refuse(&sock, "row_deleted", "revoked", &mut || {
+            host.db_exec("DELETE FROM job_run_bindings WHERE run_id = ?1", [&run_id]);
+        });
+        drop(broker);
+        refuse_fresh("run_ended", "ended", &mut |end_id| {
+            host.db_exec(
+                "UPDATE job_runs SET state = 'cancelled' WHERE run_id = ?1",
+                [end_id],
+            );
+        });
+        write_bindings(Some("publish"), "1s");
+        refuse_fresh("expired", "expired", &mut |_| {
+            std::thread::sleep(Duration::from_millis(1200))
+        });
+        write_bindings(Some("publish"), "1h");
+
+        // 15: deterministic `plugin.tool_call` dispatch path returns allow/current and commits.
+        let (det_id, _det_broker) = start("commit", "committer.probe");
+        let det_out =
+            dispatch_plugin_tool(&runtime, &det_id, "committer.probe", json!({})).unwrap();
+        assert_recheck(&det_out, Allow, "deterministic");
+
+        // 16: unbound interactive call gets no binding and no fd 4 -> unreachable, no commit.
+        let unbound_cmd =
+            words(r#"tool run committer.probe --input {"commit":"unbound.committed"}"#);
+        let unbound = host.run(&unbound_cmd, &[("ORBIT_OPERATOR", "1")]);
+        assert!(unbound.status.success(), "{}", text(&unbound));
+        let unbound_out = parse_json(&unbound.stdout);
+        assert_eq!(unbound_out["has_binding"], false, "unbound: {unbound_out}");
+        assert_recheck(&unbound_out, Refuse("unreachable"), "unbound");
+
+        // 17: MCP backend: current allow, cross-invocation replay refusal, and post-call ended.
+        let (_mcp_id, mcp_broker) = start("mcp_commit", "mcpcommit.probe");
+        let mcp_call = |inp: Value, label: &str| {
+            let reply = broker_call(mcp_broker.socket_path(), &cwd, "mcpcommit.probe", inp);
+            assert_eq!(reply["ok"], true, "{label}: {reply}");
+            reply["output"].clone()
+        };
+        let first = mcp_call(json!({"mode": "current"}), "mcp current");
+        assert_verdict(&first["reply"], "allow", "current", "mcp current");
+        let second = mcp_call(json!({"mode": "replay_saved_then_current"}), "mcp replay");
+        assert_verdict(&second["replay_reply"], "refuse", "replayed", "mcp replay");
+        assert_verdict(&second["current_reply"], "allow", "current", "mcp cur");
+        let post_in = json!({
+            "mode": "post_call_ended",
+            "post_file": "post_end.json",
+            "go_file": "post_end.go",
+        });
+        mcp_call(post_in, "mcp post_call_ended");
+        let mcp_state = global.join("state/plugins/mcpcommit");
+        std::fs::write(mcp_state.join("post_end.go"), "go").unwrap();
+        let post_path = mcp_state.join("post_end.json");
+        wait_for_path(&post_path, "MCP post-call ended probe");
+        assert_verdict(&read_json(&post_path), "refuse", "ended", "mcp ended");
     }
 
     #[test]
@@ -1591,242 +1028,174 @@ for line in sys.stdin:
         let host = Host::new();
         fixture_crew::configure_sol(&host.global());
         let program = host.root.join("bin/fixture-program");
-        write_executable(
-            &program,
-            &format!(
-                "#!/bin/sh\nprintf 'program\\n' >> '{}'\n",
-                host.root.join("calls").display()
-            ),
+        let calls_file = host.root.join("calls");
+        let prog_body = format!(
+            "#!/bin/sh\nprintf 'program\\n' >> '{}'\n",
+            calls_file.display()
         );
+        write_executable(&program, &prog_body);
         let missing = host.root.join("absent/fixture-program");
-        for (namespace, program) in [("graph", &program), ("ghost", &missing)] {
-            let program = program.to_str().expect("utf8 program");
-            let requires = format!("  requires:\n    programs: [\"{program}\"]\n");
+        for (ns, prog) in [("graph", &program), ("ghost", &missing)] {
+            let prog = prog.to_str().expect("utf8 program");
+            let req = format!("  requires:\n    programs: [\"{prog}\"]\n");
             let plugin = Plugin {
-                backend: Backend::RunsProgram(program),
-                extra_spec: &requires,
+                backend: Backend::RunsProgram(prog),
+                extra_spec: &req,
                 job: true,
                 ..Plugin::unconfined()
             };
-            host.add(
-                &host.write_plugin(namespace, "1.0.0", &plugin),
-                &["--enable", "--grant", "unsandboxed"],
-            );
+            host.install((ns, "1.0.0"), &plugin, "--enable --grant unsandboxed");
         }
 
-        let ran = host.run(
-            &["job", "run", "graph_refresh_pipeline", "--wait", "--json"],
-            &[],
-        );
+        let ran = host.run(&words("job run graph_refresh_pipeline --wait --json"), &[]);
         assert!(ran.status.success(), "{}", text(&ran));
         assert_eq!(
             host.calls(),
             ["program", "graph.probe"],
-            "the granted program ran inside the step"
+            "granted program ran"
         );
 
-        let refused = host.run(
-            &["job", "run", "ghost_refresh_pipeline", "--wait", "--json"],
-            &[],
-        );
+        let refused = host.run(&words("job run ghost_refresh_pipeline --wait --json"), &[]);
         let printed = text(&refused);
         assert!(!refused.status.success(), "{printed}");
         let run_id = serde_json::from_slice::<Value>(&refused.stdout)
             .ok()
-            .and_then(|result| result["run_id"].as_str().map(ToString::to_string))
+            .and_then(|res| res["run_id"].as_str().map(ToString::to_string))
             .unwrap_or_else(|| panic!("the run is reported: {printed}"));
         let shown = text(&host.ok(&["run", "show", &run_id, "--json"]));
+        let want_prog = format!("program '{}'", missing.display());
         assert!(
-            shown.contains(&format!("program '{}'", missing.display()))
-                && shown.contains("not granted"),
-            "the step refusal names the program: {shown}"
+            shown.contains(&want_prog) && shown.contains("not granted"),
+            "{shown}"
         );
         assert_eq!(
             host.calls(),
             ["program", "graph.probe"],
-            "nothing ran for the step whose program was never granted"
+            "ungranted program blocked"
         );
     }
 
     /// Each backend reads and writes its own `{{plugin_state}}` and is refused
-    /// another plugin's state and the `state/plugins/` tree holding both, under
-    /// the real backend sandbox.
+    /// another plugin's state and `state/plugins/`, under the real sandbox.
     #[test]
     fn each_plugin_backend_sees_only_its_own_state() {
+        let env = orbit_common::Env::capture();
         if !orbit_exec::macos_sandbox_test_guard(
-            &orbit_common::Env::capture(),
+            &env,
             "each_plugin_backend_sees_only_its_own_state",
         ) {
             return;
         }
         let host = Host::new();
-        for (namespace, other) in [("alpha", "beta"), ("beta", "alpha")] {
+        for (ns, other) in [("alpha", "beta"), ("beta", "alpha")] {
             let plugin = Plugin {
-                backend: Backend::StateProbe { other },
+                backend: Backend::StateProbe(other),
                 unconfined: false,
-                extra_spec: "  permissions:\n    fs:\n      write: [\"{{plugin_state}}\"]\n",
+                extra_spec: FS_SPEC,
                 job: false,
             };
-            host.add(
-                &host.write_plugin(namespace, "1.0.0", &plugin),
-                &["--enable", "--grant", "fs"],
-            );
-            let state = host.global().join("state/plugins").join(namespace);
-            std::fs::create_dir_all(&state).expect("plugin state");
-            std::fs::write(state.join("secret"), namespace).expect("secret");
+            host.install((ns, "1.0.0"), &plugin, "--enable --grant fs");
+            let state = host.global().join("state/plugins").join(ns);
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::write(state.join("secret"), ns).unwrap();
         }
-        for namespace in ["alpha", "beta"] {
-            let output = host.call(&format!("{namespace}.probe"));
-            assert!(output.status.success(), "{namespace}: {}", text(&output));
-            let result: Value = serde_json::from_slice(&output.stdout).expect("probe JSON");
-            assert_eq!(
-                result["result"], "ok",
-                "{namespace}: own state read and written, other state and the state tree refused"
-            );
-            assert_eq!(
-                std::fs::read_to_string(
-                    host.global()
-                        .join("state/plugins")
-                        .join(namespace)
-                        .join("marker")
-                )
-                .expect("marker"),
-                format!("{namespace}\n")
-            );
+        for ns in ["alpha", "beta"] {
+            let out = host.call(&format!("{ns}.probe"));
+            assert!(out.status.success(), "{ns}: {}", text(&out));
+            let res = parse_json(&out.stdout);
+            assert_eq!(res["result"], "ok", "{ns}: state isolation failed: {res}");
+            let marker = host.global().join("state/plugins").join(ns).join("marker");
+            assert_eq!(std::fs::read_to_string(marker).unwrap(), format!("{ns}\n"));
         }
     }
 
     /// An agent sandbox hides `state/plugins/` and `state/plugin-secrets/` from
-    /// the agent: Bubblewrap binds a sentinel over each tree, and the macOS
-    /// profile denies them. Either tree hidden either way is enough for a nested
-    /// `orbit` to refuse an in-process plugin call instead of running the
-    /// backend without its state or secrets.
+    /// the agent (Linux sentinel or macOS mode 000): either refuses in-process calls.
     #[test]
     fn a_masked_agent_sandbox_runs_no_plugin_backend_in_process() {
+        const UNAVAIL: &str = "plugin_broker_unavailable";
         let host = Host::new();
-        host.add(
-            &host.write_plugin("vault", "1.0.0", &Plugin::unconfined()),
-            &["--enable", "--grant", "unsandboxed"],
-        );
+        host.add_unconfined("vault", "--enable --grant unsandboxed");
         host.call_ok("vault.probe");
         // A permission bit binds no process that runs as root.
         // SAFETY: `geteuid` only reads the calling process's credentials.
         let as_root = unsafe { libc::geteuid() } == 0;
-        for tree in ["state/plugins", "state/plugin-secrets"] {
-            let tree = host.global().join(tree);
-            std::fs::create_dir_all(&tree).expect("tree");
+        for rel in ["state/plugins", "state/plugin-secrets"] {
+            let tree = host.global().join(rel);
+            std::fs::create_dir_all(&tree).unwrap();
             let sentinel = tree.join(".orbit-brokered");
-            std::fs::write(&sentinel, b"masked").expect("lay the Linux mask");
-            let refusal = host.refused("vault.probe");
-            assert!(
-                refusal.contains("plugin_broker_unavailable"),
-                "{}: {refusal}",
-                tree.display()
-            );
-            std::fs::remove_file(&sentinel).expect("lift the Linux mask");
-
+            std::fs::write(&sentinel, b"masked").unwrap();
+            host.assert_refused("vault.probe", UNAVAIL);
+            std::fs::remove_file(&sentinel).unwrap();
             if !as_root {
-                std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o000))
-                    .expect("lay the macOS mask");
+                std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o000)).unwrap();
                 let refusal = host.refused("vault.probe");
-                std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o700))
-                    .expect("lift the macOS mask");
-                assert!(
-                    refusal.contains("plugin_broker_unavailable"),
-                    "{}: {refusal}",
-                    tree.display()
-                );
+                std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o700)).unwrap();
+                assert!(refusal.contains(UNAVAIL), "{}: {refusal}", tree.display());
             }
         }
         host.call_ok("vault.probe");
         assert_eq!(host.calls(), ["vault.probe", "vault.probe"]);
     }
 
-    /// A `mutating` plugin tool is an operator or sanctioned-run operation. An
-    /// agent reaches the plugin's read-only tool but not that verb, through
-    /// either CLI spelling or MCP; on MCP not even with `ORBIT_OPERATOR` in the
-    /// server's environment, which only `--operator` stands for.
+    /// A `mutating` plugin tool is operator-only: agents reach `probe` but are
+    /// refused `mutate` on CLI and MCP (even with `ORBIT_OPERATOR` in env).
     #[test]
     fn an_agent_caller_cannot_reach_an_operator_only_plugin_verb() {
+        const MUT: &str = "plugin.tool.mutating";
         let host = Host::new();
-        host.add(
-            &host.write_plugin("ops", "1.0.0", &Plugin::unconfined()),
-            &["--enable", "--grant", "unsandboxed"],
-        );
-
-        for agent in [
+        host.add_unconfined("ops", "--enable --grant unsandboxed");
+        let agents = [
             ("ORBIT_AGENT_NAME", "codex"),
             ("ORBIT_TASK_ACTOR_KIND", "agent"),
-        ] {
-            let read = host.run(&["tool", "run", "ops.probe", "--input", "{}"], &[agent]);
+        ];
+        for agent in agents {
+            let read = host.run(&words("tool run ops.probe --input {}"), &[agent]);
             assert!(read.status.success(), "{agent:?}: {}", text(&read));
-            for args in [
-                &["tool", "run", "ops.mutate", "--input", "{}"][..],
-                &["ops", "mutate"][..],
-            ] {
-                let output = host.run(args, &[agent]);
-                let printed = text(&output);
-                assert!(!output.status.success(), "{agent:?} {args:?}: {printed}");
-                assert!(
-                    printed.contains("plugin.tool.mutating"),
-                    "{agent:?} {args:?} names the governed operation: {printed}"
-                );
+            for cmd in ["tool run ops.mutate --input {}", "ops mutate"] {
+                let out = host.run(&words(cmd), &[agent]);
+                let printed = text(&out);
+                assert!(!out.status.success(), "{agent:?} {cmd}: {printed}");
+                assert!(printed.contains(MUT), "{agent:?} {cmd}: {printed}");
             }
         }
         assert_eq!(host.calls(), ["ops.probe", "ops.probe"]);
 
+        let is_err = |v: &Value| v["isError"].as_bool().unwrap_or(false);
         {
             let mut agent =
                 McpServer::start(&host, &["--toolset", "plugins"], &[("ORBIT_OPERATOR", "1")]);
-            assert!(
-                !agent.call("ops_probe")["isError"]
-                    .as_bool()
-                    .unwrap_or(false)
-            );
+            assert!(!is_err(&agent.call("ops_probe")));
             let refusal = agent.call("ops_mutate");
             assert_eq!(refusal["isError"], true, "{refusal}");
-            assert!(
-                refusal.to_string().contains("plugin.tool.mutating"),
-                "{refusal}"
-            );
+            assert!(refusal.to_string().contains(MUT), "{refusal}");
         }
         assert_eq!(host.calls(), ["ops.probe", "ops.probe", "ops.probe"]);
 
-        // The operator surfaces reach the same verb.
         host.call_ok("ops.mutate");
-        {
-            let mut operator = McpServer::start(&host, &["--operator"], &[]);
-            let result = operator.call("ops_mutate");
-            assert!(!result["isError"].as_bool().unwrap_or(false), "{result}");
-        }
+        let res = McpServer::start(&host, &["--operator"], &[]).call("ops_mutate");
+        assert!(!is_err(&res), "{res}");
         assert_eq!(
             host.calls(),
-            [
-                "ops.probe",
-                "ops.probe",
-                "ops.probe",
-                "ops.mutate",
-                "ops.mutate"
-            ]
+            words("ops.probe ops.probe ops.probe ops.mutate ops.mutate")
         );
     }
 }
 
 #[cfg(target_os = "linux")]
-use orbit_core::test_support::fixture_engine::{PluginBrokerRun, RunLifecycle};
+use orbit_common::test_env;
+use orbit_core::test_support::fixture_engine::PluginBrokerRun;
 #[cfg(target_os = "linux")]
+use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_core::test_support::fixture_engine::test_support::managed_run_envelope;
 use orbit_tools::plugin::BrokeredCaller;
-#[cfg(target_os = "linux")]
 use orbit_types::policy::ResolvedFsProfile;
-#[cfg(target_os = "linux")]
 use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::fs;
-#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
-#[cfg(target_os = "linux")]
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
@@ -1839,35 +1208,27 @@ const CHILD: &str = "ORBIT_SANDBOX_BROKER_FIXTURE";
 #[cfg(target_os = "linux")]
 const EXEC_BACKEND: &str = r#"#!/usr/bin/python3
 import json, os, sys
-request = json.load(sys.stdin)
-print(json.dumps({'ok': True, 'output': {'pid': os.getpid(), 'parent': os.getppid(), 'context': request['context']}}))
+req = json.load(sys.stdin)
+print(json.dumps({'ok': True, 'output': {'pid': os.getpid(), 'parent': os.getppid(), 'context': req['context']}}))
 "#;
 
 #[cfg(target_os = "linux")]
 const MCP_BACKEND: &str = r#"#!/usr/bin/python3
 import json, os, sys
 for line in sys.stdin:
-    request = json.loads(line)
-    method = request.get('method')
-    if method == 'initialize':
-        result = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '1'}}
-    elif method == 'tools/list':
-        result = {'tools': [{'name': 'echo', 'inputSchema': {'type': 'object'}}]}
-    elif method == 'tools/call':
-        result = {'content': [], 'structuredContent': {'pid': os.getpid(), 'parent': os.getppid(), 'context': request['params']['_meta']['orbit']}}
-    else:
-        continue
-    print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+    req = json.loads(line); m = req.get('method')
+    if m == 'initialize': res = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fixture', 'version': '1'}}
+    elif m == 'tools/list': res = {'tools': [{'name': 'echo', 'inputSchema': {'type': 'object'}}]}
+    elif m == 'tools/call': res = {'content': [], 'structuredContent': {'pid': os.getpid(), 'parent': os.getppid(), 'context': req['params']['_meta']['orbit']}}
+    else: continue
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': res}), flush=True)
 "#;
 
-/// Files a task with a nested `orbit`, which the broker's process runs for
-/// it, and says whether it could write the store that task went to. The
-/// call names its workspace because the fixture's host runtime is bound to
-/// no checkout to take one from.
+/// Files a task with a nested `orbit` (run by the broker's process) and probes
+/// whether the backend itself can write `orbit.db`.
 #[cfg(target_os = "linux")]
 const CALLBACK_BACKEND: &str = r#"#!/bin/sh
-cat >/dev/null
-st="$ORBIT_PLUGIN_STATE"
+cat >/dev/null; st="$ORBIT_PLUGIN_STATE"
 orbit tool run orbit.task.add --input "{\"workspace\":\"$ORBIT_WORKSPACE_ROOT\",\"title\":\"filed for a brokered backend\",\"description\":\"broker fixture\",\"complexity\":\"low\",\"model\":\"codex\"}" >"$st/out" 2>"$st/err"
 echo $? >"$st/status"
 if printf x >>"$HOME/.orbit/orbit.db" 2>/dev/null; then echo open >"$st/store"; else echo denied >"$st/store"; fi
@@ -1876,106 +1237,142 @@ printf '{"ok":true,"output":{}}\n'
 
 #[cfg(target_os = "linux")]
 const PROVIDER: &str = r#"import json, os, subprocess, sys
-orbit = sys.argv[1]
-rows = []
+orbit, rows = sys.argv[1], []
 for ns in ['execfixture', 'mcpfixture']:
-    result = subprocess.run([orbit, 'tool', 'run', ns + '.echo', '--input', '{}'], capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stderr
-    rows.append(json.loads(result.stdout))
-result = subprocess.run([orbit, 'tool', 'run', 'callfixture.file', '--input', '{}'], capture_output=True, text=True, timeout=60)
-assert result.returncode == 0, result.stderr
-server = subprocess.Popen([orbit, 'mcp', 'serve', '--toolset', 'exec,plugins'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
-def send(message):
-    server.stdin.write(json.dumps(message) + '\n')
-    server.stdin.flush()
-def request(id, method, params):
+    r = subprocess.run([orbit, 'tool', 'run', ns + '.echo', '--input', '{}'], capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, r.stderr; rows.append(json.loads(r.stdout))
+r = subprocess.run([orbit, 'tool', 'run', 'callfixture.file', '--input', '{}'], capture_output=True, text=True, timeout=60)
+assert r.returncode == 0, r.stderr
+srv = subprocess.Popen([orbit, 'mcp', 'serve', '--toolset', 'exec,plugins'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
+def send(msg): srv.stdin.write(json.dumps(msg) + '\n'); srv.stdin.flush()
+def req(id, method, params):
     send({'jsonrpc': '2.0', 'id': id, 'method': method, 'params': params})
     while True:
-        line = server.stdout.readline()
-        assert line, 'MCP server exited before replying'
-        response = json.loads(line)
-        if response.get('id') == id:
-            assert 'error' not in response, response
-            return response['result']
+        line = srv.stdout.readline(); assert line, 'MCP server exited'
+        resp = json.loads(line)
+        if resp.get('id') == id: assert 'error' not in resp, resp; return resp['result']
 try:
-    request(1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'probe', 'version': '1'}, '_meta': {'orbit': {'workspace': os.getcwd()}}})
+    req(1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'probe', 'version': '1'}, '_meta': {'orbit': {'workspace': os.getcwd()}}})
     send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
     for id, ns in enumerate(['execfixture', 'mcpfixture'], 2):
-        result = request(id, 'tools/call', {'name': ns + '_echo', 'arguments': {}})
-        assert not result.get('isError'), result
-        output = result.get('structuredContent')
-        if output is None:
-            output = json.loads(result['content'][0]['text'])
-        rows.append(output)
-finally:
-    server.terminate()
-    server.wait(timeout=5)
+        res = req(id, 'tools/call', {'name': ns + '_echo', 'arguments': {}})
+        assert not res.get('isError'), res; sc = res.get('structuredContent')
+        rows.append(sc if sc is not None else json.loads(res['content'][0]['text']))
+finally: srv.terminate(); srv.wait(timeout=5)
 print(json.dumps(rows))
 "#;
+
+fn words(cmd: &str) -> Vec<&str> {
+    cmd.split_whitespace().collect()
+}
+
+fn parse_json(bytes: &[u8]) -> Value {
+    serde_json::from_slice(bytes).expect("JSON output")
+}
+
+fn write_executable(path: &Path, contents: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
+    std::fs::write(path, contents).expect("write executable");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+fn write_plugin_source(
+    tree: &Path,
+    ns_ver: (&str, &str),
+    spec: (&str, &str, &str),
+    tools_yaml: &str,
+) {
+    let ((ns, ver), (kind, backend, extra_spec)) = (ns_ver, spec);
+    let (bt, sb) = kind
+        .strip_suffix(":none")
+        .map_or((kind, ""), |b| (b, "    sandbox: none\n"));
+    write_executable(&tree.join("bin/backend"), backend);
+    let manifest = format!(
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {ns}\n  version: {ver}\n  \
+         description: Fixture.\nspec:\n{extra_spec}  backend:\n    type: {bt}\n    \
+         command: bin/backend\n{sb}  tools:\n    {tools_yaml}\n"
+    );
+    std::fs::write(tree.join("plugin.yaml"), manifest).expect("manifest");
+}
+
+fn broker_run(
+    ids: (&str, Option<&str>),
+    act_agent: (&str, &str),
+    workspace: String,
+    allowed_tools: &[&str],
+    worktree: &Path,
+) -> PluginBrokerRun {
+    let ((run_id, task_id), (activity, agent)) = (ids, act_agent);
+    let fs_profile = ResolvedFsProfile {
+        name: activity.into(),
+        read: vec!["/**".into()],
+        modify: vec![],
+    };
+    PluginBrokerRun {
+        envelope: managed_run_envelope(run_id, task_id),
+        run_id: run_id.into(),
+        job_run_id: Some(run_id.into()),
+        task_id: task_id.map(Into::into),
+        activity_name: activity.into(),
+        agent_name: Some(agent.into()),
+        model_name: None,
+        workspace: Some(workspace),
+        allowed_tools: allowed_tools.iter().map(|t| (*t).into()).collect(),
+        tool_deny_policy: None,
+        caller: BrokeredCaller {
+            worktree: worktree.to_path_buf(),
+            fs_profile,
+            proc_allowed_programs: vec![],
+            proc_disallowed_programs: None,
+        },
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[test]
 fn cli_and_mcp_reach_host_backends_with_authoritative_identity() {
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
-        orbit_exec::report_bwrap_deferral(
-            "cli_and_mcp_reach_host_backends_with_authoritative_identity",
-            &probe.detail,
-        );
+        let name = "cli_and_mcp_reach_host_backends_with_authoritative_identity";
+        orbit_exec::report_bwrap_deferral(name, &probe.detail);
         return;
     }
-    // Runtime bootstrap and CLI mutations are isolated from the test runner's
-    // environment and managed workspace authority.
     let root = tempfile::Builder::new()
         .prefix("obe")
         .tempdir_in("/var/tmp")
-        .expect("short sandbox-visible fixture root");
+        .unwrap();
     let mut child = Command::new(std::env::current_exe().expect("test binary"));
-    orbit_common::test_env::clear_inherited_authority(|name| {
+    test_env::clear_inherited_authority(|name| {
         child.env_remove(name);
     });
     // A backend that calls back runs the `orbit` its host's `PATH` names.
-    let orbit_dir = Path::new(env!("CARGO_BIN_EXE_orbit"))
-        .parent()
-        .expect("binary directory");
-    let path = std::env::join_paths(std::iter::once(orbit_dir.to_path_buf()).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .expect("fixture PATH");
+    let orbit_dir = Path::new(env!("CARGO_BIN_EXE_orbit")).parent().unwrap();
+    let orig = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(orbit_dir.to_path_buf()).chain(std::env::split_paths(&orig));
+    let home = root.path().join("home");
+    let flag = "--ignored --exact plugin_broker_sandbox::sandbox_fixture --nocapture";
     let output = child
         .env(CHILD, root.path())
-        .env("PATH", path)
-        .env("HOME", root.path().join("home"))
-        .env("USERPROFILE", root.path().join("home"))
-        .args([
-            "--ignored",
-            "--exact",
-            "plugin_broker_sandbox::sandbox_fixture",
-            "--nocapture",
-        ])
+        .env("PATH", std::env::join_paths(dirs).expect("fixture PATH"))
+        .envs([("HOME", &home), ("USERPROFILE", &home)])
+        .args(words(flag))
         .output()
         .expect("isolated fixture");
-    orbit_common::test_env::assert_child_test_passed(
-        "plugin_broker_sandbox::sandbox_fixture",
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
+    let id = "plugin_broker_sandbox::sandbox_fixture";
+    test_env::assert_child_test_passed(id, output.status, &output.stdout, &output.stderr);
 }
 
 #[cfg(target_os = "linux")]
 fn cli(work: &Path, args: &[&str]) -> std::process::Output {
-    let output = Command::new(env!("CARGO_BIN_EXE_orbit"))
+    let bin = env!("CARGO_BIN_EXE_orbit");
+    let out = Command::new(bin)
         .current_dir(work)
         .args(args)
         .output()
-        .expect("fixture CLI");
-    assert!(
-        output.status.success(),
-        "orbit {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "orbit {args:?}: {err}");
+    out
 }
 
 #[cfg(target_os = "linux")]
@@ -1986,149 +1383,72 @@ fn sandbox_fixture() {
         return;
     };
     let root = Path::new(&root);
-    let home = root.join("home");
-    let work = root.join("work");
+    let (home, work) = (root.join("home"), root.join("work"));
     fs::create_dir_all(&home).expect("home");
-    fs::create_dir_all(&work).expect("work");
-    let git = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(&work)
-        .status()
-        .expect("git init");
-    assert!(git.success());
-    cli(
-        &work,
-        &[
-            "init",
-            "--non-interactive",
-            "--machine-name",
-            "broker-fixture",
-            "--task-prefix",
-            "TST",
-        ],
-    );
-    cli(&work, &["workspace", "init", "--name", "broker-fixture"]);
-    let routing: Value =
-        serde_json::from_slice(&cli(&work, &["workspace", "show", "--format", "json"]).stdout)
-            .expect("routing");
-    assert_eq!(
-        routing["checkout"]["repo_root"],
-        work.to_str().expect("work")
-    );
-    for (name, kind) in [("execfixture", "exec"), ("mcpfixture", "mcp")] {
-        let source = root.join(name).join(".orbit-plugin");
-        fs::create_dir_all(source.join("bin")).expect("plugin dirs");
-        let backend = source.join("bin/backend");
-        fs::write(
-            &backend,
-            if kind == "exec" {
-                EXEC_BACKEND
-            } else {
-                MCP_BACKEND
-            },
-        )
-        .expect("backend");
-        fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).expect("executable");
-        fs::write(source.join("plugin.yaml"), format!(
-            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {name}\n  version: 1.0.0\n  description: Broker integration fixture.\nspec:\n  backend:\n    type: {kind}\n    command: bin/backend\n  tools:\n    - name: echo\n      description: Echo authenticated context.\n      execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        type: object\n"
-        )).expect("manifest");
-        cli(
-            &work,
-            &[
-                "plugin",
-                "add",
-                source.to_str().expect("source"),
-                "--enable",
-            ],
-        );
-    }
-    let source = root.join("callfixture").join(".orbit-plugin");
-    fs::create_dir_all(source.join("bin")).expect("plugin dirs");
-    let backend = source.join("bin/backend");
-    fs::write(&backend, CALLBACK_BACKEND).expect("backend");
-    fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).expect("executable");
-    fs::write(
-        source.join("plugin.yaml"),
-        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: callfixture\n  version: 1.0.0\n  description: Broker callback fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.task.add]\n    fs:\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend\n  tools:\n    - name: file\n      description: File a task through the host.\n      execution_kind: mutating\n      agent_callable: true\n      mcp_scope: workspace\n      input_schema:\n        type: object\n",
-    )
-    .expect("manifest");
-    cli(
-        &work,
-        &[
-            "plugin",
-            "add",
-            source.to_str().expect("source"),
-            "--enable",
-            "--grant",
-            "orbit_tools,fs,agent_tools",
-        ],
-    );
-    let global = home.join(".orbit");
-    let runtime =
-        orbit_core::composition::from_roots(&global, &work.join(".orbit")).expect("host runtime");
-    let run = PluginBrokerRun {
-        envelope: orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(
-            "broker-real-run",
-            Some("TST-REAL"),
+    git_repo::init(&work);
+    let init = words("init --non-interactive --machine-name broker-fixture --task-prefix TST");
+    cli(&work, &init);
+    cli(&work, &words("workspace init --name broker-fixture"));
+    let routing = parse_json(&cli(&work, &words("workspace show --format json")).stdout);
+    assert_eq!(routing["checkout"]["repo_root"], work.to_str().unwrap());
+    let echo = "- name: echo\n      description: Echo.\n      execution_kind: read_only\n      \
+                mcp_scope: workspace\n      input_schema:\n        type: object";
+    let file_spec = "  permissions:\n    orbit_tools: [orbit.task.add]\n    \
+                     fs:\n      write: [\"{{plugin_state}}\"]\n";
+    let file_tool = "- name: file\n      description: File.\n      execution_kind: mutating\n      \
+                     agent_callable: true\n      mcp_scope: workspace\n      \
+                     input_schema:\n        type: object";
+    let grant = "--grant orbit_tools,fs,agent_tools";
+    let plugins = [
+        ("execfixture", ("exec", EXEC_BACKEND, ""), echo, ""),
+        ("mcpfixture", ("mcp", MCP_BACKEND, ""), echo, ""),
+        (
+            "callfixture",
+            ("exec", CALLBACK_BACKEND, file_spec),
+            file_tool,
+            grant,
         ),
-        run_id: "broker-real-run".to_string(),
-        job_run_id: Some("broker-real-run".to_string()),
-        task_id: Some("TST-REAL".to_string()),
-        activity_name: "sandbox_probe".to_string(),
-        agent_name: Some("codex".to_string()),
-        model_name: None,
-        workspace: Some(runtime.base().workspace_id().expect("workspace identity")),
-        allowed_tools: vec![
-            "execfixture.echo".to_string(),
-            "mcpfixture.echo".to_string(),
-            "callfixture.file".to_string(),
-            "orbit.task.add".to_string(),
-        ],
-        tool_deny_policy: None,
-        caller: BrokeredCaller {
-            worktree: work.clone(),
-            fs_profile: ResolvedFsProfile {
-                name: "sandbox_probe".to_string(),
-                read: vec!["/**".to_string()],
-                modify: vec![format!("{}/**", root.display())],
-            },
-            proc_allowed_programs: Vec::new(),
-            proc_disallowed_programs: None,
-        },
-    };
-    let broker = orbit_core::test_support::EngineHost::new(&runtime)
-        .start_plugin_broker(&run)
-        .expect("start broker")
-        .expect("Unix broker");
+    ];
+    for (name, spec, tool, flags) in plugins {
+        let tree = root.join(name).join(".orbit-plugin");
+        write_plugin_source(&tree, (name, "1.0.0"), spec, tool);
+        let mut args = vec!["plugin", "add", tree.to_str().unwrap(), "--enable"];
+        args.extend(words(flags));
+        cli(&work, &args);
+    }
+    let global = home.join(".orbit");
+    let runtime = orbit_core::composition::from_roots(&global, &work.join(".orbit")).unwrap();
+    let tools = words("execfixture.echo mcpfixture.echo callfixture.file orbit.task.add");
+    let ws = runtime.base().workspace_id().unwrap();
+    let ids = ("broker-real-run", Some("TST-REAL"));
+    let mut run = broker_run(ids, ("sandbox_probe", "codex"), ws, &tools, &work);
+    let modify = format!("{}/**", root.display());
+    run.caller.fs_profile.modify.push(modify);
+    let eng = orbit_core::test_support::EngineHost::new(&runtime);
+    let broker = eng.start_plugin_broker(&run).unwrap().expect("Unix broker");
     let socket = broker.socket_path().to_path_buf();
     let provider = root.join("provider.py");
     fs::write(&provider, PROVIDER).expect("sandbox provider");
+    let bwrap = "--unshare-user --unshare-pid --die-with-parent \
+                 --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp --bind";
+    let tail = [
+        "--chdir",
+        work.to_str().unwrap(),
+        "--",
+        "/usr/bin/python3",
+        provider.to_str().unwrap(),
+        env!("CARGO_BIN_EXE_orbit"),
+    ];
+    let env_spoof = [
+        ("ORBIT_RUN_ID", "spoofed-run"),
+        ("ORBIT_TASK_ID", "TST-SPOOFED"),
+    ];
     let child = Command::new("/usr/bin/bwrap")
-        .args([
-            "--unshare-user",
-            "--unshare-pid",
-            "--die-with-parent",
-            "--ro-bind",
-            "/",
-            "/",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--bind",
-        ])
-        .arg(root)
-        .arg(root)
-        .args(["--chdir"])
-        .arg(&work)
-        .args(["--", "/usr/bin/python3"])
-        .arg(&provider)
-        .arg(env!("CARGO_BIN_EXE_orbit"))
+        .args(words(bwrap))
+        .args([root, root])
+        .args(tail)
         .env("ORBIT_PLUGIN_BROKER", &socket)
-        .env("ORBIT_RUN_ID", "spoofed-run")
-        .env("ORBIT_TASK_ID", "TST-SPOOFED")
+        .envs(env_spoof)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2137,74 +1457,41 @@ fn sandbox_fixture() {
         .expect("spawn real sandbox");
     broker
         .bind_sandbox(child.id())
-        .expect("authenticate sandbox namespace");
+        .expect("authenticate sandbox");
     // supervise_child bounds the test and tears down the provider's descendants.
-    let output =
-        orbit_exec::supervise_child(&orbit_common::Env::capture(), child, Some(60_000), None)
-            .expect("supervise sandbox")
-            .result;
-    assert!(
-        output.success,
-        "sandbox provider: {}\n{}",
-        output.stdout, output.stderr
-    );
-    let rows: Vec<Value> = serde_json::from_str(&output.stdout).expect("provider results");
+    let env = orbit_common::Env::capture();
+    let out = orbit_exec::supervise_child(&env, child, Some(60_000), None)
+        .unwrap()
+        .result;
+    assert!(out.success, "sandbox: {}\n{}", out.stdout, out.stderr);
+    let rows: Vec<Value> = serde_json::from_str(&out.stdout).expect("provider results");
     assert_eq!(rows.len(), 4);
+    let host_pid = Some(u64::from(std::process::id()));
     for row in &rows {
-        assert_eq!(
-            row["parent"].as_u64(),
-            Some(u64::from(std::process::id())),
-            "backend is a child of the host worker, not of a nested CLI or sandbox"
-        );
+        assert_eq!(row["parent"].as_u64(), host_pid, "host child");
         assert_eq!(row["context"]["task_id"], "TST-REAL");
         assert_eq!(row["context"]["job_run_id"], "broker-real-run");
     }
-    assert_eq!(
-        rows[1]["pid"], rows[3]["pid"],
-        "CLI and MCP clients in one invocation reuse its backend"
-    );
-    // A brokered backend's own call is run by the broker's process, under
-    // the plugin's name, while the backend can write no store itself.
+    assert_eq!(rows[1]["pid"], rows[3]["pid"], "CLI/MCP reuse backend");
     let state = global.join("state/plugins/callfixture");
-    let said = |file: &str| fs::read_to_string(state.join(file)).unwrap_or_default();
-    assert_eq!(
-        said("status").trim(),
-        "0",
-        "nested task add: {}{}",
-        said("out"),
-        said("err")
-    );
-    assert_eq!(said("store").trim(), "denied", "the backend wrote orbit.db");
-    let filed: Vec<(u32, String, String)> = {
-        let connection =
-            rusqlite::Connection::open(global.join("orbit.db")).expect("open the audit database");
-        let mut statement = connection
-            .prepare(
-                "SELECT pid, status, COALESCE(plugin_name, '') FROM audit_events \
-                 WHERE tool_name = 'orbit.task.add' ORDER BY id",
-            )
-            .expect("prepare the audit query");
-        let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-            .expect("query the audit rows");
-        rows.collect::<Result<_, _>>().expect("audit rows")
-    };
-    assert_eq!(
-        filed,
-        [(
-            std::process::id(),
-            "success".to_string(),
-            "callfixture".to_string()
-        )],
-        "the broker's process records the backend's call"
-    );
+    let said = |f: &str| fs::read_to_string(state.join(f)).unwrap_or_default();
+    let (status, out_s, err_s) = (said("status"), said("out"), said("err"));
+    assert_eq!(status.trim(), "0", "add: {out_s}{err_s}");
+    assert_eq!(said("store").trim(), "denied", "backend wrote orbit.db");
+    let conn = rusqlite::Connection::open(global.join("orbit.db")).unwrap();
+    let sql = "SELECT pid, status, COALESCE(plugin_name, '') FROM audit_events \
+               WHERE tool_name = 'orbit.task.add' ORDER BY id";
+    let mut stmt = conn.prepare(sql).unwrap();
+    let filed: Vec<(u32, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let expect = [(std::process::id(), "success".into(), "callfixture".into())];
+    assert_eq!(filed, expect, "broker records backend's call");
     let pid = rows[1]["pid"].as_u64().expect("MCP pid") as i32;
     drop(broker);
     assert!(!socket.exists());
     // SAFETY: signal zero checks existence only. Teardown waits for reaping.
-    assert_eq!(
-        unsafe { libc::kill(pid, 0) },
-        -1,
-        "the run's MCP session was reclaimed"
-    );
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "MCP session reclaimed");
 }
