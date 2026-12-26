@@ -6,7 +6,7 @@ mod review_gate;
 mod stalled_review;
 mod value;
 
-pub(super) use query::active_review_deliveries;
+pub(in crate::app::run) use query::active_review_deliveries;
 pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};
 pub use query::{
     delivery_attention, delivery_attention_map, newest_delivery_run,
@@ -17,7 +17,7 @@ pub use review_gate::LANDING_REVIEW_SETTLE_STEP;
 pub use review_gate::landing_review_gate_facts;
 pub(crate) use stalled_review::StalledReviewDelivery;
 #[cfg(test)]
-pub(super) use value::delivery_attention_value;
+pub(in crate::app::run) use value::delivery_attention_value;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
