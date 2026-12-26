@@ -365,6 +365,78 @@ fn indirect_writable_tree_links_are_refused_while_operator_links_keep_working() 
     }
 }
 
+/// Every link on the way is judged: an operator's link may lead into a
+/// plugin-writable tree, and the path must not leave that tree through a link
+/// found there. Links that never do keep working however many follow.
+#[test]
+fn each_link_of_a_chain_is_judged_and_the_chain_is_bounded() {
+    // The path enters a writable tree through the operator's link and leaves it
+    // through a link inside it: refused for `fs.write` and for `fs.read`.
+    {
+        let (_temp, root) = fixture_root();
+        symlink(root.join("other"), root.join("plain/sub")).expect("link in the tree");
+        symlink(root.join("plain/sub"), root.join("op-link")).expect("operator link");
+        let mut write = writing(&root.join("plain").display().to_string());
+        write
+            .fs
+            .write
+            .push(root.join("op-link").display().to_string());
+        let mut read = writing(&root.join("plain").display().to_string());
+        read.fs.read = vec![root.join("op-link").display().to_string()];
+        for (field, permissions) in [("write", write), ("read", read)] {
+            let error = try_profile(&root, permissions)
+                .map(|_| ())
+                .expect_err("not started");
+            assert!(
+                matches!(error, orbit_common::OrbitError::PolicyDenied(_))
+                    && error.to_string().contains("may not follow symbolic links"),
+                "{field}: {error}"
+            );
+        }
+    }
+
+    // A chain of the operator's that stays where it points keeps working, also
+    // when it passes through a writable tree without leaving it.
+    {
+        let (_temp, root) = fixture_root();
+        std::fs::create_dir(root.join("plain/kept")).expect("folder in the tree");
+        symlink("kept", root.join("plain/near")).expect("link staying in the tree");
+        symlink(root.join("plain/near"), root.join("first")).expect("operator link");
+        symlink("first", root.join("second")).expect("operator relative link");
+        let mut permissions = writing(&root.join("plain").display().to_string());
+        permissions
+            .fs
+            .write
+            .push(root.join("second").display().to_string());
+        let profile = profile(&root, permissions);
+        assert!(profile.write().contains(&root.join("second")));
+    }
+
+    // A loop and a chain past the bound are refused with a reason.
+    {
+        let (_temp, root) = fixture_root();
+        symlink(root.join("loop-b"), root.join("loop-a")).expect("loop");
+        symlink(root.join("loop-a"), root.join("loop-b")).expect("loop");
+        symlink(root.join("other"), root.join("chain-0")).expect("chain end");
+        for n in 1..=40 {
+            symlink(
+                root.join(format!("chain-{}", n - 1)),
+                root.join(format!("chain-{n}")),
+            )
+            .expect("chain link");
+        }
+        for entry in ["loop-a", "chain-40"] {
+            let error = try_profile(&root, writing(&root.join(entry).display().to_string()))
+                .map(|_| ())
+                .expect_err("not started");
+            assert!(
+                error.to_string().contains("more than 40 symbolic links"),
+                "{entry}: {error}"
+            );
+        }
+    }
+}
+
 /// An entry inside the workspace or the plugin's state reaches no folder
 /// through a link, although the folder exists.
 #[test]
