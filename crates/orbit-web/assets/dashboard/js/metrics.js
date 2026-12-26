@@ -310,7 +310,7 @@ function bucketTitle(start, seconds, last) {
 // ---- trend section --------------------------------------------------------
 
 function segGroup(label, items, current, onPick) {
-  return el("div", { class: "mx-seg", role: "group", "aria-label": label }, items.map(([key, text]) => {
+  return el("div", { class: "mx-seg", role: "group", "aria-label": label, "data-key": `metrics-seg:${label}` }, items.map(([key, text]) => {
     const button = el("button", { class: key === current ? "mx-seg-btn on" : "mx-seg-btn", type: "button", text, "aria-pressed": key === current ? "true" : "false" });
     button.addEventListener("click", () => onPick(key));
     return button;
