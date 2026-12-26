@@ -26,6 +26,8 @@
   .settings-jump .settings-jump-link, .mx-cx-tab, .ready-legend .chip { min-height: 44px; }
   :is(.log-filter-group, .log-view-group, .fleet-chips) .chip, .fleet-row { min-height: 44px; }
   td.run-event-detail summary { line-height: 44px; }
+  /* The headline's link reaches down; the task under it starts past that. */
+  .run-outcome .run-task-link { margin-top: var(--space-8); }
   /* A search and the selects beside it are one height. */
   #friction-search, #friction-status-filter, #friction-origin-filter, #friction-applies-filter,
   #decisions-search, .decision-filter-select { height: 44px; }
