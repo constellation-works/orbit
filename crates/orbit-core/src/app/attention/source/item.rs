@@ -1,8 +1,8 @@
 use orbit_common::governance::attention::cursor;
 use orbit_types::task::{DecisionGate, DecisionRequest, Task};
 use orbit_types::tool::{
-    AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-    AttentionTask, AttentionWorkspace,
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionDegraded, AttentionItem,
+    AttentionKind, AttentionNext, AttentionSeverity, AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
 
@@ -39,12 +39,37 @@ pub(in crate::app::attention) fn workspace_degraded(
     }
 }
 
-pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
-    let line = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= 240 {
-        line
+fn normalize_reason_line(source: &str) -> String {
+    source.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_reason_chars(line: &str, max_chars: usize) -> String {
+    if line.chars().count() <= max_chars {
+        line.to_string()
     } else {
-        line.chars().take(239).chain(['…']).collect()
+        line.chars()
+            .take(max_chars.saturating_sub(1))
+            .chain(['…'])
+            .collect()
+    }
+}
+
+pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
+    truncate_reason_chars(&normalize_reason_line(source), ATTENTION_REASON_MAX_CHARS)
+}
+
+pub(in crate::app::attention) fn attention_reason_parts(source: &str) -> (String, Option<String>) {
+    let line = normalize_reason_line(source);
+    if line.chars().count() <= ATTENTION_REASON_MAX_CHARS {
+        (line, None)
+    } else {
+        (
+            truncate_reason_chars(&line, ATTENTION_REASON_MAX_CHARS),
+            Some(truncate_reason_chars(
+                &line,
+                ATTENTION_REASON_FULL_MAX_CHARS,
+            )),
+        )
     }
 }
 

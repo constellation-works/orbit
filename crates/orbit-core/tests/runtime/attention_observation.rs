@@ -23,7 +23,10 @@ use orbit_store::contract::{
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionItem, McpCapability,
+    ToolSessionContext,
+};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
 use orbit_types::workflow::{
@@ -2688,9 +2691,122 @@ fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery
     }
 }
 
+/// The short `reason` field keeps its 240-character limit and meaning for
+/// CLI/agent readers while `reason_full` carries the bounded full text (up to
+/// 2000 characters) only when the source exceeds that limit. Older wire
+/// payloads without `reason_full` still deserialize cleanly.
+fn attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason() {
+    let (_root, runtime) = attention_runtime();
+    let short_text = "Short conflict warning within limit.";
+    let trailing_cmd = "`orbit task update ORB-1 --tag ui,no-pilot`";
+    let medium_text = format!(
+        "{} Run {trailing_cmd} on the owner.",
+        "This pilot warning carries enough context to cross the 240 character short reason limit. "
+            .repeat(3)
+            .trim()
+    );
+    assert!(medium_text.chars().count() > ATTENTION_REASON_MAX_CHARS);
+    assert!(medium_text.chars().count() < ATTENTION_REASON_FULL_MAX_CHARS);
+    let very_long_text = format!(
+        "{} END_MARKER",
+        "word ".repeat(ATTENTION_REASON_FULL_MAX_CHARS / 4)
+    );
+    assert!(very_long_text.chars().count() > ATTENTION_REASON_FULL_MAX_CHARS);
+
+    let short_id = add_proposed_warning(
+        &runtime,
+        "Short reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": short_text}]}),
+    );
+    let medium_id = add_proposed_warning(
+        &runtime,
+        "Medium reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": medium_text}]}),
+    );
+    let long_id = add_proposed_warning(
+        &runtime,
+        "Very long reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": very_long_text}]}),
+    );
+
+    let response = op_kind(&runtime, "pilot_warning");
+    let find_item = |id: &str| {
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["refs"]["task_id"] == id)
+            .unwrap_or_else(|| panic!("no pilot_warning item for {id}: {response}"))
+            .clone()
+    };
+
+    let short_item = find_item(&short_id);
+    let short_reason = short_item["reason"].as_str().unwrap();
+    assert!(short_reason.contains(short_text), "{short_item}");
+    assert!(short_reason.chars().count() <= ATTENTION_REASON_MAX_CHARS);
+    assert!(
+        short_item.get("reason_full").is_none(),
+        "short reason must omit reason_full: {short_item}"
+    );
+
+    let medium_item = find_item(&medium_id);
+    let medium_reason = medium_item["reason"].as_str().unwrap();
+    assert_eq!(
+        medium_reason.chars().count(),
+        ATTENTION_REASON_MAX_CHARS,
+        "{medium_item}"
+    );
+    assert!(medium_reason.ends_with('…'), "{medium_item}");
+    let medium_full = medium_item["reason_full"]
+        .as_str()
+        .expect("medium reason must populate reason_full");
+    assert!(medium_full.contains(trailing_cmd), "{medium_item}");
+    assert!(!medium_full.ends_with('…'), "{medium_item}");
+    assert!(
+        medium_full.starts_with(medium_reason.trim_end_matches('…')),
+        "short reason prefix must match reason_full: {medium_item}"
+    );
+
+    let long_item = find_item(&long_id);
+    let long_reason = long_item["reason"].as_str().unwrap();
+    assert_eq!(
+        long_reason.chars().count(),
+        ATTENTION_REASON_MAX_CHARS,
+        "{long_item}"
+    );
+    assert!(long_reason.ends_with('…'), "{long_item}");
+    let long_full = long_item["reason_full"]
+        .as_str()
+        .expect("very long reason must populate bounded reason_full");
+    assert_eq!(
+        long_full.chars().count(),
+        ATTENTION_REASON_FULL_MAX_CHARS,
+        "{long_item}"
+    );
+    assert!(long_full.ends_with('…'), "{long_item}");
+    assert!(
+        long_full.starts_with(long_reason.trim_end_matches('…')),
+        "short reason prefix must match bounded reason_full: {long_item}"
+    );
+
+    // Older federated hosts omit `reason_full`; deserializing stays compatible.
+    let mut legacy = medium_item.clone();
+    legacy.as_object_mut().unwrap().remove("reason_full");
+    let decoded: AttentionItem = serde_json::from_value(legacy).unwrap();
+    assert_eq!(decoded.reason, medium_reason);
+    assert_eq!(decoded.reason_full, None);
+}
+
 crate::scenario_table!(
     attention_observation,
     revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery,
+    attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason,
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,

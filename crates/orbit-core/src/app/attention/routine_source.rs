@@ -12,7 +12,7 @@ use orbit_types::tool::{
 };
 use serde_json::json;
 
-use super::source::attention_reason;
+use super::source::attention_reason_parts;
 use crate::app::routine::host_routine_breakers;
 use crate::runtime::Stored;
 
@@ -68,6 +68,9 @@ pub(super) fn routine_tripped_items(
             "trips": breaker.trips,
             "next_trial_at": breaker.next_trial_at,
         });
+        let (reason, reason_full) = attention_reason_parts(&format!(
+            "Routine {name} stopped firing after repeated {class} failures"
+        ));
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
                 AttentionKind::RoutineTripped,
@@ -85,9 +88,8 @@ pub(super) fn routine_tripped_items(
             since: Some(since),
             age_seconds: Some((now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: attention_reason(&format!(
-                "Routine {name} stopped firing after repeated {class} failures"
-            )),
+            reason,
+            reason_full,
             detail,
             next,
             cause: None,

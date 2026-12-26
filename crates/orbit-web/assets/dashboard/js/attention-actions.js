@@ -691,11 +691,12 @@ export function buildAttentionDetailParts(item, hooks) {
   }
 
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
+  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
   const parts = {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
     // A card that says the exact finding under its Details needs no copy above it.
-    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: item.reason || "" }),
+    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
     decision,
     next: null,
   };

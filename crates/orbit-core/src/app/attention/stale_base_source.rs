@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::source::{
-    AttentionCandidates, AttentionSourceContext, attention_reason, workspace_degraded,
+    AttentionCandidates, AttentionSourceContext, attention_reason_parts, workspace_degraded,
 };
 use crate::app::run::{
     STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
@@ -212,6 +212,7 @@ fn observe(
             format!("origin/{branch}..{branch}").replace('\'', "'\\''")
         )
     };
+    let (reason, reason_full) = attention_reason_parts(&reason);
     let mut item = AttentionItem {
         id: cursor::attention_item_id(KIND, &context.host.machine_id, &context.workspace.id, &refs),
         kind: KIND,
@@ -224,7 +225,8 @@ fn observe(
         since: Some(since),
         age_seconds: Some((context.now - since).num_seconds().max(0) as u64),
         expires_at: None,
-        reason: attention_reason(&reason),
+        reason,
+        reason_full,
         detail: detail.clone(),
         next: AttentionNext {
             summary: concat!(
