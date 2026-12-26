@@ -439,11 +439,11 @@ main.tasks-layout > .controls {
 .row .copy-id::after { content: none; }
 .ready-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, transparent); }
 .ready-dot.none { visibility: hidden; }
-.row-reason { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.row-reason { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; overflow: hidden; }
 .row-reason .ready-dot { width: 7px; height: 7px; border-radius: var(--radius-2xs); }
 .row-reason-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.run-cell { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.run-cell { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; overflow: hidden; }
 .run-host { color: var(--fg-soft); font-family: var(--font-mono); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-host.none { color: var(--fg-mute); font-family: var(--font-sans); font-size: var(--text-sm); }
 .run-sub { color: var(--fg-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -932,8 +932,7 @@ main.tasks-layout > .controls {
   .row-meta .run-host:not(.none) { min-width: 3ch; }
   /* Beside a badge or a hold neither moves to a line of its own, where its dot
      would stand before nothing. */
-  .row-meta.wraps > .run-cell { flex: 1 1 8ch; max-width: max-content; overflow: hidden; }
-  .row-meta.wraps > .row-reason { overflow: hidden; }
+  .row-meta.wraps > .run-cell { flex: 1 1 8ch; max-width: max-content; }
   /* On wrapping rows, the wait and a hold keep their width: one that does not
      fit beside the others takes a line of its own, and only what is longer than
      the line is cut. */

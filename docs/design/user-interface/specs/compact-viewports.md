@@ -196,8 +196,9 @@ clears the action's upper tap band (an 8px increase over the 2px gap):
 
 No badge is cut or narrows the title: where badges do not fit, the facts line runs
 on to a second one. A recorded hold reads `held until: <until>` and is cut at the
-line's end; a timestamp reads as its day. Beside a hold or a badge, the crew gives way first, then the risk,
-then the prefix. A line with neither stays one line and cuts its text.
+line's end; a timestamp reads as its day. Trailing metadata gives way first — the crew,
+then the risk, then the prefixes — while a line with neither a hold nor a badge stays
+one line and cuts its wait or run text when needed.
 
 The action column keeps one width across rows and groups (R3). Approve, Ship and Decision are drawn 28px tall inside a 44px tap target; its transparent 8px upper band overhangs the row's padding and the title's lower edge without adding layout space (STD-07 R6, R40). The row's 10px title-to-metadata gap clears that band and adds 8px to the row height compared with rows without an action, which keep a 2px gap. The gap follows the row's own action, not its group's: a row with no action, View run or the PR link keeps 2px in a group that carries Approve or Ship, and a row showing a button keeps 10px whatever its group carries. The crew is text at small;
 changing a crew is done in the open task, whose head already holds the crew select. Rows at
