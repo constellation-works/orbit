@@ -1101,6 +1101,8 @@ td .rel-rate { font-size: var(--text-sm); }
   .attention-row-lead { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
   .attention-row-lead > .attention-preview { flex: 1 1 auto; color: var(--fg); font-weight: 600; }
   .attention-row-lead > .attention-age { flex: none; }
+  .attention-row[aria-expanded="true"] .attention-preview.is-reason { -webkit-line-clamp: none; white-space: pre-wrap; }
+  .attention-row[aria-expanded="true"]:has(.attention-preview.is-reason) + .attention-detail > .attention-reason { display: none; }
   .attention-row > .attention-row-meta { flex-wrap: nowrap; align-items: center; gap: var(--space-8); }
   .attention-row-meta > :not(.attention-scope) { flex: none; }
   .attention-row-meta > .attention-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
