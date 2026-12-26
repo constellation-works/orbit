@@ -15,7 +15,7 @@
 // this module owns the tab, Crews and the throttle panel.
 
 import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
-import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
+import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, readFailureNote, readTime, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
 import { keySegments, renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
@@ -74,9 +74,9 @@ export function initConfig() {
   // editor's focus, undo history and IME input, so it waits until nothing is
   // being edited. The Machine key drawer lives in config-topics, separate
   // from this module's crew editor.
-  onHostResources((host) => {
+  onHostResources((host, error) => {
     if (activeSubtab !== "machine" || !lastPayload) return;
-    lastPayload = { ...lastPayload, host };
+    lastPayload = { ...lastPayload, ...hostState(host, error, lastPayload) };
     if (editing || topicDrawerOpen()) return;
     render(lastPayload);
   });
@@ -176,8 +176,11 @@ function staleReadbackCallout() {
 function renderPanels(payload, body) {
   // replaceChildren detaches without running teardown, so a poll would leave
   // the previous render's clamp spans observed. Release them first.
+  // `requestPanel` keeps the note of a failed read first in the body: a redraw
+  // that dropped it would leave every value reading as current.
+  const note = Array.from(body.children).find((node) => node.dataset.panelStatus);
   teardownNode(body);
-  body.replaceChildren();
+  body.replaceChildren(...(note ? [note] : []));
   const stale = staleReadbackCallout();
   if (stale) body.appendChild(stale);
   const ctx = viewContext(payload);
@@ -463,15 +466,22 @@ async function fetchMachine(source) {
     fetchJson("/api/config/effective"),
     fetchHostResources(),
   ]);
-  return { ...file, effective, workspace_overrides: workspaceOverrides(effective), host };
+  return { ...file, effective, workspace_overrides: workspaceOverrides(effective), ...host };
 }
 
 
+/// The host's readings as this page holds them: a failed read keeps the last
+/// ones, with the time they were read, beside its cause.
+function hostState(host, error, held) {
+  if (error) return { host: held?.host || null, hostReadAt: held?.hostReadAt || 0, hostFailure: error };
+  return { host, hostReadAt: host ? Date.now() : 0, hostFailure: null };
+}
+
 async function fetchHostResources() {
   try {
-    return await fetchHostResourcePayload();
-  } catch {
-    return null;
+    return hostState(await fetchHostResourcePayload(), null);
+  } catch (error) {
+    return hostState(null, error, lastPayload);
   }
 }
 
@@ -503,7 +513,9 @@ const VERDICT_LABELS = { open: "Open", held: "Held", disabled: "Disabled", unkno
 function systemPanel(payload, ctx) {
   const rows = throttleRows(payload);
   const host = payload.host;
-  const verdict = hostVerdict(host);
+  const failure = payload.hostFailure;
+  // Readings kept from an earlier answer carry no verdict.
+  const verdict = failure ? { status: "unknown" } : hostVerdict(host);
   const { section, body } = settingsSection("Resource throttle", {
     state: {
       text: VERDICT_LABELS[verdict.status] || verdict.status,
@@ -512,7 +524,8 @@ function systemPanel(payload, ctx) {
   });
   // The header pill is the verdict; a line under it says why only when the
   // throttle is not simply open.
-  const detail = verdictDetail(host, verdict);
+  const detail = failure ? null : verdictDetail(host, verdict);
+  if (failure) body.appendChild(readFailureNote(failure, { readAt: payload.hostReadAt }));
   if (detail) body.appendChild(el("div", { class: `settings-note${verdict.status === "held" ? " bad" : ""}`, text: detail }));
   if (Object.keys(payload.workspace_overrides || {}).length) {
     body.appendChild(el("div", { class: "settings-note warn", text: "The workspace file overrides some of these keys; its value wins for this workspace's runtimes." }));
@@ -574,7 +587,12 @@ function describePressure(pressure) {
 
 /// One resource: its table row.
 function systemResource(resource, rows, payload, host, ctx) {
-  const reading = hostReading(host, resource);
+  let reading = hostReading(host, resource);
+  // A kept reading is never shown as current: no grade, no hold, and its time
+  // where the grade stands.
+  if (payload.hostFailure) {
+    reading = { ...reading, severity: "unknown", held: false, note: reading.known ? `read ${readTime(payload.hostReadAt)}` : "not read" };
+  }
   const high = rows[`${THROTTLE_PREFIX}${resource}_high_percent`];
   const resume = rows[`${THROTTLE_PREFIX}${resource}_resume_percent`];
   const fixed = FIXED_THROTTLE_MARKS[resource];
@@ -589,7 +607,7 @@ function systemResource(resource, rows, payload, host, ctx) {
     el("div", { class: "settings-key", text: resource, role: "cell" }),
     el("div", { class: `settings-table-cell settings-reading ${reading.severity}${reading.held ? " throttled" : ""}`, role: "cell" }, [
       el("span", { class: "settings-value", text: reading.known ? `${reading.reading.percent.toFixed(1)}%` : NO_VALUE }),
-      el("span", { class: "settings-table-note", text: reading.known ? reading.severity : reading.note }),
+      el("span", { class: "settings-table-note", text: reading.known && !payload.hostFailure ? reading.severity : reading.note }),
       reading.held ? el("span", { class: "host-resource-held", text: "held" }) : null,
     ]),
     markCell(high, 0),

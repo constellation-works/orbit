@@ -369,3 +369,7 @@
 .host-actions { display: inline-flex; gap: var(--space-6); justify-content: flex-end; }
 .host-actions > .settings-btn { margin: calc(-1 * var(--space-4)) 0; }
 .host-dependents { margin: 0; padding-left: var(--space-20); color: var(--fg); font-size: var(--text-sm); }
+
+/* While the page says that its read failed, a panel does not say it again: the
+   times on the panel's rows are enough. */
+#config-body:has(> .action-error[data-panel-status]) .settings-section [data-panel-status] { display: none; }

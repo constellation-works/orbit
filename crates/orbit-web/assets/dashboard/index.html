@@ -932,7 +932,7 @@
           <header><span>Decisions</span><span class="count" id="decisions-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
           <div class="controls" id="decisions-controls">
             <input type="search" id="decisions-search" placeholder="Search decisions..." autocomplete="off" spellcheck="false" aria-label="Search decisions" />
-            <label class="friction-filter-control" for="decisions-state-filter">
+            <label class="friction-filter-control" for="decisions-state-filter" id="decisions-state-control" data-fold-region>
               <span>State</span>
               <select id="decisions-state-filter" class="decision-filter-select" aria-controls="decisions-body">
                 <option value="answered" selected>Answered</option>
@@ -940,7 +940,7 @@
                 <option value="closed">All closed</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="decisions-kind-filter">
+            <label class="friction-filter-control" for="decisions-kind-filter" id="decisions-kind-control" data-fold-region>
               <span>Kind</span>
               <select id="decisions-kind-filter" class="decision-filter-select" aria-controls="decisions-body">
                 <option value="questions" selected>Questions and grants</option>

@@ -263,7 +263,39 @@ function wireMessageRoom() {
     const height = messages.offsetHeight;
     main.classList.toggle("message-room", height > 0);
     main.style.setProperty("--tasks-message-room", `${height + 12}px`);
+    liftMessages(main, messages);
   }).observe(messages);
+  // The task's action row comes and changes with the task and tab that are open.
+  const pane = main.querySelector(".task-detail-pane");
+  if (pane) new MutationObserver(() => liftMessages(main, messages)).observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  window.addEventListener("resize", () => liftMessages(main, messages));
+}
+
+// The message floats at the foot of the view, which an open task may fill. It
+// stands above the task's action row, and the task ends with that much room, so
+// its last lines still scroll clear of it.
+let messageRoomBefore = null;
+
+function liftMessages(main, messages) {
+  messages.style.bottom = "";
+  if (messageRoomBefore) messageRoomBefore.style.marginBottom = "";
+  messageRoomBefore = null;
+  const task = main.querySelector(".task-detail-pane .task-detail");
+  if (!task || !messages.offsetHeight) return;
+  const area = messages.getBoundingClientRect();
+  const page = task.getBoundingClientRect();
+  if (!page.height || area.right <= page.left || area.left >= page.right) return;
+  // A task keeps a panel and a row for each of its tabs and states; what is on
+  // screen has boxes.
+  const shown = [...task.children].filter((node) => node.getClientRects().length);
+  const footer = shown.find((node) => node.classList.contains("task-action-footer"));
+  const row = footer?.getBoundingClientRect();
+  if (row && area.bottom > row.top) {
+    const own = Number.parseFloat(getComputedStyle(messages).bottom) || 0;
+    messages.style.bottom = `${Math.ceil(own + area.bottom - row.top) + 8}px`;
+  }
+  messageRoomBefore = footer ? shown[shown.indexOf(footer) - 1] : shown.at(-1);
+  if (messageRoomBefore) messageRoomBefore.style.marginBottom = `${Math.ceil(area.height) + 16}px`;
 }
 
 function wireDockTabFit() {
