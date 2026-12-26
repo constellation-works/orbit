@@ -47,6 +47,7 @@ use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
 use crate::app::run::PipelineAuditRow;
 use crate::app::run::record_workspace_pipeline_audit;
+use crate::app::run::resume::upgrade_interrupted;
 use crate::app::run::submit_workspace_auto_run;
 use crate::app::run::workspace_drain_intent;
 use crate::app::task;
@@ -331,7 +332,7 @@ pub(crate) fn standing_drain_keeper_breaker(
         if hand_start.is_some_and(|started| run.created_at < started) {
             continue;
         }
-        if super::upgrade_resume::upgrade_interrupted(&run) {
+        if upgrade_interrupted(&run) {
             continue;
         }
         if let Some(ended) = run.finished_at {

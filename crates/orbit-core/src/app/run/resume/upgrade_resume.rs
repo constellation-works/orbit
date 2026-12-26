@@ -48,6 +48,7 @@ use crate::app::port::JobReview;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::drain_deadline;
 use crate::app::run::finalize_job_run_with_reservation_cleanup_and_diagnostic;
+use crate::app::run::log_best_effort;
 use crate::app::run::plan_job_run_resume;
 use crate::app::run::read_run_state;
 use crate::app::run::record_pipeline_audit;
@@ -578,7 +579,7 @@ fn audit_upgrade_resume(rt: &Stored, run: &JobRun, status: AuditEventStatus, dec
     if let (Some(arguments), Value::Object(decision)) = (arguments.as_object_mut(), decision) {
         arguments.extend(decision);
     }
-    super::log_best_effort(
+    log_best_effort(
         "record upgrade resume audit",
         &run.run_id,
         record_pipeline_audit(
@@ -618,7 +619,7 @@ fn drain_window_deadline(run: &JobRun, state: Option<&PipelineState>) -> DateTim
 }
 
 /// Whether an upgrade quiesced the run or refused its worker's admission.
-pub(super) fn upgrade_interrupted(run: &JobRun) -> bool {
+pub(in crate::app::run) fn upgrade_interrupted(run: &JobRun) -> bool {
     run.steps.iter().any(|step| {
         step.error_code.as_deref() == Some(UPGRADE_QUIESCE_ERROR_CODE)
             || step.error_message.as_deref().is_some_and(|message| {

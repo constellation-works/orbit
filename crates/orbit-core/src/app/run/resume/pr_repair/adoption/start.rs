@@ -3,13 +3,13 @@ use serde_json::{Value, json};
 
 use super::pass_types::Repair;
 use super::{PassReads, RepairAuthority, Verdict};
-use crate::app::run::pr_repair::record_out_of_run_start;
+use crate::app::run::resume::pr_repair::record_out_of_run_start;
 use crate::app::run::{DrainResume, plan_completion_repair_resume, submit_drain_resume};
 use crate::app::task;
 use crate::runtime::Run;
 
 /// Whether checkpoint resume accepts `run` rewound for `repair`.
-pub(in crate::app::run::pr_repair) fn plan_repair(
+pub(in crate::app::run::resume::pr_repair) fn plan_repair(
     rt: &Run,
     run: &JobRun,
     repair: Repair,
@@ -51,7 +51,7 @@ pub(in crate::app::run::pr_repair) fn plan_repair(
 
 /// Resume `run` to repair `repair`, re-checking first that its task has
 /// not moved and nothing of it started since the verdict.
-pub(in crate::app::run::pr_repair) fn start_repair(
+pub(in crate::app::run::resume::pr_repair) fn start_repair(
     rt: &Run,
     run: &JobRun,
     authority: &RepairAuthority<'_>,

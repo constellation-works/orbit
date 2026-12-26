@@ -95,7 +95,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/run/catalog",
     "crates/orbit-core/src/app/run/record",
     "crates/orbit-core/src/app/run/resume",
-    "crates/orbit-core/src/app/run/pr_repair",
+    "crates/orbit-core/src/app/run/resume/pr_repair",
     "crates/orbit-core/src/app/notice",
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/host",
