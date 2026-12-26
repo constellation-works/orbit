@@ -7,7 +7,7 @@
 // refresh. A time that is not known is left out, and a read that does not answer
 // never reads as idle.
 
-import { captureWorkspaceVisit, el, fetchJson, formatAge, formatDateTime, infoHint, isAggregateView, readFailureCause, readTime, READ_RETRIES } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatAge, isAggregateView, pinnedInfoHint, readFailureCause, readTime, READ_RETRIES } from './common.js';
 import { phoneRows } from './list-row.js';
 import { REFRESH_INTERVAL_MS } from './polling.js';
 import { drainCheckout } from './drain-start.js';
@@ -187,7 +187,7 @@ export function drainPhoneNow(payload, scope) {
   const line = el("p", { class: "drain-sentence", text });
   line.dataset.state = state;
   const section = el("div", { class: "drain-now" }, [
-    detail ? el("div", { class: "drain-sentence-row" }, [line, infoHint(detail)]) : line,
+    detail ? el("div", { class: "drain-sentence-row" }, [line, pinnedInfoHint(detail)]) : line,
   ]);
   const runs = runsInFlight(known);
   if (runs?.length) {
