@@ -6,7 +6,7 @@ use orbit_types::workflow::{JobRun, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::fields::{parse_optional_string_array_field, parse_string_array_field};
+use super::catalog::{parse_optional_string_array_field, parse_string_array_field};
 use super::{
     Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
     RunListProfile,

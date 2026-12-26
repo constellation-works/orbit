@@ -6,6 +6,7 @@ use crate::app::port::JobReview;
 use crate::app::run::JobGcPort;
 use crate::app::run::admit_submission_binding;
 use crate::app::run::catalog::check_auto_task_job;
+use crate::app::run::catalog::normalize_delivery_input;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_state;
 use crate::app::run::reconcile_stale_job_runs;
@@ -15,7 +16,7 @@ use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::seed_v2_pipeline_run;
 use crate::app::run::stamp_run_starter;
 use crate::app::run::validate_pilot_string_task_ids_input;
-use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
+use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook};
 use crate::app::task;
 use crate::app::task::ci_sweep_resolution::refuse_resolved_repair;
 use crate::runtime::Base;
@@ -223,7 +224,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             check_auto_task_job(job_name, Path::new(job_name), spec, Utc::now())?;
         }
         validate_pilot_string_task_ids_input(rt.host(), job_name, spec, &input)?;
-        delivery::normalize_delivery_input(spec, &mut input)?;
+        normalize_delivery_input(spec, &mut input)?;
     }
     let reuse_admission = resume.is_some() && !source_repair;
     JobAutoConcurrency(rt.host()).install_auto_concurrency(

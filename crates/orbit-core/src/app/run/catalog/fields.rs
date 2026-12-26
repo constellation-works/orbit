@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-pub(super) fn require_object_field<'a>(
+pub(in crate::app::run) fn require_object_field<'a>(
     input: &'a Value,
     field: &str,
 ) -> Result<&'a Value, OrbitError> {
@@ -18,7 +18,7 @@ pub(super) fn require_object_field<'a>(
     Ok(value)
 }
 
-pub(super) fn parse_string_array_field(
+pub(in crate::app::run) fn parse_string_array_field(
     input: &Value,
     field: &str,
 ) -> Result<Vec<String>, OrbitError> {
@@ -62,7 +62,7 @@ pub(super) fn parse_string_array_field(
         .collect()
 }
 
-pub(super) fn parse_optional_string_array_field(
+pub(in crate::app::run) fn parse_optional_string_array_field(
     input: &Value,
     field: &str,
 ) -> Result<Vec<String>, OrbitError> {
@@ -73,7 +73,7 @@ pub(super) fn parse_optional_string_array_field(
     }
 }
 
-pub(super) fn parse_optional_poll_interval_seconds(
+pub(in crate::app::run) fn parse_optional_poll_interval_seconds(
     input: &Value,
 ) -> Result<Option<u64>, OrbitError> {
     let Some(value) = input.get("poll_interval_seconds") else {
@@ -95,7 +95,9 @@ pub(super) fn parse_optional_poll_interval_seconds(
     Ok(Some(seconds.floor().max(1.0) as u64))
 }
 
-pub(super) fn parse_optional_timeout_seconds(input: &Value) -> Result<Option<u64>, OrbitError> {
+pub(in crate::app::run) fn parse_optional_timeout_seconds(
+    input: &Value,
+) -> Result<Option<u64>, OrbitError> {
     let Some(value) = input.get("timeout_seconds") else {
         return Ok(None);
     };
