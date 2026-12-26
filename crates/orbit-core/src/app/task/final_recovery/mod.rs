@@ -28,6 +28,7 @@ pub use apply::{apply_final_recovery, final_recovery_revision};
 pub(in crate::app::task) use mechanical::{
     base_red_block_episode, base_red_owner, mechanical_bound, operator_only_requeue,
 };
+pub(in crate::app::task) use planning::first_sentences;
 pub(crate) use request::TERMINAL_REFUSAL_MARK;
 pub use request::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
