@@ -6,6 +6,7 @@ use orbit_types::task::{
 };
 
 use crate::app::task;
+use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::latest_pilot_operation_id;
 use crate::app::task::pilot::observe_task_pilot_audit;
 use crate::app::task::pilot::pilot_admission_hold_with_audit;
@@ -239,7 +240,9 @@ fn task_decision_requests_with_audit(
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
     reads: ArtifactReads<'_>,
-    audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<serde_json::Value, OrbitError>,
+    audit: &dyn Fn(
+        orbit_types::task::CommentReceipt<'_>,
+    ) -> Result<serde_json::Value, PilotAuditReadError>,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
     let ArtifactReads { manifest, derive } = reads;
     let pilot_operation = if task.status == TaskStatus::Backlog

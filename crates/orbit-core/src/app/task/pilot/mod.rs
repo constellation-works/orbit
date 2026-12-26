@@ -110,9 +110,9 @@ pub(crate) use admission::{
 pub(crate) use apply::apply;
 pub(super) use assessment::member_ready;
 pub(crate) use audit::{
-    get_task_pilot_comments, observe_task_pilot_audit, observe_task_pilot_comments,
-    pilot_notes_readout, resolve_task_pilot_comments, task_pilot_audit, task_pilot_audit_with,
-    task_pilot_audit_with_reader,
+    PilotAuditReadError, get_task_pilot_comments, observe_task_pilot_audit,
+    observe_task_pilot_comments, pilot_notes_readout, resolve_task_pilot_comments,
+    task_pilot_audit, task_pilot_audit_with, task_pilot_audit_with_reader,
 };
 pub(crate) use auto_effort::pilot_partition_draw;
 pub(crate) use blockers::approval_blocker_warnings;

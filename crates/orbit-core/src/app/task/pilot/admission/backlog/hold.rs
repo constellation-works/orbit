@@ -17,6 +17,7 @@ use super::handoff::{
     operator_validation_requirements, stable_tier_breaking_resolved, validation_material,
 };
 use crate::app::task;
+use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::admission::holds::{
     HOST_OPERATIONAL_HELD, HostOperationalHold, NativeOsHold, OperatorValidationHold,
     OperatorValidationRequirement, PilotAdmissionHold, STABLE_TIER_BREAKING_TAG,
@@ -67,7 +68,7 @@ pub(crate) struct OwnerHostClaimContext<'a> {
     pub(crate) owner_machine_id: Option<&'a str>,
     pub(crate) workspace_owner_machine_id: Option<&'a str>,
     pub(crate) audit:
-        &'a dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
+        &'a dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, PilotAuditReadError>,
 }
 
 /// Whether `tags` carry the `stable-tier-breaking` tag.
@@ -242,9 +243,13 @@ pub(crate) fn pilot_admission_hold_in(
     comments: &[TaskComment],
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
-    pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        task_pilot_audit(rt.stored(), &task.id, receipt)
-    })
+    Ok(pilot_admission_hold_with_audit(
+        rt,
+        task,
+        comments,
+        history,
+        &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
+    )?)
 }
 
 /// The same hold projection with an aggregate's artifact reader, so a
@@ -254,8 +259,8 @@ pub(crate) fn pilot_admission_hold_with_audit(
     task: &Task,
     comments: &[TaskComment],
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
-    audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
-) -> Result<Option<PilotAdmissionHold>, OrbitError> {
+    audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, PilotAuditReadError>,
+) -> Result<Option<PilotAdmissionHold>, PilotAuditReadError> {
     // Deterministic stable-tier breaking-change hold on `proposed` tasks.
     // Independent of the pilot's assessment, `no-pilot` and `no-diff-expected`.
     if let Some(hold) = stable_tier_breaking_hold(rt, task, history)? {
@@ -281,7 +286,9 @@ pub(crate) fn pilot_admission_hold_with_audit(
     if let Some((comment, receipt)) = pilot_receipts(comments).next() {
         let audit = audit(receipt)?;
         let assessment = audit.get("assessment").ok_or_else(|| {
-            OrbitError::Execution("pilot receipt is missing its assessment".into())
+            PilotAuditReadError::UnreadableEvidence(
+                "pilot receipt is missing its assessment".into(),
+            )
         })?;
         if pilot_requirements_stale(task, &audit, receipt.operation_id, history)? {
             if skips_pilot(&task.tags) {
@@ -324,7 +331,11 @@ pub(crate) fn pilot_admission_hold_with_audit(
                 });
             let hold = match recorded {
                 Some(hold) => Some(serde_json::from_value::<HostOperationalHold>(hold).map_err(
-                    |error| OrbitError::Execution(format!("decode host operational hold: {error}")),
+                    |error| {
+                        PilotAuditReadError::UnreadableEvidence(format!(
+                            "decode host operational hold: {error}"
+                        ))
+                    },
                 )?),
                 None => Some(HostOperationalHold::new(
                     task,
@@ -371,7 +382,9 @@ pub(crate) fn pilot_admission_hold_with_audit(
         {
             let mut hold: OperatorValidationHold =
                 serde_json::from_value(hold.clone()).map_err(|error| {
-                    OrbitError::Execution(format!("decode operator validation hold: {error}"))
+                    PilotAuditReadError::UnreadableEvidence(format!(
+                        "decode operator validation hold: {error}"
+                    ))
                 })?;
             hold.requirements.retain(is_candidate_requirement);
             if hold.material == material && !hold.requirements.is_empty() && !operator_decision {
@@ -404,9 +417,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
         // duplicate or landed finding must not hide behind it.
         let native_os = match audit.get("native_os_hold").filter(|hold| !hold.is_null()) {
             Some(hold) => {
-                let hold: NativeOsHold = serde_json::from_value(hold.clone()).map_err(|error| {
-                    OrbitError::Execution(format!("decode native OS hold: {error}"))
-                })?;
+                let hold = decode_native_os_hold(hold)?;
                 let tags = TaskOsRequirement::from_tags(&task.tags);
                 let current = hold.criteria == criteria_digest(task) && hold.outstanding(&tags);
                 (current && !native_os_resolved(&history()?, &hold))
@@ -450,9 +461,13 @@ pub(crate) fn pilot_admission_hold_with(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
-    pilot_admission_hold_with_audit(rt, task, comments, history, &|receipt| {
-        task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest)
-    })
+    Ok(pilot_admission_hold_with_audit(
+        rt,
+        task,
+        comments,
+        history,
+        &|receipt| task_pilot_audit_with(rt.stored(), &task.id, receipt, manifest),
+    )?)
 }
 
 /// [`pilot_admission_hold`] from one listed row: the task, its
@@ -503,8 +518,7 @@ pub(crate) fn pilot_native_hold_ignoring_pilot_skip(
     let Some(hold) = audit.get("native_os_hold").filter(|hold| !hold.is_null()) else {
         return Ok(None);
     };
-    let hold: NativeOsHold = serde_json::from_value(hold.clone())
-        .map_err(|error| OrbitError::Execution(format!("decode native OS hold: {error}")))?;
+    let hold = decode_native_os_hold(hold)?;
     let tags = TaskOsRequirement::from_tags(&task.tags);
     let current = hold.criteria == criteria_digest(task) && hold.outstanding(&tags);
     if current && !native_os_resolved(&history()?, &hold) {
@@ -546,9 +560,7 @@ pub(crate) fn explicit_owner_host_claim_hold(
                 covered.push(owed.criterion);
             }
             if let Some(hold) = audit.get("native_os_hold").filter(|value| !value.is_null()) {
-                let hold: NativeOsHold = serde_json::from_value(hold.clone()).map_err(|error| {
-                    OrbitError::Execution(format!("decode native OS hold: {error}"))
-                })?;
+                let hold = decode_native_os_hold(hold)?;
                 if hold.criteria == criteria_digest(task) {
                     if native_os_resolved(&history()?, &hold) {
                         return Ok(None);
@@ -580,6 +592,12 @@ pub(crate) fn explicit_owner_host_claim_hold(
          the workspace owner and has no recorded machine requirement; a follower cannot satisfy \
          it. Re-pilot the task so `required_machine` routes it to the owner."
     )))
+}
+
+fn decode_native_os_hold(hold: &Value) -> Result<NativeOsHold, PilotAuditReadError> {
+    serde_json::from_value(hold.clone()).map_err(|error| {
+        PilotAuditReadError::UnreadableEvidence(format!("decode native OS hold: {error}"))
+    })
 }
 
 /// Whether an operator's `approve-anyway` or `clear` answers the pilot

@@ -16,6 +16,7 @@ use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot;
+use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::observe_task_pilot_audit;
 use crate::app::task::pilot::observe_task_pilot_warning_findings;
 use crate::app::task::pilot::pilot_admission_hold_with_audit;
@@ -182,21 +183,15 @@ fn task_record_json_with_pilot(
             },
         ) {
             Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
-            Err(OrbitError::Execution(message))
-                if message.starts_with("decode ")
-                    || message.contains("pilot receipt")
-                    || message.contains("pilot assessment") =>
-            {
-                false
-            }
             // Missing, unreadable or invalid assessment evidence cannot
             // resolve a hold in this read projection. Admission stays strict.
-            Err(OrbitError::NotFound {
+            Err(PilotAuditReadError::UnreadableEvidence(_))
+            | Err(PilotAuditReadError::Other(OrbitError::NotFound {
                 kind: NotFoundKind::Artifact,
                 ..
-            })
-            | Err(OrbitError::Io(_))
-            | Err(OrbitError::InvalidInput(_)) => false,
+            }))
+            | Err(PilotAuditReadError::Other(OrbitError::Io(_)))
+            | Err(PilotAuditReadError::Other(OrbitError::InvalidInput(_))) => false,
             // A dangling or tampered requested artifact blob fails the
             // selective single-artifact read that resolves pilot evidence,
             // even though the task's structural metadata (envelope, sidecars,
@@ -204,11 +199,11 @@ fn task_record_json_with_pilot(
             // this row.
             // Degrade only that payload failure; any other bundle damage
             // keeps propagating below.
-            Err(OrbitError::TaskBundleCorrupt {
+            Err(PilotAuditReadError::Other(OrbitError::TaskBundleCorrupt {
                 payload_fault: Some(_),
                 ..
-            }) => false,
-            Err(error) => return Err(error),
+            })) => false,
+            Err(PilotAuditReadError::Other(error)) => return Err(error),
         }
     };
     object.insert(
