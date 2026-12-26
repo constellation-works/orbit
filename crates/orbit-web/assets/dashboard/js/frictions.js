@@ -589,6 +589,7 @@ function wireFrictionScopeFilters() {
     if (!select) return;
     select.addEventListener("change", (e) => {
       set(e.target.value);
+      summarizeFilters();
       releaseFrictionAddress();
       if (ctx.isKnowledgeTab()) fetchAndRenderFrictions().catch(console.error);
     });
