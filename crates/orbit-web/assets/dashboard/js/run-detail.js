@@ -279,7 +279,8 @@ export { RUN_EVENTS_LIMIT, RUN_RETRIES_LIMIT };
 // --- renderers (exported for app orchestrators and runDetailContext) ---
 
 /// `failure` is a failed read's error. It is said as a failure note instead of
-/// `message`, so the run's other notes do not repeat its cause.
+/// `message`, so the run's other notes do not repeat its cause. The Events body
+/// is kept so a concurrent `/events` result or failure note is not wiped.
 export function renderRunDetailEmpty(message, { preserveFeedback = true, failure = null } = {}) {
   const meta = $("run-detail-meta");
   const feedback = preserveFeedback && meta?.querySelector('[data-key="run-detail-feedback"]');
@@ -296,7 +297,7 @@ export function renderRunDetailEmpty(message, { preserveFeedback = true, failure
   const steps = $("run-steps-body");
   if (steps) steps.innerHTML = "";
   const events = $("run-events-body");
-  if (events) events.innerHTML = "";
+  if (events && !failure) events.innerHTML = "";
   const knowledge = $("run-knowledge-panel");
   const gantt = $("run-gantt-panel");
   if (knowledge) knowledge.style.display = "none";
