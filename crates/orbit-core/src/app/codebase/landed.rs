@@ -1,7 +1,7 @@
 //! Local landed diffs, attributed only through host delivery evidence.
 
 use chrono::{DateTime, Utc};
-use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{PullRequestDeliveryEvidence, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::LandingObservationStatus;
 use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCompletedNote};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::app::run::CodebaseDeliveryScan;
 use crate::app::run::observe_codebase_task_delivery;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::app::task::pull_request_delivery;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -73,9 +72,10 @@ impl Scanner {
 /// An owner `landing_completed` event wins. Otherwise the latest transition
 /// into done with verified merge evidence: an `external_merge_settled`
 /// settlement (its typed [`ExternalMergeSettlementEvidence`] decision, or its
-/// legacy note when no decision is recorded) or the ordinary owner PR
-/// completion (`delivered by pull request #N merged as <sha>`). The
-/// transition's time is the landing time.
+/// legacy note when no decision is recorded) or a pull request delivery (its
+/// typed [`PullRequestDeliveryEvidence`] decision, or its legacy completion
+/// note when no decision is recorded). The transition's time is the landing
+/// time.
 pub(super) fn receipt(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<Utc>)> {
     landing_completed(history).or_else(|| {
         history.iter().rev().find_map(|entry| {
@@ -86,8 +86,8 @@ pub(super) fn receipt(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<
                 let evidence = ExternalMergeSettlementEvidence::from_history_entry(entry)?;
                 return Some((evidence.merge_commit, entry.at));
             }
-            let note = entry.note.as_deref()?;
-            let commit = pull_request_delivery(note)?.1;
+            let evidence = PullRequestDeliveryEvidence::from_history_entry(entry)?;
+            let commit = evidence.verified_merge_commit()?;
             Some((commit.to_string(), entry.at))
         })
     })

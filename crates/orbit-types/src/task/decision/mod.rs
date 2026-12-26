@@ -66,8 +66,8 @@ pub use record::{
     PullRequestDeliveryEvidence, TaskDecision, UnknownTaskDecision,
 };
 pub use recovery::{
-    PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict,
-    RecordedFinalRecovery,
+    FINAL_RECOVERY_COMPLETED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
+    PilotAdmissionVerdict, RecordedFinalRecovery,
 };
 pub use request::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,
