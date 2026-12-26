@@ -623,6 +623,17 @@ td .rel-rate { font-size: var(--text-sm); }
 .mx-trend-tabs .band-tab:focus-visible, .mx-lines-row .stat-tile:focus-visible,
 .rp-card .stat-tile:focus-visible, .mx-seg-btn:has(.mx-swatch):focus-visible { outline-offset: -2px; }
 .mx-trend-tools { display: flex; flex-wrap: wrap; gap: var(--space-8); padding-bottom: var(--space-8); }
+/* With the trend's choices folded on a phone (filter-fold.js), the button and
+   the info hint share a row, and the open fold gives each choice its own. */
+@media (max-width: 760px) {
+  .mx-trend-tools { flex: 1 1 100%; align-items: center; min-width: 0; }
+  .mx-trend-tools > .chip.filter-fold { flex: 1 1 0; }
+  [data-fold="open"] .mx-trend-tools > [data-fold-region] { flex: 1 1 100%; max-width: 100%; min-width: 0; }
+  [data-fold="open"] .mx-trend-tools .mx-seg-wrap:has(.mx-swatch) { flex-wrap: wrap; overflow: visible; }
+  [data-fold="open"] .mx-trend-tools .mx-seg-btn { flex: 1 1 auto; min-height: 44px; }
+  [data-fold="open"] .mx-trend-tools .mx-select { min-height: 44px; }
+  [data-fold="open"] .mx-trend-tools .mx-tags .chip { min-height: 44px; }
+}
 .mx-seg {
   display: inline-flex; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius);
   background: var(--bg-sunk); box-shadow: inset 0 0 0 1px var(--border);

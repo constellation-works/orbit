@@ -477,8 +477,8 @@
           <header><span id="audit-title">Events</span><span class="count" id="audit-count">-</span></header>
           <div class="controls" id="audit-events-controls">
             <input type="search" id="audit-search" placeholder="Search command, tool, target..." autocomplete="off" spellcheck="false" aria-label="Search audit events by command, tool, or target" />
-            <div id="audit-scope-chips" class="scope-chips" aria-label="Active audit scope"></div>
-            <div id="audit-filter"></div>
+            <div id="audit-scope-chips" class="scope-chips" aria-label="Active audit scope" data-fold-region></div>
+            <div id="audit-filter" data-fold-region></div>
           </div>
           <div class="body scoreboard-table-wrap" id="audit-body" tabindex="0" role="region" aria-label="Audit events">
             <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
@@ -613,18 +613,18 @@
               <a href="#analytics/codebase/coupling" data-view="coupling" aria-current="false">Coupling &amp; locks</a>
             </nav>
             <div class="codebase-controls" id="codebase-toolbar">
-              <div class="mx-seg mx-seg-wrap" id="codebase-window" role="group" aria-label="Window">
+              <div class="mx-seg mx-seg-wrap" id="codebase-window" role="group" aria-label="Window" data-fold-region>
                 <button type="button" class="mx-seg-btn" data-value="7d" aria-pressed="false">7d</button>
                 <button type="button" class="mx-seg-btn" data-value="30d" aria-pressed="false">30d</button>
                 <button type="button" class="mx-seg-btn on" data-value="90d" aria-pressed="true">90d</button>
                 <button type="button" class="mx-seg-btn" data-value="all" aria-pressed="false">All</button>
               </div>
-              <div class="mx-seg mx-seg-wrap" id="codebase-rollup" role="group" aria-label="Group by">
+              <div class="mx-seg mx-seg-wrap" id="codebase-rollup" role="group" aria-label="Group by" data-fold-region>
                 <button type="button" class="mx-seg-btn on" data-value="file" aria-pressed="true">File</button>
                 <button type="button" class="mx-seg-btn" data-value="dir" aria-pressed="false">Directory</button>
                 <button type="button" class="mx-seg-btn" data-value="crate" aria-pressed="false">Crate</button>
               </div>
-              <label class="codebase-min">Min. tasks
+              <label class="codebase-min" id="codebase-min" data-fold-region>Min. tasks
                 <select class="codebase-select" id="codebase-min-support"><option value="15" selected>15</option></select>
               </label>
               <label class="codebase-search" id="codebase-search">

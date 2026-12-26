@@ -1231,3 +1231,24 @@ button.stat-tile:hover { border-color: var(--border-strong); }
 .dialog-actions { position: sticky; bottom: 0; z-index: 1; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-12) var(--space-16); background: var(--bg-elev); border-top: 1px solid var(--border); }
 .dialog-header .esc-close { margin-left: auto; flex: none; }
 .dialog-drawer { position: sticky; bottom: 0; max-height: 70vh; }
+
+/* A page's filters folded behind one button on a phone (filter-fold.js). The
+   button spans the row, stands 44px high and ends a long label in an ellipsis. */
+.chip.filter-fold { display: none; }
+@media (max-width: 760px) {
+  .chip.filter-fold {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-8);
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 var(--space-12);
+    font-size: var(--text-sm);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .filter-fold > .chip-label { white-space: nowrap; }
+  /* A closed fold hides its controls whatever display a page gives them. */
+  [data-fold="closed"] [data-fold-region] { display: none !important; }
+}

@@ -155,6 +155,12 @@ tr.audit-detail-row td {
   .codebase-min .codebase-select { width: 100%; }
   .codebase-search { flex-basis: 100%; }
 }
+/* With the filters folded, the path search and the fold button take a row each,
+   with the same space below the button as above it. */
+@media (max-width: 760px) {
+  .codebase-controls { padding-bottom: var(--space-10); }
+  .codebase-controls > .codebase-search { flex-basis: 100%; min-height: 44px; }
+}
 .codebase-select {
   min-height: 34px;
   padding: 0 var(--space-8);
@@ -194,6 +200,32 @@ tr.audit-detail-row td {
 .codebase-body > * { flex: 1 1 100%; min-width: 0; }
 .codebase-body > .data-changed,
 .codebase-body > .data-new { animation: none; }
+/* The open fold on a phone: each select is one row, name left and choice right,
+   and the regression selects stand on the panel's ground with the rest, so the
+   darker ground starts where the results do. */
+@media (max-width: 760px) {
+  [data-fold="open"] .codebase-controls > .codebase-min,
+  [data-fold="open"] .codebase-filters > .codebase-filter {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: center;
+    gap: var(--space-10);
+  }
+  [data-fold="open"] .codebase-controls .codebase-min .codebase-select,
+  [data-fold="open"] .codebase-filters .codebase-filter .codebase-select { width: 100%; max-width: none; min-height: 44px; background: transparent; }
+  [data-fold="open"] .codebase-body > .codebase-filters {
+    margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) 0;
+    padding: 0 var(--space-16) var(--space-12);
+    background: var(--bg-elev);
+  }
+}
+@media (max-width: 520px) {
+  [data-fold="open"] .codebase-body > .codebase-filters {
+    margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-12)) 0;
+    padding-inline: var(--space-12);
+  }
+}
 .codebase-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--cb-color, var(--fg-mute)); }
 
 /* Regression filters: one select per dimension, with link counts. The label

@@ -28,6 +28,8 @@ import { diffModel, diffQuery, diffTools, diffView, fetchDiff, isCurrentDiffPayl
 import { fetchFriction, frictionModel, frictionQuery, frictionTools, frictionView, isCurrentFrictionPayload } from './metrics-friction.js';
 import { metricsPanelRows } from './metrics-panels.js';
 import { recordRoutedHref } from './router.js';
+import { createFilterFold } from './filter-fold.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -215,9 +217,17 @@ export function renderMetrics() {
       trendState, p.windowKey, p.durations?.buckets, p.durations?.current, p.durations?.previous, p.durations?.unavailable,
       p.completions, p.defects, p.tokens, tokensQuery(p.windowKey), p.turns, turnsQuery(p.windowKey), turnsView,
       p.diff, diffQuery(p.windowKey), diffView, p.friction, frictionQuery(p.windowKey), frictionView,
+      window.matchMedia(PHONE_SHEET_QUERY).matches,
     ]),
     ...metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES }).map(([key, node, data]) => keyed(node, key, data)),
   ]);
+  if (refocusOutcome) {
+    const pressed = body.querySelector('[aria-label="Run outcome"] .mx-seg-btn.on');
+    if (pressed) {
+      refocusOutcome = false;
+      if (document.activeElement === document.body) pressed.focus({ preventScroll: true });
+    }
+  }
 }
 
 function keyed(node, key, data) {
@@ -409,6 +419,44 @@ function pickCountView(mode) {
   rerender();
 }
 
+// On a phone the trend's own choices fold behind one button; the window above
+// them stays in view, since every figure depends on it.
+let metricsFold = null;
+let refocusOutcome = false;
+
+// The info icon stays beside the button on a phone, and after the choices on a
+// wider screen.
+function foldChoices(choices, hint) {
+  const panel = $("metrics-panel");
+  if (!panel || !choices.length) return [...choices, hint];
+  if (!metricsFold) {
+    metricsFold = createFilterFold(panel);
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", rerender);
+  }
+  choices.forEach((choice, index) => {
+    choice.id = `metrics-choice-${index}`;
+    choice.dataset.foldRegion = "";
+  });
+  metricsFold.summarize(choices.flatMap(chosen));
+  const button = metricsFold.button(choices.map((choice) => choice.id));
+  return window.matchMedia(PHONE_SHEET_QUERY).matches ? [button, hint, ...choices] : [button, ...choices, hint];
+}
+
+// What one choice is set to, in its own words. A value that limits nothing is
+// left out.
+function chosen(choice) {
+  if (choice.tagName === "SELECT") {
+    // An option may carry a count or coverage in brackets; the name is enough.
+    return choice.value ? [choice.selectedOptions[0].textContent.replace(/ \(.*\)$/, "")] : [];
+  }
+  const tags = Array.from(choice.querySelectorAll(".chip .chip-label"), (tag) => `tag ${tag.textContent}`);
+  const buttons = Array.from(choice.querySelectorAll("[aria-pressed]"));
+  let pressed = buttons.filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.textContent.trim());
+  // Every one of several pressed is the whole set, which limits nothing.
+  if (pressed.length > 1 && pressed.length === buttons.length) pressed = [];
+  return [...pressed.filter((words) => !/^all\b/i.test(words)), ...tags];
+}
+
 function trendSection() {
   const isDuration = view.trend === "duration";
   const isDefects = view.trend === "defects";
@@ -435,9 +483,11 @@ function trendSection() {
     view.shown[shownKey()] = { ...view.shown[shownKey()], ...Object.fromEntries(toggles.map((card) => [card.key, true])) };
     model = buildModel();
   }
-  const tools = el("div", { class: "mx-trend-tools" }, [
+  const choices = [
     isDuration ? segGroup("Run outcome", OUTCOMES, view.outcome, (key) => {
       if (key === view.outcome) return;
+      // The new answer clears the panel, so the pressed choice takes the focus back.
+      refocusOutcome = true;
       const query = new URLSearchParams(window.location.hash.split("?")[1] || "");
       query.set("outcome", key);
       view.hover = null;
@@ -451,14 +501,15 @@ function trendSection() {
     ...(isFriction ? frictionTools({ segGroup, windowKey: lastPayload.windowKey, payload: lastPayload.friction, rerender: () => { view.hover = null; rerender(); }, onChange: (payload) => applyTrend("friction", payload) }) : []),
     count ? segGroup("Count view", availableCountViews(count.seconds), count.mode, pickCountView) : null,
     segGroup("View", MODES, view.mode, (key) => { view.mode = key; view.hover = null; rerender(); }),
-    // What the trend counts sits behind an info icon, not in the working view.
-    pinnedInfoHint([
-      model.blurb,
-      isDuration ? (view.outcome === "succeeded"
-        ? "Counted: final implementation attempts in successful runs with a committed candidate. Failed, cancelled, no-diff and unknown outcomes are excluded."
-        : "Counted: all implementation attempts, including failed, cancelled, no-diff and unknown outcomes.") : null,
-    ].filter(Boolean).join("\n")),
-  ]);
+  ].filter(Boolean);
+  // What the trend counts sits behind an info icon, not in the working view.
+  const hint = pinnedInfoHint([
+    model.blurb,
+    isDuration ? (view.outcome === "succeeded"
+      ? "Counted: final implementation attempts in successful runs with a committed candidate. Failed, cancelled, no-diff and unknown outcomes are excluded."
+      : "Counted: all implementation attempts, including failed, cancelled, no-diff and unknown outcomes.") : null,
+  ].filter(Boolean).join("\n"));
+  const tools = el("div", { class: "mx-trend-tools" }, foldChoices(choices, hint));
   const panel = el("div", { class: "mx-trend-view", id: "metrics-trend-view", role: "tabpanel" }, [
     seriesCards(model.cards),
     model.empty ? emptyTrend(model.empty) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
