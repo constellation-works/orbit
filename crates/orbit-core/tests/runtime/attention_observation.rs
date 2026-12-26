@@ -717,19 +717,24 @@ fn pilot_warning_distinguishes_operator_held_proposals() {
     let (_root, runtime) = attention_runtime();
     let msg =
         json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
-    let ids: Vec<String> = [vec!["no-auto-approve"], vec!["no-drain"], vec![]]
-        .into_iter()
-        .map(|tags| add_proposed_warning(&runtime, "Proposed warning", &tags, &[], msg.clone()))
-        .collect();
+    let ids: Vec<String> = [
+        vec!["no-auto-approve"],
+        vec!["no-drain"],
+        vec!["security"],
+        vec![],
+    ]
+    .into_iter()
+    .map(|tags| add_proposed_warning(&runtime, "Proposed warning", &tags, &[], msg.clone()))
+    .collect();
 
     let r = op_kind(&runtime, "pilot_warning");
     let items = r["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3, "{r}");
+    assert_eq!(items.len(), 4, "{r}");
     for (idx, id) in ids.iter().enumerate() {
         let item = items.iter().find(|i| i["refs"]["task_id"] == *id).unwrap();
         assert_eq!(item["kind"], "pilot_warning");
-        assert_eq!(item["detail"]["held"], idx < 2);
-        assert_eq!(item["severity"], if idx < 2 { "low" } else { "high" });
+        assert_eq!(item["detail"]["held"], idx < 3);
+        assert_eq!(item["severity"], if idx < 3 { "low" } else { "high" });
     }
 }
 

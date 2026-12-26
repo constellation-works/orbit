@@ -8,6 +8,7 @@
 mod advisory;
 #[cfg(unix)]
 mod explicit_pilot_reuse;
+mod hold_tag;
 mod landed_creation;
 mod leaf_dispatch;
 mod no_diff_tag;

@@ -24,6 +24,7 @@ use crate::app::notice::{NoticeListFilter, NoticeStatusFilter, ResidentNoticeCli
 use crate::app::run::current_review_hold;
 use crate::app::task;
 use crate::app::task::ShortfallAcceptanceRecord;
+use crate::app::task::pilot::configured_hold_tag;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::sweep_filing::landed_task_commit;
@@ -33,7 +34,8 @@ use crate::unit::sweep_filing::landed_task_commit;
 pub(super) const ACCEPT_SHORTFALL_FIELD: &str = "accept_shortfall";
 
 /// Tags that keep a task's shortfall with the operator whatever the
-/// mandate's rights.
+/// mandate's rights. The workspace's `workflow.approval_hold_tags` add to
+/// them, and an emptied setting takes none of them away.
 const SHORTFALL_EXCLUDED_TAGS: [&str; 4] =
     [NO_AUTO_APPROVE_TAG, "breaking-change", "security", "design"];
 
@@ -103,7 +105,8 @@ impl ShortfallHolds<'_> {
             .iter()
             .all(|criterion| criterion.status == CriterionShortfall::Partial);
         let landed_commit = landed_task_commit(self.0, &task.id);
-        let excluded = shortfall_excluded_tag(&task.tags).is_some();
+        let hold_tags = self.0.base().approval_hold_tags();
+        let excluded = shortfall_excluded_tag(hold_tags, &task.tags).is_some();
         let held_at = history
             .iter()
             .rev()
@@ -135,9 +138,12 @@ impl ShortfallHolds<'_> {
         if !grant_covers_workspace(self.0.stored(), grant)? {
             return Ok(Vec::new());
         }
+        let hold_tags = self.0.base().approval_hold_tags();
         let mut holds = Vec::new();
         for task in self.0.stored().task().metadata()? {
-            if task.status != TaskStatus::Review || shortfall_excluded_tag(&task.tags).is_some() {
+            if task.status != TaskStatus::Review
+                || shortfall_excluded_tag(hold_tags, &task.tags).is_some()
+            {
                 continue;
             }
             let history = task::get_task_history(self.0.stored(), &task.id)?;
@@ -361,11 +367,11 @@ impl ShortfallHolds<'_> {
 
 /// First excluded tag on `tags` that keeps a task's shortfall with the
 /// operator, if any.
-pub(crate) fn shortfall_excluded_tag(tags: &[String]) -> Option<&'static str> {
+fn shortfall_excluded_tag<'a>(hold_tags: &[String], tags: &'a [String]) -> Option<&'a str> {
     SHORTFALL_EXCLUDED_TAGS
-        .iter()
-        .copied()
+        .into_iter()
         .find(|excluded| tags.iter().any(|tag| tag.trim() == *excluded))
+        .or_else(|| configured_hold_tag(hold_tags, tags))
 }
 
 fn shortfall_warn_dedupe_key(mandate_id: &str, task_id: &str) -> String {
@@ -472,7 +478,7 @@ pub(super) fn resident_task_done_audit(
             task.status
         )));
     }
-    if let Some(tag) = shortfall_excluded_tag(&task.tags) {
+    if let Some(tag) = shortfall_excluded_tag(rt.base().approval_hold_tags(), &task.tags) {
         return Err(refuse(format!(
             "it carries the `{tag}` tag, which keeps its shortfall with the operator"
         )));

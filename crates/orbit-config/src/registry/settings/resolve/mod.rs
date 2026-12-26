@@ -31,8 +31,9 @@ pub(in crate::registry::settings) use runtime::{
 pub use workflow::parse_resident_shift_start;
 pub(in crate::registry::settings) use workflow::{
     DEFAULT_RESIDENT_SHIFT_START, DEFAULT_STANDING_DRAIN_MIN_RESUBMIT_SECONDS,
-    DEFAULT_STANDING_DRAIN_WINDOW_SECONDS, resolve_activity_timeouts, resolve_notice_after,
-    resolve_resident_default_rights, resolve_resident_seats, resolve_resident_shift_start,
-    resolve_standing_drain_concurrency, resolve_standing_drain_duration,
-    resolve_tag_requires_labels, resolve_task_tag_labels, resolve_task_type_labels,
+    DEFAULT_STANDING_DRAIN_WINDOW_SECONDS, resolve_activity_timeouts, resolve_approval_hold_tags,
+    resolve_notice_after, resolve_resident_default_rights, resolve_resident_seats,
+    resolve_resident_shift_start, resolve_standing_drain_concurrency,
+    resolve_standing_drain_duration, resolve_tag_requires_labels, resolve_task_tag_labels,
+    resolve_task_type_labels,
 };

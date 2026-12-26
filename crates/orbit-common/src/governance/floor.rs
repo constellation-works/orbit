@@ -39,6 +39,8 @@ const RESIDENT_CHANGE: &str = "changing the resident configuration";
 
 const TOOL_GRANTS: &str = "granting tools to a task or auto-task";
 
+const APPROVAL_HOLD: &str = "changing which proposals wait for a person";
+
 const DELIVERY_LINK: &str = "linking a manually opened pull request to a task";
 
 const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_enabled";
@@ -69,6 +71,10 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
 
 /// Settings that name seats, rights or the keeper: a resident never sets them.
 const RESIDENT_FLOOR_KEYS: &[&str] = &["resident.seats", "resident.default_rights"];
+
+/// The tags whose proposals no automatic authority approves: whoever could
+/// shorten the list could release a held proposal.
+const APPROVAL_HOLD_KEY: &str = "workflow.approval_hold_tags";
 
 /// Key segments that mark a credential.
 const CREDENTIAL_WORDS: &[&str] = &["token", "secret", "credential", "password", "api_key"];
@@ -259,7 +265,8 @@ pub(crate) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
 }
 
 /// Why a resident may never set configuration `key`, if it may not: the
-/// acts configuration, seats, default rights, the keeper and credentials.
+/// acts configuration, seats, default rights, the keeper, the approval hold
+/// tags and credentials.
 /// Refused to a resident whatever its rights say.
 pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
     let key = key.trim().to_ascii_lowercase();
@@ -277,6 +284,9 @@ pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
     }
     if under("resident.keeper") {
         return Some(RESIDENT_KEEPER);
+    }
+    if under(APPROVAL_HOLD_KEY) {
+        return Some(APPROVAL_HOLD);
     }
     if key == "execution.env.login_auth"
         || key

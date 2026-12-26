@@ -121,7 +121,8 @@ except for one case. A resident whose cycle holds the `archive_superseded` right
 `proposed`, `backlog` or `blocked` task that no run owns and no open pull request is bound to,
 when it names the superseding evidence (a commit on the workspace's base branch, or a `done`
 task) and a one-line reason, and the task carries no hold, no human crew, none of
-`no-auto-approve`, `breaking-change`, `security` and `design`, and was not created by a human or
+`no-auto-approve`, `breaking-change`, `security`, `design` and the tags
+`workflow.approval_hold_tags` lists, and was not created by a human or
 on an operator's request
 ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#archiving-superseded-work)).
 Core verifies the evidence and records it, the reason and the cycle's action key in the archive

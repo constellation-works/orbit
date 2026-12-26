@@ -396,6 +396,7 @@ fn promotable_reuse(
             complexity: task.complexity,
             policy,
             stable_tier_hold,
+            hold_tags: runtime.base().approval_hold_tags(),
         }) {
             Some(hold) => ExplicitAssessmentReuse::Hold {
                 reason: hold.classification,

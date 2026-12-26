@@ -142,6 +142,7 @@ pub(crate) trait TaskResidentTicket {
     /// held approval, whose cited pilot assessment `assess_held` reads.
     fn task_update_audit(
         &self,
+        rt: &crate::runtime::Stored,
         task: &Task,
         status: Option<TaskStatus>,
         tags: Option<&[String]>,

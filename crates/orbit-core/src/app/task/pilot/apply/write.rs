@@ -108,6 +108,7 @@ fn admit(
                 is_done: &is_done,
                 no_diff_expected: assessed.no_diff_expected,
                 stable_tier_hold: stable_tier_hold.as_ref(),
+                hold_tags: context.runtime.base().approval_hold_tags(),
             },
             drain,
         )

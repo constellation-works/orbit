@@ -55,6 +55,7 @@ use crate::app::port::TaskAutomation;
 use crate::app::port::TaskJob;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::pilot::configured_hold_tag;
 use crate::app::task::pilot::get_task_pilot_comments;
 use crate::app::task::update_task_as_system;
 use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort, review_filed};
@@ -424,6 +425,10 @@ pub(crate) fn close_verified_no_diff(
                 )
             } else if task.tags.iter().any(|tag| tag == NO_AUTO_APPROVE_TAG) {
                 held(finding, "tagged no-auto-approve; a person decides")
+            } else if let Some(tag) =
+                configured_hold_tag(rt.base().approval_hold_tags(), &task.tags)
+            {
+                held(finding, &format!("tagged {tag}; a person decides"))
             } else {
                 match finding.covering_proof(rt, &task) {
                     Err(reason) => held(finding, &reason),

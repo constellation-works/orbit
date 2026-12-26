@@ -19,6 +19,7 @@ A tag is a label on a task. Most tags only label. The ones below also change wha
 - [Skip review for a tag you define](#skip-review-for-a-tag-you-define)
 - [Give tagged tasks extra instructions](#give-tagged-tasks-extra-instructions)
 - [Give the task pilot a note](#give-the-task-pilot-a-note)
+- [Hold proposals for a person](#hold-proposals-for-a-person)
 - [Keep a task out of drains](#keep-a-task-out-of-drains)
 
 ## Which tag do I want?
@@ -30,6 +31,7 @@ A tag is a label on a task. Most tags only label. The ones below also change wha
 | Give agents extra text for one kind of task | `[workflow.tag_instructions.<tag>]` | [Extra instructions](#give-tagged-tasks-extra-instructions) |
 | Make the task pilot weigh something on every task | `[workflow.pilot_notes.<label>]` | [Pilot notes](#give-the-task-pilot-a-note) |
 | Stop drains picking up a task I am working on | `no-drain` | [Keep a task out of drains](#keep-a-task-out-of-drains) |
+| Have a person approve every proposal of one kind | A tag you list in `workflow.approval_hold_tags` | [Hold proposals for a person](#hold-proposals-for-a-person) |
 | Make a change get a passing review before it lands | `security-state-review` | [Require review](#require-review-with-security-state-review) |
 
 <a id="light-delivery-skip-review-and-skip-validation"></a>
@@ -418,6 +420,44 @@ Each `task_pilot` dispatch in a workspace that maps notes records an `activity.p
 
 `orbit run show` prints a `Pilot notes:` header line per dispatch. Its JSON, and `orbit.run` action `show`, carries them under `tag_instructions.pilot_notes`.
 
+<a id="workflowapproval_hold_tags--proposals-that-wait-for-a-person"></a>
+
+## Hold proposals for a person
+
+List a tag here, and no automation approves a proposal carrying it. A person reads it and decides.
+
+```toml
+[workflow]
+approval_hold_tags = ["security"]
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `workflow.approval_hold_tags` | `["security"]` | Tags whose `proposed` tasks no `--approve-proposed` drain, CI sweep or resident approves, however clean the pilot's assessment. `[]` holds no tag |
+
+Tags match trimmed and ignoring case. A blank entry is a config error.
+
+### Release a held proposal
+
+Approve it. The tag can stay: a task in the backlog is not affected, and a drain takes it like any other. Nobody is asked twice.
+
+Any approval that does not come from a drain, a CI sweep or a resident works as before.
+
+### What the hold does
+
+- **Reported by name.** `orbit run readiness` and the drain's report hold the task as `approval_hold_tag`, with the tag and what releases it.
+- **Still assessed.** A drain sends no pilot for a held proposal. The task-pilot routine and an explicit pilot assess it as usual.
+- **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
+- **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
+- **Not closed on its own.** Orbit archives a verified-as-fixed finding only when no listed tag is on it.
+
+### Who can change the list
+
+The list decides who may approve work, so it is the operator's.
+
+- A workspace list replaces the global one whole. A workspace can add tags, and it can also drop `security`.
+- No resident and no act can set it. Use `orbit config set`, or edit `config.toml`.
+
 <a id="the-no-drain-task-tag"></a>
 
 ## Keep a task out of drains
@@ -452,7 +492,7 @@ To read the hold, use `orbit task show`, or `orbit.task.show`. `orbit.task.list`
 - **Excluded from automatic backlog dispatch.** `orbit run auto` drains and pull-drain followers skip a backlog task carrying `no-drain`. `orbit run readiness` and the backlog-exclusion listing report it with reason `no_drain_tag`.
 - **Excluded from scheduled backlog pilots.** A task-pilot routine skips a `no-drain` backlog task so it is available for manual start. An operator can still request an explicit pilot.
 - **Implies `no-auto-approve`.** Drain-window auto-approval (`select_proposed_approvals`) never approves a proposed `no-drain` task, even with a clean pilot assessment. It is held as `no-drain`. The task pilot may still assess it.
-- **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal stays outside that right.
+- **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal, or one [held by its tag](#hold-proposals-for-a-person), stays outside that right.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it. An agent or human can also claim it to `in-progress` and deliver it by hand.
 
 ### How `orbit attention` reports a hold

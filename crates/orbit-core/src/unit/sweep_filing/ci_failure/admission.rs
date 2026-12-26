@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::app::task::pilot::{
     PILOT_VERIFIED_NO_DIFF, PromotionFindings, STABLE_TIER_BREAKING_HOLD, VerifiedNoDiff,
-    auto_approval_hold_classification, auto_approval_opted_out, promotion_findings,
-    recommendation_has_evidence, required_string, required_string_array,
+    auto_approval_hold, promotion_findings, recommendation_has_evidence, required_string,
+    required_string_array,
 };
 use crate::app::task::{
     CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PromotionDecision,
@@ -21,6 +21,7 @@ use crate::unit::crew_pool::CI_FAILURE_TAG;
 
 pub(crate) fn assess_ci_sweep_admission(
     request: CiSweepAdmissionRequest<'_>,
+    hold_tags: &[String],
 ) -> Result<CiSweepAdmission, DispatchError> {
     let CiSweepAdmissionRequest {
         action,
@@ -104,11 +105,16 @@ pub(crate) fn assess_ci_sweep_admission(
     // performs no release operation, so a failure whose correct repair is
     // promotion, a tag, or a publication is reported as that operator action
     // instead of being converted into automatic repository edits.
-    let (decision, classification, evidence) = if auto_approval_opted_out(&task.tags) {
+    let (decision, classification, evidence) = if let Some(hold) =
+        auto_approval_hold(hold_tags, &task.tags)
+    {
         (
             PromotionDecision::Withhold,
-            auto_approval_hold_classification(&task.tags),
-            json!("the task is tagged no-auto-approve or no-drain; a human must approve it"),
+            hold.classification,
+            hold.detail().map_or_else(
+                || json!("the task is tagged no-auto-approve or no-drain; a human must approve it"),
+                Value::String,
+            ),
         )
     } else if let Some(detail) = stable_tier_hold {
         (

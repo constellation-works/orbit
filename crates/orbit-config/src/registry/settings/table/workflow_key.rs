@@ -356,6 +356,14 @@ macro_rules! with_workflow_keys {
         allowed: format("ordered tables of a path regex and a mode, exclusive or shared"),
         resolve: |raw: Option<Vec<RawLockModeEntry>>| crate::lock_modes::admit_lock_modes(raw),
     },
+    workflow_approval_hold_tags: Vec<String> => Vec<String> {
+        key: "workflow.approval_hold_tags", value_type: "array<string>",
+        description: "Tags whose proposals only a person approves, never a drain or a resident.",
+        section: ConfigSection::Delivery, order: 73,
+        allowed: format("task tags, matched ignoring case"),
+        detail: "An empty list holds no tag. Approving a held task releases it.",
+        resolve: resolve_approval_hold_tags,
+    },
     workflow_light_delivery_paths: Vec<String> => Vec<String> {
         key: "workflow.light_delivery_paths", value_type: "array<string>",
         description: "Path globs a skip-review or skip-validation task must change only within.",

@@ -19,6 +19,7 @@ use super::guard::{
     ResidentActionTicket, grant_covers_workspace, refused, require_right, subject_of,
 };
 use crate::app::task;
+use crate::app::task::pilot::configured_hold_tag;
 use crate::runtime::{Base, Host};
 
 /// The `orbit.task.update` field that names the evidence a resident archives
@@ -26,7 +27,8 @@ use crate::runtime::{Base, Host};
 pub(crate) const ARCHIVE_SUPERSEDED_FIELD: &str = "archive_superseded";
 
 /// Tags that keep a task's archive with the operator whatever the mandate's
-/// rights.
+/// rights. The workspace's `workflow.approval_hold_tags` add to them, and an
+/// emptied setting takes none of them away.
 const ARCHIVE_EXCLUDED_TAGS: [&str; 4] =
     [NO_AUTO_APPROVE_TAG, "breaking-change", "security", "design"];
 
@@ -127,8 +129,9 @@ pub(super) fn resident_task_archive_audit(
         )));
     }
     if let Some(tag) = ARCHIVE_EXCLUDED_TAGS
-        .iter()
-        .find(|excluded| task.tags.iter().any(|tag| tag.trim() == **excluded))
+        .into_iter()
+        .find(|excluded| task.tags.iter().any(|tag| tag.trim() == *excluded))
+        .or_else(|| configured_hold_tag(rt.base().approval_hold_tags(), &task.tags))
     {
         return Err(refuse(format!(
             "it carries the `{tag}` tag, which keeps its archive with the operator"
