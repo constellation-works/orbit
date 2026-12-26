@@ -269,7 +269,7 @@ def process_self_test():
                 "    try:\n"
                 "        parts = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()\n"
                 "        return parts[0], int(parts[1]), int(parts[19])\n"
-                "    except FileNotFoundError:\n"
+                "    except (FileNotFoundError, ProcessLookupError):\n"
                 "        return None\n"
                 "before = stat_fields(orphan_pid)\n"
                 "adopted = before is not None and before[1] == os.getppid()\n"
