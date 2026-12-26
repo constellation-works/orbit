@@ -528,9 +528,11 @@ keeps its `role="status"` live region; the newest is
 on top, and more than fit scroll
 inside the area. Where the dock is hidden by an open task or collapsed, the window is
 narrower than two columns, or the room is too short for a message (one row of
-status chips on a wide screen), the area floats over the foot of the view. With a task
-open in front of it, the message stands above the task's action row, and the task
-ends with as much room as the area is tall. In a dock
+status chips on a wide screen), the area floats over the foot of the view. Above 760px,
+where the floating area overlaps an open task, the message stands above the task's
+action row and the task ends with as much room as the area is tall. At 760px and below,
+an open task covers the whole viewport over the message area, so the task adds no room
+for it. In a dock
 route showing Drain or Residents the list's own read note is not painted: those
 pages say their own. At 760px and below, while the area holds something, the
 list, the dock page under it and the log end with as much room as the area is
@@ -561,7 +563,7 @@ keeps that heading. On Settings › Machine the resource throttle says a failed 
 of the host's readings in these words, keeps the last readings, each marked
 `read <time>`, and calls the verdict unknown. While the page's own failed-read
 note stands, the panel leaves its sentence out and the times on its rows say it;
-a redraw of a Settings page keeps that note. The rail's Host block is unchanged.
+a redraw of a Settings page keeps that note, unless a readback callout already states that failure with Retry, when the callout stands alone. The rail's Host block is unchanged.
 
 The rail's **Drain** item sits under Tasks only at 1315px and narrower, where the
 dock stands in for the list. Above 1315px it is hidden, because the dock beside

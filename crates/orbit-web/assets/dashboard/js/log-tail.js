@@ -271,20 +271,52 @@ function wireMessageRoom() {
   window.addEventListener("resize", () => liftMessages(main, messages));
 }
 
-// The message floats at the foot of the view, which an open task may fill. It
-// stands above the task's action row, and the task ends with that much room, so
-// its last lines still scroll clear of it.
+// The message floats at the foot of the view, which an open task may fill.
+// Where it sits in front of the task, it stands above the task's action row,
+// and the task ends with that much room so its last lines still scroll clear.
+// At 760px and below the open task covers the message area (tasks.css), so the
+// task adds no room for it.
 let messageRoomBefore = null;
 
+function setMessageRoom(node, room) {
+  if (messageRoomBefore && messageRoomBefore !== node) {
+    messageRoomBefore.style.marginBottom = "";
+  }
+  messageRoomBefore = node || null;
+  if (messageRoomBefore && messageRoomBefore.style.marginBottom !== room) {
+    messageRoomBefore.style.marginBottom = room;
+  }
+}
+
+function clearMessageLift(messages) {
+  if (messages.style.bottom) messages.style.bottom = "";
+  setMessageRoom(null, "");
+}
+
+function taskCoversMessages(pane, messages) {
+  const paneZ = Number(getComputedStyle(pane).zIndex);
+  if (!Number.isFinite(paneZ)) return false;
+  const messagesZ = Number(getComputedStyle(messages).zIndex);
+  return !Number.isFinite(messagesZ) || paneZ >= messagesZ;
+}
+
 function liftMessages(main, messages) {
-  messages.style.bottom = "";
-  if (messageRoomBefore) messageRoomBefore.style.marginBottom = "";
-  messageRoomBefore = null;
-  const task = main.querySelector(".task-detail-pane .task-detail");
-  if (!task || !messages.offsetHeight) return;
+  const pane = main.querySelector(".task-detail-pane");
+  const task = pane?.querySelector(".task-detail");
+  if (!pane || pane.hidden || !task || !messages.offsetHeight || taskCoversMessages(pane, messages)) {
+    clearMessageLift(messages);
+    return;
+  }
+  // Measure from the resting bottom without clearing the task's existing room:
+  // removing marginBottom before reading layout shrinks #task-detail-body and
+  // clamps a reader at its end upward.
+  if (messages.style.bottom) messages.style.bottom = "";
   const area = messages.getBoundingClientRect();
   const page = task.getBoundingClientRect();
-  if (!page.height || area.right <= page.left || area.left >= page.right) return;
+  if (!page.height || area.right <= page.left || area.left >= page.right) {
+    setMessageRoom(null, "");
+    return;
+  }
   // A task keeps a panel and a row for each of its tabs and states; what is on
   // screen has boxes.
   const shown = [...task.children].filter((node) => node.getClientRects().length);
@@ -294,8 +326,8 @@ function liftMessages(main, messages) {
     const own = Number.parseFloat(getComputedStyle(messages).bottom) || 0;
     messages.style.bottom = `${Math.ceil(own + area.bottom - row.top) + 8}px`;
   }
-  messageRoomBefore = footer ? shown[shown.indexOf(footer) - 1] : shown.at(-1);
-  if (messageRoomBefore) messageRoomBefore.style.marginBottom = `${Math.ceil(area.height) + 16}px`;
+  const target = footer ? shown[shown.indexOf(footer) - 1] : shown.at(-1);
+  setMessageRoom(target, target ? `${Math.ceil(area.height) + 16}px` : "");
 }
 
 function wireDockTabFit() {
