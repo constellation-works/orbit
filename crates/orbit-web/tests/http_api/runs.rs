@@ -802,7 +802,13 @@ fn failure_chain_body(fixture: &Fixture) {
     let typed = cancelled("jrun-20261010-0552-c12", auto, 45, Some(typed_policy));
     let server = fixture.server(false);
     // (case, run, expected failure_root, expected cancellation)
-    let leaf_root = json!({"run_id": leaf.run_id, "state": "cancelled", "step": "landing_review", "sentence": "The run's process ended before the run was finished", "message": "landing review was cancelled"});
+    let leaf_root = json!({
+        "run_id": leaf.run_id,
+        "state": "cancelled",
+        "step": "landing_review",
+        "sentence": "The run's process ended before the run was finished",
+        "message": "landing review was cancelled",
+    });
     let leaf_cancel = json!({"actor": "dashboard", "source": Value::Null, "reason": "gate exceeded: retry", "at": at(5, 42)});
     let empty_cancel = json!({"actor": Value::Null, "source": Value::Null, "reason": "no reason recorded", "at": at(5, 43)});
     let drain_cancel = json!({"actor": "dashboard", "source": "web", "reason": "operator stopped the drain", "at": requested_at});
