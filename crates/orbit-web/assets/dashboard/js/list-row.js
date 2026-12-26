@@ -69,18 +69,42 @@ const CONTROLS = "button, a[href], input, select, textarea, summary";
 const kindOf = (node) => `${node.tagName} ${String(node.className || "").split(/\s+/)[0]}`;
 const controlsOfKind = (row, kind) => Array.from(row.querySelectorAll(CONTROLS)).filter((node) => kindOf(node) === kind);
 
+// Finds the control in the rebuilt copy of its nearest named form.
+function controlPlace(container, active, selector, name) {
+  const scope = active.closest(selector);
+  if (!scope) return () => null;
+  const key = scope.dataset[name];
+  const at = Array.from(scope.querySelectorAll(CONTROLS)).indexOf(active);
+  return () => {
+    const next = Array.from(container.querySelectorAll(selector)).find((node) => node.dataset[name] === key);
+    return next?.querySelectorAll(CONTROLS)[at] ?? null;
+  };
+}
+
 /// Call before a view rebuilds its rows, and call the result afterwards: the
-/// control that held the focus takes it back, or its row does.
+/// control that held the focus takes it back, or its row does. A control of an
+/// editor or confirmation marked `data-form-key` is found by its form, which
+/// desktop columns hold without a list row, and keeps its caret.
 export function holdRowFocus(container) {
   const active = document.activeElement;
-  const row = container.contains(active) ? active.closest("[data-list-row]") : null;
-  if (!row) return () => {};
-  const key = row.dataset.listRow;
-  const kind = kindOf(active);
-  const at = controlsOfKind(row, kind).indexOf(active);
+  if (!container.contains(active)) return () => {};
+  const inForm = controlPlace(container, active, "[data-form-key]", "formKey");
+  const { selectionStart, selectionEnd, selectionDirection } = active;
+  const row = active.closest("[data-list-row]");
+  const key = row?.dataset.listRow;
+  const kind = row ? kindOf(active) : null;
+  const at = row ? controlsOfKind(row, kind).indexOf(active) : -1;
   return () => {
     if (document.activeElement !== document.body && document.activeElement !== active) return;
-    const next = Array.from(container.querySelectorAll("[data-list-row]")).find((node) => node.dataset.listRow === key);
+    const field = inForm();
+    if (field && !field.disabled) {
+      field.focus({ preventScroll: true });
+      if (selectionStart != null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      return;
+    }
+    if (!key) return;
+    const next = Array.from(container.querySelectorAll("[data-list-row]"))
+      .find((node) => node.dataset.listRow === key);
     if (!next) return;
     const control = controlsOfKind(next, kind)[at];
     const target = control && !control.disabled ? control : next.querySelector(".list-row-toggle");

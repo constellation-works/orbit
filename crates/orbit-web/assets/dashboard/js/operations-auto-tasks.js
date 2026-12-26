@@ -461,6 +461,7 @@ function autoTaskDeleteConfirm(definition) {
     role: "group",
     "aria-label": `Delete ${definition.name}`,
   });
+  panel.dataset.formKey = key;
   const reasonInput = el("textarea", { class: "schedule-input", "aria-label": "Reason (optional)" });
   reasonInput.rows = 2;
   reasonInput.placeholder = "Why this definition is being deleted";
@@ -585,6 +586,17 @@ function autoTaskDeleteConfirm(definition) {
   return panel;
 }
 
+// Put the focus in a delete confirmation's reason field once it is on screen,
+// unless the reader is already in a form, whose control must keep it.
+function focusDeleteReason(confirm) {
+  const reason = confirm.querySelector("textarea");
+  if (!reason) return;
+  requestAnimationFrame(() => {
+    if (!reason.isConnected || reason.disabled || !reason.checkVisibility() || document.activeElement?.closest("[data-form-key]")) return;
+    reason.focus({ preventScroll: true });
+  });
+}
+
 function autoTaskRow(payload, definition, workspaceId) {
   const on = autoTaskOn(definition);
   const state = on ? "enabled" : "disabled";
@@ -682,8 +694,7 @@ function autoTaskRow(payload, definition, workspaceId) {
   const confirm = autoTaskDeleteConfirm(definition);
   if (confirm) {
     card.insertBefore(confirm, card.lastChild);
-    const field = confirm.querySelector("textarea");
-    if (field) requestAnimationFrame(() => { if (field.isConnected && !field.disabled && field.checkVisibility() && document.activeElement !== field) field.focus({ preventScroll: true }); });
+    focusDeleteReason(confirm);
   }
   return card;
 }
@@ -707,10 +718,7 @@ function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, t
   const stall = definition.condition?.stall;
   const editor = autoTaskEditor(definition);
   const confirm = autoTaskDeleteConfirm(definition);
-  if (confirm) {
-    const reason = confirm.querySelector("textarea");
-    if (reason) requestAnimationFrame(() => { if (reason.isConnected && !reason.disabled && reason.checkVisibility() && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
-  }
+  if (confirm) focusDeleteReason(confirm);
   const nextMint = on && stall
     ? el("span", { text: "Stalled" })
     : next?.state === "scheduled" && next.at
