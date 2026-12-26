@@ -11,6 +11,7 @@ use crate::contract::{DanglingRelationTarget, EnvelopeStampRecord, sort_task_cre
 use crate::driver::file::task_bundle::bundle_writer_holds;
 use crate::repository::task_index::{
     TaskIndexFilter, TaskIndexProofRow, TaskIndexSnapshot, TaskRegistryStore,
+    WorkspaceIndexSnapshot,
 };
 
 /// Steps a boundary section's hold report names for index work
@@ -101,6 +102,13 @@ enum IndexFreshness {
     Incomplete,
     /// This task's index row disagrees with its envelope.
     Mismatch(String),
+}
+
+/// An admitted whole-workspace index repair paired with the pre-scan SQLite
+/// snapshot of the workspace's index, tag and relation rows.
+struct AdmittedIndexRepair {
+    ticket: RepairTicket,
+    before: WorkspaceIndexSnapshot,
 }
 
 /// Index validation, repair, and filtered task selection over a partition's
@@ -605,7 +613,7 @@ impl<'a> TaskIndexSelector<'a> {
         Ok(Some(matches))
     }
 
-    fn admit_index_repair(&self) -> Result<Option<RepairTicket>, OrbitError> {
+    fn admit_index_repair(&self) -> Result<Option<AdmittedIndexRepair>, OrbitError> {
         if self.registry.is_read_only()? {
             return Ok(None);
         }
@@ -624,32 +632,31 @@ impl<'a> TaskIndexSelector<'a> {
                 break;
             }
         }
-        Ok(gate.admit(evidence, target_restored))
+        let Some(ticket) = gate.admit(evidence, target_restored) else {
+            return Ok(None);
+        };
+        let before = self.registry.workspace_index_snapshot(self.workspace_id)?;
+        Ok(Some(AdmittedIndexRepair { ticket, before }))
     }
 
-    fn attempt_index_repair(&self, ticket: RepairTicket, bundles: &[TaskBundleV2], reason: &str) {
+    fn attempt_index_repair(
+        &self,
+        admitted: AdmittedIndexRepair,
+        bundles: &[TaskBundleV2],
+        reason: &str,
+    ) {
         let envelopes = bundles
             .iter()
             .map(|bundle| bundle.envelope.clone())
             .collect::<Vec<_>>();
         let Err(error) = hold_step(INDEX_REPAIR_STEP, || {
-            self.registry.replace_workspace_task_indexes_if(
+            self.registry.replace_workspace_task_indexes_if_unchanged(
                 self.workspace_id,
                 &envelopes,
-                |task_id| {
-                    let Some(expected) = ticket.envelope_stamp(task_id) else {
-                        return false;
-                    };
-                    let current = self
-                        .bundle_store
-                        .envelope_path(task_id)
-                        .ok()
-                        .and_then(|path| self.envelope_cache.stamp(&path));
-                    current == Some(expected)
-                },
+                &admitted.before,
             )
         }) else {
-            ticket.succeeded();
+            admitted.ticket.succeeded();
             return;
         };
         let unresolved = self
@@ -660,7 +667,7 @@ impl<'a> TaskIndexSelector<'a> {
             error.storage_layer(),
             Some(StorageLayer::Store | StorageLayer::Io)
         );
-        let suppressed_reads = ticket.failed(
+        let suppressed_reads = admitted.ticket.failed(
             rejected,
             unresolved
                 .iter()
