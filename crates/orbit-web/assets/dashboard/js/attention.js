@@ -3,7 +3,8 @@
 //
 // Renders `GET /api/attention`: the same items, kinds, severities, reasons and
 // order that `orbit attention` returns for the selected host and workspace
-// scope, including other registered hosts. Adds no rules of its own.
+// scope, including other registered hosts. Adds no rules of its own. A row says
+// what happened in the words of For you; the item's reason is in its detail.
 //
 // The attention read can take ~25 s against a 20 s federated budget, so this
 // page never polls on a short timer: it reads once on open for the current
@@ -35,6 +36,7 @@ import {
   resetAttentionActionState,
   severityPill,
 } from './attention-actions.js';
+import { attentionRowText } from './attention-words.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -381,7 +383,9 @@ function queueRowNode(item) {
     ref ? el("span", { class: "attention-ref mono", text: ref.value }) : null,
     ageNode,
   ]);
-  const reason = el("span", { class: "attention-preview", text: item.reason || "" });
+  const text = attentionRowText(item);
+  // The detail opens with the reason: a row that says the same hides it then.
+  const words = el("span", { class: text === String(item.reason || "").trim() ? "attention-preview is-reason" : "attention-preview", text });
   const sub = el("span", { class: "attention-row-meta" }, [
     scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null,
     item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
@@ -390,7 +394,7 @@ function queueRowNode(item) {
 
   const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, [
     head,
-    reason,
+    words,
     sub,
   ]);
   button.dataset.item = item.id;

@@ -1110,7 +1110,7 @@ td .rel-rate { font-size: var(--text-sm); }
     padding: var(--space-12) var(--space-14) var(--space-14);
     border-left: 2px solid var(--accent); border-bottom: 1px solid var(--border);
   }
-  .attention-row[aria-expanded="true"] .attention-preview { display: none; }
+  .attention-row[aria-expanded="true"] .attention-preview.is-reason { display: none; }
   .attention-detail-head { display: none; }
 }
 @media (max-width: 600px) {

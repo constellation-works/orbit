@@ -224,6 +224,13 @@ export function attentionSentence(item, hosts = [item?.host?.name || "A host"]) 
 // its task is only the container Orbit filed for it.
 const TITLED_BY_REASON = new Set(["act_open", "act_failed", "friction_untriaged", "notice_open"]);
 
+/// The words of an item's row where nothing else names it: the title a person
+/// gave a request, notice or record, else the sentence.
+export function attentionRowText(item) {
+  const title = TITLED_BY_REASON.has(item?.kind) ? String(item.reason || "").trim() : "";
+  return title || attentionSentence(item);
+}
+
 /// What the sentence is about: the task's title without its bracketed prefix,
 /// or the title of the request, notice or record. `prefix` is that prefix.
 export function attentionSubject(item) {

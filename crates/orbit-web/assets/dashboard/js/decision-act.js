@@ -36,9 +36,13 @@ export function requestHasActs(request) {
 const openDetails = new Set();
 
 // What stands behind a request's own words: the exact finding and route Orbit
-// recorded for whoever works at a shell. Null when it recorded none.
+// recorded for whoever works at a shell. Empty when it recorded none.
+export function decisionDetailText(request) {
+  return typeof request?.operator_detail === "string" ? request.operator_detail.trim() : "";
+}
+
 export function buildDecisionDetails(request) {
-  const text = typeof request?.operator_detail === "string" ? request.operator_detail.trim() : "";
+  const text = decisionDetailText(request);
   if (!text) return null;
   const details = el("details", { class: "decision-details" }, [
     el("summary", { text: "Details" }),

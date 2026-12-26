@@ -644,7 +644,8 @@ function factRow(label, value, { mono = false } = {}) {
 }
 
 /// The parts of an item's detail, for a view to place: `head` (severity, kind,
-/// age), `facts`, `reason`, `decision` (the live card, or null) and `next`.
+/// age), `facts`, `reason` (null when the card holds it), `decision` (the live
+/// card, or null) and `next`.
 export function buildAttentionDetailParts(item, hooks) {
   const age = itemAgeText(item);
   const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
@@ -689,11 +690,13 @@ export function buildAttentionDetailParts(item, hooks) {
     facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
   }
 
+  const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
   const parts = {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
-    reason: el("p", { class: "attention-reason", text: item.reason || "" }),
-    decision: hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null,
+    // A card that says the exact finding under its Details needs no copy above it.
+    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: item.reason || "" }),
+    decision,
     next: null,
   };
 
