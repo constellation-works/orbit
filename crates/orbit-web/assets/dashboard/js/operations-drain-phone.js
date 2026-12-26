@@ -54,14 +54,18 @@ function readScope(payload, scope) {
   const workspaceId = scope?.workspace?.id || selectedWorkspace()?.id || "";
   const { phase, live } = autoDrainPhase(payload);
   const card = cardOf(scope?.hostName, workspaceId);
+  const isCurrent = () => scope ? scope.isCurrent() : visit.isCurrent();
+  // The address already names the target's host and workspace, so it is asked
+  // as it stands: fetchJson must not put the header's host in front of it.
+  const asAddressed = { isCurrent, path: address => address };
   return {
     card,
     key: [card, visit.revision, phase, live.runId, live.pullRunId].join("|"),
-    isCurrent: () => scope ? scope.isCurrent() : visit.isCurrent(),
-    // A scoped card's path already carries its workspace.
-    path: (route, query = "") => {
-      if (scope) return `${scope.path(route)}${query ? `&${query}` : ""}`;
-      return visit.path(`${route}${query ? `?${query}` : ""}`);
+    isCurrent,
+    get: (route, query) => {
+      // A scoped card's path already carries its workspace.
+      const address = scope ? `${scope.path(route)}&${query}` : visit.path(`${route}?${query}`);
+      return fetchJson(address, { visit: asAddressed });
     },
   };
 }
@@ -217,7 +221,7 @@ function drainPageShown() {
 // When the last drain here ended. A host that pulls runs another job than an
 // owner. Null when none has run; no time while one of them has not finished.
 async function readLastEnd(read, job) {
-  const page = await fetchJson(read.path("/api/job-runs", `job_id=${job}&limit=5`));
+  const page = await read.get("/api/job-runs", `job_id=${job}&limit=5`);
   if (!Array.isArray(page?.items)) throw new Error("no run list");
   if (!page.items.length) return null;
   if (page.items.some(run => !run.finished_at)) return undefined;
@@ -235,7 +239,7 @@ export function refreshDrainPhoneFacts(payload, scope, repaint) {
   flight = read.key;
   const mine = facts;
   mine.readAt = Date.now();
-  const active = fetchJson(read.path("/api/job-runs", "state=active&limit=200")).then(page => {
+  const active = read.get("/api/job-runs", "state=active&limit=200").then(page => {
     if (!Array.isArray(page?.items)) throw new Error("no run list");
     mine.active = page.items;
     mine.activeFailed = false;
