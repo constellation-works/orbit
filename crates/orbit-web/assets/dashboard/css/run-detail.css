@@ -41,6 +41,7 @@
 .run-outcome[data-tone="held"] { border-color: var(--held-line); background: var(--held-wash); }
 .run-outcome[data-tone="held"] .run-outcome-sentence strong { color: var(--state-held); }
 .run-outcome[data-tone="cancelled"] .run-outcome-sentence strong { color: var(--state-cancelled); }
+.run-outcome-words { color: var(--fg); }
 .run-outcome-job, .run-outcome-code { color: var(--fg-dim); font-size: var(--text-sm); }
 .run-message { white-space: pre-wrap; }
 
@@ -49,6 +50,7 @@
 .run-fold { min-width: 0; }
 .run-fold > summary { cursor: pointer; color: var(--accent); }
 .run-fold[open] > summary { margin-bottom: var(--space-6); }
+.run-fold > .run-outcome-code { margin: var(--space-6) 0 0; }
 .run-message-fold > summary { display: block; color: inherit; }
 .run-message-fold > summary::-webkit-details-marker { display: none; }
 .run-message-more, .run-message-less { color: var(--accent); white-space: nowrap; }

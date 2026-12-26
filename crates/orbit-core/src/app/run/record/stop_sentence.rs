@@ -13,19 +13,27 @@ use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
     BASELINE_RED_ERROR_CODE, CHILD_TIMEOUT_ERROR_CODE, DeliveryRefusal,
     FORGE_UNAVAILABLE_ERROR_CODE, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
-    IMAGE_INPUT_UNAVAILABLE_ERROR_CODE, LOOP_EXHAUSTED_ERROR_CODE, OPERATOR_STOPPED_ERROR_CODE,
-    PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE, PROVIDER_REFUSAL_ERROR_CODE,
-    PROVIDER_UNAVAILABLE_ERROR_CODE, ProviderLimitFailure, REVIEW_DECISION_PENDING_ERROR_CODE,
-    STALLED_ERROR_CODE, StepFailureCode, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
-    TRANSIENT_FAILURE_ERROR_CODE, UPGRADE_PENDING_ERROR_CODE, VALIDATION_ENVIRONMENT_ERROR_CODE,
-    VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE, failed_provider,
+    IMAGE_INPUT_UNAVAILABLE_ERROR_CODE, JobRun, LOOP_EXHAUSTED_ERROR_CODE,
+    OPERATOR_STOPPED_ERROR_CODE, PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE,
+    PROVIDER_REFUSAL_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE, ProviderLimitFailure,
+    REVIEW_DECISION_PENDING_ERROR_CODE, STALLED_ERROR_CODE, StepFailureCode,
+    TASK_BLOCKED_BY_AGENT_ERROR_CODE, TRANSIENT_FAILURE_ERROR_CODE, UPGRADE_PENDING_ERROR_CODE,
+    VALIDATION_ENVIRONMENT_ERROR_CODE, VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE, failed_provider,
 };
 
+use super::projection::run_error_step;
 use super::{
     ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE, WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE,
     WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_TERMINATED_ERROR_CODE,
 };
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
+
+/// What stopped `run`, in one plain sentence, from the step that explains its
+/// end. `None` when that step's code is not one Orbit defines.
+pub(crate) fn run_stop_sentence(run: &JobRun) -> Option<String> {
+    let step = run_error_step(run)?;
+    stop_sentence(step.error_code.as_deref(), step.error_message.as_deref())
+}
 
 /// The sentence for a failure recorded under `error_code`, or `None` when the
 /// code is absent or not one Orbit defines.

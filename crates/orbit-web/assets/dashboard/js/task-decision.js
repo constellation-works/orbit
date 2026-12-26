@@ -4,7 +4,7 @@
 import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
-import { actAnswerLabel, actOutcomeNotice, buildActAccount, buildActRows, requestHasActs } from './decision-act.js';
+import { actAnswerLabel, actOutcomeNotice, buildActAccount, buildActRows, buildDecisionDetails, requestHasActs } from './decision-act.js';
 
 // Long enough to read the recovery the refusal names, then gone on its own.
 // Quick-action errors use the same window. Dismiss clears it sooner.
@@ -285,7 +285,8 @@ export function buildDecisionCard(task, request, detail, context) {
   // An act's press runs its calls at once, so what to do first stays above it.
   if (act && humanAction) card.appendChild(humanAction);
   const finish = (...controls) => {
-    card.append(...[...controls, act ? null : humanAction, decisionFacts(request, card.decisionDetailLoad)].filter(Boolean));
+    const details = buildDecisionDetails(card.decisionDetailLoad?.request || request);
+    card.append(...[...controls, act ? null : humanAction, details, decisionFacts(request, card.decisionDetailLoad)].filter(Boolean));
     return card;
   };
   const refusalKey = decisionRefusalKey(task, request.id);

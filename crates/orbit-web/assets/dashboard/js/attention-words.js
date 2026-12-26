@@ -173,7 +173,7 @@ const KIND_SENTENCES = {
   review_waiting: (_item, detail) => reviewSentence(detail),
   review_delivery_stalled: (_item, detail) => STALLED_DELIVERY_SENTENCES[detail.blocker] || "Its pull request stands still",
   merge_settlement_refused: (_item, detail) => SETTLEMENT_SENTENCES[detail.code] || "Merged, but the task could not be closed",
-  run_failed: (_item, detail) => RUN_FAILED_SENTENCES[detail.state] || "A run failed",
+  run_failed: (_item, detail) => detail.error_sentence || RUN_FAILED_SENTENCES[detail.state] || "A run failed",
   run_stuck: (_item, detail) => RUN_STUCK_SENTENCES[detail.cause] || "A run is stuck",
   claim_stale: (_item, detail) => (detail.run_alive
     ? "A run holds this task past its time and still works"

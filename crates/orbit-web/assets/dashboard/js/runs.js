@@ -1273,7 +1273,8 @@ function runFailure(run) {
   const stepId = step && step.target_id ? String(step.target_id) : "";
   const code = (step && step.error_code) || run.error_code || "";
   const message = (step && step.error_message) || run.error_message || "";
-  const detail = String(message || code).replace(/\s+/g, " ").trim();
+  const sentence = (step && step.error_sentence) || run.error_sentence || "";
+  const detail = String(sentence || message || code).replace(/\s+/g, " ").trim();
   return {
     stepId,
     excerpt: detail,

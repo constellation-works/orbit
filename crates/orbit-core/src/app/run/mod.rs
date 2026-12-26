@@ -217,6 +217,7 @@ pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use read::RunRead;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use record::run_stop_sentence;
 pub(crate) use record::watchdog_diagnostic_step;
 pub use record::{
     ActivityInvocationEvidence, DrainAdmissionsStopChange, DrainAdmissionsStopIntent,

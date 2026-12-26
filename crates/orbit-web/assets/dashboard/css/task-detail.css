@@ -2129,6 +2129,9 @@ input.field-editor-input {
 .decision-human-action { margin: var(--space-6) 0 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-soft); overflow-wrap: anywhere; white-space: pre-line; }
 .decision-human-action strong { color: var(--attention-fg, var(--fg-strong)); }
 .decision-fields .decision-human-action { margin: 0; }
+.decision-details { min-width: 0; font-size: var(--text-sm); }
+.decision-details > summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.decision-details > p { margin: var(--space-6) 0 0; color: var(--fg-dim); white-space: pre-line; overflow-wrap: anywhere; }
 .decision-option {
   display: grid;
   /* The answer column sizes to its label up to a cap, so a sentence-length
@@ -2233,6 +2236,7 @@ a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   .decision-option .decision-consequence { grid-column: 1; padding-right: 0; }
   .decision-act-answers .decision-answer { flex: 1 1 auto; }
   .task-decision :is(.action:not(.decision-option > *), .attention-action, .decision-note) { min-height: 44px; }
+  .decision-details > summary { min-height: 44px; align-content: center; }
 }
 @media (max-width: 480px) {
   .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }

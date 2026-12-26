@@ -1346,12 +1346,15 @@ function fetchAndRenderRunDetail() {
     // a failed read, and telling the operator the run is missing sends them
     // hunting for a run that is fine. A coded 404 names the host that holds
     // the run and why it cannot be shown here.
+    const missing = e.status === 404;
     renderRunDetailEmpty(
-      e.status === 404
+      missing
         ? (e.code ? e.message : `Run not found: ${runId}`)
         : `Unable to load run ${runId}: ${e.message}. Retrying automatically.`,
     );
-    setActiveRunDetailError(`Unable to load steps: ${e.message}. Retrying automatically.`);
+    setActiveRunDetailError(missing
+      ? `No steps: ${e.code ? "this run cannot be shown here" : "the run was not found"}.`
+      : `Unable to load steps: ${e.message}. Retrying automatically.`);
     renderRunSteps();
     throw e;
   });

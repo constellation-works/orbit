@@ -921,7 +921,7 @@ function buildTaskRun(run, task) {
       when ? absTimeNode(when) : null,
       durationMs != null ? el("span", { text: fmtDuration(durationMs) }) : null,
     ]),
-    run.error_message ? el("div", { class: "task-run-error", text: run.error_message }) : null,
+    run.error_message ? el("div", { class: "task-run-error", text: run.error_sentence || run.error_message }) : null,
   ]);
 }
 // The expanded row while its first detail read is pending or has failed. A

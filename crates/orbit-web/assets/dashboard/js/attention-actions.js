@@ -25,6 +25,7 @@ import {
   actOutcomeNotice,
   buildActAccount,
   buildActRows,
+  buildDecisionDetails,
   requestHasActs,
 } from './decision-act.js';
 
@@ -402,6 +403,12 @@ function decisionCardSection(item, decisionId, hooks) {
   }
 
   const card = el("div", { class: "decision-fields" });
+  const details = buildDecisionDetails(request);
+  const finish = () => {
+    if (details) card.appendChild(details);
+    section.appendChild(card);
+    return section;
+  };
   const hasActs = requestHasActs(request);
   if (!hasActs && request.summary) {
     card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
@@ -438,14 +445,10 @@ function decisionCardSection(item, decisionId, hooks) {
     if (!request.human_action) {
       card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
     }
-    section.appendChild(card);
-    return section;
+    return finish();
   }
 
-  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) {
-    section.appendChild(card);
-    return section;
-  }
+  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) return finish();
 
   const target = resolveItemTarget(item);
   const disabled = Boolean(target.refusal) || target.prefix === null || decisionAnswering.has(key);
@@ -502,8 +505,7 @@ function decisionCardSection(item, decisionId, hooks) {
     }
   }
   card.appendChild(list);
-  section.appendChild(card);
-  return section;
+  return finish();
 }
 
 function outcomeNode(key, outcome, hooks) {
