@@ -449,7 +449,7 @@ full, on the closed row.
 
 **Replay run** uses the same `job.run` operator capability and requires an explicit workspace. `POST /api/runs/:id/replay?workspace=…` accepts an optional `claim_token` body field, checks workspace and drain admission, and returns `{run_id, state}` as soon as a detached replay is persisted. Jobs › History navigates to that run for progress while every step executes again against the current catalog definition. Recorded `completion: done` input also requires the completion capability; a read-only session cannot reuse that authority by replaying a historical run.
 
-At 760px and below a run's steps come before what it warns about: Requests held, Breaker, Settlement refused and the pass and pilot warnings follow the steps and events, while the outcome, with a failure that stopped the run, and a drain's cancel line stay on top. Every notice on the page is set in the page's text face.
+At 760px and below a run's steps come before what it warns about: Requests held, Breaker, Settlement refused and the pass and pilot warnings follow the steps and events, while the outcome, with a failure that stopped the run, and a drain's cancel line stay on top; the outcome card then carries one line that says what stands below (`Requests held and 2 warnings, below the steps`) and goes to it. Every notice on the page is set in the page's text face.
 
 At 600px and below an audit event's row is a sentence (`orbit.task.update failed`) over one line of target, caller and age; the exit code and duration stand on the opened event.
 

@@ -51,8 +51,10 @@ tr.audit-detail-row td {
   table.audit-table tbody tr.audit-row > td.c-command { flex: 0 0 100%; font-family: var(--font-mono); color: var(--fg); }
   table.audit-table tbody tr.audit-row > :is(td.c-status, td.c-duration, td.c-exit, td.c-target:empty) { display: none; }
   table.audit-table tbody tr.audit-row > :is(td.c-target, td.c-role, td.c-time) { min-width: 0; overflow: hidden; color: var(--fg-dim); white-space: nowrap; text-overflow: ellipsis; }
-  table.audit-table tbody tr.audit-row > td.c-target { order: 1; flex: 0 1 auto; }
-  table.audit-table tbody tr.audit-row > td.c-role { order: 2; flex: 0 1 auto; }
+  /* Target and caller share the line and are cut short on it, so no fact drops
+     to a line that would start with its dot. */
+  table.audit-table tbody tr.audit-row > td.c-target { order: 1; flex: 1 1 0; max-width: max-content; }
+  table.audit-table tbody tr.audit-row > td.c-role { order: 2; flex: 1 1 0; max-width: max-content; }
   table.audit-table tbody tr.audit-row > td.c-time { order: 3; flex: none; }
   table.audit-table tbody tr.audit-row:has(> td.c-target:not(:empty)) > td.c-role::before,
   table.audit-table tbody tr.audit-row > td.c-time::before { content: "·"; margin-right: var(--space-6); color: var(--fg-disabled); }

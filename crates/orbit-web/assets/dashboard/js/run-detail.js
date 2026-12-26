@@ -411,10 +411,14 @@ export function renderRunDetailMeta() {
   // the steps. The facts and the lists follow the steps.
   // On a phone the steps come first and the warnings follow them; what stopped
   // a run is in its outcome, which stays on top.
-  const warnings = [buildRequestsHeld(detail), buildPassWarning(run), buildPilotWarning(run)].filter(Boolean);
+  const held = buildRequestsHeld(detail);
+  const others = [buildPassWarning(run), buildPilotWarning(run)].filter(Boolean);
+  const warnings = [held, ...others].filter(Boolean);
   const below = PHONE_LAYOUT.matches;
+  const outcome = buildRunOutcome(run, steps, { openStep: openRunStep });
+  if (below && warnings.length) outcome.appendChild(buildWarningsBelowLink(Boolean(held), others.length));
   wrap.append(...[
-    buildRunOutcome(run, steps, { openStep: openRunStep }),
+    outcome,
     buildDrainCancel(run, leaves),
     ...(below ? [] : warnings),
   ].filter(Boolean));
@@ -432,6 +436,20 @@ export function renderRunDetailMeta() {
     buildCrewWindow(detail.crew_window || null),
     buildProviderProcesses(detail.provider_processes),
   ].filter(Boolean));
+}
+
+// On a phone the warnings stand under the steps: the outcome says in one line
+// what is there and goes to it.
+function buildWarningsBelowLink(held, count) {
+  const there = [held ? "Requests held" : "", count ? `${count} ${count === 1 ? "warning" : "warnings"}` : ""]
+    .filter(Boolean).join(" and ");
+  const link = el("button", { class: "failure-id-link run-outcome-below", type: "button", text: `${there}, below the steps` });
+  link.addEventListener("click", () => {
+    const target = $("run-detail-warnings");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  });
+  return link;
 }
 
 // Match the CLI's Requests held, Breaker and Settlement refused lines. The

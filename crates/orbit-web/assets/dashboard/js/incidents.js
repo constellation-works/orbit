@@ -1265,7 +1265,8 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
   if (!pending && events > 0) {
     view.heading.appendChild(el("span", {
       class: "incident-list-facts",
-      text: ` · ${plural(events, "event")} · ${plural(runs, "run")}${incidentClass === "diagnostic" ? " · excluded from tool rates" : ""}`,
+      // The space before each dot does not break, so no line starts with one.
+      text: `\u00a0· ${plural(events, "event")}\u00a0· ${plural(runs, "run")}${incidentClass === "diagnostic" ? "\u00a0· excluded from tool rates" : ""}`,
     }));
   }
   for (const button of view.modeButtons) {

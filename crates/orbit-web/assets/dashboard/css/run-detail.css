@@ -85,6 +85,10 @@ a.failure-id-link:focus-visible {
   .run-fold > summary { min-height: 44px; align-content: center; }
   .child-dispatch-row[data-state] { margin: 0; padding-block: var(--space-10); border-top: 1px solid var(--hair); }
   .run-outcome { margin-bottom: 0; }
+  /* The line that says what stands under the steps is a target of its own; it
+     takes its room rather than reaching over the lines beside it. */
+  .run-outcome .run-outcome-below { align-self: flex-start; min-height: 44px; margin-bottom: calc(-1 * var(--space-10)); text-align: left; }
+  .run-outcome .run-outcome-below::before { content: none; }
   #run-detail-panel .step-row { min-height: 44px; }
   #run-detail-panel .run-task-link { min-height: 44px; justify-content: center; }
   .run-outcome .run-task-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
