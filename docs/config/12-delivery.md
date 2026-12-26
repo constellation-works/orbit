@@ -34,6 +34,7 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.delivery_authors` | `[]` | Forge logins, case-insensitive, whose PRs count as Orbit-authored. See [Name the logins that author Orbit's PRs](#name-the-logins-that-author-orbits-prs) |
 | `pr.title_template` | unset | Template for a single-task PR title. Unset: the task title. See [Placeholders](#placeholders) |
 | `pr.body_template` | unset | `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. See [Body template lookup](#body-template-lookup) |
+| `pr.publish_held_task_text` | `false` | **Advanced.** Publish the description, the criteria and the reviewer's findings of a task [held for a person](04-workflow-tags.md#hold-proposals-for-a-person). See [Keep a held task's text off the pull request](#keep-a-held-tasks-text-off-the-pull-request) |
 | `pr.agent_sections` | `[]` | Body headings the implementer may fill through the `pr-sections.json` task artifact. See [Require sections in the pull request body](#require-sections-in-the-pull-request-body) |
 | `pr.required_sections` | `[]` | Body headings the implementer must fill. A gap follows `pr.missing_required_section` |
 | `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
@@ -50,6 +51,12 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 `pr.task_url_template` makes a task ID in a PR description a link. New PRs use this URL or a plain task ID. URLs from historical PRs and other external references never select the link.
 
 An authenticated same-PR continuation may link its verified target when this key is unset. A continuation is a later run that carries on with the same PR.
+
+### Keep a held task's text off the pull request
+
+A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security` or `security-review`. Its PR carries the title, the execution summary, the validation results and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
+
+Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published, so they name the change to make and not the gap. So is a body supplied to the run. The machine that opens the PR applies its own setting, a follower included.
 
 ### Name the logins that author Orbit's PRs
 

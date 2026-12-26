@@ -1,7 +1,7 @@
 {
   "default": 3000,
   "files": {
-    "crates/orbit-core/assets/activities/agent_implement.yaml": 3083,
+    "crates/orbit-core/assets/activities/agent_implement.yaml": 3143,
     "crates/orbit-core/assets/activities/agent_review_repair.yaml": 3215,
     "crates/orbit-core/assets/activities/final_recovery.yaml": 2634,
     "crates/orbit-core/assets/activities/pr_conflict_recovery.yaml": 1264,

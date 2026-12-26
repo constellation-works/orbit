@@ -16,6 +16,7 @@ use std::fmt;
 
 use super::commit_message::CommitEmails;
 use super::error::ConventionTemplateError;
+use super::tag_instructions::normalize_instruction_tag;
 
 /// Task artifact the implement step writes the agent-filled pull request
 /// sections to: `{"sections": {"<heading>": "<markdown>"}}`.
@@ -658,9 +659,21 @@ pub struct DeliveryConventions {
     pub regression_trailers: bool,
     /// `branch.name_template`, else [`DEFAULT_BRANCH_TEMPLATE`].
     pub branch_name: ConventionTemplate,
+    /// Tags whose tasks are published without their description, acceptance
+    /// criteria and review findings: `workflow.approval_hold_tags`, or none under
+    /// `pr.publish_held_task_text`.
+    pub withheld_text_tags: Vec<String>,
 }
 
 impl DeliveryConventions {
+    /// Whether a pull request or commit leaves out the description, acceptance
+    /// criteria and review findings of a task carrying `tags`.
+    pub fn withholds_task_text(&self, tags: &[String]) -> bool {
+        tags.iter()
+            .filter_map(|tag| normalize_instruction_tag(tag))
+            .any(|tag| self.withheld_text_tags.contains(&tag))
+    }
+
     /// Every agent-filled heading, optional ones first, without duplicates
     /// (compared case-insensitively).
     pub fn agent_filled_sections(&self) -> Vec<&str> {
@@ -767,6 +780,7 @@ impl Default for DeliveryConventions {
             orchestrated_by_trailer: COMMIT_ORCHESTRATED_BY_TRAILER,
             regression_trailers: COMMIT_REGRESSION_TRAILERS,
             branch_name: default_branch_template(),
+            withheld_text_tags: Vec::new(),
         }
     }
 }

@@ -246,6 +246,14 @@ macro_rules! assemble_config_settings {
         detail: "A path is read at the delivery base.",
         resolve: |raw: Option<String>| resolve_pr_body_template(raw, "pr.body_template"),
     },
+    pr_publish_held_task_text: bool => bool {
+        key: "pr.publish_held_task_text", value_type: "bool",
+        description: "Publish the full text of a task with an approval hold tag.",
+        section: ConfigSection::Delivery, order: 172,
+        tier: ConfigKeyTier::Advanced,
+        detail: "Description, criteria and review findings; tags: `workflow.approval_hold_tags`.",
+        resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
+    },
     pr_agent_sections: Vec<String> => Vec<String> {
         key: "pr.agent_sections", value_type: "array<string>",
         description: "Pull request body headings the implementer may fill through the pr-sections.json task artifact.",

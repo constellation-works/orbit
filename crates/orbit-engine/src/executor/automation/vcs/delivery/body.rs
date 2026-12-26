@@ -25,6 +25,10 @@ pub(super) const BODY_TEMPLATE_KEY: &str = "pr.body_template";
 pub(super) const MISSING_SECTION_NOTE: &str = "> **Missing required section.** The implementer \
      did not fill this section, so Orbit opened this pull request as a draft.";
 
+/// Stands where the description and acceptance criteria would, for a task
+/// whose tags keep them on its record.
+const WITHHELD_TEXT_NOTE: &str = "The description and acceptance criteria are on the task.";
+
 /// What a single-task body is rendered from beyond the task: the body
 /// template's text, when one applies, the agent-filled sections the
 /// implement step wrote (heading name to Markdown), and the screenshot
@@ -579,13 +583,15 @@ pub(super) fn build_legacy_batch_pr_body(
 }
 
 pub(super) fn render_single_task_section(task: &Task, pr_config: &PrConfig) -> String {
+    let line = render_single_task_line(task, pr_config);
+    if pr_config.conventions.withholds_task_text(&task.tags) {
+        return format!("## Task\n\n{line}\n\n{WITHHELD_TEXT_NOTE}");
+    }
     let acceptance_criteria = render_acceptance_criteria(&task.acceptance_criteria);
 
     format!(
         "## Task\n\n{}\n\n### Description\n\n{}\n\n### Acceptance Criteria\n\n{}",
-        render_single_task_line(task, pr_config),
-        task.description,
-        acceptance_criteria
+        line, task.description, acceptance_criteria
     )
 }
 

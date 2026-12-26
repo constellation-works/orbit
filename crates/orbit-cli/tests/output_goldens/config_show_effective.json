@@ -476,6 +476,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "pr.publish_held_task_text": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "pr.required_fields": {
       "scope": "built-in",
       "state": "default",
