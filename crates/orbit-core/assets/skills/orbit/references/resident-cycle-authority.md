@@ -28,7 +28,7 @@ friction between workspaces stays with the operator and the curation pass.
 |---|---|
 | `dispatch` | Start a leaf run with `orbit.workflow` action `ship`; move work to `in-progress` |
 | `promote` | Move an ordinary proposal to `backlog` or file a task directly in `backlog` |
-| `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"`; never one with a tag `workflow.approval_hold_tags` lists (default `security`) |
+| `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"`; never one with a tag `workflow.approval_hold_tags` lists (default `security` and `security-review`) |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done`, unless completion holds it in review on its implementer's unmet-criteria report |
 | `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
 | `archive_superseded` | Archive a `proposed`, `backlog` or `blocked` task the base branch already resolved with `orbit.task.update`, `status: "archived"` and `archive_superseded` (see below) |

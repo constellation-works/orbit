@@ -13,7 +13,7 @@ Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
 `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
 `drain_breaker_open`.
 
-A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, a tag listed in `workflow.approval_hold_tags` (default `security`), or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
+A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, a tag listed in `workflow.approval_hold_tags` (default `security` and `security-review`), or a recorded hold. A task of a human crew emits no `pilot_warning`; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 
 A `blocked` or `pilot_hold` item carries `cause` where the records say what it waits for: `blocker_kind`, unfinished `dependencies`, `duplicate_of` or `decision_id`. An item with an open request carries `answers` as `{option_id, changes}`; `changes: false` means choosing it only records the answer. Neither is read from the words of a reason.
 

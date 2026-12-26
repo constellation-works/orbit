@@ -328,6 +328,9 @@ fn bundled_auto_task_settings_stay_outside_the_body_and_survive_a_body_refresh()
         minted["crew"], "opus",
         "settings apply to the next minted task"
     );
+    // Its `security-review` tag holds a proposal for a person, so the review
+    // starts on its own only while it is minted past `proposed`.
+    assert_eq!(minted["status"], "backlog", "{minted}");
 }
 
 fn settings_only_fork_migrates_and_a_body_fork_is_preserved_and_reported() {
