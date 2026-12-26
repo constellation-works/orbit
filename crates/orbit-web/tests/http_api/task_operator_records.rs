@@ -659,3 +659,180 @@ fn malformed_record_bodies_are_authorized_before_json_rejection() {
         },
     );
 }
+
+#[test]
+fn backlog_open_decisions_degrade_in_dashboard_list_and_detail() {
+    isolated(
+        "task_operator_records::backlog_open_decisions_degrade_in_dashboard_list_and_detail",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict, TaskArtifact,
+            };
+
+            let fixture = Fixture::new();
+            let healthy = held_task(&fixture);
+            let healthy_decision = DecisionRequest::new(
+                healthy.clone(),
+                DecisionGate::PilotAdmission,
+                PilotAdmissionVerdict::decision_answers(),
+                DecisionBinding::PilotOperation {
+                    operation_id: "a".repeat(64),
+                },
+                "task_pilot".into(),
+                chrono::Utc::now(),
+            );
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .apply_task_automation_update(
+                    &healthy,
+                    TaskAutomationUpdate {
+                        append_history: vec![healthy_decision.history_entry("task-pilot")],
+                        ..Default::default()
+                    },
+                )
+                .expect("record healthy decision");
+
+            let mut broken_ids = Vec::new();
+            for (variant, label) in [
+                (0, "undecodable receipt"),
+                (1, "missing artifact"),
+                (2, "digest mismatch"),
+            ] {
+                let id = plain_task(&fixture, label);
+                let operation_id = format!("{:064x}", variant + 10);
+                let decision = DecisionRequest::new(
+                    id.clone(),
+                    DecisionGate::PilotAdmission,
+                    PilotAdmissionVerdict::decision_answers(),
+                    DecisionBinding::PilotOperation {
+                        operation_id: operation_id.clone(),
+                    },
+                    "task_pilot".into(),
+                    chrono::Utc::now(),
+                );
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                    .apply_task_automation_update(
+                        &id,
+                        TaskAutomationUpdate {
+                            append_history: vec![decision.history_entry("task-pilot")],
+                            ..Default::default()
+                        },
+                    )
+                    .expect("record broken decision");
+                let comment = match variant {
+                    0 => format!("operation_id={operation_id}\n{{\"assessment\":broken"),
+                    1 => format!(
+                        "operation_id={operation_id}\n{}",
+                        json!({
+                            "summary": "missing artifact",
+                            "assessment_artifact": format!("pilot/assessment-{operation_id}.json"),
+                            "assessment_sha256": "0".repeat(64),
+                            "operation_id": operation_id,
+                        })
+                    ),
+                    _ => {
+                        let path = "pilot/assessment.json";
+                        task::update_task_with_identity(
+                            &fixture.runtime,
+                            &id,
+                            TaskUpdateParams {
+                                upsert_artifacts: vec![TaskArtifact::from_text(
+                                    path,
+                                    json!({"assessment": {"task_id": id}}).to_string(),
+                                )],
+                                ..Default::default()
+                            },
+                            None,
+                            None,
+                        )
+                        .expect("store assessment artifact");
+                        format!(
+                            "operation_id={operation_id}\n{}",
+                            json!({
+                                "summary": "digest mismatch",
+                                "assessment_artifact": path,
+                                "assessment_sha256": "f".repeat(64),
+                                "operation_id": operation_id,
+                            })
+                        )
+                    }
+                };
+                task::update_task_as_human(
+                    &fixture.runtime,
+                    &id,
+                    TaskUpdateParams {
+                        comment: Some(comment),
+                        ..Default::default()
+                    },
+                    "task-pilot".to_string(),
+                )
+                .expect("record unreadable pilot receipt");
+                broken_ids.push(id);
+            }
+
+            let operator = fixture.server(true);
+            let list = json_ok(operator.get(&format!("/api/tasks{WS}&status=backlog")));
+            let items = list["items"]
+                .as_array()
+                .expect("dashboard backlog list rows");
+            let row = |id: &str| {
+                items
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .unwrap_or_else(|| panic!("{id} missing from list: {list}"))
+            };
+            assert_eq!(row(&healthy)["pilot_warnings"], json!([]));
+            assert_eq!(
+                row(&healthy)["open_decisions"][0]["id"],
+                healthy_decision.id
+            );
+
+            for (variant, id) in broken_ids.iter().enumerate() {
+                assert_eq!(row(id)["id"], id.as_str(), "{list}");
+                assert!(
+                    row(id).get("open_decisions").is_none(),
+                    "degraded row must not fail or surface pilot decision: {}",
+                    row(id)
+                );
+
+                let detail = json_ok(operator.get(&format!("/api/tasks/{id}{WS}")));
+                assert_eq!(detail["id"], id.as_str());
+                assert_eq!(detail["resolvable_pilot_admission_hold"], false);
+                assert!(detail.get("open_decisions").is_none(), "{detail}");
+
+                let board_detail =
+                    json_ok(operator.get(&format!("/api/tasks/{id}{WS}&projection=board")));
+                assert_eq!(board_detail["id"], id.as_str());
+                assert_eq!(board_detail["resolvable_pilot_admission_hold"], false);
+
+                let bundled =
+                    json_ok(operator.get(&format!("/api/tasks{WS}&status=backlog&detail={id}")));
+                assert_eq!(bundled["detail"]["id"], id.as_str());
+                assert_eq!(bundled["detail"]["resolvable_pilot_admission_hold"], false);
+
+                // Admission approval/resolution on the dashboard still fails closed
+                // with the underlying pilot-evidence error.
+                let resp = operator.send(
+                    "POST",
+                    &format!("/api/tasks/{id}/pilot-admission{WS}"),
+                    json!({"verdict":"clear","evidence":"checked"}),
+                );
+                let status = resp.status().as_u16();
+                let body = resp.text().expect("pilot-admission refusal body");
+                assert!(
+                    status >= 400,
+                    "pilot-admission approval must still refuse for {id}, got {status}: {body}"
+                );
+                let expected = match variant {
+                    0 => "decode pilot assessment:",
+                    1 => "not found",
+                    _ => "pilot assessment artifact digest mismatch",
+                };
+                assert!(
+                    body.to_ascii_lowercase().contains(expected),
+                    "variant {variant}: expected '{expected}' in '{body}'"
+                );
+            }
+        },
+    );
+}

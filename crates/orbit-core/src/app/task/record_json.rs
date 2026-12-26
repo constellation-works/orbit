@@ -1,6 +1,6 @@
 //! The full task record JSON every read surface serves.
 
-use orbit_common::{NotFoundKind, OrbitError};
+use orbit_common::OrbitError;
 use orbit_types::task::{
     Task, TaskComment, TaskStatus, serialize_task_artifacts, task_artifact_manifest_json,
     task_base_json, task_show_record_field_json, task_show_reference_field_json,
@@ -16,7 +16,6 @@ use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::pilot;
-use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::observe_task_pilot_audit;
 use crate::app::task::pilot::observe_task_pilot_warning_findings;
 use crate::app::task::pilot::pilot_admission_hold_with_audit;
@@ -84,7 +83,7 @@ fn with_task_show_extras_with_pilot(
                 chrono::Utc::now(),
             )?)
         } else {
-            task::open_decisions_compact_json(&task::task_decision_requests_in(
+            task::open_decisions_compact_json(&task::show_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
@@ -183,27 +182,10 @@ fn task_record_json_with_pilot(
             },
         ) {
             Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
-            // Missing, unreadable or invalid assessment evidence cannot
-            // resolve a hold in this read projection. Admission stays strict.
-            Err(PilotAuditReadError::UnreadableEvidence(_))
-            | Err(PilotAuditReadError::Other(OrbitError::NotFound {
-                kind: NotFoundKind::Artifact,
-                ..
-            }))
-            | Err(PilotAuditReadError::Other(OrbitError::Io(_)))
-            | Err(PilotAuditReadError::Other(OrbitError::InvalidInput(_))) => false,
-            // A dangling or tampered requested artifact blob fails the
-            // selective single-artifact read that resolves pilot evidence,
-            // even though the task's structural metadata (envelope, sidecars,
-            // manifest) is readable through the lightweight reads that built
-            // this row.
-            // Degrade only that payload failure; any other bundle damage
-            // keeps propagating below.
-            Err(PilotAuditReadError::Other(OrbitError::TaskBundleCorrupt {
-                payload_fault: Some(_),
-                ..
-            })) => false,
-            Err(PilotAuditReadError::Other(error)) => return Err(error),
+            Err(error) => {
+                error.degrade_read_projection()?;
+                false
+            }
         }
     };
     object.insert(

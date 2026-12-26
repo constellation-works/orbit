@@ -14,8 +14,20 @@ use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::task_pilot_audit_with_reader;
 use crate::runtime::Run;
 
+/// How a decision read handles unreadable pilot evidence when checking a
+/// backlog task's pilot admission hold.
+#[derive(Clone, Copy)]
+enum PilotEvidencePolicy {
+    /// Admission, approval and answering fail closed on unreadable evidence.
+    Strict,
+    /// Read projections degrade unreadable pilot evidence per task while
+    /// propagating every unrelated error.
+    DegradeUnreadable,
+}
+
 /// Where a decision read takes artifact manifests from (the manifest it has
-/// already loaded, if any) and whether it derives evidence-dependent answers.
+/// already loaded, if any), whether it derives evidence-dependent answers,
+/// and whether unreadable pilot evidence degrades or fails closed.
 #[derive(Clone, Copy)]
 struct ArtifactReads<'a> {
     manifest: Option<&'a [ArtifactManifestFileV2]>,
@@ -23,6 +35,7 @@ struct ArtifactReads<'a> {
     /// forge evidence (`land`, `accept-findings`, discard disclosure).
     /// A local projection folds the same requests without them.
     derive: bool,
+    pilot_evidence: PilotEvidencePolicy,
 }
 
 /// A digest of the local records that decide derived answer eligibility:
@@ -133,6 +146,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
             ArtifactReads {
                 manifest: Some(&row.artifacts),
                 derive,
+                pilot_evidence: PilotEvidencePolicy::Strict,
             },
             &|receipt| {
                 task_pilot_audit_with_reader(rt.base(), id, receipt, &|path| match row
@@ -173,6 +187,31 @@ pub(crate) fn task_decision_requests_in(
         ArtifactReads {
             manifest: None,
             derive: true,
+            pilot_evidence: PilotEvidencePolicy::Strict,
+        },
+        &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
+    )
+}
+
+/// Read-projection [`task_decision_requests_in`] for task show: degrades
+/// unreadable pilot evidence per task while propagating unrelated errors.
+pub(crate) fn show_task_decision_requests_in(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<DecisionRequest>, OrbitError> {
+    task_decision_requests_with_audit(
+        rt,
+        task,
+        history,
+        comments,
+        now,
+        ArtifactReads {
+            manifest: None,
+            derive: true,
+            pilot_evidence: PilotEvidencePolicy::DegradeUnreadable,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -200,6 +239,7 @@ pub(crate) fn local_task_decision_requests(
         ArtifactReads {
             manifest: None,
             derive: false,
+            pilot_evidence: PilotEvidencePolicy::Strict,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )?;
@@ -210,7 +250,9 @@ pub(crate) fn local_task_decision_requests(
 }
 
 /// Observational [`local_task_decision_requests`] over records a board
-/// read already loaded: the projection behind board decision summaries.
+/// read already loaded: the projection behind board decision summaries and
+/// dashboard details. Degrades unreadable pilot evidence per task while
+/// propagating unrelated errors.
 pub(crate) fn observe_local_task_decision_requests_in(
     rt: &Run,
     task: &Task,
@@ -228,6 +270,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
         ArtifactReads {
             manifest: Some(artifacts),
             derive: false,
+            pilot_evidence: PilotEvidencePolicy::DegradeUnreadable,
         },
         &|receipt| observe_task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -244,17 +287,32 @@ fn task_decision_requests_with_audit(
         orbit_types::task::CommentReceipt<'_>,
     ) -> Result<serde_json::Value, PilotAuditReadError>,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
-    let ArtifactReads { manifest, derive } = reads;
-    let pilot_operation = if task.status == TaskStatus::Backlog
-        && pilot_admission_hold_with_audit(
+    let ArtifactReads {
+        manifest,
+        derive,
+        pilot_evidence,
+    } = reads;
+    let has_pilot_hold = if task.status == TaskStatus::Backlog {
+        match pilot_admission_hold_with_audit(
             rt.host(),
             task,
             comments,
             &|| Ok(history.to_vec()),
             audit,
-        )?
-        .is_some()
-    {
+        ) {
+            Ok(hold) => hold.is_some(),
+            Err(error) => match pilot_evidence {
+                PilotEvidencePolicy::Strict => return Err(error.into()),
+                PilotEvidencePolicy::DegradeUnreadable => {
+                    error.degrade_read_projection()?;
+                    false
+                }
+            },
+        }
+    } else {
+        false
+    };
+    let pilot_operation = if has_pilot_hold {
         latest_pilot_operation_id(comments)
     } else {
         None

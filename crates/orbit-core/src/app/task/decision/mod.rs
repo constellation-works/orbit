@@ -71,7 +71,7 @@ pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
 pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
-    task_decision_requests_in,
+    show_task_decision_requests_in, task_decision_requests_in,
 };
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{
