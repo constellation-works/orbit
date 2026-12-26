@@ -112,7 +112,7 @@ pub(super) fn resolve_run_step(
         return Ok(RunStepRecord::from_audit(audit_step.clone(), run.state));
     }
 
-    Err(step_not_found(&run.run_id, step_id))
+    Err(step_not_found(run, &audit_steps, step_id))
 }
 
 fn find_stored_run_step<'a>(run: &'a JobRun, step_id: &str) -> Option<&'a JobRunStep> {
@@ -121,9 +121,53 @@ fn find_stored_run_step<'a>(run: &'a JobRun, step_id: &str) -> Option<&'a JobRun
         .find(|step| step.target_id == step_id || step.step_index.to_string() == step_id)
 }
 
-fn step_not_found(run_id: &str, step_id: &str) -> OrbitError {
+fn available_step_ids<'a>(run: &'a JobRun, audit_steps: &'a [RunAuditStep]) -> Vec<&'a str> {
+    let run_level_only = run
+        .steps
+        .iter()
+        .all(|step| step.target_type == JobTargetType::Job);
+    let mut ids: Vec<&'a str> = Vec::new();
+    let mut push_unique = |id: &'a str| {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    };
+    if !audit_steps.is_empty() && (run.steps.is_empty() || run_level_only) {
+        for step in audit_steps {
+            push_unique(step.step_id.as_str());
+        }
+    } else if !run.steps.is_empty() {
+        for step in &run.steps {
+            push_unique(step.target_id.as_str());
+        }
+    } else {
+        for step in audit_steps {
+            push_unique(step.step_id.as_str());
+        }
+    }
+    ids
+}
+
+fn step_not_found(run: &JobRun, audit_steps: &[RunAuditStep], step_id: &str) -> OrbitError {
+    const MAX_LISTED_STEPS: usize = 10;
+    let available = available_step_ids(run, audit_steps);
+    let run_id = &run.run_id;
+    let detail = if available.is_empty() {
+        format!("; run has no recorded steps; see `orbit run show {run_id}`")
+    } else if available.len() > MAX_LISTED_STEPS {
+        format!(
+            "; available steps: {}, … ({} total); see `orbit run show {run_id}`",
+            available[..MAX_LISTED_STEPS].join(", "),
+            available.len()
+        )
+    } else {
+        format!(
+            "; available steps: {}; see `orbit run show {run_id}`",
+            available.join(", ")
+        )
+    };
     OrbitError::InvalidInput(format!(
-        "step '{step_id}' does not match any step in run '{run_id}'"
+        "step '{step_id}' does not match any step in run '{run_id}'{detail}"
     ))
 }
 
@@ -148,5 +192,5 @@ pub(super) fn resolve_step_filter(
         return Ok(Some(step_id.to_string()));
     }
 
-    Err(step_not_found(&run.run_id, step_id))
+    Err(step_not_found(run, audit_steps, step_id))
 }

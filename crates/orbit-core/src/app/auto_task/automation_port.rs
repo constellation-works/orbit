@@ -56,6 +56,10 @@ impl AutomationAutoTaskPort for AutomationPort<'_> {
         super::scheduler::mint_params(self.0, definition)
     }
 
+    fn auto_task_missing_error(&self, name: &str, shared_fallback: bool) -> OrbitError {
+        super::read::auto_task_missing(self.0.base(), name, shared_fallback)
+    }
+
     fn auto_task_stale_contract_hold(
         &self,
         definition: &AutoTaskDefinition,
