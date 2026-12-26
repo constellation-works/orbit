@@ -18,9 +18,6 @@ mod settle_merged;
 mod show;
 pub(crate) mod support;
 
-use orbit_common::Env;
-use std::ffi::OsStr;
-
 pub(crate) use command::TaskInvocation;
 pub use command::{TaskCommand, TaskSubcommand};
 pub(crate) use pilot_comment::terminal_safe_text;
@@ -28,23 +25,3 @@ pub use publication::TaskPublicationSubcommand;
 pub(crate) use show::{
     completion_hold_text, final_recovery_text, next_step_text, owed_criteria_lines,
 };
-
-pub(crate) fn mutation_identity(
-    model: Option<String>,
-    env: &Env,
-) -> (Option<String>, Option<String>) {
-    if model.is_some() {
-        return (None, model);
-    }
-    let agent = env
-        .orbit_agent_name()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
-    let model = env
-        .orbit_agent_model()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
-    (agent, model)
-}
