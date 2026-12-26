@@ -79,8 +79,51 @@ function autoTaskMatchesFilter(definition, query) {
   return haystack.includes(query);
 }
 
+// A phone row keeps an open editor or delete confirmation inside
+// `.list-row-detail`, and that panel is `[hidden]` while the row is collapsed.
+// List controls follow what is on screen, as Routines do for a trigger editor.
+function autoTaskNodeVisible(node, root) {
+  for (let parent = node.parentElement; parent && parent !== root; parent = parent.parentElement) {
+    if (parent.matches("details:not([open]), [hidden]")) return false;
+  }
+  return true;
+}
+
+function autoTaskDraftVisible(root = $("auto-tasks-body")) {
+  if (!root) return false;
+  const shown = (selector) => [...root.querySelectorAll(selector)].some((node) => autoTaskNodeVisible(node, root));
+  return (editingIn("auto-task") && shown(".schedule-editor"))
+    || (autoTaskDeleteOpen.size > 0 && shown(".auto-task-delete-confirm"));
+}
+
 function autoTaskDraftOpen() {
-  return editingIn("auto-task") || autoTaskDeleteOpen.size > 0;
+  return autoTaskDraftVisible();
+}
+
+function syncAutoTaskListControls() {
+  const blocked = autoTaskDraftVisible();
+  const payload = operationsState.lastAutoTasks;
+  if (payload) renderCreateAction(payload);
+  const input = $("auto-tasks-filter-input");
+  if (input) {
+    input.disabled = blocked;
+    input.title = blocked ? "Close the open editor or confirmation to filter" : "";
+  }
+  const clear = input?.closest(".auto-tasks-filter")?.querySelector("button");
+  if (clear) clear.disabled = blocked;
+  const body = $("auto-tasks-body");
+  if (!body) return;
+  for (const button of body.querySelectorAll(".auto-tasks-reveal")) button.disabled = blocked;
+}
+
+// The row toggle flips `[hidden]` in its own click handler before this bubbles.
+let autoTaskRowToggleBound = false;
+function bindAutoTaskRowToggle(body) {
+  if (autoTaskRowToggleBound) return;
+  autoTaskRowToggleBound = true;
+  body.addEventListener("click", (event) => {
+    if (event.target.closest(".list-row-toggle")) syncAutoTaskListControls();
+  });
 }
 
 function renderCreateAction(payload) {
@@ -591,7 +634,7 @@ function autoTaskRow(payload, definition, workspaceId) {
   if (confirm) {
     card.insertBefore(confirm, card.lastChild);
     const field = confirm.querySelector("textarea");
-    if (field) requestAnimationFrame(() => { if (field.isConnected && document.activeElement !== field) field.focus({ preventScroll: true }); });
+    if (field) requestAnimationFrame(() => { if (field.isConnected && field.checkVisibility() && document.activeElement !== field) field.focus({ preventScroll: true }); });
   }
   return card;
 }
@@ -617,7 +660,7 @@ function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, t
   const confirm = autoTaskDeleteConfirm(definition);
   if (confirm) {
     const reason = confirm.querySelector("textarea");
-    if (reason) requestAnimationFrame(() => { if (reason.isConnected && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
+    if (reason) requestAnimationFrame(() => { if (reason.isConnected && reason.checkVisibility() && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
   }
   const nextMint = on && stall
     ? el("span", { text: "Stalled" })
@@ -707,13 +750,14 @@ export function renderAutoTasks(payload, { force = false } = {}) {
   operationsState.lastAutoTasks = payload;
   const body = $("auto-tasks-body");
   if (!body) return;
+  bindAutoTaskRowToggle(body);
   renderCreateAction(payload);
-  // An open schedule editor or delete confirmation holds a draft: leave the
-  // rows alone until it closes. Success clears the confirmation first, so the
-  // refresh that follows still repaints.
-  const scheduleDraft = editingIn("auto-task") && body.querySelector(".schedule-editor");
-  const deleteDraft = autoTaskDeleteOpen.size > 0 && body.querySelector(".auto-task-delete-confirm");
-  if (!force && (scheduleDraft || deleteDraft)) return;
+  // A visible schedule editor or delete confirmation holds a draft on screen.
+  // Leave those rows alone until it closes. A phone row hides the same draft
+  // inside `.list-row-detail[hidden]`; that one is not on screen, so a refresh
+  // may repaint and rebuild it from module state. Success clears the
+  // confirmation first, so the refresh that follows still repaints.
+  if (!force && autoTaskDraftVisible(body)) return;
   const currentFilter = $("auto-tasks-filter-input");
   const preserveFilterFocus = currentFilter && document.activeElement === currentFilter;
   let filterSelection = null;
@@ -842,6 +886,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
       }
     }
   }
+  syncAutoTaskListControls();
 }
 
 phoneRows.addEventListener("change", () => {
