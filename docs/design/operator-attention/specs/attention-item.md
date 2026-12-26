@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-12-25
+last_validated: 2026-12-26
 title: Spec — Attention item
 owner: claude
 status: Draft
@@ -311,7 +311,7 @@ Neither field is part of the fingerprint.
 | `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); its `summary` says it needs an operator, or a resident cycle holding `recover` once the reservation has expired and the claiming host reports no live run ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)); `also`: the claim inspection. When the reservation expired but the bound run is known to be alive (`detail.run_alive`), `orbit.run` action `show` on the run instead, `also` the claim inspection, and no recovery |
 | `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run; for an OS-stranded repair (`detail.os_stranded_repair`), `orbit.workflow` `action: auto`, `mode: start` with `orbit.task.show` under `also` |
 | `friction_untriaged` | `orbit.friction` action `update` with `status: triaged` (the operator edits tags or body first when needed) |
-| `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one |
+| `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one (`next.summary`: single line, at most 2000 characters, ending in `…` when truncated) |
 | `notice_open` | `orbit.notice.show`; `also`: `orbit.notice.close` (needs `reason`) |
 | `resident_stalled` | for a stalled mandate: `orbit.resident.control` with `action: wake` and `status_request: true` (needs `reason`) when the resident cycle routine is enabled, `also`: `orbit.resident.show`; when the cycle routine is disabled, `orbit.routine.control` with `action: toggle`, `expected_enabled: false`, `enabled: true` and the observed routine `name` and `target` (no `needs`) — routine enablement requires trusted operator authority and an explicit workspace — with `also`: `orbit.resident.control` `action: stop` (needs `reason`) followed by `orbit.resident.show`. For an unfilled seat (`detail.kind` `seat_unfilled`): `orbit.resident.show` with `task_id` set to the seat name (no `needs`); `also`: `orbit.resident.control` `action: pause` on that seat (needs `reason`). Wake is not this variant's action, and the seat pause is not the stalled-mandate action |
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
