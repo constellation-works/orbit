@@ -37,6 +37,14 @@ pub(super) enum ReviewMode {
 }
 
 impl ReviewMode {
+    pub(super) fn from_timing(timing: ReviewTiming) -> Self {
+        match timing {
+            ReviewTiming::None | ReviewTiming::AfterLanding => Self::None,
+            ReviewTiming::BeforePr => Self::BeforePr,
+            ReviewTiming::BeforeLanding => Self::BeforeLanding,
+        }
+    }
+
     pub(super) fn key(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -44,14 +52,6 @@ impl ReviewMode {
             Self::BeforeLanding => "before_landing",
             Self::Mixed => "mixed",
             Self::Unknown => "unknown",
-        }
-    }
-
-    pub(super) fn from_timing(timing: ReviewTiming) -> Self {
-        match timing {
-            ReviewTiming::None | ReviewTiming::AfterLanding => Self::None,
-            ReviewTiming::BeforePr => Self::BeforePr,
-            ReviewTiming::BeforeLanding => Self::BeforeLanding,
         }
     }
 }
@@ -342,8 +342,11 @@ fn review_exempt(checkpoint: &ForecastCheckpoint, run: &JobRun) -> bool {
     }
     let is_exemption = |output: &serde_json::Value| {
         matches!(serde_json::from_value::<ReviewGateAdmissionOutput>(output.clone()),
-            Ok(ReviewGateAdmissionOutput::NotApplicable(decision))
-                if matches!(decision.reason.as_str(), "no_diff_exemption" | "skip_review_light_delivery"))
+        Ok(ReviewGateAdmissionOutput::NotApplicable(decision))
+            if matches!(
+                decision.reason.as_str(),
+                "no_diff_exemption" | "skip_review_light_delivery"
+            ))
     };
     let from_checkpoint = if let ForecastCheckpoint::Readable(state) = checkpoint {
         state

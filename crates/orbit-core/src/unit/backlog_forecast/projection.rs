@@ -234,7 +234,8 @@ pub(super) fn forecast_inputs(context: &ForecastProjection) -> Value {
         "gap_bridge_hours": GAP_BRIDGE_HOURS,
         "history_deliveries": history.len(),
         "history_without_invocations": without_invocations,
-        "history_review_modes": history.iter().fold(BTreeMap::<String, u64>::new(), |mut counts, delivery| {
+        "history_review_modes":
+            history.iter().fold(BTreeMap::<String, u64>::new(), |mut counts, delivery| {
             *counts.entry(delivery.review_mode.key().into()).or_default() += 1;
             counts
         }),
@@ -253,9 +254,18 @@ pub(super) fn forecast_inputs(context: &ForecastProjection) -> Value {
             "return_horizon_hours": RETURN_HORIZON_HOURS,
             "returns": {
                 "waits": waits.len(),
-                "returned": waits.iter().filter(|wait| wait.event == Some(outcomes::ReturnEvent::Returned)).count(),
-                "resolved": waits.iter().filter(|wait| wait.event == Some(outcomes::ReturnEvent::Resolved)).count(),
-                "absorbed": waits.iter().filter(|wait| wait.event == Some(outcomes::ReturnEvent::Absorbed)).count(),
+                "returned": waits
+                    .iter()
+                    .filter(|wait| wait.event == Some(outcomes::ReturnEvent::Returned))
+                    .count(),
+                "resolved": waits
+                    .iter()
+                    .filter(|wait| wait.event == Some(outcomes::ReturnEvent::Resolved))
+                    .count(),
+                "absorbed": waits
+                    .iter()
+                    .filter(|wait| wait.event == Some(outcomes::ReturnEvent::Absorbed))
+                    .count(),
                 "censored": waits.iter().filter(|wait| wait.event.is_none()).count(),
             },
         },
@@ -339,8 +349,16 @@ pub(super) fn forecast_result(
             "coverage": {
                 "deliveries": history.len(),
                 "conflict_donors": rework.donors.len(),
-                "arrival_conflict_unknown": options.arrivals && adjusted_arrivals.values().sum::<u64>() > 0 && rework.donors.is_empty(),
-                "source_class_fallbacks": arrival_rates.iter().filter(|(source, rate)| **rate > 0.0 && rework.donors.iter().filter(|d| assembly::arrival_source(&d.task) == **source).count() < model::MIN_CELL_SAMPLES).count(),
+                "arrival_conflict_unknown": options.arrivals
+                    && adjusted_arrivals.values().sum::<u64>() > 0
+                    && rework.donors.is_empty(),
+                "source_class_fallbacks": arrival_rates
+                    .iter()
+                    .filter(|(source, rate)| **rate > 0.0
+                        && rework.donors.iter()
+                            .filter(|d| assembly::arrival_source(&d.task) == **source)
+                            .count() < model::MIN_CELL_SAMPLES)
+                    .count(),
                 "missing_tokens": history.iter().filter(|d| d.tokens.is_none()).count(),
                 "missing_usd": history.iter().filter(|d| d.usd.is_none()).count(),
             },
