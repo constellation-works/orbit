@@ -71,6 +71,16 @@ requires `workspace`, forbids `input` and `priority`, and is operator-only via
 the `orbit.routine.control` floor (refused for managed runs and live resident
 cycles). It returns a run ID.
 
+When an `execution.env.pass` variable or enabled crew's `[crews.<name>] env`
+source is unset, a direct job start still succeeds and reports the names:
+`orbit_pipeline_invoke` (explicit `input` and `default_input: true`) and
+`POST /api/jobs/{id}/run` return them in `warning` (one per line, omitted when
+set). The dashboard and MCP Control Center render `warning` with the receipt.
+
+`orbit run job` / `orbit job run` prints those warnings to stderr and omits
+`warning` from stdout JSON. Host-authorized child submissions omit `warning`;
+the run record keeps the unset names.
+
 Explicit `input` admits an operator, a host-authorized child admission, or a
 live resident cycle holding `jobs` in the target workspace. Residents cannot
 invoke drain jobs (`workspace_auto_pipeline`, `workspace_pull_pipeline`),

@@ -14,8 +14,8 @@ use crate::app::run::show_job_run;
 use crate::app::run::submit_job_run_with_binding;
 use crate::app::run::submit_pipeline_run;
 use crate::app::run::submit_resume_run;
-use crate::app::run::unset_crew_env_warning;
 use crate::app::run::wait_pipeline_runs;
+use crate::app::run::{SubmissionKind, submission_notices};
 use crate::app::task;
 use crate::app::task::pilot::validate_task_pilot_base_branch;
 use crate::runtime::Host;
@@ -208,13 +208,7 @@ impl<'a> Command<'a, SubmittedJob> {
                 }
                 let runtime = core.run()?;
                 let invoke = submit_job_run_with_binding(runtime, id, input, None, binding)?;
-                for message in [
-                    runtime.base().unset_env_pass_warning(),
-                    unset_crew_env_warning(runtime),
-                ]
-                .into_iter()
-                .flatten()
-                {
+                for message in submission_notices(runtime, SubmissionKind::Job).warnings() {
                     warning(message);
                 }
                 SubmittedJob::finish(runtime, invoke, timeout)
