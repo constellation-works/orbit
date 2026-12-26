@@ -27,8 +27,8 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState, JobTargetType,
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    AgentBlocker, COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState,
+    JobTargetType, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -769,6 +769,99 @@ fn attention_reads_say_and_filter_who_each_item_waits_for() {
     }
     let either = read(json!(["operator", "held"]));
     assert_eq!(either["items"].as_array().unwrap().len(), 2, "{either}");
+}
+
+/// A stopped task's cause comes from its records, and is no part of the
+/// fingerprint.
+fn attention_names_what_a_stopped_task_waits_for() {
+    let (_root, runtime) = attention_runtime();
+    let dependency = add_named_task(&runtime, "Ship the parser", TaskStatus::Backlog);
+    let host = orbit_core::test_support::EngineHost::new(&runtime);
+    let stop = |title: &str, deps: &[&str], blocker: Option<&str>| {
+        let id = add_task_with(&runtime, title, TaskStatus::InProgress, &[], deps);
+        let block = TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        };
+        task::update_task_with_identity(&runtime, &id, block, Some("codex".into()), None).unwrap();
+        let mut history = Vec::new();
+        if let Some(kind) = blocker {
+            let mut entry = TaskHistoryEntry::new(Utc::now(), "system", "task_blocked_by_agent");
+            entry.to_status = Some(TaskStatus::Blocked);
+            entry.decision = Some(TaskDecision::AgentBlocked {
+                blocker: AgentBlocker {
+                    kind: kind.into(),
+                    evidence: "The fixture is missing.".into(),
+                    requires_os: None,
+                },
+            });
+            history.push(entry);
+        }
+        history.push(TaskHistoryEntry::new(
+            Utc::now(),
+            "system",
+            "final_recovery_escalated",
+        ));
+        host.apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: history,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        id
+    };
+    let waiting = stop("Use the parser", &[&dependency], Some("missing_fixture"));
+    let unrecorded = stop("Nothing recorded", &[], None);
+    let copy = add_proposed_warning(
+        &runtime,
+        "Ship the parser again",
+        &[],
+        &[],
+        json!({"duplicate_of": {"task_id": dependency, "evidence": "Same change"}}),
+    );
+
+    let read = || op_kind(&runtime, "blocked");
+    let item = |response: &Value, id: &str| {
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["refs"]["task_id"] == id)
+            .unwrap_or_else(|| panic!("no item for {id}: {response}"))
+            .clone()
+    };
+    let first = read();
+    let named = json!([{"task_id": dependency, "title": "Ship the parser"}]);
+    assert_eq!(
+        item(&first, &waiting)["cause"],
+        json!({"blocker_kind": "missing_fixture", "dependencies": named}),
+        "{first}"
+    );
+    assert!(item(&first, &unrecorded).get("cause").is_none(), "{first}");
+
+    let held = op_kind(&runtime, "pilot_hold");
+    assert_eq!(
+        item(&held, &copy)["cause"]["duplicate_of"]["task_id"],
+        dependency.as_str(),
+        "{held}"
+    );
+
+    let retitled = TaskUpdateParams {
+        title: Some("Ship the reader".into()),
+        ..Default::default()
+    };
+    task::update_task_as_human(&runtime, &dependency, retitled, "operator".into()).unwrap();
+    let second = read();
+    assert_eq!(
+        item(&second, &waiting)["cause"]["dependencies"][0]["title"],
+        "Ship the reader"
+    );
+    assert_eq!(
+        item(&second, &waiting)["fingerprint"],
+        item(&first, &waiting)["fingerprint"]
+    );
 }
 
 fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
@@ -2495,6 +2588,7 @@ crate::scenario_table!(
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,
     attention_reads_say_and_filter_who_each_item_waits_for,
+    attention_names_what_a_stopped_task_waits_for,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,

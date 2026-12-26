@@ -685,6 +685,8 @@ fn ci_red_item(
             "since_is_proxy": true,
         }),
         next,
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     freshness.apply(&mut item.detail);

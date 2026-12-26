@@ -245,10 +245,33 @@ description. `required` fields are always present; others are omitted, not `null
 | `expires_at` | RFC 3339 string | Present when a decision request is attached. |
 | `reason` | string, required | One line, at most 240 characters, quoted or trimmed from the source (a finding, an escalation line, a run's failing step, a doctor check message), ending in `…` when truncated. The tool does not paraphrase. |
 | `detail` | object | Kind-specific, bounded, machine-readable context (`hold`, `findings[]` with their finding kinds, `basis`, `waiting_on`, `workflow`, `phase`, `checks[]`). |
+| `cause` | object | What a `blocked` or `pilot_hold` task waits for, where the records say ([below](#cause-and-answers)); omitted when none is recorded. |
+| `answers` | array | The answers of the item's open decision request, recommended first: `{option_id, changes}`. Omitted without a request. |
 | `next` | object, required | The action that resolves the item; below. |
 | `fingerprint` | string, required | `fp_` plus 16 hex; see [attention-cursor](./attention-cursor.md#fingerprint). |
 
 The task-level implementation returns at most 32 warning findings in `detail.findings`, each with a 240-character one-line text. `detail.findings_truncated` reports omitted findings; the fingerprint still covers the complete sorted source material.
+
+### `cause` and `answers`
+
+`cause` is `{blocker_kind?, dependencies?, duplicate_of?, decision_id?}`. Each part comes from a
+typed record, never from the words of a reason, and is absent without one:
+
+| Part | Kinds | Record |
+|---|---|---|
+| `blocker_kind` | `blocked` | the kind of the blocker the implementer declared for the current block |
+| `dependencies` | `blocked` | each unfinished dependency as `{task_id, title?}`, judged as admission judges it |
+| `duplicate_of` | `pilot_hold` with `detail.hold` `pilot_duplicate` | the task the pilot's assessment names, as `{task_id, title?}` |
+| `decision_id` | `blocked`, `pilot_hold` | the open request folded into the item |
+
+`title` is given for a task that is still open. A blocker's kind names no particular thing, so
+two items of one kind are not known to wait for the same one.
+
+In `answers`, `changes` says whether choosing the answer changes anything beyond recording it: a
+block-triage answer changes something only when it carries an option, and rejecting a resident
+authority or script grant changes nothing. `option_id` is the id `orbit.decision.answer` takes.
+
+Neither field is part of the fingerprint.
 
 ### `next`
 
