@@ -238,6 +238,8 @@ fn observe(
             needs: vec![],
             also: vec![],
         },
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     if item.age_seconds.is_some_and(|age| age >= 24 * 3600) {

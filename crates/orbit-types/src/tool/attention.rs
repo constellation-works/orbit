@@ -353,6 +353,60 @@ pub struct AttentionTask {
     pub title: String,
 }
 
+/// A task named as part of what an item waits for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionCauseTask {
+    /// The task's id.
+    pub task_id: String,
+    /// Its title, when the task is still open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// What a stopped task waits for, as its records say. A part with no record is
+/// absent, and no part comes from the words of a reason.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AttentionCause {
+    /// The kind of the blocker the implementer declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_kind: Option<String>,
+    /// The task's unfinished dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<AttentionCauseTask>,
+    /// The task the pilot found this one to duplicate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<AttentionCauseTask>,
+    /// The open decision request on the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
+}
+
+impl AttentionCause {
+    /// `None` when no part is recorded.
+    pub fn recorded(self) -> Option<Self> {
+        let Self {
+            blocker_kind,
+            dependencies,
+            duplicate_of,
+            decision_id,
+        } = &self;
+        (blocker_kind.is_some()
+            || !dependencies.is_empty()
+            || duplicate_of.is_some()
+            || decision_id.is_some())
+        .then_some(self)
+    }
+}
+
+/// One answer of the decision request an item carries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionAnswer {
+    /// The answer's id, as `orbit.decision.answer` takes it.
+    pub option_id: String,
+    /// Whether choosing it changes anything beyond recording the answer.
+    pub changes: bool,
+}
+
 /// One currently actionable source condition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionItem {
@@ -386,6 +440,12 @@ pub struct AttentionItem {
     pub reason: String,
     /// Bounded kind-specific context.
     pub detail: Value,
+    /// What a `blocked` or `pilot_hold` task waits for, where recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<AttentionCause>,
+    /// The answers of the item's open request, recommended first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AttentionAnswer>,
     /// Suggested resolution.
     pub next: AttentionNext,
     /// Material-state digest, excluding elapsed time.

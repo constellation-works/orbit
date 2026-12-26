@@ -159,6 +159,8 @@ fn keeper_item(
         reason: attention_reason(&keeper.reason),
         detail: keeper.detail,
         next,
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!({"since": keeper.since}));

@@ -90,6 +90,8 @@ pub(super) fn routine_tripped_items(
             )),
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         };
         item.fingerprint = cursor::attention_fingerprint(

@@ -105,6 +105,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
             state["act"] = json!(act);
         }
         state["decision_id"] = json!(request.id);
+        if matches!(item.kind, AttentionKind::Blocked | AttentionKind::PilotHold) {
+            item.cause.get_or_insert_default().decision_id = Some(request.id.clone());
+        }
         if item.kind == AttentionKind::ActFailed {
             // Answered: nothing expires and nothing is left to answer.
             let mut next =
@@ -115,6 +118,7 @@ pub(in crate::app::attention) fn finalize_attention_item(
             return item;
         }
         item.expires_at = Some(request.expires_at);
+        item.answers = subject::answer_records(request);
         let mut answers = subject::decision_answers(subject, request);
         if let Some(apply) = &request.plugin_apply {
             item.detail["plugin"] = json!(apply.plugin);
