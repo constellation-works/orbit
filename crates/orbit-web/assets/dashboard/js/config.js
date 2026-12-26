@@ -104,26 +104,40 @@ export async function fetchAndRenderConfig() {
     return;
   }
   const source = SUBTAB_SOURCES[activeSubtab] || SUBTAB_SOURCES.workflow;
-  await requestPanel(
-    "config-body",
-    `${activeSubtab}:${getWorkspace() || ""}`,
-    async () => {
-      try {
-        if (activeSubtab === "machine") return await fetchMachine(source);
-        return await fetchJson(source.path);
-      } catch (error) {
-        if (error.status === 400 && source.path.startsWith("/api/config/file")) {
-          error.remedy = "Correct the configuration in the named file, then reload this view.";
+  try {
+    await requestPanel(
+      "config-body",
+      `${activeSubtab}:${getWorkspace() || ""}`,
+      async () => {
+        try {
+          if (activeSubtab === "machine") return await fetchMachine(source);
+          return await fetchJson(source.path);
+        } catch (error) {
+          if (error.status === 400 && source.path.startsWith("/api/config/file")) {
+            error.remedy = "Correct the configuration in the named file, then reload this view.";
+          }
+          throw error;
         }
-        throw error;
-      }
-    },
-    (payload) => {
-      readbackStatus = null;
-      lastPayload = payload;
-      render(payload);
-    },
-  );
+      },
+      (payload) => {
+        readbackStatus = null;
+        lastPayload = payload;
+        render(payload);
+      },
+    );
+  } catch (error) {
+    // A re-read that fails while a readback callout already stands (an earlier
+    // failed Reload or save) must not paint the panel note above it: the
+    // callout is that failure's one statement. Redraw the held values so the
+    // note `requestPanel` just wrote goes and the callout names this failure.
+    // Callers that first create the callout enter with none set, so their own
+    // catch remains the redraw that drops the note.
+    if (readbackStatus && lastPayload) {
+      readbackStatus = { saved: readbackStatus.saved || null, error: error?.message || String(error) };
+      render(lastPayload);
+    }
+    throw error;
+  }
 }
 
 // Every interaction here re-renders the whole tab (a chip, Reload, opening or
@@ -177,11 +191,14 @@ function renderPanels(payload, body) {
   // replaceChildren detaches without running teardown, so a poll would leave
   // the previous render's clamp spans observed. Release them first.
   // `requestPanel` keeps the note of a failed read first in the body: a redraw
-  // that dropped it would leave every value reading as current.
-  const note = Array.from(body.children).find((node) => node.dataset.panelStatus);
+  // that dropped it would leave every value reading as current. When a
+  // readback callout stands for that same failure, the callout is its one
+  // statement instead — it alone carries the saved notice and Retry — so the
+  // note goes rather than saying the failure twice.
+  const stale = staleReadbackCallout();
+  const note = stale ? null : Array.from(body.children).find((node) => node.dataset.panelStatus);
   teardownNode(body);
   body.replaceChildren(...(note ? [note] : []));
-  const stale = staleReadbackCallout();
   if (stale) body.appendChild(stale);
   const ctx = viewContext(payload);
   let bar;

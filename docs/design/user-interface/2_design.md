@@ -561,7 +561,7 @@ keeps that heading. On Settings › Machine the resource throttle says a failed 
 of the host's readings in these words, keeps the last readings, each marked
 `read <time>`, and calls the verdict unknown. While the page's own failed-read
 note stands, the panel leaves its sentence out and the times on its rows say it;
-a redraw of a Settings page keeps that note. The rail's Host block is unchanged.
+a redraw of a Settings page keeps that note, unless a readback callout already states that failure with Retry, when the callout stands alone. The rail's Host block is unchanged.
 
 The rail's **Drain** item sits under Tasks only at 1315px and narrower, where the
 dock stands in for the list. Above 1315px it is hidden, because the dock beside
