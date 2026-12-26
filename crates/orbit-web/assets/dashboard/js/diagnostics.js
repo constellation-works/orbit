@@ -222,16 +222,18 @@ function errorRunLink(row, ctx) {
   return link;
 }
 
-// The phone form of one error: what went wrong and its age, then where.
+// The phone form of one error: what went wrong and its age, then where. The
+// server's sentence stands first where it has one, else the recorded message.
 function errorPhoneRow(row, ctx) {
   const raw = String(row.message || "").trim();
-  const words = truncate(shortenWorktreePaths(raw), 220);
+  const words = row.error_sentence || truncate(shortenWorktreePaths(raw), 220);
   // Given whole in the opened row unless the title already shows all of it.
-  const whole = raw && (row.truncated === true || raw.length > 60 || words !== raw);
+  const whole = raw && (Boolean(row.error_sentence) || row.truncated === true || raw.length > 60 || words !== raw);
   const key = JSON.stringify([row.workspace_id || getWorkspace(), errorDisclosureKey(row)]);
   const node = listRow({
     key: `error:${key}`,
     title: words || "No message recorded",
+    wholeTitle: Boolean(row.error_sentence),
     figure: row.ts ? formatAge(row.ts) : null,
     facts: [row.step, row.source, row.recovered === true ? "recovered" : null],
     body: [

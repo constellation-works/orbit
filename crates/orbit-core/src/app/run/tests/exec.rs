@@ -17,6 +17,7 @@ use crate::app;
 use crate::app::audit::audit_failure_incidents;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::get_job_run_backend;
+use crate::app::run::job_run_to_json;
 use crate::app::run::pipeline::{
     V2JobRunResult, V2RunFinalizationOptions, record_delivered_worktree_cleanup,
 };
@@ -487,8 +488,9 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         step_id: "implement".into(),
         lock_wait_ms: None,
         outcome: "not-a-state".into(),
+        error_code: Some("image_not_seen".into()),
         error_diagnostic: None,
-        error_message: None,
+        error_message: Some("the picture was not read".into()),
     });
     emit(V2AuditEventKind::StepStarted {
         step_id: "check".into(),
@@ -497,6 +499,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         step_id: "check".into(),
         lock_wait_ms: None,
         outcome: "finished".into(),
+        error_code: None,
         error_diagnostic: None,
         error_message: None,
     });
@@ -540,6 +543,23 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     assert_eq!(state_of("implement"), JobRunState::Failed);
     assert_eq!(state_of("check"), JobRunState::Success);
     assert_eq!(state_of("hanging"), JobRunState::Failed);
+    // The stored step says why in words; the run that succeeded past it
+    // still records no failure of its own.
+    let row = job_run_to_json(&stored, None);
+    let step = row["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["target_id"] == "implement")
+        .unwrap();
+    assert_eq!(step["error_code"], "image_not_seen");
+    assert_eq!(
+        step["error_sentence"],
+        "The agent did not see the picture it was given"
+    );
+    for field in ["error_code", "error_sentence", "error_message"] {
+        assert_eq!(row[field], json!(null), "{field}");
+    }
 }
 
 /// Commit `competing` to `run_id`'s stored state after `writer` has started

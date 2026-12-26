@@ -165,6 +165,10 @@ pub enum V2AuditEventKind {
         outcome: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error_message: Option<String>,
+        /// The failure's typed code. Absent on historical events and on a
+        /// step that recorded no error message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_code: Option<String>,
         /// Redacted structured failure detail, separate from the human message.
         /// Absent on historical events and failures without a structured payload.
         #[serde(default, skip_serializing_if = "Option::is_none")]

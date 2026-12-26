@@ -121,6 +121,7 @@ fn expired_instruction_experiment(
                 step_id: "implement".into(),
                 lock_wait_ms: None,
                 outcome: step_outcome.into(),
+                error_code: None,
                 error_diagnostic: None,
                 error_message: None,
             },
