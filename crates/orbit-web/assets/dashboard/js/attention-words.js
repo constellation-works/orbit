@@ -24,11 +24,12 @@ const DECISION_SENTENCES = {
 };
 
 /// Whether an open request leaves the operator something to choose. Orbit files
-/// one over a stopped task even when a single answer is left, most often to keep
-/// it stopped. The item types neither the effect nor the id of an answer, only
-/// how many there are: an answer is a step without a tool.
+/// one over a stopped task even when no answer would change anything, to keep it
+/// stopped. An older Orbit does not say what an answer changes: the page then
+/// counts the answers, each a step without a tool.
 export function attentionAsksChoice(item) {
   if (!item?.refs?.decision_id) return false;
+  if (Array.isArray(item.answers) && item.answers.length) return item.answers.some((answer) => answer?.changes !== false);
   if (item.kind !== "blocked" && item.detail?.gate !== "block_triage") return true;
   const steps = [item.next, ...(Array.isArray(item.next?.also) ? item.next.also : [])];
   return steps.filter((step) => step && !step.tool).length > 1;
@@ -84,6 +85,26 @@ function reviewSentence(detail) {
     default:
       return "";
   }
+}
+
+/// The one task a stopped item waits for, where its record names exactly one:
+/// the task it duplicates, or its only unfinished dependency. A blocker's kind is
+/// no shared cause, as two blockers of one kind need not be the same thing.
+export function attentionCause(item) {
+  if (item.kind !== "blocked" && item.kind !== "pilot_hold") return null;
+  const duplicate = item.cause?.duplicate_of;
+  const dependencies = item.cause?.dependencies;
+  const task = duplicate || (dependencies?.length === 1 ? dependencies[0] : null);
+  if (!task?.task_id) return null;
+  const relation = duplicate ? "duplicate" : "dependency";
+  return { key: `${relation}:${item.workspace?.id || ""}:${task.task_id}`, relation, task };
+}
+
+/// What `count` tasks with one cause say in one line.
+export function attentionCauseSentence(cause, count) {
+  return cause.relation === "duplicate"
+    ? `${count} tasks look like copies of ${cause.task.task_id}`
+    : `${count} tasks wait for ${cause.task.task_id}`;
 }
 
 const STALLED_DELIVERY_SENTENCES = {

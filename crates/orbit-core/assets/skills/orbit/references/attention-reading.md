@@ -15,6 +15,8 @@ Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
 
 A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 
+A `blocked` or `pilot_hold` item carries `cause` where the records say what it waits for: `blocker_kind`, unfinished `dependencies`, `duplicate_of` or `decision_id`. An item with an open request carries `answers` as `{option_id, changes}`; `changes: false` means choosing it only records the answer. Neither is read from the words of a reason.
+
 For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds). `detail.cause` `memory_pressure` means the run is alive but stalled on its own memory limit.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
