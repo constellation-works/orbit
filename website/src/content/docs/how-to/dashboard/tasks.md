@@ -13,7 +13,7 @@ Use the **Tasks** view and its detail pane to find work across workspaces, filte
 
 Human-crew tasks have no **Ship** action in the list or detail; other eligible backlog tasks can ship from either place. On a proposed or review row, an open revision-bound decision replaces the row action with **Decision**. Otherwise, a review row links to its pull request or falls back to **Approve**.
 
-A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**.
+A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**. On a screen 760px or narrower, the hold stands directly under the status steps.
 
 To find work, search from the top bar on any page across every active owned workspace, or press `/` to jump to the box. Press Enter on an exact task ID or `jrun-…` run ID to jump straight to it, switching workspace if needed.
 

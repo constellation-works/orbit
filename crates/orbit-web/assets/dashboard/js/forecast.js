@@ -874,23 +874,23 @@ function startsCell(row) {
   if (hold) return el("td", { class: "fc-unforecastable", title: hold.detail, text: hold.kind === "scheduled" ? `starts ${hold.starts_at ? formatDate(hold.starts_at) : "later"}` : `Excluded · ${hold.reason === "no_drain_tag" ? "no-drain" : hold.reason || "drain policy"}` });
   if (row.unforecastable) return el("td", { class: "fc-unforecastable", text: UNFORECASTABLE_LABELS[row.unforecastable] || row.unforecastable });
   if (row.status === "in-progress") return el("td", { class: "num", text: "running" });
-  return el("td", { class: "num", text: formatForecastQuantileRange(row.predicted_start_hours, formatForecastHours) });
+  return el("td", { class: "num", "data-label": "starts in", text: formatForecastQuantileRange(row.predicted_start_hours, formatForecastHours) });
 }
 
 function costCell(row) {
   // Only the cost range's own support: thin tokens are named in the task's
   // evidence hint, not on a cost figure they do not shape.
   const thin = forecastMetricThin(row, "usd");
-  return el("td", { class: "num" }, [
+  return el("td", { class: "num", "data-label": "cost" }, [
     formatForecastQuantileRange(row.usd, formatForecastUsd),
     thin ? el("span", { class: "fc-thin", text: "thin" }) : null,
   ]);
 }
 
 function finishesCell(row) {
-  if (row.unforecastable || row.drain_hold) return el("td", { class: "num", text: "—" });
+  if (row.unforecastable || row.drain_hold) return el("td", { class: "num", "data-label": "finishes", text: "—" });
   const share = num(row.completion_probability);
-  return el("td", { class: share != null && share < 1 ? "num fc-finish-short" : "num", text: fmtShare(share) });
+  return el("td", { class: share != null && share < 1 ? "num fc-finish-short" : "num", "data-label": "finishes", text: fmtShare(share) });
 }
 
 function tasksCard(scenario) {
@@ -902,7 +902,7 @@ function tasksCard(scenario) {
     taskCell(row, review),
     el("td", { class: "fc-state" }, [statusPill(row.status)]),
     startsCell(row),
-    el("td", { class: "num", text: formatForecastQuantileRange(row.work_hours, formatForecastHours) }),
+    el("td", { class: "num", "data-label": "work", text: formatForecastQuantileRange(row.work_hours, formatForecastHours) }),
     costCell(row),
     finishesCell(row),
   ]));

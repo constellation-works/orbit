@@ -1,7 +1,7 @@
 // Orbit dashboard task detail: the detail body, its tabs and the runs tab.
 
 import { captureWorkspaceVisit, el, elapsedDurationInfo, fetchJson, fmtDuration, formatDateTime, isAggregateView, makeDisclosure, makeToggleRow, stateCell } from './common.js';
-import { absTimeNode, canMutateTask, pullRequestLink, refreshTasks, rerender, bindTaskRunLink, taskState, taskWorkspacePath, GITHUB_PR_REF_SYSTEM, taskDispatchIdentity } from './task-shared.js';
+import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTasks, rerender, bindTaskRunLink, taskState, taskWorkspacePath, GITHUB_PR_REF_SYSTEM, taskDispatchIdentity } from './task-shared.js';
 import { buildAttentionCallout, buildDeliveryPanel, buildDeliveryProgress, claimAttention, deliverySteps, lastKnownClaims } from './distributed.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
@@ -133,6 +133,21 @@ function holdRecordBody(task, hold) {
 function holdReadoutSignature(task) {
   const hold = task.hold && typeof task.hold === "object" ? task.hold : null;
   return JSON.stringify([taskDispatchIdentity(task), hold]);
+}
+
+// A phone says a hold directly under the status steps, above the tabs; a wider
+// pane keeps it under the description. A task off the lifecycle has no steps:
+// there the hold stands under the chips.
+export function placeTaskHold(wrap) {
+  const slot = wrap.querySelector(".task-hold");
+  const meta = wrap.querySelector(".task-meta-block");
+  const home = wrap.querySelector(".detail-main");
+  if (!slot || !meta || !home) return;
+  if (isSmallViewport()) {
+    (meta.querySelector(".task-lifecycle") || meta.querySelector(".task-levers")).after(slot);
+  } else if (slot.parentElement !== home) {
+    home.insertBefore(slot, home.querySelector(":scope > .detail-disclosures"));
+  }
 }
 
 // Repaint only the hold readout so open field editors retain their drafts. An
@@ -443,6 +458,7 @@ export function buildTaskDetail(task, context, drain = null) {
   detail.appendChild(band);
   for (const panel of tabPanels) detail.appendChild(panel);
   for (const footer of actionFooters) detail.appendChild(footer);
+  placeTaskHold(detail);
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
     onClaims: paintDelivery,

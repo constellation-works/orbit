@@ -20,6 +20,12 @@ export function settingsIcon(name, size = 14) {
   return icon;
 }
 
+/// A phone opens a Settings page as its section names; a wider pane opens them
+/// all.
+export function settingsOnPhone() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
+}
+
 // The sticky Workflow bar covers the top of the pane, so the pane publishes
 // the bar's height and sections reserve it as scroll margin (settings.css): a
 // jump or a keyboard focus lands below the bar, not under it.
@@ -94,6 +100,30 @@ export function settingsSection(title, { id = null, count = null, state = null, 
   if (shut) body.hidden = true;
   section.append(head, body);
   return { section, body };
+}
+
+/// Gives a built section the chevron that opens and closes it in place, and
+/// tells `onToggle` what the reader chose.
+export function foldSection(section, { shut, onToggle }) {
+  const head = section.querySelector(':scope > .settings-section-head');
+  const body = section.querySelector(':scope > .settings-section-body');
+  const title = head.querySelector('.settings-section-title').textContent;
+  const toggle = el('button', { class: 'settings-section-toggle' });
+  toggle.type = 'button';
+  const paint = (closed) => {
+    body.hidden = closed;
+    head.classList.toggle('open', !closed);
+    toggle.replaceChildren(settingsIcon(closed ? 'closed' : 'open'));
+    toggle.setAttribute('aria-expanded', String(!closed));
+    toggle.setAttribute('aria-label', `${closed ? 'Expand' : 'Collapse'} ${title}`);
+  };
+  toggle.addEventListener('click', () => {
+    const closed = !body.hidden;
+    paint(closed);
+    onToggle(closed);
+  });
+  head.appendChild(toggle);
+  paint(shut);
 }
 
 /// One row: name, value, source and action in the same four columns on every

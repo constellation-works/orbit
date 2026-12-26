@@ -1119,8 +1119,12 @@ export function renderRunGantt() {
   svg.appendChild(axisLine);
   const axisStart = document.createElementNS(svgNS, "text");
   axisStart.setAttribute("class", "gantt-axis-label");
-  axisStart.setAttribute("x", String(PAD_LEFT));
+  // Two clock readings do not fit a short axis: there the start ends at the
+  // axis's left end, under the step names.
+  const shortAxis = innerW < 180;
+  axisStart.setAttribute("x", String(shortAxis ? PAD_LEFT - 4 : PAD_LEFT));
   axisStart.setAttribute("y", String(axisY + 12));
+  if (shortAxis) axisStart.setAttribute("text-anchor", "end");
   axisStart.textContent = formatClock(derivedStart, { zone: false });
   svg.appendChild(axisStart);
   const axisEnd = document.createElementNS(svgNS, "text");

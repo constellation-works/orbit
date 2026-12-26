@@ -82,6 +82,17 @@
   .fc-task { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 }
 .fc-task:hover { color: var(--accent-hover); text-decoration: underline; }
+/* A phone reads a task's row downward: the title, then its status and each
+   range with its column's name. The head stays for a screen reader. */
+@media (max-width: 760px) {
+  .fc-tasks .fc-table { display: block; min-width: 0; }
+  .fc-tasks .fc-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fc-tasks .fc-table tbody { display: block; }
+  .fc-tasks .fc-table tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-12); padding: var(--space-10) 0; border-bottom: 1px solid var(--hair); }
+  .fc-tasks .fc-table tbody th { flex: 1 1 100%; width: auto; min-width: 0; max-width: none; padding: 0; border: 0; }
+  .fc-tasks .fc-table tbody td { padding: 0; border: 0; white-space: normal; text-align: left; }
+  .fc-tasks .fc-table td[data-label]::before { content: attr(data-label) " "; color: var(--fg-mute); font-family: var(--font-sans); }
+}
 /* Outside this drain: each reason once, its tasks listed beneath it. */
 .fc-scope-group + .fc-scope-group { margin-top: var(--space-12); }
 .fc-scope-group .mx-blurb { margin: 0 0 var(--space-4); line-height: 1.5; }

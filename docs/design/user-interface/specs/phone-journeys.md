@@ -138,6 +138,12 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     "unavailable"; Attention's note names workspaces and says a sentence once; the
     narrow controls are 44px wide; an open task's action row stands clear of the
     floating message; Decisions folds its filters as Frictions does).
+16. What a second walk could not read or reach (built: Settings opens as its
+    section heads, and a value stands on one line with its source; an open task's
+    chips wrap and say complexity and crew in words; a hold stands under the status
+    steps; a Forecast task reads downward; the step timeline's time labels stand
+    apart; Reliability wraps a tile's name and centres an empty chart; the drain's
+    steppers sit in the middle of their box).
 
 ## Task References
 

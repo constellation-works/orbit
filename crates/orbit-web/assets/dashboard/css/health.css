@@ -1142,3 +1142,12 @@ td .rel-rate { font-size: var(--text-sm); }
 
 /* Reliability without a report shows the reason alone. */
 #reliability-breakdown-panel[hidden], #reliability-activities-panel[hidden], .rel-chart-wrap[hidden] { display: none; }
+
+/* A phone wraps a tile's name rather than cutting it, and an empty chart is as
+   high as what it says, centred in its box. */
+@media (max-width: 760px) {
+  .stat-tile-label:not(:has(> *)),
+  .stat-tile-label-text { white-space: normal; }
+  .rel-chart:has(> .empty-state) { align-items: center; justify-content: center; height: auto; min-height: 110px; }
+  .rel-chart > .empty-state { padding: var(--space-12); }
+}
