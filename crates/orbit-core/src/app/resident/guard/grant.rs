@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskStatus};
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{RESIDENT_CYCLE_JOB, ResidentCycleGrant, ResidentRight};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -23,7 +23,7 @@ use crate::app::run::show_job_run_observed;
 use crate::app::run::validate_resident_job_call;
 use crate::app::task;
 use crate::app::task::open_recorded_pull_requests;
-use crate::app::task::pilot::auto_approval_opted_out;
+use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
 use crate::runtime::authorization::is_resident_cycle_right_gated_operation;
 use crate::runtime::authorization::resident_workspace_write_right;
 use crate::runtime::{Host, Run, Stored};
@@ -239,8 +239,8 @@ fn check_resident_cycle_grant_for(
                 && let Some(id) = subject_of(input)
                 && let Ok(target) = task::get_task(rt.stored(), &id)
             {
-                let held =
-                    target.status == TaskStatus::Proposed && auto_approval_opted_out(&target.tags);
+                let held = target.status == TaskStatus::Proposed
+                    && auto_approval_hold(rt.base().approval_hold_tags(), &target.tags).is_some();
                 if held {
                     require_right(&grant, tool, ResidentRight::PromoteHeld)?;
                 } else {
@@ -312,25 +312,21 @@ pub(in crate::app::resident) fn resident_task_update_audit(
     task: &Task,
     status: Option<TaskStatus>,
     tags: Option<&[String]>,
+    hold_tags: &[String],
     assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
 ) -> Result<Option<String>, OrbitError> {
     let grant = ticket.update_grant.as_deref().ok_or_else(|| {
         OrbitError::Execution("resident task update is missing its admission grant".into())
     })?;
-    let approval_tags = [NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG];
-    let held = task.status == TaskStatus::Proposed && auto_approval_opted_out(&task.tags);
+    let held =
+        task.status == TaskStatus::Proposed && auto_approval_hold(hold_tags, &task.tags).is_some();
     if held
         && (status == Some(TaskStatus::InProgress)
-            || tags.is_some_and(|tags| {
-                approval_tags.iter().any(|tag| {
-                    task.tags.iter().any(|stored| stored == tag)
-                        && !tags.iter().any(|requested| requested.trim() == *tag)
-                })
-            }))
+            || tags.is_some_and(|tags| drops_auto_approval_hold(hold_tags, &task.tags, tags)))
     {
         return Err(refused(
             "resident_held_promotion_refused",
-            "a held proposal requires approval before starting and keeps its approval opt-out",
+            "a held proposal requires approval before starting and keeps the tags that hold it",
         ));
     }
     if status != Some(TaskStatus::Backlog) {

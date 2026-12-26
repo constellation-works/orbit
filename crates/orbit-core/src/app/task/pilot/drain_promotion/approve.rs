@@ -20,8 +20,8 @@ use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedT
 use crate::app::task::pilot::discover_pilot_dependency_graph;
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
 use crate::app::task::pilot::promotion::{
-    DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
-    auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
+    DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold, footprint_hold,
+    promotion_findings, promotion_task_ids, warning_text,
 };
 use crate::app::task::pilot::reread_pilot_dependency_graph;
 use crate::app::task::pilot::{
@@ -136,6 +136,8 @@ pub(in crate::app::task::pilot) struct DrainAdmissionTask<'a> {
     /// Unresolved deterministic `stable-tier-breaking` admission hold on the
     /// task, if any.
     pub(in crate::app::task::pilot) stable_tier_hold: Option<&'a StableTierBreakingHold>,
+    /// The workspace's `workflow.approval_hold_tags`.
+    pub(in crate::app::task::pilot) hold_tags: &'a [String],
 }
 
 /// Inputs to [`classify_promotion`], shared by fresh drain apply and certified
@@ -149,6 +151,7 @@ pub(super) struct PromotionClassification<'a> {
     pub(super) complexity: Option<TaskComplexity>,
     pub(super) policy: PromotionPolicy,
     pub(super) stable_tier_hold: Option<&'a StableTierBreakingHold>,
+    pub(super) hold_tags: &'a [String],
 }
 
 /// The first promotion condition a task fails. Fresh apply records
@@ -196,21 +199,10 @@ pub(crate) enum ExplicitAssessmentReuse {
     NotReusable,
 }
 
-/// Why a `proposed` task does not qualify for drain approval, before any
-/// pilot runs: a `no-auto-approve` tag excludes it outright; otherwise its
-/// first blocking readiness gap ([`readiness_gaps`]) withholds it.
-pub(crate) fn approval_disqualification(
-    tags: &[String],
-    context_files: &[String],
-    complexity: Option<TaskComplexity>,
-) -> Option<&'static str> {
-    if auto_approval_opted_out(tags) {
-        return Some(auto_approval_hold_classification(tags));
-    }
-    approval_readiness_gap(tags, context_files, complexity)
-}
-
-fn approval_readiness_gap(
+/// The first blocking readiness gap ([`readiness_gaps`]) that withholds a
+/// `proposed` task from approval, before any pilot runs. A tag that keeps the
+/// task for a person is judged first, by [`auto_approval_hold`].
+pub(crate) fn approval_readiness_gap(
     tags: &[String],
     context_files: &[String],
     complexity: Option<TaskComplexity>,
@@ -292,6 +284,7 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
         complexity,
         policy,
         stable_tier_hold,
+        hold_tags,
     } = *input;
     let hold = |classification: &'static str, evidence: Value| {
         Some(PromotionHold {
@@ -299,6 +292,17 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
             evidence,
             detail: None,
         })
+    };
+    // A resident's held promotion judges the tags itself.
+    let tag_hold = |tags: &[String]| {
+        (policy == PromotionPolicy::Drain)
+            .then(|| auto_approval_hold(hold_tags, tags))
+            .flatten()
+            .map(|hold| PromotionHold {
+                classification: hold.classification,
+                evidence: hold.evidence(),
+                detail: hold.detail(),
+            })
     };
     let disposition = assessment
         .get("disposition")
@@ -315,11 +319,8 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
     {
         return hold(FINDING_INVALID, finding.clone());
     }
-    if policy == PromotionPolicy::Drain && auto_approval_opted_out(&current.tags) {
-        return hold(
-            auto_approval_hold_classification(&current.tags),
-            Value::Null,
-        );
+    if let Some(hold) = tag_hold(&current.tags) {
+        return Some(hold);
     }
     if let Some(stable_tier) = stable_tier_hold {
         let detail = stable_tier.detail();
@@ -332,11 +333,12 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
     if !no_diff && let Some(finding) = VerifiedNoDiff::from_assessment(assessment) {
         return hold(PILOT_VERIFIED_NO_DIFF, finding.to_json());
     }
-    let readiness = match policy {
-        PromotionPolicy::Drain => approval_disqualification,
-        PromotionPolicy::ResidentHeld => approval_readiness_gap,
-    };
-    if let Some(reason) = readiness(&snapshot.tags, &snapshot.context_files, snapshot.complexity) {
+    if let Some(hold) = tag_hold(&snapshot.tags) {
+        return Some(hold);
+    }
+    if let Some(reason) =
+        approval_readiness_gap(&snapshot.tags, &snapshot.context_files, snapshot.complexity)
+    {
         return hold(reason, Value::Null);
     }
     if !findings.already_landed.is_null() {
@@ -396,6 +398,7 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
         is_done,
         no_diff_expected,
         stable_tier_hold,
+        hold_tags,
     } = task;
     // The pilot write adds the tag in the same atomic mutation, so judge the
     // task as the tagged one it becomes: the verdict that earned the tag must
@@ -423,6 +426,7 @@ pub(in crate::app::task::pilot) fn assess_drain_admission(
         complexity: Some(complexity),
         policy: PromotionPolicy::Drain,
         stable_tier_hold,
+        hold_tags,
     }) {
         Some(hold) => (
             PromotionDecision::Withhold,
@@ -478,8 +482,8 @@ fn dependency_is_done(runtime: &Stored, target: &Task) -> bool {
 /// Approve a promoted task through the ordinary approve transition. The
 /// decision is made under the task and dependency locks the pilot write took,
 /// and the transition runs inside them, so a concurrent edit either lands
-/// before the check or waits behind the approval. A task tagged
-/// `no-auto-approve` since it was assessed is held, as is one whose
+/// before the check or waits behind the approval. A task given a tag that
+/// keeps it for a person since it was assessed is held, as is one whose
 /// pilot-assessed material changed after the pilot write: the next drain pass
 /// pilots it again. Named prerequisites without stored edges must still be
 /// done under their own locks; an unlocked earlier completion read cannot
@@ -573,10 +577,12 @@ pub(in crate::app::task::pilot) fn approve(
                     classification: DECISION_PENDING,
                     evidence: Value::Null,
                 }
-            } else if auto_approval_opted_out(&task.tags) {
+            } else if let Some(hold) =
+                auto_approval_hold(runtime.base().approval_hold_tags(), &task.tags)
+            {
                 Approval::Held {
-                    classification: auto_approval_hold_classification(&task.tags),
-                    evidence: Value::Null,
+                    classification: hold.classification,
+                    evidence: hold.evidence(),
                 }
             } else if let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
                 task::get_task_history(runtime.stored(), task_id)

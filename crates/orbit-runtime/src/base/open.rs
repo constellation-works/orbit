@@ -202,6 +202,7 @@ impl Base {
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
+                approval_hold_tags: runtime_config.snapshot.workflow_approval_hold_tags.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels

@@ -449,7 +449,9 @@ fn derive_pilot_warning(
         .take(32)
         .map(|finding| json!({"kind": finding.kind, "text": item::attention_reason(&finding.text)}))
         .collect::<Vec<_>>();
-    let operator_held = pilot::auto_approval_opted_out(&task.tags) || task.hold.is_some();
+    let hold_tags = runtime.base().approval_hold_tags();
+    let operator_held =
+        pilot::auto_approval_hold(hold_tags, &task.tags).is_some() || task.hold.is_some();
     let item = subject.item(
         AttentionKind::PilotWarning,
         since,

@@ -118,7 +118,7 @@ workspace selector reaches the act route and is refused as `resident_act_route`.
 | none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
 | `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
-| `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
+| `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot; never one with a tag `workflow.approval_hold_tags` lists |
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request, and for a `review` task held on its implementer's unmet-criteria report: see `accept_shortfall`) |
 | `accept_shortfall` | `orbit.task.update` to `done` with an `accept_shortfall` entry per held criterion, for a landed `review` task held on partly met criteria [ORB-34717] (see [Accepting a shortfall](#accepting-a-shortfall)); no other tool |
 | `archive_superseded` | `orbit.task.update` to `archived` with `archive_superseded` naming the superseding commit on the base branch or `done` task and the reason as `note`, for a `proposed`, `backlog` or `blocked` task the base branch already resolved [ORB-34718] (see [Archiving superseded work](#archiving-superseded-work)); no other tool. A cycle without it is refused any move to `archived` |
@@ -292,7 +292,8 @@ refuses it as `resident_right_refused` naming the failed condition, with nothing
 
 - the cycle holds `accept_shortfall` (a cycle without it is refused before the lock);
 - the task is in `review`;
-- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`, nor a tag
+  `workflow.approval_hold_tags` lists;
 - the cycle's grant covers the task's workspace;
 - a completion holds it on its implementer's current report: the report is followed by the
   automation's held event, and an unreadable report is not a hold to accept;
@@ -331,7 +332,8 @@ task's write lock, core admits the call only when all of these hold, and otherwi
 - the call names the evidence, and its `note` is a non-empty, one-line reason of at most 240
   characters;
 - the task is `proposed`, `backlog` or `blocked`;
-- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`;
+- it carries none of `no-auto-approve`, `breaking-change`, `security` and `design`, nor a tag
+  `workflow.approval_hold_tags` lists;
 - it carries no hold (a recorded hold or the `no-drain` tag);
 - its crew is not a human crew;
 - it was not created by a human: its recorded creator is an agent or Orbit automation, and it

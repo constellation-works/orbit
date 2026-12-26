@@ -329,6 +329,7 @@ fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
         "resident.seats",
         "execution.env.login_auth",
         "github.api_key",
+        "workflow.approval_hold_tags",
     ] {
         for operation in ["orbit.config.set", "config.set"] {
             assert!(
