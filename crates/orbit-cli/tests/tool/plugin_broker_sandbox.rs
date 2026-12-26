@@ -250,8 +250,11 @@ for line in sys.stdin:
 
         fn write_row(&self, ns: &str, enabled: bool, grants: &[&str]) {
             let sql = "UPDATE plugins SET enabled = ?1, grants_json = ?2 WHERE name = ?3";
-            let g = json!(grants).to_string();
-            assert_eq!(self.db_exec(sql, rusqlite::params![enabled, g, ns]), 1);
+            let grants_json = json!(grants).to_string();
+            assert_eq!(
+                self.db_exec(sql, rusqlite::params![enabled, grants_json, ns]),
+                1
+            );
         }
 
         fn write_role_file(&self, plugin: &str, body: &str) -> PathBuf {
@@ -290,9 +293,9 @@ for line in sys.stdin:
             let calls = self.root.join("calls");
             let (kind, body) = match plugin.backend {
                 Backend::Recording => ("exec", recording_backend(&calls, None)),
-                Backend::RunsProgram(p) => ("exec", recording_backend(&calls, Some(p))),
-                Backend::StateProbe(o) => ("exec", state_probe_backend(&self.global(), o)),
-                Backend::Custom(k, s) => (k, s.to_string()),
+                Backend::RunsProgram(program) => ("exec", recording_backend(&calls, Some(program))),
+                Backend::StateProbe(other) => ("exec", state_probe_backend(&self.global(), other)),
+                Backend::Custom(kind, script) => (kind, script.to_string()),
             };
             let full_kind = if plugin.unconfined { "exec:none" } else { kind };
             let mutate = if kind == "mcp" { "" } else { MUTATE_TOOL };
@@ -425,7 +428,7 @@ for line in sys.stdin:
 
     fn recording_backend(calls: &Path, program: Option<&str>) -> String {
         let prog = program
-            .map(|p| format!("'{p}' || exit 3\n"))
+            .map(|path| format!("'{path}' || exit 3\n"))
             .unwrap_or_default();
         // Shell builtins only: a job worker's PATH is not the test's.
         format!(
@@ -441,11 +444,11 @@ for line in sys.stdin:
             "#!/bin/sh\ncat >/dev/null\nresult=ok\n\
              echo \"$ORBIT_PLUGIN\" > \"$ORBIT_PLUGIN_STATE/marker\" 2>/dev/null || result=\"$result,own_write_denied\"\n\
              [ \"$(cat \"$ORBIT_PLUGIN_STATE/marker\" 2>/dev/null)\" = \"$ORBIT_PLUGIN\" ] || result=\"$result,own_read_denied\"\n\
-             if cat '{o}/secret' >/dev/null 2>&1; then result=\"$result,other_read\"; fi\n\
-             if ls '{o}' >/dev/null 2>&1; then result=\"$result,other_listed\"; fi\n\
+             if cat '{other_dir}/secret' >/dev/null 2>&1; then result=\"$result,other_read\"; fi\n\
+             if ls '{other_dir}' >/dev/null 2>&1; then result=\"$result,other_listed\"; fi\n\
              if ls \"$(dirname \"$ORBIT_PLUGIN_STATE\")\" >/dev/null 2>&1; then result=\"$result,state_tree_listed\"; fi\n\
              printf '{{\"ok\":true,\"output\":{{\"result\":\"%s\"}}}}\\n' \"$result\"\n",
-            o = other.display(),
+            other_dir = other.display(),
         )
     }
 
@@ -480,7 +483,7 @@ for line in sys.stdin:
     ) -> String {
         let ((name, plugin, role), (mandate, ttl)) = (id, mandate_ttl);
         let tools_line = tool
-            .map(|t| format!("tools = [\"{t}\"]\n"))
+            .map(|tool_name| format!("tools = [\"{tool_name}\"]\n"))
             .unwrap_or_default();
         format!(
             "\n[run_bindings.{name}]\nworkspace = \"{ws}\"\nplugin = \"{plugin}\"\n\
@@ -577,7 +580,7 @@ for line in sys.stdin:
         let host = EngineHost::new(runtime);
         let (cfg, inp) = (json!({"tool": tool}), json!({"input": input}));
         Dispatch::run_deterministic(&host, "plugin.tool_call", &cfg, &inp, ctx)
-            .map_err(|e| e.to_string())
+            .map_err(|err| err.to_string())
     }
 
     fn wait_for_path(path: &Path, label: &str) {
@@ -675,7 +678,7 @@ for line in sys.stdin:
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["check"] == "plugin-load")
+            .find(|candidate| candidate["check"] == "plugin-load")
             .unwrap();
         assert_eq!(row["status"], "warning", "{row}");
         let msg = row["message"].as_str().unwrap_or("");
@@ -739,7 +742,7 @@ for line in sys.stdin:
     }
 
     /// Binding dispatch requires an authorized dispatcher and rechecks every
-    /// broker call against live owner state [ORB-13270].
+    /// broker call against live owner state.
     #[test]
     fn binding_requires_owner_dispatch_and_rechecks_each_broker_call() {
         const UNAUTH: &str = "run_binding_dispatch_unauthorized";
@@ -866,9 +869,14 @@ for line in sys.stdin:
 
         let write_bindings = |mandate: Option<&str>, ttl: &str| {
             let mut body = base_cfg.clone();
-            if let Some(m) = mandate {
+            if let Some(value) = mandate {
                 let ids = ("commit", "committer", "editor");
-                body.push_str(&binding_toml(&ws, ids, (m, ttl), Some("committer.probe")));
+                body.push_str(&binding_toml(
+                    &ws,
+                    ids,
+                    (value, ttl),
+                    Some("committer.probe"),
+                ));
             }
             let mcp_ids = ("mcp_commit", "mcpcommit", "editor");
             let mcp = binding_toml(&ws, mcp_ids, ("publish", "1h"), Some("mcpcommit.probe"));
@@ -877,9 +885,9 @@ for line in sys.stdin:
         };
         write_bindings(Some("publish"), "1h");
 
-        let start = |b, t| {
-            let names = (b, "committer_refresh_pipeline", "commit");
-            start_bound_broker(&host, &runtime, names, &[t], true)
+        let start = |binding, tool| {
+            let names = (binding, "committer_refresh_pipeline", "commit");
+            start_bound_broker(&host, &runtime, names, &[tool], true)
         };
         let state = global.join("state/plugins/committer");
         let cwd = host.work.clone();
@@ -1023,6 +1031,9 @@ for line in sys.stdin:
         assert_verdict(&read_json(&post_path), "refuse", "ended", "mcp ended");
     }
 
+    /// A deterministic job step spawns what the operator granted the plugin at
+    /// enable and nothing else: a declared program that resolved runs, and one
+    /// that did not is refused by name before the backend starts [ORB-13270].
     #[test]
     fn deterministic_steps_stay_within_the_granted_programs() {
         let host = Host::new();
@@ -1125,7 +1136,20 @@ for line in sys.stdin:
             std::fs::create_dir_all(&tree).unwrap();
             let sentinel = tree.join(".orbit-brokered");
             std::fs::write(&sentinel, b"masked").unwrap();
-            host.assert_refused("vault.probe", UNAVAIL);
+            let (before, out) = (host.calls(), host.call("vault.probe"));
+            let refusal = text(&out);
+            assert!(
+                !out.status.success(),
+                "{}: not refused: {refusal}",
+                tree.display()
+            );
+            assert!(refusal.contains(UNAVAIL), "{}: {refusal}", tree.display());
+            assert_eq!(
+                host.calls(),
+                before,
+                "{}: backend ran: {refusal}",
+                tree.display()
+            );
             std::fs::remove_file(&sentinel).unwrap();
             if !as_root {
                 std::fs::set_permissions(&tree, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -1161,7 +1185,7 @@ for line in sys.stdin:
         }
         assert_eq!(host.calls(), ["ops.probe", "ops.probe"]);
 
-        let is_err = |v: &Value| v["isError"].as_bool().unwrap_or(false);
+        let is_err = |value: &Value| value["isError"].as_bool().unwrap_or(false);
         {
             let mut agent =
                 McpServer::start(&host, &["--toolset", "plugins"], &[("ORBIT_OPERATOR", "1")]);
@@ -1285,7 +1309,7 @@ fn write_plugin_source(
     let ((ns, ver), (kind, backend, extra_spec)) = (ns_ver, spec);
     let (bt, sb) = kind
         .strip_suffix(":none")
-        .map_or((kind, ""), |b| (b, "    sandbox: none\n"));
+        .map_or((kind, ""), |base_kind| (base_kind, "    sandbox: none\n"));
     write_executable(&tree.join("bin/backend"), backend);
     let manifest = format!(
         "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {ns}\n  version: {ver}\n  \
@@ -1317,7 +1341,7 @@ fn broker_run(
         agent_name: Some(agent.into()),
         model_name: None,
         workspace: Some(workspace),
-        allowed_tools: allowed_tools.iter().map(|t| (*t).into()).collect(),
+        allowed_tools: allowed_tools.iter().map(|tool| (*tool).into()).collect(),
         tool_deny_policy: None,
         caller: BrokeredCaller {
             worktree: worktree.to_path_buf(),
@@ -1474,7 +1498,7 @@ fn sandbox_fixture() {
     }
     assert_eq!(rows[1]["pid"], rows[3]["pid"], "CLI/MCP reuse backend");
     let state = global.join("state/plugins/callfixture");
-    let said = |f: &str| fs::read_to_string(state.join(f)).unwrap_or_default();
+    let said = |file: &str| fs::read_to_string(state.join(file)).unwrap_or_default();
     let (status, out_s, err_s) = (said("status"), said("out"), said("err"));
     assert_eq!(status.trim(), "0", "add: {out_s}{err_s}");
     assert_eq!(said("store").trim(), "denied", "backend wrote orbit.db");
@@ -1483,7 +1507,7 @@ fn sandbox_fixture() {
                WHERE tool_name = 'orbit.task.add' ORDER BY id";
     let mut stmt = conn.prepare(sql).unwrap();
     let filed: Vec<(u32, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
