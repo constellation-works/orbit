@@ -22,7 +22,10 @@ use crate::app::run::submit_no_input_catalog_job_run;
 use crate::app::run::submit_resume_run;
 use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
-use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
+use crate::app::run::{
+    JobRunProjectionEvidence, JobRunProjectionProfile, SubmissionKind, SubmissionNotices,
+    project_job_run, submission_notices,
+};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::{JobRun, OrbitError, PipelineInvokeResult};
@@ -192,7 +195,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
     }
 }
 
-impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
+impl<'a> Command<'a, Result<(PipelineInvokeResult, SubmissionNotices), String>> {
     /// Submit a catalog job. The session is admitted before an invalid id is
     /// reported, which is the inner error.
     pub fn submit_catalog_job(id: Result<&'a str, String>) -> Self {
@@ -203,12 +206,15 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
                     Ok(id) => id,
                     Err(message) => return Ok(Err(message)),
                 };
-                Ok(Ok(submit_no_input_catalog_job_run(
-                    core.run()?,
+                let runtime = core.run()?;
+                let invoke = submit_no_input_catalog_job_run(
+                    runtime,
                     id,
                     Some("dashboard"),
                     orbit_types::workflow::JobRunTrigger::dashboard(),
-                )?))
+                )?;
+                let notices = submission_notices(runtime, SubmissionKind::Job);
+                Ok(Ok((invoke, notices)))
             },
         )
     }

@@ -1,6 +1,6 @@
 // Job catalogue operations [ORB-10875, ORB-10876].
 
-import { captureWorkspaceVisit, copyText, el, fetchJson, formatDayHeading, hostWriteRefusal, isAggregateView, pinnedInfoHint, postJson, requestPanel, relativeTime, setBadgeDescription, setRailCountText } from './common.js';
+import { captureWorkspaceVisit, copyText, el, fetchJson, formatDayHeading, hostWriteRefusal, isAggregateView, pinnedInfoHint, postJson, requestPanel, relativeTime, setBadgeDescription, setRailCountText, submissionNoticeLines } from './common.js';
 
 import {
   $,
@@ -193,7 +193,7 @@ function jobRow(job, workspace, streak) {
       render: () => { if (lastJobs) renderJobs(lastJobs); },
       request: () => postJson(`/api/jobs/${encodeURIComponent(job.id)}/run`, {}),
       refresh: fetchAndRenderJobs,
-      success: (result) => `Run ${result.run_id} ${result.state} for ${result.job_id}.`,
+      success: (result) => [`Run ${result.run_id} ${result.state} for ${result.job_id}.`, ...submissionNoticeLines(result)].join("\n"),
     });
   });
   const scheduledBy = job.routines.length

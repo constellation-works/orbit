@@ -69,7 +69,7 @@ use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
     normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout, resolve_ship_mode,
-    ship_submission_receipt, unset_crew_env_warning, worker_resource_limit_evidence,
+    ship_submission_receipt, worker_resource_limit_evidence,
 };
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};

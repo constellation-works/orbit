@@ -19,7 +19,8 @@ use crate::app::run::submit_child_pipeline_run;
 use crate::app::run::wait_pipeline_runs;
 use crate::app::run::{
     ChildPipelineAdmission, ChildSubmission, JobCatalogEntry, JobRunCancelOptions,
-    JobRunCancelRequest, JobRunCancelResultProfile, PipelineSubmissionProfile,
+    JobRunCancelRequest, JobRunCancelResultProfile, PipelineSubmissionProfile, SubmissionKind,
+    submission_notices,
 };
 use crate::app::tool_fields::{parse_task_priority, serialize_error};
 use crate::runtime::Host;
@@ -219,7 +220,9 @@ fn invoke(
         .unwrap_or_else(|| runtime.base().actor_label().to_string()),
     )
     .filter(|value| !value.trim().is_empty());
-    let result = match child_admission(reservation_owner) {
+    let child = child_admission(reservation_owner);
+    let is_child = child.is_some();
+    let result = match child {
         Some(admission) => submit_child_pipeline_run(
             runtime,
             &job_name,
@@ -238,9 +241,16 @@ fn invoke(
         )?),
     };
     match result {
-        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => Ok(
-            Value::Object(result.receipt(PipelineSubmissionProfile::Tool).fields()),
-        ),
+        ChildSubmission::Submitted(result) | ChildSubmission::Resolved(result) => {
+            let receipt = result.receipt(PipelineSubmissionProfile::Tool);
+            let fields = if is_child {
+                receipt.fields()
+            } else {
+                let notices = submission_notices(runtime, SubmissionKind::Job);
+                receipt.with_notices(&notices).fields()
+            };
+            Ok(Value::Object(fields))
+        }
         ChildSubmission::Skipped(reason) => Ok(serde_json::json!({
             "skipped": true,
             "reason": reason,

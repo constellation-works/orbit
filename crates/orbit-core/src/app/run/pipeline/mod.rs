@@ -62,7 +62,7 @@ pub(crate) use admission::{
 };
 pub(crate) use claude_credential::{
     claude_crews_without_recorded_credential, configured_crew_env_sources,
-    drain_crews_runnable_here, unset_crew_env, unset_crew_env_warning,
+    drain_crews_runnable_here, unset_crew_env,
 };
 pub use notices::submission_notices;
 pub use notices::{SubmissionKind, SubmissionNotices};
@@ -165,6 +165,7 @@ impl PipelineInvokeResult {
             invoke: self,
             state: self.submission_state(),
             profile,
+            notices: None,
         }
     }
 }
@@ -188,9 +189,17 @@ pub struct PipelineSubmissionReceipt<'a> {
     invoke: &'a PipelineInvokeResult,
     state: &'static str,
     profile: PipelineSubmissionProfile,
+    notices: Option<&'a SubmissionNotices>,
 }
 
-impl PipelineSubmissionReceipt<'_> {
+impl<'a> PipelineSubmissionReceipt<'a> {
+    /// Attach submission notices to this receipt.
+    #[must_use]
+    pub const fn with_notices(mut self, notices: &'a SubmissionNotices) -> Self {
+        self.notices = Some(notices);
+        self
+    }
+
     /// The submission state as reported at admission.
     #[must_use]
     pub const fn state(&self) -> &'static str {
@@ -204,7 +213,7 @@ impl PipelineSubmissionReceipt<'_> {
 
         let invoke = self.invoke;
         let run_id = json!(invoke.run_id);
-        match self.profile {
+        let mut fields = match self.profile {
             Cli | HttpCatalog => {
                 let mut fields = Map::from_iter([
                     ("job_id".into(), json!(invoke.job_name)),
@@ -231,7 +240,11 @@ impl PipelineSubmissionReceipt<'_> {
                 ("run_id".into(), run_id),
                 ("state".into(), json!(self.state)),
             ]),
+        };
+        if let Some(notices) = self.notices {
+            notices.insert_into_map(&mut fields);
         }
+        fields
     }
 }
 
