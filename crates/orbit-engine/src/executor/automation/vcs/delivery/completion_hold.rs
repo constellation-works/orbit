@@ -288,9 +288,9 @@ fn completion_hold_record<H: RunLifecycle + ?Sized>(
         at: now,
         by: "system".to_string(),
         message: format!(
-            "{summary}. Run {} was authorized to complete this task; the \
-             `completion.hold` rule kept it in review for a person to approve.",
-            record.run_id
+            "held for review by rule {}; a person has to review it. The match is \
+             in the task's completion_hold field.",
+            record.rule
         ),
         operation_id: None,
     };
