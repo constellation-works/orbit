@@ -18,7 +18,7 @@ import {
   el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors,
   notifyScopeChange, wireWindowSelector, requestPanel, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, formatClock, getClockZone,
-  DASHBOARD_WINDOWS, pinnedInfoHint,
+  DASHBOARD_WINDOWS, pinnedInfoHint, forgetPanelReadTime,
 } from './common.js';
 import { linePath, svg } from './sparkline.js';
 import { fetchTokens, isCurrentTokensPayload, tokenSpendModel, tokensModel, tokensQuery, tokensTools } from './metrics-tokens.js';
@@ -180,6 +180,7 @@ export function fetchAndRenderMetrics() {
     if (selectedTrend !== view.trend) return;
     lastPayload ??= { windowKey: selectedWindow };
     let failure = null;
+    let kept = false;
     for (const [key, payload] of entries) {
       if (TREND_SOURCES[key] && !TREND_SOURCES[key].isCurrent(payload, selectedWindow)) continue;
       if (!payload.failure) {
@@ -190,8 +191,11 @@ export function fetchAndRenderMetrics() {
       failure ??= payload.failure;
       const had = lastPayload[key];
       if (!had || had.unavailable || had.query !== payload.query) lastPayload[key] = { ...payload, unavailable: "Not read." };
+      else kept = true;
     }
     renderMetrics();
+    // With no chart kept (a new trend or filter), there is no read time to name.
+    if (failure && !kept) forgetPanelReadTime("metrics-body");
     if (failure) throw failure;
   });
 }
