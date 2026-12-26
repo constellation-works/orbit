@@ -25,6 +25,7 @@ import {
   actOutcomeNotice,
   buildActAccount,
   buildActRows,
+  buildDecisionDetails,
   requestHasActs,
 } from './decision-act.js';
 
@@ -402,6 +403,12 @@ function decisionCardSection(item, decisionId, hooks) {
   }
 
   const card = el("div", { class: "decision-fields" });
+  const details = buildDecisionDetails(request);
+  const finish = () => {
+    if (details) card.appendChild(details);
+    section.appendChild(card);
+    return section;
+  };
   const hasActs = requestHasActs(request);
   if (!hasActs && request.summary) {
     card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
@@ -438,14 +445,10 @@ function decisionCardSection(item, decisionId, hooks) {
     if (!request.human_action) {
       card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
     }
-    section.appendChild(card);
-    return section;
+    return finish();
   }
 
-  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) {
-    section.appendChild(card);
-    return section;
-  }
+  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) return finish();
 
   const target = resolveItemTarget(item);
   const disabled = Boolean(target.refusal) || target.prefix === null || decisionAnswering.has(key);
@@ -502,8 +505,7 @@ function decisionCardSection(item, decisionId, hooks) {
     }
   }
   card.appendChild(list);
-  section.appendChild(card);
-  return section;
+  return finish();
 }
 
 function outcomeNode(key, outcome, hooks) {
@@ -642,7 +644,8 @@ function factRow(label, value, { mono = false } = {}) {
 }
 
 /// The parts of an item's detail, for a view to place: `head` (severity, kind,
-/// age), `facts`, `reason`, `decision` (the live card, or null) and `next`.
+/// age), `facts`, `reason` (null when the card holds it), `decision` (the live
+/// card, or null) and `next`.
 export function buildAttentionDetailParts(item, hooks) {
   const age = itemAgeText(item);
   const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
@@ -687,11 +690,13 @@ export function buildAttentionDetailParts(item, hooks) {
     facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
   }
 
+  const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
   const parts = {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
-    reason: el("p", { class: "attention-reason", text: item.reason || "" }),
-    decision: hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null,
+    // A card that says the exact finding under its Details needs no copy above it.
+    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: item.reason || "" }),
+    decision,
     next: null,
   };
 

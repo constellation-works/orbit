@@ -100,13 +100,18 @@ export function appendLinkified(parent, text, workspaceId) {
   for (const node of linkifyFailureText(text, workspaceId)) parent.append(node);
 }
 
+function wholeRunMessage(text, workspaceId) {
+  const whole = el("div", { class: "run-message" });
+  appendLinkified(whole, text, workspaceId);
+  return whole;
+}
+
 const EXCERPT_LENGTH = 180;
 
 // A recorded text can run to a page. A long one shows its beginning, and the
 // whole of it opens in its place. `label` folds a text of any length away.
 function buildRunMessage(key, text, workspaceId, label = "") {
-  const whole = el("div", { class: "run-message" });
-  appendLinkified(whole, text, workspaceId);
+  const whole = wholeRunMessage(text, workspaceId);
   if (!label && text.length <= EXCERPT_LENGTH * 1.4 && text.split("\n").length <= 4) return whole;
   if (label) return buildRunFold(key, [label], [whole]);
   const cut = text.replace(/\s+/g, " ").slice(0, EXCERPT_LENGTH);
@@ -118,6 +123,21 @@ function buildRunMessage(key, text, workspaceId, label = "") {
   ], [whole], "run-message-fold");
 }
 
+// The server's sentence for a failure it knows by its code. The text and the
+// code the run recorded are one tap behind it; without a sentence they show,
+// unless `echo` says that the message repeats another run's.
+function buildFailureWords(key, { sentence, message, code }, workspaceId, label, echo = false) {
+  const codeLine = code ? el("p", { class: "run-outcome-code mono", text: code }) : null;
+  if (!sentence) {
+    return [message ? buildRunMessage(key, message, workspaceId, echo ? label : "") : null, codeLine].filter(Boolean);
+  }
+  const recorded = [message ? wholeRunMessage(message, workspaceId) : null, codeLine].filter(Boolean);
+  return [
+    el("p", { class: "run-outcome-words", text: sentence }),
+    recorded.length ? buildRunFold(`${key}-recorded`, [label], recorded) : null,
+  ].filter(Boolean);
+}
+
 function buildFailureRoot(root, workspaceId) {
   if (!root || typeof root.run_id !== "string" || root.run_id === "") return [];
   const line = el("p", { class: "run-outcome-root" });
@@ -125,7 +145,7 @@ function buildFailureRoot(root, workspaceId) {
   line.append(failureRunLink(root.run_id, workspaceId));
   if (root.state) line.append(` ${root.state}`);
   if (root.step) line.append(` at ${root.step}`);
-  return [line, root.message ? buildRunMessage("root-message", root.message, workspaceId) : null];
+  return [line, ...buildFailureWords("root-message", root, workspaceId, "What that run recorded")];
 }
 
 function outcomeDuration(run) {
@@ -184,7 +204,7 @@ export function buildRunOutcome(run, steps, { openStep }) {
     const reason = typeof run.cancellation?.reason === "string" && run.cancellation.reason.trim()
       ? run.cancellation.reason : "no reason recorded";
     card.appendChild(buildRunMessage("cancel-reason", reason, workspaceId));
-    card.append(...buildFailureRoot(run.failure_root, workspaceId).filter(Boolean));
+    card.append(...buildFailureRoot(run.failure_root, workspaceId));
     return card;
   }
 
@@ -193,14 +213,16 @@ export function buildRunOutcome(run, steps, { openStep }) {
   const heldStep = held ? steps.findLast((candidate) => candidate.state === "held" && candidate.error_code) : null;
   const code = heldStep?.error_code || run.error_code || (held ? null : step?.error_code || pass.last_pass_error_code);
   const guidance = held ? holdGuidance(code) : "";
-  if (guidance) card.appendChild(el("p", { text: guidance }));
   const message = held
     ? heldStep?.error_message || run.error_message || (guidance ? "" : "No hold reason was recorded.")
     : run.error_message || step?.error_message || pass.last_pass_error || "";
-  const root = held ? [] : buildFailureRoot(run.failure_root, workspaceId).filter(Boolean);
-  card.append(...root);
-  if (message) card.appendChild(buildRunMessage("message", message, workspaceId, root.length ? "What this run recorded" : ""));
-  if (code) card.appendChild(el("p", { class: "run-outcome-code mono", text: code }));
+  const root = held ? [] : buildFailureRoot(run.failure_root, workspaceId);
+  const sentence = heldStep?.error_sentence || run.error_sentence || (held ? "" : step?.error_sentence);
+  const label = root.length ? "What this run recorded" : "What the run recorded";
+  const words = buildFailureWords("message", { sentence, message, code }, workspaceId, label, root.length > 0);
+  card.append(...root, ...(sentence ? words.splice(0, 1) : []));
+  if (guidance) card.appendChild(el("p", { text: guidance }));
+  card.append(...words);
   const diagnostic = held ? null : run.error_diagnostic || step?.error_diagnostic;
   if (diagnostic) {
     card.appendChild(buildRunFold("diagnostic", ["Diagnostic"], [

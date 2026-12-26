@@ -377,17 +377,18 @@ export function buildTaskBlockCallout(task, detail) {
 }
 
 // The block behind a decision: its escalation and run, then the raw diagnosis
-// when the question does not already say it, and the block time.
-export function buildBlockEvidence(task, decision, detail) {
+// when the question does not already say it, and the block time. `exact` is the
+// finding and route the request recorded, which say the diagnosis in full.
+export function buildBlockEvidence(task, decision, detail, exact = "") {
   const block = task.block || {};
-  return [buildBlockActions(task, block, detail), buildBlockDetails(block, decision.summary || block.reason)];
+  return [buildBlockActions(task, block, detail), buildBlockDetails(block, decision.summary || block.reason, exact)];
 }
 
-function buildBlockDetails(block, summary) {
+function buildBlockDetails(block, summary, exact = "") {
   const details = el("details", { class: "task-block-details" }, [
     el("summary", { text: "Details" }),
   ]);
-  const raw = block.reason || "";
+  const raw = exact || block.reason || "";
   if (raw && raw !== summary) {
     details.appendChild(el("p", { class: "task-block-diagnosis", text: raw }));
   }

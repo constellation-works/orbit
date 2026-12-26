@@ -108,7 +108,9 @@ Notes that bind implementations:
   (`claimed`, `running`, `handed_off` or `repair_pending`), or the follower's local pull for
   that run is not `settled`, `idle` or `refused`. A settled claim (`failed`, `landed`,
   `revoked`) is not a held claim. `detail.claimed_leaf` is true when such a binding exists,
-  including after it settled. Severity is high when `held_claim` is true. `run_stuck` uses
+  including after it settled. `detail.error_sentence` says in one sentence what stopped the
+  run, written from its typed code; it is null when the run recorded no code Orbit defines.
+  Severity is high when `held_claim` is true. `run_stuck` uses
   the same live-claim meaning for `detail.held_claim` and does not carry `claimed_leaf`.
 - **Network sources degrade, they do not fail.** `ci_red` needs provider authentication
   (`github.auth.status`); with none, or on timeout, it yields `degraded` code

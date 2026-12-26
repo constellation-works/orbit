@@ -54,7 +54,7 @@ For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbi
 
 ## Runtime kinds
 
-Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed/timed-out/interrupted runs, suppressing attempts superseded by a newer submission of the same job/task and runs named by a blocked item; on the owner, terminal-task runs are omitted.
+Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed/timed-out/interrupted runs, suppressing attempts superseded by a newer submission of the same job/task and runs named by a blocked item; on the owner, terminal-task runs are omitted. `detail.error_sentence` says in plain words what stopped the run, or is null when its code is absent or not one Orbit defines.
 
 A replica cannot read owner task status, so a failed run naming a task is still listed and `run_failed` degrades as `source_unavailable` (replica task records are not authoritative; read the owner). A failed run naming no task is not degraded for that reason.
 

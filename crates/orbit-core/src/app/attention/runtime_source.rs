@@ -22,6 +22,7 @@ use super::source::{
 };
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::run_stop_sentence;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
 use crate::runtime::Host;
@@ -536,6 +537,7 @@ impl RuntimeAttention<'_> {
                 let mut detail = json!({"job_id": run.job_id, "state": run.state, "cause": cause, "held_claim": held});
                 if kind == AttentionKind::RunFailed {
                     detail["claimed_leaf"] = json!(claimed_leaf);
+                    detail["error_sentence"] = json!(recorded.as_ref().and_then(run_stop_sentence));
                     if superseded {
                         detail["superseded"] = json!(true);
                     }

@@ -13,19 +13,27 @@ use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
     BASELINE_RED_ERROR_CODE, CHILD_TIMEOUT_ERROR_CODE, DeliveryRefusal,
     FORGE_UNAVAILABLE_ERROR_CODE, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
-    IMAGE_INPUT_UNAVAILABLE_ERROR_CODE, LOOP_EXHAUSTED_ERROR_CODE, OPERATOR_STOPPED_ERROR_CODE,
-    PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE, PROVIDER_REFUSAL_ERROR_CODE,
-    PROVIDER_UNAVAILABLE_ERROR_CODE, ProviderLimitFailure, REVIEW_DECISION_PENDING_ERROR_CODE,
-    STALLED_ERROR_CODE, StepFailureCode, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
-    TRANSIENT_FAILURE_ERROR_CODE, UPGRADE_PENDING_ERROR_CODE, VALIDATION_ENVIRONMENT_ERROR_CODE,
-    VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE, failed_provider,
+    IMAGE_INPUT_UNAVAILABLE_ERROR_CODE, JobRun, LOOP_EXHAUSTED_ERROR_CODE,
+    OPERATOR_STOPPED_ERROR_CODE, PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE,
+    PROVIDER_REFUSAL_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE, ProviderLimitFailure,
+    REVIEW_DECISION_PENDING_ERROR_CODE, STALLED_ERROR_CODE, StepFailureCode,
+    TASK_BLOCKED_BY_AGENT_ERROR_CODE, TRANSIENT_FAILURE_ERROR_CODE, UPGRADE_PENDING_ERROR_CODE,
+    VALIDATION_ENVIRONMENT_ERROR_CODE, VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE, failed_provider,
 };
 
+use super::projection::run_error_step;
 use super::{
     ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE, WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE,
     WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_TERMINATED_ERROR_CODE,
 };
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
+
+/// What stopped `run`, in one plain sentence, from the step that explains its
+/// end. `None` when that step's code is not one Orbit defines.
+pub(crate) fn run_stop_sentence(run: &JobRun) -> Option<String> {
+    let step = run_error_step(run)?;
+    stop_sentence(step.error_code.as_deref(), step.error_message.as_deref())
+}
 
 /// The sentence for a failure recorded under `error_code`, or `None` when the
 /// code is absent or not one Orbit defines.
@@ -123,7 +131,7 @@ fn other_sentence(code: &str, message: Option<&str>) -> Option<String> {
             "A check fails on the base branch as well, so this change is not the cause"
         }
         FORGE_UNAVAILABLE_ERROR_CODE => {
-            "The push did not go through, because GitHub did not take it"
+            "The push did not go through, because the remote repository did not take it"
         }
         REVIEW_DECISION_PENDING_ERROR_CODE => {
             "The review did not approve the change, and someone has to decide about it"
@@ -180,10 +188,10 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
             "The pull request was not merged in the time the run had for it"
         }
         DeliveryRefusal::MergeInProgress => {
-            "The merge was under way, and GitHub had not finished it when the run stopped"
+            "The merge was under way and not finished when the run stopped"
         }
         DeliveryRefusal::MergeQuotaUnsent => {
-            "The merge was not sent, because GitHub's request limit was nearly used up"
+            "The merge was not sent, because the site that holds the pull request takes only a few more requests for now"
         }
         DeliveryRefusal::BaseChaseExhausted => {
             "The base branch kept moving, and the run stopped following it"
@@ -195,7 +203,7 @@ const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
             "A check failed because of its machine or the network, not because of the change"
         }
         DeliveryRefusal::ForgeObservationUnavailable => {
-            "GitHub did not answer, so the pull request could not be read"
+            "The site that holds the pull request did not answer, so it could not be read"
         }
         DeliveryRefusal::OriginUnavailable => {
             "The remote repository could not be reached, so the work did not start"

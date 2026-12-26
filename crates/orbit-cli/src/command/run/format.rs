@@ -162,6 +162,9 @@ pub(crate) fn format_root_cause_lines(causes: &[RunFailureCause]) -> Vec<String>
                 cause.step.as_deref().unwrap_or("-"),
                 cause.message.as_deref().unwrap_or("-"),
             );
+            if let Some(sentence) = cause.sentence.as_deref() {
+                lines.push_str(&format!("\nWhat happened: {sentence}"));
+            }
             lines.push_str(&format!("\nLogs: orbit run logs {}", cause.run_id));
             if let Some(step) = cause.step.as_deref() {
                 lines.push_str(&format!(" -s {step}"));

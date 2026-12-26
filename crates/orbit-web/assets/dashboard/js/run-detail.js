@@ -873,7 +873,7 @@ export function renderRunSteps() {
     const row = el("div", { class: "step-row" }, [
       el("span", { class: "idx", text: `#${Number(step.step_index) + 1}` }),
       el("span", { class: "target" }, [
-        el("span", { text: `${step.target_type}:${step.target_id}` }),
+        el("span", { text: String(step.target_id || step.target_type || "step") }),
         ...(step.agent_executions || []).map(launch => el("small", { class: "run-agent-effort", text:
           `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · effort ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}` })),
       ]),
@@ -1304,6 +1304,8 @@ function buildStepDetail(step) {
     wrap.appendChild(block);
   };
 
+  addBlock("target", [step.target_type, step.target_id].filter(Boolean).join(":"));
+  addBlock("what happened", step.error_sentence);
   if (step.error_message) addBlock("error", `${step.error_code || ""} ${step.error_message}`);
   addBlock("agent_response", step.agent_response_json);
   const blocks = logs.flatMap(record => [buildLogBlock(record, "stdout"), buildLogBlock(record, "stderr")]).filter(Boolean);

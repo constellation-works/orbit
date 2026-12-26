@@ -194,7 +194,7 @@ const KIND_SENTENCES = {
   review_waiting: (_item, detail) => reviewSentence(detail),
   review_delivery_stalled: (_item, detail) => STALLED_DELIVERY_SENTENCES[detail.blocker] || "Its pull request stands still",
   merge_settlement_refused: (_item, detail) => SETTLEMENT_SENTENCES[detail.code] || "Merged, but the task could not be closed",
-  run_failed: (_item, detail) => RUN_FAILED_SENTENCES[detail.state] || "A run failed",
+  run_failed: (_item, detail) => detail.error_sentence || RUN_FAILED_SENTENCES[detail.state] || "A run failed",
   run_stuck: (_item, detail) => RUN_STUCK_SENTENCES[detail.cause] || "A run is stuck",
   claim_stale: (_item, detail) => (detail.run_alive
     ? "A run holds this task past its time and still works"
@@ -244,6 +244,13 @@ export function attentionSentence(item, hosts = [item?.host?.name || "A host"]) 
 // Kinds whose reason is a title a person wrote. An act request names itself:
 // its task is only the container Orbit filed for it.
 const TITLED_BY_REASON = new Set(["act_open", "act_failed", "friction_untriaged", "notice_open"]);
+
+/// The words of an item's row where nothing else names it: the title a person
+/// gave a request, notice or record, else the sentence.
+export function attentionRowText(item) {
+  const title = TITLED_BY_REASON.has(item?.kind) ? String(item.reason || "").trim() : "";
+  return title || attentionSentence(item);
+}
 
 /// What the sentence is about: the task's title without its bracketed prefix,
 /// or the title of the request, notice or record. `prefix` is that prefix.

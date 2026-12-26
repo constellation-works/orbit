@@ -8,8 +8,8 @@ import { buildBlockEvidence } from './task-why-stuck.js';
 
 // What the decision settles, from the notice it replaces: a block's
 // escalation, run and diagnosis, or the pilot's findings.
-function decisionEvidence(task, request, detail) {
-  if (request === blockDecision(task)) return buildBlockEvidence(task, request, detail);
+function decisionEvidence(task, request, detail, card) {
+  if (request === blockDecision(task)) return buildBlockEvidence(task, request, detail, card.decisionDetailText);
   if (request !== pilotHoldDecision(task)) return [];
   const findings = buildPilotFindings(task);
   if (!findings) return [];
@@ -31,12 +31,13 @@ export function buildDecisionSections(task, detail, context) {
       index === 0 && more ? el("span", { class: "task-decision-more", text: `${more} more below` }) : null,
     ]);
     title.id = `decision-heading-${request.id}`;
+    const card = buildDecisionCard(task, request, detail, context);
     const section = el("section", { class: "task-attention warning task-decision", "aria-labelledby": title.id, tabindex: "-1" }, [
       el("span", { class: "task-attention-icon", "aria-hidden": "true" }),
       el("div", { class: "task-attention-content" }, [
         title,
-        buildDecisionCard(task, request, detail, context),
-        ...decisionEvidence(task, request, detail),
+        card,
+        ...decisionEvidence(task, request, detail, card),
       ]),
     ]);
     return section;

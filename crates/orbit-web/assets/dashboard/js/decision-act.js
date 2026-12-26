@@ -32,6 +32,30 @@ export function requestHasActs(request) {
   return answers(request).some((answer) => actsOf(answer).length > 0);
 }
 
+// Requests whose details the reader opened: a card is rebuilt on every read.
+const openDetails = new Set();
+
+// What stands behind a request's own words: the exact finding and route Orbit
+// recorded for whoever works at a shell. Empty when it recorded none.
+export function decisionDetailText(request) {
+  return typeof request?.operator_detail === "string" ? request.operator_detail.trim() : "";
+}
+
+export function buildDecisionDetails(request) {
+  const text = decisionDetailText(request);
+  if (!text) return null;
+  const details = el("details", { class: "decision-details" }, [
+    el("summary", { text: "Details" }),
+    el("p", { text }),
+  ]);
+  details.open = openDetails.has(request.id);
+  details.addEventListener("toggle", () => {
+    if (details.open) openDetails.add(request.id);
+    else openDetails.delete(request.id);
+  });
+  return details;
+}
+
 // A JSON value as the call carries it: strings quoted, objects in full.
 function jsonText(value) {
   return JSON.stringify(value === undefined ? null : value, null, 2);
