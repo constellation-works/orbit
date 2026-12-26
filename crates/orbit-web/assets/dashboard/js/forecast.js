@@ -874,23 +874,25 @@ function startsCell(row) {
   if (hold) return el("td", { class: "fc-unforecastable", title: hold.detail, text: hold.kind === "scheduled" ? `starts ${hold.starts_at ? formatDate(hold.starts_at) : "later"}` : `Excluded · ${hold.reason === "no_drain_tag" ? "no-drain" : hold.reason || "drain policy"}` });
   if (row.unforecastable) return el("td", { class: "fc-unforecastable", text: UNFORECASTABLE_LABELS[row.unforecastable] || row.unforecastable });
   if (row.status === "in-progress") return el("td", { class: "num", text: "running" });
-  return el("td", { class: "num", "data-label": "starts in", text: formatForecastQuantileRange(row.predicted_start_hours, formatForecastHours) });
+  return figureCell("starts in", formatForecastQuantileRange(row.predicted_start_hours, formatForecastHours));
+}
+
+// A figure with no value is marked, so a phone's stacked row can leave it out.
+function figureCell(label, text, { cls = "", after = null } = {}) {
+  return el("td", { class: `num${cls}${text === "—" ? " fc-none" : ""}`, "data-label": label }, [text, after]);
 }
 
 function costCell(row) {
   // Only the cost range's own support: thin tokens are named in the task's
   // evidence hint, not on a cost figure they do not shape.
   const thin = forecastMetricThin(row, "usd");
-  return el("td", { class: "num", "data-label": "cost" }, [
-    formatForecastQuantileRange(row.usd, formatForecastUsd),
-    thin ? el("span", { class: "fc-thin", text: "thin" }) : null,
-  ]);
+  return figureCell("cost", formatForecastQuantileRange(row.usd, formatForecastUsd), { after: thin ? el("span", { class: "fc-thin", text: "thin" }) : null });
 }
 
 function finishesCell(row) {
-  if (row.unforecastable || row.drain_hold) return el("td", { class: "num", "data-label": "finishes", text: "—" });
+  if (row.unforecastable || row.drain_hold) return figureCell("finishes", "—");
   const share = num(row.completion_probability);
-  return el("td", { class: share != null && share < 1 ? "num fc-finish-short" : "num", "data-label": "finishes", text: fmtShare(share) });
+  return figureCell("finishes", fmtShare(share), { cls: share != null && share < 1 ? " fc-finish-short" : "" });
 }
 
 function tasksCard(scenario) {
@@ -902,13 +904,23 @@ function tasksCard(scenario) {
     taskCell(row, review),
     el("td", { class: "fc-state" }, [statusPill(row.status)]),
     startsCell(row),
-    el("td", { class: "num", "data-label": "work", text: formatForecastQuantileRange(row.work_hours, formatForecastHours) }),
+    figureCell("work", formatForecastQuantileRange(row.work_hours, formatForecastHours)),
     costCell(row),
     finishesCell(row),
   ]));
   const count = predictions.length > shown.length ? `First ${shown.length} of ${predictions.length}` : `${predictions.length} task${predictions.length === 1 ? "" : "s"}`;
   const head = [["Task"], ["Status"], ["Starts in", true], ["Work hours", true], ["Cost", true], ["Finishes", true]];
-  return forecastCard("Tasks", `${count} in dispatch order. Ranges are p50 – p90.`, [forecastTable("Forecast tasks", head, rows)], "fc-tasks");
+  return forecastCard("Tasks", `${count} in dispatch order. Ranges are p50 – p90.`, [namedTable(forecastTable("Forecast tasks", head, rows))], "fc-tasks");
+}
+
+// A phone stacks these rows, and Safari drops a table's roles with its table
+// layout, so the markup says them. A cell also says its column, which a figure
+// left out before it would otherwise shift.
+function namedTable(wrap) {
+  const roles = [["table", "table"], ["thead, tbody", "rowgroup"], ["tr", "row"], ['th[scope="col"]', "columnheader"], ['th[scope="row"]', "rowheader"], ["td", "cell"]];
+  for (const [selector, role] of roles) for (const node of wrap.querySelectorAll(selector)) node.setAttribute("role", role);
+  for (const row of wrap.querySelectorAll("tr")) [...row.children].forEach((cell, i) => cell.setAttribute("aria-colindex", String(i + 1)));
+  return wrap;
 }
 
 // ---- waits ----------------------------------------------------------------

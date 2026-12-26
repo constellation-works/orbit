@@ -722,6 +722,8 @@
    line when they need it, and each is high enough to touch. */
 @media (max-width: 760px) {
   .task-levers-controls { flex-wrap: wrap; }
+  /* No estimate is not worth a line of its own. */
+  .task-levers-controls .task-risk-hint:has(> .task-chip-risk.risk-none) { display: none; }
   .task-levers-controls .task-chip.task-chip-crew { max-width: 100%; }
   .task-levers-controls .task-chip,
   .task-levers-controls :is(.task-status-select, .task-status-readout, .task-complexity-select) { height: 44px; }
