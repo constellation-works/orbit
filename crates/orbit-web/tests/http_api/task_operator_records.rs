@@ -770,6 +770,68 @@ fn backlog_open_decisions_degrade_in_dashboard_list_and_detail() {
                 broken_ids.push(id);
             }
 
+            let no_decision = plain_task(&fixture, "no decision request");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &no_decision,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "operation_id={}\n{{\"assessment\":broken",
+                        "d".repeat(64)
+                    )),
+                    ..Default::default()
+                },
+                "task-pilot".to_string(),
+            )
+            .expect("record unreadable receipt on task with no decision");
+
+            let mixed = plain_task(&fixture, "pilot unreadable with non-pilot open");
+            let mixed_op = "c".repeat(64);
+            let mixed_pilot = DecisionRequest::new(
+                mixed.clone(),
+                DecisionGate::PilotAdmission,
+                PilotAdmissionVerdict::decision_answers(),
+                DecisionBinding::PilotOperation {
+                    operation_id: mixed_op.clone(),
+                },
+                "task_pilot".into(),
+                chrono::Utc::now(),
+            );
+            let mixed_non_pilot = DecisionRequest::new(
+                mixed.clone(),
+                DecisionGate::ResidentAuthority,
+                vec![orbit_types::task::DecisionAnswer::plain(
+                    "approve",
+                    "Approve",
+                    "Grant requested authority",
+                )],
+                DecisionBinding::ResidentAuthority { revision: 0 },
+                "resident".into(),
+                chrono::Utc::now(),
+            );
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                .apply_task_automation_update(
+                    &mixed,
+                    TaskAutomationUpdate {
+                        append_history: vec![
+                            mixed_pilot.history_entry("task-pilot"),
+                            mixed_non_pilot.history_entry("resident"),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .expect("record mixed decisions");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &mixed,
+                TaskUpdateParams {
+                    comment: Some(format!("operation_id={mixed_op}\n{{\"assessment\":broken")),
+                    ..Default::default()
+                },
+                "task-pilot".to_string(),
+            )
+            .expect("record unreadable pilot receipt on mixed task");
+
             let operator = fixture.server(true);
             let list = json_ok(operator.get(&format!("/api/tasks{WS}&status=backlog")));
             let items = list["items"]
@@ -786,29 +848,117 @@ fn backlog_open_decisions_degrade_in_dashboard_list_and_detail() {
                 row(&healthy)["open_decisions"][0]["id"],
                 healthy_decision.id
             );
+            assert!(
+                row(&healthy).get("open_decisions_error").is_none(),
+                "healthy row must carry no open_decisions_error: {}",
+                row(&healthy)
+            );
+            assert!(
+                row(&no_decision).get("open_decisions").is_none(),
+                "task with no decision request must omit open_decisions: {}",
+                row(&no_decision)
+            );
+            assert!(
+                row(&no_decision).get("open_decisions_error").is_none(),
+                "task with no decision request must carry no open_decisions_error: {}",
+                row(&no_decision)
+            );
+            assert_eq!(
+                row(&mixed)["open_decisions"][0]["id"],
+                mixed_non_pilot.id,
+                "non-pilot open request must stay visible on list row: {}",
+                row(&mixed)
+            );
+            assert!(
+                row(&mixed)["open_decisions_error"]
+                    .as_str()
+                    .is_some_and(|err| err
+                        .to_ascii_lowercase()
+                        .contains("decode pilot assessment:")),
+                "mixed row must still report open_decisions_error: {}",
+                row(&mixed)
+            );
+            let mixed_detail = json_ok(operator.get(&format!("/api/tasks/{mixed}{WS}")));
+            assert_eq!(
+                mixed_detail["open_decisions"][0]["id"], mixed_non_pilot.id,
+                "non-pilot open request must stay visible on detail: {mixed_detail}"
+            );
+            assert!(
+                mixed_detail["open_decisions_error"]
+                    .as_str()
+                    .is_some_and(|err| err
+                        .to_ascii_lowercase()
+                        .contains("decode pilot assessment:")),
+                "mixed detail must still report open_decisions_error: {mixed_detail}"
+            );
 
             for (variant, id) in broken_ids.iter().enumerate() {
+                let expected = match variant {
+                    0 => "decode pilot assessment:",
+                    1 => "not found",
+                    _ => "pilot assessment artifact digest mismatch",
+                };
                 assert_eq!(row(id)["id"], id.as_str(), "{list}");
+                assert_eq!(
+                    row(id).get("open_decisions"),
+                    Some(&serde_json::Value::Null),
+                    "degraded row must mark open_decisions unknown: {}",
+                    row(id)
+                );
                 assert!(
-                    row(id).get("open_decisions").is_none(),
-                    "degraded row must not fail or surface pilot decision: {}",
+                    row(id)["open_decisions_error"]
+                        .as_str()
+                        .is_some_and(|err| err.to_ascii_lowercase().contains(expected)),
+                    "variant {variant}: expected '{expected}' in row open_decisions_error: {}",
                     row(id)
                 );
 
                 let detail = json_ok(operator.get(&format!("/api/tasks/{id}{WS}")));
                 assert_eq!(detail["id"], id.as_str());
                 assert_eq!(detail["resolvable_pilot_admission_hold"], false);
-                assert!(detail.get("open_decisions").is_none(), "{detail}");
+                assert_eq!(
+                    detail.get("open_decisions"),
+                    Some(&serde_json::Value::Null),
+                    "{detail}"
+                );
+                assert!(
+                    detail["open_decisions_error"]
+                        .as_str()
+                        .is_some_and(|err| err.to_ascii_lowercase().contains(expected)),
+                    "variant {variant}: expected '{expected}' in detail open_decisions_error: {detail}"
+                );
 
                 let board_detail =
                     json_ok(operator.get(&format!("/api/tasks/{id}{WS}&projection=board")));
                 assert_eq!(board_detail["id"], id.as_str());
                 assert_eq!(board_detail["resolvable_pilot_admission_hold"], false);
+                assert_eq!(
+                    board_detail.get("open_decisions"),
+                    Some(&serde_json::Value::Null),
+                    "{board_detail}"
+                );
+                assert!(
+                    board_detail["open_decisions_error"]
+                        .as_str()
+                        .is_some_and(|err| err.to_ascii_lowercase().contains(expected)),
+                    "variant {variant}: expected '{expected}' in board detail open_decisions_error: {board_detail}"
+                );
 
                 let bundled =
                     json_ok(operator.get(&format!("/api/tasks{WS}&status=backlog&detail={id}")));
                 assert_eq!(bundled["detail"]["id"], id.as_str());
                 assert_eq!(bundled["detail"]["resolvable_pilot_admission_hold"], false);
+                assert_eq!(
+                    bundled["detail"].get("open_decisions"),
+                    Some(&serde_json::Value::Null),
+                    "{bundled}"
+                );
+                assert!(
+                    bundled["detail"]["open_decisions_error"]
+                        .as_str()
+                        .is_some_and(|err| err.to_ascii_lowercase().contains(expected)),
+                    "variant {variant}: expected '{expected}' in bundled detail open_decisions_error: {bundled}"
+                );
 
                 // Admission approval/resolution on the dashboard still fails closed
                 // with the underlying pilot-evidence error.
@@ -823,11 +973,6 @@ fn backlog_open_decisions_degrade_in_dashboard_list_and_detail() {
                     status >= 400,
                     "pilot-admission approval must still refuse for {id}, got {status}: {body}"
                 );
-                let expected = match variant {
-                    0 => "decode pilot assessment:",
-                    1 => "not found",
-                    _ => "pilot assessment artifact digest mismatch",
-                };
                 assert!(
                     body.to_ascii_lowercase().contains(expected),
                     "variant {variant}: expected '{expected}' in '{body}'"

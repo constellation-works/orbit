@@ -750,6 +750,39 @@ pub(crate) fn open_decisions_compact_json(requests: &[DecisionRequest]) -> Value
     )
 }
 
+/// Attach projected `open_decisions` and, when unreadable pilot evidence
+/// prevented checking a pending pilot-admission request, `open_decisions_error`.
+///
+/// Requests that do not depend on pilot evidence stay visible in
+/// `open_decisions`. When none are open and pilot evidence was unreadable,
+/// `open_decisions` is explicitly `null` (unknown) rather than omitted so
+/// callers can distinguish "unknown" from "no open decisions".
+pub(crate) fn insert_projected_open_decisions(
+    object: &mut serde_json::Map<String, Value>,
+    open: Value,
+    unreadable_pilot_evidence: Option<String>,
+) {
+    let has_open = open.as_array().is_some_and(|items| !items.is_empty());
+    match (has_open, unreadable_pilot_evidence) {
+        (true, None) => {
+            object.insert("open_decisions".into(), open);
+            object.remove("open_decisions_error");
+        }
+        (true, Some(error)) => {
+            object.insert("open_decisions".into(), open);
+            object.insert("open_decisions_error".into(), Value::String(error));
+        }
+        (false, Some(error)) => {
+            object.insert("open_decisions".into(), Value::Null);
+            object.insert("open_decisions_error".into(), Value::String(error));
+        }
+        (false, None) => {
+            object.remove("open_decisions");
+            object.remove("open_decisions_error");
+        }
+    }
+}
+
 /// JSON for one request as the decision surfaces serve it: the stored
 /// record with its effective (derived) state. An answered plugin request
 /// also carries its derived `apply_state`, with the plugin's `apply_code`
