@@ -48,6 +48,16 @@ pub(super) struct GateContext {
 }
 
 impl GateContext {
+    /// Whether a reviewed task keeps its text off the pull request, by the
+    /// check that decides for its description: what the reviewer wrote then
+    /// stays on the task too.
+    pub(super) fn withholds_task_text(&self, runtime: &Stored) -> bool {
+        let conventions = &runtime.base().pr_config().conventions;
+        self.tasks
+            .iter()
+            .any(|task| conventions.withholds_task_text(&task.tags))
+    }
+
     /// Summaries for the reviewer. Until handoff acceptance, the owner's
     /// summary may describe an earlier claimed attempt; the current leaf's
     /// implementer output is checkpointed locally by the compound step.

@@ -248,10 +248,10 @@ macro_rules! assemble_config_settings {
     },
     pr_publish_held_task_text: bool => bool {
         key: "pr.publish_held_task_text", value_type: "bool",
-        description: "Publish the description and criteria of a task with an approval hold tag.",
+        description: "Publish the full text of a task with an approval hold tag.",
         section: ConfigSection::Delivery, order: 172,
         tier: ConfigKeyTier::Advanced,
-        detail: "The tags are `workflow.approval_hold_tags`.",
+        detail: "Description, criteria and review findings; tags: `workflow.approval_hold_tags`.",
         resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
     },
     pr_agent_sections: Vec<String> => Vec<String> {

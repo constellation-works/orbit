@@ -452,7 +452,7 @@ Any approval that does not come from a drain, a CI sweep, a resident or an act c
 - **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
 - **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
 - **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal, move it elsewhere or remove the tag waits for your press, whatever the approval table says. This holds for `no-drain` and `no-auto-approve` too.
-- **Short in the pull request.** The PR carries the title and the execution summary, not the description or criteria. See [Keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request).
+- **Short in the pull request.** The PR carries the title, the execution summary and the check results, not the description, the criteria or the review's findings. See [Keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request).
 - **Not closed on its own.** Orbit archives a verified-as-fixed finding only when no listed tag is on it.
 
 ### Who can change the list
