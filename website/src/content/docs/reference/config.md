@@ -387,6 +387,7 @@ The rules and template placeholders are in
 | `pr.delivery_authors` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Forge logins whose pull requests count as Orbit-authored; empty means the login the forge CLI uses on this machine. |
 | `pr.title_template` | **Advanced.** string · **Default:** Unset<br>Template for a single-task pull request title. Unset uses the task title. See [Delivery templates](#delivery-templates). |
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |
+| `pr.publish_held_task_text` | **Advanced.** bool · **Default:** `false`<br>Publish the description and acceptance criteria of a task with a tag from `workflow.approval_hold_tags`. Off, its pull request carries the title and the execution summary only. |
 | `pr.agent_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer may fill through the `pr-sections.json` task artifact. |
 | `pr.required_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer must fill. |
 | `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
