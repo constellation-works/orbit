@@ -373,3 +373,24 @@
 /* While the page says that its read failed, a panel does not say it again: the
    times on the panel's rows are enough. */
 #config-body:has(> .action-error[data-panel-status]) .settings-section [data-panel-status] { display: none; }
+
+/* A phone's page is its section names. The whole head opens one, so the jump
+   buttons would list the sections twice. A setting's value and where it comes
+   from share a line, with the rest of the value under them. */
+@media (max-width: 760px) {
+  .settings-jump { display: none; }
+  .settings-section-head { position: relative; min-height: 44px; }
+  .settings-section-toggle::before { content: ""; position: absolute; inset: 0; }
+  .settings-row > .settings-val:not(.settings-wide) { display: contents; }
+  .settings-row > .settings-val:not(.settings-wide) > * { grid-column: 1 / -1; min-width: 0; }
+  .settings-row > .settings-val:not(.settings-wide) > :first-child { grid-column: 1; grid-row: 2; align-self: first baseline; }
+  .settings-row > .settings-val:not(.settings-wide) ~ .settings-src { grid-column: 2; grid-row: 2; align-self: first baseline; }
+}
+
+/* A long state wraps inside its own pill, so the chevron stays at the end of
+   the head's one line. */
+@media (max-width: 760px) {
+  .settings-section-head { flex-wrap: nowrap; }
+  .settings-section-title, .settings-section-count { white-space: nowrap; }
+  .settings-section-state { min-width: 0; }
+}

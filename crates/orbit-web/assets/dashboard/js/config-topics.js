@@ -3,28 +3,31 @@
 // Rows come from /api/config/effective; the shared drawer writes via
 // PUT/DELETE /api/config/keys/:key and re-reads via context.reload.
 import { captureWorkspaceVisit, el, escCloseButton, fetchJson, requestJson } from './common.js';
-import { settingsEditButton, settingsIcon, settingsKeyName, settingsLabelName, settingsLayerLabel, settingsReadOnlyAction, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, syncSettingsBarHeight } from './settings-ui.js';
+import { foldSection, settingsEditButton, settingsIcon, settingsKeyName, settingsLabelName, settingsLayerLabel, settingsOnPhone, settingsReadOnlyAction, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, syncSettingsBarHeight } from './settings-ui.js';
 
 let drawer = null; // {row, scope, text, error, pending, visit, lockGlobal}
 let bulkRemoval = null;
 let workflowQuery = '';
-let workflowCollapsed = new Set(); // the saved layout, in force when no search is active
-let workflowSearchCollapsed = new Set(); // sections collapsed while a search is active
+// Section → closed, as the reader last left it. A section with no entry takes
+// the page's default.
+let workflowChoices = new Map(); // in force when no search is active
+let workflowSearchChoices = new Map(); // made while a search is active
+let sectionChoices = new Map(); // the other pages on a phone, by `<page>:<title>`
 let expandedValues = new Set(); // rows whose long value ("N more", "Show full") is open
 let rawScope = null;
 let rawText = null; // null while the latest read is in flight
 let rawSeq = 0; // numbers each read so only the latest click can apply its response
 let notice = null; // {text, failed}: the last bulk removal's outcome
-let landedOtherHash = null; // the key link already landed during this visit
+let landedHash = null; // the key link already landed during this visit
 
 window.addEventListener('hashchange', (event) => {
-  if (landedOtherHash && new URL(event.oldURL).hash === landedOtherHash && new URL(event.newURL).hash !== landedOtherHash) {
-    landedOtherHash = null;
+  if (landedHash && new URL(event.oldURL).hash === landedHash && new URL(event.newURL).hash !== landedHash) {
+    landedHash = null;
   }
 });
 const NOTICE_MS = 10000;
 
-export function resetTopics() { drawer = null; bulkRemoval = null; workflowQuery = ''; workflowCollapsed = new Set(); workflowSearchCollapsed = new Set(); expandedValues = new Set(); rawScope = null; rawText = null; notice = null; landedOtherHash = null; }
+export function resetTopics() { drawer = null; bulkRemoval = null; workflowQuery = ''; workflowChoices = new Map(); workflowSearchChoices = new Map(); sectionChoices = new Map(); expandedValues = new Set(); rawScope = null; rawText = null; notice = null; landedHash = null; }
 
 // The Machine page's key drawer is this module's state. config.js's host
 // poll must not rebuild the tab while it is open.
@@ -532,19 +535,78 @@ function showNotice(next, context) {
   if (next.failed) return;
   setTimeout(() => { if (notice === next) { notice = null; context.rerender?.(); } }, NOTICE_MS);
 }
-function finish(body, payload, context, nodes) {
+// The setting an address names (?key=…), until this visit has been taken to it.
+function linkedSetting() {
+  if (window.location.hash === landedHash) return null;
+  return new URLSearchParams((window.location.hash.split('?')[1] || '')).get('key');
+}
+
+// Puts a page's nodes on screen. `page` names a page whose sections a phone
+// closes; the answer is the two bar buttons that then open and close them all.
+// A link that names a setting is brought into view once per visit, so a reload
+// or a drawer rerender leaves the operator's scrolling alone.
+function finish(body, payload, context, nodes, page = null) {
   const wrap = el('div', { class: 'settings-stack' });
   const note = noticeNode(context); if (note) wrap.appendChild(note);
   for (const n of nodes) if (n) wrap.appendChild(n);
   const d = drawerNode(payload, context); if (d) wrap.appendChild(d);
   body.appendChild(wrap);
+  const linked = linkedSetting();
+  // The first copy: Other lists some keys a second time further down.
+  const target = linked && [...wrap.querySelectorAll('[data-key]')].find((node) => node.dataset.key === linked);
+  const phone = settingsOnPhone();
+  const actions = phone && page ? foldForPhone(wrap, context, page, target) : [];
+  if (target && (phone || page === 'other') && typeof target.scrollIntoView === 'function') {
+    // After the bar above the page is drawn, which moves everything below it.
+    requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+    landedHash = window.location.hash;
+  }
+  return actions;
 }
 
-// The collapsed sections in force. A search keeps its own set: its matches open
-// for discoverability, explicit collapses made during it stay in that set, and
-// the saved layout is untouched until the search clears.
-function workflowCollapsedSet() {
-  return workflowQuery.trim() ? workflowSearchCollapsed : workflowCollapsed;
+// A phone opens a page as its section names. A section opens by itself when it
+// holds the setting the address names, carries a warning, or its own read
+// failed, and then stays open until the reader closes it.
+function foldForPhone(wrap, context, page, target) {
+  const keys = [];
+  for (const section of wrap.querySelectorAll(':scope > .settings-section')) {
+    const title = section.querySelector(':scope > .settings-section-head .settings-section-title');
+    if (!title) continue;
+    const key = `${page}:${title.textContent}`;
+    keys.push(key);
+    if (target && section.contains(target)) sectionChoices.set(key, false);
+    const shut = sectionChoices.get(key)
+      ?? !section.querySelector('.settings-note.warn, .settings-note.bad, .action-error[data-panel-status]');
+    if (!shut) sectionChoices.set(key, false);
+    foldSection(section, { shut, onToggle: (next) => sectionChoices.set(key, next) });
+  }
+  const all = (shut) => () => { for (const key of keys) sectionChoices.set(key, shut); };
+  return keys.length
+    ? [sectionsButton('sections-expand-all', 'expand', 'Expand all', all(false), context),
+      sectionsButton('sections-collapse-all', 'collapse', 'Collapse all', all(true), context)]
+    : [];
+}
+
+// Expand all or Collapse all, which keeps keyboard focus on itself. The text
+// hides in a narrow pane (settings.css), so the label is also the name.
+function sectionsButton(cls, icon, label, onClick, context) {
+  const button = el('button', { class: `settings-quiet ${cls}`, 'aria-label': label }, [settingsIcon(icon), el('span', { class: 'settings-quiet-label', text: label })]);
+  button.type = 'button';
+  button.addEventListener('click', () => {
+    onClick(); context.rerender?.();
+    document.querySelector(`button.${cls}`)?.focus({ preventScroll: true });
+  });
+  return button;
+}
+
+// A search keeps its own choices: its matches open for discoverability, what is
+// closed during it stays closed, and the saved layout is untouched until the
+// search clears.
+function workflowShut(id) {
+  return workflowQuery.trim() ? workflowSearchChoices.get(id) ?? false : workflowChoices.get(id) ?? settingsOnPhone();
+}
+function setWorkflowShut(id, shut) {
+  (workflowQuery.trim() ? workflowSearchChoices : workflowChoices).set(id, shut);
 }
 
 export function renderWorkflow(body, payload, context) {
@@ -562,6 +624,10 @@ export function renderWorkflow(body, payload, context) {
   const shown = groups
     .map((g) => ({ ...g, rows: query ? g.rows.filter(matches) : g.rows }))
     .filter((g) => !query || g.rows.length);
+  // A wider pane opens every group anyway, and there the reader may close one.
+  const linked = settingsOnPhone() && linkedSetting();
+  const home = linked && shown.find((g) => g.rows.some((r) => r.key === linked));
+  if (home) setWorkflowShut(home.id, false);
   const nodes = [];
   // Direct navigation from the bar: jump to any section (expanding it),
   // filter to matching keys, or collapse sections to a bounded subset. Every
@@ -573,7 +639,7 @@ export function renderWorkflow(body, payload, context) {
     jump.type = 'button';
     jump.dataset.workflowTarget = g.id;
     jump.addEventListener('click', () => {
-      workflowCollapsedSet().delete(g.id);
+      setWorkflowShut(g.id, false);
       context.rerender?.();
       const target = document.getElementById(g.id);
       if (!target) return;
@@ -587,29 +653,17 @@ export function renderWorkflow(body, payload, context) {
     cls: 'workflow-search', placeholder: 'Search settings', label: 'Search workflow keys', value: workflowQuery,
     onInput: (input) => {
       workflowQuery = input.value;
-      if (!workflowQuery.trim()) workflowSearchCollapsed = new Set();
+      if (!workflowQuery.trim()) workflowSearchChoices = new Map();
       context.rerender?.();
       const rebuilt = document.querySelector('input.workflow-search');
       if (rebuilt) { rebuilt.focus({ preventScroll: true }); rebuilt.setSelectionRange(rebuilt.value.length, rebuilt.value.length); }
     },
   });
   // Expand all and Collapse all act on the sections the view shows, so a search
-  // collapses only its matches. Each keeps keyboard focus on its own button.
-  // The text hides in a narrow pane (settings.css), so the label is also the name.
-  const quiet = (cls, icon, label, onClick) => {
-    const button = el('button', { class: `settings-quiet ${cls}`, 'aria-label': label }, [settingsIcon(icon), el('span', { class: 'settings-quiet-label', text: label })]);
-    button.type = 'button';
-    button.addEventListener('click', () => {
-      onClick(); context.rerender?.();
-      document.querySelector(`button.${cls}`)?.focus({ preventScroll: true });
-    });
-    return button;
-  };
-  const expandAll = quiet('workflow-expand-all', 'expand', 'Expand all', () => workflowCollapsedSet().clear());
-  const collapseAll = quiet('workflow-collapse-all', 'collapse', 'Collapse all', () => {
-    const collapsed = workflowCollapsedSet();
-    collapsed.clear(); for (const g of shown) collapsed.add(g.id);
-  });
+  // collapses only its matches.
+  const all = (shut) => () => { for (const g of shown) setWorkflowShut(g.id, shut); };
+  const expandAll = sectionsButton('workflow-expand-all', 'expand', 'Expand all', all(false), context);
+  const collapseAll = sectionsButton('workflow-collapse-all', 'collapse', 'Collapse all', all(true), context);
   if (query && !shown.length) {
     const empty = el('section', { class: 'settings-section' });
     empty.appendChild(el('div', { class: 'settings-empty', text: 'No workflow keys match this search. Clear the search to show every key.' }));
@@ -629,10 +683,9 @@ export function renderWorkflow(body, payload, context) {
       id: g.id,
       lead: binding && !query && g.title === 'Shipping' ? [bindingRow()] : [],
       collapsible: true,
-      collapsed: workflowCollapsedSet().has(g.id),
+      collapsed: workflowShut(g.id),
       onToggle: () => {
-        const collapsed = workflowCollapsedSet();
-        if (collapsed.has(g.id)) collapsed.delete(g.id); else collapsed.add(g.id);
+        setWorkflowShut(g.id, !workflowShut(g.id));
         context.rerender?.();
         document.getElementById(g.id)?.querySelector('.settings-section-toggle')?.focus({ preventScroll: true });
       },
@@ -651,8 +704,7 @@ export function renderExecution(body, payload, context) {
     paths.body.appendChild(settingsRow({ name: settingsLabelName(p.label || p.name || ''), value: [el('div', { class: 'settings-value', text: p.path || p.value || '' })], wide: true }));
   }
   nodes.push(paths.section);
-  finish(body, payload, context, nodes);
-  return {};
+  return { actions: finish(body, payload, context, nodes, 'execution') };
 }
 // The server's one-line account of a review layer runs long, so it is clamped
 // to one line; "Show full" appears only while the line is actually cut.
@@ -709,9 +761,9 @@ export function renderReview(body, payload, context) {
   nodes.push(keySection('Before landing', ['review.minutes','review.before_landing_hosts','review.baseline_commands'].map((k) => map.get(k)).filter(Boolean), context, { inactive: timingOff, state: timingOff ? { text: 'Inactive: review.timing is off' } : null }));
   const rest = flatten(payload).filter((r) => topicOf(r.key) === 'review' && !['review.timing','review.minutes','review.before_landing_hosts','review.baseline_commands','workflow.purpose_crews.review','workflow.purpose_crews.pre_landing_review'].includes(r.key));
   if (rest.length) nodes.push(keySection('Other review keys', rest, context));
-  finish(body, payload, context, nodes);
+  const actions = finish(body, payload, context, nodes, 'review');
   const diag = el('a', { text: 'Review diagnostics' }); diag.href = '#diagnostics';
-  return { lead: [el('div', { class: 'settings-bar-text' }, [diag])] };
+  return { lead: [el('div', { class: 'settings-bar-text' }, [diag])], actions };
 }
 export function renderMachine(body, payload, context, throttleNode) {
   // payload is the global file view merged with effective+host by config.js
@@ -738,8 +790,8 @@ export function renderMachine(body, payload, context, throttleNode) {
   const throttleRest = flatten(payload).filter((r) => r.key.startsWith('workflow.resource_throttle.') && !throttleShown.has(r.key));
   if (throttleRest.length) nodes.push(keySection('Other throttle keys', throttleRest, context, { lockGlobal: true, prefix: 'workflow.resource_throttle.' }));
   nodes.push(keySection('Tasks', ['tasks.id_start'].map((k) => map.get(k)).filter(Boolean), context, { lockGlobal: true }));
-  finish(body, eff, context, nodes);
-  return { lead: [el('div', { class: 'settings-bar-text' }, ['Edits on this page write the global file ', el('span', { class: 'mono', text: '~/.orbit/config.toml' })])] };
+  const actions = finish(body, eff, context, nodes, 'machine');
+  return { lead: [el('div', { class: 'settings-bar-text' }, ['Edits on this page write the global file ', el('span', { class: 'mono', text: '~/.orbit/config.toml' })])], actions };
 }
 export async function loadRaw(scope, context) {
   const seq = ++rawSeq;
@@ -839,19 +891,5 @@ export function renderOther(body, payload, context) {
     rb.appendChild(el('pre', { class: 'settings-raw mono', text: rawText == null ? 'Loading…' : (rawText || '(empty file)') }));
   }
   raw.body.appendChild(rb); nodes.push(raw.section);
-  finish(body, payload, context, nodes);
-  // A deep link (?key=…) that lands here names a row on this short page:
-  // bring it into view once per visit, preserving operator scrolling during
-  // raw-file reads, reloads and drawer rerenders. Other keys route elsewhere.
-  const linked = new URLSearchParams((window.location.hash.split('?')[1] || '')).get('key');
-  if (linked && window.location.hash !== landedOtherHash && rows.some((r) => r.key === linked)) {
-    // The Other list is rendered first, so a key that is also in the repeat
-    // section scrolls to that first copy. Ids differ per row.
-    const target = [...document.querySelectorAll('#config-body [data-key]')].find((node) => node.dataset.key === linked);
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'start' });
-      landedOtherHash = window.location.hash;
-    }
-  }
-  return {};
+  return { actions: finish(body, payload, context, nodes, 'other') };
 }

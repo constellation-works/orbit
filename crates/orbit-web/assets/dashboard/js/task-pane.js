@@ -6,7 +6,7 @@ import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneC
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
-import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
+import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, placeTaskHold, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, buildWorkspaceRow, refreshDeliverySummary, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
@@ -721,6 +721,7 @@ export function wireTaskPane(context) {
     window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", () => {
       lastCovered = syncTaskPaneCovered();
       syncResizerAria();
+      document.querySelectorAll(".task-detail").forEach(placeTaskHold);
       if (taskState.paneContext) taskShared.rerender(taskState.paneContext);
       else syncPaneChrome(!pane.hidden);
     });

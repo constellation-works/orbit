@@ -718,6 +718,20 @@
 }
 .task-levers .field-empty { font-style: normal; }
 
+/* A phone says the complexity and the crew in words: the chips take a second
+   line when they need it, and each is high enough to touch. */
+@media (max-width: 760px) {
+  .task-levers-controls { flex-wrap: wrap; }
+  /* No estimate is not worth a line of its own. */
+  .task-levers-controls .task-risk-hint:has(> .task-chip-risk.risk-none) { display: none; }
+  .task-levers-controls .task-chip.task-chip-crew { max-width: 100%; }
+  .task-levers-controls .task-chip,
+  .task-levers-controls :is(.task-status-select, .task-status-readout, .task-complexity-select) { height: 44px; }
+  .task-levers-controls .task-crew-control .task-crew-select { height: 42px; max-width: 100%; }
+  .task-levers-controls .status-cell::before { top: 18.5px; }
+  .task-levers-controls .complexity-cell::before { top: 15.5px; }
+}
+
 /* The pull request, the run, who carried the task and its readiness. */
 .task-delivery-card { display: flex; flex-direction: column; }
 .task-delivery-card .property-row {

@@ -1090,6 +1090,8 @@ main.tasks-layout.task-pane-open > .tasks-dock > #side-dock { display: none; }
   main.tasks-layout.dock-route .dock-seg { padding-bottom: 0; }
   main.tasks-layout.dock-route :is(.drain-step, .drain-stepper-value, .operation-button.drain-stop) { min-height: 44px; }
   main.tasks-layout.dock-route .drain-step { min-width: 44px; }
+  /* The stepper is as high as its buttons, so they sit in its middle. */
+  main.tasks-layout.dock-route .drain-stepper { height: auto; }
   main.tasks-layout.dock-route #auto-drain-panel { overflow: clip; }
   main.tasks-layout.dock-route .drain-foot:has(.drain-stop) {
     position: sticky; bottom: 0; z-index: 1;

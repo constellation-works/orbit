@@ -45,5 +45,4 @@
 @media (max-width: 760px) {
   :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .scoreboard-window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
   :is(.settings-bar-actions .settings-quiet, .log-filter-group .chip) { justify-content: center; }
-  .task-levers-controls[data-fit="dot"] .complexity-cell::before { left: calc((44px - 7px) / 2); }
 }
