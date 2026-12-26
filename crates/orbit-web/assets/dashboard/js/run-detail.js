@@ -21,6 +21,8 @@ import { appendLinkified, buildRunOutcome, foldRunRows, forgetRunFolds } from '.
 import { buildCancelRunButton, buildReplayRunButton, runIsCancellable, runTaskLinks } from './runs.js';
 
 const $ = (id) => document.getElementById(id);
+// Between facts on one line. It closes its line, so a wrapped one starts with a word.
+const SEP = "\u00a0· ";
 
 const RUN_EVENTS_LIMIT = positiveIntParam("events", 100);  // re-export for app orchestrators
 const RUN_RETRIES_LIMIT = 100;
@@ -329,7 +331,7 @@ export function renderRunDetailMeta() {
   addCell("attempt", run.attempt);
   const launches = Array.isArray(run.agent_executions) ? run.agent_executions : [];
   addCell("reasoning effort", launches.length ? [...new Set(launches.map(launch =>
-    `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
+    `${launch.crew || launch.provider || "agent"}${SEP}${launch.model || "unknown model"}${SEP}${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
   if (run.trigger?.actor) {
     grid.appendChild(el("div", {}, [
       el("div", { class: "label", text: "Started by" }),
@@ -501,7 +503,7 @@ function buildProviderProcesses(processes) {
     if (process.finished) parts.push("finished");
     if (process.last_activity_at) parts.push(`last activity ${formatDateTime(process.last_activity_at)}`);
     panel.appendChild(el("div", { class: "child-dispatch-row provider-process" }, [
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]));
     if (process.latest_message) {
       panel.appendChild(el("div", {
@@ -591,7 +593,7 @@ function buildClaimedLeaves(run, leaves) {
     bindRunLink(link, leaf.leaf_run_id, { workspace: run.workspace_id || getWorkspace() });
     panel.appendChild(el("div", { class: "child-dispatch-row" }, [
       link,
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]));
   }
   return panel;
@@ -682,10 +684,13 @@ function waitingTaskRow(task, fallback, workspaceId) {
   ]);
   const blockedBy = Array.isArray(task.blocked_by) ? task.blocked_by.filter(id => typeof id === "string" && id.trim()) : [];
   if (blockedBy.length > 0) {
-    row.appendChild(el("span", { text: " · blocked by " }));
+    // Each mark stays with what is before it, so a wrapped line starts with a word.
+    row.lastChild.textContent += "\u00a0·";
+    row.appendChild(el("span", { text: "blocked by" }));
     blockedBy.forEach((id, index) => {
-      if (index > 0) row.appendChild(el("span", { text: ", " }));
-      row.appendChild(waitingTaskLink(id, workspaceId));
+      row.appendChild(el("span", { class: "waiting-task-blocker" }, [
+        waitingTaskLink(id, workspaceId), index < blockedBy.length - 1 ? "," : null,
+      ]));
     });
   }
   if (WAITING_DETAIL_REASONS.has(reason) && task.detail) {
@@ -842,7 +847,7 @@ function buildChildDispatches(run) {
       link,
       runTaskLinks({ ...d, workspace_id: run.workspace_id }),
       el("span", { class: "duration", text: recordDurationText(d) }),
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]);
     row.dataset.state = state;
     if (d.error) {
@@ -925,7 +930,7 @@ export function renderRunSteps() {
       el("span", { class: "target" }, [
         el("span", { text: String(step.target_id || step.target_type || "step") }),
         ...(step.agent_executions || []).map(launch => el("small", { class: "run-agent-effort", text:
-          `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · effort ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}` })),
+          `${launch.crew || launch.provider || "agent"}${SEP}${launch.model || "unknown model"}${SEP}effort ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}` })),
       ]),
       el("span", {}, [stateCell(step.state)]),
       el("span", { class: "duration", text: duration }),
@@ -1292,7 +1297,7 @@ function buildLogBlock(record, stream) {
     record.exit_code == null ? "exit -" : `exit ${record.exit_code}`,
     record.timed_out ? "timeout" : null,
     record[`${stream}_truncated`] ? "truncated" : null,
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(SEP);
   const toggle = el("button", { class: "back-action log-wrap-toggle", text: "Wrap lines", "aria-description": "Toggle line wrapping" });
   toggle.setAttribute("aria-pressed", "true");
   block.appendChild(el("div", { class: "step-log-head" }, [

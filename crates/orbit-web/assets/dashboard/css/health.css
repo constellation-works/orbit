@@ -1129,7 +1129,7 @@ td .rel-rate { font-size: var(--text-sm); }
   #diagnostics-panel > header { flex-wrap: wrap; }
   #diag-window:not([hidden]) { display: contents; }
   #diag-window > .chip.filter-fold { flex: 1 1 auto; }
-  #diag-window > .mx-seg { margin-left: auto; }
+  #diag-window > .scoreboard-control-group { margin-left: auto; }
   .incident-classes .stat-tiles-row { display: flex; flex-wrap: wrap; gap: var(--space-8); }
   .incident-classes .stat-tile { flex-direction: row; align-items: center; gap: var(--space-6); min-height: 44px; padding: 0 var(--space-12); }
   .incident-classes .stat-tile[data-zero] { display: none; }

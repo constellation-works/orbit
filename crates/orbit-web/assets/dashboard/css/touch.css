@@ -8,12 +8,14 @@
   /* The line holding one is that high, so no two targets meet. */
   .task-levers .field-editor:has(> .field-edit), .resident-request-head { min-height: 44px; }
   .task-levers-task { row-gap: var(--space-10); }
-  /* A link in a running sentence keeps the line's height. The one exception is
-     the first link of a waiting row, the task the row is about: the row has
-     room above and below for its target, and later links paint over it. */
-  .child-dispatch-row.waiting-task { margin-bottom: 0; padding-block: 13px; }
-  .waiting-task-link { position: relative; }
-  .waiting-task > span:first-child + .waiting-task-link::before { content: ""; position: absolute; inset: -13px -6px; }
+  /* The tasks a waiting row names are its ways out, so each has a row's height
+     of its own. */
+  .child-dispatch-row.waiting-task { margin-bottom: 0; row-gap: 0; }
+  .waiting-task-link, .waiting-task-blocker { display: inline-flex; align-items: center; min-height: 44px; }
+  /* An opened Jobs row stacks its job, run id and task: a full row for each. */
+  .run-phone-detail :is(.run-phone-task-link, .run-phone-run-job, .run-lineage, .run-id) { min-height: 44px; line-height: 44px; }
+  .run-phone-detail :is(.run-phone-task-link, .run-lineage) { display: inline-block; }
+  .run-phone-detail .run-phone-run .run-actions .action { height: auto; min-height: 44px; }
   /* An opened incident names its runs and tasks side by side. */
   :is(.incident-run-links, .incident-run-tasks) a, .incident-run .copy-id, .incident-link-button { display: inline-flex; align-items: center; min-height: 44px; }
   .incident-message-note > .incident-link-button { display: inline-block; min-height: 24px; }
@@ -43,6 +45,6 @@
 /* A control that is high enough and has a neighbour at its side is 44px wide
    as well. */
 @media (max-width: 760px) {
-  :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .scoreboard-window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
+  :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .scoreboard-window-seg, .window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
   :is(.settings-bar-actions .settings-quiet, .log-filter-group .chip) { justify-content: center; }
 }

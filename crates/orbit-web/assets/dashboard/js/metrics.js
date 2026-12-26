@@ -190,7 +190,7 @@ export function fetchAndRenderMetrics() {
       // A failed re-read keeps the chart it had; the panel says why once.
       failure ??= payload.failure;
       const had = lastPayload[key];
-      if (!had || had.unavailable || had.query !== payload.query) lastPayload[key] = { ...payload, unavailable: "Not read." };
+      if (!had || had.unavailable || had.query !== payload.query) lastPayload[key] = { ...payload, unavailable: NOT_READ };
       else kept = true;
     }
     renderMetrics();
@@ -231,7 +231,8 @@ export function renderMetrics() {
       p.diff, diffQuery(p.windowKey), diffView, p.friction, frictionQuery(p.windowKey), frictionView,
       window.matchMedia(PHONE_SHEET_QUERY).matches,
     ]),
-    ...metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES }).map(([key, node, data]) => keyed(node, key, data)),
+    ...(saidByNote() ? [] : metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES })
+      .map(([key, node, data]) => keyed(node, key, data))),
   ]);
   if (refocusOutcome) {
     const pressed = body.querySelector('[aria-label="Run outcome"] .mx-seg-btn.on');
@@ -541,7 +542,7 @@ function trendSection() {
   const tools = el("div", { class: "mx-trend-tools" }, foldChoices(choices, hint));
   const panel = el("div", { class: "mx-trend-view", id: "metrics-trend-view", role: "tabpanel" }, [
     seriesCards(model.cards),
-    model.empty ? emptyTrend(trendReadFailure(model.empty)) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
+    model.empty ? (saidByNote() ? null : emptyTrend(trendReadFailure(model.empty))) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
   ]);
   return el("section", { class: "card mx-card mx-trends", "aria-label": "Trends" }, [
     el("div", { class: "mx-trend-head" }, [trendTabs(), tools]),
@@ -630,6 +631,15 @@ function seriesCards(cards) {
   ]);
 }
 
+const NOT_READ = "Not read.";
+
+// On a phone the panel's own note says a failed read, so nothing under it says
+// it again: the chart's box and the panels of what was not read are left out.
+function saidByNote() {
+  const key = { duration: "durations", completed: "completions", "tokens-total": "tokens" }[view.trend] || view.trend;
+  return window.matchMedia(PHONE_SHEET_QUERY).matches && lastPayload[key]?.unavailable === NOT_READ;
+}
+
 /// The empty state of the trend on screen, when its read failed: it was not
 /// read, which is no answer that the figure is unavailable. A host's own
 /// "unavailable" answer keeps its heading.
@@ -638,8 +648,8 @@ function trendReadFailure(empty) {
   const failure = lastPayload[key]?.failure;
   if (!failure) return empty;
   // The panel's note says why after a re-read; a filter's own read says it here.
-  const detail = empty.detail === "Not read." ? "" : readFailureCause(failure);
-  return { title: "Not read.", detail, noWiden: true };
+  const detail = empty.detail === NOT_READ ? "" : readFailureCause(failure);
+  return { title: NOT_READ, detail, noWiden: true };
 }
 
 function pendingTrend(title, blurb, payload) {
