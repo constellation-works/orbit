@@ -123,10 +123,8 @@ function holdRecordBody(task, hold) {
   if (typeof document !== "undefined" && document.fonts?.ready) document.fonts.ready.then(syncToggle);
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncToggle).observe(lines);
   else if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncToggle);
-  body.appendChild(el("p", {
-    class: "muted",
-    text: `Set by ${hold.set_by} · ${hold.set_at}`,
-  }));
+  // A list row carries the reason and the condition alone.
+  if (hold.set_by) body.appendChild(el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }));
   return body;
 }
 

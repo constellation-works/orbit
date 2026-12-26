@@ -1,7 +1,7 @@
 // Orbit dashboard task-domain rendering and actions.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { findRegisteredHost, getHost, getRegisteredHosts, getServingHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
+import { findRegisteredHost, getHost, getRegisteredHosts, getServingHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, formatDate, formatDateTime, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
 import { DRAIN_POOLS, backlogReadiness, drainReadinessFor, drainWaitSignature } from './drain-waits.js';
 import { elapsedLabel, runStartedAt, taskLockFiles } from './task-runtime.js';
 import { buildRiskRowPart, riskinessSignature } from './task-riskiness.js';
@@ -398,11 +398,14 @@ const collapsedSections = new Set();
 // folds the section. The count is the status total under the server-side
 // filter; while a browser-side filter narrows the rows, the total is not
 // known for it, so the head counts the rows shown instead.
-function buildGroupHeader(status, group, count, context) {
+function buildGroupHeader(status, group, count, held, context) {
   const hint = status === "in-progress" ? runningHint(group) : GROUP_HINTS[status];
   const collapsed = collapsedSections.has(status);
   const label = GROUP_LABELS[status] || status;
-  const countTitle = count.total ? `${count.value} ${label.toLowerCase()} tasks` : `${count.value} shown under the current filter`;
+  const countTitle = [
+    count.total ? `${count.value} ${label.toLowerCase()} tasks` : `${count.value} shown under the current filter`,
+    held ? `${held} of them held on purpose` : "",
+  ].filter(Boolean).join(", ");
   const toggle = el("button", {
     class: "group-toggle",
     type: "button",
@@ -412,7 +415,7 @@ function buildGroupHeader(status, group, count, context) {
     el("span", { class: "group-chevron", "aria-hidden": "true" }),
     el("span", { class: "group-dot", "aria-hidden": "true" }),
     el("span", { class: "group-label", text: label }),
-    el("span", { class: "group-count", text: `${count.value}`, title: countTitle }),
+    el("span", { class: "group-count", text: held ? `${count.value} · ${held} held` : `${count.value}`, title: countTitle }),
   ]);
   toggle.addEventListener("click", () => {
     if (collapsedSections.has(status)) collapsedSections.delete(status);
@@ -426,7 +429,7 @@ function buildGroupHeader(status, group, count, context) {
   ]);
   header.dataset.status = status;
   header.dataset.key = `header-${status}`;
-  header.dataset.hash = `${status}-${count.value}-${count.total}-${collapsed}-${hint || ""}`;
+  header.dataset.hash = `${status}-${count.value}-${count.total}-${held}-${collapsed}-${hint || ""}`;
   return header;
 }
 
@@ -540,6 +543,28 @@ function buildHumanCrewBadge(task) {
     text: `for ${human.name}`,
     title: `Operator work for human crew ${human.name}: no drain or task pilot picks it up`,
   });
+}
+
+// The recorded hold of a task that has not started: what it waits for, and why.
+function recordedHold(task) {
+  return (task.status === "proposed" || task.status === "backlog") && task.hold ? task.hold : null;
+}
+
+// A hold waits for a condition in words or for a time. A time is written as
+// the dashboard writes one, the day alone where room is short.
+const HOLD_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+function holdUntilText(hold, short = false) {
+  if (!HOLD_TIME.test(hold.until)) return hold.until;
+  return short ? formatDate(hold.until) : formatDateTime(hold.until);
+}
+
+// How many of a proposal group's rows are held. Null, so the head says nothing,
+// unless every row of the section is loaded and none came back degraded: the
+// number would otherwise read as the whole answer.
+function heldCount(status, group, section) {
+  if (status !== "proposed" || !section || section.items.length < section.total) return null;
+  if (section.items.some((task) => task.degraded)) return null;
+  return group.filter((task) => recordedHold(task)).length;
 }
 
 // A card whose rows the readiness filter hid entirely still says so.
@@ -714,6 +739,9 @@ export function renderTasks(tasks, context) {
       group.sort((a, b) => workspacePickerIndex(a.workspace_id) - workspacePickerIndex(b.workspace_id));
     }
   }
+  // Proposals held on purpose stand after the ones that are not. The sort is
+  // stable, so each part keeps the order above.
+  groups.get("proposed")?.sort((a, b) => Boolean(recordedHold(a)) - Boolean(recordedHold(b)));
   // A status with no loaded match collapses while the quick filter is on.
   for (const section of pending) {
     if (!quick && !groups.has(section.status)) groups.set(section.status, []);
@@ -740,7 +768,7 @@ export function renderTasks(tasks, context) {
     // rows, then the control that loads more. The nodes stay siblings in the
     // list so row reuse and keyboard roving work across groups; CSS draws the
     // card from the first node of each run to the one marked `group-end`.
-    const groupNodes = [buildGroupHeader(status, group, count, context)];
+    const groupNodes = [buildGroupHeader(status, group, count, heldCount(status, group, section), context)];
     if (collapsedSections.has(status)) {
       groupNodes.forEach((node) => {
         if (node.dataset.group !== status) node.dataset.group = status;
@@ -761,7 +789,7 @@ export function renderTasks(tasks, context) {
       const run = RUN_GROUPS.has(t.status);
       // Basic hash based on row presentation parameters (selection is painted
       // apart, by syncRowSelection)
-      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${JSON.stringify(t.delivery_attention_error || null)}-${JSON.stringify(t.open_decisions_error || null)}-${t.id}-${t.title}-${t.degraded}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${hostWriteRefusal()}`;
+      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${JSON.stringify(t.delivery_attention_error || null)}-${JSON.stringify(t.open_decisions_error || null)}-${t.id}-${t.title}-${t.degraded}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${JSON.stringify(recordedHold(t))}-${recordedHold(t) ? holdUntilText(recordedHold(t)) : ""}-${hostWriteRefusal()}`;
       const existingRow = existingRowNodes.get(rowKey);
       let row = existingRow && existingRow.dataset.hash === rowHash ? existingRow : null;
       if (!row) {
@@ -772,13 +800,6 @@ export function renderTasks(tasks, context) {
         // first in the DOM so Tab goes title → crew → action; the grid draws
         // it under the title.
         const crewLabel = small && !t.degraded ? rowCrewText(t) : "";
-        const meta = el("span", { class: "row-meta" }, [
-          makeCopyButton(t.id, { class: "id mono", description: "Copy task ID" }),
-          t.status === "backlog" ? taskReadiness.buildRowReason(t) : null,
-          run ? buildRunCell(t) : null,
-          buildRiskRowPart(t),
-          crewLabel ? el("span", { class: "row-crew mono", text: crewLabel }) : null,
-        ]);
         const unavailable = "Task details unavailable";
         const [prefixes, rest] = splitTitlePrefix(t.title || unavailable);
         const tagBadges = small ? [] : [
@@ -803,18 +824,45 @@ export function renderTasks(tasks, context) {
           ...buildOpenDecisionsUnavailableBadge(t),
           ...prefixBadges,
         ].filter(Boolean);
+        // At 760px and below the badges read on the facts line, so none of them
+        // narrows the title; a triage link, which wraps under the title, stays.
+        // With a hold or a badge beside them, the risk and the crew end the
+        // facts line and give way there, the crew first. Alone they are cut as
+        // any other text.
+        const inTitle = small ? tags.filter((tag) => tag.classList.contains("triage-run-link")) : tags;
+        const inFacts = small ? tags.filter((tag) => !inTitle.includes(tag)) : [];
+        const hold = recordedHold(t);
+        const ending = [
+          small && prefixes.length ? el("span", { class: "row-prefix", text: prefixes.join(" · ") }) : null,
+          buildRiskRowPart(t),
+          crewLabel ? el("span", { class: "row-crew mono", text: crewLabel }) : null,
+        ].filter(Boolean);
+        const shared = Boolean(hold || inFacts.length);
+        const meta = el("span", { class: shared ? "row-meta wraps" : "row-meta" }, [
+          makeCopyButton(t.id, { class: "id mono", description: "Copy task ID" }),
+          t.status === "backlog" ? taskReadiness.buildRowReason(t) : null,
+          run ? buildRunCell(t) : null,
+          ...inFacts,
+          hold ? el("span", { class: "row-hold", text: `held until: ${holdUntilText(hold, small)}` }) : null,
+          ...(shared ? [el("span", { class: "row-meta-end" }, ending)] : ending),
+        ]);
+        const until = hold ? holdUntilText(hold) : "";
+        const held = hold ? `held until: ${until}\nReason: ${hold.reason}` : "";
         // The title is the row's disclosure: the row holds the copy-id button,
         // the crew select and the quick action, so it cannot be a button itself.
-        const titleCell = el("button", { class: "title" }, [rest]);
+        const titleCell = el("button", {
+          class: "title",
+          "aria-label": hold ? `${t.title}, held until: ${until}. Reason: ${hold.reason}` : null,
+        }, [small ? el("span", { class: "title-text", text: rest }) : rest]);
         const titleLine = el("span", { class: "title-line" }, [
           titleCell,
-          tags.length ? el("span", { class: "title-tags" }, tags) : null,
+          inTitle.length ? el("span", { class: "title-tags" }, inTitle) : null,
         ]);
         const quickError = buildQuickActionError(t, context);
         const statusFeedbackNode = buildFoldedStatusFeedback(t, context);
         const statusNote = statusFeedbackNode ? el("div", { class: "task-status-note" }, [statusFeedbackNode]) : null;
         if (statusNote) stopRowInteraction(statusNote);
-        row = el("div", { class: `row${quickError ? " has-quick-error" : ""}${statusNote ? " has-status-note" : ""}`, title: t.title }, [
+        row = el("div", { class: `row${quickError ? " has-quick-error" : ""}${statusNote ? " has-status-note" : ""}`, title: held ? `${t.title}\n${held}` : t.title }, [
           meta,
           titleLine,
           small || t.degraded ? null : buildCrewUpdateControl(t, context),

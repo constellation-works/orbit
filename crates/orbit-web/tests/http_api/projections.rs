@@ -16,7 +16,7 @@ use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_EVENTS_FILE_NAME, TaskComplexity, TaskDecision,
-    TaskEventRowV2,
+    TaskEventRowV2, TaskHoldText,
 };
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
@@ -2180,5 +2180,33 @@ projections_test!(
         );
         let spend = fixture.runtime.stored().invocation_spend(None).unwrap();
         assert!(spend.iter().all(|row| row.derived_cost_usd.is_none()));
+    }
+);
+
+projections_test!(
+    a_list_row_carries_the_recorded_hold_only_where_there_is_one,
+    fixture,
+    Fixture::new(),
+    {
+        let held = add_task(
+            &fixture,
+            TaskAddParams {
+                title: "Held".into(),
+                hold: Some(TaskHoldText {
+                    reason: "Order of work".into(),
+                    until: "the release is out".into(),
+                }),
+                ..Default::default()
+            },
+        );
+        let free = add_status_task(&fixture, "Free", TaskStatus::Proposed);
+        let server = fixture.server(false);
+        for page in [task_page(&server), get_ok(&server, "/api/tasks/all")] {
+            assert_eq!(
+                row_of(&page, &held.id)["hold"],
+                json!({"reason": "Order of work", "until": "the release is out"}),
+            );
+            assert!(row_of(&page, &free.id).get("hold").is_none(), "{page}");
+        }
     }
 );

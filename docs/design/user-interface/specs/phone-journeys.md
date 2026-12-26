@@ -103,7 +103,9 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 3. The decision first on its task, with **Answer** in the bar.
 4. Attention and run failures in words, the raw text behind them.
 5. The run page as a story: outcome, steps, facts.
-6. Task rows with two-line titles, and what the list counts as awaiting approval.
+6. Task rows with two-line titles, and what the list counts as awaiting approval (built: the
+   badges read on the facts line, and a recorded hold is said on the row and counted in the
+   group's head).
 7. Filters folded on Codebase, Events and Metrics (built: one button names what is set).
    Settings, Reliability and Tools keep their controls.
 8. One-row facts for auto-tasks, crews, jobs and errors (built: auto-tasks, the job catalogue,
