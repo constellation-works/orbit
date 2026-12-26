@@ -29,11 +29,14 @@ Do not author pages in the reserved `src/content/docs/metrics/` directory.
 generates `/security/`, `/security/<GHSA-id>/`, and `/security/advisories.atom`.
 
 If the GitHub API is unreachable, rate-limited, returns an unexpected payload, or returns zero
-advisories while the previous snapshot held advisories, the build falls back to the generated
-last-good snapshot at `src/data/security-advisories.json` with a one-line warning rather than
-publishing an empty or partial `/security/` section. If no valid snapshot is present either,
-the build fails with a one-line error. Never edit `src/data/security-advisories.json` by hand;
-refresh it from the live API with:
+advisories while the previous snapshot held advisories, the build falls back to the last-good
+snapshot, the tracked `src/data/security-advisories.json`, rather than publishing an empty or
+partial `/security/` section. The build imports that file, so the snapshot is bundled into the
+site and the fallback works in a built site too. The build prints a one-line warning that names
+the date the snapshot was fetched. A fallback build can publish an older list than GitHub holds;
+the build does not refuse an old snapshot. If no valid snapshot is present either, the build fails
+with a one-line error. Never edit `src/data/security-advisories.json` by hand; refresh it from the
+live API with:
 
 ```bash
 npm run fetch:advisories
