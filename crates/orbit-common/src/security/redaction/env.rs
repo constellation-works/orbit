@@ -95,8 +95,9 @@ fn is_expired(at: Instant, now: Instant) -> bool {
 
 /// Cover short-lived credentials issued after the process snapshot was captured.
 ///
-/// The value and its JSON-string and `Debug` bodies are covered for two hours,
-/// like an env-derived secret. At most 256 forms are kept; the oldest go first.
+/// Like an env-derived secret, the value and its JSON-string and `Debug`
+/// bodies are covered; unlike env-derived secrets, these expire after two
+/// hours. At most 256 forms are kept; the oldest go first.
 pub fn register_process_secret(value: &str) {
     if value.is_empty() {
         return;
@@ -145,14 +146,15 @@ pub fn init_process_redaction(env: &crate::Env) {
 // Env-var value scrubbing
 // ---------------------------------------------------------------------------
 
-/// Replace occurrences of any sensitive env-var value (as seen in the live
-/// process environment) with `[REDACTED_ENV]`.
+/// Replace occurrences of any known sensitive value (captured startup env-var
+/// values, registered child secrets, and live registered process secrets;
+/// fixture environments re-read the live env) with `[REDACTED_ENV]`.
 ///
 /// "Sensitive" is matched against the var *name* — anything containing
 /// SECRET / TOKEN / PASSWORD / API_KEY / etc. See [`is_sensitive_env_name`].
-/// Only values that pass `is_redactable_value` are substituted, so the small
-/// compatibility set of ordinary words held by a sensitive-named variable is
-/// left untouched.
+/// Env-derived values must pass `is_redactable_value`, so values under 4 bytes,
+/// ASCII decimal values under 12 digits, and the small compatibility set of
+/// ordinary words are left untouched.
 ///
 /// Each eligible value is also matched in its JSON-string body
 /// (`serde_json::to_string` without the surrounding quotes) and its Rust
@@ -480,8 +482,6 @@ fn process_redaction() -> Option<&'static ProcessRedaction> {
 ///
 /// Pattern-based redaction still independently catches provider-shaped tokens
 /// (`ghp_…`, `sk-…`).
-// pub(crate) keeps the eligibility check reachable within the crate without
-// widening the public API; behavior is covered via the public redaction entry points.
 pub(crate) fn is_redactable_value(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed.len() >= 4
