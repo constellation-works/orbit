@@ -646,7 +646,7 @@ tool.** Every migrated verb executes by `run_tool`, including the CLI-only ones,
 which are tools with `mcp_scope: None` (`orbit.task.lint` is one). For nouns
 whose CLI called core services directly (auto-task, task, and later routine and
 workflow run) this is a behaviour change, not a refactor: capability
-resolution, audit rows, attribution (`mutation_identity` versus the `model`
+resolution, audit rows, attribution (`declared_write_model` versus the `model`
 parameter) and write screening move to the tool path. The measured differences
 for auto-task and the task reads are in
 [Migrated CLI verbs execute through the tool path](./4_decisions.md#migrated-cli-verbs-execute-through-the-tool-path).
