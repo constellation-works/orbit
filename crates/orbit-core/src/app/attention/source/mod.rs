@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use crate::runtime::Run;
 
 pub(super) use item::{
-    attention_reason, attention_reason_parts, attention_task, finalize_attention_item,
+    attention_reason_full, attention_reason_parts, attention_task, finalize_attention_item,
     workspace_degraded,
 };
 pub(super) use read::{pending_commit_message, read_attention_sources};
