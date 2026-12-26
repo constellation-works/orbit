@@ -6,7 +6,7 @@ import { loadFleetSnapshot, paintRailDrainReading, repaintRailDrainFromFleet } f
 import { $, feedback, operationsState, pendingOperations, registerOperationsReset, runLink, selectedWorkspace, workspaceReadOnlyReason } from './operations-shared.js';
 import { taskList, taskState } from './task-shared.js';
 import { configureOperationsDrainControls, autoDrainConcurrencyValue, autoDrainStopButton, autoDrainStopNote, refreshDrainAfterAction, renderAutoDrainStart } from './operations-drain-controls.js';
-import { drainOnPhone, drainPhoneNow, drainPhoneUnanswered, refreshDrainPhoneFacts } from './operations-drain-phone.js';
+import { drainOnPhone, drainPhoneNow, drainPhoneUnanswered, noteDrainAnswer, refreshDrainPhoneFacts } from './operations-drain-phone.js';
 import { phoneRows } from './list-row.js';
 import { autoDrainBlocked, autoDrainCapacity, autoDrainCounts, autoDrainIntentNote, autoDrainPhase, autoDrainPlural, autoDrainProviderAuth, autoDrainProviderLimitNote, autoDrainReasons, autoDrainShortRunId, autoDrainThrottleLine, autoDrainTimeLeft, updateDrainIndicators } from './operations-drain-capacity.js';
 
@@ -793,6 +793,7 @@ function renderUnreachableDrain(payload) {
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;
+  noteDrainAnswer(payload);
   tellDrainListeners({ payload, scope });
   if (payload?.host_unreachable) {
     operationsState.lastAutoDrain = payload;

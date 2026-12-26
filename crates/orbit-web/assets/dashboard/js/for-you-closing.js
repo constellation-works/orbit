@@ -62,7 +62,9 @@ function incidentNode(read) {
   const found = [...new Map(read.items.filter(isIncident).map((item) => [item.refs?.notice_id || item.id, item])).values()];
   // A source that names no kind may have held a notice.
   const whole = covers(read, (entry) => !entry.kind || entry.kind === "notice_open");
-  if (!found.length) return line(whole ? "No open incident." : "Open incidents not all read.");
+  // "Not all read" is for reads that have ended.
+  if (!found.length && !whole) return line(read.pending ? "Reading open incidents…" : "Open incidents not all read.");
+  if (!found.length) return line("No open incident.");
   const count = found.length === 1 ? "1 open incident" : `${found.length} open incidents`;
   const title = found.length === 1 ? String(found[0].reason || "").trim() : "";
   const words = `${whole ? count : `At least ${count}`}${title ? `: ${title}` : ""}`;
@@ -82,7 +84,8 @@ function othersNode(read, mine) {
     .filter((key) => !shown.has(key))).size;
   // What waits for the operator is not counted here, so its gaps do not matter.
   const whole = covers(read, (entry) => entry.awaits !== "operator");
-  if (!count) return line(whole ? "Nothing else is with agents or on hold." : "What agents hold was not all read.");
+  if (!count && !whole) return line(read.pending ? "Reading what agents hold…" : "What agents hold was not all read.");
+  if (!count) return line("Nothing else is with agents or on hold.");
   const items = count === 1 ? "1 open item is" : `${count} open items are`;
   return line(`${whole ? items : `At least ${items}`} with agents or on hold.`);
 }

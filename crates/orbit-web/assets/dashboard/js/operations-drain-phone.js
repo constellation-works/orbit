@@ -182,13 +182,22 @@ function flightRow(run, workspaceId) {
   return link;
 }
 
+// When each readiness answer arrived: what it says was last known then, however
+// often and however late it is drawn.
+const arrivedAt = new WeakMap();
+
+/// Note that `payload` has just arrived.
+export function noteDrainAnswer(payload) {
+  if (payload && !arrivedAt.has(payload)) arrivedAt.set(payload, new Date().toISOString());
+}
+
 // The sentence from what is held for this card and state, which it remembers
 // for a later read that does not answer.
 function say(payload, scope) {
   const read = readScope(payload, scope);
   const known = facts.key === read.key ? facts : emptyFacts(read.key);
   const words = sentence(payload, known);
-  lastSaid = { card: read.card, state: words.state, at: new Date().toISOString() };
+  lastSaid = { card: read.card, state: words.state, at: arrivedAt.get(payload) };
   return { words, known };
 }
 
