@@ -176,13 +176,15 @@ pub(super) fn admit_resume_step(
                     act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
                     diagnosis: format!(
                         "final recovery asked to resume from `{step_id}`, which is neither the \
-                         failed step `{failed}` nor an earlier step of its phase"
+                         failed step `{failed}` nor an earlier step of its phase. Repair the \
+                         worktree and resume the run from `{failed}` or an earlier step after \
+                         the first, or move the task by hand."
                     ),
-                    human_action: format!(
-                        "Repair the worktree and resume the run from `{failed}` or an earlier \
-                         step after the first, or move the task by hand."
+                    human_action: orbit_types::workflow::LOOK_AT_THE_RUN.to_string(),
+                    summary: Some(
+                        "The run failed, and Orbit found no step from which it can go on."
+                            .to_string(),
                     ),
-                    summary: None,
                 },
                 None,
                 None,

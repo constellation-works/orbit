@@ -29,6 +29,7 @@
 //!   audit the stop, worker-ceiling and extension controls share.
 //! - `worker_exit` — the persisted worker-exit record format and the reads reconciliation makes of it.
 //! - `worker_scope` — the read side of a worker's containment scope, which `worker_exit` reads.
+//! - `stop_sentence` — what stopped a run or step, in one sentence written from its typed code.
 //! - `definition` — the definition snapshot a run pinned, and the reads that resolve it.
 //! - `tests/*` — helpers and regression tests split by concern (actions, reconcile, owner, conflict).
 
@@ -62,6 +63,7 @@ mod state_write;
 #[cfg(unix)]
 mod step_child;
 mod step_recovery;
+mod stop_sentence;
 mod types;
 mod window_extension;
 mod worker_exit;
@@ -206,6 +208,19 @@ pub use root_cause::with_run_root_cause_write_hook;
 /// The reconciler cannot reap its exit signal once the process is gone; it
 /// names the exit the worker's supervisor recorded, if any [ORB-17179].
 pub(crate) const WORKER_TERMINATED_ERROR_CODE: &str = "worker_terminated";
+
+/// Error code on the diagnostic step of a run that failed after its worker
+/// scope hit a memory or task limit.
+pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
+
+/// Diagnostic code for a strict launch refused before any worker process ran.
+pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
+
+/// [ORB-12038] `error_code` recorded on the diagnostic step for a routine-
+/// dispatch workspace mismatch, so `orbit run show` names the cause rather
+/// than an operator finding only a bare `cancelled` state.
+pub(crate) const ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE: &str =
+    "routine_dispatch_workspace_mismatch";
 
 #[cfg(test)]
 mod tests;

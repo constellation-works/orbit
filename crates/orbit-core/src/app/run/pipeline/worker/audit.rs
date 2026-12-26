@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::run::V2JobRunResult;
 use crate::app::run::WorkerScopeCgroup;
+use crate::app::run::record::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use crate::app::run::record_pipeline_diagnostic_step;
 use crate::runtime::Base;
 use crate::runtime::Stored;
@@ -76,7 +77,7 @@ pub(super) fn record_worker_resource_limit_in(
             run,
             started_at,
             finished_at,
-            Some(scope::WORKER_RESOURCE_LIMIT_ERROR_CODE),
+            Some(WORKER_RESOURCE_LIMIT_ERROR_CODE),
             &message,
             JobRunState::Failed,
         ),

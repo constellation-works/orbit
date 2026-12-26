@@ -311,6 +311,8 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
         "retry_source_run_id": run.retry_source_run_id,
         "exit_code": last.and_then(|step| step.exit_code),
         "agent_response_json": last.and_then(|step| step.agent_response_json.as_ref()),
+        // What stopped the run, in words, beside the raw text below.
+        "error_sentence": error_step.as_ref().and_then(RunDisplayStep::error_sentence),
         "error_code": error_step.as_ref().and_then(|step| step.error_code.as_deref()),
         "error_message": error_step.as_ref().and_then(|step| step.error_message.as_deref()),
         "error_diagnostic": error_step.as_ref().and_then(|step| step.error_diagnostic.as_ref()),
@@ -602,6 +604,7 @@ pub(crate) fn add_bounded_display_steps_to_json(
                     "target_type": step.target_type, "state": step.state,
                     "started_at": step.started_at, "finished_at": step.finished_at,
                     "duration_ms": step.duration_ms, "exit_code": exit_code,
+                    "error_sentence": step.error_sentence(),
                     "error_code": step.error_code,
                     "error_message": step.error_message.as_deref().map(|message| bounded_redacted_text(message, 4096).0),
                 });

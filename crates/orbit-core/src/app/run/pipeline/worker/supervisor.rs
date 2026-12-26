@@ -90,7 +90,6 @@ use std::sync::Arc;
 
 use super::command::WorkerCommandConfig;
 use super::exit::note_exit_after_reconciliation;
-use super::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use super::*;
 use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::app::run::WorkerScopeCgroup;
@@ -105,6 +104,7 @@ use crate::app::run::pipeline::wait::record_worker_exit;
 #[cfg(feature = "test-support")]
 use crate::app::run::pipeline::wait::record_worker_spawn;
 use crate::app::run::provider_evidence_allows_orphan_finalization;
+use crate::app::run::record::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use crate::app::run::record_worker_reap;
 use crate::app::run::show_job_run;
 use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};

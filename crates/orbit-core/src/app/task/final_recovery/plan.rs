@@ -9,7 +9,7 @@ use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientIn
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::option_returns_blocked_task_to_backlog;
-use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
+use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -22,6 +22,16 @@ const ESCALATED_EVENT: &str = "final_recovery_escalated";
 /// The one answer a held completion observation's request offers: it keeps
 /// the task blocked for this episode and applies nothing.
 const HELD_OBSERVATION_ANSWER_ID: &str = "dismiss";
+
+/// How a reader starts over: the task's own button, by its label.
+pub(super) const START_OVER: &str =
+    "To start over, press \"Discard and re-implement\" on this task.";
+
+/// How a reader resumes the stopped run: the task's next step, by its label.
+const RESUME_STEP: &str = "press \"Run\" next to \"Resume\" on this task";
+
+/// The answer that sends a published pull request back for its next run.
+const RESUME_PR_LABEL: &str = "Requeue — resume the pull request";
 
 /// One planned write: the status, its history event and note, and the
 /// comment that records the decision.
@@ -94,28 +104,6 @@ impl Plan {
         }
     }
 
-    /// An escalation that asks for a specific act: a request
-    /// of `summary`, the exact `human_action` and one "Done — requeue"
-    /// answer.
-    pub(super) fn escalated_asking_action(
-        request: &FinalRecoveryRequest,
-        header: &str,
-        diagnosis: &str,
-        facts: &str,
-        override_reason: Option<String>,
-        summary: &str,
-        (act, human_action): (Option<FinalRecoveryAct>, &str),
-    ) -> Self {
-        Self::escalated_with_decision(
-            request,
-            header,
-            diagnosis,
-            facts,
-            override_reason,
-            RaisedDecision::asking_action(summary, act, human_action),
-        )
-    }
-
     pub(super) fn refused(
         task: &Task,
         request: &FinalRecoveryRequest,
@@ -146,7 +134,7 @@ impl Plan {
     /// `delivery_forge_observation_unavailable`. A requeue of a held source
     /// is refused (it is not a conclusively stopped failed delivery), so a
     /// "Done — requeue" answer could never apply. The request instead keeps
-    /// the task blocked and names the candidate-preserving route: resuming
+    /// the task blocked and names the candidate-preserving act: resuming
     /// the held run re-reads the pull request at its published head and
     /// readmits the task. Requests with options of their own are left as
     /// they are.
@@ -169,29 +157,26 @@ impl Plan {
             risk_tier: Default::default(),
             id: HELD_OBSERVATION_ANSWER_ID.to_string(),
             label: "Keep blocked — resume the held run".to_string(),
-            consequence: format!(
-                "The task stays blocked and its pull request is kept; nothing is requeued. \
-                 Resume run {run_id} with `orbit job resume {run_id}` once the forge answers."
-            ),
+            consequence: "The task stays blocked and its pull request is kept. Nothing runs \
+                          until the held run is resumed."
+                .to_string(),
             option: None,
             acts: Vec::new(),
         }];
         raise.recommended = Some(HELD_OBSERVATION_ANSWER_ID.to_string());
-        let earlier = raise
-            .human_action
-            .take()
-            .filter(|action| !action.trim().is_empty());
-        let mut action = format!(
-            "Run {run_id} ends held on a read-only forge observation \
-             (delivery_forge_observation_unavailable); its pull request and published head are \
-             kept, and a requeue is refused while it is held. Once the forge answers, run \
-             `orbit job resume {run_id}`: it reads the pull request again at its published head \
-             and readmits the task on the same candidate."
+        raise.lead_with(
+            &format!(
+                "Once GitHub answers again, {RESUME_STEP}. The run then reads the pull request \
+                 again and goes on with the same change."
+            ),
+            &format!(
+                "Run {run_id} ends held on a read-only forge observation \
+                 (delivery_forge_observation_unavailable); its pull request and published head \
+                 are kept, and a requeue is refused while it is held. Once the forge answers, run \
+                 `orbit job resume {run_id}`: it reads the pull request again at its published \
+                 head and readmits the task on the same candidate."
+            ),
         );
-        if let Some(earlier) = earlier {
-            action.push_str(&format!(" If the candidate itself must change: {earlier}"));
-        }
-        raise.human_action = Some(action);
     }
 
     /// An interrupted published run cannot be requeued as a repair source,
@@ -201,24 +186,27 @@ impl Plan {
     /// resume after the worker stops.
     pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest, task: &Task) {
         let run_id = &request.run_id;
-        let action = format!(
+        let act = format!(
+            "The run was interrupted and may still be working. Once it has stopped, {RESUME_STEP}."
+        );
+        let route = format!(
             "Run {run_id} is interrupted and its original worker may still be running. \
              Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
              its checkpoints. A requeue cannot repair an interrupted published source."
         );
-        self.strip_unrequeueable_backlog_options(task, action);
+        self.strip_unrequeueable_backlog_options(task, &act, &route);
     }
 
     /// A published run whose non-rewrite backlog return is locally refused
     /// (such as a terminal non-review hold or a run outside the bound
     /// publication lineage) must not raise options that would be refused on
     /// apply. Strip those options, keep `dismiss` when none remain, and record
-    /// `action` naming the run and operator command.
-    pub(super) fn unrequeueable_publication(&mut self, task: &Task, action: String) {
-        self.strip_unrequeueable_backlog_options(task, action);
+    /// the act that moves the task on, with its exact route.
+    pub(super) fn unrequeueable_publication(&mut self, task: &Task, act: &PublicationAct) {
+        self.strip_unrequeueable_backlog_options(task, act.act, &act.route);
     }
 
-    fn strip_unrequeueable_backlog_options(&mut self, task: &Task, mut action: String) {
+    fn strip_unrequeueable_backlog_options(&mut self, task: &Task, act: &str, route: &str) {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
@@ -253,21 +241,24 @@ impl Plan {
         {
             raise.recommended = None;
         }
-        let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
-        if let Some(earlier) = earlier {
-            action.push(' ');
-            action.push_str(&earlier);
-        }
-        raise.human_action = Some(action);
+        raise.lead_with(act, route);
     }
 }
 
 /// The decision request an escalation opens on the task it blocks.
+///
+/// `summary` and `human_action` are what its card says: plain words that name
+/// no command and no internal check, since the reader may have only the
+/// card's buttons. `finding` and `route` are the technical text behind them.
 pub(super) struct RaisedDecision {
     pub(super) summary: String,
     pub(super) answers: Vec<DecisionAnswer>,
     pub(super) recommended: Option<String>,
     pub(super) human_action: Option<String>,
+    /// What was found, in full, when `summary` is a shorter account of it.
+    pub(super) finding: Option<String>,
+    /// How an operator at a shell does what `human_action` asks.
+    pub(super) route: Option<String>,
     pub(super) act: Option<FinalRecoveryAct>,
     pub(super) wait_history: Vec<String>,
 }
@@ -295,6 +286,8 @@ impl RaisedDecision {
             }],
             recommended: Some("done".to_string()),
             human_action: Some(human_action.trim().to_string()),
+            finding: None,
+            route: None,
             act,
             wait_history: Vec::new(),
         }
@@ -317,6 +310,8 @@ impl RaisedDecision {
             }],
             recommended: Some("done".to_string()),
             human_action: None,
+            finding: None,
+            route: None,
             act: Some(FinalRecoveryAct::Reversible),
             wait_history,
         }
@@ -357,7 +352,7 @@ impl RaisedDecision {
             .job_run_id
             .as_deref()
             .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
-        let human_action = match refusal {
+        let route = match refusal {
             Some(OwnerSourceIdentityRefusal::PrCheckpointMissing) => format!(
                 "{run} pushed a branch, but recorded no authenticated pull request \
                  (`pr_open` did not succeed), so there is no pipeline pull request to \
@@ -390,7 +385,15 @@ impl RaisedDecision {
                 id = task.id
             ),
         };
-        Self::keep_blocked(summary, human_action, wait_history)
+        let stands = match refusal {
+            Some(OwnerSourceIdentityRefusal::PrCheckpointMissing) | None => {
+                "The run pushed its change but opened no pull request of its own, so there is \
+                 nothing to wait for."
+            }
+            Some(_) => "A new run cannot go on from the change this run published.",
+        };
+        Self::keep_blocked(summary, format!("{stands} {START_OVER}"), wait_history)
+            .with_route(route)
     }
 
     pub(super) fn keep_blocked(
@@ -410,6 +413,8 @@ impl RaisedDecision {
             }],
             recommended: Some("dismiss".to_string()),
             human_action: Some(human_action),
+            finding: None,
+            route: None,
             act: Some(FinalRecoveryAct::Reversible),
             wait_history,
         }
@@ -429,10 +434,10 @@ impl RaisedDecision {
     ) -> Self {
         let mut raise = Self::review_wait(summary, wait_history);
         if let Some(done) = raise.answers.first_mut() {
-            done.label = "Requeue — resume the pull request".to_string();
-            done.consequence = "The task returns to backlog and its next run resumes the \
-                                published pull request. Refused until every required check on \
-                                the pull request's recorded head has passed."
+            done.label = RESUME_PR_LABEL.to_string();
+            done.consequence = "The task returns to backlog and its next run goes on with the \
+                                published pull request. Refused until every required check of \
+                                that pull request has passed."
                 .to_string();
             if let Some(option) = done.option.as_mut() {
                 option.summary.clone_from(&done.label);
@@ -454,6 +459,11 @@ impl RaisedDecision {
             .as_deref()
             .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
         raise.human_action = Some(format!(
+            "The pull request can go on once all its required checks pass. When the base branch \
+             passes them, run the failed ones again on GitHub, then press \"{RESUME_PR_LABEL}\". \
+             {START_OVER}"
+        ));
+        raise.route = Some(format!(
             "{run} published this task's pull request, and a requeue resumes it only \
              once every required check on its recorded head has passed. Once the base branch \
              is green, rerun the pull request's failed required checks, then answer `done` \
@@ -463,6 +473,45 @@ impl RaisedDecision {
             id = task.id
         ));
         raise
+    }
+
+    /// This request with the technical finding its summary stands for.
+    pub(super) fn with_finding(mut self, finding: &str) -> Self {
+        self.finding = Some(finding.trim().to_string());
+        self
+    }
+
+    /// This request with the exact route its act stands for.
+    pub(super) fn with_route(mut self, route: String) -> Self {
+        self.route = Some(route);
+        self
+    }
+
+    /// The technical text behind the card, if there is more than it says.
+    pub(super) fn operator_detail(&self) -> Option<String> {
+        let parts: Vec<&str> = [&self.finding, &self.route]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|part| *part != self.summary)
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+
+    /// Put `act` and its `route` before what the request already asks, which
+    /// says how to start over only if `act` does not.
+    fn lead_with(&mut self, act: &str, route: &str) {
+        if act.contains("Discard and re-implement")
+            && let Some(asked) = self.human_action.as_mut()
+        {
+            *asked = asked.replace(START_OVER, "");
+        }
+        let before = |first: &str, earlier: Option<String>| match earlier {
+            Some(earlier) if !earlier.trim().is_empty() => format!("{first} {}", earlier.trim()),
+            _ => first.to_string(),
+        };
+        self.human_action = Some(before(act, self.human_action.take()));
+        self.route = Some(before(route, self.route.take()));
     }
 }
 

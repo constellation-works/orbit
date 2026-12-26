@@ -13,7 +13,7 @@ use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::{JobRun, SourceRepairBinding};
 
 use crate::app::task::{
-    ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
+    ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct,
 };
 
 /// The authenticated identity of the pull request a task's own native run
@@ -173,12 +173,12 @@ pub(crate) trait TaskPublicationPort {
     /// publication (through `pr_failure_handoff` or a review-decision hold).
     fn held_completion_retry_keeps_publication(&self, task: &Task) -> Result<bool, OrbitError>;
 
-    /// Operator guidance naming the run and command when `final_recovery` on
+    /// The act and the exact route when `final_recovery` on
     /// `run_id` is raising a decision for a pipeline-published task whose
     /// non-rewrite backlog return is locally refused; `None` when applicable.
     fn unrequeueable_published_recovery_action(
         &self,
         task: &Task,
         run_id: &str,
-    ) -> Result<Option<String>, OrbitError>;
+    ) -> Result<Option<PublicationAct>, OrbitError>;
 }
