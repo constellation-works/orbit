@@ -235,15 +235,20 @@ function stateTriggerText(state) {
   return state.debounce_minutes ? `${what} · debounce ${state.debounce_minutes}m` : what;
 }
 
-export function routineScheduleText(routine) {
+export function routineScheduleText(routine, { includeGuard = true } = {}) {
+  // A condition trigger carries its predicate as condition.when, shown by its
+  // own branch below; trigger.when is a guard beside cron, deliveries_landed
+  // and state, and is never appended to a condition routine.
+  const guard = includeGuard && !routine.trigger?.condition && routine.trigger?.when
+    ? ` · when ${routine.trigger.when}`
+    : "";
   if (routine.trigger?.deliveries_landed) {
-    return `${routine.trigger.deliveries_landed.threshold} verified deliveries on ${routine.trigger.deliveries_landed.branch}`;
+    return `${routine.trigger.deliveries_landed.threshold} verified deliveries on ${routine.trigger.deliveries_landed.branch}${guard}`;
   }
-  if (routine.trigger?.state) return stateTriggerText(routine.trigger.state);
+  if (routine.trigger?.state) return `${stateTriggerText(routine.trigger.state)}${guard}`;
   if (routine.trigger?.condition) {
     return `${routine.trigger.condition.scope} condition: ${routine.trigger.condition.when}`;
   }
-  const guard = routine.trigger?.when ? ` · when ${routine.trigger.when}` : "";
   return routine.cron ? `${routine.cron}${guard}` : "—";
 }
 
