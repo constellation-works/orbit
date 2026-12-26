@@ -241,6 +241,65 @@ def process_self_test():
         clean = run([sys.executable, "-c", completed_parent], cwd=temp, env=env, timeout=3)
         if clean["exit_code"] != 0:
             raise AssertionError("clean parent with pipe-inheriting descendant did not complete")
+        if sys.platform.startswith("linux"):
+            # An orphan adopted by the Linux subreaper that exits while the
+            # command still runs must be reaped before the command ends,
+            # without taking the command's own non-zero exit code.
+            orphan_script = (
+                "import json, os, time\n"
+                "from pathlib import Path\n"
+                "pid_r, pid_w = os.pipe()\n"
+                "go_r, go_w = os.pipe()\n"
+                "mid = os.fork()\n"
+                "if mid == 0:\n"
+                "    os.close(pid_r); os.close(go_w)\n"
+                "    grand = os.fork()\n"
+                "    if grand == 0:\n"
+                "        os.setsid()\n"
+                "        os.write(pid_w, f'{os.getpid()}\\n'.encode())\n"
+                "        os.close(pid_w)\n"
+                "        os.read(go_r, 1)\n"
+                "        os._exit(0)\n"
+                "    os._exit(0)\n"
+                "os.close(pid_w); os.close(go_r)\n"
+                "os.waitpid(mid, 0)\n"
+                "with os.fdopen(pid_r) as stream:\n"
+                "    orphan_pid = int(stream.read().strip())\n"
+                "def stat_fields(pid):\n"
+                "    try:\n"
+                "        parts = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()\n"
+                "        return parts[0], int(parts[1]), int(parts[19])\n"
+                "    except FileNotFoundError:\n"
+                "        return None\n"
+                "before = stat_fields(orphan_pid)\n"
+                "adopted = before is not None and before[1] == os.getppid()\n"
+                "os.close(go_w)\n"
+                "deadline = time.monotonic() + 2.0\n"
+                "reaped, group_alive, state = False, True, None\n"
+                "while time.monotonic() < deadline:\n"
+                "    cur = stat_fields(orphan_pid)\n"
+                "    reaped = cur is None or (before is not None and cur[2] != before[2])\n"
+                "    try:\n"
+                "        os.kill(-orphan_pid, 0)\n"
+                "        group_alive = True\n"
+                "    except ProcessLookupError:\n"
+                "        group_alive = False\n"
+                "    state = 'gone' if cur is None else cur[0]\n"
+                "    if reaped and not group_alive:\n"
+                "        break\n"
+                "    time.sleep(0.02)\n"
+                "print(json.dumps({'adopted': adopted, 'reaped': reaped, 'group_alive': group_alive, 'state': state}))\n"
+                "raise SystemExit(7)\n"
+            )
+            orphan = run([sys.executable, "-c", orphan_script], cwd=temp, env=env, timeout=15)
+            orphan_obs = json.loads(orphan["stdout"].strip()) if orphan["stdout"].strip() else {}
+            if (orphan["exit_code"] != 7 or not orphan["cleanup_verified"]
+                    or orphan.get("subreaper") is not True or orphan.get("open_descendants") != 0
+                    or orphan.get("detached_workers") != []
+                    or not orphan_obs.get("adopted") or not orphan_obs.get("reaped")
+                    or orphan_obs.get("group_alive") is not False):
+                raise AssertionError(
+                    f"adopted orphan was not reaped while command ran: {orphan_obs} {orphan}")
         with mock.patch("os.killpg", side_effect=PermissionError("fixture signal refusal")):
             refused = run([sys.executable, "-c", parent], cwd=temp, env=env, timeout=.5)
         if refused["outcome"] != "FAIL" or refused["cleanup_verified"]:
