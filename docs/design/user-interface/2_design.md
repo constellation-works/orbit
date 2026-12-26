@@ -439,7 +439,9 @@ full, on the closed row.
 - **Errors:** line one is the row's `error_sentence`, whole, else the recorded message, cut at two
   lines; the figure is its age; the facts are the step, the source and `recovered`. The opened row
   holds the recorded message unless line one already shows it, the run (a link to its failed step),
-  the target and the provider. The pager's buttons are 44px.
+  the target and the provider. A one-line message of up to 60 characters, shown as recorded, is not
+  repeated: the opened line one shows it whole instead, so it is never clipped. The pager's buttons
+  are 44px.
 - **Crews:** the name, whole once the row is open, with the model on its right; the facts are the
   provider, `disabled` and `gated`. A crew with no provider and no model is a `human crew`. The
   opened row holds the description, environment names, limit, effort, tags, source, uses and Edit,
