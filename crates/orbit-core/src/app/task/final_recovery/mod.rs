@@ -20,7 +20,6 @@ mod verify;
 pub(super) mod wait;
 
 pub use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
-pub(crate) use apply::FINAL_RECOVERY_COMPLETED_EVENT;
 pub(crate) use apply::{
     apply_classified_final_recovery, final_recovery_revision_after, recorded_final_recovery,
     recorded_final_recovery_with,

@@ -2304,12 +2304,14 @@ fn pull_request_delivered_is_read_from_its_decision_or_a_legacy_note() {
 fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note() {
     use orbit_types::task::{
         FINAL_RECOVERY_COMPLETED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery,
+        paired_final_recovery_entry,
     };
     use orbit_types::workflow::RecoveryFault;
 
     let at = instant("2026-12-23T10:00:00Z");
     let commit = "d".repeat(40);
     let other_commit = "e".repeat(40);
+    let tie_commit = "f".repeat(40);
     let legacy_note = format!(
         "final recovery (run_id=jrun-rec): covering commit {commit} is reachable from 'agent-main'"
     );
@@ -2318,24 +2320,29 @@ fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note()
         to_status: Some(TaskStatus::Done),
         ..entry(FINAL_RECOVERY_COMPLETED_EVENT, note, decision)
     };
-    let make_decided =
-        |at: DateTime<Utc>, run_id: &str, outcome: RecordedFinalRecovery| TaskHistoryEntry {
-            at,
-            ..entry(
-                FINAL_RECOVERY_DECIDED_EVENT,
-                Some(format!(
-                    "final_recovery run_id={run_id} decision=complete_no_diff"
-                )),
-                Some(TaskDecision::FinalRecovery {
-                    run_id: run_id.into(),
-                    decision: "complete_no_diff".into(),
-                    outcome,
-                    fault: RecoveryFault::Unknown,
-                    fault_evidence: String::new(),
-                    fault_judged_by: None,
-                }),
-            )
+    let make_decided_with_fault =
+        |at: DateTime<Utc>, run_id: &str, outcome: RecordedFinalRecovery, fault: RecoveryFault| {
+            TaskHistoryEntry {
+                at,
+                ..entry(
+                    FINAL_RECOVERY_DECIDED_EVENT,
+                    Some(format!(
+                        "final_recovery run_id={run_id} decision=complete_no_diff"
+                    )),
+                    Some(TaskDecision::FinalRecovery {
+                        run_id: run_id.into(),
+                        decision: "complete_no_diff".into(),
+                        outcome,
+                        fault,
+                        fault_evidence: String::new(),
+                        fault_judged_by: None,
+                    }),
+                )
+            }
         };
+    let make_decided = |at: DateTime<Utc>, run_id: &str, outcome: RecordedFinalRecovery| {
+        make_decided_with_fault(at, run_id, outcome, RecoveryFault::Unknown)
+    };
 
     // Legacy completion without a paired FinalRecovery decision reads its note.
     let legacy = make_completed(Some(legacy_note.clone()), None);
@@ -2431,9 +2438,97 @@ fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note()
     }
 
     // An unrelated decision on the completion entry never reads the prose note.
-    let unrelated = make_completed(Some(legacy_note), Some(other_kind()));
+    let unrelated = make_completed(Some(legacy_note.clone()), Some(other_kind()));
     assert_eq!(
         RecordedFinalRecovery::completed_commit(&unrelated, std::slice::from_ref(&unrelated)),
         None
+    );
+
+    // Equidistant same-run decisions tie-break to the later entry in history,
+    // both for symmetric offsets around `at` and for identical timestamps.
+    let before_tie = make_decided_with_fault(
+        at - Duration::seconds(5),
+        "jrun-rec",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: other_commit.clone(),
+        },
+        RecoveryFault::Infrastructure,
+    );
+    let after_tie = make_decided_with_fault(
+        at + Duration::seconds(5),
+        "jrun-rec",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: tie_commit.clone(),
+        },
+        RecoveryFault::Specification,
+    );
+    let symmetric_history = [before_tie.clone(), unnoted.clone(), after_tie.clone()];
+    assert_eq!(
+        paired_final_recovery_entry(&unnoted, &symmetric_history, "jrun-rec"),
+        Some(&after_tie),
+        "symmetric equidistant tie picks the later entry in history"
+    );
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&unnoted, &symmetric_history),
+        Some(tie_commit.as_str())
+    );
+
+    let same_at_first = make_decided_with_fault(
+        at,
+        "jrun-rec",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: other_commit.clone(),
+        },
+        RecoveryFault::Implementer,
+    );
+    let same_at_second = make_decided_with_fault(
+        at,
+        "jrun-rec",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: tie_commit.clone(),
+        },
+        RecoveryFault::Specification,
+    );
+    let same_at_history = [same_at_first, same_at_second.clone(), unnoted.clone()];
+    assert_eq!(
+        paired_final_recovery_entry(&unnoted, &same_at_history, "jrun-rec"),
+        Some(&same_at_second),
+        "same-timestamp tie picks the later entry in history"
+    );
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&unnoted, &same_at_history),
+        Some(tie_commit.as_str())
+    );
+
+    // Non-decided events and other runs are ignored by `paired_final_recovery_entry`,
+    // and persisted completion/decision rows serialize with unchanged wire names.
+    let wrong_event = TaskHistoryEntry {
+        event: "status_changed".into(),
+        ..same_at_second.clone()
+    };
+    assert_eq!(
+        paired_final_recovery_entry(&unnoted, &[wrong_event, before_tie.clone()], "jrun-rec"),
+        Some(&before_tie)
+    );
+    let raw_completed = json!({
+        "at": "2026-12-23T10:00:00Z",
+        "by": "system",
+        "event": "final_recovery_completed",
+        "note": legacy_note,
+        "to_status": "done",
+    });
+    let (_, _, stored_decision) = typed_beside_legacy(
+        &raw_completed,
+        TaskDecision::RunTransition {
+            run_id: "jrun-rec".into(),
+        },
+    );
+    assert_eq!(
+        stored_decision,
+        json!({"kind": "run_transition", "run_id": "jrun-rec"})
     );
 }
