@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::decision::query::PilotEvidencePolicy;
 use crate::app::task::task_bundle_scan_result;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
@@ -29,13 +30,14 @@ const DECISION_STATES: [DecisionRequestState; 4] = [
     DecisionRequestState::Expired,
 ];
 
-/// Decision requests readable in a workspace scan, with corrupt bundles
-/// identified separately so a partial result never looks complete.
+/// Decision requests readable in a workspace scan, with tasks that could not
+/// be read identified separately so a partial result never looks complete.
 #[derive(Debug, Default)]
 pub struct DecisionRequestListing {
     /// Matching requests, oldest first.
     pub requests: Vec<DecisionRequest>,
-    /// Per-task bundle corruption encountered during the scan.
+    /// Per-task bundle corruption and unreadable pilot evidence encountered
+    /// during the scan.
     pub warnings: Vec<String>,
 }
 
@@ -83,7 +85,8 @@ pub struct DecisionListQuery {
 pub(crate) struct DecisionHistoryMatches {
     /// The newest matches first, at most the requested count.
     pub(crate) matches: Vec<DecisionHistoryProjection>,
-    /// Per-task bundle corruption encountered during the scan.
+    /// Per-task bundle corruption and unreadable pilot evidence encountered
+    /// during the scan.
     pub(crate) warnings: Vec<String>,
 }
 
@@ -168,7 +171,9 @@ impl DecisionListPlan {
 #[derive(Clone, Copy)]
 struct DecisionScan {
     include_closed: bool,
-    tolerate_corrupt: bool,
+    /// Leave out and report a task with a corrupt bundle or unreadable
+    /// pilot evidence instead of failing the scan.
+    tolerate_unreadable: bool,
     /// Derive evidence-dependent answers. A scan without them reads local
     /// records only, and records no snapshot: cached snapshots hold the
     /// derived projection.
@@ -189,8 +194,8 @@ struct ScannedDecisions {
 
 /// Decision requests across the workspace, oldest first. Open requests
 /// only unless `include_closed`; `gate` and `task_id` narrow the list.
-/// Strict: any unreadable bundle fails the call. Listing surfaces use
-/// [`list_decision_requests_with_warnings`] for partial results.
+/// Strict: any unreadable bundle or pilot evidence fails the call. Listing
+/// surfaces use [`list_decision_requests_with_warnings`] for partial results.
 pub fn list_decision_requests(
     rt: &Run,
     gate: Option<DecisionGate>,
@@ -200,8 +205,9 @@ pub fn list_decision_requests(
     Ok(scan_decision_requests(rt, gate, task_id, include_closed, false)?.requests)
 }
 
-/// List readable requests and warn for corrupt bundles in a workspace
-/// scan. An explicit `task_id` stays strict, as do non-corruption errors.
+/// List readable requests and warn for corrupt bundles and unreadable pilot
+/// evidence in a workspace scan. An explicit `task_id` stays strict, as do
+/// other errors.
 pub fn list_decision_requests_with_warnings(
     rt: &Run,
     gate: Option<DecisionGate>,
@@ -238,10 +244,10 @@ pub fn list_decision_requests_projected(
         .states
         .iter()
         .any(|state| *state != DecisionRequestState::Open);
-    let tolerate_corrupt = query.task_id.is_none();
+    let tolerate_unreadable = query.task_id.is_none();
     let scan = DecisionScan {
         include_closed,
-        tolerate_corrupt,
+        tolerate_unreadable,
         derive: plan.projection != DecisionListProjection::Board,
     };
     let mut scanned = scan_decision_projections(rt, &plan.gates, query.task_id.as_deref(), scan)?;
@@ -316,7 +322,7 @@ pub fn list_decision_requests_projected(
 /// The `limit` newest requests in `states` whose searchable text holds
 /// every term of `query`: the scan behind the `decision` search kind.
 /// It reads the closed-request projections [`list_decision_requests_projected`]
-/// reads, writes nothing, and tolerates corrupt bundles into `warnings`.
+/// reads, writes nothing, and reports unreadable tasks in `warnings`.
 pub(crate) fn search_decision_history(
     rt: &Run,
     query: &str,
@@ -332,7 +338,7 @@ pub(crate) fn search_decision_history(
         None,
         DecisionScan {
             include_closed,
-            tolerate_corrupt: true,
+            tolerate_unreadable: true,
             derive: true,
         },
     )?;
@@ -393,7 +399,7 @@ pub fn decision_request_shown(
                     &|digest| {
                         let scan = DecisionScan {
                             include_closed: true,
-                            tolerate_corrupt: true,
+                            tolerate_unreadable: true,
                             derive: false,
                         };
                         scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)
@@ -495,7 +501,7 @@ fn scan_decision_requests(
     gate: Option<DecisionGate>,
     task_id: Option<&str>,
     include_closed: bool,
-    tolerate_corrupt: bool,
+    tolerate_unreadable: bool,
 ) -> Result<DecisionRequestListing, OrbitError> {
     let gates: Vec<DecisionGate> = gate.into_iter().collect();
     let scanned = scan_decision_projections(
@@ -504,7 +510,7 @@ fn scan_decision_requests(
         task_id,
         DecisionScan {
             include_closed,
-            tolerate_corrupt,
+            tolerate_unreadable,
             derive: true,
         },
     )?;
@@ -528,7 +534,7 @@ fn scan_decision_projections(
 ) -> Result<ScannedDecisions, OrbitError> {
     let DecisionScan {
         include_closed,
-        tolerate_corrupt,
+        tolerate_unreadable,
         derive,
     } = scan;
     let ids: Vec<String> = match task_id {
@@ -591,16 +597,28 @@ fn scan_decision_projections(
                 (snapshot.requests, history)
             }
             None => {
-                let read = super::query::get_task_decision_requests_for_scan(rt, &id, derive);
-                let (requests, observed_at) = if tolerate_corrupt {
-                    let Some(requests) = task_bundle_scan_result(read, &mut listing.warnings)?
-                    else {
+                let policy = if tolerate_unreadable {
+                    PilotEvidencePolicy::IsolateUnreadable
+                } else {
+                    PilotEvidencePolicy::Strict
+                };
+                let read =
+                    super::query::get_task_decision_requests_for_scan(rt, &id, derive, policy);
+                let (projected, observed_at) = if tolerate_unreadable {
+                    let Some(read) = task_bundle_scan_result(read, &mut listing.warnings)? else {
                         continue;
                     };
-                    requests
+                    read
                 } else {
                     read?
                 };
+                if let Some(cause) = projected.unreadable_pilot_evidence {
+                    listing
+                        .warnings
+                        .push(unreadable_pilot_evidence_warning(&id, &cause));
+                    continue;
+                }
+                let requests = projected.requests;
                 let history: Vec<DecisionHistoryProjection> =
                     requests.iter().map(DecisionHistoryProjection::of).collect();
                 if let Some(stamp) = stamp.filter(|_| derive) {
@@ -681,8 +699,13 @@ pub(crate) fn find_decision_request(
         let requests = if derive {
             super::query::get_task_decision_requests(rt, task_id)
         } else {
-            super::query::get_task_decision_requests_for_scan(rt, task_id, false)
-                .map(|(requests, _)| requests)
+            super::query::get_task_decision_requests_for_scan(
+                rt,
+                task_id,
+                false,
+                PilotEvidencePolicy::Strict,
+            )
+            .map(|(projected, _)| projected.requests)
         };
         match requests {
             Ok(requests) => Ok(requests
@@ -714,7 +737,7 @@ pub(crate) fn find_decision_request(
     }
     let scan = DecisionScan {
         include_closed: true,
-        tolerate_corrupt: false,
+        tolerate_unreadable: false,
         derive: false,
     };
     let Some(scanned) = scan_decision_projections(rt, &[], None, scan)?
@@ -737,6 +760,30 @@ pub fn open_decisions_json(rt: &Run, task_id: &str) -> Result<Value, OrbitError>
     Ok(open_decisions_compact_json(
         &super::query::get_task_decision_requests(rt, task_id)?,
     ))
+}
+
+/// [`open_decisions_json`] for one row of a task listing: unreadable pilot
+/// evidence makes the value `null` (unknown) and adds the decision listing's
+/// warning for the task, so the other rows are still served.
+pub(crate) fn listed_open_decisions_json(
+    rt: &Run,
+    task_id: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Value, OrbitError> {
+    let projected = super::query::read_task_decision_requests(
+        rt,
+        task_id,
+        PilotEvidencePolicy::IsolateUnreadable,
+    )?;
+    if let Some(cause) = projected.unreadable_pilot_evidence {
+        warnings.push(unreadable_pilot_evidence_warning(task_id, &cause));
+        return Ok(Value::Null);
+    }
+    Ok(open_decisions_compact_json(&projected.requests))
+}
+
+fn unreadable_pilot_evidence_warning(task_id: &str, cause: &str) -> String {
+    format!("task {task_id}: decision requests not read, unreadable pilot evidence: {cause}")
 }
 
 /// [`open_decisions_json`] over requests the caller already read.

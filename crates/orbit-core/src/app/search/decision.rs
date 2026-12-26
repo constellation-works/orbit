@@ -15,8 +15,9 @@ pub(super) fn decision_branch(
 ) -> (Vec<GlobalSearchHit>, Option<String>) {
     let note = (!found.warnings.is_empty()).then(|| {
         format!(
-            "decision search is partial: {} task bundle(s) could not be read",
-            found.warnings.len()
+            "decision search is partial: {} task(s) could not be read: {}",
+            found.warnings.len(),
+            found.warnings.join("; ")
         )
     });
     let hits = found

@@ -480,22 +480,27 @@ so "unknown" never reads as "no open decisions":
 - **The `open_decisions` field projection** (`orbit.task.show` / `orbit task show
   --fields open_decisions`) stays strict (`open_decisions_json`) and refuses with
   the underlying pilot-evidence or bundle error.
-- **Workspace listings and digests** (`orbit decision list`, `GET /api/decisions`,
-  digests, and `orbit task list --fields open_decisions`) isolate corrupt task
-  bundles (`TaskBundleCorrupt`, including dangling or tampered artifact blobs):
-  decision listings and digests omit those bundles and return per-task `warnings`
-  (CLI displays them; `GET /api/decisions` includes them beside `items` and
-  `total`), and a task listing that projects `open_decisions` retains a damaged
-  task's row with `open_decisions: null` (unknown) plus a warning (`[]` still
+- **Workspace listings and digests** (`orbit decision list`, `orbit.decision`
+  action `list`, `GET /api/decisions`, digests, `orbit.search` kind `decision`,
+  the `decision_requested` observation page and `orbit task list --fields
+  open_decisions`) isolate a task with a corrupt bundle (`TaskBundleCorrupt`,
+  including dangling or tampered artifact blobs) or with unreadable pilot
+  evidence on a `backlog` task (undecodable receipt body, missing assessment
+  artifact, digest mismatch, or an invalid artifact path or size), whether or
+  not it carries a decision request. Listings and digests read none of that
+  task's requests and add one warning per task naming it and the cause (CLI
+  displays them; `GET /api/decisions` includes them beside `items` and `total`;
+  `orbit.search` repeats them in its partial-result note; the observation logs
+  them). A task listing that projects `open_decisions` retains the damaged
+  task's row with `open_decisions: null` (unknown) plus the warning (`[]` still
   means no open decisions; task-list CLI warnings go to stderr, preserving its
-  JSON record array). Unreadable pilot evidence outside `TaskBundleCorrupt`
-  (undecodable receipt body, missing assessment artifact, digest mismatch) fails
-  strict decision scans and task-list `open_decisions` projections rather than
-  silently dropping the task.
+  JSON record array). I/O, authorization and every other failure still fail the
+  scan. The observation's recheck of a retained member missing from the page
+  still reads that member's task strictly.
 - **Strict single-task decision reads and writes:** `task_id`-scoped decision
-  listings, request lookup (`get_decision_request`), admission, approval and
-  decision answering stay strict and refuse with the underlying error. Structural
-  corruption, I/O and authorization failures still fail the operation.
+  listings, request lookup (`get_decision_request`), the strict
+  `list_decision_requests`, admission, approval and decision answering refuse
+  with the underlying error.
 
 The persisted freshness proof uses the stamps of the bundle directory, its
 `task.yaml` envelope, its `artifacts` and `artifacts/files` directories, and its

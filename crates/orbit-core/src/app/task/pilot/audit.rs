@@ -58,6 +58,18 @@ impl PilotAuditReadError {
             Self::Other(error) => Err(error),
         }
     }
+
+    /// The cause to report when a multi-task scan leaves this task out.
+    /// I/O failures still fail the scan, and bundle corruption keeps the
+    /// scan's own corrupt-bundle report.
+    pub(crate) fn isolate_in_scan(self) -> Result<String, OrbitError> {
+        match self {
+            Self::Other(error @ (OrbitError::Io(_) | OrbitError::TaskBundleCorrupt { .. })) => {
+                Err(error)
+            }
+            other => other.degrade_read_projection(),
+        }
+    }
 }
 
 impl From<PilotAuditReadError> for OrbitError {
