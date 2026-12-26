@@ -15,11 +15,11 @@ use serde_json::{Value, json};
 
 use crate::app;
 use crate::app::audit::audit_failure_incidents;
-use crate::app::run::exec::{
-    V2JobRunResult, V2RunFinalizationOptions, record_delivered_worktree_cleanup,
-};
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::get_job_run_backend;
+use crate::app::run::pipeline::{
+    V2JobRunResult, V2RunFinalizationOptions, record_delivered_worktree_cleanup,
+};
 use crate::app::run::plan_job_run_resume;
 use crate::app::run::seed_v2_pipeline_run;
 use crate::app::run::write_run_state;
@@ -346,7 +346,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
     use orbit_engine::JobOutcome;
     use orbit_types::workflow::StepFailureCode;
 
-    use crate::app::run::exec::audit_terminal_outcome;
+    use crate::app::run::pipeline::audit_terminal_outcome;
 
     if crate::runtime::run_isolated_test(std::any::type_name_of_val(
         &code_only_hold_is_audited_held_and_finalizes_held,

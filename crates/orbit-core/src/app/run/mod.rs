@@ -14,8 +14,6 @@ mod claimed;
 mod dashboard;
 mod dashboard_drain;
 mod detail;
-mod exec;
-mod execution;
 mod failure;
 mod history;
 mod inspection;
@@ -28,7 +26,6 @@ mod logs;
 mod metrics;
 mod pilot_submit;
 mod pipeline;
-mod pipeline_action;
 mod pipeline_command;
 mod port;
 mod read;
@@ -37,7 +34,6 @@ mod reliability;
 mod resume;
 mod review_hold;
 mod script;
-mod script_step;
 mod show;
 mod standing_drain_keeper;
 mod submission;
@@ -103,11 +99,6 @@ pub(crate) use claimed::{
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
     current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
 };
-pub use exec::V2JobRunResult;
-pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
-pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
 pub(crate) use failure::failure_root_line;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
@@ -130,10 +121,13 @@ pub use metrics::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pilot_submit::submit_explicit_task_pilot;
 pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
+pub use pipeline::ScriptGrantOverview;
+pub use pipeline::V2JobRunResult;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pipeline::auto_drain_submission_receipt;
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
+pub(crate) use pipeline::{AdmittedInvocation, ExecutionPort};
 pub use pipeline::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
     AutoDrainSubmissionSource, PipelineInvokeResult, PipelineSubmissionProfile,
@@ -159,15 +153,29 @@ pub(crate) use pipeline::{
     PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
     wait_pipeline_runs_readout,
 };
-pub use pipeline::{
-    execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
-    submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
+pub(crate) use pipeline::{
+    V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run,
 };
-pub(crate) use pipeline_action::{
+pub(crate) use pipeline::{
+    apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
+    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
+    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
+    run_script_line, run_script_step, script_act_card, script_sandbox_report,
+    verify_script_output_set,
+};
+pub(crate) use pipeline::{
     context_conflict_check, gate_admission_stop, gate_starvation_step, pipeline_success_guard,
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
+pub use pipeline::{
+    execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
+    submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pipeline::{grant_script_from_dashboard, script_grant_overview};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pipeline::{replay_job_run_with_claim, submit_replay_run};
 pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
 pub(crate) use port::admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
 pub(crate) use port::auto_concurrency_port::JobAutoConcurrencyPort;
@@ -295,16 +303,6 @@ pub(crate) use review_hold::{
     settle_merged_command,
 };
 pub use script::DashboardScriptGrant;
-pub use script_step::ScriptGrantOverview;
-pub(crate) use script_step::{
-    apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
-    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
-    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
-    run_script_line, run_script_step, script_act_card, script_sandbox_report,
-    verify_script_output_set,
-};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
@@ -353,11 +351,6 @@ pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use exec::{
-    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
-};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -380,6 +373,16 @@ pub use pipeline::{
     pipeline_workers_spawned,
 };
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::{
+    grant_script_from_dashboard, open_script_grant_requests, script_grant_overview,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::{
+    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
+};
+#[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
 #[cfg(feature = "test-support")]
 pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads};
@@ -397,11 +400,6 @@ pub use resume::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use script_step::{
-    grant_script_from_dashboard, open_script_grant_requests, script_grant_overview,
-};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use standing_drain_keeper::standing_drain_keeper_view;
