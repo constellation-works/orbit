@@ -1325,6 +1325,45 @@ fn backstop_requeue_with_no_candidate_failure_receipt_still_requeues() {
     assert_eq!(fixture.status(&task), "blocked");
 }
 
+/// An agent's `escalate` with no `summary` keeps the card's opening plain. The
+/// retained-candidate line reaches only the operator detail, even when the
+/// diagnosis and that line together fit within the card's 280 bytes.
+#[test]
+fn backstop_escalation_without_a_summary_keeps_the_candidate_off_the_card() {
+    let fixture = fixture("[\"sol\"]");
+    let (task, _publisher, recovery, episode) = fixture.blocked_backstop_episode(false);
+    let diagnosis = "The candidate stopped on a failing check.";
+    let result = backstop_result(&[
+        ("decision", json!("escalate")),
+        ("diagnosis", json!(diagnosis)),
+        (
+            "human_action",
+            json!("Look at the failing check, then requeue the task."),
+        ),
+        ("act", json!("reversible")),
+        ("fault", json!("implementer")),
+        (
+            "fault_evidence",
+            json!("fixture: the candidate failed its check"),
+        ),
+    ]);
+    let applied = fixture.apply_backstop(&recovery, &episode, result);
+    assert_eq!(applied["outcome"], "escalated", "{applied}");
+    assert_eq!(fixture.status(&task), "blocked");
+
+    let requests = task::list_decision_requests(&fixture.runtime, None, Some(&task), false)
+        .expect("decision requests");
+    let [request] = requests.as_slice() else {
+        panic!("one decision request for the escalation: {requests:?}");
+    };
+    assert_eq!(request.summary.as_deref(), Some(diagnosis), "{request:?}");
+    let detail = request.operator_detail.as_deref().expect("operator detail");
+    assert!(
+        detail.contains(diagnosis) && detail.contains("retained candidate:"),
+        "{detail}"
+    );
+}
+
 /// The agent-step envelope `decision_result` extracts a decision from.
 fn backstop_result(fields: &[(&str, Value)]) -> Value {
     let mut result = json!({
