@@ -54,16 +54,28 @@ const UNCONDITIONAL_MINT_WARNING = "Manual mint ignores this definition's schedu
 const AUTO_TASK_GROUP_LIMIT = 8;
 let autoTaskFilterQuery = "";
 const autoTaskRevealedGroups = new Set();
-const autoTaskDeleteOpen = new Set();
-const autoTaskDeleteReason = new Map();
+const autoTaskDeleteStates = new Map();
+
+function createAutoTaskDeleteState() {
+  return { reason: "", error: "", openTasks: null, paint: null };
+}
+
+function clearAutoTaskDeleteState(key, expectedState = null) {
+  const current = autoTaskDeleteStates.get(key);
+  if (!current || (expectedState && current !== expectedState)) return false;
+  current.paint = null;
+  autoTaskDeleteStates.delete(key);
+  return true;
+}
+
 registerOperationsReset(() => {
   $("auto-task-create-dialog")?.remove();
   $("auto-task-create-action")?.replaceChildren();
   closeEditors("auto-task");
   autoTaskFilterQuery = "";
   autoTaskRevealedGroups.clear();
-  autoTaskDeleteOpen.clear();
-  autoTaskDeleteReason.clear();
+  for (const state of autoTaskDeleteStates.values()) state.paint = null;
+  autoTaskDeleteStates.clear();
   // The rail count is the left workspace's until this one's read lands.
   setRailSubtabCount("rail-count-ops-auto-tasks", "");
 });
@@ -93,7 +105,7 @@ function autoTaskDraftVisible(root = $("auto-tasks-body")) {
   if (!root) return false;
   const shown = (selector) => [...root.querySelectorAll(selector)].some((node) => autoTaskNodeVisible(node, root));
   return (editingIn("auto-task") && shown(".schedule-editor"))
-    || (autoTaskDeleteOpen.size > 0 && shown(".auto-task-delete-confirm"));
+    || (autoTaskDeleteStates.size > 0 && shown(".auto-task-delete-confirm"));
 }
 
 function autoTaskDraftOpen() {
@@ -388,6 +400,17 @@ function autoTaskDeleteKey(definition) {
   return `auto-task-delete:${getWorkspace()}:${definition.name}`;
 }
 
+function syncAutoTaskDeleteButton(key) {
+  const body = $("auto-tasks-body");
+  if (!body) return;
+  const pending = pendingOperations.has(key);
+  for (const button of body.querySelectorAll("[data-auto-task-delete-key]")) {
+    if (button.dataset.autoTaskDeleteKey !== key) continue;
+    button.textContent = pending ? "Pending…" : "Delete";
+    button.disabled = Boolean(button.dataset.unavailable) || pending;
+  }
+}
+
 function autoTaskDeleteButton(payload, definition) {
   const selection = selectionSnapshot();
   const key = autoTaskDeleteKey(definition);
@@ -400,11 +423,17 @@ function autoTaskDeleteButton(payload, definition) {
     "aria-label": `Delete auto-task ${definition.name}`,
   });
   button.type = "button";
+  button.dataset.autoTaskDeleteKey = key;
+  if (reason) button.dataset.unavailable = "1";
   button.disabled = Boolean(reason) || pending;
   button.addEventListener("click", () => {
     if (reason || !selection.current() || pendingOperations.has(key)) return;
-    autoTaskDeleteOpen.clear();
-    autoTaskDeleteOpen.add(key);
+    for (const [openKey, openState] of autoTaskDeleteStates) {
+      if (openKey !== key && !pendingOperations.has(openKey)) clearAutoTaskDeleteState(openKey, openState);
+    }
+    if (!autoTaskDeleteStates.has(key)) {
+      autoTaskDeleteStates.set(key, createAutoTaskDeleteState());
+    }
     renderAutoTasks(operationsState.lastAutoTasks || payload, { force: true });
   });
   return explainUnavailable(button, reason);
@@ -420,7 +449,8 @@ function autoTaskDeletePlace() {
 
 function autoTaskDeleteConfirm(definition) {
   const key = autoTaskDeleteKey(definition);
-  if (!autoTaskDeleteOpen.has(key)) return null;
+  const state = autoTaskDeleteStates.get(key);
+  if (!state) return null;
   const selection = selectionSnapshot();
   const panel = el("div", {
     class: "auto-task-delete-confirm",
@@ -430,36 +460,24 @@ function autoTaskDeleteConfirm(definition) {
   const reasonInput = el("textarea", { class: "schedule-input", "aria-label": "Reason (optional)" });
   reasonInput.rows = 2;
   reasonInput.placeholder = "Why this definition is being deleted";
-  reasonInput.value = autoTaskDeleteReason.get(key) || "";
+  reasonInput.value = state.reason;
   reasonInput.addEventListener("input", () => {
-    autoTaskDeleteReason.set(key, reasonInput.value);
+    state.reason = reasonInput.value;
   });
   const error = el("p", { class: "schedule-error", role: "alert" });
-  error.hidden = true;
   const refusal = el("div", { class: "auto-task-delete-refusal" });
-  refusal.hidden = true;
   const confirm = el("button", { class: "operation-button danger", text: "Delete" });
   confirm.type = "button";
   const cancel = el("button", { class: "operation-button secondary", text: "Cancel" });
   cancel.type = "button";
 
-  const setBusy = (busy) => {
-    for (const control of panel.querySelectorAll("button")) control.disabled = busy;
-  };
-  const showError = (message) => {
-    refusal.hidden = true;
-    error.hidden = false;
-    error.textContent = message || "Delete failed";
-    feedback("auto-task-operation-feedback", "error", error.textContent);
-  };
   const submit = async (force) => {
-    if (!selection.current() || pendingOperations.has(key)) return;
-    const reason = reasonInput.value.trim();
+    if (!selection.current() || pendingOperations.has(key) || autoTaskDeleteStates.get(key) !== state) return;
+    const reason = state.reason.trim();
     pendingOperations.add(key);
-    setBusy(true);
-    error.hidden = true;
-    refusal.hidden = true;
-    refusal.textContent = "";
+    state.error = "";
+    state.openTasks = null;
+    state.paint?.();
     feedback("auto-task-operation-feedback", "pending", `Deleting ${definition.name}…`);
     try {
       const result = await postJson("/api/auto-tasks/delete", {
@@ -467,10 +485,9 @@ function autoTaskDeleteConfirm(definition) {
         reason: reason || null,
         force,
       });
-      if (!selection.current()) return;
-      autoTaskDeleteOpen.delete(key);
-      autoTaskDeleteReason.delete(key);
       pendingOperations.delete(key);
+      if (!selection.current() || autoTaskDeleteStates.get(key) !== state) return;
+      clearAutoTaskDeleteState(key, state);
       feedback("auto-task-operation-feedback", "success", result.message || `Deleted ${definition.name}.`);
       try {
         await fetchAndRenderAutoTasks();
@@ -481,38 +498,64 @@ function autoTaskDeleteConfirm(definition) {
       }
     } catch (failure) {
       pendingOperations.delete(key);
-      setBusy(false);
-      if (!selection.current()) return;
+      if (!selection.current() || autoTaskDeleteStates.get(key) !== state) return;
       const openTasks = failure.code === "open_minted_tasks" && Array.isArray(failure.body?.open_tasks)
-        ? failure.body.open_tasks.filter(Boolean)
+        ? failure.body.open_tasks.filter(Boolean).map(String)
         : null;
       if (openTasks && openTasks.length) {
-        error.hidden = true;
-        refusal.hidden = false;
-        refusal.textContent = "";
-        refusal.setAttribute("role", "alert");
-        refusal.append(el("p", {
-          text: `${definition.name} still has open minted tasks. Delete removes the definition while those tasks stay open.`,
-        }));
-        const list = el("ul", { class: "auto-task-delete-open-tasks" });
-        for (const id of openTasks) list.append(el("li", {}, [taskLink(String(id), selection.workspace)]));
-        refusal.append(list);
-        const anyway = el("button", { class: "operation-button danger", text: "Delete anyway" });
-        anyway.type = "button";
-        anyway.addEventListener("click", () => submit(true));
-        refusal.append(anyway);
+        state.error = "";
+        state.openTasks = openTasks;
+        state.paint?.();
         feedback("auto-task-operation-feedback", "error", failure.message || "Delete refused while a minted task is open");
         return;
       }
-      showError(failure.message);
+      state.openTasks = null;
+      state.error = failure.message || "Delete failed";
+      state.paint?.();
+      feedback("auto-task-operation-feedback", "error", state.error);
     } finally {
       pendingOperations.delete(key);
+      syncAutoTaskDeleteButton(key);
     }
   };
+
+  // Each rebuild owns a new panel, while the reason, error and refusal live in
+  // `state`. Retargeting `state.paint` here ensures an in-flight delete settles
+  // into the live panel rather than a detached node from before a repaint.
+  const paint = () => {
+    const busy = pendingOperations.has(key);
+    const hasOpenTasks = Array.isArray(state.openTasks) && state.openTasks.length > 0;
+    const hasError = !hasOpenTasks && Boolean(state.error);
+    error.hidden = !hasError;
+    error.textContent = hasError ? state.error : "";
+    refusal.hidden = !hasOpenTasks;
+    refusal.replaceChildren();
+    if (hasOpenTasks) {
+      refusal.setAttribute("role", "alert");
+      refusal.append(el("p", {
+        text: `${definition.name} still has open minted tasks. Delete removes the definition while those tasks stay open.`,
+      }));
+      const list = el("ul", { class: "auto-task-delete-open-tasks" });
+      for (const id of state.openTasks) list.append(el("li", {}, [taskLink(id, selection.workspace)]));
+      refusal.append(list);
+      const anyway = el("button", { class: "operation-button danger", text: "Delete anyway" });
+      anyway.type = "button";
+      anyway.disabled = busy;
+      anyway.addEventListener("click", () => submit(true));
+      refusal.append(anyway);
+    } else {
+      refusal.removeAttribute("role");
+    }
+    reasonInput.disabled = busy;
+    confirm.disabled = busy;
+    cancel.disabled = busy;
+    syncAutoTaskDeleteButton(key);
+  };
+
   confirm.addEventListener("click", () => submit(false));
   cancel.addEventListener("click", () => {
-    autoTaskDeleteOpen.delete(key);
-    autoTaskDeleteReason.delete(key);
+    if (pendingOperations.has(key)) return;
+    clearAutoTaskDeleteState(key, state);
     if (operationsState.lastAutoTasks) renderAutoTasks(operationsState.lastAutoTasks, { force: true });
   });
   panel.append(
@@ -533,6 +576,8 @@ function autoTaskDeleteConfirm(definition) {
     refusal,
     el("div", { class: "schedule-editor-controls" }, [confirm, cancel]),
   );
+  state.paint = paint;
+  paint();
   return panel;
 }
 
@@ -634,7 +679,7 @@ function autoTaskRow(payload, definition, workspaceId) {
   if (confirm) {
     card.insertBefore(confirm, card.lastChild);
     const field = confirm.querySelector("textarea");
-    if (field) requestAnimationFrame(() => { if (field.isConnected && field.checkVisibility() && document.activeElement !== field) field.focus({ preventScroll: true }); });
+    if (field) requestAnimationFrame(() => { if (field.isConnected && !field.disabled && field.checkVisibility() && document.activeElement !== field) field.focus({ preventScroll: true }); });
   }
   return card;
 }
@@ -660,7 +705,7 @@ function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, t
   const confirm = autoTaskDeleteConfirm(definition);
   if (confirm) {
     const reason = confirm.querySelector("textarea");
-    if (reason) requestAnimationFrame(() => { if (reason.isConnected && reason.checkVisibility() && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
+    if (reason) requestAnimationFrame(() => { if (reason.isConnected && !reason.disabled && reason.checkVisibility() && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
   }
   const nextMint = on && stall
     ? el("span", { text: "Stalled" })
@@ -773,6 +818,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     } catch { /* search inputs may not support selection */ }
   }
   const restoreRowFocus = holdRowFocus(body);
+  for (const state of autoTaskDeleteStates.values()) state.paint = null;
   body.textContent = "";
   const workspace = selectedWorkspace();
   const readable = Boolean(workspace) && !workspaceSelectionReason();
