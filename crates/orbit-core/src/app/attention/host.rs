@@ -15,7 +15,7 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::awaited_party::is_sign_in_check;
-use super::source::attention_reason;
+use super::source::{attention_reason, attention_reason_parts};
 use crate::runtime::Run;
 
 /// Checks kept in `detail.checks`; the fingerprint still covers every row.
@@ -61,7 +61,8 @@ fn doctor_item(
 ) -> AttentionItem {
     let kind = AttentionKind::HostUnhealthy;
     let first = &failing[0];
-    let reason = attention_reason(&format!("{}: {}", first.check, first.message));
+    let (reason, reason_full) =
+        attention_reason_parts(&format!("{}: {}", first.check, first.message));
     let mut state = failing
         .iter()
         .map(|check| json!([check.check, check.status]))
@@ -100,6 +101,7 @@ fn doctor_item(
         age_seconds: None,
         expires_at: None,
         reason,
+        reason_full,
         detail: json!({
             "cause": "doctor",
             "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),

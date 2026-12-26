@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use super::read::{CI_BRANCH_RUN_LIMIT, HistorySummary, call_provider};
 use crate::app::attention::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    pending_commit_message, workspace_degraded,
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason_parts,
+    attention_task, pending_commit_message, workspace_degraded,
 };
 use crate::app::attention::stranded_repair::{StrandedRepair, stranded_repair};
 use crate::app::attention::{ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS};
@@ -656,6 +656,7 @@ fn ci_red_item(
         ),
         None => reason,
     };
+    let (reason, reason_full) = attention_reason_parts(&reason);
     let mut item = AttentionItem {
         id: cursor::attention_item_id(
             AttentionKind::CiRed,
@@ -673,7 +674,8 @@ fn ci_red_item(
         since: Some(since),
         age_seconds: Some(age),
         expires_at: None,
-        reason: attention_reason(&reason),
+        reason,
+        reason_full,
         detail: json!({
             "workflow": workflow,
             "conclusion": conclusion,

@@ -244,6 +244,7 @@ description. `required` fields are always present; others are omitted, not `null
 | `age_seconds` | integer | `generated_at - since`; omitted when `since` is `null`. Not part of the fingerprint. |
 | `expires_at` | RFC 3339 string | Present when a decision request is attached. |
 | `reason` | string, required | One line, at most 240 characters, quoted or trimmed from the source (a finding, an escalation line, a run's failing step, a doctor check message), ending in `…` when truncated. The tool does not paraphrase. |
+| `reason_full` | string | Full single-line quotation of the source (at most 2000 characters, ending in `…` when truncated) when it exceeds `reason`'s 240-character limit; omitted when `reason` already holds the complete text. Not part of the fingerprint. |
 | `detail` | object | Kind-specific, bounded, machine-readable context (`hold`, `findings[]` with their finding kinds, `basis`, `waiting_on`, `workflow`, `phase`, `checks[]`). |
 | `cause` | object | What a `blocked` or `pilot_hold` task waits for, where the records say ([below](#cause-and-answers)); omitted when none is recorded. |
 | `answers` | array | The answers of the item's open decision request, recommended first: `{option_id, changes}`. Omitted without a request. |

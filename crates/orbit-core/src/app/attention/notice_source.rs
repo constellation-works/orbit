@@ -11,7 +11,7 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::source::{
-    SharedOpenTasks, Subject, attention_reason, attention_task, finalize_attention_item,
+    SharedOpenTasks, Subject, attention_reason_parts, attention_task, finalize_attention_item,
 };
 use crate::app::notice::list_notices;
 use crate::app::notice::notice_linked_task;
@@ -102,6 +102,7 @@ pub(super) fn notice_attention_items(
                 also: Vec::new(),
             }],
         };
+        let (reason, reason_full) = attention_reason_parts(&notice.title);
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
                 AttentionKind::NoticeOpen,
@@ -119,7 +120,8 @@ pub(super) fn notice_attention_items(
             since: Some(notice.opened_at),
             age_seconds: Some((now - notice.opened_at).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: attention_reason(&notice.title),
+            reason,
+            reason_full,
             detail: json!({
                 "notice_kind": notice.kind,
                 "scope": notice.scope,
@@ -191,6 +193,7 @@ pub(super) fn friction_attention_items(
         } else {
             AttentionSeverity::Low
         };
+        let (reason, reason_full) = attention_reason_parts(&title);
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
                 AttentionKind::FrictionUntriaged,
@@ -208,7 +211,8 @@ pub(super) fn friction_attention_items(
             since: Some(record.created_at),
             age_seconds: Some(age),
             expires_at: None,
-            reason: attention_reason(&title),
+            reason,
+            reason_full,
             detail: json!({"status": "open", "tags": record.tags}),
             next,
             cause: None,
@@ -382,6 +386,10 @@ pub(super) fn resident_stalled_items(
             "stall": unfilled.reason,
             "last_attempt_at": unfilled.last_attempt_at,
         });
+        let (reason, reason_full) = attention_reason_parts(&format!(
+            "Resident seat `{}` could not be filled: {}",
+            unfilled.seat, unfilled.reason
+        ));
         let mut item = AttentionItem {
             id: cursor::attention_item_id(
                 AttentionKind::ResidentStalled,
@@ -399,10 +407,8 @@ pub(super) fn resident_stalled_items(
             since: Some(unfilled.since),
             age_seconds: Some(age),
             expires_at: None,
-            reason: attention_reason(&format!(
-                "Resident seat `{}` could not be filled: {}",
-                unfilled.seat, unfilled.reason
-            )),
+            reason,
+            reason_full,
             detail,
             next,
             cause: None,

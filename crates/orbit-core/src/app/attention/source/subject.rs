@@ -59,6 +59,7 @@ impl Subject<'_> {
         detail: Value,
         next: AttentionNext,
     ) -> AttentionItem {
+        let (reason, reason_full) = item::attention_reason_parts(reason);
         AttentionItem {
             id: cursor::attention_item_id(kind, &self.host.machine_id, &self.workspace.id, subject),
             kind,
@@ -71,7 +72,8 @@ impl Subject<'_> {
             since: Some(since),
             age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: item::attention_reason(reason),
+            reason,
+            reason_full,
             detail,
             next,
             cause: None,
