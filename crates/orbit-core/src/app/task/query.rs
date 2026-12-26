@@ -37,6 +37,24 @@ pub(crate) fn observe_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
         .ok_or_else(|| OrbitError::not_found(orbit_common::NotFoundKind::Task, id.to_string()))
 }
 
+/// A dependency's body and the task-store partition that holds it, read as
+/// [`observe_task`] reads, or `None` when no workspace registered on this
+/// machine owns the id. A claimed worker's read carries no partition: its
+/// owner serves the worker's own workspace.
+pub(crate) fn observe_dependency_task(
+    rt: &Stored,
+    id: &str,
+) -> Result<Option<(Task, Option<String>)>, OrbitError> {
+    if rt.task().held_by_owner() {
+        return Ok(get_dependency_task(rt, id)?.map(|task| (task, None)));
+    }
+    let store = rt.stores().tasks();
+    let RegisteredTaskResolution::Resolved(task) = store.observe_registered_task(id)? else {
+        return Ok(None);
+    };
+    Ok(Some((*task, store.observe_registered_task_workspace(id)?)))
+}
+
 /// Resolve a dependency target through this machine's registered owner.
 ///
 /// A dependency is the one task reference that legitimately crosses a
