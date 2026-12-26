@@ -633,8 +633,21 @@ impl<'a> TaskIndexSelector<'a> {
             .map(|bundle| bundle.envelope.clone())
             .collect::<Vec<_>>();
         let Err(error) = hold_step(INDEX_REPAIR_STEP, || {
-            self.registry
-                .replace_workspace_task_indexes(self.workspace_id, &envelopes)
+            self.registry.replace_workspace_task_indexes_if(
+                self.workspace_id,
+                &envelopes,
+                |task_id| {
+                    let Some(expected) = ticket.envelope_stamp(task_id) else {
+                        return false;
+                    };
+                    let current = self
+                        .bundle_store
+                        .envelope_path(task_id)
+                        .ok()
+                        .and_then(|path| self.envelope_cache.stamp(&path));
+                    current == Some(expected)
+                },
+            )
         }) else {
             ticket.succeeded();
             return;

@@ -1887,3 +1887,239 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
     });
     assert_eq!(reads, 0, "repaired index serves compact listing directly");
 }
+
+#[test]
+fn read_triggered_index_rebuild_preserves_concurrent_writer_row() {
+    if !allocation_admission_isolated(
+        "task_index::read_triggered_index_rebuild_preserves_concurrent_writer_row",
+    ) {
+        return;
+    }
+    use orbit_store::contract::TaskHistoryUpdateParams;
+    use orbit_types::task::{TaskRelation, TaskRelationType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    struct PauseAfterWorkspaceScan {
+        remaining: AtomicUsize,
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        proceed: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl<S> Layer<S> for PauseAfterWorkspaceScan
+    where
+        S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+    {
+        fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(&id) else {
+                return;
+            };
+            if span.name() != "task_bundle_lightweight_read" {
+                return;
+            }
+            if self.remaining.fetch_sub(1, Ordering::SeqCst) != 1 {
+                return;
+            }
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.proceed.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
+    enum RebuildPath {
+        ScanAndRepairIndex,
+        EnsureTaskTypeIndexed,
+        EnsureComplexityIndexed,
+    }
+
+    for path in [
+        RebuildPath::ScanAndRepairIndex,
+        RebuildPath::EnsureTaskTypeIndexed,
+        RebuildPath::EnsureComplexityIndexed,
+    ] {
+        let label = match path {
+            RebuildPath::ScanAndRepairIndex => "scan_and_repair_index",
+            RebuildPath::EnsureTaskTypeIndexed => "ensure_task_type_indexed",
+            RebuildPath::EnsureComplexityIndexed => "ensure_complexity_indexed",
+        };
+        let root = TempDir::new().unwrap();
+        let owner = Coordinated::open(root.path());
+        let dep_old =
+            owner.create_task_with_status("Old dep", &["src/a.rs"], TaskStatus::Done, None);
+        let dep_new =
+            owner.create_task_with_status("New dep", &["src/b.rs"], TaskStatus::Done, None);
+        let untouched = owner.create_task_with_status(
+            "Untouched stale",
+            &["src/c.rs"],
+            TaskStatus::Backlog,
+            None,
+        );
+        let raced = owner
+            .task_store()
+            .create_task(TaskCreateParams {
+                status: TaskStatus::Backlog,
+                tags: vec!["before-tag".to_string()],
+                relations: vec![TaskRelation {
+                    relation_type: TaskRelationType::BlockedBy,
+                    target: dep_old.id.clone(),
+                    regression: None,
+                }],
+                ..task_params("Raced task", &["src/d.rs"])
+            })
+            .unwrap();
+
+        let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+        match path {
+            RebuildPath::ScanAndRepairIndex | RebuildPath::EnsureTaskTypeIndexed => {
+                sql.execute(
+                    "DELETE FROM task_bundle_index WHERE task_id = ?1",
+                    [&untouched.id],
+                )
+                .unwrap();
+            }
+            RebuildPath::EnsureComplexityIndexed => {
+                sql.execute(
+                    "UPDATE task_bundle_index SET complexity = NULL WHERE task_id = ?1",
+                    [&untouched.id],
+                )
+                .unwrap();
+            }
+        }
+
+        let registered = owner
+            .registry
+            .tasks_for_workspace(PARTITION_ID)
+            .unwrap()
+            .len();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let layer = PauseAfterWorkspaceScan {
+            remaining: AtomicUsize::new(registered),
+            entered: Mutex::new(Some(entered_tx)),
+            proceed: Mutex::new(Some(proceed_rx)),
+        };
+        let dispatch = tracing::Dispatch::new(Registry::default().with(layer));
+        let writer_owner = Coordinated::open(root.path());
+
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                tracing::dispatcher::with_default(&dispatch, || match path {
+                    RebuildPath::ScanAndRepairIndex => {
+                        let _ = owner.task_store().list_tasks().unwrap();
+                    }
+                    RebuildPath::EnsureTaskTypeIndexed => {
+                        let _ = owner.task_store().task_defect_filings(None).unwrap();
+                    }
+                    RebuildPath::EnsureComplexityIndexed => {
+                        let _ = owner.task_store().task_completion_by_complexity().unwrap();
+                    }
+                });
+            });
+
+            // Wait until the rebuild has finished scanning every bundle and is
+            // about to write the workspace index.
+            entered_rx.recv().unwrap();
+
+            // Commit a concurrent writer's status, tag and relation updates
+            // while the rebuild is paused between its bundle read and index write.
+            writer_owner
+                .backends
+                .task
+                .document
+                .update_task_document(
+                    &raced.id,
+                    TaskDocumentUpdateParams {
+                        actor: "operator".to_string(),
+                        tags: Some(vec!["writer-tag".to_string()]),
+                        relations: Some(vec![TaskRelation {
+                            relation_type: TaskRelationType::BlockedBy,
+                            target: dep_new.id.clone(),
+                            regression: None,
+                        }]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            writer_owner
+                .backends
+                .task
+                .history
+                .update_task_history(
+                    &raced.id,
+                    TaskHistoryUpdateParams {
+                        actor: "operator".to_string(),
+                        status: Some(TaskStatus::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            proceed_tx.send(()).unwrap();
+            reader.join().unwrap();
+        });
+
+        let (raced_status, raced_complexity): (String, Option<String>) = sql
+            .query_row(
+                "SELECT status, complexity FROM task_bundle_index WHERE task_id = ?1",
+                [&raced.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            raced_status, "in-progress",
+            "{label}: rebuild must not overwrite concurrent writer's status"
+        );
+        assert!(
+            raced_complexity.is_some(),
+            "{label}: concurrent writer's row keeps non-null complexity"
+        );
+
+        let raced_tags: Vec<String> = sql
+            .prepare("SELECT tag FROM task_bundle_tags WHERE task_id = ?1 ORDER BY tag")
+            .unwrap()
+            .query_map([&raced.id], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            raced_tags,
+            vec!["writer-tag".to_string()],
+            "{label}: rebuild must not overwrite concurrent writer's tags"
+        );
+
+        let raced_relations: Vec<(String, String)> = sql
+            .prepare(
+                "SELECT relation_type, target_task_id FROM task_bundle_relations
+                 WHERE source_task_id = ?1 ORDER BY relation_type, target_task_id",
+            )
+            .unwrap()
+            .query_map([&raced.id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            raced_relations,
+            vec![("blocked_by".to_string(), dep_new.id.clone())],
+            "{label}: rebuild must not overwrite concurrent writer's relations"
+        );
+
+        let (untouched_status, untouched_complexity): (String, Option<String>) = sql
+            .query_row(
+                "SELECT status, complexity FROM task_bundle_index WHERE task_id = ?1",
+                [&untouched.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            untouched_status, "backlog",
+            "{label}: untouched stale row must still be repaired"
+        );
+        assert!(
+            untouched_complexity.is_some(),
+            "{label}: untouched row must have complexity populated"
+        );
+    }
+}
