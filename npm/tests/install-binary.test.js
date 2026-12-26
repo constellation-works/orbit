@@ -82,9 +82,7 @@ async function releaseFixture(t, {
   failures = [], fallback = false, corrupt = '', token = '', installed = '',
   listed = versionEntry(require('../package.json').version),
 } = {}) {
-  const scratch = path.resolve(__dirname, '../../.orbit/tmp');
-  fs.mkdirSync(scratch, { recursive: true });
-  const root = fs.mkdtempSync(path.join(scratch, 'npm-download-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-download-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'scripts'));
   fs.copyFileSync(path.resolve(__dirname, '../scripts/install-binary.js'), path.join(root, 'scripts/install-binary.js'));

@@ -208,8 +208,6 @@ pub(crate) fn pipeline_audit(
         .map_err(|error| OrbitError::Store(format!("serialize pipeline audit args: {error}")))?;
     let execution_id = audit_execution_id("exec");
     let params = AuditEventInsertParams {
-        execution_id,
-        command: "tool".to_string(),
         subcommand: Some("run".to_string()),
         tool_name: Some(row.tool_name.to_string()),
         target_type: Some("job_run".to_string()),
@@ -224,26 +222,11 @@ pub(crate) fn pipeline_audit(
         duration_ms: 0,
         working_directory: working_directory.display().to_string(),
         arguments_json: Some(arguments_json),
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message: row.error_message,
         host: row.actor.map(ToOwned::to_owned),
-        pid: std::process::id(),
-        session_id: None,
         workspace_id: row.workspace_id,
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
-        task_id: None,
         job_run_id: row.target_id.map(ToOwned::to_owned),
-        activity_id: None,
-        step_index: None,
+        ..AuditEventInsertParams::unattributed(execution_id, "tool")
     };
     store.write(|tx| tx.audit_event().insert(&params))
 }

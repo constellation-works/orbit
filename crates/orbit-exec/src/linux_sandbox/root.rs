@@ -8,6 +8,12 @@
 
 use std::io;
 
+/// Why no plan can be compiled where `/` is not the host's own, as inside a
+/// worker's sandbox.
+#[cfg(any(target_os = "linux", feature = "test-support"))]
+pub(super) const HOST_ROOT_REFUSAL: &str =
+    "sandbox host root must be root-owned and not writable by group or others";
+
 pub(super) fn base_namespace_args() -> io::Result<Vec<String>> {
     base_namespace_args_with(append_host_entries)
 }
@@ -88,7 +94,7 @@ fn validate_root(uid: u32, mode: u32) -> io::Result<()> {
     if uid != 0 || mode & 0o022 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "sandbox host root must be root-owned and not writable by group or others",
+            HOST_ROOT_REFUSAL,
         ));
     }
     Ok(())

@@ -152,6 +152,31 @@ impl StaleBaseFx {
         self.local_run(branch, secs, None)
     }
 
+    /// Production live shape of a later delivery whose setup was admitted:
+    /// the checkpoint records the worktree step in pipeline state, and no
+    /// Activity step row exists while the run is live.
+    fn admitted_later_run(&self, secs: i64) -> String {
+        let inp = sync_in("agent-main", "local");
+        let run_id = seed_job_run(
+            &self.runtime,
+            "task_local_pipeline",
+            self.at(secs),
+            Some(inp.clone()),
+            None,
+        );
+        let mut st = PipelineState::new(run_id.clone(), "task_local_pipeline".into(), inp);
+        let out = json!({"workspace_path": self.repo.to_str().unwrap()});
+        st.record_step(0, JobRunState::Success, Some(out.clone()), None);
+        st.record_pipeline_output("worktree", out);
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .write_run_state(&run_id, &st)
+            .unwrap();
+        run_id
+    }
+
     fn hold(&self, branch: &str, secs: i64) -> String {
         let msg = self.msg(&self.repo, branch, &self.local);
         self.local_run(branch, secs, Some(msg))
@@ -220,7 +245,7 @@ impl StaleBaseFx {
                 &tx,
                 &ws,
                 &id,
-                (0, "worktree_setup", "held"),
+                (0, "job", "task_local_pipeline", "held"),
                 &ts,
                 Some(("delivery_stale_branch", &msg)),
             );
@@ -473,11 +498,23 @@ fn record_step(
     err: Option<(&str, String)>,
     resp: Option<Value>,
 ) {
+    record_typed_step(rt, run_id, JobTargetType::Activity, step, times, err, resp);
+}
+
+fn record_typed_step(
+    rt: &Run,
+    run_id: &str,
+    target_type: JobTargetType,
+    step: (usize, &str, JobRunState),
+    times: (DateTime<Utc>, DateTime<Utc>),
+    err: Option<(&str, String)>,
+    resp: Option<Value>,
+) {
     let (error_code, error_message) = err.map_or((None, None), |(c, m)| (Some(c.into()), Some(m)));
     let params = JobRunStepParams {
         lock_wait_ms: None,
         step_index: step.0,
-        target_type: JobTargetType::Activity,
+        target_type,
         target_id: step.1.into(),
         started_at: times.0,
         finished_at: times.1,
@@ -1335,9 +1372,9 @@ fn run_stuck_names_the_current_step() {
     let [first, second, parallel] = [(); 3].map(|()| seed(std::process::id(), true));
     let resp = json!({"log": "never copied into attention"});
     for (id, idx, target, st) in [
-        (&slow, 0, "worktree_setup", JobRunState::Success),
+        (&slow, 0, "worktree", JobRunState::Success),
         (&slow, 1, "implement", JobRunState::Success),
-        (&dead, 0, "worktree_setup", JobRunState::Failed),
+        (&dead, 0, "worktree", JobRunState::Failed),
     ] {
         record_step(
             &runtime,
@@ -1408,12 +1445,7 @@ fn run_stuck_names_the_current_step() {
     assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
 
     step_eq(slow_item, "step_row", Some("implement"), Some("success"));
-    step_eq(
-        dead_item,
-        "step_row",
-        Some("worktree_setup"),
-        Some("failed"),
-    );
+    step_eq(dead_item, "step_row", Some("worktree"), Some("failed"));
     step_eq(fresh_item, "none", None, None);
     for (id, exp) in [
         (&first, "execute"),
@@ -1808,6 +1840,40 @@ fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     );
 }
 
+fn a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss() {
+    let (_root, rt) = attention_runtime();
+    fail_task_run(&rt, "Failed on a follower", TaskStatus::Backlog);
+    let replica = replica_rt(rt);
+    let mut aggregator = session(McpCapability::Operator);
+    aggregator.mcp_client_name = Some("orbit-federated-mux".into());
+    let gaps = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["kind"].to_string(), entry["awaits"].to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let run_failed = (r#""run_failed""#.to_string(), r#""agent""#.to_string());
+    let claim_stale = (r#""claim_stale""#.to_string(), r#""operator""#.to_string());
+    let input = json!({"kind": ["run_failed", "claim_stale"]});
+
+    let direct = call(&replica, input.clone(), &session(McpCapability::Operator));
+    assert_eq!(
+        gaps(&direct),
+        BTreeMap::from([run_failed.clone(), claim_stale]),
+        "{direct}"
+    );
+    let mut candidate = input;
+    candidate["candidate_read"] = json!(true);
+    let candidate = call(&replica, candidate, &aggregator);
+    assert_eq!(
+        gaps(&candidate),
+        BTreeMap::from([run_failed]),
+        "{candidate}"
+    );
+}
+
 fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
     use LocalPullPhase::{Launched, Settled};
     let (_root, rt) = attention_runtime();
@@ -1878,17 +1944,20 @@ fn record_setup(
     t: [DateTime<Utc>; 4],
     err: Option<String>,
 ) -> String {
-    let st = if err.is_some() {
-        JobRunState::Held
+    // A held run records its refusal on a diagnostic step for the job; only a
+    // successful run records its setup, under the shipped step id.
+    let (target_type, target, st) = if err.is_some() {
+        (JobTargetType::Job, job, JobRunState::Held)
     } else {
-        JobRunState::Success
+        (JobTargetType::Activity, "worktree", JobRunState::Success)
     };
     let run_id = seed_job_run(rt, job, t[0], Some(inp), None);
     let err = err.map(|m| ("delivery_stale_branch", m));
-    record_step(
+    record_typed_step(
         rt,
         &run_id,
-        (0, "worktree_setup", st),
+        target_type,
+        (0, target, st),
         (t[1], t[2]),
         err,
         None,
@@ -1909,15 +1978,15 @@ fn raw_step(
     conn: &rusqlite::Connection,
     ws: &str,
     run_id: &str,
-    step: (usize, &str, &str),
+    step: (usize, &str, &str, &str),
     ts: &str,
     err: Option<(&str, &str)>,
 ) {
     let (ec, em) = (err.map(|e| e.0), err.map(|e| e.1));
     conn.execute(
         "INSERT INTO job_run_steps(workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at, duration_ms, error_code, error_message, agent_response_json) \
-         VALUES (?1, ?2, ?3, 'activity', ?4, ?5, ?6, ?6, 1, ?7, ?8, '{malformed')",
-        rusqlite::params![ws, run_id, step.0, step.1, step.2, ts, ec, em],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, ?8, ?9, '{malformed')",
+        rusqlite::params![ws, run_id, step.0, step.1, step.2, step.3, ts, ec, em],
     ).unwrap();
 }
 
@@ -1958,15 +2027,14 @@ fn insert_historical_setup_runs(rt: &Run, at: DateTime<Utc>, count: usize) {
         })
         .to_string();
         raw_run(&tx, &ws, (&id, jobs[i % 4], st), &ts, &input);
-        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
-        raw_step(
-            &tx,
-            &ws,
-            &id,
-            (1, "implement", st),
-            &ts,
-            (st == "held").then_some(("baseline_red", "baseline is red")),
-        );
+        if st == "success" {
+            for (idx, step) in ["worktree", "implement"].into_iter().enumerate() {
+                raw_step(&tx, &ws, &id, (idx, "activity", step, st), &ts, None);
+            }
+        } else {
+            let err = Some(("baseline_red", "baseline is red"));
+            raw_step(&tx, &ws, &id, (0, "job", jobs[i % 4], st), &ts, err);
+        }
     }
     tx.commit().unwrap();
 }
@@ -2120,6 +2188,64 @@ fn stale_owner_base_attention_ignores_earlier_admitted_overlapping_run_finishing
     fx.assert_cleared("cleared by newer local-base admission");
 }
 
+/// Only a successful later delivery clears the hold. A still-running later
+/// delivery records its admitted setup only in its pipeline checkpoint, and
+/// a failed or held one keeps that checkpoint beside a single diagnostic
+/// job step; neither writes the Activity row a successful run records.
+#[test]
+fn stale_owner_base_attention_clears_only_after_a_later_delivery_succeeds() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+
+    let running = fx.admitted_later_run(10);
+    fx.assert_hold("agent-main", "running later delivery does not clear");
+
+    for (secs, state, label) in [
+        (
+            20,
+            JobRunState::Failed,
+            "failed later delivery does not clear",
+        ),
+        (30, JobRunState::Held, "held later delivery does not clear"),
+    ] {
+        let run_id = if state == JobRunState::Failed {
+            let id = running.clone();
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs), fx.at(secs + 1)),
+                Some(("step_failed", "a later step failed".into())),
+                None,
+            );
+            id
+        } else {
+            let id = fx.admitted_later_run(secs);
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs + 5), fx.at(secs + 6)),
+                Some(("held", "a later step held the run".into())),
+                None,
+            );
+            id
+        };
+        fx.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .finalize_job_run(&run_id, state, fx.at(secs + 6), None)
+            .unwrap();
+        fx.assert_hold("agent-main", label);
+    }
+
+    fx.ok("agent-main", 40);
+    fx.assert_cleared("successful later delivery clears");
+}
+
 #[test]
 fn stale_owner_base_attention_ignores_later_remote_sync_runs() {
     let fx = StaleBaseFx::new();
@@ -2177,7 +2303,14 @@ fn stale_owner_base_attention_clears_same_host_beyond_other_host_page() {
             &ts,
             &sync_in("agent-main", "local").to_string(),
         );
-        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
+        raw_step(
+            &tx,
+            &ws,
+            &id,
+            (0, "activity", "worktree", "success"),
+            &ts,
+            None,
+        );
         tx.execute(
             "UPDATE job_runs SET executed_on_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
             rusqlite::params![remote, ws, id],
@@ -2219,7 +2352,7 @@ fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
             &db,
             &ws,
             &id,
-            (1, "implement", step_st),
+            (1, "activity", "implement", step_st),
             &fx.at(secs).to_rfc3339(),
             None,
         );
@@ -2361,4 +2494,5 @@ crate::scenario_table!(
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
+    a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss,
 );

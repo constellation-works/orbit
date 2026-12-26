@@ -42,6 +42,7 @@ PLUGIN_PACKAGE = ("plugin/*", "npm/*", ".agents/*", ".claude-plugin/*", "server.
 TASK_PILOT = ("crates/orbit-core/assets/activities/task_pilot.yaml",
               "docs/design/task-pilot/specs/instruction-core.md")
 RELEASE_READINESS = "docs/development/examples/release-readiness/scripts/release-readiness.yaml"
+RELEASE_PREP = "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
 RB_15 = "docs/runbooks/RB-15-release.md"
 
 SELF_TEST_INPUTS = {
@@ -62,6 +63,7 @@ SELF_TEST_INPUTS = {
     "build/test-cpu-utilisation.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
     "build/test-gitignore-bytecode.py": SCRIPTS,
     "ci/test-check-nextest-partitions.py": (*SCRIPTS, *TOOLCHAIN),
+    "ci/test-check-self-test-scratch.py": SCRIPTS,
     "ci/test-ci-await-jobs.py": (*SCRIPTS, *TOOLCHAIN),
     "ci/test-ci-download-artifact.py": SCRIPTS,
     "ci/test-ci-download-verified.py": (*SCRIPTS, *TOOLCHAIN, ".github/workflows/ci.yml"),
@@ -103,7 +105,7 @@ SELF_TEST_INPUTS = {
     "dashboard/test-dashboard-free-names.py": SCRIPTS,
     "dashboard/test-refresh-dashboard-vendor.py": (*SCRIPTS, "npm/*"),
     "dashboard/test-web-memory-soak.py": SCRIPTS,
-    "dev/test-cleanup-branches.sh": SCRIPTS,
+    "dev/test-cleanup-branches.sh": (*SCRIPTS, "Makefile"),
     "dev/test-cross-revision-check.sh": (*SCRIPTS, *TOOLCHAIN),
     "docs/test-check-design-doc-paths.py": SCRIPTS,
     "docs/test-generate-doc-indexes.py": (*SCRIPTS, "Makefile"),
@@ -130,11 +132,12 @@ SELF_TEST_INPUTS = {
     ),
     "release/test-release-breaking-changes.py": (*SCRIPTS, *TOOLCHAIN),
     "release/test-release-promotion.py": (*SCRIPTS, *TOOLCHAIN, "RELEASING.md", RB_15),
-    # Copies the manifest's inputs and runs the QA sweep's native-evidence
-    # helpers against the checkout, so it reads what that sweep reads.
+    # Copies the manifest's inputs, compares selectors with RELEASING.md and the
+    # release-prep example, and runs the QA sweep's native-evidence helpers
+    # against the checkout, so it reads what that sweep reads.
     "release/test-release-readiness-adapter.py": (
         *SCRIPTS, *TOOLCHAIN, *STANDARDS, *PLUGIN_PACKAGE, "Makefile", ".github/workflows/*",
-        "install.sh", RELEASE_READINESS, *TASK_PILOT,
+        "install.sh", "RELEASING.md", RELEASE_READINESS, RELEASE_PREP, *TASK_PILOT,
     ),
     "release/test-release-workflow.py": (
         *SCRIPTS, *TOOLCHAIN, "Makefile", ".github/workflows/release.yml",

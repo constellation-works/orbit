@@ -123,6 +123,7 @@ function healthSentence(_item, detail, hosts) {
   const many = hosts.length > 1;
   if (detail.cause === "version_skew") return `${listed(hosts)} ${many ? "run" : "runs"} another version of Orbit`;
   if (detail.cause && detail.cause !== "doctor") return `${listed(hosts)} could not be read`;
+  if (detail.sign_in_needed === true) return `${listed(hosts)} ${many ? "need" : "needs"} a sign-in`;
   const failing = failingChecks(detail).length;
   if (failing) return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(failing, "health check")}`;
   const warnings = Array.isArray(detail.checks) ? detail.checks.length : 0;
@@ -131,14 +132,20 @@ function healthSentence(_item, detail, hosts) {
 
 /// What an item is about, as a key. Items with the same key are one line: those
 /// that name the same task, and the same failing checks of a host, on however
-/// many hosts and through whichever workspaces they were read.
+/// many hosts and through whichever workspaces they were read. Doctor items
+/// needing a sign-in stay separate from those that do not.
 export function attentionSubjectKey(item) {
   const workspace = item.workspace?.id || "";
   if (item.refs?.task_id) return `task:${workspace}:${item.refs.task_id}`;
   if (item.kind === "host_unhealthy") {
+    const doctor = !item.detail?.cause || item.detail.cause === "doctor";
+    const signIn = doctor && item.detail?.sign_in_needed === true;
     const failing = failingChecks(item.detail);
     const checks = failing.length ? failing : Array.isArray(item.detail?.checks) ? item.detail.checks : [];
-    if (checks.length) return `health:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
+    if (checks.length) {
+      return `health:${signIn}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
+    }
+    if (signIn) return "health:true";
   }
   return `item:${item.id}`;
 }

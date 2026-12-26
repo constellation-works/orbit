@@ -14,6 +14,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 SCRIPTS = Path(__file__).resolve().parent
 REPORT = SCRIPTS / "report-runtime-layers.py"
 
@@ -119,9 +122,7 @@ def listed(stdout):
 
 class NarrowableFilterTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="runtime-layers-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="runtime-layers-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         source = self.root / "crates/orbit-runtime/src/cases.rs"

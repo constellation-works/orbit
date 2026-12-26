@@ -14,6 +14,7 @@ import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import shlex
 import shutil
 import tempfile
@@ -135,9 +136,7 @@ def alignment_script(text, version):
 
 class GitFixtureCase(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="release-promotion-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="release-promotion-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         home = self.root / "home"

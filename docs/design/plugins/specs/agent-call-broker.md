@@ -1057,15 +1057,19 @@ declares what it may do there, and a leaf that declares nothing is refused:
   they read stored run state and settle nothing.
 - `orbit tool run`, its `orbit <ns> <verb>` spelling and `orbit mcp serve` run, because each
   call they make goes through the dispatch that forwards it to the broker.
-- A registry-derived verb that writes, such as `orbit task update` or `orbit friction add`, is
-  refused, and the message names the tool call that does the same, for example `orbit tool run
-  orbit.friction --input '{"action":"add",…}'`. `orbit task locks list` is refused the same
-  way, because listing releases expired reservations.
-- Any other state-changing command is refused, and the message says the operator runs it
-  outside the run. Such a command still runs when `--root` or `ORBIT_ROOT` names an Orbit
-  root that shares no directory with the run's roots: the host-global root, `~/.orbit`, and
-  the workspace roots the checkout resolves to without an explicit root. Paths are compared
-  resolved. A refused command whose explicit root shares one names both paths.
+- A registry-derived verb that writes and whose tool is active on the agent surface, such as
+  `orbit task update` or `orbit friction add`, is refused naming the tool call that does the
+  same, for example `orbit tool run orbit.friction --input '{"action":"add",…}'`.
+  `orbit config set` is refused the same way, naming `orbit tool run orbit.config.set`.
+- A write verb whose tool is inactive on the agent surface (such as `orbit task locks list`,
+  which notes that listing releases expired reservations, `orbit auto-task toggle` or `orbit
+  friction resolve`), and any other state-changing command except `orbit config set`, is
+  refused saying no tool call does the same, so the operator runs it outside the run. The
+  refusal spells nested commands as typed (for example `orbit task locks list`). Such a
+  command still runs when `--root` or `ORBIT_ROOT` names an Orbit root that shares no
+  directory with the run's roots: the host-global root, `~/.orbit`, and the workspace roots
+  the checkout resolves to without an explicit root. Paths are compared resolved. A refused
+  command whose explicit root shares one names both paths.
 - A command that changes this host's installation (`init`, `workspace init`, `sync` and
   `rebind`, `host` changes, `clock` changes, routine `pause`, `resume`, `init` and
   `breaker`, `update`, `web`, `mcp init`, `remove` and `listen`, `skill link` and `unlink`,

@@ -14,6 +14,52 @@ function openDecisions(task) {
   return Array.isArray(task.open_decisions) ? task.open_decisions : [];
 }
 
+// `open_decisions_error` marks a task whose unreadable pilot evidence prevented
+// determining whether a pending pilot-admission decision is open.
+export function openDecisionsUnavailable(task) {
+  const error = task?.open_decisions_error;
+  if (typeof error !== "string") return null;
+  return error.trim() || "no reason reported";
+}
+
+export function buildOpenDecisionsUnavailableBadge(task) {
+  const reason = openDecisionsUnavailable(task);
+  if (reason === null) return [];
+  const title = `Open decisions unavailable: ${reason}`;
+  return [el("span", {
+    class: "pill open-decisions-unavailable",
+    "data-tone": "unknown",
+    role: "img",
+    "aria-label": title,
+    title,
+    text: "decisions unavailable",
+  })];
+}
+
+export function buildOpenDecisionsUnavailableBanner(task) {
+  const reason = openDecisionsUnavailable(task);
+  if (reason === null) return null;
+  const partial = openDecisions(task).length > 0;
+  return el("section", {
+    class: "task-attention warning open-decisions-unavailable",
+    "aria-label": "Open decisions unavailable",
+  }, [
+    el("span", { class: "task-attention-icon", "aria-hidden": "true" }),
+    el("div", { class: "task-attention-content" }, [
+      el("h3", {
+        class: "task-attention-title",
+        text: partial ? "Some open decisions unavailable" : "Open decisions unavailable",
+      }),
+      el("p", {
+        class: "task-attention-body",
+        text: partial
+          ? `Pilot-backed decisions could not be determined because pilot evidence is unreadable: ${reason}`
+          : `Open decisions could not be determined because pilot evidence is unreadable: ${reason}`,
+      }),
+    ]),
+  ]);
+}
+
 // Board rows and the task panel carry decision summaries: `options_state:
 // "deferred"` says the answers are not on the row. They come from the
 // request's own read when the card renders, so a board read never

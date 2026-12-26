@@ -4,6 +4,7 @@
 
 - [Prepare selectors before dispatching under traffic](#prepare-selectors-before-dispatching-under-traffic)
   - [Skip a stale pilot](#skip-a-stale-pilot)
+  - [Clear a stable-tier breaking hold](#clear-a-stable-tier-breaking-hold)
   - [Choose a re-check or full assessment](#choose-a-re-check-or-full-assessment)
 
 ## Prepare selectors before dispatching under traffic
@@ -109,6 +110,68 @@ operator authority: a managed agent's `orbit.task.update` adding the tag is refu
 and the operator's write records `pilot_skipped` in history with the resulting requirements
 digest. Never add it from a managed run to pass your own gate or a host-operational
 hold.
+
+### Clear a stable-tier breaking hold
+
+**Stable-tier breaking hold.** A `proposed` task tagged `stable-tier-breaking` is
+held from promotion only where the workspace defines a stable-tier sign-off rule.
+With no such rule, the tag holds nothing.
+
+The rule is read from the repository-root `ARCHITECTURE.md`, `AGENTS.md` or
+`CLAUDE.md`, in that order. The first file that requires owner or operator sign-off
+for a breaking change to a stable tier counts, either under a "Stability tiers"
+heading or by naming the stable tier.
+
+The hold does not depend on the pilot. The assessment cannot add or remove it, and
+`no-pilot` and `no-diff-expected` do not release it. A task already in `backlog` or
+a later status is never held retroactively. An untagged task gets no hold from this
+rule; if the pilot judges its description a stable-tier breaking change, the pilot
+raises its own holding warning.
+
+**Where it shows.** Drain promotion and CI-sweep admission withhold the task. A
+drain records `withhold` with classification `stable_tier_breaking`. The
+`pilot_hold` attention item, read with `orbit attention --kind pilot_hold --json`,
+carries `detail.hold: stable_tier_breaking` and names the next step: record an
+operator sign-off, or remove the tag.
+
+**Clear it by sign-off.** Only a person clears this hold: a human-attributed
+operator, never an agent, system or pilot actor. Add a comment whose first line is
+`task-pilot-admission: clear` or `task-pilot-admission: approve-anyway`, with the
+evidence on the following lines:
+`orbit task update <task-id> --comment $'task-pilot-admission: clear\n<evidence>'`.
+A first line with no evidence after it is refused.
+
+`evaluated` does not clear this hold, and a comment with that first line leaves the
+hold in place. A free-text comment saying the change is approved does not clear it
+either.
+
+**Clear it by removing the tag.** Removing `stable-tier-breaking` releases the hold
+at once and records no sign-off:
+`orbit task update <task-id> --tag <remaining tags>`. `--tag` replaces the whole
+list, so repeat every tag that stays. While the hold stands, a managed resident's
+update that removes the tag, or moves the task to `backlog` or `in-progress`, is
+refused.
+
+A sign-off given before the tag was removed does not carry over: re-adding the tag
+needs a fresh sign-off. Editing the title, description or acceptance criteria does
+not release the hold.
+
+**How a reader sees it cleared.** A sign-off appends a `stable_tier_breaking_resolved`
+history entry, attributed to the human actor and carrying its verdict, and its
+comment stays on the task. Read them with `orbit.task.show`, naming `history` and
+`comments` in `fields`. The stable-tier hold is cleared when:
+
+- `orbit attention --kind pilot_hold --json` no longer lists the task with
+  `detail.hold` `stable_tier_breaking`. The task may still be listed under another
+  pilot hold; and
+- the next approval drain (`--approve-proposed`, see
+  [proposed approval](orchestration-proposed-approval.md)) no longer records
+  `withhold` with classification `stable_tier_breaking` for it. The drain may still
+  withhold it for another reason, such as `no-auto-approve` or a pilot warning.
+
+Clearing does not promote the task by itself; the drain still decides promotion.
+Removing the tag leaves the tag change in the task's history rather than a sign-off
+entry.
 
 ### Choose a re-check or full assessment
 

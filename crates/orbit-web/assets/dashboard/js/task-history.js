@@ -155,7 +155,7 @@ function historyStructured(entry, parsed) {
 // only these human-oriented fields are eligible, so schema ids, run and
 // operation ids and digests never reach the collapsed row. Change both together.
 const HISTORY_SUMMARY_TEXT_FIELDS = [
-  "summary", "disposition", "verdict", "blocker", "detail", "tool", "phase", "ref", "outcome", "status", "code",
+  "summary", "disposition", "verdict", "blocker", "detail", "tool", "phase", "ref", "outcome", "status", "code", "action", "reason",
 ];
 const HISTORY_SUMMARY_LABELLED_FIELDS = ["class", "provider", "classification"];
 const HISTORY_SUMMARY_MAX_CHARS = 75;

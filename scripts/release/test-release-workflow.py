@@ -11,6 +11,7 @@ import shutil
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import socket
 import subprocess
 import tempfile
@@ -117,9 +118,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(list(output.iterdir()), [])
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="release-workflow-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="release-workflow-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.env = dict(PATH=os.environ["PATH"], LANG="C", TMPDIR=str(self.root),
@@ -1130,9 +1129,7 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
     """The npm smoke step runs the script its checked-out tag carries, in either layout."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="smoke-npm-install-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-npm-install-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         steps = yaml.safe_load(SMOKE_WORKFLOW.read_text())["jobs"]["smoke"]["steps"]

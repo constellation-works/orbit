@@ -14,10 +14,10 @@ use crate::parse::parse_since;
 
 #[derive(Args)]
 pub struct AuditListArgs {
-    /// Filter events since duration or timestamp (e.g. "1h", "90d", RFC3339)
+    /// Events since a duration (1h, 90d) or RFC3339 timestamp
     #[arg(long)]
     pub since: Option<String>,
-    /// Filter by tool name; name a family action as `family:action`
+    /// Filter by tool name; a family action is `family:action`
     #[arg(long)]
     pub tool: Option<String>,
     /// Filter by event kind (alias for target_type)
@@ -29,7 +29,7 @@ pub struct AuditListArgs {
     /// Filter by role
     #[arg(long)]
     pub role: Option<String>,
-    /// Filter by stored workspace ID, not a registered name or path
+    /// Filter by stored workspace ID, not by name or path
     #[arg(long = "workspace-id")]
     pub workspace_id: Option<String>,
     /// Filter by trusted caller machine ID
@@ -59,7 +59,7 @@ pub struct AuditListArgs {
     /// Maximum number of events to return
     #[arg(long, default_value_t = 100, value_parser = crate::parse::positive_limit)]
     pub limit: usize,
-    /// List agents' reports of calls made inside their runs, instead of events
+    /// List agents' reports of in-run calls, instead of events
     #[arg(
         long,
         conflicts_with_all = [

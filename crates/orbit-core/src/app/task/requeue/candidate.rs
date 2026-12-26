@@ -161,14 +161,7 @@ fn refused_pr_candidate_with(
     let (Some(branch), Some(head_sha)) = (non_empty("branch"), non_empty("head_sha")) else {
         return Ok(None);
     };
-    let loaded;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded = task::get_task_history(rt.stored(), &task.id)?;
-            &loaded
-        }
-    };
+    let history = task::given_or_read_history(rt.stored(), &task.id, history)?;
     let run_created_at = TaskJob(rt)
         .stored_job_run(run_id)?
         .map(|run| run.created_at);
@@ -553,14 +546,7 @@ fn stopped_run_held_candidate_with(
 ) -> Result<Option<(HeldCandidate, chrono::DateTime<Utc>)>, OrbitError> {
     use orbit_types::workflow::CANDIDATE_HELD_EVENT;
 
-    let loaded;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded = task::get_task_history(rt, &task.id)?;
-            &loaded
-        }
-    };
+    let history = task::given_or_read_history(rt, &task.id, history)?;
     let Some(entry) = history
         .iter()
         .rev()

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::admission::criteria_digest;
+use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
 use crate::runtime::Stored;
@@ -63,7 +64,7 @@ pub(crate) fn pilot_post_deploy(
         return Ok(Vec::new());
     };
     let audit = task_pilot_audit(rt, &task.id, receipt)?;
-    requirements_from_audit(task, &audit)
+    Ok(requirements_from_audit(task, &audit)?)
 }
 
 /// Current requirements from the latest pilot audit. Admission and handoff
@@ -71,15 +72,16 @@ pub(crate) fn pilot_post_deploy(
 pub(super) fn requirements_from_audit(
     task: &Task,
     audit: &Value,
-) -> Result<Vec<PostDeployRequirement>, OrbitError> {
+) -> Result<Vec<PostDeployRequirement>, PilotAuditReadError> {
     let Some(finding) = audit
         .get(POST_DEPLOY_AUDIT_FIELD)
         .filter(|value| !value.is_null())
     else {
         return Ok(Vec::new());
     };
-    let finding: PostDeployFinding = serde_json::from_value(finding.clone())
-        .map_err(|error| OrbitError::Execution(format!("decode post-deploy finding: {error}")))?;
+    let finding: PostDeployFinding = serde_json::from_value(finding.clone()).map_err(|error| {
+        PilotAuditReadError::UnreadableEvidence(format!("decode post-deploy finding: {error}"))
+    })?;
     Ok(if finding.criteria == criteria_digest(task) {
         finding.requirements
     } else {

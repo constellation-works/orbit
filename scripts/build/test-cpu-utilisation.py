@@ -14,10 +14,12 @@ import tempfile
 import tomllib
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "build/cpu-utilisation.sh"
-SCRATCH = ROOT / ".orbit" / "tmp"
 
 # user nice system idle iowait irq softirq steal, then the guest fields a real
 # /proc/stat line carries and this sampler ignores.
@@ -47,8 +49,7 @@ def stat_text(aggregate, cores):
 
 class CpuUtilisationTests(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="cpu-util-", dir=SCRATCH)
+        self.temporary = tempfile.TemporaryDirectory(prefix="cpu-util-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

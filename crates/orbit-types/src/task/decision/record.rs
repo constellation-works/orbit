@@ -10,8 +10,10 @@ use super::{
     PilotAdmissionVerdict, PublicationSettlingObservation, RecordedCrewAssignment,
     RecordedFinalRecovery,
 };
+use crate::plugin::is_sha1_commit_id;
 use crate::task::{
     ContextCreationGrant, ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind,
+    TaskHistoryEntry, TaskStatus,
 };
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
@@ -420,7 +422,9 @@ pub enum TaskDecision {
     /// notes only when no decision is recorded.
     PrAutoFixAdmitted(PrAutoFixAttempt),
     /// A pull request merged by Orbit's delivery completion path, recorded on
-    /// the status transition into `done`.
+    /// the status transition into `done`. Read it through
+    /// [`PullRequestDeliveryEvidence::from_history_entry`], which decodes
+    /// legacy notes only when no decision is recorded.
     PullRequestDelivered(PullRequestDeliveryEvidence),
 }
 }
@@ -434,6 +438,36 @@ pub struct PullRequestDeliveryEvidence {
     /// Commit created by the merge, when reported by the forge.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub merge_commit: String,
+}
+
+impl PullRequestDeliveryEvidence {
+    /// Read verified pull-request delivery evidence from one history entry.
+    ///
+    /// Requires a transition into [`TaskStatus::Done`]. A
+    /// [`TaskDecision::PullRequestDelivered`] decision is authoritative even
+    /// when the note disagrees or is absent; an entry with any other decision
+    /// returns `None` without consulting the note. Only entries written without
+    /// a decision fall back to parsing the legacy completion note.
+    pub fn from_history_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.to_status != Some(TaskStatus::Done) {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::PullRequestDelivered(evidence)) => {
+                (evidence.pr_number > 0).then(|| evidence.clone())
+            }
+            Some(_) => None,
+            None => parse_legacy_pr_delivery_note(entry.note.as_deref()?),
+        }
+    }
+
+    /// The merge commit when it is a full 40-hex SHA-1 object id.
+    ///
+    /// Returns `None` when the forge did not report a commit, or when the
+    /// stored value is empty, abbreviated, or malformed.
+    pub fn verified_merge_commit(&self) -> Option<&str> {
+        is_sha1_commit_id(&self.merge_commit).then_some(self.merge_commit.as_str())
+    }
 }
 
 impl Serialize for TaskDecision {
@@ -502,4 +536,21 @@ fn is_unknown_decision_kind(value: &Value) -> bool {
             .to_string()
             .starts_with(&format!("unknown variant `{kind}`, expected ")),
     }
+}
+
+/// Parse one legacy completion note written before
+/// [`TaskDecision::PullRequestDelivered`] existed:
+/// `…; delivered by pull request #<n> merged as <40-hex>`.
+// compat-until: 2027-01-23 (ORB-40898)
+fn parse_legacy_pr_delivery_note(note: &str) -> Option<PullRequestDeliveryEvidence> {
+    let (_, delivery) = note.rsplit_once("; delivered by pull request #")?;
+    let (pr, commit) = delivery.split_once(" merged as ")?;
+    if !is_sha1_commit_id(commit) || !pr.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let pr_number = pr.parse::<u64>().ok().filter(|&number| number > 0)?;
+    Some(PullRequestDeliveryEvidence {
+        pr_number,
+        merge_commit: commit.to_string(),
+    })
 }

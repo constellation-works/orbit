@@ -1147,6 +1147,173 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     }
 }
 
+#[test]
+fn unreadable_pilot_evidence_does_not_abort_workspace_decision_listings() {
+    use orbit_types::task::{PilotAdmissionVerdict, TaskArtifact};
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::unreadable_pilot_evidence_does_not_abort_workspace_decision_listings",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let ok_req = request_for(&fx.p_digest().requests, &healthy);
+
+    // One backlog task per kind of damage: an undecodable receipt body, a
+    // missing assessment artifact and a digest mismatch. Only the first
+    // carries a decision request.
+    let damaged: Vec<(String, &str)> = [
+        "decode pilot assessment:",
+        "not found",
+        "pilot assessment artifact digest mismatch",
+    ]
+    .into_iter()
+    .map(|cause| (fx.task(), cause))
+    .collect();
+    let dmg_req = fx.append_req(
+        &damaged[0].0,
+        &DecisionRequest::new(
+            damaged[0].0.clone(),
+            DecisionGate::PilotAdmission,
+            PilotAdmissionVerdict::decision_answers(),
+            DecisionBinding::PilotOperation {
+                operation_id: format!("{:064x}", 0),
+            },
+            "task_pilot".into(),
+            chrono::Utc::now(),
+        ),
+    );
+    let artifact = "pilot/assessment.json";
+    task::update_task_with_identity(
+        &fx.runtime,
+        &damaged[2].0,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(artifact, "{}")],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    for (variant, (id, _)) in damaged.iter().enumerate() {
+        let operation_id = format!("{variant:064x}");
+        let body = if variant == 0 {
+            "{\"assessment\":broken".to_string()
+        } else {
+            json!({
+                "summary": "damaged",
+                "assessment_artifact": artifact,
+                "assessment_sha256": "f".repeat(64),
+                "operation_id": operation_id,
+            })
+            .to_string()
+        };
+        task::update_task_as_human(
+            &fx.runtime,
+            id,
+            TaskUpdateParams {
+                comment: Some(format!("operation_id={operation_id}\n{body}")),
+                ..Default::default()
+            },
+            "task-pilot".to_string(),
+        )
+        .unwrap();
+    }
+
+    let assert_warnings =
+        |warnings: &[String]| {
+            assert_eq!(warnings.len(), damaged.len(), "{warnings:?}");
+            for (id, cause) in &damaged {
+                assert!(
+                    warnings.iter().any(|warning| warning.contains(id)
+                        && warning.to_ascii_lowercase().contains(cause)),
+                    "{id} {cause}: {warnings:?}"
+                );
+            }
+        };
+    let warnings_of = |value: &Value| -> Vec<String> {
+        serde_json::from_value(value["warnings"].clone()).expect("warnings")
+    };
+
+    let listed = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(listed["count"], 1, "{listed}");
+    assert_eq!(listed["requests"][0]["id"], ok_req.id);
+    let warnings = warnings_of(&listed);
+    assert_warnings(&warnings);
+
+    // The envelope `GET /api/decisions` serves.
+    let dashboard = task::list_decision_requests_projected(
+        &fx.runtime,
+        &task::DecisionListQuery::default(),
+        task::DecisionListProfile::Dashboard,
+    )
+    .unwrap();
+    assert_eq!(dashboard["total"], 1, "{dashboard}");
+    assert_eq!(dashboard["items"][0]["id"], ok_req.id);
+    assert_eq!(warnings_of(&dashboard), warnings);
+
+    let digest = fx.p_digest();
+    assert_eq!(digest.requests.len(), 1, "{digest:?}");
+    assert_eq!(digest.requests[0].id, ok_req.id);
+    assert_eq!(digest.warnings, warnings);
+
+    let found = run_tool(
+        &fx.runtime,
+        "orbit.search",
+        // The healthy request is open; search defaults to answered ones.
+        json!({"query": "reject", "kind": "decision", "all": true}),
+    )
+    .unwrap();
+    assert_eq!(found["results"][0]["id"], ok_req.id, "{found}");
+    let notes = found["notes"].to_string();
+    for warning in &warnings {
+        assert!(notes.contains(warning.as_str()), "{warning}: {found}");
+    }
+
+    let tasks = run_tool(
+        &fx.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "open_decisions"], "limit": 10}),
+    )
+    .unwrap();
+    assert_eq!(warnings_of(&tasks).len(), damaged.len(), "{tasks}");
+    assert_warnings(&warnings_of(&tasks));
+    assert_eq!(tasks["tasks"].as_array().unwrap().len(), 4, "{tasks}");
+    for row in tasks["tasks"].as_array().unwrap() {
+        if row["id"] == healthy {
+            assert_eq!(row["open_decisions"][0]["id"], ok_req.id);
+        } else {
+            assert!(row["open_decisions"].is_null(), "{row}");
+        }
+    }
+
+    for (id, _) in &damaged {
+        let admission =
+            task::has_resolvable_pilot_admission_hold(fx.runtime.host(), id).unwrap_err();
+        for err in [
+            task::get_task_decision_requests(&fx.runtime, id).unwrap_err(),
+            task::list_decision_requests(&fx.runtime, None, Some(id), false).unwrap_err(),
+            run_tool(&fx.runtime, "orbit.decision.list", json!({"task_id": id})).unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), admission.to_string());
+        }
+    }
+    let admission =
+        task::has_resolvable_pilot_admission_hold(fx.runtime.host(), &damaged[0].0).unwrap_err();
+    let answer = task::answer_decision_request_as_human(
+        &fx.human(),
+        &dmg_req.id,
+        "clear",
+        None,
+        HUMAN.into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    assert_eq!(answer.to_string(), admission.to_string());
+    assert!(task::get_decision_request(&fx.runtime, &dmg_req.id).is_err());
+    assert!(task::list_decision_requests(&fx.runtime, None, None, false).is_err());
+}
+
 fn a_changed_proposal_supersedes_its_request_and_the_digest_raises_a_fresh_one() {
     let fx = registered_fixture();
     let task = fx.proposed("Mutable proposal");

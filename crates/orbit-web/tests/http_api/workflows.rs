@@ -335,6 +335,43 @@ wf_test!(
             eq!(listed_runs(&fixture) => before, "denied completion resume must not create or change a run");
         }
         let operator = fixture.server(true);
+        for (id, input, operation) in [
+            (
+                "jrun-resume-approve",
+                json!({"completion":"review","approve_proposed":true}),
+                "auto_drain.approve_proposed",
+            ),
+            (
+                "jrun-resume-auto-fix",
+                json!({"completion":"review","auto_fix":true}),
+                "auto_drain.auto_fix",
+            ),
+            (
+                "jrun-resume-mode",
+                json!({"auto_concurrency":"enforce","auto_concurrency_source":"explicit"}),
+                "auto_drain.auto_concurrency",
+            ),
+        ] {
+            let mut governed = fixture.seed_run(id, "resume_fixture", Failed);
+            governed.input = Some(input);
+            fixture.save_run(&governed);
+            let uri = format!("/api/job-runs/{id}/resume?workspace={WS}");
+            let before = listed_runs(&fixture);
+            let denied = error_code(
+                agent.send("POST", &uri, json!({})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(denied["operation"], operation);
+            eq!(listed_runs(&fixture) => before, "a denied resume must not create or change a run");
+            let receipt = ok_post(&operator, &uri, json!({}));
+            // The resumed run's worker settles asynchronously (Pending ->
+            // Interrupted); wait for it so the next denied-resume snapshot
+            // is not raced by this legitimate resume.
+            let resumed = wait_terminal(&fixture, receipt["run_id"].as_str().unwrap(), 10);
+            assert_eq!(resumed.input, governed.input);
+        }
+        let before = listed_runs(&fixture);
         let receipt = ok_post(&operator, &uri, json!({}));
         assert_eq!(receipt["retry_source_run_id"], source.run_id);
         let resumed = find_run(&fixture, receipt["run_id"].as_str().unwrap());

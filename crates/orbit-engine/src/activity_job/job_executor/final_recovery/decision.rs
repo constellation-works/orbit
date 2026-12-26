@@ -244,10 +244,6 @@ fn implementation_replay_reached_completion(
             state.step_states.get(&(*index as u32)) == Some(&JobRunState::Success)
         })
         .count();
-    let is_action = |step: &JobV2Step, action: &str| {
-        matches!(&step.body, JobV2StepBody::Target(target)
-            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
-    };
     let publication = |id: &str, action: &str| {
         job.steps[..frontier]
             .iter()
@@ -256,7 +252,7 @@ fn implementation_replay_reached_completion(
             .find(|(index, step)| {
                 let index = *index as u32;
                 step.id == id
-                    && is_action(step, action)
+                    && step.deterministic_action() == Some(action)
                     && !state.skipped_steps.contains(&index)
                     && state.step_output(index).is_some_and(|output| {
                         !output.is_null() && state.pipeline.get(id) == Some(output)
@@ -279,7 +275,7 @@ fn implementation_replay_reached_completion(
             .iter()
             .take(frontier + 1)
             .skip(open + 1)
-            .any(|step| is_action(step, "pr_complete"))
+            .any(|step| step.deterministic_action() == Some("pr_complete"))
 }
 
 /// Keep only a complete, exact host publication chain. Incomplete or foreign
@@ -326,8 +322,7 @@ pub(super) fn preserved_publication_steps(
                 .iter()
                 .enumerate()
                 .find(|(_, step)| step.id == id)?;
-            if !matches!(&step.body, JobV2StepBody::Target(target)
-            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
+            if step.deterministic_action() != Some(action)
                 || state.step_output(index as u32) != state.pipeline.get(id)
                 || state.step_states.get(&(index as u32))
                     != Some(&orbit_types::workflow::JobRunState::Success)

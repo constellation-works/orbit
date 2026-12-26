@@ -458,6 +458,7 @@ impl AttentionQueryExec<'_> {
         }
         for selector in &foreign_hosts {
             degraded.push(AttentionDegraded {
+                awaits: Default::default(),
                 scope: format!("host:{selector}"),
                 kind: AttentionKind::HostUnhealthy.as_str().into(),
                 code: "source_unavailable".into(),
@@ -491,6 +492,9 @@ impl AttentionQueryExec<'_> {
             echoed.remove("wait_grant");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
+        for entry in &mut degraded {
+            entry.awaits = awaited_party::gap_awaits(entry);
+        }
         let response = if filter.candidate_read {
             attention_candidate_envelope(echoed, items, degraded, matching_before_cap, capped, now)
         } else {

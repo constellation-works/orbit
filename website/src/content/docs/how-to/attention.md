@@ -109,6 +109,7 @@ machine ID.
 | Option | Effect |
 | --- | --- |
 | `--kind`, `--exclude-kind` | Include or exclude kinds. Repeatable. |
+| `--awaits` | Who the item waits for: `operator` (an act only an operator or a person can do), `agent` (an agent or Orbit settles it) or `held` (held on purpose). Repeatable. |
 | `--severity` | Minimum severity: `low`, `medium`, `high` or `critical`. |
 | `--status`, `--tag`, `--task` | Filter by task lifecycle state, tag or ID. Repeatable. |
 | `--crew`, `--orchestrator` | Filter by assigned crew or attributed orchestrator. Repeatable. |
@@ -117,7 +118,12 @@ machine ID.
 | `--since` | The cursor from a previous response. |
 
 Different options combine with AND; repeated values of one option combine with
-OR.
+OR. In JSON output, each item carries an `awaits` field with one of `operator`,
+`agent` or `held`. A host that predates the field omits `awaits`; on a
+fanned-out federated read (such as `orbit attention --all --json`), Orbit
+counts those items as `operator` and emits `"awaits": "operator"` in the merged
+JSON output. A direct or single-host pass-through read of an older host omits
+`awaits`, which readers treat as `operator`.
 
 ```bash
 orbit attention --all --severity high --kind run_failed --kind run_stuck

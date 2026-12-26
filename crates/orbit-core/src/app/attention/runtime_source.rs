@@ -732,9 +732,14 @@ pub(super) fn read_runtime_attention(
     let host = context.host;
     let filter = context.filter;
     let now = context.now;
+    let owner = runtime.stored().task().reads_visible();
+    // Only the owner can inspect claims, and the aggregator's candidate read
+    // asks the owner, so a replica stays silent about them there.
+    let owner_answers = filter.candidate_read && !owner;
     let kinds = RUNTIME_KINDS
         .into_iter()
         .filter(|kind| filter.selected(*kind))
+        .filter(|kind| !(owner_answers && *kind == AttentionKind::ClaimStale))
         .collect::<Vec<_>>();
     if kinds.is_empty() {
         return;
@@ -750,7 +755,6 @@ pub(super) fn read_runtime_attention(
         }));
         return;
     }
-    let owner = runtime.stored().task().reads_visible();
     let started = Instant::now();
     let sources = (|| {
         let tasks = if owner {

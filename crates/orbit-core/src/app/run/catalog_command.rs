@@ -1,8 +1,8 @@
 //! Rows of the dashboard's run lists.
 
 use orbit_common::governance::authorization::{
-    DASHBOARD_AUTO_DRAIN_AUTO_FIX, DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN,
-    GovernedOperation,
+    DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED, DASHBOARD_AUTO_DRAIN_AUTO_FIX,
+    DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_AUTO_DRAIN_MODE, DASHBOARD_JOB_RUN, GovernedOperation,
 };
 use orbit_types::workflow::{JobRunTrigger, RunCompletion, run_completion};
 use serde_json::Value;
@@ -22,7 +22,10 @@ use crate::app::run::submit_no_input_catalog_job_run;
 use crate::app::run::submit_resume_run;
 use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
-use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
+use crate::app::run::{
+    JobRunProjectionEvidence, JobRunProjectionProfile, SubmissionKind, SubmissionNotices,
+    project_job_run, submission_notices,
+};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::{JobRun, OrbitError, PipelineInvokeResult};
@@ -154,22 +157,36 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
 }
 
 impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
-    /// Resume a run. A source run that asked for completion needs completion
-    /// authority, which only the run's record can say, so the flow asks for
-    /// it once it has read the run. The inner result is the submission's.
+    /// Resume a run. The resumed run inherits its source's input, so each
+    /// governed control that input carries is a requirement, in the order
+    /// starting a drain declares them. Only the run's record can say which it
+    /// carries, so the flow asks once it has read the run. The inner result
+    /// is the submission's.
     pub fn resume_dashboard(id: &'a str, claim: Option<&'a str>) -> Self {
         Self::new(Operation::command("job", "resume-dashboard"), move |core| {
             let rt = core.run()?;
             let source = show_job_run(rt, id)?;
-            let completion = source
-                .input
-                .as_ref()
-                .is_some_and(|input| run_completion(input) == Some(RunCompletion::Done));
+            let input = source.input.as_ref().unwrap_or(&Value::Null);
             Ok(super::exec(
                 core,
                 Command::new(
-                    Operation::dashboard_read("job", "resume-completion")
-                        .requires_if(completion, &DASHBOARD_AUTO_DRAIN_COMPLETE),
+                    Operation::dashboard_read("job", "resume-authority")
+                        .requires_if(
+                            run_completion(input) == Some(RunCompletion::Done),
+                            &DASHBOARD_AUTO_DRAIN_COMPLETE,
+                        )
+                        .requires_if(
+                            carries_control(input, "approve_proposed"),
+                            &DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED,
+                        )
+                        .requires_if(
+                            carries_control(input, "auto_fix"),
+                            &DASHBOARD_AUTO_DRAIN_AUTO_FIX,
+                        )
+                        .requires_if(
+                            carries_explicit_concurrency_mode(input),
+                            &DASHBOARD_AUTO_DRAIN_MODE,
+                        ),
                     move |_| Ok(submit_resume_run(rt, id, Some("dashboard"), claim)),
                 ),
             )?
@@ -178,7 +195,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
     }
 }
 
-impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
+impl<'a> Command<'a, Result<(PipelineInvokeResult, SubmissionNotices), String>> {
     /// Submit a catalog job. The session is admitted before an invalid id is
     /// reported, which is the inner error.
     pub fn submit_catalog_job(id: Result<&'a str, String>) -> Self {
@@ -189,12 +206,15 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, String>> {
                     Ok(id) => id,
                     Err(message) => return Ok(Err(message)),
                 };
-                Ok(Ok(submit_no_input_catalog_job_run(
-                    core.run()?,
+                let runtime = core.run()?;
+                let invoke = submit_no_input_catalog_job_run(
+                    runtime,
                     id,
                     Some("dashboard"),
                     orbit_types::workflow::JobRunTrigger::dashboard(),
-                )?))
+                )?;
+                let notices = submission_notices(runtime, SubmissionKind::Job);
+                Ok(Ok((invoke, notices)))
             },
         )
     }
@@ -287,6 +307,23 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, super::EscalationTriageSubmitE
             },
         )
     }
+}
+
+/// Whether a run's input switches the control `key` on. Any value but an
+/// absent, null or `false` one counts, so an odd value asks for authority.
+fn carries_control(input: &Value, key: &str) -> bool {
+    !matches!(
+        input.get(key),
+        None | Some(Value::Null | Value::Bool(false))
+    )
+}
+
+/// Whether a run's input overrides the host's concurrency mode. A mode the
+/// run captured from host configuration follows that configuration and
+/// needs no authority.
+fn carries_explicit_concurrency_mode(input: &Value) -> bool {
+    carries_control(input, "auto_concurrency")
+        && input.get("auto_concurrency_source").and_then(Value::as_str) != Some("configured")
 }
 
 /// Whether the caller holds `governed`, decided as a row-free nested command

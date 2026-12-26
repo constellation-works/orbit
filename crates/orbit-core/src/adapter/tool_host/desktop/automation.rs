@@ -16,8 +16,10 @@ use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
-use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile};
-use crate::app::run::{list_job_catalog_with_last_run, submit_no_input_catalog_job_run};
+use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile, SubmissionKind};
+use crate::app::run::{
+    list_job_catalog_with_last_run, submission_notices, submit_no_input_catalog_job_run,
+};
 use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
@@ -263,7 +265,12 @@ pub(in crate::adapter::tool_host) fn control(
         }
         ("job", "run") => {
             let r = submit_no_input_catalog_job_run(runtime, &name, Some("desktop"), trigger)?;
-            Value::Object(r.receipt(PipelineSubmissionProfile::Compact).fields())
+            let notices = submission_notices(runtime, SubmissionKind::Job);
+            Value::Object(
+                r.receipt(PipelineSubmissionProfile::Compact)
+                    .with_notices(&notices)
+                    .fields(),
+            )
         }
         _ => unreachable!(),
     };

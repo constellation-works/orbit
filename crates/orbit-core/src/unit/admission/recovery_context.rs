@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::app::run::read_run_state;
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::run_finished_and_owner_stopped;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::read_pull_request_status;
@@ -109,11 +109,9 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
             ..Default::default()
         })?;
     if runs.len() == RUN_WINDOW
-        || runs.iter().any(|run| {
-            !run.state.is_terminal()
-                || run.finished_at.is_none()
-                || run_owner_liveness(run) != RunOwnerLiveness::Stopped
-        })
+        || runs
+            .iter()
+            .any(|run| !run.state.is_terminal() || !run_finished_and_owner_stopped(run))
     {
         return Ok(None);
     }

@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 
 try:
     import yaml
@@ -75,11 +76,9 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
         import shlex
         import shutil
         import subprocess
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         step = next(s for s in self.document["jobs"]["ci"]["steps"]
                     if s.get("name") == "Await the test build and nextest shards")
-        with tempfile.TemporaryDirectory(dir=scratch, prefix="producer-interposition-") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="producer-interposition-") as directory:
             root = Path(directory)
             trusted = root / step.get("working-directory", ".")
             (trusted / "scripts").mkdir(parents=True)
@@ -314,9 +313,7 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
                     "test-desktop-advisories.py", "cargo-deny.sh"}
         self.assertEqual({Path(grouped).name for _, grouped, _ in expressions}, expected)
         self.assertGreaterEqual(len(expressions), 10)
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch, prefix="candidate-layout-") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="candidate-layout-") as directory:
             root = Path(directory)
             for layout in ("flat", "grouped"):
                 head = root / layout
@@ -348,9 +345,7 @@ class WorkflowHelperRevisionTests(unittest.TestCase):
                         self.assertEqual(argument, "candidate-argument")
 
     def test_old_pr_head_gets_workflow_revision_helpers_without_changing_candidate_code(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch, prefix="workflow-revisions-") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="workflow-revisions-") as directory:
             root = Path(directory)
             source = root / "source"
             source.mkdir()

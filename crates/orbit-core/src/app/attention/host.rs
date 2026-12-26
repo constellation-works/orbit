@@ -128,6 +128,7 @@ pub(super) fn host_capability_degraded(
     host: &AttentionHost,
 ) -> orbit_types::tool::AttentionDegraded {
     orbit_types::tool::AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("host:{}", host.name),
         kind: AttentionKind::HostUnhealthy.as_str().into(),
         code: "capability".into(),

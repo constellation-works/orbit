@@ -836,3 +836,28 @@ fn busy_sqlite_error_classifies_as_lock_busy_and_reads_as_its_layer() {
         "a Store error that only quotes SQLite's words is not lock-busy"
     );
 }
+
+/// When a read-only open's sidecar-probe query hits an exclusive lock,
+/// `open_existing_store_read_only` must fail immediately with lock-busy rather
+/// than returning a handle whose pooled readers or first query wait again.
+#[test]
+fn open_existing_store_read_only_returns_lock_busy_on_exclusive_lock() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("locked.db");
+    let blocker = Connection::open(&path).expect("open database");
+    blocker
+        .execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; \
+             BEGIN EXCLUSIVE; \
+             CREATE TABLE t (id INTEGER);",
+        )
+        .expect("hold exclusive lock");
+
+    let error = orbit_common::storage::sqlite::open_existing_store_read_only(&path, "test store")
+        .err()
+        .expect("exclusive lock must fail open_existing_store_read_only as lock-busy");
+    assert!(
+        error.is_lock_busy(),
+        "expected lock-busy error, got {error:?}"
+    );
+}

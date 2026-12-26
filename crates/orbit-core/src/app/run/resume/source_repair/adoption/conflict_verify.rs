@@ -92,16 +92,11 @@ pub(super) fn verify_no_post_adoption_steps(
             "blocked_adoption_conflict failed step is not a pre-publication step after adoption",
         ));
     }
-    if let Some(commit_index) = definition.steps.iter().position(|step| {
-        matches!(
-            &step.body,
-            JobV2StepBody::Target(target)
-                if matches!(
-                    &target.spec,
-                    ActivityV2Spec::Deterministic(spec) if spec.action == "git_commit"
-                )
-        )
-    }) && commit_index > adoption
+    if let Some(commit_index) = definition
+        .steps
+        .iter()
+        .position(|step| step.deterministic_action() == Some("git_commit"))
+        && commit_index > adoption
         && failed_top_index >= commit_index
     {
         return Err(refuse(

@@ -86,7 +86,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;
-- `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, the adapter self-test's input.
+- `docs/development/examples/release-readiness/scripts/release-readiness.yaml` and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, the adapter self-test's inputs.
 
 Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
 
@@ -129,6 +129,17 @@ Some self-tests assert wall-clock time or timeouts, measure build-budget admissi
 The lane starts after formatting, beside the pool. Every other guard and self-test shares the pool.
 
 `test-ci-download-verified.py` spends nearly all of its wall time in fixed slow-child and hang delays. So it starts beside the pool, outside its window, and is reaped after the pool drains. Its helper deadlines run on an injected clock.
+
+### Scratch stays out of the checkout
+
+`docs/standards/check.sh` walks the whole checkout while the pool and the exclusive lane run. It fails when a directory vanishes during the walk. So no guard or self-test that runs beside it builds scratch in the checkout, not even under `.orbit/tmp`.
+
+- In Python, pass `dir=SCRATCH_ROOT` from `scripts/ci/guard_scratch.py`. It is the system temp directory, or `/tmp` when `TMPDIR` points inside the checkout.
+- In shell and Node, use `mktemp -d` or the system temp directory. `ci-guardrails.sh` sets `TMPDIR` to the same root in both lanes.
+
+`check-self-test-scratch.py` in `make ci-guards` reads the scripts the lanes launch and the test modules they load. It names the file and line of any scratch path in the checkout. It does not follow a path passed through a function parameter, or into a tool the self-test runs, so check those by hand.
+
+There are no exceptions today. A suite that needs scratch in the checkout has to run where the walk does not, as the hosted QA job does.
 
 ### Priority, and the overlap with the test build
 

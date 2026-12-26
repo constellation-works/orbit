@@ -678,6 +678,36 @@
         "## Rules and command surfaces",
         "## What other work owns"
       ],
+      "digest": "1ac36c839c161e00cd561315c9025fb9605805d13efb7c71017786f1c5453c0d",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "every_minutes": 4320
+        },
+        "tags": [
+          "code-health-sweep",
+          "no-diff-expected",
+          "tech-debt"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Discover the repository's shape",
+        "## Duplicate and conflict safety",
+        "## Filing",
+        "## Handoff",
+        "## Pass A — dead code, whole repository, every run",
+        "## Pass B — one area, read in full",
+        "## Pass C — compatibility retirement, whole repository, every run",
+        "## Pin and cursor",
+        "## Rules and command surfaces",
+        "## What other work owns"
+      ],
       "digest": "29ca3bbc99952fc85648e5f4decfb2be37a7c5dc9dcdc4b24ce1af5541be4b04",
       "revision": "e89c62b5bb1ff838ad8724269c3d21cf258d38b7",
       "settings": {
@@ -770,6 +800,36 @@
       ],
       "digest": "8de8d71564cd3e4d8283060598a5ad477b17d25d0cc8a4240b551ee78e26b55e",
       "revision": "63b11fc981c0051a153b61d2059979ce9d86434a",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "every_minutes": 4320
+        },
+        "tags": [
+          "code-health-sweep",
+          "no-diff-expected",
+          "tech-debt"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Discover the repository's shape",
+        "## Duplicate and conflict safety",
+        "## Filing",
+        "## Handoff",
+        "## Pass A — dead code, whole repository, every run",
+        "## Pass B — one area, read in full",
+        "## Pass C — compatibility retirement, whole repository, every run",
+        "## Pin and cursor",
+        "## Rules and command surfaces",
+        "## What other work owns"
+      ],
+      "digest": "c5977a41e57ec0386b350276e9e902cf9df723dbf96bc4ddc185549b2a80c13e",
+      "revision": "bb8f947f898f405f854d1a017be6c8f1f4d5cfe6",
       "settings": {
         "complexity": "hard",
         "dedupe": "skip_if_open",
@@ -1718,6 +1778,34 @@
     },
     {
       "comments": [
+        "## Attribute each finding to the task that introduced it",
+        "## Build the last-reviewed map and select two modules",
+        "## File confirmed findings",
+        "## Findings that narrow a shared invariant",
+        "## Partition the tree into modules",
+        "## Pin the commit",
+        "## Record the rotation and the cursor",
+        "## Review the two selected modules in full",
+        "## Rules and command surfaces"
+      ],
+      "digest": "daaf7ffb3bfec66f0472109b5bdc6a86e98a0ded881d87ea862d2b64b72abade",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 */6 * * *"
+        },
+        "tags": [
+          "code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
         "# The portable system lane is seeded per machine and compatibility-aliased",
         "# for configs written before that crew existed.",
         "## Determine the review window",
@@ -2630,6 +2718,31 @@
             "max_items": 20,
             "max_wait_minutes": 360,
             "retries": 0,
+            "threshold": 3
+          }
+        },
+        "tags": [
+          "delivery-code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [],
+      "digest": "b079d2d575db2b3ec59f208549fabd654466ac74562d02bb076acbfb88ea748b",
+      "revision": "63c5b4cef74582e8f6ef30986ee57170058c4871",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "deliveries_landed": {
+            "branch": "__ORBIT_BASE_BRANCH__",
+            "coverage": "landed_code_review_v1",
+            "max_items": 20,
+            "max_wait_minutes": 360,
+            "retries": 1,
             "threshold": 3
           }
         },
@@ -4861,6 +4974,33 @@
         "## Safe evidence",
         "## Windows, signatures and recurrence"
       ],
+      "digest": "8813558d955989baf52d7b81681e9ad80b8897a700f8111ebd0e3ccb0e3526fb",
+      "revision": "bc5c8b2be58d06b6d413a9d4c459e7b50eaa26c9",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "10 7 * * 1"
+        },
+        "tags": [
+          "host-health",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Authority and hosts",
+        "## Bounded completion, report and cursor",
+        "## Dedupe and routing",
+        "## Inputs and service configuration",
+        "## Orbit version and migrations",
+        "## Resolve contract for every filing",
+        "## Safe evidence",
+        "## Windows, signatures and recurrence"
+      ],
       "digest": "8b0d6c9b580e25354eb1aab902f75c1fa781d41e5f27c4bc15c5d98c90d82599",
       "revision": "e1fc74fc4dd2db6e2995332e63683d733b60a982",
       "settings": {
@@ -5680,6 +5820,32 @@
       ],
       "digest": "408b91569f36d49ec7019082541140d1f67bac8d14a1526803d2560459e58256",
       "revision": "37d10744d68d076be18ace14b3387d9f961da570",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "413a10ad1a4863e265456660ce2d5a327edacc33a46a519137f96361d83a3269",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -7075,6 +7241,32 @@
       ],
       "digest": "297474524e298b7aa742fd9dba1c33fd3f29ae1b9cac09d36f1f1f7aacf48ebd",
       "revision": "6f0a564346ded7f0695f909b2fc17177cb266d58",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
+      "digest": "2dc33241226b1f5bc474825af0be3471a1ff8ae961bda5f91a2ac21a9312edbb",
+      "revision": "bb8f947f898f405f854d1a017be6c8f1f4d5cfe6",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",

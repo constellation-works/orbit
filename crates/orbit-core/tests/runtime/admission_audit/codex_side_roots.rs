@@ -4,7 +4,7 @@
 
 use orbit_core::adapter::engine_host::EngineHost;
 use orbit_core::app::task;
-use orbit_engine::{Dispatch, HostEnvironment};
+use orbit_engine::Dispatch;
 #[cfg(target_os = "linux")]
 use orbit_exec::prepare_linux_bwrap_write_grants;
 
@@ -98,7 +98,7 @@ impl CodexSideRootFixture {
 /// the OS sandbox mirrors none of them is vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_codex_side_roots_configured(runtime: &orbit_core::runtime::Run) {
-    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
+    let config = Dispatch::provider_cli_config(&EngineHost::new(runtime), "codex");
     let dirs: Vec<String> = serde_json::from_str(
         config
             .get("writable_dirs_json")

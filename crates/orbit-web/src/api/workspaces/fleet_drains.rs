@@ -123,9 +123,11 @@ fn fleet_drain_row(
                     entry["account"].as_str(),
                 ))
             };
+            let mut limited_accounts = HashSet::new();
             for limit in payload["provider_limits"].as_array().into_iter().flatten() {
                 if limit["gated"] == true
                     && let Some(account) = account(limit)
+                    && limited_accounts.insert(account.clone())
                 {
                     holds.push(json!(format!("{account} usage limit")));
                 }
@@ -136,7 +138,14 @@ fn fleet_drain_row(
                 .flatten()
             {
                 if let Some(account) = account(failure) {
-                    holds.push(json!(format!("{account} authentication failed")));
+                    // Each host needs its own login, so name the machine:
+                    // the same account failing on two hosts must not read
+                    // as one label repeated.
+                    let host = failure["host"].as_str().filter(|host| !host.is_empty());
+                    holds.push(json!(match host {
+                        Some(host) => format!("{account} authentication failed on {host}"),
+                        None => format!("{account} authentication failed"),
+                    }));
                 }
             }
             let phase =

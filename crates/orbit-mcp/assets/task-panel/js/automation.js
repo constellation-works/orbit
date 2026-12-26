@@ -144,7 +144,9 @@ window.OrbitAutomation = ({el, ui, tool, open, current}) => {
       const result=await tool(name,arguments_);
       if(result.schema_version!==1||result.workspace!==workspace||result.name!==item.name||result.action!==action||result.kind!==args.kind||(action==='toggle'&&result.enabled!==args.enabled)||(action==='mint'&&typeof result.task_id!=='string')||(action==='run'&&(typeof result.run_id!=='string'||!['queued','submitted'].includes(result.state))))throw new Error('Unrecognized action receipt');
       if(g===revision&&workspace===current()&&scopeAtStart===scope){
-        const refreshedRevision=revision+1;await refresh();if(refreshedRevision!==revision||workspace!==current()||scopeAtStart!==scope)return;feedback(action==='toggle'?`${item.name} ${result.enabled?'enabled':'disabled'}.`:action==='mint'?`Created ${result.task_id}. No delivery was started.`:`${result.run_id} ${result.state}.`);
+        const refreshedRevision=revision+1;await refresh();if(refreshedRevision!==revision||workspace!==current()||scopeAtStart!==scope)return;
+        const warningLines=action==='run'&&typeof result.warning==='string'?result.warning.split('\n').filter(Boolean).map(line=>`Warning: ${line}`):[];
+        feedback(action==='toggle'?`${item.name} ${result.enabled?'enabled':'disabled'}.`:action==='mint'?`Created ${result.task_id}. No delivery was started.`:[`${result.run_id} ${result.state}.`,...warningLines].join('\n'));
         if(result.task_id)open('task',result.task_id);
         if(result.run_id)open('run',result.run_id);
       }

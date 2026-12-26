@@ -27,6 +27,36 @@ def _unreadable_read(_error):
 exec(_PROCESS_OBSERVATION)  # noqa: S102 - constant source
 
 
+def _group_states(pgrp):
+    """{pid: state} of process group pgrp, or None when this host cannot list it.
+
+    A refused or failed read raises OSError or returns None, never a partial group."""
+    if os.path.isdir("/proc"):
+        states = {}
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                stat = _proc_stat(int(entry))
+                if stat is not None and stat["pgrp"] == pgrp:
+                    states[int(entry)] = stat["state"]
+        return states
+    if _DARWIN_PROC:
+        return _DARWIN_PROC["darwin_group_states"](pgrp)
+    return None
+
+
+def _group_has_no_live_member(leader):
+    """Positive proof that the group of an exited, unreaped leader holds only zombies.
+
+    The unreaped leader is still a member, so an observation that does not show
+    it is incomplete and proves nothing."""
+    try:
+        states = _group_states(leader)
+    except OSError:
+        return False
+    return (states is not None and states.get(leader) == "Z"
+            and all(state == "Z" for state in states.values()))
+
+
 def settle_detached_workers_under(root, deadline_s=10, kill_grace_s=5):
     """Stop processes whose cwd is still under root and wait until they exit.
 
@@ -390,13 +420,19 @@ def run(argv, *, cwd, env, timeout=180, input_text=None):
             except ProcessLookupError:
                 swept = True
             except OSError as error:
-                evidence["exit_code"] = None
-                evidence["stderr"] += f"\nprocess-group cleanup failed: {error}"
-                # Closing the owner pipe also asks the supervisor to sweep its
-                # own group, if the host refuses the outer process's signal.
-                if owner_write_fd is not None:
-                    os.close(owner_write_fd)
-                    owner_write_fd = None
+                # macOS refuses (EPERM) to signal a group that holds only its
+                # exited, unreaped leader. A timed-out command stays unverified.
+                if (isinstance(error, PermissionError) and not evidence["timed_out"]
+                        and _group_has_no_live_member(process.pid)):
+                    swept = True
+                else:
+                    evidence["exit_code"] = None
+                    evidence["stderr"] += f"\nprocess-group cleanup failed: {error}"
+                    # Closing the owner pipe also asks the supervisor to sweep
+                    # its own group, if the host refuses the outer signal.
+                    if owner_write_fd is not None:
+                        os.close(owner_write_fd)
+                        owner_write_fd = None
             workers_clear = _workers_clear(evidence)
             supervisor_reaped = False
             try:

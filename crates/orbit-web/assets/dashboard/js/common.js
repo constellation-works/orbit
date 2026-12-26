@@ -1061,6 +1061,18 @@ function syncWorkspaceSelector() {
   if (selector) selector.value = currentWorkspace || "";
 }
 
+const beforeScopeRestoreListeners = new Set();
+
+/// Run `listener` on `popstate` before `restoreScopeFromUrl` reads the
+/// entry's scope. Transient history overlays (the phone Tasks filter menu)
+/// rewrite their origin entry's URL to the current scope here so closing the
+/// overlay never reverts a workspace, host or window switch.
+export function onBeforeScopeRestore(listener) {
+  if (typeof listener !== "function") return () => {};
+  beforeScopeRestoreListeners.add(listener);
+  return () => beforeScopeRestoreListeners.delete(listener);
+}
+
 /// Bring the in-memory scope in line with the address after Back or Forward.
 /// Every scope change writes its own entry's address, so the address is the
 /// scope that entry was left in. The host always follows the address, and an
@@ -1070,6 +1082,7 @@ function syncWorkspaceSelector() {
 /// leaves the workspace alone, as does a move that keeps the address's scope.
 /// The router refreshes the view after a traversal, so this only restores state.
 export function restoreScopeFromUrl() {
+  for (const listener of beforeScopeRestoreListeners) listener();
   const key = addressScopeKey();
   if (key === addressScope) return;
   addressScope = key;

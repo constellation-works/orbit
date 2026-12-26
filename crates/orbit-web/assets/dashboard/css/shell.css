@@ -397,20 +397,29 @@
   .shell > .rail .tabs { gap: 1px; margin-top: var(--space-6); margin-bottom: var(--space-4); }
   .shell > .rail .rail-group + .rail-group > .rail-group-label { margin-top: var(--space-6); }
   .shell > .rail .rail-group-label { padding-bottom: var(--space-2); }
-  .shell > .rail .rail-foot { gap: var(--space-4); padding-top: var(--space-4); padding-bottom: var(--space-4); }
+  .shell > .rail .rail-foot {
+    gap: var(--space-4);
+    bottom: calc(-1 * var(--space-6));
+    margin-bottom: calc(-1 * var(--space-6));
+    padding-top: var(--space-4);
+    padding-bottom: var(--space-4);
+  }
 }
 /* Compact rail. fitRailSubtabRegion (router.js) adds `rail-compact` only when
-   the open destination's views would not otherwise all show: shorter
+   the largest destination's views would not otherwise all show: shorter
    destination and view rows without group headings, tighter pickers, a
    clock row without padding and a host block in two columns. Window heights where everything already fits
    keep the full-size rail above. */
 @media (min-width: 761px) {
-  .rail.rail-compact .tab { height: 26px; }
+  .rail.rail-compact .tab { height: 24px; }
   /* The group headings go; a wider gap still sets the groups apart. */
   .rail.rail-compact .rail-group-label { display: none; }
-  .rail.rail-compact .rail-group + .rail-group > .rail-group-label + .tab { margin-top: var(--space-12); }
-  .rail.rail-compact .rail-subtabs .subtab { height: 26px; }
-  .rail.rail-compact .rail-subtabs:not(.dimmed) { min-height: 53px; }
+  .rail.rail-compact .rail-group + .rail-group > .rail-group-label + .tab { margin-top: var(--space-8); }
+  .rail.rail-compact .rail-subtabs .subtab { height: 24px; }
+  .rail.rail-compact .rail-subtabs:not(.dimmed) { min-height: 49px; }
+  .rail.rail-compact .rail-host,
+  .rail.rail-compact .rail-workspace { gap: var(--space-4); }
+  .rail.rail-compact .rail-host:not(:empty) { margin-bottom: var(--space-4); }
   .rail.rail-compact .rail-host .workspace-select,
   .rail.rail-compact .rail-workspace .workspace-select { height: 30px; }
   .rail.rail-compact .rail-foot .clock-zone-btn { padding-block: var(--space-2); }
@@ -421,6 +430,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4) var(--space-10);
+    padding-block: var(--space-6);
   }
   .rail.rail-compact .host-block-head { grid-column: 1 / -1; }
   .rail.rail-compact .host-block .host-resource,
@@ -652,8 +662,9 @@
 /* Provider usage, set off from the host warning by a thin rule: one button per
    provider with its name, its worst window's value, a small meter and the
    weekly pressure in muted mono. Detail lives in the dialog it opens (see
-   .usage-dialog). A stale provider is dashed and dimmed, a gating-off one
-   dashed, and each says so in a flag. Where the list would not fit in the bar's
+   .usage-dialog). A stale provider is dashed, a gating-off one dashed too, and
+   each says so in a flag. Neither fades its text: opacity would drop it below
+   the 4.5:1 contrast of STD-07 R10. Where the list would not fit in the bar's
    spare room, one summary chip (the worst provider) replaces it
    and opens the dialog that lists every provider. */
 .host-resource-group:has(#host-warn:not([hidden])) .provider-usage-chips::before { content: ""; flex: none; align-self: center; width: 1px; height: 18px; background: var(--border-strong); }
@@ -675,7 +686,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .provider-usage-meter { flex: none; width: 28px; height: 4px; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .provider-usage-meter-fill { display: block; height: 100%; background: var(--meter); }
 .provider-usage-pressure, .provider-usage-count { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-dim); font-variant-numeric: tabular-nums; }
-.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); opacity: 0.75; }
+.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage.gating-off { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage-flag { font-size: var(--text-xs); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-dim); }
 .provider-usage-chips .provider-usage-summary { display: none; }
@@ -715,7 +726,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .usage-row-value { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 .usage-row.elevated .usage-row-name, .usage-row.elevated .usage-row-value { color: var(--warn-fg); }
 .usage-row.critical .usage-row-name, .usage-row.critical .usage-row-value { color: var(--danger-fg); }
-.usage-row.stale { opacity: 0.75; }
 .usage-meter { display: block; position: relative; height: 6px; margin-top: var(--space-6); border-radius: var(--radius-xs); background: var(--border-strong); }
 .usage-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--status-done); }
 .usage-row.elevated .usage-meter-fill { background: var(--warn-fg); }
@@ -1505,7 +1515,9 @@ a.exec-origin.remote-run-link { color: var(--accent); }
 .host-block.open { box-shadow: inset 0 0 0 2px var(--accent); }
 .host-block.elevated { border-color: var(--warn-line); background: var(--warn-wash); }
 .host-block.critical { border-color: var(--danger-line); background: var(--danger-wash); }
-.host-block.stale { border-style: dashed; border-color: var(--border-strong); opacity: 0.8; }
+/* Stale keeps full text contrast (STD-07 R10); the dashed border, muted dot
+   and stale verdict mark it instead of opacity. */
+.host-block.stale { border-style: dashed; border-color: var(--border-strong); }
 .host-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); min-width: 0; }
 .host-block-kicker {
   font-size: var(--text-xs);

@@ -139,6 +139,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
   owner's backlog.
 - `concurrency --claim-token <CLAIM_TOKEN>`: Token for this workspace's exclusive claim, when another operator holds
   one. Falls back to `ORBIT_WORKSPACE_CLAIM_TOKEN`. Also on `orbit run extend`, `orbit run ship`.
+- `concurrency --set <N>`: New admission ceiling. Pull drains apply bounded before-landing review credit.
 - `events -s, --step <STEP_ID>`: Filter to an activity step.id from the v2 job YAML, or its zero-based audit step
   index.
 - `events --no-reconcile`: Report stored run records as-is, skipping stale-run reconciliation. Reconciliation

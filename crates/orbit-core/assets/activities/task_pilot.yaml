@@ -1028,20 +1028,36 @@ spec:
       operator to record owner sign-off before promotion. Do not claim an agent
       can record sign-off or alter operator or resident `promote_held` guards.
     - **Unmeetable before handoff.** The implementer hands off before the
-      PR exists, merges or runs CI, so a criterion cannot be met when it needs
-      one of these four shapes: (1) post-merge state, such as "integration
+      PR exists, merges or runs CI, so a criterion cannot be met when it has
+      one of these six shapes: (1) post-merge state, such as "integration
       branch CI is green after it lands" or "the next scheduled run passes"; (2)
       required PR checks, such as "required PR checks pass on the repair PR";
       (3) an operator act, such as a sign-off, approval or manual deploy (an
       owner or operator sign-off is the **Owner sign-off** hold above); (4)
       interactive UI QA that the repository guide forbids or the lane has no
       verified browser kit to run, such as "verified with manual QA under
-      repository UI rules" in a repository that bars UI tests. Return one
+      repository UI rules" in a repository that bars UI tests; (5) a command
+      named as a gate that the workspace guide reserves for CI or the pipeline
+      (a full test suite, a workspace-wide lint, a full CI target), or that the
+      worker's sandbox or host cannot run; (6) synthetic load: a criterion
+      asking for stress, or for repeats beside a load generator (for example,
+      "200 runs beside a program that keeps taking and releasing ephemeral
+      ports"). Workers may not load a shared host; rewrite it as a deterministic
+      timing check or a named operator step. Return one
       `utility_warnings` object with `holds_promotion: false` per such
       criterion: name the criterion number, quote the phrase, say which shape
       it is, and give the rewrite: move it to the reviewer or the pipeline, or
       phrase it as the pre-handoff proxy (the guide's pre-handoff guard or
-      checks, the affected tests). Do not report a criterion the
+      checks, the affected tests). For (5), quote the guide's rule with its
+      file (or name the host limit) and rewrite it as the affected tests and
+      the guide's own pre-handoff checks, or, where required checks run it, as
+      "proved by the pull request's required checks". A criterion already in
+      those words is neither (2) nor (5), and (5) is never a
+      `contract_conflicts` entry. (6) is likewise never one, and takes the timing
+      check or operator rewrite. A plain bounded repeat of a test, a paced timing
+      protocol under **Hard timing criteria**, or a deterministic harness is not
+      (6). Do not report as (5) what `required_os`,
+      `required_machine` or **Sandbox deferral** handles, nor a criterion the
       **Post-deploy** route types, manual dashboard QA the **Manual dashboard
       QA** rule treats as feasible, or a criterion that asks the implementer
       for a pre-handoff check only. For a task tagged `ci-failure-sweep`, the

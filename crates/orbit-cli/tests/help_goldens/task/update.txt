@@ -12,7 +12,7 @@ Options:
       --acceptance-criteria <ACCEPTANCE_CRITERIA>  Replace the acceptance criteria (repeatable)
       --dependencies <DEPENDENCIES>  Replace the dependency task IDs (empty clears)
       --tag <TAGS>               Replace the task tags; `os:linux|macos|windows` limits the host OS
-      --hold-reason <REASON>  Reason to keep the task out of automatic drains. Use with --hold-until
+      --hold-reason <REASON>     Why automatic drains must skip the task. Use with --hold-until
       --hold-until <CONDITION>   Condition for releasing the hold. Use with --hold-reason
       --release-hold             Release the hold and remove the no-drain tag
       --granted-tools <GRANTED_TOOLS>  Replace granted tools (operator only; empty clears)
@@ -22,7 +22,7 @@ Options:
       --plan <PLAN>              New task plan (empty string clears)
       --execution-summary <EXECUTION_SUMMARY>  New execution summary (empty string clears)
       --comment <COMMENT>        Append a task comment
-      --status <STATUS>  New status; any is accepted on human-crew tasks [see "--status values"]
+      --status <STATUS>          New status; human-crew tasks accept any [see "--status values"]
       --type <TASK_TYPE>         New task type [see "--type values"]
       --priority <PRIORITY>      New dispatch priority [values: low, medium, high, critical]
       --complexity <COMPLEXITY>  Task complexity [see "--complexity values"]
@@ -30,7 +30,7 @@ Options:
       --implemented-by <IMPLEMENTED_BY>  Implementation attribution label (empty clears)
       --pr-status <PR_STATUS>    PR review status: `approve` or `request-changes` (empty clears)
       --job-run-id <JOB_RUN_ID>  Job run ID to associate with the task (empty string clears)
-      --crew <CREW>  Named crew to use when running this task (empty string draws a fresh one)
+      --crew <CREW>              Named crew to run this task (empty string draws a fresh one)
       --orchestrator <ORCHESTRATOR>  Crew credited with orchestration (empty clears)
       --origin <ORIGIN>          Replace the recorded origin of the work [see "--origin values"]
       --context <CONTEXT_FILES>  Replace the whole selector list; resend existing ones to extend it
@@ -38,11 +38,11 @@ Options:
       --artifact <ARTIFACTS>     Artifact to write, as `path=content` (repeatable)
       --model <MODEL>            Explicit agent model to persist on the task artifact
       --approve                  Take the next approval step (proposed -> backlog, review -> done)
-      --note <NOTE>  Note recorded on the status history entry (with `--status` or `--approve`)
-      --discard-candidate  Discard the last failed run's candidate; pair with `--status backlog`
+      --note <NOTE>              Note for the status history entry (with `--status` or `--approve`)
+      --discard-candidate        Drop the last failed run's candidate; pair with `--status backlog`
       --delivery-pr <NUMBER>     Link the task's hand-opened pull request; needs `--delivery-head`
       --delivery-head <COMMIT>   Full commit ID of the delivered head; only its merge settles
-      --force  Apply `--status` even when the lifecycle refuses it (recorded as `forced`)
+      --force                    Apply a `--status` the lifecycle refuses (recorded as `forced`)
       --allow-drop-system-tags   Let a tag replacement drop a system tag (`ci-failure:*`)
       --repilot                  Request one new pilot after updating (operator only)
   -h, --help                     Print help

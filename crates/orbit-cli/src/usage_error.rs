@@ -61,11 +61,13 @@ pub(crate) fn exit(
             let payload = crate::output::common::json::usage_error_payload(&message(&error));
             if let Ok(rendered) = crate::output::common::json::render(&payload, sink.pretty_json())
             {
+                orbit_common::observability::logging::discard_stderr_logs();
                 eprintln!("{rendered}");
                 orbit_common::observability::logging::exit(error.exit_code());
             }
         }
     }
+    orbit_common::observability::logging::release_stderr_logs();
     // `clap::Error::exit` leaves through `std::process::exit` and would skip
     // the JSONL flush.
     let _ = error.print();

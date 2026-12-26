@@ -483,3 +483,79 @@ fn no_input_run_admits_task_pilot_pipeline() {
         },
     );
 }
+
+#[test]
+fn no_input_run_reports_unset_env_pass_and_crew_env_warnings() {
+    isolated(
+        "job_failure_streaks::no_input_run_reports_unset_env_pass_and_crew_env_warnings",
+        || {
+            const UNSET_PASS: &str = "FIXTURE_HTTP_JOB_UNSET_PASS";
+            const CREW_SOURCE: &str = "FIXTURE_HTTP_JOB_CREW_SOURCE";
+
+            let fixture = Fixture::new();
+            write_job_layer(
+                &fixture.global.join("resources/jobs"),
+                "notice_http_job",
+                RUNNABLE_WORKFLOW,
+            );
+            std::fs::write(
+                fixture.global.join("config.toml"),
+                format!(
+                    "[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\", \"{UNSET_PASS}\"]\n\n\
+                     [workflow]\ndefault_crew = \"http-credits\"\n\n\
+                     [crews.http-credits]\nprovider = \"codex\"\nmodel = \"gpt-6-sol\"\nenv = [\"OPENAI_API_KEY={CREW_SOURCE}\"]\n"
+                ),
+            )
+            .unwrap();
+
+            // 1. Both variables unset: HTTP receipt carries both warning lines
+            // and no drain/ship notices.
+            {
+                let _env = orbit_common::test_env::scoped([
+                    ("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token")),
+                    (UNSET_PASS, None),
+                    (CREW_SOURCE, None),
+                ]);
+                let server = fixture.server(true);
+                let (status, body) = post_no_input_run(&server, "notice_http_job");
+                assert_admitted(status, &body, "notice_http_job");
+                let warnings: Vec<&str> = body["warning"]
+                    .as_str()
+                    .expect("HTTP job start carries warning")
+                    .lines()
+                    .collect();
+                assert_eq!(warnings.len(), 2, "{body}");
+                assert!(
+                    warnings[0].contains(UNSET_PASS) && warnings[0].contains("execution.env.pass"),
+                    "{body}"
+                );
+                assert!(
+                    warnings[1].contains("http-credits") && warnings[1].contains(CREW_SOURCE),
+                    "{body}"
+                );
+                assert!(
+                    body.get("note").is_none()
+                        && body.get("resource_throttle").is_none()
+                        && body.get("validation_env_warning").is_none(),
+                    "HTTP job start carries only missing-environment warnings: {body}"
+                );
+            }
+
+            // 2. Both variables set: `warning` is omitted from the HTTP receipt.
+            {
+                let _env = orbit_common::test_env::scoped([
+                    ("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token")),
+                    (UNSET_PASS, Some("fixture-pass-value")),
+                    (CREW_SOURCE, Some("fixture-crew-value")),
+                ]);
+                let server = fixture.server(true);
+                let (status, body) = post_no_input_run(&server, "notice_http_job");
+                assert_admitted(status, &body, "notice_http_job");
+                assert!(
+                    body.get("warning").is_none(),
+                    "clean HTTP job start omits warning: {body}"
+                );
+            }
+        },
+    );
+}

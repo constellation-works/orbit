@@ -10,6 +10,9 @@ import subprocess
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS.parents[1]
@@ -181,9 +184,7 @@ def release_row(callable_path=RELEASE_CALLABLE, output=RELEASE_OUTPUT, kind="tra
 
 class CodeqlExtensionSchemaTests(unittest.TestCase):
     def setUp(self):
-        scratch = REPO_ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="orbit-codeql-schema-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="orbit-codeql-schema-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

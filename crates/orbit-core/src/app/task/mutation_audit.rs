@@ -16,7 +16,7 @@ use crate::runtime::Stored;
 
 /// Audit `command` (and `tool_name`) recorded for federated, tool-session, and
 /// web task mutations on the owning host.
-pub const TASK_MUTATION_AUDIT_COMMAND: &str = "task.mutation";
+const TASK_MUTATION_AUDIT_COMMAND: &str = "task.mutation";
 
 thread_local! {
     static CURRENT_TASK_WRITE_PROVENANCE: RefCell<Option<TaskWriteProvenance>> =
@@ -36,7 +36,7 @@ impl Drop for TaskWriteProvenanceGuard {
 }
 
 /// One owner-side `task.mutation` audit record.
-pub struct TaskMutationAudit<'a> {
+pub(crate) struct TaskMutationAudit<'a> {
     pub verb: &'a str,
     pub target_id: Option<&'a str>,
     pub role: &'a str,
@@ -50,7 +50,7 @@ pub struct TaskMutationAudit<'a> {
 }
 
 /// Resolve the effective actor label recorded on a `task.mutation` row.
-pub fn resolve_task_mutation_audit_role(
+pub(crate) fn resolve_task_mutation_audit_role(
     rt: &Base,
     agent: Option<&str>,
     model: Option<&str>,
@@ -66,7 +66,7 @@ pub fn resolve_task_mutation_audit_role(
 /// Persist one owner-side `task.mutation` audit row. An audit-store failure
 /// is logged rather than raised so a committed task write is never reported
 /// as failed.
-pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
+pub(crate) fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
     let TaskMutationAudit {
         verb,
         target_id,
@@ -96,8 +96,6 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         .and_then(|context| context.origin_session_id.clone())
         .or_else(|| caller.map(ToOwned::to_owned));
     let params = AuditEventInsertParams {
-        execution_id: audit_execution_id("task-mutation"),
-        command: TASK_MUTATION_AUDIT_COMMAND.to_string(),
         subcommand: Some(verb.to_string()),
         tool_name: Some(TASK_MUTATION_AUDIT_COMMAND.to_string()),
         target_type: Some("task".to_string()),
@@ -108,12 +106,8 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
         duration_ms: duration_ms.max(0),
         working_directory: rt.base().paths().repo_root.display().to_string(),
         arguments_json: serde_json::to_string(&payload).ok(),
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message: error_message.map(|message| redact_sensitive_env_text(&message)),
         host: rt.base().environment().hostname.clone(),
-        pid: std::process::id(),
-        session_id: None,
         workspace_id,
         caller_machine_id: session_context.and_then(|context| context.caller_machine_id.clone()),
         caller_machine_name: session_context
@@ -129,11 +123,14 @@ pub fn record_task_mutation_audit(rt: &Stored, event: TaskMutationAudit<'_>) {
             .unwrap_or_default(),
         origin_session_id,
         mcp_call_id: session_context.and_then(|context| context.mcp_call_id.clone()),
-        lease_id: None,
         task_id: target_id.map(ToOwned::to_owned),
         job_run_id: rt.base().environment().audit_run_id.clone(),
         activity_id: rt.base().environment().audit_activity_id.clone(),
         step_index: rt.base().environment().audit_step_index,
+        ..AuditEventInsertParams::unattributed(
+            audit_execution_id("task-mutation"),
+            TASK_MUTATION_AUDIT_COMMAND,
+        )
     };
     let invocation = || AuditInvocationFields {
         trace_id: session_context.and_then(|context| context.trace_id.as_deref()),
@@ -180,7 +177,7 @@ pub(crate) fn current_task_write_provenance() -> Option<TaskWriteProvenance> {
 }
 
 /// Classify a task-mutation error into its audit status.
-pub fn audit_status_for_task_mutation_error(error: &OrbitError) -> AuditEventStatus {
+pub(crate) fn audit_status_for_task_mutation_error(error: &OrbitError) -> AuditEventStatus {
     if error.is_policy_denial()
         || matches!(
             error,

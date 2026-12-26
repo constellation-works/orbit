@@ -1924,11 +1924,16 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         scheduled["not_before"], "2099-02-01T09:00:00Z",
         "{scheduled}"
     );
-    client.assert_tool_error(
+    let bad_schedule = client.assert_tool_error(
         "orbit_task_update",
         json!({ "id": id, "not_before": "tomorrow", "model": "codex" }),
         "invalid_input",
     );
+    let message = bad_schedule["message"].as_str().expect("error message");
+    assert!(message.contains("RFC 3339"), "{bad_schedule}");
+    assert!(message.contains("`not_before`"), "{bad_schedule}");
+    assert!(!message.contains("--not-before"), "{bad_schedule}");
+    assert!(!message.contains("YYYY-MM-DDTHH:MM"), "{bad_schedule}");
     let cleared = client.update_task(&id, json!({ "not_before": "", "model": "codex" }));
     assert!(cleared.get("not_before").is_none(), "{cleared}");
 

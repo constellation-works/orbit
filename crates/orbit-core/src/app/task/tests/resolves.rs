@@ -8,9 +8,11 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
 use orbit_types::task::{
-    ResolvesSideEffectRecord, ResolvesSideEffectState, TaskDecision, TaskRelation,
-    TaskRelationType, TaskStatus, pending_resolves_entries,
+    FINAL_RECOVERY_COMPLETED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, PullRequestDeliveryEvidence,
+    RecordedFinalRecovery, ResolvesSideEffectRecord, ResolvesSideEffectState, TaskDecision,
+    TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus, pending_resolves_entries,
 };
+use orbit_types::workflow::RecoveryFault;
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
 };
@@ -18,10 +20,12 @@ use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::adapter::tool_execution::run_tool;
+use crate::app::codebase::landed_diff_stats;
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::app::task::resolve::{FAIL_HISTORY_READ, append_system_history};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::Run;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 /// The repaired read failure: relation targets stay owed through one failed
@@ -350,4 +354,244 @@ fn external_merge_resolves_linked_targets_with_landing_evidence() {
     let reopened = show(&related);
     assert_eq!(reopened.status, FrictionStatus::Open);
     assert_eq!(reopened.body, resolved_body);
+
+    assert_typed_pr_and_final_recovery_decisions_without_note(&runtime, &frictions);
+}
+
+/// A `PullRequestDelivered` decision with no note resolves linked frictions
+/// with landing evidence and records a landing receipt; an empty or
+/// abbreviated `merge_commit` yields neither. A `final_recovery_completed`
+/// transition reads its commit from the paired `FinalRecovery` decision even
+/// without a note.
+fn assert_typed_pr_and_final_recovery_decisions_without_note(
+    runtime: &Run,
+    frictions: &FrictionStore,
+) {
+    let repo_root = runtime.base().paths().repo_root.clone();
+    let repo = git2::Repository::init(&repo_root).expect("init git repo");
+    let sig = git2::Signature::now("Orbit Fixture", "fixture@orbit.local").expect("signature");
+    let commit_file = |content: &str, message: &str, parents: &[&git2::Commit<'_>]| {
+        std::fs::write(repo_root.join("lib.rs"), content).expect("write file");
+        let mut index = repo.index().expect("index");
+        index.add_path(std::path::Path::new("lib.rs")).expect("add");
+        let tree_id = index.write_tree().expect("write tree");
+        let tree = repo.find_tree(tree_id).expect("find tree");
+        repo.commit(Some("HEAD"), &sig, &sig, message, &tree, parents)
+            .expect("commit")
+    };
+    let base_oid = commit_file("pub fn base() {}\n", "Base", &[]);
+    let base_commit = repo.find_commit(base_oid).expect("base commit");
+    let commit = commit_file(
+        "pub fn base() {}\npub fn landing() {}\n",
+        "Land typed PR",
+        &[&base_commit],
+    )
+    .to_string();
+
+    let add_friction = || {
+        frictions
+            .add(FrictionAddParams {
+                actor: None,
+                model: "codex".to_string(),
+                title: None,
+                body: "Original report".to_string(),
+                tags: vec!["tooling".to_string()],
+                status: FrictionStatus::Open,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: Utc::now(),
+            })
+            .expect("add friction")
+            .record
+    };
+    let show = |record: &FrictionRecord| -> FrictionRecord {
+        frictions.show(&record.id).unwrap().unwrap().record
+    };
+    let add_review_task = |title: &str, friction: &FrictionRecord| {
+        let added = task::add_task(
+            runtime,
+            TaskAddParams {
+                title: title.to_string(),
+                relations: vec![TaskRelation {
+                    relation_type: TaskRelationType::Resolves,
+                    target: friction.id.clone(),
+                    regression: None,
+                }],
+                plan: "1) implement 2) validate".to_string(),
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+        )
+        .expect("add task");
+        runtime
+            .engine_host()
+            .apply_task_automation_update(
+                &added.id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .expect("to review");
+        added.id
+    };
+
+    // 1. PullRequestDelivered with full SHA and no note resolves with landing
+    // evidence and records a landing receipt.
+    let f_valid = add_friction();
+    let t_valid = add_review_task("Typed PR without note", &f_valid);
+    runtime
+        .engine_host()
+        .apply_task_automation_update(
+            &t_valid,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Done),
+                expected_status: Some(TaskStatus::Review),
+                status_note: None,
+                status_decision: Some(TaskDecision::PullRequestDelivered(
+                    PullRequestDeliveryEvidence {
+                        pr_number: 42,
+                        merge_commit: commit.clone(),
+                    },
+                )),
+                ..Default::default()
+            },
+        )
+        .expect("complete valid typed PR");
+    let resolved_valid = show(&f_valid);
+    assert_eq!(resolved_valid.status, FrictionStatus::Resolved);
+    assert!(
+        resolved_valid
+            .body
+            .contains(&format!("commit {commit}; PR #42")),
+        "{}",
+        resolved_valid.body
+    );
+    let history_valid = task::get_task_history(runtime.stored(), &t_valid).unwrap();
+    assert!(
+        history_valid
+            .iter()
+            .any(|entry| entry.event == "friction_resolved_on_landing"
+                && entry
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.contains(&commit) && note.contains("pr=#42"))),
+        "{history_valid:?}"
+    );
+
+    // 2. Empty and abbreviated merge_commit on PullRequestDelivered give
+    // neither landing resolution evidence nor a landing receipt.
+    let mut bad_tasks = Vec::new();
+    for (title, pr_number, bad_commit) in [
+        ("Typed PR empty commit", 43, String::new()),
+        ("Typed PR abbreviated commit", 44, commit[..12].to_string()),
+    ] {
+        let friction = add_friction();
+        let task_id = add_review_task(title, &friction);
+        runtime
+            .engine_host()
+            .apply_task_automation_update(
+                &task_id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Done),
+                    expected_status: Some(TaskStatus::Review),
+                    status_note: None,
+                    status_decision: Some(TaskDecision::PullRequestDelivered(
+                        PullRequestDeliveryEvidence {
+                            pr_number,
+                            merge_commit: bad_commit,
+                        },
+                    )),
+                    ..Default::default()
+                },
+            )
+            .expect("complete bad-commit typed PR");
+        let after = show(&friction);
+        assert_eq!(
+            after.body, friction.body,
+            "{title}: must not append landing commit/PR evidence"
+        );
+        let history = task::get_task_history(runtime.stored(), &task_id).unwrap();
+        assert!(
+            !history
+                .iter()
+                .any(|entry| entry.event == "friction_resolved_on_landing"),
+            "{title}: must not record friction_resolved_on_landing: {history:?}"
+        );
+        bad_tasks.push(task_id);
+    }
+
+    let stats = landed_diff_stats(runtime.stored(), None).expect("read landed diff stats");
+    assert!(
+        stats
+            .iter()
+            .any(|row| row.task_id == t_valid && row.landed_commit == commit),
+        "valid PullRequestDelivered without note must record a landing receipt: {stats:?}"
+    );
+    for bad_id in &bad_tasks {
+        assert!(
+            stats.iter().all(|row| row.task_id != *bad_id),
+            "empty/abbreviated PullRequestDelivered must not record a landing receipt: {stats:?}"
+        );
+    }
+
+    // 3. Final recovery completion reads its commit from the paired
+    // RecordedFinalRecovery::Completed decision even with no note.
+    let f_recovery = add_friction();
+    let t_recovery = add_review_task("Typed final recovery without note", &f_recovery);
+    append_system_history(
+        runtime.stored(),
+        &t_recovery,
+        vec![
+            TaskHistoryEntry::new(Utc::now(), "system", FINAL_RECOVERY_DECIDED_EVENT)
+                .with_decision(Some(TaskDecision::FinalRecovery {
+                    run_id: "jrun-final-rec".into(),
+                    decision: "complete_no_diff".into(),
+                    outcome: RecordedFinalRecovery::Completed {
+                        status: TaskStatus::Done,
+                        evidence_commit: commit.clone(),
+                    },
+                    fault: RecoveryFault::Unknown,
+                    fault_evidence: String::new(),
+                    fault_judged_by: None,
+                })),
+        ],
+    )
+    .expect("record final_recovery_decided");
+    runtime
+        .engine_host()
+        .apply_task_automation_update(
+            &t_recovery,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Done),
+                expected_status: Some(TaskStatus::Review),
+                status_event: Some(FINAL_RECOVERY_COMPLETED_EVENT.into()),
+                status_note: None,
+                status_decision: Some(TaskDecision::RunTransition {
+                    run_id: "jrun-final-rec".into(),
+                }),
+                ..Default::default()
+            },
+        )
+        .expect("complete final recovery");
+    let resolved_recovery = show(&f_recovery);
+    assert_eq!(resolved_recovery.status, FrictionStatus::Resolved);
+    assert!(
+        resolved_recovery
+            .body
+            .contains(&format!("commit {commit}; PR none")),
+        "{}",
+        resolved_recovery.body
+    );
+    let history_recovery = task::get_task_history(runtime.stored(), &t_recovery).unwrap();
+    assert!(
+        history_recovery
+            .iter()
+            .any(|entry| entry.event == "friction_resolved_on_landing"
+                && entry
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.contains(&commit) && note.contains("pr=none"))),
+        "{history_recovery:?}"
+    );
 }

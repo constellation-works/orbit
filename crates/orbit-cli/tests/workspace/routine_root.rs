@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo::SeededRepo;
+
 struct Fixture {
     _temp: TempDir,
     home: PathBuf,
@@ -934,6 +936,216 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
     }
 }
 
+/// `routine pause` and `resume` given `--root` or `ORBIT_ROOT` audit their
+/// rows in the store they changed, whether or not the invoking HOME has a
+/// database, and a refused pause records its failure in that same store.
+/// Without either override each row stays where it is written today: the HOME
+/// store for an unmanaged call, the registry root for a managed run.
+#[test]
+fn routine_pause_and_resume_audit_the_store_that_root_selects() {
+    if crate::isolated_test::run_in_child(
+        "routine_root::routine_pause_and_resume_audit_the_store_that_root_selects",
+    ) {
+        return;
+    }
+    for home_has_store in [false, true] {
+        let fixture = Fixture::initialized();
+        let root_arg = fixture.root.to_string_lossy().into_owned();
+        let name = fixture.routine_name.clone();
+        let home_store = fixture.home.join(".orbit");
+        if home_has_store {
+            run_success(
+                &fixture.repo,
+                &fixture.home,
+                &[
+                    "init",
+                    "--non-interactive",
+                    "--machine-name",
+                    "routine-root-home",
+                    "--task-prefix",
+                    "RH",
+                ],
+                None,
+            );
+        }
+        assert_eq!(
+            home_store.join("orbit.db").exists(),
+            home_has_store,
+            "the HOME store must exist exactly when this case sets it up"
+        );
+
+        let (repo, home) = (&fixture.repo, &fixture.home);
+        assert_success(
+            &run_unmanaged(
+                repo,
+                home,
+                &["--root", &root_arg, "routine", "pause", &name],
+                &[],
+            ),
+            "pause with --root",
+        );
+        assert_success(
+            &run_unmanaged(
+                repo,
+                home,
+                &["--root", &root_arg, "routine", "resume", &name],
+                &[],
+            ),
+            "resume with --root",
+        );
+        let refused = run_unmanaged(
+            repo,
+            home,
+            &["--root", &root_arg, "routine", "pause", "no-such-routine"],
+            &[],
+        );
+        assert!(
+            !refused.status.success(),
+            "a pause of an unknown routine must be refused"
+        );
+        // A managed worker beside its run's broker cannot resume a host routine:
+        // the refusal comes before any row is written, so the store is unchanged.
+        let beside_broker = run_unmanaged(
+            repo,
+            home,
+            &["--root", &root_arg, "routine", "resume", &name],
+            &[
+                ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+                ("ORBIT_RUN_ID", "routine-root-test"),
+                ("ORBIT_REGISTRY_ROOT", root_arg.as_str()),
+                ("ORBIT_PLUGIN_BROKER", "relay.sock"),
+            ],
+        );
+        assert!(
+            !beside_broker.status.success(),
+            "a managed worker beside its run broker must refuse a routine resume"
+        );
+
+        let rows = routine_audit_rows(&fixture.root);
+        let shape: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|(subcommand, status)| (subcommand.as_str(), status.as_str()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("pause", "success"),
+                ("resume", "success"),
+                ("pause", "failure"),
+            ],
+            "--root must audit each routine row in the store it changed (HOME store: {home_has_store})"
+        );
+        assert!(
+            routine_audit_rows(&home_store).is_empty(),
+            "--root routine rows reached the HOME store (HOME store: {home_has_store})"
+        );
+
+        let orbit_root_env = [("ORBIT_ROOT", root_arg.as_str())];
+        assert_success(
+            &run_unmanaged(repo, home, &["routine", "pause", &name], &orbit_root_env),
+            "pause with ORBIT_ROOT",
+        );
+        assert_success(
+            &run_unmanaged(repo, home, &["routine", "resume", &name], &orbit_root_env),
+            "resume with ORBIT_ROOT",
+        );
+        let refused_env = run_unmanaged(
+            repo,
+            home,
+            &["routine", "pause", "no-such-routine"],
+            &orbit_root_env,
+        );
+        assert!(
+            !refused_env.status.success(),
+            "a pause of an unknown routine with ORBIT_ROOT must be refused"
+        );
+        let rows = routine_audit_rows(&fixture.root);
+        let shape: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|(subcommand, status)| (subcommand.as_str(), status.as_str()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                ("pause", "success"),
+                ("resume", "success"),
+                ("pause", "failure"),
+                ("pause", "success"),
+                ("resume", "success"),
+                ("pause", "failure"),
+            ],
+            "ORBIT_ROOT must audit each routine row in the store it changed (HOME store: {home_has_store})"
+        );
+        assert!(
+            routine_audit_rows(&home_store).is_empty(),
+            "ORBIT_ROOT routine rows reached the HOME store (HOME store: {home_has_store})"
+        );
+        assert_eq!(
+            home_store.join("orbit.db").exists(),
+            home_has_store,
+            "ORBIT_ROOT must not create a HOME store when none existed"
+        );
+
+        if !home_has_store {
+            continue;
+        }
+        // Without `--root` or `ORBIT_ROOT`, the HOME store is the one the
+        // command changes and audits, so the routine is seeded in a workspace
+        // registered there.
+        let home_repo = fixture._temp.path().join("home-repo");
+        fs::create_dir_all(&home_repo).expect("create HOME workspace repo");
+        SeededRepo::new(&home_repo)
+            .readme("# home routine test\n")
+            .build();
+        run_success(
+            &home_repo,
+            home,
+            &["workspace", "init", "--name", "home-routine-workspace"],
+            None,
+        );
+        fs::write(
+            home_repo.join(".orbit/routines/home-routine.yaml"),
+            "schemaVersion: 1\nname: home-routine\nenabled: false\ntrigger:\n  \
+             cron: \"17 5 * * 1\"\n  missed_run: skip\ntarget: job:store_gc_pipeline\n",
+        )
+        .expect("write the HOME workspace routine");
+        assert_success(
+            &run_unmanaged(&home_repo, home, &["routine", "pause", "home-routine"], &[]),
+            "pause without --root",
+        );
+        assert_eq!(
+            routine_audit_rows(&home_store),
+            [("pause".to_string(), "success".to_string())],
+            "a call without --root must audit in the HOME store"
+        );
+        assert_eq!(
+            routine_audit_rows(&fixture.root).len(),
+            6,
+            "a call without --root or ORBIT_ROOT must not add rows to the selected store"
+        );
+        // A managed run without `--root` keeps its registry root as the audit
+        // store, as it does today.
+        assert_success(
+            &run_unmanaged(
+                &home_repo,
+                home,
+                &["routine", "resume", "home-routine"],
+                &[
+                    ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+                    ("ORBIT_RUN_ID", "routine-root-test"),
+                    ("ORBIT_REGISTRY_ROOT", root_arg.as_str()),
+                ],
+            ),
+            "managed resume without --root",
+        );
+        assert_eq!(
+            routine_audit_rows(&fixture.root).last(),
+            Some(&("resume".to_string(), "success".to_string())),
+            "a managed run without --root must audit in its registry root"
+        );
+    }
+}
+
 /// `routine enable`/`disable` select a routine host-wide but audit under the
 /// workspace the command runs in, so a routine of another workspace is refused
 /// without a write and a routine of the invoking workspace is audited there.
@@ -1684,6 +1896,62 @@ fn run_failure(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>
     }
     let output = command.args(args).assert().failure().get_output().clone();
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Runs `orbit` without the managed-run registry root that the other helpers
+/// add for any `--root` argument, so the arguments and `envs` alone decide
+/// which store the command selects.
+fn run_unmanaged(
+    cwd: &Path,
+    home: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> std::process::Output {
+    let mut command = cargo_bin_cmd!("orbit");
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(cwd)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .envs(envs.iter().copied());
+    command.args(args).assert().get_output().clone()
+}
+
+fn assert_success(output: &std::process::Output, what: &str) {
+    assert!(
+        output.status.success(),
+        "{what} failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The `routine` audit rows in the store under `global_root`, as
+/// `(subcommand, status)` in write order. An absent store has none.
+fn routine_audit_rows(global_root: &Path) -> Vec<(String, String)> {
+    let database = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )
+    .expect("audit database path");
+    if !database.exists() {
+        return Vec::new();
+    }
+    let connection = rusqlite::Connection::open(&database).expect("open audit database");
+    let mut statement = connection
+        .prepare(
+            "SELECT COALESCE(subcommand, ''), status FROM audit_events
+             WHERE command = 'routine' ORDER BY id",
+        )
+        .expect("prepare routine audit query");
+    statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .expect("query routine audit rows")
+        .map(|row| row.expect("routine audit row"))
+        .collect()
 }
 
 #[test]

@@ -124,8 +124,7 @@ pub(super) fn final_recovery_input(
     }
     recovery::evidence::inject_final_recovery_evidence(ctx, &mut input)?;
     if let JobV2StepBody::Target(target) = &step.body {
-        let completion = matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
-            if spec.action == "pr_complete");
+        let completion = target.spec.deterministic_action() == Some("pr_complete");
         let rendered = render_input(
             target.default_input.as_ref(),
             &ctx.input,

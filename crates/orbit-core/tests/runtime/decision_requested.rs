@@ -13,11 +13,14 @@ use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::TaskDecisionSnapshot;
 use orbit_types::task::{
     DECISION_WITHDRAWN_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
-    DecisionRequestState, PluginApply, TaskHistoryEntry, TaskStatus,
+    DecisionRequestState, PluginApply, TaskArtifact, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::automation::members::{MemberAssessment, MemberState, StateMember};
+use orbit_types::workflow::automation::members::{
+    MemberAssessment, MemberAttempt, MemberState, StateMember, StateTriggerKind,
+};
 use orbit_types::workflow::{JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -257,6 +260,70 @@ impl Fixture {
         );
     }
 
+    /// The on-disk bundle of `task`, for damaging it out of band.
+    fn bundle(&self, task: &str) -> PathBuf {
+        use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+        TaskRegistryStore::open(&task_registry_path(&self.runtime.base().global_root()))
+            .unwrap()
+            .canonical_task_bundle_path(&self.runtime.base().workspace_id().unwrap(), task)
+            .unwrap()
+    }
+
+    /// Give `task` an artifact whose blob [`Self::corrupt_bundle`] removes.
+    fn attach_artifact(&self, task: &str) {
+        task::update_task_with_identity(
+            &self.runtime,
+            task,
+            task::TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text("checks/evidence.log", "passed")],
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
+    }
+
+    /// Remove `task`'s artifact blob, so its bundle reads as corrupt.
+    /// Returns the blob path and bytes to repair it with.
+    fn corrupt_bundle(&self, task: &str) -> (PathBuf, Vec<u8>) {
+        let file = task::get_task_artifact_manifest(self.runtime.stored(), task)
+            .unwrap()
+            .remove(0);
+        let path = self.bundle(task).join("artifacts").join(file.blob);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        (path, bytes)
+    }
+
+    /// Leave an undecodable pilot receipt on backlog `task`.
+    fn damage_pilot_evidence(&self, task: &str) {
+        task::update_task_as_human(
+            &self.runtime,
+            task,
+            task::TaskUpdateParams {
+                comment: Some(format!("operation_id={:064x}\n{{\"assessment\":broken", 0)),
+                ..Default::default()
+            },
+            "task-pilot".to_string(),
+        )
+        .unwrap();
+    }
+
+    fn evaluate(
+        &self,
+        dry_run: bool,
+        now: chrono::DateTime<Utc>,
+    ) -> orbit_types::workflow::automation::AutomationDiagnostic {
+        evaluate_routine(
+            &self.automation_runtime(),
+            &decision_routine(),
+            dry_run,
+            now,
+        )
+        .unwrap()
+    }
+
     fn members(&self) -> MemberState {
         self.routine_state().members.unwrap()
     }
@@ -327,7 +394,6 @@ fn decision_routine() -> RoutineDefinition {
 fn claim_pending(fx: &Fixture, member_key: &str, now: chrono::DateTime<Utc>) -> String {
     use orbit_automation::delivery::digest;
     use orbit_store::contract::KeyedJobRunAdmission;
-    use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
 
     let store = fx.runtime.stored().sqlite_store().unwrap();
     let state = fx.routine_state();
@@ -1213,6 +1279,229 @@ fn legacy_task_keyed_assessment_and_stale_records_migrate_cleanly() {
     assert!(due_keys.contains(fresh_req.id.as_str()), "{due:?}");
 }
 
+/// The retained record a member leaves when its attempts are exhausted.
+fn exhausted_record(
+    fx: &Fixture,
+    member: &StateMember,
+    now: chrono::DateTime<Utc>,
+) -> MemberAttempt {
+    MemberAttempt {
+        consumer: fx.routine_state().consumer,
+        kind: StateTriggerKind::DecisionRequested,
+        id: format!("exhausted-{}", member.key),
+        action_key: format!("automation:exhausted-{}:2", member.key),
+        member: member.clone(),
+        members: Vec::new(),
+        attempt: 2,
+        max_attempts: 2,
+        deadline: now,
+        retry_after: now,
+        action_id: None,
+        exhausted: true,
+    }
+}
+
+fn assessment(request_id: &str) -> MemberAssessment {
+    MemberAssessment {
+        input_fingerprint: request_id.into(),
+        resulting_fingerprint: request_id.into(),
+        ready: true,
+        receipt_id: format!("receipt-{request_id}"),
+    }
+}
+
+fn unreadable_tasks_keep_their_indexed_members_while_healthy_requests_dispatch() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+    let corrupt = fx.task();
+    let unreadable = fx.task();
+    let raised = |task: &str, subject: &str| {
+        fx.raise_plugin_request(task, "fixture", subject, "rev-1", now)
+            .id
+    };
+    let pending = raised(&corrupt, "pending");
+    let assessed = raised(&corrupt, "assessed");
+    let withheld = raised(&corrupt, "withheld");
+    let failed = raised(&corrupt, "failed");
+    let pilot = raised(&unreadable, "pilot");
+
+    fx.evaluate(false, now);
+    let mut members = fx.members();
+    for key in [&pending, &assessed, &withheld, &failed, &pilot] {
+        assert!(members.pending.contains_key(key), "{members:?}");
+        assert!(
+            fx.runtime
+                .stored()
+                .stores()
+                .tasks()
+                .decision_request_task_id(key)
+                .unwrap()
+                .is_some(),
+            "the observation indexes the owner"
+        );
+    }
+    members.pending.remove(&assessed);
+    members
+        .assessed
+        .insert(assessed.clone(), assessment(&assessed));
+    members
+        .withheld
+        .insert(withheld.clone(), "held".to_string());
+    let record = exhausted_record(&fx, &members.pending.remove(&failed).unwrap(), now);
+    members.failed.insert(failed.clone(), record);
+    // Attached before the damage, so only the blob removal differs.
+    fx.attach_artifact(&corrupt);
+    fx.seed_members(members.clone());
+
+    fx.corrupt_bundle(&corrupt);
+    fx.damage_pilot_evidence(&unreadable);
+    let healthy = fx.task();
+    let open = raised(&healthy, "healthy");
+
+    // Absorbs the healthy request and keeps every damaged record.
+    fx.evaluate(false, now + Duration::minutes(1));
+    let after = fx.members();
+    assert!(after.pending.contains_key(&open), "{after:?}");
+    for key in [&pending, &withheld, &pilot] {
+        assert_eq!(
+            after.pending.get(key),
+            members.pending.get(key),
+            "{after:?}"
+        );
+    }
+    assert_eq!(after.assessed, members.assessed, "{after:?}");
+    assert_eq!(after.failed, members.failed, "{after:?}");
+    assert_eq!(after.withheld, members.withheld, "{after:?}");
+
+    // The damaged members are due too, and are held out of the batch.
+    let due = fx.evaluate(true, now + Duration::minutes(5));
+    assert_eq!(due.reason, "would_fire", "{due:?}");
+    let keys: Vec<&str> = due.batch.iter().map(|entry| entry.key.as_str()).collect();
+    assert_eq!(keys, [open.as_str()], "{due:?}");
+}
+
+fn unreadable_tasks_keep_their_unindexed_members_until_they_can_be_read() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+    let damaged = fx.task();
+    let healthy = fx.task();
+    fx.attach_artifact(&damaged);
+    let raised = |task: &str, subject: &str| {
+        fx.raise_plugin_request(task, "fixture", subject, "rev-1", now)
+            .id
+    };
+    let pending = raised(&damaged, "pending");
+    let assessed = raised(&damaged, "assessed");
+    let failed = raised(&damaged, "failed");
+    let legacy = raised(&damaged, "legacy");
+    let closed_request = fx.raise_plugin_request(&healthy, "fixture", "closed", "rev-1", now);
+    let closed = closed_request.id.clone();
+    fx.withdraw_plugin_request(&healthy, "fixture", &closed);
+
+    let (blob, bytes) = fx.corrupt_bundle(&damaged);
+    fx.evaluate(false, now - Duration::minutes(5));
+    // Replace the damaged task's owner rows: none of its own keys resolve,
+    // and the closed key gets a second owner, so it must be listed too.
+    let tasks = fx.runtime.stored().stores().tasks();
+    assert!(
+        tasks
+            .record_task_decision_snapshots(&[TaskDecisionSnapshot {
+                task_id: damaged.clone(),
+                stamp: Default::default(),
+                projection_key: String::new(),
+                observed_at: now,
+                requests: vec![closed_request],
+                history: Vec::new(),
+            }])
+            .unwrap()
+    );
+    for key in [&pending, &assessed, &failed, &legacy, &closed] {
+        assert_eq!(tasks.decision_request_task_id(key).unwrap(), None, "{key}");
+    }
+    let source = fx.routine_state().baseline;
+    let member = |key: &str| StateMember {
+        key: key.into(),
+        task_ids: vec![damaged.clone()],
+        fingerprint: key.into(),
+        source: source.clone(),
+        evidence: json!({"task_id": damaged, "request_id": key}),
+        first_seen: now,
+        changed_at: now,
+        crew: None,
+    };
+    let mut members = MemberState::default();
+    members.pending.insert(pending.clone(), member(&pending));
+    members
+        .assessed
+        .insert(assessed.clone(), assessment(&assessed));
+    members
+        .failed
+        .insert(failed.clone(), exhausted_record(&fx, &member(&failed), now));
+    members
+        .assessed
+        .insert(damaged.clone(), assessment(&legacy));
+    let mut seeded = members.clone();
+    seeded.assessed.insert(closed.clone(), assessment(&closed));
+    fx.seed_members(seeded);
+
+    // The closed request is listed, so it retires; the rest cannot be
+    // confirmed closed.
+    fx.evaluate(false, now);
+    let after = fx.members();
+    assert_eq!(after.pending, members.pending, "{after:?}");
+    assert_eq!(after.assessed, members.assessed, "{after:?}");
+    assert_eq!(after.failed, members.failed, "{after:?}");
+
+    std::fs::write(blob, bytes).unwrap();
+    fx.withdraw_plugin_request(&damaged, "fixture", &pending);
+    fx.evaluate(false, now + Duration::minutes(1));
+    let repaired = fx.members();
+    assert!(!repaired.pending.contains_key(&pending), "{repaired:?}");
+    assert!(repaired.assessed.contains_key(&assessed), "{repaired:?}");
+    assert!(repaired.assessed.contains_key(&legacy), "{repaired:?}");
+    assert!(!repaired.assessed.contains_key(&damaged), "{repaired:?}");
+}
+
+fn an_in_flight_notification_settles_when_its_task_becomes_unreadable() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+    let task = fx.task();
+    fx.escalate(&task);
+    let request = fx.raise_request(&task);
+    fx.attach_artifact(&task);
+    let run_id = fire(&fx, &task, &request.id, now);
+    stop_run(&fx, &run_id, JobRunState::Success);
+    let (blob, bytes) = fx.corrupt_bundle(&task);
+
+    // A filesystem failure is not isolated: the evaluation fails. Root reads
+    // any mode, so the denial is only provable as another user.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&blob, bytes).unwrap();
+        std::fs::set_permissions(&blob, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&blob).is_err() {
+            let error = evaluate_routine(
+                &fx.automation_runtime(),
+                &decision_routine(),
+                false,
+                now + Duration::minutes(4),
+            )
+            .unwrap_err();
+            assert!(fx.members().active.is_some(), "{error}");
+        }
+        std::fs::remove_file(&blob).unwrap();
+    }
+
+    fx.evaluate(false, now + Duration::minutes(5));
+    let members = fx.members();
+    assert!(members.active.is_none(), "{members:?}");
+    assert!(members.assessed.contains_key(&request.id), "{members:?}");
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     an_open_request_fires_once_per_binding_and_does_not_refire,
@@ -1227,4 +1516,7 @@ crate::scenario_table!(
     plugin_requests_on_in_progress_and_backlog_tasks_respect_status_scope,
     legacy_task_keyed_pending_member_rekeys_and_preserves_debounce,
     legacy_task_keyed_assessment_and_stale_records_migrate_cleanly,
+    unreadable_tasks_keep_their_indexed_members_while_healthy_requests_dispatch,
+    unreadable_tasks_keep_their_unindexed_members_until_they_can_be_read,
+    an_in_flight_notification_settles_when_its_task_becomes_unreadable,
 );

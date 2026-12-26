@@ -87,10 +87,12 @@ pub fn provider_supports_continuity(provider: Provider) -> bool {
 /// is what every provider without a named arm needs.
 pub fn normalize_cli_stdout<'a>(provider: Provider, stdout: &'a [u8]) -> Cow<'a, [u8]> {
     match provider {
-        // [ORB-14696] Claude's message stream reduces to its terminal
-        // `result`, the document `--output-format json` printed, so per-message
-        // usage is never summed into the run's totals.
-        Provider::Claude => claude::project_claude_response(stdout)
+        // [ORB-14696] Claude's message stream reduces to its `result` frames
+        // so per-message usage is never summed into the run's totals. When a
+        // multi-result stream carries `model_usage_since_last_result`, all
+        // `result` frames stay so trace extraction sums each result's delta;
+        // otherwise only the terminal `result` stays.
+        Provider::Claude => claude::normalize_claude_stdout(stdout)
             .map_or_else(|| Cow::Borrowed(stdout), Cow::Owned),
         Provider::Copilot => Cow::Owned(copilot::normalize_copilot_stdout(stdout)),
         Provider::Antigravity => Cow::Owned(antigravity::normalize_antigravity_stdout(stdout)),
@@ -166,8 +168,12 @@ pub fn project_cli_response<'a>(provider: Provider, stdout: &'a [u8]) -> Cow<'a,
         // failed terminal's text is failure prose for diagnostics, never an
         // envelope.
         Provider::Muse => Cow::Owned(muse::project_muse_response(stdout)),
-        Provider::Claude
-        | Provider::Gemini
+        // [ORB-14696] Claude's answer projection always keeps only the
+        // terminal `result` frame, even when trace normalization retained
+        // earlier `result` frames to sum `model_usage_since_last_result`.
+        Provider::Claude => claude::project_claude_response(stdout)
+            .map_or_else(|| Cow::Borrowed(stdout), Cow::Owned),
+        Provider::Gemini
         | Provider::Ollama
         | Provider::OpenaiCompat
         | Provider::Antigravity

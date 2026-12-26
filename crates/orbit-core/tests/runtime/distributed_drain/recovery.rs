@@ -1,9 +1,10 @@
 //! Final recovery of claimed leaves.
 
 use orbit_core::app::task;
+use orbit_core::unit::distributed::SettlementOutcome;
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
-use orbit_store::contract::ClaimFinalRecovery;
-use orbit_types::workflow::ShipMode;
+use orbit_store::contract::{ClaimFinalRecovery, ClaimSettlementKind};
+use orbit_types::workflow::{ClaimFailureClass, ShipMode};
 
 use super::*;
 
@@ -1456,6 +1457,7 @@ fn claimed_complete_no_diff_uses_the_configured_delivery_base() {
     local_delivery_uses_the_local_branch_and_does_not_fetch();
     a_moved_failure_revision_is_refused_without_a_fetch();
     an_absorbed_sync_base_failure_completes_to_review_through_settlement();
+    an_escalated_final_recovery_settlement_still_counts_as_failure();
     a_sync_base_conflict_without_a_no_diff_decision_still_releases();
 }
 
@@ -1543,6 +1545,18 @@ fn pr_evidence_absent_from_the_remote_is_refused_after_one_refresh() {
         "the one fetch updates the tracking ref to the remote and no further"
     );
     assert_checkout_unchanged(&repo, &before);
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap();
+    let [record] = settlements.as_slice() else {
+        panic!("expected one refused CompleteNoDiff settlement: {settlements:?}");
+    };
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Fail));
+    assert_eq!(record.evidence, "final_recovery");
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Candidate));
+    assert_eq!(record.accounting.outcome, SettlementOutcome::Failure);
+    assert!(record.accounting.counts_as_failure);
+    assert_eq!(record.accounting.reason, "candidate_failure");
 }
 
 fn pr_missing_ref_or_remote_is_refused_without_a_fetch() {
@@ -1797,6 +1811,153 @@ fn an_absorbed_sync_base_failure_completes_to_review_through_settlement() {
         comment_text(&applied).contains("outcome=completed status=review"),
         "{applied:#}"
     );
+    let history = task::get_task_history(pair.wire.owner.stored(), &task).unwrap();
+    assert!(
+        history.iter().any(|entry| {
+            entry.event == "final_recovery_completed"
+                && entry.transition_run_id() == Some(leaf.as_str())
+        }),
+        "owner history recorded final_recovery_completed for {leaf}: {history:#?}"
+    );
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap();
+    let [record] = settlements.as_slice() else {
+        panic!("expected one verified CompleteNoDiff settlement: {settlements:?}");
+    };
+    assert_eq!(record.leaf_run_id.as_deref(), Some(leaf.as_str()));
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Fail));
+    assert_eq!(record.evidence, "final_recovery");
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Candidate));
+    assert_eq!(record.accounting.outcome, SettlementOutcome::CompleteNoDiff);
+    assert!(!record.accounting.counts_as_failure);
+    assert_eq!(record.accounting.reason, "final_recovery_completed");
+    assert_eq!(
+        serde_json::to_value(record).unwrap()["accounting"],
+        json!({
+            "outcome": "complete_no_diff",
+            "counts_as_failure": false,
+            "reason": "final_recovery_completed",
+        })
+    );
+    assert_eq!(
+        pair.owner_status(&task),
+        "review",
+        "settlement accounting is read-only and keeps the task in review"
+    );
+}
+
+/// An ordinary `escalate` `final_recovery` settlement has no owner-verified
+/// `final_recovery_completed` entry for its leaf run id and stays a counted
+/// `candidate_failure`, even if a later claim on the same task completes via
+/// `CompleteNoDiff`.
+fn an_escalated_final_recovery_settlement_still_counts_as_failure() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, first_leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(&first_leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(&first_leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(first_leaf.clone(), run.job_id, json!({}))
+        });
+    state.final_recovery = Some(FinalRecoveryCheckpoint {
+        fault: Default::default(),
+        key: FinalRecoveryKey {
+            run_id: first_leaf.clone(),
+            attempt: 1,
+        },
+        failed_step_id: "implement".into(),
+        task_id: task.clone(),
+        observed: None,
+        repair_commit: None,
+        resume_context: None,
+        base_ref: Some(DELIVERY_BASE.into()),
+        admitted_at: Utc::now(),
+        decision: Some(FinalRecoveryDecision::Escalate {
+            diagnosis: "candidate build failed deterministically".into(),
+            human_action: "inspect the failure and requeue".into(),
+            summary: Some("candidate build failed".into()),
+            act: None,
+        }),
+        outcome: Some(FinalRecoveryCheckpointOutcome::Settled {
+            detail: "recorded for the claim settlement".into(),
+        }),
+    });
+    orbit_core::app::run::write_run_state(pair.follower.stored(), &first_leaf, &state).unwrap();
+    pair.leaf_fails_with(&first_leaf, "implement failed");
+    pair.pass(&drain);
+
+    assert_eq!(pair.owner_status(&task), "blocked");
+    let first_settlement =
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.leaf_run_id.as_deref() == Some(first_leaf.as_str()))
+            .expect("escalated leaf settlement");
+    assert_eq!(first_settlement.kind, Some(ClaimSettlementKind::Fail));
+    assert_eq!(first_settlement.evidence, "final_recovery");
+    assert_eq!(
+        first_settlement.failure_class,
+        Some(ClaimFailureClass::Candidate)
+    );
+    assert_eq!(
+        first_settlement.accounting.outcome,
+        SettlementOutcome::Failure
+    );
+    assert!(first_settlement.accounting.counts_as_failure);
+    assert_eq!(first_settlement.accounting.reason, "candidate_failure");
+
+    // A later claim on the same task completes via owner-verified CompleteNoDiff;
+    // the earlier escalated claim must remain counted as a failure because
+    // `final_recovery_completed` is matched by bound leaf run id.
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "retry on updated base",
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        None,
+    )
+    .expect("requeue escalated task");
+    let second_leaf = pair.running_leaf(&drain, 1);
+    assert_eq!(pair.claimed_task(&second_leaf), task);
+    settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &second_leaf,
+        &task,
+        Some(&evidence),
+        "[candidate_absorbed] git_rebase: conflict recovery left 'orbit/claimed-candidate' on \
+         base 'agent-main' with no candidate commit",
+    );
+    assert_eq!(pair.owner_status(&task), "review");
+    let all =
+        orbit_core::unit::distributed::leaf_settlements(pair.wire.owner.stored(), None, false)
+            .unwrap();
+    let first = all
+        .iter()
+        .find(|row| row.leaf_run_id.as_deref() == Some(first_leaf.as_str()))
+        .expect("first claim settlement");
+    let second = all
+        .iter()
+        .find(|row| row.leaf_run_id.as_deref() == Some(second_leaf.as_str()))
+        .expect("second claim settlement");
+    assert_eq!(first.accounting.outcome, SettlementOutcome::Failure);
+    assert!(first.accounting.counts_as_failure);
+    assert_eq!(first.accounting.reason, "candidate_failure");
+    assert_eq!(second.accounting.outcome, SettlementOutcome::CompleteNoDiff);
+    assert!(!second.accounting.counts_as_failure);
+    assert_eq!(second.accounting.reason, "final_recovery_completed");
 }
 
 /// [ORB-32229] A genuine `sync_base` conflict, with no no-diff decision, keeps

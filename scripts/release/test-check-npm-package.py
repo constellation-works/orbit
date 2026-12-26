@@ -2,9 +2,13 @@
 """Regression: a packed npm archive must contain exactly the runtime files."""
 import importlib.util
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
 
 SCRIPTS = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("check_npm_package", SCRIPTS / "check_npm_package.py")
@@ -31,18 +35,14 @@ class InspectArchiveTests(unittest.TestCase):
         return archive
 
     def test_extra_packed_file_is_rejected(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             archive = self.build(root, extra=True)
             with self.assertRaisesRegex(ValueError, "unexpected packed runtime files"):
                 MODULE.inspect_archive(root, archive)
 
     def test_exact_runtime_files_are_accepted(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             archive = self.build(root)
             files = MODULE.inspect_archive(root, archive)

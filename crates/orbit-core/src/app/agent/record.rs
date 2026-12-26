@@ -7,14 +7,14 @@
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
-    FINAL_RECOVERY_DECIDED_EVENT, TaskDecision, TaskDocumentKind, TaskHistoryEntry, TaskStatus,
+    FINAL_RECOVERY_DECIDED_EVENT, PullRequestDeliveryEvidence, TaskDecision, TaskDocumentKind,
+    TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::handoff::LandingCompletedNote;
 use orbit_types::workflow::{RecoveryFault, TASK_BLOCKED_BY_AGENT_EVENT};
 use serde::{Deserialize, Serialize};
 
 use crate::app::codebase::{BlockCause, SettledFailure, actor_kind, classify_block};
-use crate::app::task::pull_request_delivery;
 
 /// Status events that start an implementation run: worktree setup, a claim's
 /// pull, or a resumed run's readmission.
@@ -301,14 +301,15 @@ pub(in crate::app::agent) fn landing_pr(history: &[TaskHistoryEntry]) -> Option<
                 Some(TaskDecision::ExternalMergeSettled(evidence)) => {
                     return evidence.is_valid().then(|| evidence.pr_number.to_string());
                 }
-                Some(TaskDecision::PullRequestDelivered(evidence)) => {
-                    return (evidence.pr_number > 0).then(|| evidence.pr_number.to_string());
+                Some(TaskDecision::PullRequestDelivered(_)) => {
+                    return PullRequestDeliveryEvidence::from_history_entry(entry)
+                        .map(|evidence| evidence.pr_number.to_string());
                 }
                 Some(_) => return None,
                 None => {}
             }
             LandingCompletedNote::pr_number_from_entry(entry)
-                .or_else(|| untyped_completion_pr(entry.note.as_deref()?))
+                .or_else(|| untyped_completion_pr(entry))
         })
 }
 
@@ -318,7 +319,8 @@ pub(in crate::app::agent) fn landing_pr(history: &[TaskHistoryEntry]) -> Option<
 /// #<n> merged as <sha>`. The whole note must have that shape, so the same
 /// words quoted in another note give nothing.
 // compat-until: 2027-01-23 (ORB-40898)
-fn untyped_completion_pr(note: &str) -> Option<String> {
+fn untyped_completion_pr(entry: &TaskHistoryEntry) -> Option<String> {
+    let note = entry.note.as_deref()?;
     let authorized = note
         .rsplit_once("; delivered by pull request #")?
         .0
@@ -330,7 +332,8 @@ fn untyped_completion_pr(note: &str) -> Option<String> {
     if run.is_empty() || run.contains(char::is_whitespace) {
         return None;
     }
-    pull_request_delivery(note).map(|(number, _)| number.to_string())
+    PullRequestDeliveryEvidence::from_history_entry(entry)
+        .map(|evidence| evidence.pr_number.to_string())
 }
 
 pub(in crate::app::agent) fn leading_digits(text: &str) -> &str {

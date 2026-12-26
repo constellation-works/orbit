@@ -51,6 +51,18 @@ pub(in crate::app::run::record) struct CancellationRequest<'a> {
     pub keep_candidate: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::app::run::record) enum CancelChildSettlement {
+    Settle { depth: usize },
+    DoNotSettle,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::app::run::record) struct CancelSignal<'a> {
+    pub attempted: bool,
+    pub outcome: Option<&'a str>,
+}
+
 #[cfg(unix)]
 struct ActiveCancellation {
     request_id: String,
@@ -84,16 +96,7 @@ pub(in crate::app::run) fn cancel_job_run_for_task_close(
 }
 
 pub fn cancel_job_run(rt: &Run, run_id: &str) -> Result<JobRunCancelResult, OrbitError> {
-    cancel_job_run_with_context(rt, run_id, "system", "runtime")
-}
-
-pub(crate) fn cancel_job_run_with_context(
-    rt: &Run,
-    run_id: &str,
-    actor: &str,
-    source: &str,
-) -> Result<JobRunCancelResult, OrbitError> {
-    cancel_job_run_with_reason(rt, run_id, actor, source, None)
+    cancel_job_run_with_reason(rt, run_id, "system", "runtime", None)
 }
 
 /// Cancel a run and preserve the requesting surface and optional reason in
@@ -198,10 +201,13 @@ where
     let run = get_job_run_backend(rt.stored(), run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let request_id = audit_execution_id("cancel");
-    let reason = request
-        .reason
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty());
+    let request = CancellationRequest {
+        reason: request
+            .reason
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty()),
+        ..request
+    };
 
     if run.state.is_terminal() {
         record_cancellation_request(
@@ -210,7 +216,7 @@ where
             &request_id,
             request.actor,
             request.source,
-            reason,
+            request.reason,
             request.block_task,
         )?;
         record_cancellation_completion(
@@ -242,19 +248,10 @@ where
         &request_id,
         request.actor,
         request.source,
-        reason,
+        request.reason,
         request.block_task,
     )?;
-    let provenance = RunCancellationProvenance::new(request.actor, request.source, reason);
-    persist_task_cancellation_policy(
-        rt.stored(),
-        &run,
-        TaskCancellationPolicy {
-            block: request.block_task,
-            note: cancellation_note(&provenance.actor, provenance.reason.as_deref()),
-            provenance: Some(provenance),
-        },
-    )?;
+    persist_task_cancellation_policy(rt.stored(), &run, task_cancellation_policy(request))?;
     #[cfg(unix)]
     let step_children = StepChildren::bind(rt.stored(), &run.run_id);
     let signal_attempted = run.pid.is_some()
@@ -365,7 +362,7 @@ where
     let duration_ms = run
         .started_at
         .map(|s| now.signed_duration_since(s).num_milliseconds().max(0) as u64);
-    let diagnostic = cancellation_note(request.actor, reason);
+    let diagnostic = cancellation_note(request.actor, request.reason);
     finalize_job_run_with_reservation_cleanup_and_diagnostic(
         rt,
         run_id,
@@ -414,37 +411,17 @@ where
             run_id, detail
         )));
     }
-    record_run_cancelled_audit(
-        rt.stored(),
+    record_cancelled_run(
+        rt,
         &cancelled_run,
         &request_id,
-        request.actor,
-        request.source,
-        reason,
+        request,
         run.state,
-    )?;
-    mark_cancelled_pipeline_state(rt.stored(), &cancelled_run)?;
-    settle_child_dispatches_on_cancel(rt, &cancelled_run, request, depth)?;
-    crate::runtime::record_event(
-        rt.base(),
-        OrbitEvent::JobRunCancelled {
-            job_id: run.job_id.clone(),
-            run_id: run_id.to_string(),
-            previous_state: Some(run.state.to_string()),
-            final_state: Some(JobRunState::Cancelled.to_string()),
-            actor: Some(request.actor.to_string()),
-            source: Some(request.source.to_string()),
-            signal_attempted: Some(signal_attempted),
-            signal_outcome: signal_outcome.clone(),
+        CancelChildSettlement::Settle { depth },
+        CancelSignal {
+            attempted: signal_attempted,
+            outcome: signal_outcome.as_deref(),
         },
-    )?;
-    record_cancellation_completion(
-        rt.stored(),
-        &cancelled_run,
-        &request_id,
-        "cancelled",
-        signal_outcome.as_deref(),
-        None,
     )?;
     Ok(cancellation_result(
         &run,
@@ -456,6 +433,54 @@ where
         request.source,
     )
     .with_providers_stopped(providers_stopped))
+}
+
+/// Record the durable audit, pipeline state, optional child dispatch
+/// settlement, event and completion audit for a run that just became
+/// `cancelled`, in that order.
+pub(in crate::app::run::record) fn record_cancelled_run(
+    rt: &Run,
+    cancelled: &JobRun,
+    request_id: &str,
+    request: CancellationRequest<'_>,
+    previous_state: JobRunState,
+    child_settlement: CancelChildSettlement,
+    signal: CancelSignal<'_>,
+) -> Result<(), OrbitError> {
+    record_run_cancelled_audit(
+        rt.stored(),
+        cancelled,
+        request_id,
+        request.actor,
+        request.source,
+        request.reason,
+        previous_state,
+    )?;
+    mark_cancelled_pipeline_state(rt.stored(), cancelled)?;
+    if let CancelChildSettlement::Settle { depth } = child_settlement {
+        settle_child_dispatches_on_cancel(rt, cancelled, request, depth)?;
+    }
+    crate::runtime::record_event(
+        rt.base(),
+        OrbitEvent::JobRunCancelled {
+            job_id: cancelled.job_id.clone(),
+            run_id: cancelled.run_id.clone(),
+            previous_state: Some(previous_state.to_string()),
+            final_state: Some(JobRunState::Cancelled.to_string()),
+            actor: Some(request.actor.to_string()),
+            source: Some(request.source.to_string()),
+            signal_attempted: Some(signal.attempted),
+            signal_outcome: signal.outcome.map(str::to_string),
+        },
+    )?;
+    record_cancellation_completion(
+        rt.stored(),
+        cancelled,
+        request_id,
+        "cancelled",
+        signal.outcome,
+        None,
+    )
 }
 
 /// Stop the provider children `run` still has open on its audit trail and
@@ -533,6 +558,17 @@ pub fn delete_job_run(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
             run_id: run_id.to_string(),
         },
     )
+}
+
+pub(in crate::app::run::record) fn task_cancellation_policy(
+    request: CancellationRequest<'_>,
+) -> TaskCancellationPolicy {
+    let provenance = RunCancellationProvenance::new(request.actor, request.source, request.reason);
+    TaskCancellationPolicy {
+        block: request.block_task,
+        note: cancellation_note(&provenance.actor, provenance.reason.as_deref()),
+        provenance: Some(provenance),
+    }
 }
 
 pub(in crate::app::run::record) fn cancellation_note(actor: &str, reason: Option<&str>) -> String {

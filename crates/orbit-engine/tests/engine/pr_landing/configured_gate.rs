@@ -12,6 +12,22 @@ const PROTECTION_WITHOUT_CHECKS: &str = r#"{
     "required_signatures":{"enabled":false}
 }"#;
 
+/// A last base read the forge loses, its diagnostic, and whether quota lost it.
+pub(super) const LOST_BASE_READS: [(&str, &str, bool); 4] = [
+    ("lose_base_reread", "base could not be read again", false),
+    (
+        "lose_policy_reread",
+        "base policy could not be read again",
+        false,
+    ),
+    ("throttle_base_reread", "base could not be read again", true),
+    (
+        "throttle_policy_reread",
+        "base policy could not be read again",
+        true,
+    ),
+];
+
 const UBUNTU: &str = "ci (ubuntu-latest)";
 
 const MACOS: &str = "ci (macos-latest)";
@@ -806,7 +822,11 @@ fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
                 ("advance+policy", "changed its required-check policy"),
                 ("omit_base_tip", "did not report the tip of base"),
                 ("fail_base_reread", "base could not be read again"),
-                ("fail_policy_reread", "base policy could not be read again"),
+                ("deny_policy_reread", "base policy could not be read again"),
+                (
+                    "missing_rules_reread",
+                    "base policy could not be read again",
+                ),
             ] {
                 let (fx, host) = opened(sandbox);
                 plant(&fx, std::slice::from_ref(&passed), None, Some(&protection));
@@ -882,6 +902,161 @@ fn a_base_that_moves_after_the_verdict_refuses_the_merge() {
             let completed =
                 finish(&fx, &host, 30).unwrap_or_else(|error| panic!("unchanged base: {error}"));
             expect_landed(&fx, &host, &completed, "unchanged base");
+        },
+    );
+}
+
+/// A last base read lost to transport or quota saw no change, so completion
+/// reports an unavailable observation and sends no merge.
+#[test]
+fn a_last_base_read_lost_before_the_merge_is_unavailable_not_stale() {
+    isolated(
+        "configured_gate::a_last_base_read_lost_before_the_merge_is_unavailable_not_stale",
+        |sandbox| {
+            let passed = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
+            for (case, needle, quota) in LOST_BASE_READS {
+                let (fx, host) = opened(sandbox);
+                plant(
+                    &fx,
+                    std::slice::from_ref(&passed),
+                    None,
+                    Some(&classic(&["ci"])),
+                );
+                fx.write_forge("move-base", case);
+                let error = finish(&fx, &host, 30).expect_err(case);
+                if quota {
+                    assert!(
+                        matches!(
+                            error,
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                ..
+                            }
+                        ),
+                        "{case}: {error:?}"
+                    );
+                } else {
+                    assert_eq!(
+                        error.private_vcs_failure().map(|failure| failure.class),
+                        Some(PrivateVcsFailureClass::CompletionObservationUnavailable),
+                        "{case}: {error:?}"
+                    );
+                }
+                expect_refusal(
+                    &fx,
+                    &host,
+                    &error,
+                    &["completion_observation_unavailable", needle],
+                    case,
+                );
+                assert!(
+                    !error.to_string().contains("delivery_evidence_stale"),
+                    "{case}: {error}"
+                );
+                assert!(fx.merge_requests().is_empty(), "{case}: no merge was sent");
+            }
+        },
+    );
+}
+
+/// Expire the completion deadline during the `occurrence`-th `label` read:
+/// the probe moves the prerequisite clock past the 30-second budget once
+/// that read completes, so the read answers as a budget expiry.
+fn expire_on_nth_read(
+    host: &DeliveryHost,
+    input: &Value,
+    label: &str,
+    occurrence: u32,
+    case: &str,
+) -> OrbitError {
+    const START: u64 = 1_000_000;
+    let clock = std::rc::Rc::new(std::cell::Cell::new(START));
+    let sampled = std::rc::Rc::clone(&clock);
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let counted = std::rc::Rc::clone(&reads);
+    let observed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&observed);
+    let expected_label = label.to_owned();
+    let result = orbit_engine::test_support::with_prerequisite_clock(
+        move || sampled.get(),
+        move |actual, _| {
+            if actual == expected_label {
+                counted.set(counted.get() + 1);
+                if counted.get() == occurrence {
+                    seen.set(true);
+                    clock.set(START + 60_000);
+                }
+            }
+        },
+        || action(host, "pr_complete", input),
+    );
+    assert!(
+        observed.get(),
+        "{case}: {label} read #{occurrence} carries the deadline"
+    );
+    result.expect_err(case)
+}
+
+/// The final base rereads before the merge carry the completion deadline:
+/// expiry during either one holds as `delivery_completion_budget_expired`
+/// and sends no merge, never as stale evidence. The landing verdict reads
+/// are the first GraphQL and branch-rules reads; the rereads before the
+/// merge are the second each.
+#[test]
+fn a_last_base_read_deadline_expiry_is_budget_expired_not_stale() {
+    isolated(
+        "configured_gate::a_last_base_read_deadline_expiry_is_budget_expired_not_stale",
+        |sandbox| {
+            let passed = rollup(&[run("ci", "COMPLETED", "SUCCESS")]);
+            for (case, label, needle) in [
+                (
+                    "base reread",
+                    "PR required checks",
+                    "base could not be read again",
+                ),
+                (
+                    "policy reread",
+                    "PR branch rules",
+                    "base policy could not be read again",
+                ),
+            ] {
+                let (fx, host) = opened(sandbox);
+                plant(
+                    &fx,
+                    std::slice::from_ref(&passed),
+                    None,
+                    Some(&classic(&["ci"])),
+                );
+                let mut input = fx.complete_ungated_input();
+                input["max_wait_seconds"] = json!(30);
+                let error = expire_on_nth_read(&host, &input, label, 2, case);
+                assert!(
+                    matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CompletionBudgetExpired,
+                            ..
+                        }
+                    ),
+                    "{case}: expected CompletionBudgetExpired hold, got {error:?}"
+                );
+                expect_refusal(
+                    &fx,
+                    &host,
+                    &error,
+                    &[
+                        "delivery_completion_budget_expired",
+                        needle,
+                        "no merge was sent",
+                    ],
+                    case,
+                );
+                assert!(
+                    !error.to_string().contains("delivery_evidence_stale"),
+                    "{case}: {error}"
+                );
+                assert!(fx.merge_requests().is_empty(), "{case}: no merge was sent");
+            }
         },
     );
 }

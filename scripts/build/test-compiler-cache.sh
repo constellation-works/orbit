@@ -714,9 +714,13 @@ grep -Fq 'host compiler cache is disabled' "$ns_out" \
 ns_diagnostic_bin="$TMP/ns-diagnostic-bin"
 mkdir -p "$ns_diagnostic_bin"
 ln -s "$NS_REAL_PYTHON" "$ns_diagnostic_bin/python3"
-mkdir -p "$ROOT/.orbit/tmp"
-ns_fixture_root="$(mktemp -d "$ROOT/.orbit/tmp/compiler-cache-ns.XXXXXX")"
-trap 'rm -rf "$TMP" "$ns_fixture_root"' EXIT
+# The fixtures sit under another Cargo workspace, as they do when a benchmark runs
+# from a checkout, so the probe packages must declare their own. That host is a
+# stand-in: docs/standards/check.sh walks the real checkout beside this suite.
+ns_host_checkout="$TMP/ns-host-checkout"
+ns_fixture_root="$ns_host_checkout/.orbit/tmp/compiler-cache-ns"
+mkdir -p "$ns_fixture_root"
+printf '[workspace]\nmembers = []\n' > "$ns_host_checkout/Cargo.toml"
 cat > "$ns_diagnostic_bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == generate-lockfile ]]; then

@@ -4,6 +4,7 @@ use orbit_types::task::{
     ArtifactManifestFileV2, ExternalRef, Task, TaskArtifact, TaskComment, TaskHistoryEntry,
     TaskStatus, is_valid_orb_task_id,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
@@ -49,7 +50,7 @@ pub(crate) fn observe_task(rt: &Stored, id: &str) -> Result<Task, OrbitError> {
 /// writes to, its own workspace only. The resolution never falls back to
 /// another host, never accepts a caller-supplied owner, and never mutates
 /// the prerequisite's workspace.
-pub fn resolve_dependency_task(
+pub(crate) fn resolve_dependency_task(
     rt: &Stored,
     id: &str,
 ) -> Result<RegisteredTaskResolution, OrbitError> {
@@ -60,7 +61,7 @@ pub fn resolve_dependency_task(
 /// resolved registry-aware like admission: this workspace's store
 /// first, then the registered owner of a foreign task. Missing and
 /// unfinished targets are not done.
-pub fn warning_prerequisite_is_done(rt: &Stored, id: &str) -> bool {
+pub(crate) fn warning_prerequisite_is_done(rt: &Stored, id: &str) -> bool {
     matches!(get_task(rt, id), Ok(found) if found.status == TaskStatus::Done)
         || matches!(
             get_dependency_task(rt, id),
@@ -157,6 +158,19 @@ pub fn get_task_history(rt: &Stored, id: &str) -> Result<Vec<TaskHistoryEntry>, 
     rt.task().history(id)
 }
 
+/// `history` when the caller already loaded it; otherwise task `id`'s
+/// history, read from the store.
+pub(crate) fn given_or_read_history<'a>(
+    rt: &Stored,
+    id: &str,
+    history: Option<&'a [TaskHistoryEntry]>,
+) -> Result<Cow<'a, [TaskHistoryEntry]>, OrbitError> {
+    Ok(match history {
+        Some(history) => Cow::Borrowed(history),
+        None => Cow::Owned(get_task_history(rt, id)?),
+    })
+}
+
 /// Read the history of each listed task in request order, checking
 /// partition settledness once per batch rather than per task. A worker
 /// still reads each history through its owner.
@@ -209,7 +223,7 @@ pub fn list_task_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
 /// same newest-first order. The store selects them from its index after
 /// the same single freshness pass, so the cost follows the tagged tasks,
 /// not the workspace. An empty `tags` selects nothing.
-pub fn list_task_metadata_with_any_tag(
+pub(crate) fn list_task_metadata_with_any_tag(
     rt: &Stored,
     tags: &BTreeSet<String>,
 ) -> Result<Vec<Task>, OrbitError> {
@@ -222,7 +236,10 @@ pub fn list_task_metadata_with_any_tag(
 /// [`list_task_metadata`] narrowed to the tasks carrying all of `tags`
 /// (matched case-insensitively, as tag filters are), in the same newest-first
 /// order. An empty `tags` returns [`list_task_metadata`].
-pub fn list_task_metadata_by_tags(rt: &Stored, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
+pub(crate) fn list_task_metadata_by_tags(
+    rt: &Stored,
+    tags: &[String],
+) -> Result<Vec<Task>, OrbitError> {
     let normalized = orbit_types::task::normalize_task_tags(tags.to_vec());
     if normalized.is_empty() {
         return list_task_metadata(rt);
@@ -258,7 +275,7 @@ pub fn list_task_metadata_for_ids(
 /// display labels: no commit-boundary section or recovery, so a held
 /// task writer never stalls the read. An id whose bundle is in flight is
 /// absent. Never an admission or mutation precondition.
-pub fn observe_task_metadata_for_ids(
+pub(crate) fn observe_task_metadata_for_ids(
     rt: &Stored,
     ids: &BTreeSet<String>,
 ) -> Result<Vec<Task>, OrbitError> {
@@ -283,7 +300,7 @@ pub(crate) fn task_lifecycle_stamps_matching(
 /// The requirement includes the assigned crew's executor `host_os`, or
 /// the default when no supported pool can run it. A drain reports these,
 /// so one that starts nothing does not read as an empty backlog.
-pub fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
+fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
     let limits = rt.host().executor_host_os_limits()?;
     let pools = TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?;
     let mut waits = Vec::new();
@@ -299,7 +316,7 @@ pub fn host_os_backlog_waits(rt: &Run) -> Result<Vec<String>, OrbitError> {
     Ok(waits)
 }
 
-/// [`host_os_backlog_waits`] as one drain-start warning, or `None`
+/// `host_os_backlog_waits` as one drain-start warning, or `None`
 /// when this host can start every backlog task (or the backlog cannot be
 /// read, which the drain itself reports).
 pub fn host_os_backlog_warning(rt: &Run) -> Option<String> {
@@ -381,7 +398,7 @@ pub fn dependency_status_index<'a>(
 
 /// [`dependency_status_index`] for display: the registry's global
 /// projection read outside the commit boundary.
-pub fn observe_dependency_status_index<'a>(
+pub(crate) fn observe_dependency_status_index<'a>(
     rt: &Stored,
     tasks: impl IntoIterator<Item = &'a Task>,
 ) -> Result<BTreeMap<String, orbit_types::task::TaskStatus>, OrbitError> {
@@ -436,7 +453,7 @@ pub fn satisfy_completed_archived_dependencies<'a>(
 }
 
 /// Status history of a dependency target, read through its registered
-/// owner like [`resolve_dependency_task`].
+/// owner like `resolve_dependency_task`.
 pub fn dependency_history(
     rt: &Stored,
     id: &str,

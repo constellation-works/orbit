@@ -1659,6 +1659,398 @@ fn a_success_envelope_under_a_nonzero_exit_stays_rejected_with_its_usage() {
     assert_eq!(invocation_trace(&outcome).usage.output, 42);
 }
 
+// [ORB-41744] When Claude's `modelUsage` totals exceed the per-request usage
+// captured on stdout:
+// 1. With complete per-request capture (`long_prompt_requests = Some(...)`),
+//    `derive_cost_usd` prices all `modelUsage` tokens at base rates and adds
+//    the tier premium for each captured long request (returning `Some`, not
+//    `None`, while uncaptured requests carry no tier premium of their own).
+// 2. Without per-request capture (`long_prompt_requests = None`, e.g. JSON-only
+//    or truncated output), crossing the 100,001-token prompt threshold in
+//    `modelUsage` leaves Haiku 5.5 without a derived cost (`None`), whereas the
+//    smaller partial `usage` total below the threshold previously priced at
+//    base rates.
+fn claude_long_prompt_pricing_when_model_usage_exceeds_captured_requests() {
+    let at: DateTime<Utc> = "2026-11-10T00:00:00Z".parse().unwrap();
+    let recorded = include_str!(
+        "../../../orbit-agent/tests/provider_invocation/fixtures/claude_final_usage.jsonl"
+    );
+    let mut frames: Vec<Value> = recorded
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+
+    // Expand `modelUsage` beyond both `usage` and the single captured request
+    // (simulating subagent tokens present in `modelUsage` but absent from the
+    // main-turn stream events).
+    let expected_total = TokenUsage {
+        input: 1_002,
+        cache_read: 502_438,
+        cache_create: 10_000,
+        cache_create_1h: 450_090,
+        output: 24_159,
+    };
+    let captured_request = TokenUsage {
+        input: 2,
+        cache_read: 2_438,
+        cache_create: 0,
+        cache_create_1h: 360_090,
+        output: 14_159,
+    };
+    let expanded_model = json!({
+        "inputTokens": expected_total.input,
+        "outputTokens": expected_total.output,
+        "thinkingTokens": 3_000,
+        "cacheReadInputTokens": expected_total.cache_read,
+        "cacheCreationInputTokens": expected_total.cache_create + expected_total.cache_create_1h,
+        "cacheCreationEphemeral5mInputTokens": expected_total.cache_create,
+        "cacheCreationEphemeral1hInputTokens": expected_total.cache_create_1h,
+        "costUSD": 0.50,
+    });
+    frames.last_mut().unwrap()["modelUsage"]["claude-haiku-5-5"] = expanded_model.clone();
+    frames.last_mut().unwrap()["model_usage_since_last_result"]["claude-haiku-5-5"] =
+        expanded_model;
+    let stream_stdout = frames
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (stream_outcome, _) = dispatch("claude", Provider::Claude, &stream_stdout, &[]);
+    assert!(stream_outcome.success, "{:?}", stream_outcome.message);
+    let stream_trace = invocation_trace(&stream_outcome);
+    assert_eq!(stream_trace.usage, expected_total);
+    assert_eq!(
+        stream_trace.long_prompt_requests,
+        Some(vec![captured_request.clone()])
+    );
+
+    let derived = derive_cost_usd(
+        "claude-haiku-5-5",
+        at,
+        &stream_trace.usage,
+        stream_trace.long_prompt_requests.as_deref(),
+    )
+    .expect("complete per-request capture still derives a cost when modelUsage exceeds it");
+    let base_of_total = derive_cost_usd("claude-haiku-5-5", at, &expected_total, Some(&[]))
+        .expect("base cost of full modelUsage total");
+    let captured_with_tier = derive_cost_usd(
+        "claude-haiku-5-5",
+        at,
+        &captured_request,
+        Some(std::slice::from_ref(&captured_request)),
+    )
+    .expect("captured request tier cost");
+    let captured_base = derive_cost_usd("claude-haiku-5-5", at, &captured_request, Some(&[]))
+        .expect("captured request base cost");
+    let expected_cost = base_of_total + (captured_with_tier - captured_base);
+    assert!(
+        (derived - expected_cost).abs() < 1e-10,
+        "expected base(modelUsage) + tier_premium(captured) = {expected_cost}, got {derived}"
+    );
+    assert!(
+        derived > captured_with_tier,
+        "uncaptured excess tokens in modelUsage are priced at base rates, not dropped"
+    );
+
+    // Without per-request stream events (`long_prompt_requests = None`), a
+    // Haiku 5.5 run whose partial `usage` stayed under 100,001 prompt tokens
+    // while `modelUsage` crossed 100,001 now yields `None` instead of guessing.
+    let partial_usage = TokenUsage {
+        input: 10,
+        cache_read: 50_000,
+        cache_create: 0,
+        cache_create_1h: 1_000,
+        output: 500,
+    };
+    let larger_model_usage = TokenUsage {
+        input: 100,
+        cache_read: 150_000,
+        cache_create: 1_000,
+        cache_create_1h: 4_000,
+        output: 2_000,
+    };
+    let larger_cache_create = larger_model_usage.cache_create + larger_model_usage.cache_create_1h;
+    let json_only = json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "total_cost_usd": 0.01,
+        "result": super::provider_capacity::SUCCESS_ENVELOPE,
+        "usage": {
+            "input_tokens": partial_usage.input,
+            "cache_read_input_tokens": partial_usage.cache_read,
+            "cache_creation_input_tokens": partial_usage.cache_create_1h,
+            "cache_creation": {
+                "ephemeral_5m_input_tokens": partial_usage.cache_create,
+                "ephemeral_1h_input_tokens": partial_usage.cache_create_1h,
+            },
+            "output_tokens": partial_usage.output,
+        },
+        "modelUsage": {
+            "claude-haiku-5-5": {
+                "inputTokens": larger_model_usage.input,
+                "cacheReadInputTokens": larger_model_usage.cache_read,
+                "cacheCreationInputTokens": larger_cache_create,
+                "cacheCreationEphemeral5mInputTokens": larger_model_usage.cache_create,
+                "cacheCreationEphemeral1hInputTokens": larger_model_usage.cache_create_1h,
+                "outputTokens": larger_model_usage.output,
+                "costUSD": 0.01,
+            }
+        }
+    })
+    .to_string();
+    let (json_outcome, _) = dispatch("claude", Provider::Claude, &json_only, &[]);
+    assert!(json_outcome.success, "{:?}", json_outcome.message);
+    let json_trace = invocation_trace(&json_outcome);
+    assert_eq!(json_trace.usage, larger_model_usage);
+    assert_eq!(json_trace.long_prompt_requests, None);
+    assert!(
+        derive_cost_usd("claude-haiku-5-5", at, &partial_usage, None).is_some(),
+        "the smaller partial usage stayed under the 100,001-token prompt tier"
+    );
+    assert_eq!(
+        derive_cost_usd(
+            "claude-haiku-5-5",
+            at,
+            &json_trace.usage,
+            json_trace.long_prompt_requests.as_deref(),
+        ),
+        None,
+        "larger modelUsage totals crossing 100,001 without per-request evidence leave derived cost unknown"
+    );
+}
+
+// [ORB-41760] When a second Claude invocation resumes an earlier session via
+// `--resume`, `modelUsage` and `total_cost_usd` restore the first call's spend
+// while `model_usage_since_last_result` carries only the resumed call's own
+// tokens and cost (including any subagents it ran). Persisting both invocations
+// stores the exact session total across the two rows without double-counting.
+fn resumed_claude_stored_invocations_sum_to_session_total_with_subagents() {
+    let session_id = "claude-session-resumed-1";
+    let first_stdout = [
+        json!({"type": "system", "subtype": "init", "session_id": session_id}),
+        json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "session_id": session_id,
+            "total_cost_usd": 2.00,
+            "result": super::provider_capacity::SUCCESS_ENVELOPE,
+            "usage": {
+                "input_tokens": 1_000,
+                "output_tokens": 4_000,
+                "cache_read_input_tokens": 40_000,
+                "cache_creation_input_tokens": 5_000,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 1_000,
+                    "ephemeral_1h_input_tokens": 4_000,
+                }
+            },
+            "modelUsage": {
+                "claude-opus-5-5": {
+                    "inputTokens": 1_000,
+                    "outputTokens": 4_000,
+                    "thinkingTokens": 800,
+                    "cacheReadInputTokens": 40_000,
+                    "cacheCreationInputTokens": 5_000,
+                    "cacheCreationEphemeral5mInputTokens": 1_000,
+                    "cacheCreationEphemeral1hInputTokens": 4_000,
+                    "costUSD": 2.00,
+                }
+            },
+            "model_usage_since_last_result": {
+                "claude-opus-5-5": {
+                    "inputTokens": 1_000,
+                    "outputTokens": 4_000,
+                    "thinkingTokens": 800,
+                    "cacheReadInputTokens": 40_000,
+                    "cacheCreationInputTokens": 5_000,
+                    "cacheCreationEphemeral5mInputTokens": 1_000,
+                    "cacheCreationEphemeral1hInputTokens": 4_000,
+                    "costUSD": 2.00,
+                }
+            }
+        }),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+
+    let resumed_stdout = [
+        json!({"type": "system", "subtype": "init", "session_id": session_id}),
+        json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "session_id": session_id,
+            "total_cost_usd": 3.45,
+            "result": super::provider_capacity::SUCCESS_ENVELOPE,
+            "usage": {
+                "input_tokens": 50,
+                "output_tokens": 100,
+                "cache_read_input_tokens": 2_000,
+                "cache_creation_input_tokens": 300,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 100,
+                    "ephemeral_1h_input_tokens": 200,
+                }
+            },
+            "modelUsage": {
+                "claude-opus-5-5": {
+                    "inputTokens": 1_400,
+                    "outputTokens": 5_500,
+                    "thinkingTokens": 1_100,
+                    "cacheReadInputTokens": 90_000,
+                    "cacheCreationInputTokens": 9_000,
+                    "cacheCreationEphemeral5mInputTokens": 2_000,
+                    "cacheCreationEphemeral1hInputTokens": 7_000,
+                    "costUSD": 3.10,
+                },
+                "claude-haiku-5-5": {
+                    "inputTokens": 300,
+                    "outputTokens": 900,
+                    "thinkingTokens": 150,
+                    "cacheReadInputTokens": 15_000,
+                    "cacheCreationInputTokens": 2_000,
+                    "cacheCreationEphemeral5mInputTokens": 400,
+                    "cacheCreationEphemeral1hInputTokens": 1_600,
+                    "costUSD": 0.35,
+                }
+            },
+            "model_usage_since_last_result": {
+                "claude-opus-5-5": {
+                    "inputTokens": 400,
+                    "outputTokens": 1_500,
+                    "thinkingTokens": 300,
+                    "cacheReadInputTokens": 50_000,
+                    "cacheCreationInputTokens": 4_000,
+                    "cacheCreationEphemeral5mInputTokens": 1_000,
+                    "cacheCreationEphemeral1hInputTokens": 3_000,
+                    "costUSD": 1.10,
+                },
+                "claude-haiku-5-5": {
+                    "inputTokens": 300,
+                    "outputTokens": 900,
+                    "thinkingTokens": 150,
+                    "cacheReadInputTokens": 15_000,
+                    "cacheCreationInputTokens": 2_000,
+                    "cacheCreationEphemeral5mInputTokens": 400,
+                    "cacheCreationEphemeral1hInputTokens": 1_600,
+                    "costUSD": 0.35,
+                }
+            }
+        }),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+
+    let store = orbit_store::Store::open_in_memory().unwrap();
+    let (first, _) = dispatch_into_store(
+        store.clone(),
+        "claude",
+        Provider::Claude,
+        &first_stdout,
+        &[],
+        DispatchOptions {
+            stderr: "",
+            exit_code: 0,
+            prelude: "",
+            before: "",
+            launcher: None,
+            conversation_ref: None,
+        },
+    );
+    assert!(first.success, "first call: {:?}", first.message);
+
+    // Exit 9 unless dispatch actually passed `--resume <session_id>`.
+    let require_resume =
+        r#"case " $* " in *" --resume claude-session-resumed-1 "*) ;; *) exit 9 ;; esac"#;
+    let (resumed, _) = dispatch_into_store(
+        store.clone(),
+        "claude",
+        Provider::Claude,
+        &resumed_stdout,
+        &[],
+        DispatchOptions {
+            stderr: "",
+            exit_code: 0,
+            prelude: "",
+            before: require_resume,
+            launcher: None,
+            conversation_ref: Some(session_id),
+        },
+    );
+    assert!(resumed.success, "resumed call: {:?}", resumed.message);
+
+    for (activity_id, outcome) in [("call-1", &first), ("call-2-resumed", &resumed)] {
+        let invocation = outcome
+            .invocation
+            .as_ref()
+            .expect("dispatch records invocation telemetry");
+        let params = orbit_store::InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "resumed-session-run".to_string(),
+            activity_id: activity_id.to_string(),
+            agent: invocation.provider.clone(),
+            provider: Some(invocation.provider.clone()),
+            account: invocation.account.clone(),
+            model: invocation
+                .trace
+                .provider_model
+                .clone()
+                .or_else(|| invocation.model.clone()),
+            task_ids: vec!["ORB-41760".to_string()],
+            trace: invocation.trace.clone(),
+        };
+        store
+            .write(|tx| tx.invocation().insert("ws_test", &params))
+            .unwrap();
+    }
+
+    let stored = store
+        .read()
+        .unwrap()
+        .invocation()
+        .list(&orbit_store::InvocationQuery {
+            workspace_id: Some("ws_test".to_string()),
+            job_run_id: Some("resumed-session-run".to_string()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(stored.len(), 2);
+
+    let resumed_row = stored
+        .iter()
+        .find(|row| row.activity_id == "call-2-resumed")
+        .expect("resumed row stored");
+    assert_eq!(resumed_row.input_tokens, 700);
+    assert_eq!(resumed_row.cache_read_tokens, 65_000);
+    assert_eq!(resumed_row.cache_create_tokens, 1_400);
+    assert_eq!(resumed_row.cache_create_1h_tokens, 4_600);
+    assert_eq!(resumed_row.output_tokens, 2_400);
+    assert!((resumed_row.provider_cost_usd.unwrap() - 1.45).abs() < 1e-12);
+
+    let total_input: u64 = stored.iter().map(|row| row.input_tokens).sum();
+    let total_cache_read: u64 = stored.iter().map(|row| row.cache_read_tokens).sum();
+    let total_cache_create: u64 = stored.iter().map(|row| row.cache_create_tokens).sum();
+    let total_cache_create_1h: u64 = stored.iter().map(|row| row.cache_create_1h_tokens).sum();
+    let total_output: u64 = stored.iter().map(|row| row.output_tokens).sum();
+    let total_cost: f64 = stored
+        .iter()
+        .map(|row| row.provider_cost_usd.expect("stored provider cost"))
+        .sum();
+    assert_eq!(total_input, 1_700);
+    assert_eq!(total_cache_read, 105_000);
+    assert_eq!(total_cache_create, 2_400);
+    assert_eq!(total_cache_create_1h, 8_600);
+    assert_eq!(total_output, 6_400);
+    assert!((total_cost - 3.45).abs() < 1e-12);
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn usage_window_contracts_1() {
@@ -1719,6 +2111,14 @@ fn usage_window_contracts_1() {
             (
                 "a_success_envelope_under_a_nonzero_exit_stays_rejected_with_its_usage",
                 a_success_envelope_under_a_nonzero_exit_stays_rejected_with_its_usage,
+            ),
+            (
+                "claude_long_prompt_pricing_when_model_usage_exceeds_captured_requests",
+                claude_long_prompt_pricing_when_model_usage_exceeds_captured_requests,
+            ),
+            (
+                "resumed_claude_stored_invocations_sum_to_session_total_with_subagents",
+                resumed_claude_stored_invocations_sum_to_session_total_with_subagents,
             ),
         ]);
     });

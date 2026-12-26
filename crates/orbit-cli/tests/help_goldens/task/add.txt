@@ -9,7 +9,7 @@ Options:
       --acceptance-criteria <ACCEPTANCE_CRITERIA>  Acceptance criterion (repeatable)
       --dependencies <DEPENDENCIES>  Dependency task IDs (repeat or comma-separate)
       --tag <TAGS>                 Task tags; repeat or comma-separate for multiple tags
-      --hold-reason <REASON>  Reason to keep the task out of automatic drains. Use with --hold-until
+      --hold-reason <REASON>       Why automatic drains must skip the task. Use with --hold-until
       --hold-until <CONDITION>     Condition for releasing the hold. Use with --hold-reason
       --required-tools <REQUIRED_TOOLS>  Exact tool names to add to the agent's activity baseline
       --granted-tools <GRANTED_TOOLS>  Tools an operator grants over the deny list (operator only)
@@ -19,12 +19,12 @@ Options:
       --ref <EXTERNAL_REFS>        External tracker reference as `system:id` (repeatable)
       --context <CONTEXT>          Selectors: `file:`, `dir:`, `symbol:path#name:kind` (repeatable)
       --allow-missing-context      Accept context selectors for files this task will create
-      --priority <PRIORITY>  Priority level [default: medium] [values: low, medium, high, critical]
+      --priority <PRIORITY>        Priority [default: medium] [values: low, medium, high, critical]
       --complexity <low|medium|hard|xhard>  Task complexity (required)
       --type <TASK_TYPE>           Task type (default: chore) [see "--type values"]
       --status <STATUS>            Initial task status [see "--status values"]
       --source-task <SOURCE_TASK>  For bugs: the task whose implementation introduced the defect
-      --crew <CREW>  Crew to run the task (default: the complexity pool, else the default crew)
+      --crew <CREW>                Crew for the task (default: complexity pool, else default crew)
       --orchestrator <ORCHESTRATOR>  Named crew responsible for orchestration attribution
       --orchestrator-model <ORCHESTRATOR_MODEL>  Orchestrator's model (default: its crew's model)
       --origin <ORIGIN>            Who asked for the work (default: unset) [see "--origin values"]

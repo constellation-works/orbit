@@ -7,14 +7,15 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class CorpusFrontmatterRegression(unittest.TestCase):
     def test_compound_type_and_status_are_rejected_in_both_modes(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="corpus-compound-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="corpus-compound-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             target = repo / "docs/agents/corpus/guidelines/0001-example.md"
             target.parent.mkdir(parents=True)
@@ -36,9 +37,7 @@ class CorpusFrontmatterRegression(unittest.TestCase):
                         self.assertNotIn("Traceback", result.stderr)
 
     def test_malformed_history_reports_an_error_without_traceback(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="corpus-invalid-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="corpus-invalid-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             (repo / "docs/agents/corpus").mkdir(parents=True)
             records = repo / "history.json"
@@ -54,9 +53,7 @@ class CorpusFrontmatterRegression(unittest.TestCase):
                     self.assertNotIn("Traceback", result.stderr)
 
     def test_hyphens_inside_a_link_do_not_end_frontmatter(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="corpus-frontmatter-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="corpus-frontmatter-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             corpus = repo / "docs/agents/corpus"
             (corpus / "guidelines").mkdir(parents=True)
@@ -76,9 +73,7 @@ class CorpusFrontmatterRegression(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_materialize_appends_under_an_immediately_following_heading(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="corpus-adjacent-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="corpus-adjacent-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             corpus = repo / "docs/agents/corpus"
             target = corpus / "decisions/adjacent-heading.md"
@@ -132,9 +127,7 @@ class CorpusFrontmatterRegression(unittest.TestCase):
 
 
     def test_symlinked_index_is_refused_instead_of_written_through(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="corpus-index-link-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="corpus-index-link-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             corpus = repo / "docs/agents/corpus"
             (corpus / "guidelines").mkdir(parents=True)
@@ -160,9 +153,7 @@ class CorpusFrontmatterRegression(unittest.TestCase):
 
 class NumberedCorpusRegression(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        directory = tempfile.TemporaryDirectory(prefix="corpus-numbered-", dir=scratch)
+        directory = tempfile.TemporaryDirectory(prefix="corpus-numbered-", dir=SCRATCH_ROOT)
         self.addCleanup(directory.cleanup)
         self.repo = Path(directory.name)
         self.corpus = self.repo / "docs/agents/corpus"

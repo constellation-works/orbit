@@ -96,8 +96,9 @@ template:
        documents, API schemas, help-text snapshots and package manifests.
     3. **Gate commands.** The format, lint, test and generated-file checks the
        repository's agent guides, build files (Makefile, justfile, task
-       runner, package scripts) and CI workflow files run. Filed tasks cite
-       these commands; this task runs none of them.
+       runner, package scripts) and CI workflow files run. Record them in the
+       artifact; this task runs none of them. Filed tasks do not name them:
+       their criteria follow the **Acceptance criteria** rule below.
     4. **Documented architecture and conventions**, when they exist: an
        architecture document, design overviews, and the agent guides. Record
        which document states the intended layering or ownership rules.
@@ -393,14 +394,18 @@ template:
       to everything else.
     - **Acceptance criteria.** The listed items are deleted, unified or
       simplified as described; every listed behavioural difference is handled
-      as specified; the repository's own gate commands (discovery step 3,
-      named in the task) pass for the affected packages, with generated
-      snapshots unchanged (a compatibility retirement changes only the
-      snapshots for the surface it names); for a persisted-format reader, a
-      test opens a fixture in the old shape and sees it migrated, or the stated
-      scan is attached; a word-boundary search for each deleted identifier
-      finds nothing in the tracked tree; the execution summary reports the net
-      line delta and lists every non-mechanical edit with its reason.
+      as specified; affected tests and the workspace guide's own pre-handoff
+      checks pass, while other required checks are left to the pull request;
+      no blanket test or lint gate is named. Add a new test only when the
+      workspace's test rules admit it, and do not ask for a new test for a
+      refactor or chore unless those rules explicitly allow it. Generated
+      snapshots stay unchanged (a compatibility retirement changes only the
+      snapshots for the surface it names); for a persisted-format reader, an
+      admitted test opens a fixture in the old shape and sees it migrated, or
+      the stated scan is attached; a word-boundary search for each deleted
+      identifier finds nothing in the tracked tree; the execution summary
+      reports the net line delta and lists every non-mechanical edit with its
+      reason.
 
     Conventions block:
 

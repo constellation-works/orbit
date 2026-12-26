@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-12-10
+last_validated: 2026-12-25
 title: Spec — Attention item
 owner: claude
 status: Draft
@@ -151,7 +151,7 @@ Notes that bind implementations:
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
   nothing and no degradation; the owner's read is the one that reports.
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
-  failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
+  failing run (the filing evidence in `task/port/ci_sweep_filing.rs`), the item sets `refs.task_id`
   to it and `next` points at that task instead of suggesting another filing. The match is the
   run the task recorded, else the branch and workflow its recorded checks failed: later pushes
   fail under new run ids the immutable creation identity never holds.
@@ -174,7 +174,7 @@ Notes that bind implementations:
   in flight). `current_step_source` identifies `step_row`, `audit` or `none`.
   Unknown liveness is not proof of life or death.
 
-`delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later setup admits the same base. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
+`delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later delivery on the same host and base succeeds; a later delivery that is still running, or that fails or is held after its setup, does not clear it, because only a successful delivery records the admitted setup. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
 
 `review_delivery_stalled` and the dashboard's `delivery_attention` share
 one owner-side projection. The timed condition requires an exact match between
@@ -342,10 +342,23 @@ with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwis
 
 A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
 `delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
-`delivery_base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
+`base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
 `delivery_runner_or_network`, `delivery_origin_unavailable`,
 `delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
 `delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
+(`review_hold::delivery_refusal_code` currently selects only `delivery_*` codes on held runs,
+so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not emitted as a
+`delivery_hold` item.)
+
+### Who a gap could miss
+
+Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+`agent` or `held` only when every item of the entry's kind waits for that party, taken from the
+same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
+value depends on the detail, a kind Orbit does not know, a host scope, a cut (`item_cap`,
+`response_truncated`) and an entry from a host that predates the field are `operator`. So a
+reader may call a read complete for the operator when no entry says `operator`. Nothing is left
+out of `degraded`.
 
 `awaits` is not part of the fingerprint: adding it, or a host learning to say it, marks no item as
 changed.
@@ -451,6 +464,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unsupported`; see [attention-cursor](./attention-cursor.md).
 - `hosts` is present when more than the local host was in scope.
 - `acknowledged` lists registered peers skipped because an operator marked them offline (`machine_id`, `name`, `reason`, `set_by`, `since`, and optional `until`); omitted when empty. See [attention-federation](./attention-federation.md#unreachable-hosts-are-items).
+- `degraded[].awaits` says whose items could be missing
+  ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
   take as a complete candidate read;

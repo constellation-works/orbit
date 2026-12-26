@@ -74,10 +74,11 @@
 //! unchanged wait budget. The pre-merge base confirmation handles the earlier
 //! form of that race the same way: when only the base tip advances (same base
 //! branch name and same required-check policy), completion sends no merge,
-//! waits one poll and re-reads the verdict against the new tip, up to
-//! `BASE_TIP_ADVANCE_REREAD_ATTEMPTS` times within the completion deadline,
-//! holding as `delivery_evidence_stale` when exhausted. A retargeted base, a
-//! changed policy, an unreported tip or a failed reread still refuses at once.
+//! waits one poll and re-reads the verdict against the new tip, making at most
+//! `BASE_TIP_ADVANCE_REREAD_ATTEMPTS` (three) pre-merge base confirmations
+//! (two rereads) within the completion deadline before holding as
+//! `delivery_evidence_stale`. A retargeted base, a changed policy, an
+//! unreported tip or a failed reread still refuses at once.
 //!
 //! The exact "Merge already in progress" HTTP 405 instead permits at most
 //! three read-only observations, with ordinary poll waits and the original

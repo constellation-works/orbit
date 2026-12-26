@@ -310,8 +310,6 @@ where
     };
 
     let params = AuditEventInsertParams {
-        execution_id: execution_frame.id().to_owned(),
-        command: "tool".to_string(),
         subcommand: Some(entry_point.audit_subcommand().to_string()),
         tool_name: Some(name.to_string()),
         target_type: Some("tool".to_string()),
@@ -322,11 +320,8 @@ where
         duration_ms,
         working_directory,
         arguments_json,
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message,
         host,
-        pid: std::process::id(),
         session_id: audit_context.session_id,
         workspace_id: session_context
             .as_ref()
@@ -356,12 +351,12 @@ where
         mcp_call_id: session_context
             .as_ref()
             .and_then(|context| context.mcp_call_id.clone()),
-        // V1 MCP sessions do not carry execution leases.
-        lease_id: None,
         task_id: audit_context.task_id,
         job_run_id: audit_context.job_run_id,
         activity_id: audit_context.activity_id,
         step_index: audit_context.step_index,
+        // `lease_id` stays unset: V1 MCP sessions do not carry execution leases.
+        ..AuditEventInsertParams::unattributed(execution_frame.id().to_owned(), "tool")
     };
 
     // ORB-10890: the session's self-reported actor rides to the audit row and

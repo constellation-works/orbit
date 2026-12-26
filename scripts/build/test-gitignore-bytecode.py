@@ -16,10 +16,12 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REAL_GITIGNORE = ROOT / ".gitignore"
-SCRATCH = ROOT / ".orbit" / "tmp"
 # Host bytecode settings and git environment must not change what the fixture writes or lists.
 DROPPED_ENV = ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")
 SOURCES = {
@@ -52,8 +54,7 @@ def git(repo, *args, check=True):
 
 class GitignoreBytecodeTest(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-bytecode-", dir=SCRATCH)
+        self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-bytecode-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name)
         git(self.repo, "init", "-q")

@@ -54,13 +54,13 @@ pub struct ShipCommand {
     /// Optional task IDs to seed explicit gated shipment. Omit for auto mode.
     #[arg(value_name = "TASK_ID", num_args = 0..)]
     pub task_ids: Vec<String>,
-    /// Pipeline mode (default: registry `ship_mode`, else pr)
+    /// Ship mode (default: `ship_mode`, else pr)
     #[arg(short = 'm', long, value_enum)]
     pub mode: Option<ShipMode>,
-    /// Base branch (default: workspace's, else `[workflow] base_branch`, else main)
+    /// Base branch (default: workspace's, else configured, else main)
     #[arg(short = 'b', long)]
     pub base: Option<String>,
-    /// Authorize this run to finish delivery and move shipped tasks to `done`
+    /// Authorize finishing delivery and moving shipped tasks to `done`
     #[arg(long)]
     pub complete: bool,
     /// Restrict an explicit shipment to these crews (repeatable)

@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/ci-repack-nextest.py"
@@ -18,9 +20,7 @@ SCRIPT = ROOT / "scripts/ci/ci-repack-nextest.py"
 
 class RepackTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="repack-test-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="repack-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

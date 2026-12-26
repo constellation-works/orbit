@@ -12,8 +12,9 @@
 //! - The usage windows are the last `rate_limit_event`'s `rate_limit_info`,
 //!   which the CLI emits when a window's rounded percentage or reset moves.
 //! - Partial message events pair each request's starting input buckets with
-//!   its final output for prompt-size pricing. Invocation totals still come
-//!   exclusively from the terminal `result`.
+//!   its final output for prompt-size pricing. Invocation totals sum
+//!   `model_usage_since_last_result` across all `result` frames when present,
+//!   and otherwise come from the terminal `result`.
 
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::ToolCallTrace;
@@ -35,8 +36,9 @@ struct ClaudeRequestUsage {
 /// Tool calls on a Claude message stream.
 ///
 /// `None` for a single `--output-format json` result document, which has no
-/// stream of tool frames. The answer and usage projections stay on the
-/// terminal `result`; this reads the raw stream the projection drops.
+/// stream of tool frames. The answer projection stays on the terminal `result`
+/// and usage projection reads only `result` frames; this reads the raw stream
+/// they drop.
 pub(crate) fn recorded_claude_tool_calls(stdout: &[u8]) -> Option<Vec<ToolCallTrace>> {
     let frames: Vec<Value> = top_level_frames(stdout).map(|(_, frame)| frame).collect();
     let stream = frames.iter().any(|frame| {
@@ -46,6 +48,39 @@ pub(crate) fn recorded_claude_tool_calls(stdout: &[u8]) -> Option<Vec<ToolCallTr
         )
     });
     stream.then(|| tool_calls_in_documents(&frames))
+}
+
+/// Normalize a Claude message stream for invocation tracing and diagnostics.
+///
+/// `None` leaves a single `--output-format json` result document unchanged.
+/// For a message stream, returns every `result` frame joined by newlines when
+/// multiple `result` frames appear and at least one carries
+/// `model_usage_since_last_result` (so trace extraction sums each result's
+/// delta), and otherwise returns only the terminal `result` frame so
+/// cumulative `modelUsage` is read once.
+pub(crate) fn normalize_claude_stdout(stdout: &[u8]) -> Option<Vec<u8>> {
+    let mut saw_stream_message = false;
+    let mut results: Vec<&[u8]> = Vec::new();
+    let mut saw_since_last = false;
+    for (line, frame) in top_level_frames(stdout) {
+        match frame.get("type").and_then(Value::as_str) {
+            Some("result") => {
+                saw_since_last |= frame
+                    .get("model_usage_since_last_result")
+                    .is_some_and(Value::is_object);
+                results.push(line);
+            }
+            Some(_) => saw_stream_message = true,
+            None => {}
+        }
+    }
+    saw_stream_message.then(|| {
+        if results.len() > 1 && saw_since_last {
+            results.join(&b'\n')
+        } else {
+            results.last().copied().unwrap_or_default().to_vec()
+        }
+    })
 }
 
 /// Return the terminal `result` frame when `stdout` is a Claude message

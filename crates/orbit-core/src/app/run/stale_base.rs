@@ -8,8 +8,11 @@ use orbit_store::contract::{
 };
 use orbit_types::workflow::{
     DELIVERY_LEAF_JOBS, JobRun, JobRunState, JobRunStep, JobTargetType,
-    TASK_CLAIMED_LOCAL_PIPELINE_JOB, WORKTREE_SETUP_STEP_ID,
+    TASK_CLAIMED_LOCAL_PIPELINE_JOB, WORKTREE_STEP_ID,
 };
+
+/// Opens every owner-base refusal the worktree setup reports.
+pub(crate) const STALE_BASE_REFUSAL: &str = "worktree setup refusing stale base: ";
 
 const STALE_BASE_CLEAR_QUERY_LIMIT: usize = 64;
 
@@ -26,9 +29,7 @@ pub(crate) struct Hold<'a> {
 // The setup error is the durable evidence of the precise branch and checkout.
 // Retained candidate-branch refusals have a different message and are excluded.
 fn refusal(message: &str) -> Option<(&str, Option<&str>)> {
-    let rest = message
-        .split_once("worktree setup refusing stale base: ")?
-        .1;
+    let rest = message.split_once(STALE_BASE_REFUSAL)?.1;
     if let Some(rest) = rest.strip_prefix("owner checkout '") {
         let (checkout, rest) = rest.split_once("' holds '")?;
         let (branch, _) = rest.split_once("' at ")?;
@@ -43,11 +44,14 @@ fn step_at(step: &JobRunStep) -> Option<DateTime<Utc>> {
     step.finished_at.or(step.started_at)
 }
 
+/// The owner-base refusal a held run ended on. A run that does not succeed
+/// records its error on a diagnostic step for the job itself, not on a step
+/// named for the setup.
 pub(crate) fn stale_base_hold(run: &JobRun) -> Option<Hold<'_>> {
     run.steps
         .iter()
         .rev()
-        .filter(|step| step.target_id == WORKTREE_SETUP_STEP_ID)
+        .filter(|step| step.target_type == JobTargetType::Job && step.target_id == run.job_id)
         .find_map(|step| {
             let (branch, checkout) = refusal(step.error_message.as_deref()?)?;
             Some(Hold {
@@ -83,7 +87,10 @@ fn setup_admitted_after_hold(later: &JobRun, hold: &Hold<'_>) -> bool {
         return false;
     }
     later.steps.iter().any(|step| {
-        if step.target_id != WORKTREE_SETUP_STEP_ID || step.state != JobRunState::Success {
+        if step.target_type != JobTargetType::Activity
+            || step.target_id != WORKTREE_STEP_ID
+            || step.state != JobRunState::Success
+        {
             return false;
         }
         let Some(finished_at) = step_at(step) else {
@@ -106,19 +113,17 @@ fn clearing_query(
     job_ids: Vec<String>,
     allow_missing_base_sync: bool,
     branch_values: &[String],
-    state: Option<JobRunState>,
     recency_since: Option<DateTime<Utc>>,
     machine_id: Option<&str>,
 ) -> JobRunStepTargetQuery {
     JobRunStepTargetQuery {
         job_ids,
-        state,
         recency_since,
         execution_host: Some(match machine_id {
             Some(id) => JobRunExecutionHostFilter::MissingOrMachine(id.to_owned()),
             None => JobRunExecutionHostFilter::Missing,
         }),
-        step_target_id: WORKTREE_SETUP_STEP_ID.into(),
+        step_target_id: Some(WORKTREE_STEP_ID.into()),
         step_target_type: Some(JobTargetType::Activity),
         step_state: Some(JobRunState::Success),
         input_text_filters: vec![
@@ -155,23 +160,26 @@ pub(crate) fn has_admitted_local_setup_after_hold(
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let default_local_jobs = vec![TASK_CLAIMED_LOCAL_PIPELINE_JOB.to_owned()];
+    // Only a successful later delivery clears the hold. Its Activity row is
+    // written at finalization on success; a still-running delivery holds
+    // its admitted setup only in its pipeline checkpoint, and a failed or
+    // held one keeps that checkpoint beside a single diagnostic step, so
+    // neither can match this query. That is deliberate: the hold stays
+    // until a delivery on the same host and base completes.
     let recent_since = Some(hold.at - Duration::minutes(STALE_BASE_CLEAR_LOOKBACK_MINUTES));
     for (job_ids, allow_missing) in [(explicit_local_jobs, false), (default_local_jobs, true)] {
-        for (state, recency_since) in [(None, recent_since), (Some(JobRunState::Running), None)] {
-            let candidates = jobs.list_job_runs_with_step_target(&clearing_query(
-                job_ids.clone(),
-                allow_missing,
-                &branch_values,
-                state,
-                recency_since,
-                machine_id,
-            ))?;
-            if candidates
-                .iter()
-                .any(|later| setup_admitted_after_hold(later, hold))
-            {
-                return Ok(true);
-            }
+        let candidates = jobs.list_job_runs_with_step_target(&clearing_query(
+            job_ids,
+            allow_missing,
+            &branch_values,
+            recent_since,
+            machine_id,
+        ))?;
+        if candidates
+            .iter()
+            .any(|later| setup_admitted_after_hold(later, hold))
+        {
+            return Ok(true);
         }
     }
     Ok(false)

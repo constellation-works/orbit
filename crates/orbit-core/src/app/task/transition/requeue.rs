@@ -36,7 +36,7 @@ pub struct InfraBlockedTask {
 /// Blocked tasks in this workspace whose block is a missing provider
 /// launcher, each with where that launcher resolves now. Resolution uses
 /// dispatch's own lookup, from this process's `PATH` and `HOME`.
-pub fn infra_blocked_tasks(rt: &Stored) -> Result<Vec<InfraBlockedTask>, OrbitError> {
+pub(crate) fn infra_blocked_tasks(rt: &Stored) -> Result<Vec<InfraBlockedTask>, OrbitError> {
     let blocked =
         task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?;
     let mut infra_blocked = Vec::new();
@@ -52,7 +52,7 @@ pub fn infra_blocked_tasks(rt: &Stored) -> Result<Vec<InfraBlockedTask>, OrbitEr
 /// launcher, each with where `locate` resolves that launcher now. A diagnostic
 /// reads the rows once, outside the commit boundary, instead of one
 /// coordinated read per task; this never feeds a requeue.
-pub fn infra_blocked_in_rows(
+pub(crate) fn infra_blocked_in_rows(
     rows: &[TaskRow],
     locate: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Vec<InfraBlockedTask> {
@@ -63,7 +63,7 @@ pub fn infra_blocked_in_rows(
 
 /// Classify one task's current block; `None` unless it is blocked by a
 /// missing provider launcher.
-pub fn infra_block_of(rt: &Stored, task: &Task) -> Result<Option<InfraBlockedTask>, OrbitError> {
+fn infra_block_of(rt: &Stored, task: &Task) -> Result<Option<InfraBlockedTask>, OrbitError> {
     if task.status != TaskStatus::Blocked {
         return Ok(None);
     }
@@ -103,7 +103,7 @@ fn infra_block_in(
 /// Each task is re-classified under its write lock and written with a
 /// `blocked` compare-and-set, so an operator decision or a newer block
 /// that lands after the scan wins over this requeue.
-pub fn requeue_cleared_infra_blocked_tasks(
+pub(crate) fn requeue_cleared_infra_blocked_tasks(
     rt: &Stored,
 ) -> Result<Vec<InfraBlockedTask>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;

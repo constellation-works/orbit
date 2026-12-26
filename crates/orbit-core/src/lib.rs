@@ -199,6 +199,7 @@ pub mod test_support {
     use crate::app::run;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
+    use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
 
@@ -477,7 +478,9 @@ pub mod test_support {
     }
 
     /// One clock tick against an explicit global root at `now`, so a test can
-    /// make a routine slot or an auto-task interval due.
+    /// make a routine slot or an auto-task interval due. The tick reports no
+    /// pending host shutdown, so the host's own schedule never changes its
+    /// result; a test that needs a shutdown injects one through `SweepContext`.
     pub fn run_sweep_at(
         global_root: &std::path::Path,
         options: SweepOptions,
@@ -488,6 +491,7 @@ pub mod test_support {
         run_sweep_pass(
             crate::composition::store_opener(),
             SweepContext {
+                host_signals: std::sync::Arc::new(FixedHostSignals::none()),
                 now_utc: now,
                 ..SweepContext::production(
                     &orbit_common::Env::capture(),

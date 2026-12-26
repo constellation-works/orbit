@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 SCRIPTS = Path(__file__).resolve().parent
 TESTS = [("orbit-core::runtime", "a"), ("orbit-core::runtime", "b"), ("orbit-cli::task", "c"),
          ("orbit-cli::task", "d"), ("orbit-exec", "e")]
@@ -38,9 +40,7 @@ print(json.dumps({"rust-suites": suites}))
 
 class PartitionGuardTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="nextest-partitions-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="nextest-partitions-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.lister = self.root / "lister"

@@ -252,7 +252,7 @@ tiers, or from single-tier models, as directly comparable.
 | You see | Meaning |
 |---|---|
 | A greyed, unranked row | Fewer than 10 units of work. |
-| **p10–p90** | How much the score moves when the row's own work is resampled. A narrow band means a stable score. |
+| **p10–p90** | How much the score moves when the row's own work is resampled. On Implementers, whole peer rows are resampled too, which moves the escaped-regression expectation. A narrow band means a stable score. |
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
 | **Provisional** (Reviewers) | Only PR gate reviews up to 14 days old at scan time, including one exactly 14 days old, are provisional. A later `review_missed` regression can still lower a gate reviewer's score after the review leaves this window. Sweep review-job units are never provisional or eligible for `review_missed` charges. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |

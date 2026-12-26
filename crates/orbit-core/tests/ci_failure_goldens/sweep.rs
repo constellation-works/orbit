@@ -2216,9 +2216,13 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     set_status(&runtime, &expired.id, TaskStatus::Done);
     let expired = get_task(&runtime, &expired.id);
 
-    // Push the live/recent selection past the 2,048 boundary while also seeding
-    // an eligible open material-coverage owner (without the exact-key tag).
-    for i in 0..2_048 {
+    // `find_covering_task_at` has a single metadata-first path for every set
+    // size after its 2,048-task `list_tasks()` fallback was removed, so a small
+    // live set guards against an unconditional unfiltered listing without the
+    // cost of seeding 2,048 fixtures (a reintroduced size-gated fallback would
+    // not be caught here). Keep unrelated live tasks alongside the eligible
+    // material-coverage owner (without the exact-key tag).
+    for i in 0..3 {
         add_titled(&runtime, &format!("Live backlog item {i}"));
     }
     let material_owner = add_task(
@@ -2253,7 +2257,7 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     assert_filed(&fresh_out, 1, "large_set_fresh_failure");
     assert_ne!(filed_id(&fresh_out, 0), expired.id);
 
-    // 2. An eligible open task still matches via material coverage across > 2,048 tasks.
+    // 2. An eligible open task still matches via material coverage.
     let material_out = file_one(
         &timed_rt,
         "assertion failed: large set probe\n",

@@ -8,8 +8,8 @@ use orbit_types::workflow::{
 use super::admit::{Attempt, CheckoutSnapshot};
 use crate::activity_job::job_executor::final_recovery::{decision, input, settlement, types};
 use crate::activity_job::job_executor::{
-    ActivityV2Spec, DispatchError, JobV2Step, JobV2StepBody, MAX_RECOVERY_ERROR_MESSAGE_BYTES,
-    Value, bounded_recovery_input, bounded_recovery_text, recovery, redacted_recovery_diagnostic,
+    DispatchError, JobV2Step, MAX_RECOVERY_ERROR_MESSAGE_BYTES, Value, bounded_recovery_input,
+    bounded_recovery_text, recovery, redacted_recovery_diagnostic,
 };
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{CompletionObservationAdmission, FinalRecoveryApplication};
@@ -452,11 +452,7 @@ pub(super) fn admit_provider_answer(
         decision::admit_resume_step(job, attempt.step_index, decision);
     let commit_index = job.steps[1..=attempt.step_index]
         .iter()
-        .position(|step| {
-            matches!(&step.body, JobV2StepBody::Target(target)
-            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
-                if spec.action == "git_commit"))
-        })
+        .position(|step| step.deterministic_action() == Some("git_commit"))
         .map(|index| index + 1);
     if resume_index.is_some()
         && let Some(index) = commit_index

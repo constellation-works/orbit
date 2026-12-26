@@ -7,6 +7,7 @@ run the script's CLI over the tagged range. Task tags and execution summaries
 come from a stub `orbit` binary that serves a JSON fixture.
 """
 
+from collections import Counter
 import contextlib
 import copy
 import itertools
@@ -21,6 +22,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 from release_schema_oracle import INSTANCES, bounded_schema_pairs, schema_accepts_instance
 
 SCRIPT = Path(__file__).resolve().parent / "release-breaking-changes.py"
@@ -299,9 +301,7 @@ def siblings(first_then, second_then, reverse=False):
 
 class ReleaseBreakingChangesTest(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPT.parent.parent / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(prefix="release-breaking-", dir=scratch)
+        self.tmp = tempfile.TemporaryDirectory(prefix="release-breaking-", dir=SCRATCH_ROOT)
         self.addCleanup(self.tmp.cleanup)
         self.repo = FixtureRepo(Path(self.tmp.name) / "repo")
         self.case_ids = itertools.count()
@@ -340,7 +340,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         return json.loads(self.survey("--json", *extra, tasks=tasks))
 
     def signals(self, report):
-        return {(s["task"], s["signal"], s["detail"]) for s in report["signals"]}
+        """The report's (task, signal, detail) tuples as a multiset: a repeated signal counts twice."""
+        return Counter((s["task"], s["signal"], s["detail"]) for s in report["signals"])
 
     @contextlib.contextmanager
     def case(self, name):
@@ -381,8 +382,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.assertEqual((report["bump"], report["next_version"]), (bump, next_version), report)
 
     def assert_decision(self, report, *details, task="ORB-54"):
-        """No details: a patch with no signals. Otherwise minor with exactly these."""
-        expected = {(task, "mcp-schema", f"`orbit_task_show` {detail}") for detail in details}
+        """No details: a patch with no signals. Otherwise minor with exactly these, each once."""
+        expected = Counter((task, "mcp-schema", f"`orbit_task_show` {detail}") for detail in details)
         self.assertEqual(self.signals(report), expected, report)
         self.assert_bump(report, "minor" if details else "patch")
 
@@ -402,11 +403,20 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         return self.report("--range", f"{base}..{tag}")
 
     def assert_envelope_fields(self, report, task, *fields):
-        self.assertEqual(self.signals(report), {
+        self.assertEqual(self.signals(report), Counter(
             (task, "persisted-field",
              f"field `{field}` added to deny_unknown_fields type `TaskEnvelopeV2`")
-            for field in fields})
+            for field in fields))
         self.assert_bump(report, "minor" if fields else "patch")
+
+    def test_a_repeated_signal_fails_the_shared_assertions(self):
+        # A real report with one valid signal passes; the same report with that
+        # signal repeated must fail rather than match the single expected signal.
+        report = self.report_change(schema(), schema(allOf=[required("view")]))
+        detail = "property `inputSchema.view` newly required"
+        self.assert_decision(report, detail)
+        with self.assertRaises(AssertionError):
+            self.assert_decision({**report, "signals": report["signals"] * 2}, detail)
 
     def test_malformed_tool_entries_stop_survey_with_snapshot_diagnostic(self):
         for entry in ("x", {}, {"name": 3}):
@@ -586,11 +596,11 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
 
         report = self.report("--range", "v0.35.0..v0.36.0")
         self.assert_bump(report, "minor")
-        self.assertEqual(self.signals(report), {
+        self.assertEqual(self.signals(report), Counter([
             ("ORB-19199", "schema-version", "SUPPORTED_SCHEMA_VERSION 67 → 68"),
             ("ORB-19214", "persisted-field",
              "field `not_before` added to deny_unknown_fields type `TaskEnvelopeV2`"),
-        })
+        ]))
         self.assertEqual(report["detected_untagged"], ["ORB-19199", "ORB-19214"])
         self.assertEqual(report["task_source"], "commit-subjects")
         text = self.survey("--range", "v0.35.0..v0.36.0")
@@ -606,10 +616,10 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.repo.replace(SCHEMA_STATUS, "= 68;", "= 69;")
         self.repo.commit("feat: another migration [ORB-21]")
         report = self.report()
-        self.assertEqual(self.signals(report), {
+        self.assertEqual(self.signals(report), Counter([
             ("ORB-20", "schema-version", "SUPPORTED_SCHEMA_VERSION 67 → 68"),
             ("ORB-21", "schema-version", "SUPPORTED_SCHEMA_VERSION 68 → 69"),
-        })
+        ]))
         self.assertTrue(all(s["file"] == SCHEMA_STATUS for s in report["signals"]))
 
     def test_same_named_types_in_distinct_files_keep_their_fields_separate(self):
@@ -759,10 +769,10 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.repo.replace(KEYS, "];", '    ("workflow.after_move", "translated"),\n];')
         self.repo.commit("feat: deprecate a key after the move [ORB-51]")
 
-        self.assertEqual(self.signals(self.report()), {
+        self.assertEqual(self.signals(self.report()), Counter([
             ("ORB-49", "deprecated-key", "`workflow.before_move` added to DEPRECATED_CONFIG_KEYS"),
             ("ORB-51", "deprecated-key", "`workflow.after_move` added to DEPRECATED_CONFIG_KEYS"),
-        })
+        ]))
 
     def test_conditional_contract_changes(self):
         self.check_rows((
@@ -1093,10 +1103,10 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
 
                 branches[0]["required"].append("mode")
                 self.commit_tools(self.tools(inputSchema=contract), "feat: Tighten [ORB-57] (#3)")
-                expected = {("ORB-57", "mcp-schema", "`orbit_task_show` property "
-                             f"`inputSchema{{{keyword}0}}.mode` newly required")}
-                expected |= {("ORB-56", "mcp-schema", f"`orbit_task_show` {detail}")
-                             for detail in appended}
+                expected = Counter([("ORB-57", "mcp-schema", "`orbit_task_show` property "
+                                     f"`inputSchema{{{keyword}0}}.mode` newly required")])
+                expected += Counter(("ORB-56", "mcp-schema", f"`orbit_task_show` {detail}")
+                                    for detail in appended)
                 report = self.report()
                 self.assertEqual(self.signals(report), expected)
                 self.assert_bump(report, "minor")
@@ -1328,8 +1338,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.commit_tools(MCP_TOOLS[1:], "feat: drop a tool [ORB-62] (#2)")
         report = self.report()
         self.assertEqual(report["bump"], "minor")
-        self.assertEqual(self.signals(report), {
-            ("ORB-62", "mcp-schema", f"tool `{MCP_TOOLS[0]['name']}` removed")})
+        self.assertEqual(self.signals(report), Counter([
+            ("ORB-62", "mcp-schema", f"tool `{MCP_TOOLS[0]['name']}` removed")]))
 
         def assert_refused(base):
             stderr = self.refused_survey()
@@ -1487,7 +1497,7 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
 
         report = self.report()  # default range: the last vX.Y.Z tag..HEAD
         self.assertEqual(report["range"], "v0.35.0..HEAD")
-        self.assertEqual(self.signals(report), {
+        self.assertEqual(self.signals(report), Counter([
             ("ORB-40", "layout-version", "SUPPORTED_LAYOUT_VERSION 3 → 4"),
             ("ORB-41", "cli-help", "command `orbit task list` removed"),
             ("ORB-42", "cli-help", "flag `orbit task show --pretty` removed"),
@@ -1505,7 +1515,7 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
              "field `Commit.repo` added to deny_unknown_fields type `RelationTarget`"),
             ("ORB-47", "deprecated-key", "`workflow.old_key` added to DEPRECATED_CONFIG_KEYS"),
             ("ORB-48", "seeded-asset", "seeded asset removed"),
-        })
+        ]))
         self.assertEqual(report["bump"], "minor")
 
     def test_one_line_option_rows_keep_the_surface_they_replace(self):
@@ -1520,11 +1530,11 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                 "--view values:\n  full     Every field\n  compact\n")
         self.repo.write(f"{GOLDENS}/task/show.txt", rows)
         self.repo.commit("feat: one-line options [ORB-60] (#1)")
-        self.assertEqual(self.signals(self.report()), set())
+        self.assertEqual(self.signals(self.report()), Counter())
         self.repo.write(f"{GOLDENS}/task/show.txt", rows.replace("  compact\n", ""))
         self.repo.commit("feat: drop a value [ORB-61] (#2)")
-        self.assertEqual(self.signals(self.report()), {
-            ("ORB-61", "cli-help", "possible value `compact` of `orbit task show --view` removed")})
+        self.assertEqual(self.signals(self.report()), Counter([
+            ("ORB-61", "cli-help", "possible value `compact` of `orbit task show --view` removed")]))
         # A comma-separated heading, and values the value name spells.
         more = rows.replace("Options:\n", "Options:\n"
                             "      --kind <KIND>    Kind [see \"--kind values\"]\n"
@@ -1534,9 +1544,10 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.repo.write(f"{GOLDENS}/task/show.txt",
                         more.replace("two,\n  three", "two").replace("s|m|l", "s|m"))
         self.repo.commit("feat: drop more values [ORB-63] (#4)")
-        self.assertEqual({found for found in self.signals(self.report()) if found[0] == "ORB-63"}, {
+        self.assertEqual(Counter(found for found in self.signals(self.report()).elements()
+                                 if found[0] == "ORB-63"), Counter([
             ("ORB-63", "cli-help", "possible value `three` of `orbit task show --kind` removed"),
-            ("ORB-63", "cli-help", "possible value `l` of `orbit task show --size` removed")})
+            ("ORB-63", "cli-help", "possible value `l` of `orbit task show --size` removed")]))
 
 
 if __name__ == "__main__":

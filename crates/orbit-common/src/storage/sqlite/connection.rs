@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::errors::{
-    is_readonly_or_access_sqlite_error, sqlite_error_detail, sqlite_operation_error,
-    sqlite_path_error,
+    is_lock_busy_sqlite_error, is_readonly_or_access_sqlite_error, sqlite_error_detail,
+    sqlite_operation_error, sqlite_path_error,
 };
 use super::hardening::{
     harden_read_only_sqlite_files, harden_sqlite_files, prepare_private_database_file,
@@ -369,7 +369,7 @@ fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitErr
     }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(super::errors::sqlite_store_error)?;
-    if first_read_is_denied_a_write(&connection) {
+    if first_read_is_denied_a_write(&connection)? {
         drop(connection);
         return open_observational(path);
     }
@@ -382,14 +382,20 @@ fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitErr
 
 /// Whether `connection`'s first read fails because SQLite may not write
 /// beside the database: the sidecars a WAL-mode read needs cannot be made,
-/// or the ones there cannot be initialized. Any other outcome, a busy
-/// database included, is left to the caller's own first query.
-fn first_read_is_denied_a_write(connection: &Connection) -> bool {
-    connection
-        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .is_err_and(|error| is_readonly_or_access_sqlite_error(&error))
+/// or the ones there cannot be initialized. A lock that outlasts the busy
+/// timeout fails the open here rather than waiting out the timeout again on
+/// the caller's first query; any other error is left to that query.
+fn first_read_is_denied_a_write(connection: &Connection) -> Result<bool, OrbitError> {
+    match connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+        row.get::<_, i64>(0)
+    }) {
+        Ok(_) => Ok(false),
+        Err(error) if is_readonly_or_access_sqlite_error(&error) => Ok(true),
+        Err(error) if is_lock_busy_sqlite_error(&error) => {
+            Err(super::errors::sqlite_store_error(error))
+        }
+        Err(_) => Ok(false),
+    }
 }
 
 /// [`open_existing_read_only`] for a named store: a database file that does

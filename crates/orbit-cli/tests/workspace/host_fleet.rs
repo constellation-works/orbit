@@ -385,6 +385,8 @@ if host['mode'] == 'no-response':
 argv = shlex.split(command)
 assert argv.pop(0) == 'orbit'
 env = dict(os.environ, HOME=host['home'], USERPROFILE=host['home'])
+for name in {dropped}:
+    env.pop(name, None)
 binary = {binary}
 if host['mode'] == 'plain':
     os.chdir(host['home'])
@@ -410,6 +412,7 @@ sys.exit(child.wait())
         routes = json!(routes),
         calls = json!(routes.with_extension("calls")),
         argv = json!(routes.with_extension("argv")),
+        dropped = json!(test_env::INHERITED_AUTHORITY_ENV),
         binary = json!(env!("CARGO_BIN_EXE_orbit")),
     );
     fs::write(bin.join("ssh"), script).expect("write fake ssh");

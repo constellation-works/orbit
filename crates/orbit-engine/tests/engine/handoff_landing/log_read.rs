@@ -324,3 +324,190 @@ fn exhausted_log_reads_keep_a_waiting_gate_that_clears_while_ci_is_red() {
         );
     }
 }
+
+#[test]
+fn stale_log_read_gap_clears_when_later_poll_observes_pending_checks() {
+    let (_sandbox, forge, candidate, base) = forge_fixture(false, false);
+    forge.job(&candidate, failed(1, 11, CANDIDATE_ERROR));
+    forge.job(&base, passed(2, 21));
+    forge.with_state(|s| {
+        s.log_timeouts.insert(11, 100);
+        s.observations = VecDeque::from([
+            json!({}),
+            json!({
+                "mergeStateStatus": "PENDING",
+                "statusCheckRollup": [check_run("clippy", "CI", "IN_PROGRESS", "")],
+            }),
+        ]);
+        s.policies = VecDeque::from([
+            pending_policy(&candidate, "COMPLETED", true),
+            pending_policy(&candidate, "IN_PROGRESS", true),
+        ]);
+    });
+    let clock = Arc::new(AtomicU64::new(1_000));
+    let now = clock.clone();
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let captured = recorded.clone();
+    let result = with_prerequisite_clock(
+        move || now.load(Ordering::SeqCst),
+        |_, _| {},
+        || {
+            with_vcs_retry_wait(
+                move |duration| {
+                    captured.borrow_mut().push(duration.as_secs());
+                    clock.fetch_add(duration.as_millis() as u64, Ordering::SeqCst);
+                },
+                || {
+                    land_with(
+                        &forge,
+                        json!({"max_wait_seconds": 10, "poll_interval_seconds": 5}),
+                    )
+                },
+            )
+        },
+    );
+    let waits = recorded.borrow().clone();
+    let error = result.expect_err("pending checks at deadline must time out");
+    assert_eq!(
+        waits,
+        vec![5, 5],
+        "poll 1 backs off on log read, then poll 2 waits on pending checks"
+    );
+    assert_eq!(forge.sent("ci.job_log").len(), 1);
+    assert_eq!(forge.sent("pr.status").len(), 2);
+    assert_not_sent(
+        &forge,
+        &["ci.rerun_failed", "pr.update_branch", "pr.merge"],
+        "pending checks after cleared log-read gap",
+    );
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::RequirementsUnsatisfied,
+                ..
+            }
+        ),
+        "pending-check timeout must record RequirementsUnsatisfied, not stale log gap: {error}"
+    );
+    let error_text = error.to_string();
+    assert!(
+        !error_text.contains("waiting for failed-job logs"),
+        "stale poll-1 log gap must not leak into timeout message: {error_text}"
+    );
+    assert!(
+        error_text.contains("did not reach a merged state within 10s"),
+        "timeout must report the landing deadline wait: {error_text}"
+    );
+    let LandingStopEvidence::OwnerRefusal(refusal) =
+        LandingStopEvidence::parse(&forge.last_evidence())
+    else {
+        panic!("pending-check timeout must retain a typed refusal");
+    };
+    assert_eq!(
+        refusal.waiting_gate,
+        Some(LandingWaitGate::RequiredChecksPending),
+        "pending-check timeout must use RequiredChecksPending gate"
+    );
+    assert!(
+        !refusal.reason.value.contains("waiting for failed-job logs"),
+        "stored refusal must not carry stale log-gap message: {}",
+        refusal.reason.value
+    );
+    assert!(
+        refusal.observation.get("log_read_gap").is_none(),
+        "log_read_gap key must be removed from diagnostic, not left present: {}",
+        refusal.observation
+    );
+}
+
+#[test]
+fn stale_log_read_gap_clears_when_later_poll_enters_merge_and_times_out() {
+    let (_sandbox, forge, candidate, base) = forge_fixture(false, false);
+    forge.job(&candidate, failed(1, 11, CANDIDATE_ERROR));
+    forge.job(&base, passed(2, 21));
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    forge.with_state(|s| {
+        s.log_timeouts.insert(11, 100);
+        s.observations = VecDeque::from([
+            json!({}),
+            json!({
+                "mergeStateStatus": "CLEAN",
+                "statusCheckRollup": [check_run("clippy", "CI", "COMPLETED", "SUCCESS")],
+            }),
+        ]);
+        s.merge_in_progress = Some(false);
+        s.in_progress_clock = Some((clock.clone(), 2_000_000));
+    });
+    let now = clock.clone();
+    let wait_clock = clock.clone();
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let captured = recorded.clone();
+    let result = with_prerequisite_clock(
+        move || now.load(Ordering::SeqCst),
+        |_, _| {},
+        || {
+            with_vcs_retry_wait(
+                move |duration| {
+                    captured.borrow_mut().push(duration.as_secs());
+                    wait_clock.fetch_add(duration.as_millis() as u64, Ordering::SeqCst);
+                },
+                || {
+                    land_with(
+                        &forge,
+                        json!({"max_wait_seconds": 15, "poll_interval_seconds": 5}),
+                    )
+                },
+            )
+        },
+    );
+    let waits = recorded.borrow().clone();
+    let error = result.expect_err("post-merge-intent deadline must time out");
+    assert_eq!(
+        waits,
+        vec![5],
+        "poll 1 takes the log-read backoff before poll 2 enters request_merge"
+    );
+    assert_eq!(forge.sent("ci.job_log").len(), 1);
+    assert_eq!(forge.sent("pr.merge").len(), 1);
+    assert!(
+        matches!(error, OrbitError::Execution(_)),
+        "post-merge-intent timeout must be an un-gated execution stop, not a stale log-gap hold: {error}"
+    );
+    let error_text = error.to_string();
+    assert!(
+        !error_text.contains("waiting for failed-job logs"),
+        "stale poll-1 log gap must not leak into post-merge timeout message: {error_text}"
+    );
+    assert!(
+        error_text.contains("did not reach a merged state within 15s"),
+        "post-merge timeout must report the landing deadline wait: {error_text}"
+    );
+    assert!(
+        forge
+            .steps()
+            .iter()
+            .any(|step| matches!(step, ResolveIntent { merged: false, .. })),
+        "open merge intent must resolve as unmerged at deadline"
+    );
+    assert_eq!(forge.steps().last(), Some(&STOP));
+    let LandingStopEvidence::OwnerRefusal(refusal) =
+        LandingStopEvidence::parse(&forge.last_evidence())
+    else {
+        panic!("post-merge timeout stop must retain its refusal evidence");
+    };
+    assert_eq!(
+        refusal.waiting_gate, None,
+        "post-merge-intent timeout must be un-gated"
+    );
+    assert!(
+        !refusal.reason.value.contains("waiting for failed-job logs"),
+        "stored refusal must not carry stale log-gap message: {}",
+        refusal.reason.value
+    );
+    assert!(
+        refusal.observation.get("log_read_gap").is_none(),
+        "log_read_gap key must be removed from diagnostic, not left present: {}",
+        refusal.observation
+    );
+}

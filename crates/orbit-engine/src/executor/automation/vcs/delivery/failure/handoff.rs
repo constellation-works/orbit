@@ -1,10 +1,11 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{ExternalRef, TaskComment, TaskDecision, TaskStatus};
+use orbit_types::task::{ExternalRef, Task, TaskComment, TaskDecision, TaskStatus};
 use orbit_types::workflow::{
     FailureHandoffDecision, FailureHandoffHistoryNote, RecordedCandidateConflict,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::adoption_conflict::hold_unresolved_adoption_conflict;
 use super::conflict::{blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step};
@@ -42,6 +43,57 @@ use crate::executor::automation::vcs::delivery::{
     open_or_reuse_unchecked, section_gaps,
 };
 use crate::executor::automation::vcs::worktree::{head_branch, rebase_in_progress};
+
+/// How the handoff left a rebase it found in the checkout.
+enum RebaseSettlement {
+    /// No rebase remains. The paths are the conflicts to report, if any.
+    Settled { conflicting_paths: Vec<String> },
+    /// This run did not start the rebase, so it was left intact and the
+    /// handoff ends with this output.
+    ForeignRefused(Value),
+}
+
+/// What the blocked-PR phases share once every hold has been ruled out.
+struct BlockedHandoff<'a, H: ?Sized> {
+    host: &'a H,
+    input: &'a Value,
+    job_input: &'a Value,
+    /// The pipeline's `worktree` checkpoint.
+    worktree: &'a Value,
+    task: &'a Task,
+    failure: PipelineFailure<'a>,
+    workspace_path: &'a Path,
+}
+
+/// The committed failure candidate and the bases it is published against.
+struct PreparedCandidate {
+    checkpoint_owner: String,
+    head: String,
+    head_sha: String,
+    committed_files: Vec<String>,
+    conflicting_paths: Vec<String>,
+    base: String,
+    /// The candidate's computed merge base. Handoff outputs prefer the
+    /// worktree checkpoint's `base_sha`; the PR body and notes use this one.
+    original_base_sha: String,
+    target_base_sha: String,
+    prepared_base_sha: Option<String>,
+    synchronized_base_sha: Option<String>,
+}
+
+impl PreparedCandidate {
+    fn conflict_blocked(&self) -> bool {
+        !self.conflicting_paths.is_empty()
+    }
+
+    fn status_event(&self) -> &'static str {
+        if self.conflict_blocked() {
+            CONFLICT_BLOCKED_EVENT
+        } else {
+            FAILURE_HANDOFF_EVENT
+        }
+    }
+}
 
 /// Block on a merged pull request whose review repair was preserved.
 ///
@@ -128,6 +180,12 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     let error_code = required_input_string(input, "error_code")?;
     let error_message = required_input_string(input, "error_message")?;
     let run_id = required_input_string(input, "run_id")?;
+    let failure = PipelineFailure {
+        run_id,
+        failed_step_id,
+        error_code,
+        error_message,
+    };
     ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     // Before anything that may refuse the handoff — a bundle, a missing
     // task — so every attempt this run admitted is closed.
@@ -210,49 +268,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         && !upgrade_pending
         && let Some(pr_number) = task.github_pr_number().map(ToOwned::to_owned)
     {
-        // [ORB-15329] An incomplete before-landing review's reviewer commit
-        // is pushed to the PR before the PR is left unmerged. Non-accept
-        // landing review failures preserve fixes on a durable candidate ref
-        // (never the PR head branch) or save uncommitted diffs as artifacts.
-        // A push the PR branch refused (`push_failed`, such as a lost lease)
-        // leaves the commit only in this worktree, so it takes the same
-        // preservation fallback and the PR branch stays untouched.
-        let reviewer_push =
-            push_incomplete_landing_reviewer_commit(host, input, failed_step_id, error_message);
-        let push_refused = reviewer_push
-            .as_ref()
-            .and_then(|push| push.get("decision"))
-            .and_then(Value::as_str)
-            == Some("push_failed");
-        let (reviewer_preservation, preservation_artifact) =
-            if reviewer_push.is_none() || push_refused {
-                preserve_landing_reviewer_repair(
-                    host,
-                    &task,
-                    run_id,
-                    input,
-                    failed_step_id,
-                    error_message,
-                )
-                .map(|(value, artifact)| (Some(value), artifact))
-                .unwrap_or((None, None))
-            } else {
-                (None, None)
-            };
-        return preserve_completion_failure(
-            host,
-            &task,
-            PipelineFailure {
-                run_id,
-                failed_step_id,
-                error_code,
-                error_message,
-            },
-            &pr_number,
-            reviewer_push.as_ref(),
-            reviewer_preservation.as_ref(),
-            preservation_artifact,
-        );
+        return hand_off_completion_failure(host, input, &task, failure, &pr_number);
     }
 
     let worktree = pipeline_step(input, "worktree")?;
@@ -315,36 +331,11 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let process_env = host.run_settings().execution.delivery.clone();
-    let mut conflicting_paths = unmerged_paths(&process_env, &workspace_path)?;
-    // [ORB-13455] Task and run ownership do not prove this run started the
-    // Git rebase. Only the rebase `sync_base` started from the prepared
-    // checkpoint may be aborted; any other rebase is left exactly as found.
-    let rebase_aborted = if rebase_in_progress(&process_env, &workspace_path)? {
-        if !prepared_attempt_owns_rebase(&process_env, input, &workspace_path)? {
-            return refuse_foreign_rebase(
-                host,
-                &task,
-                run_id,
-                failed_step_id,
-                error_code,
-                error_message,
-                &workspace_path,
-            );
-        }
-        abort_owned_handoff_rebase(host, input, &process_env, &workspace_path)?
-    } else {
-        false
-    };
-    if !conflicting_paths.is_empty() && !rebase_aborted {
-        return Err(OrbitError::Execution(
-            "pr_failure_handoff: conflicts exist but the in-progress rebase could not be aborted"
-                .to_string(),
-        ));
-    }
-    if conflicting_paths.is_empty() && rebase_aborted {
-        conflicting_paths = conflicts_from_error(error_message);
-    }
+    let conflicting_paths =
+        match settle_handoff_rebase(host, input, &task, failure, &workspace_path)? {
+            RebaseSettlement::Settled { conflicting_paths } => conflicting_paths,
+            RebaseSettlement::ForeignRefused(refused) => return Ok(refused),
+        };
 
     // [ORB-13987] Required validation lacked a tool. Nothing about the
     // candidate is known, so it is neither published as a `[BLOCKED]` PR nor
@@ -421,23 +412,139 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     // candidate so the evidence survives, and opens no PR: publication is
     // exactly what the gate withheld.
     if REVIEW_GATE_STEPS.contains(&failed_step_id) {
-        return preserve_review_gate_candidate(
-            host,
-            input,
-            &task,
-            PipelineFailure {
-                run_id,
-                failed_step_id,
-                error_code,
-                error_message,
-            },
-            &workspace_path,
-        );
+        return preserve_review_gate_candidate(host, input, &task, failure, &workspace_path);
     }
 
+    let handoff = BlockedHandoff {
+        host,
+        input,
+        job_input,
+        worktree,
+        task: &task,
+        failure,
+        workspace_path: &workspace_path,
+    };
+    let Some(candidate) = prepare_candidate(&handoff, checkpoint_owner, conflicting_paths)? else {
+        return Ok(json!({
+            "phase": "failure_handoff",
+            "decision": FailureHandoffDecision::NoCandidate.as_str(),
+            "failed_step_id": failed_step_id,
+            "workspace_path": workspace_path,
+        }));
+    };
+    publish_blocked_candidate(&handoff, &candidate)
+}
+
+/// Keep a published pull request open after a completion step failed on it.
+fn hand_off_completion_failure<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    task: &Task,
+    failure: PipelineFailure<'_>,
+    pr_number: &str,
+) -> Result<Value, OrbitError> {
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        error_message,
+        ..
+    } = failure;
+    // [ORB-15329] An incomplete before-landing review's reviewer commit
+    // is pushed to the PR before the PR is left unmerged. Non-accept
+    // landing review failures preserve fixes on a durable candidate ref
+    // (never the PR head branch) or save uncommitted diffs as artifacts.
+    // A push the PR branch refused (`push_failed`, such as a lost lease)
+    // leaves the commit only in this worktree, so it takes the same
+    // preservation fallback and the PR branch stays untouched.
+    let reviewer_push =
+        push_incomplete_landing_reviewer_commit(host, input, failed_step_id, error_message);
+    let push_refused = reviewer_push
+        .as_ref()
+        .and_then(|push| push.get("decision"))
+        .and_then(Value::as_str)
+        == Some("push_failed");
+    let (reviewer_preservation, preservation_artifact) = if reviewer_push.is_none() || push_refused
+    {
+        preserve_landing_reviewer_repair(host, task, run_id, input, failed_step_id, error_message)
+            .map(|(value, artifact)| (Some(value), artifact))
+            .unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+    preserve_completion_failure(
+        host,
+        task,
+        failure,
+        pr_number,
+        reviewer_push.as_ref(),
+        reviewer_preservation.as_ref(),
+        preservation_artifact,
+    )
+}
+
+/// Abort the rebase this run started and report the conflicts it left.
+fn settle_handoff_rebase<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    task: &Task,
+    failure: PipelineFailure<'_>,
+    workspace_path: &Path,
+) -> Result<RebaseSettlement, OrbitError> {
+    let process_env = host.run_settings().execution.delivery.clone();
+    let unmerged = unmerged_paths(&process_env, workspace_path)?;
+    // [ORB-13455] Task and run ownership do not prove this run started the
+    // Git rebase. Only the rebase `sync_base` started from the prepared
+    // checkpoint may be aborted; any other rebase is left exactly as found.
+    let rebase_aborted = if rebase_in_progress(&process_env, workspace_path)? {
+        if !prepared_attempt_owns_rebase(&process_env, input, workspace_path)? {
+            return refuse_foreign_rebase(
+                host,
+                task,
+                failure.run_id,
+                failure.failed_step_id,
+                failure.error_code,
+                failure.error_message,
+                workspace_path,
+            )
+            .map(RebaseSettlement::ForeignRefused);
+        }
+        abort_owned_handoff_rebase(host, input, &process_env, workspace_path)?
+    } else {
+        false
+    };
+    if !unmerged.is_empty() && !rebase_aborted {
+        return Err(OrbitError::Execution(
+            "pr_failure_handoff: conflicts exist but the in-progress rebase could not be aborted"
+                .to_string(),
+        ));
+    }
+    let conflicting_paths = if unmerged.is_empty() && rebase_aborted {
+        conflicts_from_error(failure.error_message)
+    } else {
+        unmerged
+    };
+    Ok(RebaseSettlement::Settled { conflicting_paths })
+}
+
+/// Commit what the checkout holds and resolve the bases to publish against.
+/// `None` when the run changed nothing.
+fn prepare_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    handoff: &BlockedHandoff<'_, H>,
+    checkpoint_owner: String,
+    conflicting_paths: Vec<String>,
+) -> Result<Option<PreparedCandidate>, OrbitError> {
+    let &BlockedHandoff {
+        host,
+        input,
+        job_input,
+        task,
+        failure,
+        workspace_path,
+        ..
+    } = handoff;
     let (head_sha, committed_files) =
-        commit_failure_candidate(host, run_id, &workspace_path, &task)?;
-    let head = head_branch(&host.run_settings().execution.delivery, &workspace_path)?;
+        commit_failure_candidate(host, failure.run_id, workspace_path, task)?;
+    let head = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
     if head == "HEAD" {
         return Err(OrbitError::Execution(
             "pr_failure_handoff: recovery candidate is detached".to_string(),
@@ -448,7 +555,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     let prepared_base_sha = checkpoint_base_sha(input, "prepare_branch");
     // A failed sync can leave diagnostic output, which is not a successful
     // synchronization checkpoint and must never select the publication base.
-    let synchronized_base_sha = (failed_step_id != "sync_base")
+    let synchronized_base_sha = (failure.failed_step_id != "sync_base")
         .then(|| checkpoint_base_sha(input, "sync_base"))
         .flatten();
     let target_base_sha = match synchronized_base_sha
@@ -459,7 +566,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         None => {
             refreshed_base_tip(
                 &host.run_settings().execution.delivery,
-                &workspace_path,
+                workspace_path,
                 job_input,
                 &base,
             )?
@@ -468,167 +575,155 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     };
     let original_base_sha = original_base_sha(
         &host.run_settings().execution.delivery,
-        &workspace_path,
+        workspace_path,
         &head_sha,
         &target_base_sha,
     )?;
 
     if committed_files.is_empty() && head_sha == original_base_sha {
-        return Ok(json!({
-            "phase": "failure_handoff",
-            "decision": FailureHandoffDecision::NoCandidate.as_str(),
-            "failed_step_id": failed_step_id,
-            "workspace_path": workspace_path,
-        }));
+        return Ok(None);
     }
+    Ok(Some(PreparedCandidate {
+        checkpoint_owner,
+        head,
+        head_sha,
+        committed_files,
+        conflicting_paths,
+        base,
+        original_base_sha,
+        target_base_sha,
+        prepared_base_sha,
+        synchronized_base_sha,
+    }))
+}
 
-    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
+/// Push the candidate and open its `[BLOCKED]` pull request, then record
+/// whichever publication resulted.
+fn publish_blocked_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    handoff: &BlockedHandoff<'_, H>,
+    candidate: &PreparedCandidate,
+) -> Result<Value, OrbitError> {
+    let &BlockedHandoff {
+        host,
+        job_input,
+        task,
+        failure,
+        workspace_path,
+        ..
+    } = handoff;
+    ensure_executing_run_not_terminal(host, failure.run_id, "pr_failure_handoff")?;
     let pushed = push_batch_changes_inner(
         host,
         &json!({
-            "run_id": run_id,
-            "branch": head,
+            "run_id": failure.run_id,
+            "branch": candidate.head,
             "workspace_path": workspace_path,
         }),
-        &workspace_path,
+        workspace_path,
     )?;
     let title = input_string_field(job_input, "title")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| format!("[BLOCKED] {}", task.title.trim()));
     let body = blocked_pr_body(
         &task.id,
-        PipelineFailure {
-            run_id,
-            failed_step_id,
-            error_code,
-            error_message,
-        },
-        &original_base_sha,
-        &target_base_sha,
-        &conflicting_paths,
+        failure,
+        &candidate.original_base_sha,
+        &candidate.target_base_sha,
+        &candidate.conflicting_paths,
     );
-    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
-    let conflict_blocked = !conflicting_paths.is_empty();
-    let event = if conflict_blocked {
-        CONFLICT_BLOCKED_EVENT
-    } else {
-        FAILURE_HANDOFF_EVENT
-    };
-    let (pr_number, pr_url, pr_created, draft_info) = match open_or_reuse_unchecked(
+    ensure_executing_run_not_terminal(host, failure.run_id, "pr_failure_handoff")?;
+    match open_or_reuse_unchecked(
         host,
         UncheckedPrRequest {
-            task: &task,
-            run_id,
-            workspace_path: &workspace_path,
-            head: &head,
-            base: &base,
+            task,
+            run_id: failure.run_id,
+            workspace_path,
+            head: &candidate.head,
+            base: &candidate.base,
             title: &title,
             body: &body,
         },
     )? {
         UncheckedPrOutcome::Refused { missing_fields } => {
-            let paths = if conflicting_paths.is_empty() {
-                "none reported".to_string()
-            } else {
-                conflicting_paths.join(", ")
-            };
-            let note = format!(
-                "failure handoff refused PR (missing required fields: {}): run={run_id}, \
-                 failed_step={failed_step_id}, branch={head}, head_sha={head_sha}, \
-                 original_base={original_base_sha}, target_base={target_base_sha}, \
-                 conflicts={paths}",
-                missing_fields.join(", "),
-            );
-            let gap_summary = section_gaps(&[], &missing_fields);
-            ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
-            host.apply_task_automation_update(
-                &task.id,
-                TaskAutomationUpdate {
-                    status: Some(TaskStatus::Blocked),
-                    status_event: Some(event.to_string()),
-                    status_note: Some(note),
-                    status_decision: Some(TaskDecision::RunTransition {
-                        run_id: run_id.to_string(),
-                    }),
-                    append_comments: vec![TaskComment {
-                        actor: None,
-                        at: Utc::now(),
-                        by: "system".to_string(),
-                        message: format!(
-                            "Delivery failed because {} and opening a blocked pull request was \
-                             refused (pr.missing_required_section = \"refuse\"): {gap_summary}. \
-                             Candidate preserved on branch `{head}` at `{head_sha}` \
-                             (error_code `{error_code}`, failed_step `{failed_step_id}`); \
-                             inspect `orbit run show {run_id} --json` before retrying.",
-                            if conflict_blocked {
-                                "of a merge conflict"
-                            } else {
-                                "a delivery step failed"
-                            }
-                        ),
-                        operation_id: None,
-                    }],
-                    ..TaskAutomationUpdate::default()
-                },
-            )?;
-            return Ok(json!({
-                "phase": "failure_handoff",
-                "decision": FailureHandoffDecision::BlockedPrRefused.as_str(),
-                "task_id": task.id,
-                "handoff_run_id": run_id,
-                "checkpoint_owner": checkpoint_owner,
-                "preservation_commit_created": !committed_files.is_empty(),
-                "failed_step_id": failed_step_id,
-                "error_code": error_code,
-                "branch": head,
-                "head_sha": head_sha,
-                "original_base_sha":
-                    input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
-                "target_base_sha": target_base_sha,
-                "prepared_base_sha": prepared_base_sha,
-                "synchronized_base_sha": synchronized_base_sha,
-                "conflicting_paths": conflicting_paths,
-                "committed_files": committed_files,
-                "push": pushed,
-                "pr_created": false,
-                "pr_refused_reason": "pr_required_section_missing",
-                "missing_required_fields": missing_fields,
-                "candidate_preserved": true,
-                "task_status": "blocked",
-                "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-            }));
+            record_refused_publication(handoff, candidate, &pushed, &missing_fields)
         }
-        UncheckedPrOutcome::Reused { pr_number, pr_url } => (pr_number, pr_url, false, None),
+        UncheckedPrOutcome::Reused { pr_number, pr_url } => record_blocked_publication(
+            handoff,
+            candidate,
+            &pushed,
+            &pr_number,
+            pr_url.as_deref(),
+            None,
+        ),
         UncheckedPrOutcome::Created {
             pr_number,
             pr_url,
             draft,
             missing_fields,
-        } => (pr_number, pr_url, true, Some((draft, missing_fields))),
-    };
+        } => record_blocked_publication(
+            handoff,
+            candidate,
+            &pushed,
+            &pr_number,
+            pr_url.as_deref(),
+            Some((draft, missing_fields)),
+        ),
+    }
+}
 
-    let conflict = RecordedCandidateConflict {
-        failed_step: Some(failed_step_id.into()),
-        conflicting_paths: conflicting_paths.clone(),
-    };
-    let note = FailureHandoffHistoryNote::encode(
-        &conflict,
-        &pr_number,
+/// Block the task on its pushed branch when repository policy refused the
+/// pull request.
+fn record_refused_publication<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    handoff: &BlockedHandoff<'_, H>,
+    candidate: &PreparedCandidate,
+    pushed: &Value,
+    missing_fields: &[String],
+) -> Result<Value, OrbitError> {
+    let &BlockedHandoff {
+        host,
+        worktree,
+        task,
+        failure,
+        ..
+    } = handoff;
+    let PipelineFailure {
         run_id,
-        &original_base_sha,
-        &target_base_sha,
+        failed_step_id,
+        error_code,
+        ..
+    } = failure;
+    let PreparedCandidate {
+        checkpoint_owner,
+        head,
+        head_sha,
+        committed_files,
+        conflicting_paths,
+        original_base_sha,
+        target_base_sha,
+        prepared_base_sha,
+        synchronized_base_sha,
+        ..
+    } = candidate;
+    let paths = if conflicting_paths.is_empty() {
+        "none reported".to_string()
+    } else {
+        conflicting_paths.join(", ")
+    };
+    let note = format!(
+        "failure handoff refused PR (missing required fields: {}): run={run_id}, \
+         failed_step={failed_step_id}, branch={head}, head_sha={head_sha}, \
+         original_base={original_base_sha}, target_base={target_base_sha}, \
+         conflicts={paths}",
+        missing_fields.join(", "),
     );
+    let gap_summary = section_gaps(&[], missing_fields);
     ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     host.apply_task_automation_update(
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Blocked),
-            external_refs: vec![ExternalRef::github_pr_with_url(
-                pr_number.clone(),
-                pr_url.as_deref(),
-            )?],
-            status_event: Some(event.to_string()),
-            status_note: Some(note.clone()),
+            status_event: Some(candidate.status_event().to_string()),
+            status_note: Some(note),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
             }),
@@ -637,8 +732,120 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: format!(
-                    "Delivery failed because {}; inspect `orbit run show {run_id} --json` before retrying.",
-                    if conflict_blocked { "of a merge conflict" } else { "a delivery step failed" }
+                    "Delivery failed because {} and opening a blocked pull request was \
+                     refused (pr.missing_required_section = \"refuse\"): {gap_summary}. \
+                     Candidate preserved on branch `{head}` at `{head_sha}` \
+                     (error_code `{error_code}`, failed_step `{failed_step_id}`); \
+                     inspect `orbit run show {run_id} --json` before retrying.",
+                    if candidate.conflict_blocked() {
+                        "of a merge conflict"
+                    } else {
+                        "a delivery step failed"
+                    }
+                ),
+                operation_id: None,
+            }],
+            ..TaskAutomationUpdate::default()
+        },
+    )?;
+    Ok(json!({
+        "phase": "failure_handoff",
+        "decision": FailureHandoffDecision::BlockedPrRefused.as_str(),
+        "task_id": task.id,
+        "handoff_run_id": run_id,
+        "checkpoint_owner": checkpoint_owner,
+        "preservation_commit_created": !committed_files.is_empty(),
+        "failed_step_id": failed_step_id,
+        "error_code": error_code,
+        "branch": head,
+        "head_sha": head_sha,
+        "original_base_sha":
+            input_string_field(worktree, "base_sha").unwrap_or_else(|| original_base_sha.clone()),
+        "target_base_sha": target_base_sha,
+        "prepared_base_sha": prepared_base_sha,
+        "synchronized_base_sha": synchronized_base_sha,
+        "conflicting_paths": conflicting_paths,
+        "committed_files": committed_files,
+        "push": pushed,
+        "pr_created": false,
+        "pr_refused_reason": "pr_required_section_missing",
+        "missing_required_fields": missing_fields,
+        "candidate_preserved": true,
+        "task_status": "blocked",
+        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
+    }))
+}
+
+/// Block the task on its open `[BLOCKED]` pull request. `creation` is the new
+/// pull request's draft state and missing required fields, or `None` when an
+/// existing one was reused.
+fn record_blocked_publication<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    handoff: &BlockedHandoff<'_, H>,
+    candidate: &PreparedCandidate,
+    pushed: &Value,
+    pr_number: &str,
+    pr_url: Option<&str>,
+    creation: Option<(bool, Vec<String>)>,
+) -> Result<Value, OrbitError> {
+    let &BlockedHandoff {
+        host,
+        worktree,
+        task,
+        failure,
+        workspace_path,
+        ..
+    } = handoff;
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        ..
+    } = failure;
+    let PreparedCandidate {
+        checkpoint_owner,
+        head,
+        head_sha,
+        committed_files,
+        conflicting_paths,
+        original_base_sha,
+        target_base_sha,
+        prepared_base_sha,
+        synchronized_base_sha,
+        ..
+    } = candidate;
+    let conflict = RecordedCandidateConflict {
+        failed_step: Some(failed_step_id.into()),
+        conflicting_paths: conflicting_paths.clone(),
+    };
+    let note = FailureHandoffHistoryNote::encode(
+        &conflict,
+        pr_number,
+        run_id,
+        original_base_sha,
+        target_base_sha,
+    );
+    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
+    host.apply_task_automation_update(
+        &task.id,
+        TaskAutomationUpdate {
+            status: Some(TaskStatus::Blocked),
+            external_refs: vec![ExternalRef::github_pr_with_url(pr_number, pr_url)?],
+            status_event: Some(candidate.status_event().to_string()),
+            status_note: Some(note),
+            status_decision: Some(TaskDecision::RunTransition {
+                run_id: run_id.to_string(),
+            }),
+            append_comments: vec![TaskComment {
+                actor: None,
+                at: Utc::now(),
+                by: "system".to_string(),
+                message: format!(
+                    "Delivery failed because {}; inspect `orbit run show {run_id} --json` \
+                     before retrying.",
+                    if candidate.conflict_blocked() {
+                        "of a merge conflict"
+                    } else {
+                        "a delivery step failed"
+                    }
                 ),
                 operation_id: None,
             }],
@@ -648,22 +855,28 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     // A new `[BLOCKED]` PR now holds the task's newest candidate, so an
     // earlier attempt's pull request would only sit open beside it. A reused
     // one was published by this lineage, which closed the others then.
+    let pr_created = creation.is_some();
     let closed_stale = if pr_created {
         close_earlier_task_pull_requests(
             host,
-            &workspace_path,
-            std::slice::from_ref(&task),
-            &pr_number,
-            pr_url.as_deref(),
-            &head,
+            workspace_path,
+            std::slice::from_ref(task),
+            pr_number,
+            pr_url,
+            head,
         )
     } else {
         json!([])
     };
 
+    let decision = if candidate.conflict_blocked() {
+        FailureHandoffDecision::BlockedConflictPr
+    } else {
+        FailureHandoffDecision::BlockedFailurePr
+    };
     let mut output = json!({
         "phase": "failure_handoff",
-        "decision": if conflict_blocked { FailureHandoffDecision::BlockedConflictPr.as_str() } else { FailureHandoffDecision::BlockedFailurePr.as_str() },
+        "decision": decision.as_str(),
         "task_id": task.id,
         "handoff_run_id": run_id,
         "checkpoint_owner": checkpoint_owner,
@@ -673,7 +886,8 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         "head_sha": head_sha,
         // Resume authenticates against the immutable worktree base, even when
         // a recovered rebase moved the candidate's merge base forward.
-        "original_base_sha": input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
+        "original_base_sha":
+            input_string_field(worktree, "base_sha").unwrap_or_else(|| original_base_sha.clone()),
         "target_base_sha": target_base_sha,
         "prepared_base_sha": prepared_base_sha,
         "synchronized_base_sha": synchronized_base_sha,
@@ -687,7 +901,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         "task_status": "blocked",
         "task_spec_digest": recorded_spec_digest(host, &task.id)?,
     });
-    if let Some((draft, missing_fields)) = draft_info {
+    if let Some((draft, missing_fields)) = creation {
         output["draft"] = json!(draft);
         if !host
             .run_settings()

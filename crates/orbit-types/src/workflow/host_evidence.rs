@@ -80,6 +80,15 @@ pub const SEATBELT_DEFERRAL_PREFIX: &str = "SKIP: sandbox-exec cannot apply a pr
 /// defer it [ORB-15587].
 pub const PS_DENIED_DEFERRAL_PREFIX: &str = "DEFERRED: ps denied:";
 
+/// The diagnostic prefix a test prints when it skips an assertion that needs a
+/// newer Git feature than the host's installed `git` supports.
+///
+/// Uses `test-note:` rather than [`HOST_TEST_DEFERRED_PREFIX`] (`DEFERRED:`)
+/// because an older host Git is not a sandbox refusal: required validation,
+/// [`judge_host_test_output`], and deferred-sandbox handoffs must not treat it
+/// as a deferred sandbox path.
+pub const GIT_FEATURE_NOTE_PREFIX: &str = "test-note: git feature unavailable:";
+
 /// What a sandbox's refusal to exec `ps` reports: `EPERM`.
 pub const PS_EXEC_REFUSAL: &str = "Operation not permitted";
 
@@ -439,6 +448,12 @@ pub fn is_bubblewrap_deferral_notice(notice: &str) -> bool {
     let notice = notice.trim_start();
     notice.starts_with(BUBBLEWRAP_DEFERRAL_PREFIX)
         || notice.starts_with(LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX)
+}
+
+/// Whether `notice` is a Git-feature availability diagnostic emitted via
+/// [`GIT_FEATURE_NOTE_PREFIX`].
+pub fn is_git_feature_note(notice: &str) -> bool {
+    notice.trim_start().starts_with(GIT_FEATURE_NOTE_PREFIX)
 }
 
 /// Judge one host run from its full output. Returns the number of tests the

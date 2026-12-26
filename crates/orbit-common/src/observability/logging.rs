@@ -51,7 +51,7 @@ use std::fmt as std_fmt;
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber, span};
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
@@ -63,13 +63,19 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
+use super::stderr_gate::{GatedStderrMakeWriter, StderrGate};
 use crate::fs::io::{append_private_file, create_private_dir_all};
 use crate::fs::path::home_dir;
 use crate::security::redaction;
 
+pub use super::stderr_gate::StderrLogMode;
+
 /// The JSONL writer's guard. Statics are never dropped, so the guard is held
 /// in an `Option` that [`shutdown_jsonl_writer`] can take and drop at exit.
 static FILE_GUARD: OnceLock<Mutex<Option<Vec<WorkerGuard>>>> = OnceLock::new();
+
+/// The process stderr log gate installed by [`init_subscriber_with_stderr_mode`].
+static STDERR_GATE: OnceLock<Arc<StderrGate>> = OnceLock::new();
 
 // A reserved tracing field selects the independent agent-output writer while
 // retaining relay targets and their existing RUST_LOG filters.
@@ -501,24 +507,68 @@ pub fn init_default_subscriber(env: &crate::Env, default_filter: &str) {
 /// Install stderr and JSONL layers with independent defaults. `RUST_LOG`, when
 /// set and valid, overrides both; otherwise callers can retain additional file
 /// evidence without also printing it as a terminal diagnostic.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the subscriber owns its stderr writer"
-)]
 pub fn init_subscriber_with_file_filter(
     env: &crate::Env,
     stderr_default: &str,
     file_default: &str,
 ) {
-    if run_host_owns_jsonl_feed(env) {
-        init_stderr_subscriber(env, stderr_default);
-        return;
-    }
+    init_subscriber_with_stderr_mode(
+        env,
+        stderr_default,
+        Some(file_default),
+        StderrLogMode::Direct,
+    );
+}
+
+/// Install the stderr layer alone, for a process whose JSONL feed another
+/// process owns: nothing here resolves, opens or rotates a log file.
+/// `RUST_LOG`, when set and valid, overrides `stderr_default`.
+pub fn init_stderr_subscriber(env: &crate::Env, stderr_default: &str) {
+    init_subscriber_with_stderr_mode(env, stderr_default, None, StderrLogMode::Direct);
+}
+
+/// Install the stderr layer and optional JSONL file layer with a configurable
+/// [`StderrLogMode`].
+///
+/// When `stderr_mode` is [`StderrLogMode::HeldUntilReady`] and `RUST_LOG` is
+/// not explicitly set to a valid filter, formatted stderr log lines are held in
+/// memory until [`release_stderr_logs`] flushes them to stderr or
+/// [`discard_stderr_logs`] drops them. Any installed JSONL file layer is
+/// unaffected and receives every event immediately.
+///
+/// No JSONL file layer is installed when `file_default` is `None` (for example
+/// below a confined plugin backend whose host owns the feed), when
+/// `run_host_owns_jsonl_feed` is true (`ORBIT_PLUGIN_BROKER` is set without an
+/// explicit root diverting the feed from the managed registry root), or when
+/// the log path cannot be initialized. In those stderr-only processes, held
+/// warnings discarded by [`discard_stderr_logs`] before a machine-mode JSON
+/// error (to keep stderr one JSON object per STD-01 R19) — or lost before
+/// release on a panic while held, a closed-stdout early exit, or held output
+/// past the gate's 256 KiB cap — are dropped with no local log copy. Setting an
+/// explicit valid `RUST_LOG` bypasses the hold and writes diagnostics to stderr
+/// immediately.
+pub fn init_subscriber_with_stderr_mode(
+    env: &crate::Env,
+    stderr_default: &str,
+    file_default: Option<&str>,
+    stderr_mode: StderrLogMode,
+) {
+    let hold_stderr = stderr_mode == StderrLogMode::HeldUntilReady && !has_explicit_rust_log(env);
+    let gate = Arc::new(if hold_stderr {
+        StderrGate::held()
+    } else {
+        StderrGate::direct()
+    });
+    let _ = STDERR_GATE.set(Arc::clone(&gate));
     let stderr_layer = fmt::layer()
-        .with_writer(io::stderr)
+        .with_writer(GatedStderrMakeWriter(gate))
         .with_ansi(stderr_ansi_enabled(env))
         .fmt_fields(RedactingFields::default())
         .with_filter(env_filter(env, stderr_default));
+    let Some(file_default) = file_default.filter(|_| !run_host_owns_jsonl_feed(env)) else {
+        let _ = Registry::default().with(stderr_layer).try_init();
+        return;
+    };
     match global_jsonl_log_path(env) {
         Ok(path) => {
             let (file_layer, guards) = split_jsonl_layer_at_path(&path, agent_write_gate(env));
@@ -539,20 +589,30 @@ pub fn init_subscriber_with_file_filter(
     }
 }
 
-/// Install the stderr layer alone, for a process whose JSONL feed another
-/// process owns: nothing here resolves, opens or rotates a log file.
-/// `RUST_LOG`, when set and valid, overrides `stderr_default`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the subscriber owns its stderr writer"
-)]
-pub fn init_stderr_subscriber(env: &crate::Env, stderr_default: &str) {
-    let stderr_layer = fmt::layer()
-        .with_writer(io::stderr)
-        .with_ansi(stderr_ansi_enabled(env))
-        .fmt_fields(RedactingFields::default())
-        .with_filter(env_filter(env, stderr_default));
-    let _ = Registry::default().with(stderr_layer).try_init();
+/// Flush any held stderr tracing lines to stderr and switch subsequent stderr
+/// logging to direct writes. No-op when not held or already finalized.
+pub fn release_stderr_logs() {
+    if let Some(gate) = STDERR_GATE.get() {
+        gate.release();
+    }
+}
+
+/// Drop any held stderr tracing lines and suppress subsequent stderr logging
+/// while leaving any installed JSONL file feed untouched. When no JSONL layer
+/// was installed (beside a run's broker without a diverting explicit root, or
+/// below a confined plugin backend whose host owns the feed), dropped lines
+/// have no local log copy. No-op when not held (including when an explicit
+/// `RUST_LOG` bypassed the hold) or already finalized.
+pub fn discard_stderr_logs() {
+    if let Some(gate) = STDERR_GATE.get() {
+        gate.discard();
+    }
+}
+
+fn has_explicit_rust_log(env: &crate::Env) -> bool {
+    env.rust_log()
+        .and_then(OsStr::to_str)
+        .is_some_and(|value| EnvFilter::try_new(value).is_ok())
 }
 
 /// Drain the JSONL writer's queue to disk and stop its worker.

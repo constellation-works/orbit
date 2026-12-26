@@ -844,6 +844,240 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
     }
 }
 
+/// Narrow terminals drop per-term counts (then interval and crews) from
+/// `orbit agents scorecard` while keeping every row's model and effort intact
+/// and distinguishable; plain, JSON and NDJSON retain the full payload.
+#[test]
+fn agents_scorecard_keeps_row_names_visible_at_narrow_terminal_widths() {
+    let implementer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-sonnet-5-6 @ high",
+        "claude-sonnet-5-5 @ high",
+        "claude-opus-5-6 @ medium",
+        "claude-opus-5-5 @ medium",
+        "claude-opus-5-6 @ high",
+        "gemini-4-neon-high @ high",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let reviewer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-opus-5-6 @ high",
+        "claude-opus-5-5 @ high",
+        "claude-opus-5-5 @ medium",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let pilot_rows = [
+        "claude-haiku-5-5 @ high",
+        "gpt-6-luna @ high",
+        "muse-spark-1.3-contributor @ high",
+        "muse-spark-1.3-contributor @ xhigh",
+    ];
+
+    for (role, rows, dropped_at_120, dropped_at_60) in [
+        (
+            "implementers",
+            implementer_rows.as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+            ]
+            .as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+                "LANDED",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "reviewers",
+            reviewer_rows.as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+            ]
+            .as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+                "FINDINGS THAT HELD",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "pilots",
+            pilot_rows.as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+            ]
+            .as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+                "TIER CALIBRATION",
+                "F1 LIFT",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        for width in ["60", "80", "120"] {
+            let case = format!("{role}:{width}");
+            let (stdout, stderr) = render_scorecard_fixture(&case);
+            let notice = collapsed(&stderr);
+            assert_has(&case, &stdout, &["RANK", "ROW", "UNITS", "SCORE"]);
+            assert_has(&case, &stdout, rows);
+            assert_eq!(
+                stdout.lines().count(),
+                rows.len() + 1,
+                "{case}: header plus one line per row:\n{stdout}"
+            );
+            assert_has(&case, &notice, &["columns hidden to fit the terminal:"]);
+            let hidden = if width == "60" {
+                dropped_at_60
+            } else {
+                dropped_at_120
+            };
+            assert_has(&case, &notice, hidden);
+            let hidden_line = notice
+                .split("columns hidden to fit the terminal:")
+                .nth(1)
+                .expect("hidden columns notice");
+            assert_lacks(&case, hidden_line, &["ROW"]);
+            assert_lacks(&case, &notice, &["wider than the terminal"]);
+        }
+    }
+
+    // Plain, JSON and NDJSON remain unchanged and carry every column.
+    let (plain_header, plain_header_err) = render_scorecard_fixture("implementers:plain-header");
+    let lines: Vec<&str> = plain_header.lines().collect();
+    assert_eq!(lines.len(), implementer_rows.len() + 1, "{plain_header}");
+    assert_eq!(
+        lines[0],
+        "RANK\tROW\tCREWS\tUNITS\tSCORE\tINTERVAL\tLANDED\tFIRST-PASS ACCEPTS\tREVIEW REJECTS\tREVIEWER REPAIRS\tCREW-CAUSED REWORK\tESCAPED REGRESSIONS"
+    );
+    assert!(
+        lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain_header}"
+    );
+    assert_has("plain-header", &plain_header, &implementer_rows);
+    assert_lacks("plain-header", &plain_header_err, &["columns hidden"]);
+
+    let (plain, plain_err) = render_scorecard_fixture("implementers:plain");
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(plain_lines.len(), implementer_rows.len(), "{plain}");
+    assert!(
+        plain_lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain}"
+    );
+    assert_has("plain", &plain, &implementer_rows);
+    assert_lacks("plain", &plain_err, &["columns hidden"]);
+
+    let expected_doc = scorecard_fixture_payload("implementers");
+    let (json_out, json_err) = render_scorecard_fixture("implementers:json");
+    let parsed_json: Value = serde_json::from_str(&json_out).expect("valid scorecard JSON");
+    assert_eq!(parsed_json, expected_doc);
+    assert_lacks("json", &json_err, &["columns hidden"]);
+
+    let (ndjson_out, ndjson_err) = render_scorecard_fixture("implementers:ndjson");
+    let parsed_ndjson = records(ndjson_out.as_bytes());
+    assert_eq!(parsed_ndjson, vec![expected_doc]);
+    assert_lacks("ndjson", &ndjson_err, &["columns hidden"]);
+
+    // By-type keeps ROW, TIER, TYPE, N and SCORE whole while hiding optional columns.
+    let (by_type, by_type_err) = render_scorecard_fixture("by-type:80");
+    let by_type_notice = collapsed(&by_type_err);
+    assert_has(
+        "by-type:80",
+        &by_type,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "SCORE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "by-type:80",
+        &by_type_notice,
+        &["columns hidden to fit the terminal: CREW MEAN, RAW, CREWS"],
+    );
+    assert_lacks("by-type:80", &by_type_notice, &["wider than the terminal"]);
+
+    let (by_type_plain, by_type_plain_err) = render_scorecard_fixture("by-type:plain-header");
+    let by_type_lines: Vec<&str> = by_type_plain.lines().collect();
+    assert_eq!(
+        by_type_lines[0],
+        "CREWS\tROW\tTIER\tTYPE\tN\tRAW\tCREW MEAN\tSCORE"
+    );
+    assert_lacks(
+        "by-type:plain-header",
+        &by_type_plain_err,
+        &["columns hidden"],
+    );
+
+    // Per-task keeps ROW, TIER and TYPE whole while dropping flexible/optional columns.
+    let (per_task, per_task_err) = render_scorecard_fixture("per-task:80");
+    let per_task_notice = collapsed(&per_task_err);
+    assert_has(
+        "per-task:80",
+        &per_task,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "per-task:80",
+        &per_task_notice,
+        &[
+            "columns hidden to fit the terminal:",
+            "PATHS",
+            "TAGS",
+            "ESCAPED REGRESSIONS",
+        ],
+    );
+    let per_task_hidden = per_task_notice
+        .split("columns hidden to fit the terminal:")
+        .nth(1)
+        .expect("per-task hidden notice");
+    assert_lacks("per-task:80", per_task_hidden, &["ROW", "TIER", "TYPE"]);
+    assert_lacks(
+        "per-task:80",
+        &per_task_notice,
+        &["wider than the terminal"],
+    );
+}
+
 #[test]
 fn lists_obey_format_plain_header_table_ndjson_and_json() {
     let workspace = workspace();
@@ -1581,4 +1815,335 @@ fn render_overflow_child() {
     )
     .expect("emit");
     writeln!(std::io::stdout(), "END_TABLE").expect("end marker");
+}
+
+/// The scorecard fixture's `(stdout, stderr)` rendered through the production
+/// `agents scorecard` table builder at the requested mode or width.
+fn render_scorecard_fixture(case: &str) -> (String, String) {
+    let output = run_child(
+        "table_rendering::render_scorecard_child",
+        ("ORBIT_SCORECARD_CASE", case),
+    );
+    (
+        marked(&utf8(output.stdout), "SCORECARD"),
+        utf8(output.stderr),
+    )
+}
+
+fn scorecard_fixture_payload(role: &str) -> Value {
+    let term =
+        |key: &str, label: &str, weight: f64| json!({"key": key, "label": label, "weight": weight});
+    let counts = |keys: &[&str], values: &[u64]| -> Value {
+        Value::Object(
+            keys.iter()
+                .zip(values)
+                .map(|(key, value)| ((*key).to_string(), json!(value)))
+                .collect(),
+        )
+    };
+    let row = |rank: Option<u64>,
+               below: bool,
+               label: &str,
+               crews: &[&str],
+               units: u64,
+               score: f64,
+               interval: Option<(f64, f64)>,
+               counts: Value| {
+        json!({
+            "rank": rank,
+            "below_support": below,
+            "unjudged": false,
+            "label": label,
+            "crews": crews,
+            "units": units,
+            "score": score,
+            "interval": interval.map(|(p10, p90)| json!({"p10": p10, "p90": p90})),
+            "counts": counts,
+        })
+    };
+    let impl_keys = [
+        "landed",
+        "first_pass_accepts",
+        "review_rejects",
+        "reviewer_repairs",
+        "crew_caused_rework",
+        "escaped_regressions",
+    ];
+    let rev_keys = [
+        "findings_held",
+        "fixes_held",
+        "rejected_findings",
+        "false_rejects",
+        "failed_fixes",
+        "missed_regressions",
+        "incomplete_reviews",
+    ];
+    let pilot_keys = [
+        "f1_lift",
+        "tier_calibration",
+        "confirmed_warnings",
+        "dismissed_warnings",
+        "missed_scope_blocks",
+        "costly_misses",
+    ];
+    match role {
+        "implementers" => json!({
+            "role": "implementers",
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "tasks",
+            "fleet_average": 100.0,
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    109, 111.7, Some((104.5, 118.9)),
+                    counts(&impl_keys, &[108, 4, 2, 4, 3, 6]),
+                ),
+                row(
+                    Some(2), false, "claude-sonnet-5-6 @ high", &["sonnet", "sonnet@high"],
+                    129, 111.0, Some((108.1, 113.8)),
+                    counts(&impl_keys, &[127, 9, 1, 2, 1, 3]),
+                ),
+                row(
+                    Some(3), false, "claude-sonnet-5-5 @ high", &["sonnet", "sonnet@high"],
+                    635, 92.7, Some((89.7, 95.9)),
+                    counts(&impl_keys, &[600, 30, 12, 14, 9, 11]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-6 @ medium", &["opus", "opus@medium"],
+                    20, 108.0, Some((102.9, 113.0)),
+                    counts(&impl_keys, &[20, 3, 0, 1, 0, 0]),
+                ),
+                row(
+                    Some(5), false, "claude-opus-5-5 @ medium", &["opus", "opus@medium"],
+                    94, 60.1, Some((39.8, 78.7)),
+                    counts(&impl_keys, &[82, 2, 8, 6, 5, 7]),
+                ),
+                row(
+                    None, true, "claude-opus-5-6 @ high", &["opus", "opus@high"],
+                    8, 109.3, None,
+                    counts(&impl_keys, &[8, 2, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(6), false, "gemini-4-neon-high @ high", &["neon@high"],
+                    120, 108.5, Some((103.1, 113.5)),
+                    counts(&impl_keys, &[118, 8, 2, 3, 1, 2]),
+                ),
+                row(
+                    Some(7), false, "gemini-4-neon-high @ provider default", &["neon"],
+                    55, 104.9, Some((99.9, 109.2)),
+                    counts(&impl_keys, &[54, 4, 1, 1, 0, 1]),
+                ),
+            ],
+        }),
+        "reviewers" => json!({
+            "role": "reviewers",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "reviews",
+            "fleet_average": 140.0,
+            "terms": [
+                term("findings_held", "Findings that held", 3.0),
+                term("fixes_held", "Fixes that held", 2.0),
+                term("rejected_findings", "Rejected findings", -1.0),
+                term("false_rejects", "False rejects", -2.0),
+                term("failed_fixes", "Failed fixes", -2.0),
+                term("missed_regressions", "Missed regressions", -3.0),
+                term("incomplete_reviews", "Incomplete reviews", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    589, 266.1, Some((254.9, 277.9)),
+                    counts(&rev_keys, &[90, 40, 4, 1, 2, 5, 0]),
+                ),
+                row(
+                    Some(2), false, "claude-opus-5-6 @ high", &["opus@high"],
+                    42, 197.5, Some((176.7, 205.4)),
+                    counts(&rev_keys, &[18, 6, 1, 0, 0, 1, 0]),
+                ),
+                row(
+                    Some(3), false, "claude-opus-5-5 @ high", &["opus@high"],
+                    15, 197.1, Some((176.0, 204.0)),
+                    counts(&rev_keys, &[7, 2, 1, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-5 @ medium", &["opus@medium"],
+                    35, 117.1, Some((102.1, 132.9)),
+                    counts(&rev_keys, &[11, 3, 2, 1, 0, 2, 0]),
+                ),
+                row(
+                    None, true, "gemini-4-neon-high @ provider default", &["neon"],
+                    1, 207.0, None,
+                    counts(&rev_keys, &[1, 0, 0, 0, 0, 0, 0]),
+                ),
+            ],
+        }),
+        "pilots" => json!({
+            "role": "pilots",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "assessments",
+            "fleet_average": 29.0,
+            "terms": [
+                term("f1_lift", "F1 lift", 1.0),
+                term("tier_calibration", "Tier calibration", 1.0),
+                term("confirmed_warnings", "Confirmed warnings", 2.0),
+                term("dismissed_warnings", "Dismissed warnings", -1.0),
+                term("missed_scope_blocks", "Missed scope blocks", -3.0),
+                term("costly_misses", "Costly misses", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "claude-haiku-5-5 @ high", &["haiku@high"],
+                    1399, 34.4, Some((32.2, 37.0)),
+                    counts(&pilot_keys, &[30, 4, 12, 3, 1, 2]),
+                ),
+                row(
+                    Some(2), false, "gpt-6-luna @ high", &["luna@high"],
+                    1215, 33.4, Some((31.1, 35.8)),
+                    counts(&pilot_keys, &[28, 5, 10, 4, 0, 1]),
+                ),
+                row(
+                    Some(3), false, "muse-spark-1.3-contributor @ high", &["muse-spark@high"],
+                    1012, 19.5, Some((17.7, 21.3)),
+                    counts(&pilot_keys, &[18, 2, 8, 5, 2, 3]),
+                ),
+                row(
+                    None, true, "muse-spark-1.3-contributor @ xhigh", &["muse-spark@xhigh"],
+                    4, 30.1, None,
+                    counts(&pilot_keys, &[1, 0, 1, 1, 0, 0]),
+                ),
+            ],
+        }),
+        "by-type" => json!({
+            "role": "implementers",
+            "by_type": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "types": [{"name": "review"}, {"name": "refactor"}],
+            "cells": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 18,
+                    "raw": 109.1,
+                    "crew_mean": 108.0,
+                    "score": 108.4,
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 24,
+                    "raw": 61.2,
+                    "crew_mean": 60.1,
+                    "score": 60.8,
+                },
+                {
+                    "crews": ["neon", "neon@default"],
+                    "label": "gemini-4-neon-high @ provider default",
+                    "tier": "hard",
+                    "type": "review",
+                    "n": 15,
+                    "raw": 105.0,
+                    "crew_mean": 104.9,
+                    "score": 104.9,
+                },
+            ],
+        }),
+        "per-task" => json!({
+            "role": "implementers",
+            "per_task": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "tasks": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli", "ux-review"],
+                    "path_prefixes": ["crates/orbit-cli/src/command/agents"],
+                    "counts": counts(&impl_keys, &[1, 1, 0, 0, 0, 0]),
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli"],
+                    "path_prefixes": ["crates/orbit-cli/src/output/common"],
+                    "counts": counts(&impl_keys, &[1, 0, 1, 0, 0, 0]),
+                },
+            ],
+        }),
+        other => panic!("unknown scorecard fixture role: {other}"),
+    }
+}
+
+#[test]
+fn render_scorecard_child() {
+    use crate::output::agent::scorecard_blocks;
+    use crate::output::payload::Payload;
+    let Ok(case) = std::env::var("ORBIT_SCORECARD_CASE") else {
+        return;
+    };
+    let (role, spec) = case.split_once(':').expect("role:spec");
+    let doc = scorecard_fixture_payload(role);
+    let blocks = scorecard_blocks(&doc);
+    let (width, mode, is_tty, plain_header) = match spec {
+        "plain" => ("0", FormatArg::Plain, false, false),
+        "plain-header" => ("0", FormatArg::Plain, false, true),
+        "json" => ("0", FormatArg::Json, false, false),
+        "ndjson" => ("0", FormatArg::Ndjson, false, false),
+        width => (width, FormatArg::Table, true, false),
+    };
+    let sink = OutputSink::resolve(
+        is_tty,
+        &SinkEnv {
+            columns: Some(width.into()),
+            no_color: Some("1".into()),
+            ..SinkEnv::default()
+        },
+        None,
+        Some(mode),
+        false,
+    )
+    .with_plain_header(plain_header);
+    writeln!(std::io::stdout(), "BEGIN_SCORECARD").expect("start marker");
+    render::emit(Payload::blocks(doc, blocks).into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_SCORECARD").expect("end marker");
 }

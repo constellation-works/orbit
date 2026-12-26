@@ -37,7 +37,7 @@ pub struct RunProfilesArgs {
     /// Accuracy only: forecasts at or after this RFC 3339 time
     #[arg(long, requires = "accuracy", value_name = "TIMESTAMP")]
     pub since: Option<DateTime<Utc>>,
-    /// Include only the newest N matching forecasts, whatever their age (accuracy only)
+    /// Only the newest N matching forecasts, whatever their age (accuracy only)
     #[arg(long, requires = "accuracy", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub last: Option<u32>,
     /// Select an exact drain run id (accuracy only)

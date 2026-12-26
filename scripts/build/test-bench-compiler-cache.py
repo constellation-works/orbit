@@ -12,6 +12,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 TRANSPORT = r'''#!/usr/bin/env python3
 import json
 import os
@@ -518,9 +521,7 @@ def main():
     parser.add_argument("--script", type=Path, default=Path(__file__).with_name("bench-compiler-cache.sh"))
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    scratch = Path(__file__).resolve().parents[2] / ".orbit" / "tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="bench-containment-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="bench-containment-", dir=SCRATCH_ROOT) as directory:
         results = [check_benchmark(args.script.resolve(), Path(directory), scenario) for scenario in (
             "parent-escape", "ancestor-symlink-escape", "literal-external", "workdir-equality",
             "dot-equality", "target-symlink", "destination-symlink", "source-symlink",

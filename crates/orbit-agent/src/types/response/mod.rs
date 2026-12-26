@@ -29,6 +29,7 @@ const PROVIDER_AUTH_FAILURE_PHRASES: &[&str] = &[
     "not authenticated",
     "unauthenticated",
     "not logged in",
+    "not signed in",
     "please log in",
     "please login",
     "login required",

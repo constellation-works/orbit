@@ -257,8 +257,7 @@ pub(super) fn held_completion_retry_lineage(
         if parent.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
             || parent.created_at >= child.created_at
             || !parent.state.is_terminal()
-            || parent.finished_at.is_none()
-            || run_owner_liveness(&parent) != RunOwnerLiveness::Stopped
+            || !run_finished_and_owner_stopped(&parent)
             || parent
                 .executed_on
                 .as_ref()
@@ -646,7 +645,7 @@ pub(super) fn authenticated_checkpoint<'a>(
         .ok_or_else(|| refuse(format!("source definition lacks {id}")))? as u32;
     if !matches!(&job.steps[index as usize].body, JobV2StepBody::Target(target)
         if target.activity_name.as_deref() == Some(action)
-        && matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
+            && target.spec.deterministic_action() == Some(action))
     {
         return Err(refuse(format!(
             "{id} is not the authenticated host {action} action"

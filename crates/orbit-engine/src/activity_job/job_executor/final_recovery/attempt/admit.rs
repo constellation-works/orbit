@@ -1,8 +1,8 @@
 //! Admitting a failure for final recovery: the attempt, its checkout snapshot and skip reasons.
 
 use orbit_types::workflow::{
-    FaultAttribution, FinalRecoveryDecision, RunCompletion, SYNC_BASE_STEP_ID,
-    WORKTREE_SETUP_STEP_ID, is_claimed_run, run_completion,
+    FaultAttribution, FinalRecoveryDecision, RunCompletion, SYNC_BASE_STEP_ID, WORKTREE_STEP_ID,
+    is_claimed_run, run_completion,
 };
 
 use super::conclude::{
@@ -414,7 +414,7 @@ fn replay_decision(
 /// counts, and only when it carries the remote `not_found` / `task not
 /// found` text the owner lookup produces.
 fn is_worktree_setup_dependency_not_found(step_id: &str, error: &DispatchError) -> bool {
-    if step_id != WORKTREE_SETUP_STEP_ID {
+    if step_id != WORKTREE_STEP_ID {
         return false;
     }
     let message = error.to_string();

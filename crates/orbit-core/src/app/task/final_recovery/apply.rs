@@ -216,15 +216,8 @@ pub(crate) fn recorded_final_recovery_with(
     run_id: &str,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<FinalRecoveryOutcome>, OrbitError> {
-    let loaded;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded = task::get_task_history(rt, task_id)?;
-            &loaded
-        }
-    };
-    Ok(authoritative_recovery_outcome(history, run_id)
+    let history = task::given_or_read_history(rt, task_id, history)?;
+    Ok(authoritative_recovery_outcome(&history, run_id)
         .map(|outcome| FinalRecoveryOutcome::from(outcome.clone())))
 }
 

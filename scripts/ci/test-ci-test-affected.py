@@ -20,6 +20,10 @@ import time
 import unittest
 from unittest import mock
 
+# Fixture helpers load this file by path, without its directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -137,9 +141,7 @@ class MarkdownReaderDeclarationTests(unittest.TestCase):
         spec.loader.exec_module(module)
         self.assertEqual(module.undeclared_markdown_reads(repo, module.FILE_READERS), [])
 
-        scratch = repo / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             fixture = Path(temporary)
             source = fixture / "crates/example/tests/reader.rs"
             source.parent.mkdir(parents=True)
@@ -157,9 +159,7 @@ class AffectedTestGateTests(unittest.TestCase):
     """Exercise the gate against real Git diffs and a non-compiling Cargo fixture."""
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
@@ -485,6 +485,7 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
             ".github/workflows/codeql.yml": sorted({*self.core_dependents, "orbit-engine"}),
             "scripts/release/release-readiness-adapter.py": sorted({*self.core_dependents, "orbit-engine"}),
             "docs/development/examples/release-readiness/scripts/release-readiness.yaml": sorted({*self.core_dependents, "orbit-engine"}),
+            "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml": self.core_dependents,
             "docs/design/auto-tasks/1_overview.md": self.core_dependents,
             "docs/development/qa.md": ["orbit-cli"],
             "docs/config/01-environment.md": ["orbit-cli"],
@@ -943,6 +944,13 @@ class NextestOutputTransportTests(unittest.TestCase):
                 self.assertEqual(self.summary["notices"], [self.NOTICE], output)
                 self.assertEqual(self.summary["bubblewrap_tests"], ["suite::fixture deferred"], output)
 
+    def test_a_passing_tests_git_feature_note_reaches_the_gate_output_but_not_its_notices(self):
+        note = ("test-note: git feature unavailable: git version 2.43.0 lacks config get: "
+                "suite::fixture: exit status and output skipped")
+        output = self.run_gate(f'#[test]\nfn skipped() {{ eprintln!("{note}"); }}\n')
+        self.assertIn(note, [line.strip() for line in output.splitlines()], output)
+        self.assertEqual(self.summary["notices"], [], output)
+
     def test_a_passing_child_tests_genuine_skip_notice_is_relayed_and_recorded(self):
         notice = "SKIP: genuine child host capability gap"
         body = f"""
@@ -1054,9 +1062,7 @@ fn skipping_child() {{
 
 class ObservedPipeDrainTests(unittest.TestCase):
     def test_partial_line_is_relayed_before_producer_finishes(self):
-        scratch = SCRIPTS.parents[1] / '.orbit/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             release = root / 'release'
             os.mkfifo(release)
@@ -1097,9 +1103,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
     def test_watchdog_cancels_owned_group_when_supervisor_ignores_sigterm(self):
         if sys.platform != "linux":
             self.skipTest("the fixture checks Linux subreaper adoption")
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             helper = root / "broken.py"
             helper.write_text(textwrap.dedent(r'''
@@ -1325,9 +1329,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
         self._assert_sigterm_stops_the_separate_child_session(inside_wait=True)
 
     def _assert_sigterm_stops_the_separate_child_session(self, inside_wait):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             helper = root / "sigterm.py"
             helper.write_text(textwrap.dedent(r"""
@@ -1404,9 +1406,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
                 stop_owned_helper(proc)
 
     def test_relay_failures_stop_backpressured_child_and_pipe_holding_grandchild(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
             root = Path(temporary)
             fixture = root / "relay_failure.py"
             fixture.write_text(textwrap.dedent(r'''
@@ -1848,6 +1848,20 @@ class NextestRelayBoundTests(unittest.TestCase):
                 self.assertEqual(notices, [])
                 self.assertIn(line, relayed)
 
+    def test_git_feature_note_is_relayed_but_not_collected_as_a_host_notice(self):
+        note = (
+            "test-note: git feature unavailable: git version 2.43.0 lacks config get: "
+            "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available: "
+            "exit status and output skipped\n"
+        )
+        stream = (self.PASS + note + self.NOTICE + "\n").encode()
+        code, notices, relayed, archived = self.relay([stream])
+        self.assertEqual(code, 0)
+        self.assertEqual(notices, [self.NOTICE])
+        self.assertIn(note, relayed)
+        self.assertIn(self.NOTICE, relayed)
+        self.assertIn(note.encode(), archived)
+
     def relay(self, chunks, exit_code=0):
         """Returns the exit status, notices, relayed stderr text and archived bytes."""
         import importlib.util
@@ -1858,9 +1872,7 @@ class NextestRelayBoundTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("ci_test_affected_relay", SCRIPTS / "ci-test-affected.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="nextest-relay-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="nextest-relay-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         module.ROOT = Path(temporary.name)
         testcase = self

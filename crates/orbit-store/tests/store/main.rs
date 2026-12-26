@@ -46,6 +46,8 @@ mod layout;
 mod ledger;
 #[path = "allocation_admission/mutation_receipts.rs"]
 mod mutation_receipts;
+#[path = "nested_read.rs"]
+mod nested_read;
 #[path = "allocation_admission/ordering.rs"]
 mod ordering;
 #[path = "publication/pending.rs"]

@@ -416,24 +416,29 @@ fn gc_bounds_worktree_listing_and_keeps_exact_path_bytes() {
     let temp = tempdir().unwrap();
     let repo = temp.path().join("repo");
     init_repo(&repo);
-    let non_utf8_worktree = temp.path().join(crate::git_fixture::raw_name("wt-"));
-    let non_utf8_add = crate::git_test_support::command()
-        .arg("worktree")
-        .arg("add")
-        .arg("--detach")
-        .arg(&non_utf8_worktree)
-        .arg("HEAD")
-        .current_dir(&repo)
-        .output()
-        .unwrap();
-    assert!(
-        non_utf8_add.status.success(),
-        "git worktree add non-UTF-8 failed: {}",
-        String::from_utf8_lossy(&non_utf8_add.stderr)
-    );
+    // Point the managed worktree root at a non-UTF-8 directory so `git worktree
+    // list --porcelain -z` records a canonical path with raw non-UTF-8 bytes
+    // while `repo` and the logical `worktree` path stay UTF-8 for Git cwd/args.
+    // If the listing decodes paths lossily, `path_is_registered` misses the
+    // canonicalized worktree and GC classifies it `skipped:not_registered_worktree`.
+    let raw_worktrees_root = temp.path().join(crate::git_fixture::raw_name("worktrees-"));
+    fs::create_dir_all(&raw_worktrees_root).unwrap();
+    let managed_root = repo.join(".orbit/state/worktrees");
+    fs::create_dir_all(managed_root.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&raw_worktrees_root, &managed_root).unwrap();
+
     let run = pipeline_run("jrun-bounded", JobRunState::Success, &["ORB-BOUNDED"]);
     let worktree = resolved_task_worktree(&repo, &run);
     add_worktree(&repo, &worktree, "orbit/bounded");
+    let canonical_worktree = fs::canonicalize(&worktree).unwrap();
+    assert!(
+        !crate::git_fixture::RAW_NAMES
+            || canonical_worktree
+                .as_os_str()
+                .as_encoded_bytes()
+                .contains(&0xff),
+        "canonical managed worktree path must contain raw non-UTF-8 bytes"
+    );
     let listing = crate::git_test_support::command()
         .args(["worktree", "list", "--porcelain", "-z"])
         .current_dir(&repo)

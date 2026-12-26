@@ -745,6 +745,7 @@ Each named row keeps a fresh disposable home, temporary directory, cwd, authorit
 ### `admission_audit::trusted_host::trusted_host_authority_contracts`
 
 - `a_forged_admission_value_does_not_admit_the_mode`
+- `a_stored_admission_does_not_admit_removed_trusted_host_execution`
 - `an_admission_alone_does_not_remove_an_ordinary_activitys_sandbox`
 
 ## QA required selector reconciliation

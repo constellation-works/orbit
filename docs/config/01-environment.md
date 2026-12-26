@@ -221,7 +221,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `PYTHONDONTWRITEBYTECODE` | Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it. | Orbit sets `1` for validation commands. | — |
 | `RUSTUP_HOME` | Rustup installation and toolchain cache root forwarded to plugin builds. | Unset. | — |
 | `RUSTUP_TOOLCHAIN` | Rust toolchain selection forwarded to plugin builds. | Unset. | — |
-| `RUST_LOG` | Tracing directives for Orbit logging. | `warn` for CLI stderr. The CLI JSONL log also keeps provider supervision and MCP configuration at `info`. | — |
+| `RUST_LOG` | Tracing directives for Orbit logging. | `warn` for CLI stderr, except `orbit.core.actor` and `orbit.friction.reported`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters. | — |
 | `SHELL` | Login shell location forwarded to host-side Git and GitHub CLI children. | Unset if the OS or launcher does not supply it. | — |
 | `SSH_AUTH_SOCK` | SSH agent socket forwarded to host-side Git children. | Unset. | — |
 | `SSH_CONNECTION` | OpenSSH connection metadata from which Orbit extracts the caller IP. | Unset. | — |

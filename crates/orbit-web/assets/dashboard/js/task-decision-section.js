@@ -2,7 +2,7 @@
 // first thing under its title, each with the evidence that explains it.
 
 import { el } from './common.js';
-import { blockDecision, buildDecisionCard, decisionsByUrgency, pilotHoldDecision } from './task-decision.js';
+import { blockDecision, buildDecisionCard, buildOpenDecisionsUnavailableBanner, decisionsByUrgency, pilotHoldDecision } from './task-decision.js';
 import { buildPilotFindings } from './task-readiness.js';
 import { buildBlockEvidence } from './task-why-stuck.js';
 
@@ -20,9 +20,11 @@ function decisionEvidence(task, request, detail) {
 }
 
 // One section per open request, the most urgent first. The first one's head
-// says how many follow it.
+// says how many follow it. When unreadable pilot evidence prevented checking
+// a pending pilot-admission request, append an unavailable callout so unknown
+// never reads as none.
 export function buildDecisionSections(task, detail, context) {
-  return decisionsByUrgency(task).map((request, index, requests) => {
+  const sections = decisionsByUrgency(task).map((request, index, requests) => {
     const more = requests.length - 1;
     const title = el("h3", { class: "task-attention-title task-decision-title" }, [
       el("span", { text: request.gate === "act_request" ? "Approval needed" : "Decision needed" }),
@@ -39,4 +41,7 @@ export function buildDecisionSections(task, detail, context) {
     ]);
     return section;
   });
+  const unavailable = buildOpenDecisionsUnavailableBanner(task);
+  if (unavailable) sections.push(unavailable);
+  return sections;
 }

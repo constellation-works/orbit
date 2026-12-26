@@ -163,8 +163,8 @@ impl JobRuns {
         self.store.read()?.job_run().list(&self.workspace_id, query)
     }
 
-    /// Bounded runs matching `query`, hydrating only matching steps for
-    /// `query.step_target_id` without decoding `agent_response_json`.
+    /// Bounded runs matching `query`, hydrating only the steps the query
+    /// matches, without decoding `agent_response_json`.
     pub fn list_job_runs_with_step_target(
         &self,
         query: &JobRunStepTargetQuery,
@@ -175,8 +175,8 @@ impl JobRuns {
             .list_with_step_target(&self.workspace_id, query)
     }
 
-    /// One bounded page of runs matching `query`, hydrating only matching steps
-    /// for `query.step_target_id` without decoding `agent_response_json`, plus
+    /// One bounded page of runs matching `query`, hydrating only the steps
+    /// the query matches, without decoding `agent_response_json`, plus
     /// a keyset cursor when additional rows remain.
     pub fn list_job_runs_with_step_target_page(
         &self,

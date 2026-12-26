@@ -10,14 +10,17 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::{
-    ClaimInspection, ClaimSettlementKind, ExecutionClaimPhase, LeafRootCause, LeafRunEvidence,
+    ClaimInspection, ClaimSettlementEvidence, ClaimSettlementKind, ExecutionClaimPhase,
+    LeafRootCause, LeafRunEvidence,
 };
+use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal,
     GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, OrbitBuild, PROVIDER_LIMIT_ERROR_CODE,
     ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
 };
 use serde::Serialize;
+use std::collections::HashMap;
 
 use crate::app::task;
 use crate::runtime::Stored;
@@ -75,13 +78,13 @@ pub struct LeafSettlement {
     /// The leaf's own run record: job, build and failing step.
     pub run_evidence: LeafRunEvidenceView,
     /// How a failure scan accounts for this settlement [ORB-21840]. Derived
-    /// from the typed fields above only, never from `reason`; it changes
-    /// nothing about the claim or its task.
+    /// from the typed fields above and owner-recorded task history, never from
+    /// `reason`; it changes nothing about the claim or its task.
     pub accounting: SettlementAccounting,
 }
 
 impl LeafSettlement {
-    fn of(mut inspection: ClaimInspection) -> Option<Self> {
+    fn of(mut inspection: ClaimInspection, owner_completed_no_diff: bool) -> Option<Self> {
         let claim = &inspection.claim;
         let mut settlement = Self {
             task_id: claim.task_id.clone(),
@@ -122,7 +125,8 @@ impl LeafSettlement {
             settlement.reasoning_effort = record.reasoning_effort;
             settlement.failed_step_id = record.failed_step_id;
             settlement.reason = Some(record.reason);
-            settlement.accounting = SettlementAccounting::derive(&settlement);
+            settlement.accounting =
+                SettlementAccounting::derive(&settlement, owner_completed_no_diff);
             return Some(settlement);
         }
         if !SETTLEMENT_EVENTS.contains(&inspection.last_event.as_str()) {
@@ -162,7 +166,7 @@ impl LeafSettlement {
         } else if settlement.last_event == BASELINE_RED_HOLD_EVENT {
             settlement.evidence = "baseline_red";
         }
-        settlement.accounting = SettlementAccounting::derive(&settlement);
+        settlement.accounting = SettlementAccounting::derive(&settlement, owner_completed_no_diff);
         Some(settlement)
     }
 }
@@ -199,6 +203,10 @@ pub enum SettlementOutcome {
     /// A required check failed on the base as well. The claim is released
     /// and the task waits on the base: a separately counted hold.
     BaselineRed,
+    /// A claimed leaf's `complete_no_diff` final-recovery settlement whose
+    /// covering commit the owner verified and applied to `review`: nothing
+    /// broke.
+    CompleteNoDiff,
     /// Settled before the owner recorded settlements, with no typed class
     /// to read. Counted as a failure; the evidence is unknown.
     Unrecorded,
@@ -230,8 +238,9 @@ impl SettlementAccounting {
         }
     }
 
-    /// The accounting of a projected settlement, from its typed fields.
-    fn derive(settlement: &LeafSettlement) -> Self {
+    /// The accounting of a projected settlement, from its typed fields and
+    /// owner-recorded task history.
+    fn derive(settlement: &LeafSettlement, owner_completed_no_diff: bool) -> Self {
         use SettlementOutcome as Outcome;
         let class = settlement.failure_class;
         if class == Some(ClaimFailureClass::OperatorCancel) {
@@ -334,6 +343,20 @@ impl SettlementAccounting {
                         .and_then(|cause| cause.code.as_deref())
                         .and_then(DeliveryRefusal::from_error_code)
                         .map_or("delivery_hold", DeliveryRefusal::error_code),
+                )
+            }
+            // An owner-verified `complete_no_diff` final-recovery completion
+            // moved the task to `review` on a verified covering commit.
+            // Unapplied, refused, escalated or non-candidate final-recovery
+            // settlements stay counted failures.
+            "final_recovery"
+                if settlement.kind == Some(ClaimSettlementKind::Fail)
+                    && class == Some(ClaimFailureClass::Candidate)
+                    && owner_completed_no_diff =>
+            {
+                Self::of(
+                    Outcome::CompleteNoDiff,
+                    task::FINAL_RECOVERY_COMPLETED_EVENT,
                 )
             }
             _ if settlement.kind == Some(ClaimSettlementKind::Fail)
@@ -469,7 +492,7 @@ pub(crate) fn settled_leaves(
     } else {
         task::inspect_execution_claims(rt)?
     };
-    Ok(claims.into_iter().filter_map(LeafSettlement::of).collect())
+    Ok(project_settlements(rt, claims))
 }
 
 /// What the agent scorecards read of the claims: every settled leaf, as
@@ -506,8 +529,71 @@ pub(crate) fn scorecard_claims(
                 .map(|report| report.reasoning_effort.clone()),
         })
         .collect();
-    Ok((
-        claims.into_iter().filter_map(LeafSettlement::of).collect(),
-        late,
-    ))
+    Ok((project_settlements(rt, claims), late))
+}
+
+fn project_settlements(rt: &Stored, claims: Vec<ClaimInspection>) -> Vec<LeafSettlement> {
+    let mut history_cache: HashMap<String, Option<Vec<TaskHistoryEntry>>> = HashMap::new();
+    claims
+        .into_iter()
+        .filter_map(|inspection| {
+            let owner_completed_no_diff =
+                owner_verified_complete_no_diff(rt, &inspection, &mut history_cache);
+            LeafSettlement::of(inspection, owner_completed_no_diff)
+        })
+        .collect()
+}
+
+/// Whether the owner's durable task history recorded a system-authored
+/// `final_recovery_completed` transition for this claim's bound leaf run id.
+///
+/// Only a `Fail` settlement with `evidence == "final_recovery"`,
+/// `failure_class == Candidate`, and `!review_decision_pending` consults task
+/// history. Unreadable task history fails closed (`false`) so an unverifiable
+/// settlement remains a counted failure.
+fn owner_verified_complete_no_diff(
+    rt: &Stored,
+    inspection: &ClaimInspection,
+    history_cache: &mut HashMap<String, Option<Vec<TaskHistoryEntry>>>,
+) -> bool {
+    let Some(record) = inspection.settlement.as_ref() else {
+        return false;
+    };
+    if record.kind != ClaimSettlementKind::Fail
+        || record.evidence != ClaimSettlementEvidence::FinalRecovery
+        || record.failure_class != Some(ClaimFailureClass::Candidate)
+        || record.review_decision_pending
+    {
+        return false;
+    }
+    let Some(leaf_run_id) = inspection
+        .bound_run
+        .as_ref()
+        .map(|run| run.run_id.trim())
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let task_id = &inspection.claim.task_id;
+    let history = history_cache.entry(task_id.clone()).or_insert_with(|| {
+        match task::get_task_history(rt, task_id) {
+            Ok(history) => Some(history),
+            Err(error) => {
+                tracing::warn!(
+                    task_id = task_id.as_str(),
+                    claim_id = inspection.claim.claim_id.as_str(),
+                    %error,
+                    "settlement accounting: owner task history unreadable; leaving final_recovery settlement counted as failure",
+                );
+                None
+            }
+        }
+    });
+    history.as_deref().is_some_and(|entries| {
+        entries.iter().any(|entry| {
+            entry.event == task::FINAL_RECOVERY_COMPLETED_EVENT
+                && entry.by == task::SYSTEM_ACTOR_LABEL
+                && entry.transition_run_id() == Some(leaf_run_id)
+        })
+    })
 }

@@ -389,28 +389,74 @@ function dismissProviderLimits(key) {
   }
 }
 
-// [ORB-14698] Each provider usage window that keeps crews out of admission,
-// with its use, threshold, reset and the crews skipped until then. Readings
-// below their threshold do not hold anything, so they are not shown here.
-// The note can be dismissed; see dismissedProviderLimits.
+// The warning disclosures the operator has open. A poll rebuilds the card, so
+// their state lives here and their summaries carry `data-drain-focus`.
+const openDrainWarnings = new Set();
+
+// A focus key that is safe inside the card's quoted attribute selector.
+function drainWarningFocusKey(key) {
+  return encodeURIComponent(key);
+}
+
+function drainWarningDisclosure(key, summary, items) {
+  const details = el("details", { class: "drain-warning-more" }, [
+    el("summary", { class: "drain-warning-summary", "data-drain-focus": drainWarningFocusKey(key) }, summary),
+    el("ul", { class: "drain-warning-list" }, items),
+  ]);
+  details.open = openDrainWarnings.has(key);
+  details.addEventListener("toggle", () => {
+    if (details.open) openDrainWarnings.add(key);
+    else openDrainWarnings.delete(key);
+  });
+  return details;
+}
+
+// A name or time that moves to the next line whole instead of breaking.
+function drainWarningWhole(text) {
+  return el("span", { class: "drain-warning-whole", text });
+}
+
+// One held account as a short line: who, and when it resets. With windows that
+// reset at different times, the line names the time all of them have reset by.
+function providerHoldSummary(account, readings) {
+  const resets = readings.map(reading => reading.until).filter(until => Number.isFinite(Date.parse(until)));
+  if (resets.length < readings.length) return [drainWarningWhole(account), " limit, reset time unknown"];
+  const latest = resets.reduce((last, until) => (Date.parse(until) > Date.parse(last) ? until : last));
+  const verb = readings.length === 1 ? "limit resets" : new Set(resets).size === 1 ? "limits reset" : "limits reset by";
+  // The year is dropped for width; the disclosure repeats the full time.
+  return [drainWarningWhole(account), ` ${verb} `, drainWarningWhole(time(latest).replace(/^\d{4}-/, ""))];
+}
+
+// [ORB-14698] Each provider account whose usage windows keep crews out of
+// admission: one line with its reset, opening to each window's use, threshold,
+// reset and the crews skipped until then. Readings below their threshold do not
+// hold anything, so they are not shown here. The note can be dismissed; see
+// dismissedProviderLimits.
 export function autoDrainProviderLimitNote(readings) {
   const gated = (Array.isArray(readings) ? readings : []).filter(reading => reading?.gated === true);
   if (gated.length === 0) return null;
   const key = providerLimitNoteKey(gated);
   if (dismissedProviderLimits().includes(key)) return null;
-  const lines = gated.map((reading) => {
+  const accounts = new Map();
+  for (const reading of gated) {
     // A crew that sets `env` is its own account, named `provider/crew`.
     const account = reading.account ? `${reading.provider}/${reading.account}` : reading.provider;
-    const label = `${account}${reading.scope ? ` [${reading.scope}]` : ""} ${reading.window || "usage window"}`;
-    const used = reading.used_percent == null ? "exhausted" : `${reading.used_percent}% ≥ ${reading.threshold}%`;
-    // A ledger budget in dollars leaves out invocations that recorded no cost.
-    const usage = reading.partial === true ? `${used} (partial: some invocations report no cost)` : used;
-    const crews = Array.isArray(reading.crews) && reading.crews.length ? reading.crews.join(", ") : "no configured crew";
-    return `${label} ${usage} until ${time(reading.until)}: ${crews} skipped`;
+    accounts.set(account, [...(accounts.get(account) || []), reading]);
+  }
+  const rows = [...accounts].map(([account, held]) => {
+    const windows = held.map((reading) => {
+      const label = `${reading.scope ? `[${reading.scope}] ` : ""}${reading.window || "usage window"}`;
+      const used = reading.used_percent == null ? "exhausted" : `${reading.used_percent}% ≥ ${reading.threshold}%`;
+      // A ledger budget in dollars leaves out invocations that recorded no cost.
+      const usage = reading.partial === true ? `${used} (partial: some invocations report no cost)` : used;
+      const crews = Array.isArray(reading.crews) && reading.crews.length ? reading.crews.join(", ") : "no configured crew";
+      return el("li", {}, [`${label} ${usage} until `, drainWarningWhole(time(reading.until)), `: ${crews} skipped`]);
+    });
+    return el("li", {}, [drainWarningDisclosure(`limit:${account}`, providerHoldSummary(account, held), windows)]);
   });
-  const note = el("p", { class: "operation-control-note drain-provider-limit-note" }, [
-    el("span", { class: "drain-provider-limit-text", text: `Provider limits: ${lines.join("; ")}.` }),
-  ]);
+  const list = el("ul", { class: "drain-provider-limit-list" }, rows);
+  list.setAttribute("aria-label", "Provider limits");
+  const note = el("div", { class: "operation-control-note drain-provider-limit-note" }, [list]);
   note.setAttribute("role", "status");
   const dismiss = el("button", {
     class: "drain-note-dismiss", type: "button", "aria-description": "Dismiss until these limits change",
@@ -570,10 +616,12 @@ function providerAuthFixNodes(text) {
 }
 
 // One row per host and provider account whose login is still failing: the
-// provider's default login, or a crew that sets `env` (`provider/crew`). A
-// later successful run of that account on that host drops the row. Operators
-// may dismiss a grouped warning in this browser without altering drains,
-// credentials, audit history or genuine holds; any fresh failure reappears.
+// provider's default login, or a crew that sets `env` (`provider/crew`). The
+// row leads with the fix, then shows the latest failed run; earlier ones open
+// on demand. A later successful run of that account on that host drops the row.
+// Operators may dismiss a grouped warning in this browser without altering
+// drains, credentials, audit history or genuine holds; any fresh failure
+// reappears.
 export function autoDrainProviderAuth(failures, { workspaceId = "" } = {}) {
   const items = Array.isArray(failures) ? failures : [];
   if (items.length === 0) return null;
@@ -586,17 +634,24 @@ export function autoDrainProviderAuth(failures, { workspaceId = "" } = {}) {
     if (isProviderAuthDismissed(dismissedMap, scopeKey, runKeys)) continue;
     const accountLabel = `${item.provider || "provider"}${item.account ? `/${item.account}` : ""}`;
     const hostLabel = item.host || "this host";
-    const body = el("div", { class: "drain-provider-auth-body" }, [
-      `${accountLabel} auth failed on ${hostLabel}`,
-    ]);
-    const runs = Array.isArray(item.runs) ? item.runs : [];
-    runs.forEach((run, index) => {
-      body.append(index === 0 ? " " : ", ");
-      if (run?.run_id) body.append(runLink(run.run_id));
-    });
-    if (item.fix_command) {
-      const fixNodes = providerAuthFixNodes(item.fix_command);
-      if (fixNodes.length) body.append(" ", ...fixNodes);
+    const body = el("div", { class: "drain-provider-auth-body" });
+    const fixNodes = item.fix_command ? providerAuthFixNodes(item.fix_command) : [];
+    if (fixNodes.length) body.append(el("p", {}, fixNodes));
+    body.append(el("p", {}, [drainWarningWhole(accountLabel), " auth failed on ", drainWarningWhole(hostLabel)]));
+    // The server lists failures oldest first.
+    const [latest, ...earlier] = (Array.isArray(item.runs) ? item.runs : []).filter(run => run?.run_id).reverse();
+    if (latest) {
+      const link = (run) => {
+        const anchor = runLink(run.run_id);
+        anchor.dataset.drainFocus = drainWarningFocusKey(`auth-run:${scopeKey}:${run.run_id}`);
+        return anchor;
+      };
+      const history = el("div", { class: "drain-provider-auth-runs" }, [link(latest)]);
+      if (earlier.length) {
+        history.append(drainWarningDisclosure(`auth:${scopeKey}`, [autoDrainPlural(earlier.length, "earlier run")],
+          earlier.map(run => el("li", {}, [link(run)]))));
+      }
+      body.append(history);
     }
     const dismiss = el("button", {
       class: "drain-note-dismiss",

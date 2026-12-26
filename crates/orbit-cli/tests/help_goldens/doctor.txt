@@ -11,13 +11,13 @@ Commands:
   fs-access           Dry-run a workspace-relative path against a filesystem profile's read and modify rules
 
 Options:
-      --deep  Scan every database page with SQLite quick_check, not only header and schema
+      --deep                     Also scan every database page (SQLite quick_check)
       --problems                 Print only failures and warnings
-      --check <NAME>  Print one check's full message and remediation, by its exact CHECK name
+      --check <NAME>             Print one check's full message and fix, by its exact CHECK name
       --fix-stale-locks          Clear dead lock-holder records first; lock files stay
       --fix-stale-task-locks     Release task reservations whose owner or task is clearly inactive
       --fix-state-directory-permissions  Restrict writable Orbit state directories to owner-only
-      --remove-graph  Remove retired graph state from this worktree and the shared workspace
+      --remove-graph             Remove retired graph state from this worktree and shared workspace
       --fix-stale-artifacts      Retire deprecated skills, jobs and definitions that Orbit wrote
       --fix-orphan-task-stores   Delete orphaned task-store partitions (requires --confirm)
       --fix-automation-pins      Delete this workspace's unused state-routine attempt pins

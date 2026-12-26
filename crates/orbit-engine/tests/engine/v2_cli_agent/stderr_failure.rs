@@ -191,6 +191,76 @@ fn generic_stderr_cannot_reclassify_the_failure() {
     }
 }
 
+/// Grok writes `Not signed in` on stderr when signed out [F2026-12-544]:
+/// that provider-owned text is provider-unavailable, while the same words
+/// only in a transcript/tool result must not reclassify the failure.
+#[test]
+fn grok_not_signed_in_on_stderr_is_provider_unavailable_but_transcript_words_are_not() {
+    const NOT_SIGNED_IN: &str =
+        "Error: Not signed in. To authenticate without a browser, run: grok login --device-code";
+    fn grok_outcome(script: String, run_id: &str) -> String {
+        let fake = fake_cli("grok", &script).unwrap();
+        let host = ScriptHost::new(fake.cli_path());
+        let mut spec = cli_agent_loop_spec(Some(Provider::Grok));
+        spec.model = None;
+        let outcome = dispatch_v2_activity(V2DispatchInput {
+            activity_name: "grok_not_signed_in_fixture",
+            spec: &ActivityV2Spec::AgentLoop(spec),
+            fs_profile: None,
+            input: serde_json::json!({"prompt": "test"}),
+            audit: Arc::new(V2AuditWriter::new(
+                run_id,
+                "fixture",
+                Arc::new(orbit_agent::loop_engine::audit::NullSink),
+            )),
+            run_id,
+            host: Some(&host),
+        })
+        .unwrap();
+        assert!(!outcome.success, "a nonzero provider exit fails the step");
+        outcome.message.unwrap()
+    }
+
+    let message = grok_outcome(
+        format!(
+            "#!/bin/sh\ncat > /dev/null\ncat >&2 <<'STDERR'\n{NOT_SIGNED_IN}\nSTDERR\nexit 1\n"
+        ),
+        "grok-not-signed-in-stderr",
+    );
+    assert!(
+        message.contains("[provider_unavailable]"),
+        "stderr auth failure is provider-unavailable: {message}"
+    );
+    assert!(
+        message.contains("provider=grok"),
+        "the failure names the provider: {message}"
+    );
+    assert!(
+        orbit_types::workflow::is_provider_unavailable(None, Some(&message)),
+        "{message}"
+    );
+
+    let transcript = serde_json::json!({
+        "text": NOT_SIGNED_IN,
+        "stopReason": "end_turn",
+    })
+    .to_string();
+    let message = grok_outcome(
+        format!(
+            "#!/bin/sh\ncat > /dev/null\ncat <<'PAYLOAD'\n{transcript}\nPAYLOAD\ncat >&2 <<'STDERR'\nboom: credentials missing\nSTDERR\nexit 1\n"
+        ),
+        "grok-not-signed-in-transcript",
+    );
+    assert!(
+        !orbit_types::workflow::is_provider_unavailable(None, Some(&message)),
+        "transcript words alone must not classify as unavailable: {message}"
+    );
+    assert!(
+        !message.contains("[provider_unavailable]"),
+        "transcript words alone carry no marker: {message}"
+    );
+}
+
 /// A provider quoting the watcher's check-repair marker on stderr is context,
 /// not admission: the generic failure keeps its diagnostic tail without
 /// entering automatic CI-repair routing.

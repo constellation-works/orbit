@@ -84,8 +84,14 @@ function hasElsewhere() {
   return isMultiWorkspace() && Boolean(getWorkspace());
 }
 
+/// Reads all workspaces, one read at a time. A call that finds one running asks
+/// for another after it, as what the running one read may already be old.
 async function readElsewhere() {
-  if (!hasElsewhere() || (elsewhereIsCurrent(elsewhere) && elsewhere.busy)) return;
+  if (!hasElsewhere()) return;
+  if (elsewhereIsCurrent(elsewhere) && elsewhere.busy) {
+    elsewhere.again = true;
+    return;
+  }
   const kept = elsewhereIsCurrent(elsewhere) ? elsewhere : null;
   const entry = { host: getHostRevision(), busy: true, settledAt: 0, body: kept?.body || null, receivedAt: kept?.receivedAt || 0, failed: false };
   elsewhere = entry;
@@ -98,7 +104,9 @@ async function readElsewhere() {
     entry.failed = true;
   }
   Object.assign(entry, { busy: false, settledAt: Date.now() });
-  if (entry === elsewhere && elsewhereIsCurrent(entry)) renderForYou();
+  if (entry !== elsewhere || !elsewhereIsCurrent(entry)) return;
+  renderForYou();
+  if (entry.again) void readElsewhere();
 }
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
@@ -118,9 +126,10 @@ function forYouRead() {
   const near = attentionRead();
   const selected = getWorkspace();
   const far = hasElsewhere() && elsewhereIsCurrent(elsewhere) ? elsewhere : null;
+  const nearIds = new Set(Array.isArray(near.body?.items) ? near.body.items.map((item) => item?.id).filter(Boolean) : []);
   const outside = (body) => (near.body ? {
     ...body,
-    items: body.items.filter((item) => item.workspace?.id !== selected),
+    items: body.items.filter((item) => item.workspace?.id !== selected && !nearIds.has(item?.id)),
     degraded: (Array.isArray(body.degraded) ? body.degraded : []).filter((entry) => entry?.scope !== `workspace:${selected}`),
   } : body);
   const bodies = [near.body, far?.body ? outside(far.body) : null].filter(Boolean);
@@ -287,7 +296,11 @@ function itemAction(item) {
       if (refs.friction_id) return { label: "Open report", hash: `#knowledge/frictions/${encodeURIComponent(refs.friction_id)}` };
       break;
     case "host_unhealthy":
-      return { label: "Open Doctor", hash: "#diagnostics/doctor" };
+      // Only a doctor check has a workspace to diagnose. A remote host that
+      // could not be read or is skewed has none: unfold it, and never switch
+      // the host selector to it (`subjectLinks` applies the same guard).
+      if (detail.cause === "doctor" && item.workspace?.id) return { label: "Open Doctor", hash: "#diagnostics/doctor" };
+      return { label: "See why", open: true };
     case "notice_open":
       return { label: "Open notices", hash: "#tasks?dock=notices" };
     case "routine_tripped":
@@ -329,8 +342,9 @@ function actionNode(item, action = itemAction(item)) {
 }
 
 /// The muted facts of an item. A host belongs to no workspace: the one its
-/// check was read through is named only behind the line.
-function factNodes(item, prefix) {
+/// check was read through is named only behind the line. `more` is how many
+/// other items a folded line stands for.
+function factNodes(item, prefix, more) {
   const facts = [];
   if (item.refs?.task_id) facts.push(el("span", { class: "mono", text: item.refs.task_id }));
   const workspace = item.kind === "host_unhealthy" ? "" : item.workspace?.name || item.workspace?.id;
@@ -341,6 +355,7 @@ function factNodes(item, prefix) {
   if (closes) {
     facts.push(el("span", { text: `closes ${relativeTime(item.expires_at)}`, title: formatDateTime(item.expires_at) }));
   }
+  if (more) facts.push(el("span", { class: "for-you-others", text: `+${more} more` }));
   if (prefix && !closes) facts.push(el("span", { class: "for-you-name for-you-prefix", text: prefix }));
   return facts;
 }
@@ -384,7 +399,7 @@ function lineNode(line, grouped = false) {
   const open = isOpenLine(line);
   const { title, prefix } = attentionSubject(lead);
   const place = lead.workspace?.name || lead.host?.name || lead.id;
-  const facts = factNodes(lead, prefix);
+  const facts = factNodes(lead, prefix, open ? 0 : others.length);
   const factsNode = facts.length ? el("span", { class: "for-you-facts" }, facts) : null;
   const compact = !grouped && !title;
   const toggle = el("button", { class: "for-you-open", type: "button", "aria-expanded": String(open) }, [
@@ -488,8 +503,11 @@ function gapsOf(read) {
   if (partly.size > NAMES_SHOWN) parts.push(`${partly.size} workspaces were read only in part`);
   else if (partly.size) parts.push(`${listed([...partly])} ${partly.size === 1 ? "was" : "were"} read only in part`);
   for (const body of read.bodies) {
-    const matching = body.counts?.matching;
-    if (body.counts?.truncated && Number.isFinite(matching)) parts.push(`${body.counts.returned} of ${matching} items were read`);
+    if (!body.counts?.truncated) continue;
+    const { matching, returned } = body.counts;
+    const counted = Number.isFinite(matching) && Number.isFinite(returned);
+    const part = counted ? `${returned} of ${matching} items were read` : "Not every item was read";
+    if (!parts.includes(part)) parts.push(part);
   }
   return parts;
 }

@@ -2,7 +2,7 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 last_validated: 2026-12-23
 status: Accepted
 feature: architecture-restructure
@@ -162,7 +162,7 @@ pub(crate) fn run<A: App>(core: &Core, command: A::Command) -> Result<A::Outcome
 - **Declarative requirements and record-dependent checks.** `Operation::requires`, `requires_if`, and `require_native_operator` declare authorization requirements checked in order by `admit::decide`. When a requirement depends on a stored record (for example resuming a run that requested completion authority), the flow declares that requirement on a nested run command with no additional command or audit row. The executor admits it through the same decision function.
 - **Typed refusal.** For dashboard sessions, `admit` returns `OrbitError::AuthorizationDenied(AuthorizationDenial)`, which `orbit-web` maps to its HTTP 403 body. Command-line callers keep `OrbitError::CapabilityDenied(message)` and the runtime authorization event.
 - **Early admission before opening a workspace.** `app::run::admit_dashboard_replay(session)` (and `dashboard_access` where a handler refuses before reading a body or opening a workspace) run the same session decision without a `Core` and record nothing; the chokepoint still authorizes the command when it reaches `exec`.
-- **Caller-chosen audit.** `audit::start` selects the command-line invocation row, the command's declared dashboard row (`Operation::dashboard_row` or `App::dashboard_row` when the row records the admitted outcome), the task app's `session_audit` (`task.mutation`), or none for an already-audited tool call. `unattributed_row` fills the shared fields.
+- **Caller-chosen audit.** `audit::start` selects the command-line invocation row, the command's declared dashboard row (`Operation::dashboard_row` or `App::dashboard_row` when the row records the admitted outcome), the task app's `session_audit` (`task.mutation`), or none for an already-audited tool call. `AuditEventInsertParams::unattributed` in `orbit-store` supplies the shared values of every audit row.
 - **Outside the chokepoint.** `host`, `inventory`, `update` and `drain` have no `exec` (the first three open no workspace; `drain` builds commands executed through `app::run::exec`). `host::admit_dashboard_edit` and `host::dashboard_edit` declare `host.edit` operations to the global execution boundary, which admits them and records `dashboard.operations` rows through its private guard. Replica registration also declares its global row there; its pre-body authorization remains an unaudited preview. Council and child lifecycle evidence use closed recorded-operation variants; [the boundary decision](4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary) explains the retained subsystem and fixture entry points.
 
 ### The remote command app

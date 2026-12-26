@@ -35,7 +35,7 @@ pub struct MigrateCommand {
     /// Migrate, then record diff stats missing from landed done tasks
     #[arg(long)]
     pub backfill_diff_stats: bool,
-    /// Most done tasks one diff-stats backfill records (1-5000)
+    /// Most tasks one diff-stats backfill records (1-5000)
     #[arg(
         long,
         requires = "backfill_diff_stats",

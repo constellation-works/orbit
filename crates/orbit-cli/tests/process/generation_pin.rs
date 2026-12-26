@@ -3,7 +3,6 @@
 //! records no image digest, and a command that stores state is refused at
 //! admission rather than part-way through its writes.
 
-#![allow(missing_docs)]
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 

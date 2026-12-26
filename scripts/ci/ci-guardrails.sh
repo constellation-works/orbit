@@ -789,12 +789,19 @@ start_check_chain() {
 # pool and before the workspace tests start. Each suite is mostly one process,
 # so the lane leaves most of the host to that lowered work.
 guard_phase_started=$SECONDS
+# docs/standards/check.sh walks the whole checkout in the pool and fails when a
+# directory vanishes during the walk, so nothing in either lane may build scratch
+# in the checkout. TMPDIR may point there; both lanes get the shared root instead.
+if [[ "$checks" == false ]]; then
+  guard_tmpdir="$(python3 "$repo_root/scripts/ci/guard_scratch.py")"
+fi
 if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_started=$SECONDS
   (
     # Capture completion before the parent joins or replays buffered output.
     trap 'printf "%s\n" "$SECONDS" >"$guard_logs/exclusive.end"' EXIT
     slot_prefix=exclusive-
+    export TMPDIR="$guard_tmpdir"
     open_done_fifo
     run_exclusive_guard "$repo_root/scripts/build/test-build-budget.sh"
     run_exclusive_guard "$repo_root/scripts/ci/test-ci-await-jobs.py"
@@ -837,6 +844,7 @@ guard_pool_started=$SECONDS
 (
   # Save both the pool boundary and the end of its out-of-pool waiting guard.
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
+  export TMPDIR="$guard_tmpdir"
   open_done_fifo
   # The pilot-fixture check runs below. Every other self-test stays in
   # make ci-fast and full CI; one line says so, instead of one line each.
@@ -892,6 +900,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/check-dependency-direction.sh"
   run_guard "$repo_root/scripts/architecture/check-dependency-guard-fixture.py"
   run_guard "$repo_root/scripts/ci/check-self-test-registration.py"
+  run_guard "$repo_root/scripts/ci/check-self-test-scratch.py"
   run_guard "$repo_root/scripts/ci/ci-test-affected.py" --check-markdown-readers
   run_guard "$repo_root/scripts/architecture/check-architecture-ratchet.py"
   run_guard "$repo_root/scripts/rust-style/check-rust-module-order.py"
@@ -966,6 +975,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/release/test-check-npm-package.py"
   run_guard "$repo_root/scripts/dev/test-cross-revision-check.sh"
   run_guard "$repo_root/scripts/dev/test-cleanup-branches.sh"
+  run_guard "$repo_root/scripts/ci/test-check-self-test-scratch.py"
   run_guard "$repo_root/scripts/ci/test-check-nextest-partitions.py"
   run_guard "$repo_root/scripts/ci/test-ci-p90.py"
   run_guard "$repo_root/scripts/ci/test-security-review-trial.py"

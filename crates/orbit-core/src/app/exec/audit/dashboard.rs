@@ -269,7 +269,7 @@ fn insert_params(
         process_machine_name: Some(spec.origin.machine_name),
         effective_capabilities: capabilities,
         session_id: spec.origin.session,
-        ..super::unattributed_row(
+        ..AuditEventInsertParams::unattributed(
             audit_execution_id("dashboard-operations"),
             "dashboard.operations",
         )

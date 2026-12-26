@@ -200,7 +200,7 @@ the facts and the child runs. Long messages and lists show their beginning;
 | Action | Available for | Effect |
 |---|---|---|
 | **cancel** | `pending` or `running` | Cancels the run. |
-| **Resume** | `failed`, `interrupted`, or `timeout` | Restarts from the first step that did not succeed. Resuming a run authorized to mark tasks done requires an operator session. |
+| **Resume** | `failed`, `interrupted`, or `timeout` | Restarts from the first step that did not succeed. Resuming a run started with authority to mark tasks done, approve proposed tasks or fix pull requests, or with its own concurrency mode, requires an operator session. |
 | **Replay run** | Any run | Submits a new run of the same job. Requires an operator session. |
 
 A `409` from ship or another start means a conflicting run or workspace

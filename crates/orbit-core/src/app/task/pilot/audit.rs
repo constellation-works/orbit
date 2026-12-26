@@ -15,6 +15,72 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
+/// Failure while reading or decoding a task's sealed pilot audit evidence.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PilotAuditReadError {
+    /// The pilot receipt, referenced assessment artifact, or embedded hold
+    /// finding is malformed or failed digest verification.
+    #[error("{0}")]
+    UnreadableEvidence(String),
+    /// Any other failure while reading task records or artifacts.
+    #[error(transparent)]
+    Other(#[from] OrbitError),
+}
+
+impl PilotAuditReadError {
+    /// Degrade unreadable, missing or payload-corrupt pilot evidence for a
+    /// task read projection and return its cause, propagating every unrelated
+    /// error unchanged.
+    ///
+    /// Admission, approval and decision answering must keep converting via
+    /// `OrbitError::from` so they stay fail-closed.
+    pub(crate) fn degrade_read_projection(self) -> Result<String, OrbitError> {
+        match self {
+            // Missing, unreadable or invalid assessment evidence cannot
+            // establish a hold in a read projection. Admission stays strict.
+            Self::UnreadableEvidence(_)
+            | Self::Other(OrbitError::NotFound {
+                kind: NotFoundKind::Artifact,
+                ..
+            })
+            | Self::Other(OrbitError::Io(_))
+            | Self::Other(OrbitError::InvalidInput(_)) => Ok(self.to_string()),
+            // A dangling or tampered requested artifact blob fails the
+            // selective single-artifact read that resolves pilot evidence,
+            // even though the task's structural metadata (envelope, sidecars,
+            // manifest) is readable through the lightweight reads that built
+            // the row. Degrade only that payload failure; any other bundle
+            // damage keeps propagating below.
+            Self::Other(OrbitError::TaskBundleCorrupt {
+                payload_fault: Some(_),
+                ..
+            }) => Ok(self.to_string()),
+            Self::Other(error) => Err(error),
+        }
+    }
+
+    /// The cause to report when a multi-task scan leaves this task out.
+    /// I/O failures still fail the scan, and bundle corruption keeps the
+    /// scan's own corrupt-bundle report.
+    pub(crate) fn isolate_in_scan(self) -> Result<String, OrbitError> {
+        match self {
+            Self::Other(error @ (OrbitError::Io(_) | OrbitError::TaskBundleCorrupt { .. })) => {
+                Err(error)
+            }
+            other => other.degrade_read_projection(),
+        }
+    }
+}
+
+impl From<PilotAuditReadError> for OrbitError {
+    fn from(error: PilotAuditReadError) -> Self {
+        match error {
+            PilotAuditReadError::UnreadableEvidence(message) => OrbitError::Execution(message),
+            PilotAuditReadError::Other(error) => error,
+        }
+    }
+}
+
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
 /// audit itself; new ones bind an artifact's exact bytes, so replacing an
 /// ordinary task artifact cannot change a pilot's admission evidence.
@@ -22,7 +88,7 @@ pub(crate) fn task_pilot_audit(
     rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, PilotAuditReadError> {
     task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         task::get_task_artifact(rt, task_id, path)
     })
@@ -34,7 +100,7 @@ pub(crate) fn observe_task_pilot_audit(
     rt: &Stored,
     task_id: &str,
     receipt: CommentReceipt<'_>,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, PilotAuditReadError> {
     task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         rt.stores()
             .task_artifacts()
@@ -48,10 +114,11 @@ pub(crate) fn task_pilot_audit_with_reader(
     task_id: &str,
     receipt: CommentReceipt<'_>,
     artifact: &dyn Fn(&str) -> Result<Option<TaskArtifact>, OrbitError>,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, PilotAuditReadError> {
     let decode = |bytes: &[u8]| {
-        serde_json::from_slice::<Value>(bytes)
-            .map_err(|error| OrbitError::Execution(format!("decode pilot assessment: {error}")))
+        serde_json::from_slice::<Value>(bytes).map_err(|error| {
+            PilotAuditReadError::UnreadableEvidence(format!("decode pilot assessment: {error}"))
+        })
     };
     let reference = decode(receipt.body.as_bytes())?;
     let Some(path) = reference.get("assessment_artifact") else {
@@ -60,15 +127,19 @@ pub(crate) fn task_pilot_audit_with_reader(
         return Ok(reference);
     };
     let path = path.as_str().ok_or_else(|| {
-        OrbitError::Execution("pilot assessment artifact path must be a string".into())
+        PilotAuditReadError::UnreadableEvidence(
+            "pilot assessment artifact path must be a string".into(),
+        )
     })?;
-    orbit_types::task::validate_relative_artifact_path(path)?;
+    orbit_types::task::validate_relative_artifact_path(path).map_err(OrbitError::from)?;
     let artifact = artifact(path)?.ok_or_else(|| {
         OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
     })?;
-    artifact.validate_inline_size(task_id)?;
+    artifact
+        .validate_inline_size(task_id)
+        .map_err(OrbitError::from)?;
     if reference["assessment_sha256"].as_str() != Some(sha256_hex(&artifact.content).as_str()) {
-        return Err(OrbitError::Execution(
+        return Err(PilotAuditReadError::UnreadableEvidence(
             "pilot assessment artifact digest mismatch".into(),
         ));
     }
@@ -88,7 +159,7 @@ pub(crate) fn task_pilot_audit_with(
     task_id: &str,
     receipt: CommentReceipt<'_>,
     manifest: Option<&[ArtifactManifestFileV2]>,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, PilotAuditReadError> {
     task_pilot_audit_with_reader(rt.base(), task_id, receipt, &|path| {
         Ok(Some(receipt_artifact(rt, task_id, path, manifest)?))
     })
@@ -237,7 +308,7 @@ fn receipt_artifact(
 
 fn resolve_task_pilot_comments_with(
     comments: &[TaskComment],
-    audit: impl Fn(CommentReceipt<'_>) -> Result<Value, OrbitError>,
+    audit: impl Fn(CommentReceipt<'_>) -> Result<Value, PilotAuditReadError>,
 ) -> Result<Vec<TaskComment>, OrbitError> {
     let mut resolved = comments.to_vec();
     for comment in &mut resolved {

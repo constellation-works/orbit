@@ -42,7 +42,7 @@ Each gate can also pass without you, but only when you opt in:
 | Gate | What else can pass it |
 |---|---|
 | `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). The CI failure sweep, once you enable it, for the repair tasks it files. |
-| `review → done` | A run started with `--complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
+| `review → done` | A run started with `--complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). Linking a pull request you opened by hand with `orbit task update --delivery-pr` also settles an eligible task after the merge once required checks and reviews pass; see [Deliver with a pull request you opened](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened). |
 
 `--approve-proposed` is off by default and refused with `--pull`: only the
 owner approves work. The `no-auto-approve` and `no-drain` tags each keep a

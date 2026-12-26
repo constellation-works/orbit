@@ -1,7 +1,9 @@
 //! Resolve `regression_from` targets' landed commits for commit-message
 //! trailers, from recorded delivery or landing evidence only.
 
-use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
+use orbit_types::task::{
+    PullRequestDeliveryEvidence, Task, TaskHistoryEntry, TaskRelationType, TaskStatus,
+};
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
     LandingCompletedNote,
@@ -87,8 +89,9 @@ fn commit_subject(process_env: &dyn VcsEnvironment, workspace: &Path, sha: &str)
 
 /// The landed commit a target's history records: an owner
 /// `landing_completed` note, else the latest transition into `done` with
-/// verified pull-request merge evidence (`external_merge_settled` typed
-/// decision or legacy note, else an owner PR completion note).
+/// verified pull-request merge evidence (`external_merge_settled` or
+/// `pull_request_delivered` typed decision, or its legacy note when no
+/// decision is recorded).
 fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| {
         if entry.event == LANDING_COMPLETED_EVENT {
@@ -103,14 +106,8 @@ fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
             return ExternalMergeSettlementEvidence::from_history_entry(entry)
                 .map(|evidence| evidence.merge_commit);
         }
-        let note = entry.note.as_deref()?;
-        pull_request_delivery(note).map(ToOwned::to_owned)
+        PullRequestDeliveryEvidence::from_history_entry(entry)?
+            .verified_merge_commit()
+            .map(ToOwned::to_owned)
     })
-}
-
-fn pull_request_delivery(note: &str) -> Option<&str> {
-    let (_, delivery) = note.rsplit_once("; delivered by pull request #")?;
-    let (_, commit) = delivery.split_once(" merged as ")?;
-    let commit = commit.trim();
-    (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
 }

@@ -224,6 +224,18 @@ main.tasks-layout > .controls {
   padding: var(--space-12) var(--space-16);
   font-family: var(--font-sans);
 }
+/* Keep sticky group headings opaque through syncNodes highlight washes so
+   scrolled rows and earlier pinned headings never bleed through. */
+@keyframes highlight-group-changed {
+  0% { background-color: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev)); }
+  100% { background-color: var(--bg-elev); }
+}
+@keyframes highlight-group-new {
+  0% { background-color: color-mix(in srgb, var(--accent) 10%, var(--bg-elev)); }
+  100% { background-color: var(--bg-elev); }
+}
+.group-header.data-changed { animation: highlight-group-changed 0.6s ease-out; }
+.group-header.data-new { animation: highlight-group-new 0.6s ease-out; }
 .group-title {
   margin: 0;
   display: flex;
