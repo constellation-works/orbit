@@ -141,6 +141,14 @@ the list to **Unexpected failures**, **Expected refusals**,
 **Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. Each
 tile shows incident, event, and affected-run counts for that class and window.
 
+On a screen 760px or narrower, the window and the grouping choice sit behind
+one **Filters** button in the header, which names what is set, such as
+`Filters: 24h, by cause`; open it to change either. A tile shows only its
+short name (**failures**, **refusals**, **denials**, **diagnostics**, or
+**deferred**) and its incident count, and a class with no incident has no
+tile. The event and run counts of the selected class move to the list heading,
+after the signature count.
+
 The default **By cause** view groups signatures that share a structured cause;
 choose **By signature** to see a flat list. Use the search box to filter by
 message, surface, actor, or run. Select a signature to see its full message,
