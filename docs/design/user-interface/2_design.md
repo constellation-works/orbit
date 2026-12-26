@@ -560,11 +560,12 @@ although the Drain link and its
 accessible name remain (for example `Drain: 2 workspaces live` under All
 workspaces). On a phone the bar (760px and narrower) keeps `· held` whenever
 the label and complete held reading fit inside the Drain slot without clipping
-or shrinking the label (for example `10/10 · held` at 760px). When the complete
-reading does not fit (for example `10/10 · held` at 375px), it drops `· held`
-so a figure such as `10/10` or `2 live` stays whole beside the label, and a
-longer word such as `winding down` shortens with an ellipsis; `· held` stays on
-the rail and in the item's accessible name and tooltip. The Tasks view
+or shrinking the label (for example `10/10 · held` at 760px), except while
+winding down (below). When the complete reading does not fit (for example
+`10/10 · held` at 375px), it drops `· held` so a figure such as `10/10` or
+`2 live` stays whole beside the label. While winding down the bar never shows
+the word: it shows the slot count or nothing, at every width, and no `· held`;
+`· held` stays on the rail and in the item's accessible name and tooltip. The Tasks view
 paints it from the drain card's reading and every other view that shows it
 from the fleet read.
 In All workspaces mode Drain shows the same
