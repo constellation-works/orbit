@@ -3,6 +3,7 @@
 import { el, fetchJson, getHost, getWorkspace, pinnedInfoHint, postJson, requestPanel, statusPill, relativeTime } from './common.js';
 import { conditionStateLabel, renderAutomation, renderCondition } from './automation.js';
 import { openAutoTaskCreate } from './auto-task-create.js';
+import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 import { autoTaskDraft, autoTaskScheduleEditor, closeEditors, editingIn, editorObserved, isOpen, openEditor, scheduleEditButton } from './schedule-editor.js';
 
 import {
@@ -137,7 +138,7 @@ function autoTaskFilterBar(payload, total, matched, visible) {
     autoTaskFilterQuery = input.value;
     renderAutoTasks(payload);
   });
-  const status = el("span", {
+  const status = phoneRows.matches && !query ? null : el("span", {
     class: "auto-tasks-filter-status",
     text: query
       ? `${matched} of ${total} definitions match the filter`
@@ -145,7 +146,7 @@ function autoTaskFilterBar(payload, total, matched, visible) {
     role: "status",
     "aria-live": "polite",
   });
-  const children = [input, status];
+  const children = status ? [input, status] : [input];
   if (query) {
     const clear = el("button", { class: "operation-button secondary", text: "Clear filter" });
     clear.type = "button";
@@ -527,6 +528,11 @@ function autoTaskRow(payload, definition, workspaceId) {
     }
   }
   const next = definition.next_evaluation;
+  const triggerSub = [schedule.cron && cronLabel !== schedule.cron ? schedule.cron : null, definition.condition ? conditionStateLabel(definition.condition) : null, definition.dedupe === "always" ? "always fire" : "skip if open"].filter(Boolean).join(" · ");
+  const templateText = [template.crew && `crew ${template.crew}`, template.priority && `priority ${template.priority}`, template.complexity && `complexity ${template.complexity}`, `→ ${template.status || "backlog"}`].filter(Boolean).join(" · ");
+  if (phoneRows.matches) {
+    return autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, triggerSub, templateText, lastMinted, duplicate });
+  }
   const nextCell = next?.state === "scheduled" && next.at
     ? whenCell("Next mint", next.at)
     : operationCell("Next mint", [el("span", { class: `operation-cell-main${on ? "" : " muted"}`, text: nextEvaluationText(next, null, definition.schedule) })]);
@@ -547,7 +553,7 @@ function autoTaskRow(payload, definition, workspaceId) {
       ], "operation-cell-identity"),
       operationCell("Trigger", [
         el("span", { class: "operation-cell-main", text: cronLabel || scheduleLabel }),
-        el("span", { class: "operation-cell-sub", text: [schedule.cron && cronLabel !== schedule.cron ? schedule.cron : null, definition.condition ? conditionStateLabel(definition.condition) : null, definition.dedupe === "always" ? "always fire" : "skip if open"].filter(Boolean).join(" · ") }),
+        el("span", { class: "operation-cell-sub", text: triggerSub }),
         autoTaskEditButton(payload, definition),
       ]),
       nextCell,
@@ -568,7 +574,7 @@ function autoTaskRow(payload, definition, workspaceId) {
         field("Last minted task", lastMintedText(definition)),
         field("Next evaluation", nextEvaluationText(definition.next_evaluation, null, definition.schedule)),
         field("Open duplicate", duplicate),
-        field("Template", [template.crew && `crew ${template.crew}`, template.priority && `priority ${template.priority}`, template.complexity && `complexity ${template.complexity}`, `→ ${template.status || "backlog"}`].filter(Boolean).join(" · ")),
+        field("Template", templateText),
       ]),
       renderAutomation(definition.automation, `${detailsKey}:automation`, { kind: "auto-task", name: definition.name, workspace: getWorkspace() }),
       renderCondition(definition.condition, `${detailsKey}:condition`, { kind: "auto-task", name: definition.name }),
@@ -588,6 +594,62 @@ function autoTaskRow(payload, definition, workspaceId) {
     if (field) requestAnimationFrame(() => { if (field.isConnected && document.activeElement !== field) field.focus({ preventScroll: true }); });
   }
   return card;
+}
+
+// What stands at the right of a row: when the definition next mints, unless it
+// will not, because it is off or stalled.
+function nextMintFigure(definition, on) {
+  if (!on) return el("span", { class: "muted", text: "off" });
+  if (definition.condition?.stall) return el("span", { class: "list-row-failed", text: "stalled" });
+  const next = definition.next_evaluation;
+  if (next?.state === "scheduled" && next.at) return relativeTime(next.at);
+  return (next?.state || "").replaceAll("_", " ");
+}
+
+// The phone form of a definition: name and next mint, then trigger, priority and
+// `off`. Everything the wide row and its Details hold is in the opened row.
+function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, triggerSub, templateText, lastMinted, duplicate }) {
+  const detailsKey = `auto-task:${definition.name}`;
+  const template = definition.template || {};
+  const next = definition.next_evaluation;
+  const stall = definition.condition?.stall;
+  const editor = autoTaskEditor(definition);
+  const confirm = autoTaskDeleteConfirm(definition);
+  if (confirm) {
+    const reason = confirm.querySelector("textarea");
+    if (reason) requestAnimationFrame(() => { if (reason.isConnected && document.activeElement !== reason) reason.focus({ preventScroll: true }); });
+  }
+  const nextMint = on && stall
+    ? el("span", { text: "Stalled" })
+    : next?.state === "scheduled" && next.at
+      ? el("span", { class: "mono", text: `${relativeTime(next.at) || ""} · ${clockHm(next.at)}`, title: time(next.at) })
+      : el("span", { text: nextEvaluationText(next, null, definition.schedule) });
+  return listRow({
+    key: `auto-task:${getWorkspace()}:${definition.name}`,
+    title: definition.name,
+    figure: nextMintFigure(definition, on),
+    facts: [cronLabel || scheduleLabel, template.priority],
+    alert: stall ? el("p", { class: "list-row-alert", text: `Stalled ${time(stall.at)}: ${stall.detail}. Nothing fires until the stall is cleared.` }) : null,
+    body: [
+      el("div", { class: "list-row-work", text: definition.template_summary || template.title || "" }),
+      listPair("Enabled", autoTaskToggleButton(payload, definition)),
+      listPair("Trigger", [el("span", { class: "list-row-text", text: [cronLabel || scheduleLabel, triggerSub].filter(Boolean).join(" · ") }), autoTaskEditButton(payload, definition)]),
+      editor,
+      cronLabel ? listPair("Schedule", el("span", { text: scheduleLabel })) : null,
+      listPair("Next mint", nextMint),
+      listPair("Last minted", lastMinted),
+      listPair("Last check", el("span", { text: lastEvaluationText(definition) })),
+      listPair("Open duplicate", el("span", { text: duplicate })),
+      listPair("Template", el("span", { text: templateText })),
+      definition.orbit_default ? listPair("Source", orbitDefaultBadge()) : null,
+      renderAutomation(definition.automation, `${detailsKey}:automation`, { kind: "auto-task", name: definition.name, workspace: getWorkspace() }),
+      renderCondition(definition.condition, `${detailsKey}:condition`, { kind: "auto-task", name: definition.name }),
+      definition.description ? el("p", { class: "operation-description", text: definition.description }) : null,
+      el("p", { class: "operation-control-note operation-mint-warning", text: payload.unconditional_mint_warning || UNCONDITIONAL_MINT_WARNING }),
+      el("div", { class: "auto-task-actions" }, [autoTaskMintButton(payload, definition), autoTaskDeleteButton(payload, definition)]),
+      confirm,
+    ],
+  });
 }
 
 const AUTO_TASKS_INFO = "Enabled definitions create tasks automatically when their trigger is due. Definitions are stored in .orbit/auto_tasks/ and evaluated on the host sweep clock. Toggle enables or disables a definition; Mint now bypasses its schedule, enabled flag and duplicate checks.";
@@ -666,6 +728,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
       }
     } catch { /* search inputs may not support selection */ }
   }
+  const restoreRowFocus = holdRowFocus(body);
   body.textContent = "";
   const workspace = selectedWorkspace();
   const readable = Boolean(workspace) && !workspaceSelectionReason();
@@ -687,15 +750,23 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     const held = definitions.filter(heldByOpenInstance).length;
     const enabledOpen = definitions.filter((definition) => definition.open_duplicate && autoTaskOn(definition)).length;
     const nextMint = enabled
+      .filter((definition) => !phoneRows.matches || !definition.condition?.stall)
       .map((definition) => definition.next_evaluation?.state === "scheduled" ? new Date(definition.next_evaluation.at || NaN).getTime() : NaN)
       .filter(Number.isFinite)
       .sort((a, b) => a - b)[0];
-    body.appendChild(el("div", { class: "operation-summary auto-tasks-summary" }, [
-      operationStat("", "Definitions", definitions.length),
-      operationStat("active", "Enabled", enabled.length),
-      operationStat("accent", "Next mint", nextMint ? relativeTime(nextMint) : "—", nextMint ? clockHm(nextMint) : "no scheduled definition"),
-      operationStat(held ? "warn" : "", "Open duplicates", duplicates, openDuplicateNote(duplicates, held, enabledOpen)),
-    ]));
+    // The four figures are one line on a phone.
+    body.appendChild(phoneRows.matches
+      ? el("p", { class: "operation-control-note auto-tasks-summary-line", text: [
+        `${enabled.length} of ${definitions.length} on`,
+        nextMint ? `next ${relativeTime(nextMint)}` : null,
+        duplicates ? `${duplicates} open duplicate${duplicates === 1 ? "" : "s"}` : null,
+      ].filter(Boolean).join(" · ") })
+      : el("div", { class: "operation-summary auto-tasks-summary" }, [
+        operationStat("", "Definitions", definitions.length),
+        operationStat("active", "Enabled", enabled.length),
+        operationStat("accent", "Next mint", nextMint ? relativeTime(nextMint) : "—", nextMint ? clockHm(nextMint) : "no scheduled definition"),
+        operationStat(held ? "warn" : "", "Open duplicates", duplicates, openDuplicateNote(duplicates, held, enabledOpen)),
+      ]));
     const schedulerNote = el("p", { class: "operation-control-note auto-tasks-scheduler-note" });
     schedulerNote.id = "auto-tasks-scheduler-note";
     body.appendChild(schedulerNote);
@@ -734,7 +805,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
           ? [hint, `showing ${visible.length} of ${members.length}`].filter(Boolean).join(" · ")
           : hint;
       const group = operationGroup(tone, title, count, detail);
-      if (visible.length) group.appendChild(operationColumns(columns));
+      if (visible.length && !phoneRows.matches) group.appendChild(operationColumns(columns));
       for (const definition of visible) group.appendChild(autoTaskRow(payload, definition, workspace.id));
       if (!query) {
         const reveal = autoTaskGroupReveal(payload, title, matched.length, visible.length);
@@ -758,6 +829,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     count.title = count.textContent;
   }
   setRailSubtabCount("rail-count-ops-auto-tasks", readable && definitions.length ? `${enabledCount}/${definitions.length}` : "");
+  restoreRowFocus();
   if (preserveFilterFocus) {
     const input = $("auto-tasks-filter-input");
     if (input) {
@@ -771,6 +843,10 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     }
   }
 }
+
+phoneRows.addEventListener("change", () => {
+  if (operationsState.lastAutoTasks) renderAutoTasks(operationsState.lastAutoTasks);
+});
 
 function operationCountId(bodyId) {
   return bodyId === "clock-body" ? "clock-host" : bodyId.replace("-body", "-count");

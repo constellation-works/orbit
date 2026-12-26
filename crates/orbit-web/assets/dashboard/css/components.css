@@ -1252,3 +1252,81 @@ button.stat-tile:hover { border-color: var(--border-strong); }
   /* A closed fold hides its controls whatever display a page gives them. */
   [data-fold="closed"] [data-fold-region] { display: none !important; }
 }
+
+/* A list row on a phone (list-row.js): a two-line button that opens in place.
+   The rules beyond the media query are all scoped to .list-row, which is only
+   drawn at 760px and below. */
+.operation-row.list-row { padding: 0 var(--space-12); }
+/* The line above the rows already counts them. */
+@media (max-width: 760px) { #auto-tasks-count { display: none; } }
+.operation-control-note.auto-tasks-summary-line { margin: 0 0 var(--space-12); }
+.list-row-detail .auto-task-actions { margin-top: var(--space-8); }
+.list-row-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-8);
+  align-content: center;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-6) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.list-row-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-row-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.list-row-figure { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-6); color: var(--fg); font-size: var(--text-sm); white-space: nowrap; }
+.list-row-facts { grid-column: 1 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); font-size: var(--text-sm); line-height: 1.35; }
+.list-row-alert { margin: 0 0 var(--space-8); color: var(--danger-fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
+div.list-row-alert > p { margin: 0 0 var(--space-4); }
+.list-row .routine-fire { width: 44px; height: 44px; }
+.list-row-detail { padding-bottom: var(--space-12); min-width: 0; }
+.list-row-detail[hidden] { display: none; }
+.list-row-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.list-row-title.mono { font-family: var(--font-mono); }
+/* A failing job says why in full on a phone, and its run link is a target. */
+.list-row > .job-failure-notice { margin: 0 0 var(--space-8); }
+.list-row .job-failure-error { flex-basis: 100%; overflow: visible; font-family: var(--font-sans); white-space: normal; overflow-wrap: anywhere; }
+.list-row .job-failure-notice .operation-run-link { font-family: var(--font-sans); margin-block: calc(-1 * var(--space-10)); }
+.list-row :is(.job-failure-notice, .operation-recent-runs) a { display: inline-flex; align-items: center; min-height: 44px; }
+.list-row-work { margin-bottom: var(--space-8); color: var(--fg); font-size: var(--text-sm); line-height: 1.4; overflow-wrap: anywhere; }
+.list-row-failed { color: var(--danger-fg); }
+/* Label and value share a row, whatever grid a part of the row brings. */
+.list-row-detail .operation-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.list-row-detail .operation-field {
+  display: grid;
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+  border-top: 1px solid var(--hair);
+  padding: var(--space-6) 0;
+}
+/* The label stands on the first line of its value. */
+.list-row-detail .operation-field-label { margin: 0; line-height: calc(var(--text-sm) * 1.4); }
+.list-row-detail .operation-field:has(.operation-field-value > .badge:only-child) { align-items: center; }
+.list-row-detail .operation-field-value { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-8); min-width: 0; font: var(--text-sm)/1.4 var(--font-sans); }
+.list-row-detail .operation-field-value > * { min-width: 0; }
+.list-row-detail .operation-field-value .mono { font-family: var(--font-mono); }
+.list-row-detail .operation-field-value :is(.operation-button, .schedule-edit, a) { display: inline-flex; align-items: center; min-height: 44px; }
+/* A link or Edit inside a line keeps its 44px target and costs no extra line. */
+.list-row-detail .operation-field-value :is(.schedule-edit, .operation-task-link, .operation-run-link) { margin-block: calc(-1 * var(--space-12)); }
+.list-row-detail .operation-field-value .schedule-edit { margin-left: auto; align-self: start; }
+.list-row-detail .operation-field-value > .list-row-text { flex: 1 1 0; }
+.list-row-detail summary { min-height: 44px; display: flex; align-items: center; }
+.list-row-detail :is(.operation-button, select, input:not([type="checkbox"]):not([type="radio"])) { min-height: 44px; }
+.list-row-detail .operation-switch { overflow: visible; }
+.list-row-detail .operation-switch::before { content: ""; position: absolute; inset: calc(-1 * var(--space-12)) calc(-1 * var(--space-6)); }

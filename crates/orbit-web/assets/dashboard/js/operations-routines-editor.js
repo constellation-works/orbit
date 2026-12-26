@@ -63,7 +63,7 @@ export function routineEditorElement({ payload, routine, nextAt, onClose }) {
 export function editorVisibleIn(container) {
   return [...(container?.querySelectorAll(".schedule-editor") || [])].some((editor) => {
     for (let parent = editor.parentElement; parent && parent !== container; parent = parent.parentElement) {
-      if (parent.matches("details:not([open])")) return false;
+      if (parent.matches("details:not([open]), [hidden]")) return false;
     }
     return true;
   });

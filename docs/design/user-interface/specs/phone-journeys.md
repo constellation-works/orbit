@@ -106,7 +106,8 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 6. Task rows with two-line titles, and what the list counts as awaiting approval.
 7. Filters folded on Codebase, Events and Metrics (built: one button names what is set).
    Settings, Reliability and Tools keep their controls.
-8. One-row facts for auto-tasks, crews, jobs and errors.
+8. One-row facts for auto-tasks, crews, jobs and errors. The first half is built: auto-tasks, the
+   job catalogue and routines are two-line rows that open on a tap; crews and errors follow.
 9. The folded notice (built: each banner row is one button that opens it in place).
 
 ## Task References

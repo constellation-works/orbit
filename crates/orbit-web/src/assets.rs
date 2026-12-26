@@ -332,6 +332,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/filter-fold.js"),
     ),
     (
+        "/static/js/list-row.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/list-row.js"),
+    ),
+    (
         "/static/js/codebase.js",
         JS,
         include_bytes!("../assets/dashboard/js/codebase.js"),

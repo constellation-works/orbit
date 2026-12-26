@@ -4,6 +4,7 @@ import { captureWorkspaceVisit, el, fetchJson, isAggregateView, postJson, relati
 import { conditionStateLabel, renderAutomation } from './automation.js';
 import { createRoutineCatalogue, resetRoutineCatalogue } from './operations-routines-catalogue.js';
 import { closeRoutineEditors, routineEditButton, routineEditorElement } from './operations-routines-editor.js';
+import { breakable, holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 
 import {
   $,
@@ -532,7 +533,91 @@ function routineFailureSummary(routines) {
   ]);
 }
 
+// What stands at the right of a phone row: why the routine will not fire, or
+// when it next does.
+function routineFigure(routine, trial) {
+  const failed = (text) => el("span", { class: "list-row-failed", text });
+  if (!routine.enabled) return el("span", { class: "muted", text: "paused" });
+  if (routineState(routine) === "blocked") return failed("blocked");
+  if (trial.kind !== "idle") return failed("tripped");
+  if (routine.automation?.condition?.stall) return failed("stalled");
+  const at = routineNextAt(routine);
+  return at ? relativeTime(at) : (routine.next_evaluation?.state || "").replaceAll("_", " ");
+}
+
+function routineEditor(payload, routine) {
+  return routineEditorElement({ payload, routine, nextAt: routineNextAt(routine), onClose: (saved) => {
+    if (saved) routinesFetchOperations().catch(() => {});
+    else if (operationsState.lastOperations && routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations, { force: true });
+  } });
+}
+
+// The phone form: name and next fire, then cadence and job. A stall, a tripped
+// breaker and a failure streak are said in full on the closed row.
+function routinePhoneRow(payload, routine, workspaceId) {
+  const fire = routine.last_fire;
+  const state = routineState(routine);
+  const breaker = trippedBreaker(routine);
+  const trial = breaker ? breakerTrial(routine, breaker) : { kind: "idle" };
+  const condition = routine.automation?.condition;
+  const detailsKey = `routine:${routine.name}`;
+  const nextAt = routineNextAt(routine);
+  const cadence = routineEventDriven(routine) ? routineScheduleText(routine) : cronText(routine.cron, nextAt);
+  const failure = breaker ? trippedText(routine, { includeTrial: false }) : routineFailureText(routine);
+  const stall = condition?.stall ? `Stalled ${time(condition.stall.at)}: ${condition.stall.detail}. Nothing fires until the stall is cleared.` : "";
+  const alerts = [stall, failure].filter(Boolean);
+  const next = trial.kind !== "idle" ? trialText(trial)
+    : !routine.enabled || state === "blocked" ? (nextAt ? `would be ${clockHm(nextAt)}` : "Not scheduled")
+    : stall ? "Stalled"
+    : nextAt ? `${relativeTime(nextAt) || ""} · ${clockHm(nextAt)}`
+    : nextEvaluationText(routine.next_evaluation, routine.next_due, routine.trigger);
+  const fires = routineFireStrip(routine, workspaceId);
+  const edit = routineEditButton({ payload, routine, onOpened: () => { if (routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations || payload, { force: true }); } });
+  const job = jobIdFromTarget(routine.target) || routine.target;
+  const runs = jobLink(routine.target);
+  runs.replaceChildren(...breakable(job));
+  const row = listRow({
+    key: `routine:${workspaceId}:${routine.name}`,
+    title: routine.name,
+    figure: routineFigure(routine, trial),
+    facts: [cadence, job],
+    alert: alerts.length ? el("div", { class: "list-row-alert" }, alerts.map((text) => el("p", { text }))) : null,
+    body: [
+      listPair("Enabled", routineButton(payload, routine)),
+      listPair("Runs", runs),
+      listPair("Cadence", [el("span", { class: "list-row-text" }, [
+        el("span", { text: [cadence, condition ? conditionStateLabel(condition) : null].filter(Boolean).join(" · ") }),
+        !routineEventDriven(routine) && routine.cron && cadence !== routine.cron ? el("span", { class: "mono", text: ` · ${routine.cron}` }) : null,
+      ]), edit]),
+      routineEditor(payload, routine),
+      listPair(trial.kind !== "idle" ? "Next trial" : "Next fire", el("span", { text: next })),
+      listPair("Last run", fire ? [
+        el("span", { class: "operation-outcome" }, [
+          outcomeDot(fire.state),
+          el("span", { text: `${fire.state || "unknown"} ${relativeTime(fire.finished_at || fire.started_at) || ""}`.trim(), title: time(fire.finished_at || fire.started_at) }),
+        ]),
+        durationText(fire.duration_ms) ? el("span", { class: "mono", text: durationText(fire.duration_ms) }) : null,
+        fire.run_id ? runLink(fire.run_id, workspaceId) : null,
+      ] : el("span", { class: "muted", text: "Never" })),
+      fires ? listPair("Recent fires", fires) : null,
+      breaker ? el("div", { class: "routine-breaker-actions" }, [
+        routineBreakerButton(payload, routine, "reset"),
+        routineBreakerButton(payload, routine, "bypass"),
+      ]) : null,
+      breaker ? listPair("Breaker", el("span", { text: `Tripped ${time(breaker.tripped_at)} · ${breaker.error_class || "failed"} · trip ${breaker.trips}${breaker.last_run_id ? ` · run ${breaker.last_run_id}` : ""}` })) : null,
+      listPair("Workspace", el("span", { text: routine.source })),
+      listPair("Last check", el("span", { text: time(routine.last_evaluated_slot || routine.first_observed_at) || "—" })),
+      routine.orbit_default ? listPair("Source", orbitDefaultBadge()) : null,
+      renderAutomation(routine.automation, `${detailsKey}:automation`, { kind: "routine", name: routine.name, workspace: workspaceId }),
+      routine.description ? el("p", { class: "operation-description", text: routine.description }) : null,
+    ],
+  });
+  row.classList.add("routine-card", state);
+  return row;
+}
+
 function routineRow(payload, routine, workspaceId) {
+  if (phoneRows.matches) return routinePhoneRow(payload, routine, workspaceId);
   const fire = routine.last_fire;
   const state = routineState(routine);
   const breaker = trippedBreaker(routine);
@@ -616,17 +701,19 @@ function routineRow(payload, routine, workspaceId) {
       routine.description ? el("p", { class: "operation-description", text: routine.description }) : null,
     ]),
   ].filter(Boolean));
-  const editor = routineEditorElement({ payload, routine, nextAt: routineNextAt(routine), onClose: (saved) => {
-      if (saved) routinesFetchOperations().catch(() => {});
-      else if (operationsState.lastOperations && routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations, { force: true });
-    } });
+  const editor = routineEditor(payload, routine);
   if (editor) card.insertBefore(editor, card.lastChild);
   return card;
 }
 
+phoneRows.addEventListener("change", () => {
+  if (operationsState.lastOperations && routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations);
+});
+
 export function renderRoutineRows(payload, body, { workspace, workspaceId, routines, inactive, ownerOnly }) {
   const focused = body.contains(document.activeElement) ? document.activeElement?.dataset?.routineFocus : null;
   const selection = focused === "filter" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const restoreRowFocus = holdRowFocus(body);
   body.textContent = "";
   if (!workspace) {
     body.appendChild(el("div", { class: "operations-readonly-note", text: `All-workspace mode is read-only. Select one workspace; this machine is already resolved as ${payload.machine_name}.` }));
@@ -651,6 +738,7 @@ export function renderRoutineRows(payload, body, { workspace, workspaceId, routi
     const toggle = inactivePluginToggle(payload.inactive_plugin_counts?.[workspace] || 0);
     if (toggle) body.appendChild(toggle);
   }
+  restoreRowFocus();
   if (focused) {
     const control = body.querySelector(`[data-routine-focus="${focused}"]`);
     control?.focus({ preventScroll: true });
