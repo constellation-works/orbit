@@ -312,12 +312,14 @@ function valueNodes(row) {
   if (typeof v === 'object') return valueLines(row, tableLeaves(v).map(([path, leaf]) => [path, display(leaf)]));
   return [el('div', { class: 'settings-value', text: display(v) })];
 }
+// A mark between two choices closes its line, so a wrapped one starts with a word.
+const barsCloseLines = (summary) => String(summary).replaceAll(' | ', '\u00a0| ');
 /// The muted line under a value: what the key accepts [ORB-22809], then the
 /// value it overrides or falls back to, when there is one.
 function valueMeta(row) {
   const parts = [];
   const a = row.allowed;
-  if (a?.summary) parts.push([el('span', { class: a.kind === 'format' ? '' : 'mono', title: `Accepts: ${a.summary}`, text: a.summary })]);
+  if (a?.summary) parts.push([el('span', { class: a.kind === 'format' ? '' : 'mono', title: `Accepts: ${a.summary}`, text: barsCloseLines(a.summary) })]);
   const lower = (row.shadowed_by || []).map((s) => (s.note ? [s.note] : [`${settingsLayerLabel(s.layer)}: `, el('span', { class: 'mono', text: display(s.value) })]));
   if (!lower.length && row.state === 'set' && row.fallback && hasValue(row.fallback.value)) {
     lower.push([`${settingsLayerLabel(row.fallback.layer)}: `, el('span', { class: 'mono', text: display(row.fallback.value) })]);
@@ -325,7 +327,7 @@ function valueMeta(row) {
   parts.push(...lower);
   if (!parts.length) return null;
   const meta = el('div', { class: 'settings-meta' });
-  parts.forEach((part, index) => { if (index) meta.append(' · '); meta.append(...part); });
+  parts.forEach((part, index) => { if (index) meta.append('\u00a0· '); meta.append(...part); });
   return meta;
 }
 
@@ -443,7 +445,7 @@ function drawerNode(payload, context) {
   body.appendChild(el('div', { class: 'config-key mono', text: row.key }));
   if (row.description) body.appendChild(el('p', { text: row.description }));
   if (row.detail) body.appendChild(el('p', { class: 'drawer-detail', text: row.detail }));
-  if (row.allowed?.summary) body.appendChild(el('div', { class: 'config-note drawer-allowed', text: `Accepts: ${row.allowed.summary}` }));
+  if (row.allowed?.summary) body.appendChild(el('div', { class: 'config-note drawer-allowed', text: `Accepts: ${barsCloseLines(row.allowed.summary)}` }));
   const chain = el('div', { class: 'drawer-chain' });
   chain.appendChild(el('div', { text: `built-in: ${display(row.built_in?.value)}` }));
   for (const s of row.shadowed_by || []) chain.appendChild(el('div', { text: `${s.layer}: ${display(s.value)}` }));

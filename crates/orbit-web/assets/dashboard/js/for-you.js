@@ -61,6 +61,7 @@ import {
 } from './attention-words.js';
 import { closingNode } from './for-you-closing.js';
 import { onDrainRead } from './operations-drain.js';
+import { onBannerPaint } from './notices.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -746,9 +747,11 @@ async function refreshForYou() {
 }
 
 export function wireForYouPanel() {
-  onDrainRead(() => {
+  const repaintOnScreen = () => {
     if ($("for-you-body")?.offsetParent) renderForYou();
-  });
+  };
+  onDrainRead(repaintOnScreen);
+  onBannerPaint(repaintOnScreen);
   $("for-you-refresh")?.addEventListener("click", () => { void refreshForYou(); });
   onAttentionRead(({ redraw }) => {
     if (redraw) redraws += 1;

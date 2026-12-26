@@ -107,7 +107,7 @@ main.tasks-layout > .controls {
 .filter-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 99;
+  z-index: 151;
 }
 .filter-menu-backdrop[hidden] { display: none; }
 

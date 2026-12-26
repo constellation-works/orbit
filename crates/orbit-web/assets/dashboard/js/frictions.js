@@ -395,8 +395,9 @@ function summarizeFilters() {
   const chosen = (id) => $(id)?.selectedOptions?.[0]?.textContent || "";
   filterFold?.summarize([
     chosen("friction-status-filter"),
-    frictionOrigin ? chosen("friction-origin-filter") : "",
-    frictionAppliesTo ? chosen("friction-applies-filter") : "",
+    // Both lists hold workspace names, so each says which it is.
+    frictionOrigin ? `filed in ${chosen("friction-origin-filter")}` : "",
+    frictionAppliesTo ? `applies to ${chosen("friction-applies-filter")}` : "",
   ].filter(Boolean));
 }
 

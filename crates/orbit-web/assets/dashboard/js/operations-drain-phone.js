@@ -297,10 +297,12 @@ export function refreshDrainSentenceFacts(payload, scope, repaint) {
 }
 
 /// What is said of a card whose readiness read did not answer.
-export function drainUnansweredWords(error, hostName, workspaceId) {
-  const known = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown"
-    ? ` At ${readTime(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
-    : " Whether it is draining is not known.";
+/// With `saidAbove`, the page has already said why: only the drain's part stays.
+export function drainUnansweredWords(error, hostName, workspaceId, { saidAbove = false } = {}) {
+  const last = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown" ? lastSaid : null;
+  // Said alone, the sentence has no cause before it to give "it" a subject.
+  if (saidAbove) return last ? `At ${readTime(last.at)} the drain was ${last.state}.` : "Whether a drain is running is not known.";
+  const known = last ? ` At ${readTime(last.at)} it was ${last.state}.` : " Whether it is draining is not known.";
   return `${readFailureCause(error)}${known} ${error?.remedy || READ_RETRIES}`;
 }
 

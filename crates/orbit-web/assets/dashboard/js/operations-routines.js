@@ -298,7 +298,8 @@ function layoutRoutineTimelineLabels(track) {
   const width = track.clientWidth;
   if (width <= 0) return;
 
-  const labels = Array.from(track.querySelectorAll(".operation-timeline-label"));
+  // A phone draws no names under the line, so none takes a row of its own.
+  const labels = Array.from(track.querySelectorAll(".operation-timeline-label")).filter((label) => label.getClientRects().length);
   for (const label of labels) label.style.maxWidth = `${width}px`;
 
   const placements = labels.map((label) => {
@@ -726,6 +727,7 @@ function openEditedRoutineRows(payload) {
 
 phoneRows.addEventListener("change", () => {
   if (!operationsState.lastOperations || !routinesRenderOperations) return;
+  if (operationsState.lastOperations.clock) placeClockPanel(operationsState.lastOperations.clock);
   if (phoneRows.matches) openEditedRoutineRows(operationsState.lastOperations);
   routinesRenderOperations(operationsState.lastOperations, { force: true, clock: false });
 });
@@ -797,6 +799,22 @@ function clockButton(payload, action, label) {
 
 // The clock is one host-wide fact that governs every routine, so it reads as
 // a status bar above the list rather than a card beside it.
+// On a phone the routines come first and the clock follows them. A clock that
+// is not healthy is part of what is failing, so it keeps its place above.
+function placeClockPanel(clock) {
+  const panel = $("clock-panel");
+  const routines = $("routines-panel");
+  if (!panel || !routines) return;
+  const after = phoneRows.matches && clock.health === "healthy";
+  const placed = Boolean(panel.compareDocumentPosition(routines) & Node.DOCUMENT_POSITION_PRECEDING);
+  if (placed === after) return;
+  // Moving a panel drops the focus it holds.
+  const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+  if (after) routines.after(panel);
+  else routines.before(panel);
+  focused?.focus({ preventScroll: true });
+}
+
 export function renderClock(payload) {
   const clock = payload.clock;
   const body = $("clock-body");
@@ -891,4 +909,5 @@ export function renderClock(payload) {
   );
   if (clock.health_issue) body.appendChild(el("p", { class: "operation-control-note error", text: clock.health_issue }));
   $("clock-host").textContent = payload.machine_name || "unknown machine";
+  placeClockPanel(clock);
 }
