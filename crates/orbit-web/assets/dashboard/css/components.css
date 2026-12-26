@@ -1303,6 +1303,8 @@ div.list-row-alert > p { margin: 0 0 var(--space-4); }
 .list-row-title.whole { display: block; overflow: visible; }
 /* A name is nowhere else on the row, so an open row shows all of it. */
 .list-row-toggle[aria-expanded="true"] .list-row-title.mono { display: block; overflow: visible; }
+/* A message the body does not repeat is the title, so an open row shows all of it. */
+.list-row-toggle[aria-expanded="true"] .list-row-title.open-whole { display: block; overflow: visible; }
 .list-row-figure > .mono { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
 .list-row.config-row { border-top: 0; }
 .list-row-detail :is(.settings-btn, .settings-more) { min-height: 44px; }

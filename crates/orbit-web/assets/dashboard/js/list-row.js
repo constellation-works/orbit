@@ -25,9 +25,10 @@ export function breakable(id) {
 
 /// Line one is `title`, in at most two lines (`wholeTitle` for words that must
 /// not be cut), with `figure` on its right; line two is `facts`, cut at its end. The two lines are one button that opens
-/// `body` in place. `alert` is a failure the operator must act on: it stays in
+/// `body` in place. `openWhole` lifts the cut once the row is open, for a title
+/// that `body` does not repeat. `alert` is a failure the operator must act on: it stays in
 /// view, whole, while the row is closed.
-export function listRow({ key, title, mono = false, wholeTitle = false, figure, facts, alert = null, body }) {
+export function listRow({ key, title, mono = false, wholeTitle = false, openWhole = false, figure, facts, alert = null, body }) {
   const open = openedRows.has(key);
   rowNumber += 1;
   const detail = el("div", { class: "list-row-detail", id: `list-row-${rowNumber}` }, body.filter(Boolean));
@@ -37,7 +38,7 @@ export function listRow({ key, title, mono = false, wholeTitle = false, figure, 
   }, [
     mono
       ? el("span", { class: "list-row-title mono" }, breakable(title))
-      : el("span", { class: `list-row-title${wholeTitle ? " whole" : ""}`, text: title }),
+      : el("span", { class: `list-row-title${wholeTitle ? " whole" : ""}${openWhole ? " open-whole" : ""}`, text: title }),
     el("span", { class: "list-row-figure" }, [figure].flat().filter(Boolean)),
     el("span", { class: "list-row-facts", text: facts.filter(Boolean).join(" · ") }),
   ]);

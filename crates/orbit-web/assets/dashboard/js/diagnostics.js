@@ -228,13 +228,17 @@ function errorRunLink(row, ctx) {
 function errorPhoneRow(row, ctx) {
   const raw = String(row.message || "").trim();
   const words = row.error_sentence || truncate(shortenWorktreePaths(raw), 220);
-  // Given whole in the opened row unless the title already shows all of it.
-  const whole = raw && (Boolean(row.error_sentence) || row.truncated === true || raw.length > 60 || words !== raw);
+  // Given whole in the opened row unless the title shows all of it. A title is
+  // cut to two lines and folds a line break into a space, so a long, shortened or
+  // multi-line message is given here; a short one-line message opens whole in the
+  // title instead (openWhole).
+  const whole = raw && (Boolean(row.error_sentence) || row.truncated === true || raw.length > 60 || words !== raw || raw.includes("\n"));
   const key = JSON.stringify([row.workspace_id || getWorkspace(), errorDisclosureKey(row)]);
   const node = listRow({
     key: `error:${key}`,
     title: words || "No message recorded",
     wholeTitle: Boolean(row.error_sentence),
+    openWhole: !whole,
     figure: row.ts ? formatAge(row.ts) : null,
     facts: [row.step, row.source, row.recovered === true ? "recovered" : null],
     body: [
