@@ -470,6 +470,14 @@ function liveAgentInteger(live, key) {
   return value;
 }
 
+// "1 reviewer", for each kind of live agent there is one of or more.
+function liveAgentWords(payload) {
+  return LIVE_AGENT_FIGURES.map(([key]) => {
+    const value = liveAgentInteger(payload.live_agents, key);
+    return value > 0 ? `${value} ${value === 1 ? key.replace(/s$/, "") : key}` : "";
+  }).filter(Boolean);
+}
+
 // The three live-agent figures, or null when the payload has no complete
 // count object. A missing object leaves the row off; zeros still render.
 function liveAgentStats(live, { nonzero = false } = {}) {
@@ -781,9 +789,9 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const now = phone ? drainPhoneNow(payload, scope) : null;
   const reasons = autoDrainReasons(payload, scope?.refusal);
   const holds = [
-    // A phone's sentence has already said who paused it and since when.
-    phone && payload.drain_intent?.intent === "paused" ? null : autoDrainIntentNote(payload),
-    autoDrainThrottleLine(payload.capacity),
+    // A phone's sentence says these, and keeps the rest behind its hint.
+    phone ? null : autoDrainIntentNote(payload),
+    phone ? null : autoDrainThrottleLine(payload.capacity),
     autoDrainProviderLimitNote(payload.provider_limits),
     autoDrainProviderAuth(payload.provider_auth_failures, {
       workspaceId: scope?.workspace?.id || selectedWorkspace()?.id || "",
@@ -807,8 +815,9 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   }
   body.append(...[
     now,
-    autoDrainWindow(payload),
-    autoDrainCapacity(payload.capacity || {}, autoDrainCounts(payload), autoDrainBlocked(payload).length, { pull: drainCheckout(payload).replica, approvalSummary: autoDrainApprovalSummary(payload), phone }),
+    // On a phone the live agents join the slot bar's words.
+    phone ? null : autoDrainWindow(payload),
+    autoDrainCapacity(payload.capacity || {}, autoDrainCounts(payload), autoDrainBlocked(payload).length, { pull: drainCheckout(payload).replica, approvalSummary: autoDrainApprovalSummary(payload), phone, agents: phone ? liveAgentWords(payload) : [] }),
     ...holds,
     autoDrainForecast(payload),
     autoDrainFoot(payload),

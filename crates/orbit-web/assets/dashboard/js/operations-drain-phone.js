@@ -11,8 +11,8 @@ import { captureWorkspaceVisit, el, fetchJson, formatAge, formatDateTime, infoHi
 import { phoneRows } from './list-row.js';
 import { REFRESH_INTERVAL_MS } from './polling.js';
 import { drainCheckout } from './drain-start.js';
-import { autoDrainBlocked, autoDrainCounts, autoDrainPhase, autoDrainPlural, autoDrainWhy } from './operations-drain-capacity.js';
-import { registerOperationsReset, runLink, selectedWorkspace } from './operations-shared.js';
+import { autoDrainAdmissionHold, autoDrainBlocked, autoDrainCounts, autoDrainIntentWords, autoDrainPhase, autoDrainPlural, autoDrainThrottleWords, autoDrainWhy } from './operations-drain-capacity.js';
+import { autoDrainNumber, registerOperationsReset, runLink, selectedWorkspace } from './operations-shared.js';
 
 const DRAIN_JOBS = new Set(["workspace_auto_pipeline", "workspace_pull_pipeline"]);
 const IN_FLIGHT = new Set(["running", "retrying"]);
@@ -71,44 +71,61 @@ function runsInFlight() {
 // A hold's words, as a sentence of their own.
 const said = text => text ? ` ${text[0].toUpperCase()}${text.slice(1)}` : "";
 
-// What the recorded pause says beyond who and when. The card's own intent note
-// is left out on a phone, so the sentence's hint carries it.
-function pauseDetail(intent) {
-  if (intent?.intent !== "paused") return "";
-  return [
-    `Paused from ${intent.source || "an unknown surface"}.`,
-    intent.reason ? `Reason: ${intent.reason}` : "",
-    "Starting a drain by hand lifts the pause.",
-  ].filter(Boolean).join("\n");
+// What holds the next task back while a window or a pull drain is open.
+// `stop` is that a cause outside the tasks lets nothing start at all.
+function holdWords(payload, inFlight) {
+  const { capacity, pulling } = autoDrainPhase(payload);
+  const counts = autoDrainCounts(payload);
+  const blocked = autoDrainBlocked(payload).length;
+  const why = autoDrainWhy(capacity, counts, blocked, { pull: pulling });
+  const hold = autoDrainAdmissionHold(capacity, { pull: pulling });
+  const total = counts.eligible + counts.waiting;
+  const more = total
+    ? `${autoDrainPlural(total, "more task")} ${total === 1 ? "waits" : "wait"}.`
+    : "";
+  if (hold) {
+    // A CPU-light budget still admits, and a shutdown still ahead holds nothing.
+    const later = capacity.host_shutdown && capacity.host_shutdown_holding === false && !capacity.resource_throttle;
+    return { stop: !inFlight && !later && !hold.summary.includes("may start"), text: hold.summary, detail: hold.detail };
+  }
+  const free = autoDrainNumber(capacity.free_slots);
+  if (Number.isFinite(free) && free <= 0) {
+    return inFlight ? { text: more, detail: why.detail } : { stop: true, text: why.summary, detail: why.detail };
+  }
+  if (counts.eligible > 0) return { text: "" };
+  if (!counts.waiting) return { text: "Backlog is empty." };
+  const detail = [blocked ? why.summary : "", why.detail].filter(Boolean).join("\n");
+  if (inFlight) return { text: more, detail };
+  const unready = counts.waiting === 1 ? "waits and is not ready" : "wait and are not ready";
+  return { text: `Nothing to start: ${autoDrainPlural(counts.waiting, "task")} ${unready}.`, detail };
 }
 
 // The sentence: what state, since when, and why it is not running as wished.
-function sentence(payload) {
+function stateWords(payload) {
   const { capacity, phase, live, pulling } = autoDrainPhase(payload);
   if (phase === "unreachable") {
     return { state: "unknown", text: `No answer from ${payload.host_name || "the host"}, so its drain state is not known.` };
   }
   const started = id => facts.active?.find(run => run.run_id === id)?.started_at;
-  const counts = autoDrainCounts(payload);
-  const why = autoDrainWhy(capacity, counts, autoDrainBlocked(payload).length, { pull: pulling });
+  const inFlight = Boolean(runsInFlight()?.length) || Number(capacity.running_admitted_workers) > 0;
+  const open = (from, until) => {
+    const hold = holdWords(payload, inFlight);
+    const nothing = hold.stop ? ", but nothing can start" : "";
+    return { state: "running", text: `${from}${until}${nothing}.${said(hold.text)}`, detail: hold.detail };
+  };
   if (pulling || (phase === "idle" && live.pullRunId)) {
-    return { state: "running", text: `Pulling${since(started(live.pullRunId))}.${said(why.summary)}`, detail: why.detail };
+    return open(`Pulling${since(started(live.pullRunId))}`, "");
   }
   const breaker = payload.drain_keeper?.breaker;
   if (phase === "draining") {
     const from = started(capacity.drain_status_run_id || live.runId);
-    const until = capacity.ends_at ? `, until ${when(capacity.ends_at)}` : "";
-    // Nothing starts and nothing runs: the page says so and why, without
-    // judging it a fault.
-    const nothing = why.held && Number(capacity.running_admitted_workers) === 0 ? ", but nothing can start" : "";
-    return { state: "running", text: `Running${since(from)}${until}${nothing}.${said(why.summary)}`, detail: why.detail };
+    return open(`Running${since(from)}`, capacity.ends_at ? `, until ${when(capacity.ends_at)}` : "");
   }
   if (phase === "winding_down") {
     const still = `${autoDrainPlural(Number(capacity.running_admitted_workers) || 0, "run")} still finishing`;
     const stop = capacity.admissions_stop;
     if (stop) {
-      const detail = [stop.reason, pauseDetail(payload.drain_intent)].filter(Boolean).join("\n");
-      return { state: "stopped", text: `Stopped${since(stop.stopped_at)} by ${stop.actor || "unknown"}: ${still}.`, detail };
+      return { state: "stopped", text: `Stopped${since(stop.stopped_at)} by ${stop.actor || "unknown"}: ${still}.`, detail: stop.reason };
     }
     return { state: "stopped", text: `Stopped${since(capacity.ends_at)}, when the window closed: ${still}.` };
   }
@@ -120,21 +137,25 @@ function sentence(payload) {
   }
   let text = facts.last === null ? "Idle. No window has run here." : `Idle${since(facts.last)}.`;
   const intent = payload.drain_intent;
+  if (intent?.intent === "paused") text += ` Paused by ${intent.by || "unknown"}${since(intent.at)}.`;
+  else if (intent?.intent === "on") text += " Set to stay on, but no window is open.";
+  else if (intent?.intent === "unknown") text += " Whether it should be on did not answer.";
   let detail = "";
-  if (intent?.intent === "paused") {
-    text += ` Paused by ${intent.by || "unknown"}${since(intent.at)}.`;
-    detail = pauseDetail(intent);
-  } else if (intent?.intent === "on") {
-    text += " Set to stay on, but no window is open.";
-  } else if (intent?.intent === "unknown") {
-    text += " Whether it should be on did not answer.";
-    detail = intent.error || "";
-  }
   if (capacity.host_shutdown || capacity.resource_throttle) {
+    const why = autoDrainWhy(capacity, autoDrainCounts(payload), autoDrainBlocked(payload).length);
     text += said(why.summary);
-    detail = [detail, why.detail].filter(Boolean).join("\n");
+    detail = why.detail;
   }
   return { state: "idle", text, detail };
+}
+
+// A phone draws no intent line and no throttle box: their words are in the
+// sentence's hint.
+function sentence(payload) {
+  const words = stateWords(payload);
+  if (words.state === "unknown") return words;
+  const more = [words.detail, autoDrainIntentWords(payload)?.detail, autoDrainThrottleWords(payload.capacity)];
+  return { ...words, detail: more.filter(Boolean).join("\n") };
 }
 
 function flightRow(run, workspaceId) {
@@ -151,6 +172,7 @@ function flightRow(run, workspaceId) {
       class: "drain-flight-facts",
       text: [`${id}${more}`, started ? formatAge(started) : ""].filter(Boolean).join(" · "),
     }),
+    el("span", { class: "drain-flight-go", text: "›", "aria-hidden": "true" }),
   );
   return link;
 }
@@ -236,7 +258,7 @@ export function drainPhoneUnanswered(body) {
   const line = el("p", { class: "drain-sentence", text: `No answer from Orbit.${known}` });
   line.dataset.state = "unknown";
   const section = el("div", { class: "drain-now" }, [line]);
-  const old = body.querySelector(":scope > .drain-now");
-  if (old) old.replaceWith(section);
-  else body.prepend(section);
+  // The sentence leads, above the panel's own note of the failed refresh.
+  body.querySelector(":scope > .drain-now")?.remove();
+  body.prepend(section);
 }

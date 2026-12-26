@@ -430,11 +430,17 @@
 .drain-sentence { margin: 0; color: var(--fg-strong); font: 600 var(--text-lg) var(--font-sans); line-height: 1.35; overflow-wrap: anywhere; }
 .drain-sentence[data-state="stuck"], .drain-sentence[data-state="unknown"] { color: var(--warn-fg); }
 .drain-sentence-row { display: flex; align-items: flex-start; gap: var(--space-8); }
+.drain-sentence-row > .info-hint { flex: 0 0 auto; }
 .drain-flights { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
-.drain-flight { display: flex; flex-direction: column; justify-content: center; gap: var(--space-2); min-height: 44px; padding: var(--space-8) 0; border-bottom: 1px solid var(--border); text-decoration: none; color: inherit; min-width: 0; }
+.drain-flight { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: var(--space-2) var(--space-8); min-height: 44px; padding: var(--space-8) 0; border-bottom: 1px solid var(--border); text-decoration: none; color: inherit; min-width: 0; }
 .drain-flight-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-strong); font: 500 var(--text-sm) var(--font-sans); line-height: 1.35; }
-.drain-flight-facts, .drain-flight-unread { margin: 0; color: var(--fg-dim); font: 400 var(--text-xs) var(--font-sans); font-variant-numeric: tabular-nums; }
+.drain-flight-title, .drain-flight-facts { grid-column: 1; min-width: 0; }
+/* The sign that the row opens its run. */
+.drain-flight-go { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--fg-dim); font-size: var(--text-md); }
+.drain-flight-facts, .drain-flight-unread, .drain-slot-words { margin: 0; color: var(--fg-dim); font: 400 var(--text-xs) var(--font-sans); font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
+  /* The sentence under the header says the state. */
+  #auto-drain-phase { display: none; }
   .drain-forecast[data-forecast-state="none"] > .drain-forecast-head { display: none; }
   .drain-forecast[data-forecast-state="none"]:not(:has(> :not(.drain-forecast-head))) { display: none; }
   #auto-drain-body > .drain-backlog-forecast[data-forecast="unavailable"] { display: none; }
