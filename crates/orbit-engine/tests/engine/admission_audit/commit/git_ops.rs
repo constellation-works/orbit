@@ -663,6 +663,52 @@ fn regression_fixes_resolve_external_merge_settlement_suffixes() {
             "{message}"
         );
     }
+
+    // Typed PullRequestDelivered resolves without a note; empty or abbreviated
+    // merge commits still resolve nothing.
+    let (pr_delivered_sha, pr_delivered_subject) = land("pr-delivered-no-note");
+    let message = fix_message_with_entry(
+        "T-FIX-PR-DELIVERED",
+        "T-PR-DELIVERED",
+        "status_changed",
+        None,
+        Some(TaskStatus::Done),
+        Some(TaskDecision::PullRequestDelivered(
+            orbit_types::task::PullRequestDeliveryEvidence {
+                pr_number: 51,
+                merge_commit: pr_delivered_sha.clone(),
+            },
+        )),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{pr_delivered_subject}\")",
+            &pr_delivered_sha[..12]
+        )),
+        "typed PullRequestDelivered without note must resolve: {message}"
+    );
+    for (id, target, merge_commit) in [
+        ("T-FIX-PR-EMPTY", "T-PR-EMPTY", ""),
+        ("T-FIX-PR-ABBREV", "T-PR-ABBREV", &pr_delivered_sha[..12]),
+    ] {
+        let message = fix_message_with_entry(
+            id,
+            target,
+            "status_changed",
+            None,
+            Some(TaskStatus::Done),
+            Some(TaskDecision::PullRequestDelivered(
+                orbit_types::task::PullRequestDeliveryEvidence {
+                    pr_number: 52,
+                    merge_commit: merge_commit.into(),
+                },
+            )),
+        );
+        assert!(
+            !message.contains("Fixes:"),
+            "empty/abbreviated PullRequestDelivered must not resolve ({target}): {message}"
+        );
+    }
 }
 
 #[test]

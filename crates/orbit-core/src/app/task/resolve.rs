@@ -17,10 +17,10 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_store::contract::FrictionLandingOutcome;
-use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{
-    RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord, ResolvesSideEffectState, Task,
-    TaskHistoryEntry, TaskStatus, pending_resolves_entries, resolves_relation_targets,
+    PullRequestDeliveryEvidence, RESOLVES_TARGET_NOTE_PREFIX, RecordedFinalRecovery,
+    ResolvesSideEffectRecord, ResolvesSideEffectState, Task, TaskHistoryEntry, TaskStatus,
+    pending_resolves_entries, resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::handoff::{
@@ -278,10 +278,10 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
             pr_number: Some(evidence.pr_number),
         });
     }
-    let note = entry.note.as_deref()?;
     if entry.event == FINAL_RECOVERY_COMPLETED_EVENT {
+        let commit = RecordedFinalRecovery::completed_commit(entry, history)?;
         return Some(LandingResolution {
-            commit: covering_commit_delivery(note)?.to_string(),
+            commit: commit.to_string(),
             pr_number: None,
         });
     }
@@ -292,33 +292,12 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
             pr_number: resolution.pr_number,
         });
     }
-    let (pr_number, commit) = pull_request_delivery(note)?;
+    let evidence = PullRequestDeliveryEvidence::from_history_entry(entry)?;
+    let commit = evidence.verified_merge_commit()?;
     Some(LandingResolution {
         commit: commit.to_string(),
-        pr_number: Some(pr_number),
+        pr_number: Some(evidence.pr_number),
     })
-}
-
-/// The pull request and full merge commit a done transition's note records
-/// as `; delivered by pull request #N merged as <sha>`. The ordinary owner PR
-/// completion path retains this verified provider evidence in its durable
-/// authorization note; `None` for any other note or an abbreviated commit.
-pub(crate) fn pull_request_delivery(note: &str) -> Option<(u64, &str)> {
-    let (_, delivery) = note.rsplit_once("; delivered by pull request #")?;
-    let (pr, commit) = delivery.split_once(" merged as ")?;
-    if !is_sha1_commit_id(commit) {
-        return None;
-    }
-    Some((pr.parse().ok()?, commit))
-}
-
-/// The commit a final recovery's completion note verified on its base, as
-/// `covering commit <sha> is reachable`, retained like an already-landed
-/// handoff's covering commit.
-fn covering_commit_delivery(note: &str) -> Option<&str> {
-    let (_, covering) = note.split_once("covering commit ")?;
-    let (commit, _) = covering.split_once(' ')?;
-    (commit.len() >= 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
 }
 
 /// Targets whose latest side-effect history entry records unfinished work.

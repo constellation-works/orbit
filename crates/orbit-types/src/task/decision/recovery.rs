@@ -7,7 +7,13 @@
 use serde::{Deserialize, Serialize};
 
 use super::request::DecisionAnswer;
-use crate::task::TaskStatus;
+use super::{FINAL_RECOVERY_DECIDED_EVENT, TaskDecision};
+use crate::plugin::is_full_commit_id;
+use crate::task::{TaskHistoryEntry, TaskStatus};
+
+/// History event recorded when final recovery completes a task on a verified
+/// covering commit.
+pub const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
 /// First-line prefix of an operator pilot-admission comment. The verdict
 /// spelling follows the space. [`PilotAdmissionVerdict::from_header`] and
@@ -39,6 +45,38 @@ pub enum RecordedFinalRecovery {
 }
 
 impl RecordedFinalRecovery {
+    /// The covering commit a final-recovery completion verified on its base.
+    ///
+    /// Pairs `entry` (which must be a [`FINAL_RECOVERY_COMPLETED_EVENT`]) with
+    /// the nearest [`TaskDecision::FinalRecovery`] recorded on
+    /// [`FINAL_RECOVERY_DECIDED_EVENT`] for the same run id. When that paired
+    /// decision exists, its outcome is authoritative even when `entry.note`
+    /// disagrees or is absent. Only when no paired `FinalRecovery` decision
+    /// exists (and `entry` carries no unrelated decision) does it fall back to
+    /// parsing the legacy `covering commit <sha> is reachable` prose.
+    pub fn completed_commit<'a>(
+        entry: &'a TaskHistoryEntry,
+        history: &'a [TaskHistoryEntry],
+    ) -> Option<&'a str> {
+        if entry.event != FINAL_RECOVERY_COMPLETED_EVENT {
+            return None;
+        }
+        let run_id = match &entry.decision {
+            Some(TaskDecision::FinalRecovery { outcome, .. }) => {
+                return outcome.verified_completed_commit();
+            }
+            Some(TaskDecision::RunTransition { run_id }) => Some(run_id.as_str()),
+            Some(_) => return None,
+            None => entry.transition_run_id(),
+        };
+        if let Some(run_id) = run_id
+            && let Some(outcome) = paired_final_recovery_outcome(entry, history, run_id)
+        {
+            return outcome.verified_completed_commit();
+        }
+        parse_legacy_covering_commit_note(entry.note.as_deref()?)
+    }
+
     /// Stable outcome name, as the decision comment's `outcome=` shows it.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -48,6 +86,16 @@ impl RecordedFinalRecovery {
             Self::Requeued => "requeued",
             Self::Escalated { .. } => "escalated",
             Self::Refused { .. } => "refused",
+        }
+    }
+
+    /// The full commit id verified by a [`Self::Completed`] outcome.
+    pub fn verified_completed_commit(&self) -> Option<&str> {
+        match self {
+            Self::Completed {
+                evidence_commit, ..
+            } => is_full_commit_id(evidence_commit).then_some(evidence_commit.as_str()),
+            _ => None,
         }
     }
 }
@@ -217,4 +265,39 @@ impl PilotAdmissionOperatorRecord {
             self.evidence
         )
     }
+}
+
+/// The [`RecordedFinalRecovery`] recorded for `run_id` on the
+/// [`FINAL_RECOVERY_DECIDED_EVENT`] entry nearest `entry` in time.
+fn paired_final_recovery_outcome<'a>(
+    entry: &TaskHistoryEntry,
+    history: &'a [TaskHistoryEntry],
+    run_id: &str,
+) -> Option<&'a RecordedFinalRecovery> {
+    history
+        .iter()
+        .rev()
+        .filter(|decided| decided.event == FINAL_RECOVERY_DECIDED_EVENT)
+        .filter_map(|decided| match &decided.decision {
+            Some(TaskDecision::FinalRecovery {
+                run_id: decided_run,
+                outcome,
+                ..
+            }) if decided_run == run_id => {
+                Some(((decided.at - entry.at).num_milliseconds().abs(), outcome))
+            }
+            _ => None,
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, outcome)| outcome)
+}
+
+/// Parse the covering commit from a legacy [`FINAL_RECOVERY_COMPLETED_EVENT`]
+/// note written before [`TaskDecision::FinalRecovery`] carried
+/// `evidence_commit`: `…covering commit <sha> …`.
+// compat-until: 2027-01-26 (ORB-41862)
+fn parse_legacy_covering_commit_note(note: &str) -> Option<&str> {
+    let (_, covering) = note.split_once("covering commit ")?;
+    let (commit, _) = covering.split_once(' ')?;
+    is_full_commit_id(commit).then_some(commit)
 }

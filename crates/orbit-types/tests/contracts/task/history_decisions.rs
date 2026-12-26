@@ -2167,3 +2167,273 @@ fn pull_request_delivered_decision_round_trips() {
         decision
     );
 }
+
+#[test]
+fn pull_request_delivered_is_read_from_its_decision_or_a_legacy_note() {
+    use orbit_types::task::PullRequestDeliveryEvidence;
+
+    let commit = "b".repeat(40);
+    let other_commit = "c".repeat(40);
+    let raw_note = format!(
+        "completion authorized by run jrun-1; delivered by pull request #412 merged as {commit}"
+    );
+    let raw_legacy = json!({
+        "at": "2026-12-23T09:00:00Z",
+        "by": "system",
+        "event": "status_changed",
+        "note": raw_note,
+        "to_status": "done",
+    });
+    let expected = PullRequestDeliveryEvidence {
+        pr_number: 412,
+        merge_commit: commit.clone(),
+    };
+    let (legacy, typed, decision) = typed_beside_legacy(
+        &raw_legacy,
+        TaskDecision::PullRequestDelivered(expected.clone()),
+    );
+    assert_eq!(
+        decision,
+        json!({
+            "kind": "pull_request_delivered",
+            "pr_number": 412,
+            "merge_commit": commit,
+        })
+    );
+    for (case, row) in [("legacy", &legacy), ("typed", &typed)] {
+        let parsed = PullRequestDeliveryEvidence::from_history_entry(row);
+        assert_eq!(parsed.as_ref(), Some(&expected), "{case}");
+        assert_eq!(
+            parsed.as_ref().and_then(|e| e.verified_merge_commit()),
+            Some(expected.merge_commit.as_str()),
+            "{case}"
+        );
+    }
+
+    // A PullRequestDelivered decision wins over a disagreeing, non-delivery,
+    // or absent note.
+    let disagreeing_note = format!(
+        "completion authorized by run jrun-2; delivered by pull request #999 merged as {other_commit}"
+    );
+    for note in [Some(disagreeing_note), Some("plain note".into()), None] {
+        let row = TaskHistoryEntry {
+            note,
+            ..typed.clone()
+        };
+        assert_eq!(
+            PullRequestDeliveryEvidence::from_history_entry(&row),
+            Some(expected.clone())
+        );
+    }
+
+    // Empty or abbreviated merge_commit on a typed decision still returns the
+    // PR number from `from_history_entry` (for `landing_pr`), while
+    // `verified_merge_commit` refuses it.
+    for bad_commit in ["", &commit[..12], "not-a-commit"] {
+        let partial = PullRequestDeliveryEvidence {
+            pr_number: 412,
+            merge_commit: bad_commit.into(),
+        };
+        let row = TaskHistoryEntry {
+            note: Some(raw_note.clone()),
+            decision: Some(TaskDecision::PullRequestDelivered(partial.clone())),
+            ..legacy.clone()
+        };
+        let read = PullRequestDeliveryEvidence::from_history_entry(&row).unwrap();
+        assert_eq!(read, partial);
+        assert_eq!(read.verified_merge_commit(), None);
+    }
+
+    // A zero PR number on a typed decision returns None without consulting the note.
+    let zero_pr = TaskHistoryEntry {
+        decision: Some(TaskDecision::PullRequestDelivered(
+            PullRequestDeliveryEvidence {
+                pr_number: 0,
+                merge_commit: commit.clone(),
+            },
+        )),
+        ..legacy.clone()
+    };
+    assert_eq!(
+        PullRequestDeliveryEvidence::from_history_entry(&zero_pr),
+        None
+    );
+
+    // An entry with a different decision never falls back to the legacy note.
+    for other_decision in [
+        other_kind(),
+        TaskDecision::RunTransition {
+            run_id: "jrun-1".into(),
+        },
+        TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
+            pr_number: 412,
+            base_branch: "agent-main".into(),
+            merge_commit: commit.clone(),
+        }),
+    ] {
+        let row = TaskHistoryEntry {
+            decision: Some(other_decision),
+            ..legacy.clone()
+        };
+        assert_eq!(PullRequestDeliveryEvidence::from_history_entry(&row), None);
+    }
+
+    // Legacy notes with an abbreviated commit or non-done transition return None.
+    let abbreviated = TaskHistoryEntry {
+        note: Some(format!(
+            "completion authorized; delivered by pull request #412 merged as {}",
+            &commit[..12]
+        )),
+        ..legacy.clone()
+    };
+    assert_eq!(
+        PullRequestDeliveryEvidence::from_history_entry(&abbreviated),
+        None
+    );
+    let not_done = TaskHistoryEntry {
+        to_status: Some(TaskStatus::Review),
+        ..typed
+    };
+    assert_eq!(
+        PullRequestDeliveryEvidence::from_history_entry(&not_done),
+        None
+    );
+}
+
+#[test]
+fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note() {
+    use orbit_types::task::{
+        FINAL_RECOVERY_COMPLETED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery,
+    };
+    use orbit_types::workflow::RecoveryFault;
+
+    let at = instant("2026-12-23T10:00:00Z");
+    let commit = "d".repeat(40);
+    let other_commit = "e".repeat(40);
+    let legacy_note = format!(
+        "final recovery (run_id=jrun-rec): covering commit {commit} is reachable from 'agent-main'"
+    );
+    let make_completed = |note: Option<String>, decision: Option<TaskDecision>| TaskHistoryEntry {
+        at,
+        to_status: Some(TaskStatus::Done),
+        ..entry(FINAL_RECOVERY_COMPLETED_EVENT, note, decision)
+    };
+    let make_decided =
+        |at: DateTime<Utc>, run_id: &str, outcome: RecordedFinalRecovery| TaskHistoryEntry {
+            at,
+            ..entry(
+                FINAL_RECOVERY_DECIDED_EVENT,
+                Some(format!(
+                    "final_recovery run_id={run_id} decision=complete_no_diff"
+                )),
+                Some(TaskDecision::FinalRecovery {
+                    run_id: run_id.into(),
+                    decision: "complete_no_diff".into(),
+                    outcome,
+                    fault: RecoveryFault::Unknown,
+                    fault_evidence: String::new(),
+                    fault_judged_by: None,
+                }),
+            )
+        };
+
+    // Legacy completion without a paired FinalRecovery decision reads its note.
+    let legacy = make_completed(Some(legacy_note.clone()), None);
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&legacy, std::slice::from_ref(&legacy)),
+        Some(commit.as_str())
+    );
+    let legacy_abbreviated = make_completed(
+        Some(format!(
+            "final recovery (run_id=jrun-rec): covering commit {} is reachable from 'agent-main'",
+            &commit[..12]
+        )),
+        None,
+    );
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(
+            &legacy_abbreviated,
+            std::slice::from_ref(&legacy_abbreviated)
+        ),
+        None
+    );
+
+    // Paired FinalRecovery::Completed wins over a disagreeing or absent note.
+    let decided = make_decided(
+        at,
+        "jrun-rec",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: other_commit.clone(),
+        },
+    );
+    let disagreeing = make_completed(
+        Some(legacy_note.clone()),
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-rec".into(),
+        }),
+    );
+    let unnoted = make_completed(
+        None,
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-rec".into(),
+        }),
+    );
+    for completed in [&disagreeing, &unnoted, &legacy] {
+        let history = [decided.clone(), completed.clone()];
+        assert_eq!(
+            RecordedFinalRecovery::completed_commit(completed, &history),
+            Some(other_commit.as_str())
+        );
+    }
+
+    // Nearest decided entry for the same run wins; another run's decision is ignored.
+    let earlier_refused = make_decided(
+        at - Duration::minutes(5),
+        "jrun-rec",
+        RecordedFinalRecovery::Refused {
+            reason: "earlier".into(),
+        },
+    );
+    let history = [earlier_refused, decided.clone(), unnoted.clone()];
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&unnoted, &history),
+        Some(other_commit.as_str())
+    );
+    let other_run_decided = make_decided(
+        at,
+        "jrun-other",
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: other_commit.clone(),
+        },
+    );
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&legacy, &[other_run_decided, legacy.clone()]),
+        Some(commit.as_str())
+    );
+
+    // Paired decision with an abbreviated commit or non-Completed outcome
+    // returns None without falling back to the legacy prose.
+    for bad_outcome in [
+        RecordedFinalRecovery::Completed {
+            status: TaskStatus::Done,
+            evidence_commit: commit[..12].into(),
+        },
+        RecordedFinalRecovery::Requeued,
+    ] {
+        let bad_decided = make_decided(at, "jrun-rec", bad_outcome);
+        let history = [bad_decided, disagreeing.clone()];
+        assert_eq!(
+            RecordedFinalRecovery::completed_commit(&disagreeing, &history),
+            None
+        );
+    }
+
+    // An unrelated decision on the completion entry never reads the prose note.
+    let unrelated = make_completed(Some(legacy_note), Some(other_kind()));
+    assert_eq!(
+        RecordedFinalRecovery::completed_commit(&unrelated, std::slice::from_ref(&unrelated)),
+        None
+    );
+}

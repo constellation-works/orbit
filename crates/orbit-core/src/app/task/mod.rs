@@ -433,8 +433,8 @@ pub(crate) use requeue::{
 };
 #[cfg(test)]
 pub(crate) use resolve::FAIL_HISTORY_READ;
+pub(crate) use resolve::pending_resolves_history;
 pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
-pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
 pub(crate) use row::task_bundle_scan_result;
