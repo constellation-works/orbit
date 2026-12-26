@@ -272,7 +272,9 @@ export function showFirstDecision(detail) {
 // submitted key.
 export function buildDecisionCard(task, request, detail, context) {
   const card = el("div", { class: "decision-fields" });
-  card.dataset.key = `decision-${task.id}-${request.id}`;
+  // Keyed by workspace as well as task, so a retained note never restores into
+  // the same task ID and request in another workspace.
+  card.dataset.key = `decision-${taskShared.taskDispatchIdentity(task)}-${request.id}`;
   card.dataset.requestId = request.id;
   // An act request's question is the raiser's: it shows with the raiser's
   // words, below Orbit's account of the calls.
@@ -293,6 +295,14 @@ export function buildDecisionCard(task, request, detail, context) {
     return card;
   };
   const refusalKey = decisionRefusalKey(task, request.id);
+  // Created before the answer read, so a card still loading or failed for an
+  // open request has the field a retained note restores into.
+  const note = el("input", {
+    class: "decision-note",
+    type: "text",
+    "aria-label": "Note recorded with the answer",
+  });
+  note.placeholder = "note / evidence (optional)";
   let listed = request.options;
   let actRequest = null;
   if (readsDetail(request)) {
@@ -304,7 +314,8 @@ export function buildDecisionCard(task, request, detail, context) {
       card.dataset.decisionRefusalHost = request.id;
       const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
       if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
-      return finish(deferred.node);
+      // A closed request has no answer left to give, so its card keeps no note.
+      return finish(deferred.node, load.state === "loaded" ? null : note);
     }
     listed = deferred.options;
     if (deferred.notice) card.appendChild(deferred.notice);
@@ -321,12 +332,6 @@ export function buildDecisionCard(task, request, detail, context) {
     return finish(humanAction ? null : el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
   }
   const mutable = taskShared.canMutateTask(task);
-  const note = el("input", {
-    class: "decision-note",
-    type: "text",
-    "aria-label": "Note recorded with the answer",
-  });
-  note.placeholder = "note / evidence (optional)";
   card.appendChild(note);
   card.dataset.decisionRefusalHost = request.id;
   const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
