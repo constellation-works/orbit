@@ -24,6 +24,8 @@
 
   /* Buttons, tabs and search fields are drawn that high. */
   .settings-jump .settings-jump-link, .mx-cx-tab, .ready-legend .chip { min-height: 44px; }
+  :is(.log-filter-group, .log-view-group, .fleet-chips) .chip, .fleet-row { min-height: 44px; }
+  td.run-event-detail summary { line-height: 44px; }
   /* A search and the selects beside it are one height. */
   #friction-search, #friction-status-filter, #friction-origin-filter, #friction-applies-filter,
   #decisions-search, .decision-filter-select { height: 44px; }
@@ -31,7 +33,7 @@
   .group-toggle { min-height: 44px; margin-block: calc(-1 * var(--space-12)); }
 
   /* A closed section's one line. */
-  :is(.operation-details, .script-diff, .fleet-readonly) > summary { min-height: 44px; align-content: center; }
+  :is(.operation-details, .script-diff, .fleet-readonly, .doctor-passing) > summary { min-height: 44px; align-content: center; }
 
   /* A table row that opens something. */
   .summary-table tr.clickable > td { height: 44px; }
@@ -45,6 +47,6 @@
 /* A control that is high enough and has a neighbour at its side is 44px wide
    as well. */
 @media (max-width: 760px) {
-  :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .scoreboard-window-seg, .window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
-  :is(.settings-bar-actions .settings-quiet, .log-filter-group .chip) { justify-content: center; }
+  :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .fleet-chips .chip, .dock-seg, .scoreboard-window-seg, .window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
+  :is(.settings-bar-actions .settings-quiet, .log-filter-group .chip, .fleet-chips .chip, .dock-seg) { justify-content: center; }
 }

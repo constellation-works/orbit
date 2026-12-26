@@ -26,7 +26,7 @@ import { TERMINAL_TIME_NOTE, availableCountViews, countViewHash, countViewsFromQ
 import { fetchTurns, isCurrentTurnsPayload, turnsModel, turnsQuery, turnsTools, turnsView } from './metrics-turns.js';
 import { diffModel, diffQuery, diffTools, diffView, fetchDiff, isCurrentDiffPayload } from './metrics-diff.js';
 import { fetchFriction, frictionModel, frictionQuery, frictionTools, frictionView, isCurrentFrictionPayload } from './metrics-friction.js';
-import { metricsPanelRows } from './metrics-panels.js';
+import { NOT_READ, metricsPanelRows } from './metrics-panels.js';
 import { recordRoutedHref } from './router.js';
 import { createFilterFold } from './filter-fold.js';
 import { PHONE_SHEET_QUERY } from './task-shared.js';
@@ -231,8 +231,7 @@ export function renderMetrics() {
       p.diff, diffQuery(p.windowKey), diffView, p.friction, frictionQuery(p.windowKey), frictionView,
       window.matchMedia(PHONE_SHEET_QUERY).matches,
     ]),
-    ...(saidByNote() ? [] : metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES })
-      .map(([key, node, data]) => keyed(node, key, data))),
+    ...panelRows(metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES })),
   ]);
   if (refocusOutcome) {
     const pressed = body.querySelector('[aria-label="Run outcome"] .mx-seg-btn.on');
@@ -241,6 +240,19 @@ export function renderMetrics() {
       if (document.activeElement === document.body) pressed.focus({ preventScroll: true });
     }
   }
+}
+
+// A card goes only when its own source was not read; the others stay.
+function panelRows(rows) {
+  const phone = window.matchMedia(PHONE_SHEET_QUERY).matches;
+  return rows.flatMap(([key, node, data]) => {
+    if (phone) {
+      node.querySelectorAll("[data-not-read]").forEach((card) => card.remove());
+      if (node.dataset.notRead || !node.children.length) return [];
+    }
+    // The width is part of the row: a trimmed one is not reused above a phone's.
+    return [keyed(node, key, [data, phone])];
+  });
 }
 
 function keyed(node, key, data) {
@@ -631,10 +643,8 @@ function seriesCards(cards) {
   ]);
 }
 
-const NOT_READ = "Not read.";
-
 // On a phone the panel's own note says a failed read, so nothing under it says
-// it again: the chart's box and the panels of what was not read are left out.
+// it again: the chart's box and the cards of what was not read are left out.
 function saidByNote() {
   const key = { duration: "durations", completed: "completions", "tokens-total": "tokens" }[view.trend] || view.trend;
   return window.matchMedia(PHONE_SHEET_QUERY).matches && lastPayload[key]?.unavailable === NOT_READ;

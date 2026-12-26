@@ -554,8 +554,9 @@ stands under them. A finished run, and a Decisions list with further pages
 loaded, are read again by the poll after a failed read. A route the host lacks
 names the upgrade instead. A page says one cause once: of the notes on screen
 that give it, the first keeps the words, and a panel with nothing to show says
-**Not read.** At 760px and below Metrics shows only the note: where nothing was kept, the chart's
-box and the panels under it are left out. A read that fails again keeps the old data on screen, including the
+**Not read.** At 760px and below Metrics leaves what was not read to the note: where nothing was
+kept, the chart's box and each card of a source that was not read are left out, and a card whose
+source answered stays. A read that fails again keeps the old data on screen, including the
 run page, its events and logs, and the Metrics charts; the note goes when a read
 succeeds.
 
