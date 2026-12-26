@@ -265,15 +265,16 @@ td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-hot-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-12); padding: var(--space-12) var(--space-14); border-top: 1px solid var(--hair); }
 @media (max-width: 760px) {
   .codebase-hot-table, .codebase-hot-table :is(thead, tbody, tr, th, td) { display: block; }
-  /* The column heads read as a key, one signal to a line. */
-  .codebase-hot-table th.codebase-hot-path { display: none; }
+  /* The column heads read as a key, one signal to a line; keep the path head
+     and empty cells in the accessibility tree so columns stay aligned. */
   .codebase-hot-table th.codebase-hot-signal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-6); width: auto; padding: var(--space-6) var(--space-14); border-bottom: 0; }
   .codebase-hot-table thead { padding-block: var(--space-6); border-bottom: 1px solid var(--hair); }
   .codebase-hot-table tr.codebase-hot-row { display: flex; flex-wrap: wrap; gap: var(--space-6) var(--space-12); padding: var(--space-10) var(--space-14); border-top: 1px solid var(--hair); }
   .codebase-hot-row > td { border-top: 0; }
   .codebase-hot-table td.codebase-hot-path { flex: 1 0 100%; min-width: 0; padding: 0; }
   .codebase-hot-table td.codebase-cell-td { padding: 0; }
-  .codebase-cell-td:has(> .codebase-cell.empty) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .codebase-hot-table th.codebase-hot-path,
+  .codebase-cell-td:has(> .codebase-cell.empty) { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
   .codebase-cell-td::before { content: attr(data-label) " "; color: var(--fg-dim); font-size: var(--text-sm); }
   .codebase-hot-table .codebase-cell { min-width: 0; padding: var(--space-4) var(--space-8); }
   .codebase-hot-row:hover > td { background: none; }
