@@ -364,9 +364,13 @@ pub struct AttentionTask {
 pub struct AttentionCauseTask {
     /// The task's id.
     pub task_id: String,
-    /// Its title, when the task is still open.
+    /// Its title, when the task is still open and its record can be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The workspace that holds it, when that is another workspace of the
+    /// item's host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
 }
 
 /// What a stopped task waits for, as its records say. A part with no record is

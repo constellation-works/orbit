@@ -777,7 +777,7 @@ fn attention_reads_say_and_filter_who_each_item_waits_for() {
 /// A stopped task's cause comes from its records, and is no part of the
 /// fingerprint.
 fn attention_names_what_a_stopped_task_waits_for() {
-    let (_root, runtime) = attention_runtime();
+    let (root, runtime) = attention_runtime();
     let dependency = add_named_task(&runtime, "Ship the parser", TaskStatus::Backlog);
     let host = orbit_core::test_support::EngineHost::new(&runtime);
     let stop = |title: &str, deps: &[&str], blocker: Option<&str>| {
@@ -817,6 +817,15 @@ fn attention_names_what_a_stopped_task_waits_for() {
     };
     let waiting = stop("Use the parser", &[&dependency], Some("missing_fixture"));
     let unrecorded = stop("Nothing recorded", &[], None);
+    // A dependency may name a task of another workspace on this host.
+    let other = root.path().join("other/.orbit");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("config.toml"), CONFIG).unwrap();
+    let elsewhere =
+        orbit_core::composition::from_roots(&runtime.base().global_root(), &other).unwrap();
+    let foreign = add_named_task(&elsewhere, "Ship the schema", TaskStatus::Backlog);
+    assert!(task::get_task(runtime.stored(), &foreign).is_err());
+    let abroad = stop("Use the schema", &[&foreign], None);
     let copy = add_proposed_warning(
         &runtime,
         "Ship the parser again",
@@ -843,6 +852,15 @@ fn attention_names_what_a_stopped_task_waits_for() {
         "{first}"
     );
     assert!(item(&first, &unrecorded).get("cause").is_none(), "{first}");
+    assert_eq!(
+        item(&first, &abroad)["cause"]["dependencies"],
+        json!([{
+            "task_id": foreign,
+            "title": "Ship the schema",
+            "workspace_id": elsewhere.base().workspace_id().unwrap(),
+        }]),
+        "{first}"
+    );
 
     let held = op_kind(&runtime, "pilot_hold");
     assert_eq!(
