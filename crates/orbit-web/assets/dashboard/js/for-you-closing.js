@@ -3,7 +3,7 @@
 // are the drain page's own; the two counts come from For you's reads. No line
 // claims anything over a read that failed.
 
-import { el, getHost, isAggregateView, workspaceDisplayName } from './common.js';
+import { el, isAggregateView, isCurrentHostToken, workspaceDisplayName } from './common.js';
 import { acknowledgedOf, degradedEntries, unansweredHosts } from './attention.js';
 import { bindItemNavLink } from './attention-actions.js';
 import { attentionSubjectKey } from './attention-words.js';
@@ -41,7 +41,7 @@ function drainNode(repaint) {
     if (document.getElementById("for-you-body")?.offsetParent) refreshDrainSentenceFacts(payload, scope, repaint);
   }
   const workspace = workspaceId && isAggregateView() ? workspaceDisplayName(workspaceId) : "";
-  const where = [workspace, host && host !== getHost() ? host : ""].filter(Boolean).join(" on ");
+  const where = [workspace, host && !isCurrentHostToken(host) ? host : ""].filter(Boolean).join(" on ");
   return closingLine("for-you-drain", where ? `${where}: ${text}` : text, "Drain", "#tasks?dock=drain");
 }
 
