@@ -145,12 +145,16 @@ A first line with no evidence after it is refused.
 hold in place. A free-text comment saying the change is approved does not clear it
 either.
 
-**Clear it by removing the tag.** Removing `stable-tier-breaking` releases the hold
-at once and records no sign-off:
+**Clear it by removing the tag.** Only an operator can remove
+`stable-tier-breaking` while the hold stands; removing it releases the hold at
+once and records no sign-off:
 `orbit task update <task-id> --tag <remaining tags>`. `--tag` replaces the whole
-list, so repeat every tag that stays. While the hold stands, a managed resident's
-update that removes the tag, or moves the task to `backlog` or `in-progress`, is
-refused.
+list, so repeat every tag that stays.
+
+While the hold stands, any non-operator update (including an agent, system or
+`orbit.task.update` tool call) that removes the tag is refused, and a managed
+resident's update that removes the tag or moves the task to `backlog` or
+`in-progress` is refused.
 
 A sign-off given before the tag was removed does not carry over: re-adding the tag
 needs a fresh sign-off. Editing the title, description or acceptance criteria does

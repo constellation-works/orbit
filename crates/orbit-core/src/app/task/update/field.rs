@@ -15,12 +15,15 @@ use crate::app::port::TaskResident;
 use crate::app::task;
 use crate::app::task::ContextCreationAuthorization;
 use crate::app::task::CreationCrewAssignment;
-use crate::app::task::pilot::refuse_unauthorized_pilot_skip;
+use crate::app::task::pilot::{
+    STABLE_TIER_BREAKING_TAG, refuse_unauthorized_pilot_skip, stable_tier_breaking_hold,
+};
 use crate::app::task::refuse_unauthorized_readiness_waiver;
 use crate::app::task::{
     TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
+use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::unit::host_label::refuse_unservable_labels;
@@ -194,6 +197,10 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         // [ORB-25084] The readiness waiver lifts admission gates: an
         // operator act. Removing it stays open to every writer.
         refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
+        // While a deterministic stable-tier breaking hold stands, removing
+        // `stable-tier-breaking` releases it without sign-off, so only an
+        // operator may remove the tag.
+        refuse_unauthorized_stable_tier_breaking_removal(rt.host(), task, &tags, writer)?;
         params.tags = Some(tags);
     }
     // [granted-tools §1] An unchanged grant is no change, so it needs no
@@ -340,4 +347,34 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         crew_redraw_history,
         granted_tools_change,
     })
+}
+
+/// Refuse a writer other than an operator that removes `stable-tier-breaking`
+/// (from the normalized `tags` it would store) while a deterministic
+/// stable-tier breaking hold stands on `task`.
+fn refuse_unauthorized_stable_tier_breaking_removal(
+    rt: &Host,
+    task: &Task,
+    tags: &[String],
+    writer: TaskFieldWriter,
+) -> Result<(), OrbitError> {
+    if writer == TaskFieldWriter::Operator
+        || task.status != TaskStatus::Proposed
+        || tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
+        || !task.tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
+    {
+        return Ok(());
+    }
+    let Some(hold) =
+        stable_tier_breaking_hold(rt, task, &|| task::get_task_history(rt.stored(), &task.id))?
+    else {
+        return Ok(());
+    };
+    Err(OrbitError::CapabilityDenied(format!(
+        "only an operator can remove `{STABLE_TIER_BREAKING_TAG}` from held task {}: \
+         removing the tag releases the stable-tier breaking hold ({}) without sign-off. \
+         Ask an operator to remove the tag or record a sign-off (`task-pilot-admission: clear` \
+         or `approve-anyway` with evidence)",
+        task.id, hold.guide_file
+    )))
 }
