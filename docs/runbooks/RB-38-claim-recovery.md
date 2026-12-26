@@ -188,7 +188,7 @@ Resuming an older local run after another host has bound the task is the same re
 
 A claim is one delivery attempt, and its review ledger is keyed by the claim. Claimed before-landing and before-PR review ledgers stay on the follower until settlement copies them to the owner.
 
-When final recovery escalates an exhausted lineage, the open decision request's `human_action` names one owner command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
+When final recovery escalates an exhausted lineage, the open decision request's `operator_detail` names one owner command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
 
 Run the command on the owner; a replica refuses it:
 

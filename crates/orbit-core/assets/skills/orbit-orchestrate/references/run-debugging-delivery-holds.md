@@ -24,8 +24,10 @@ orbit run show <run_id> --json
 orbit run history --json
 ```
 
-Run-show gives the code in the `run` object's `error_code`, detail in
-`error_message`, and `held` in `run.state`.
+Run-show gives the code in the `run` object's `error_code`, what it means in
+one plain sentence in `error_sentence`, detail in `error_message`, and `held`
+in `run.state`. `error_sentence` is null for a code Orbit does not define and
+for a failure without a code; read `error_message` then.
 
 ### Codes and next steps
 

@@ -22,7 +22,7 @@ use crate::app::run::unbound_publication_on_record_with;
 use crate::app::task::{
     ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
 };
-use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
+use crate::app::task::{NativePublicationIdentity, PublicationAct, TaskPublicationPort};
 
 impl TaskPublicationPort for TaskPort<'_> {
     fn reconcile_delivery_owner(&self, run: &JobRun) -> Result<bool, OrbitError> {
@@ -164,7 +164,7 @@ impl TaskPublicationPort for TaskPort<'_> {
         &self,
         task: &Task,
         run_id: &str,
-    ) -> Result<Option<String>, OrbitError> {
+    ) -> Result<Option<PublicationAct>, OrbitError> {
         self.unrequeueable_published_recovery_action_impl(task, run_id)
     }
 }

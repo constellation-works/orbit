@@ -251,7 +251,7 @@ while the operator chose an option of an operator's kind.
 
 Final recovery ends in a block and a request when it can do nothing more. Some of those blocks
 only wait. Their request has one answer, "Done — requeue", and a human action that says to come
-back later (`Plan::escalated_asking_action`, `app/task/final_recovery/plan.rs`).
+back later (`RaisedDecision::asking_action`, `app/task/final_recovery/plan.rs`).
 
 Orbit already requeues one such class by itself: a block on a busy lock or store names its
 condition, and the clock tick requeues the task when a probe passes, bounded per publication

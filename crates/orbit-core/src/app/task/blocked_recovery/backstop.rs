@@ -424,8 +424,8 @@ pub(crate) fn apply_blocked_task_recovery(
             summary,
             act,
         } => FinalRecoveryDecision::Escalate {
-            diagnosis,
-            human_action: with_line(&human_action, &episode_candidate(rt, input).summary()),
+            diagnosis: with_line(&diagnosis, &episode_candidate(rt, input).summary()),
+            human_action,
             summary,
             act,
         },
@@ -482,10 +482,8 @@ fn refuse_unpreservable_backstop_requeue(
         diagnosis: format!(
             "backstop {kind} refused: publishing run {publisher} published a candidate \
              the blocked-task recovery run {recovery_run_id} cannot preserve ({detail}); \
-             a requeue would admit a successor that fails publication authentication"
-        ),
-        human_action: format!(
-            "Requeue as an operator once publishing run {publisher} has stopped \
+             a requeue would admit a successor that fails publication authentication. \
+             Requeue as an operator once publishing run {publisher} has stopped \
              (`orbit task requeue {} --reason '<why this candidate can continue>'`), \
              which preserves the publication under that run's own binding, or repair \
              the published pull request through explicit source repair \
@@ -494,10 +492,14 @@ fn refuse_unpreservable_backstop_requeue(
              --discard-candidate`) only to implement fresh.",
             input.task_id, input.task_id
         ),
-        summary: Some(format!(
-            "The blocked-task backstop cannot requeue the candidate published by \
-             run {publisher}; an operator requeue or explicit source repair is required."
-        )),
+        human_action: "Look at the change. Press \"Resume candidate\" on this task to go on with \
+                       it, or \"Discard and re-implement\" to start over."
+            .to_string(),
+        summary: Some(
+            "The stopped run has already published its change, and Orbit may not go on with it \
+             by itself."
+                .to_string(),
+        ),
     }
 }
 
@@ -677,13 +679,13 @@ fn settle_undecided_recovery_run(
     let escalation = json!({
         "decision": "escalate",
         "diagnosis": format!(
-            "blocked-task recovery run {} ended {} before it applied a decision",
-            run.run_id, run.state
+            "blocked-task recovery run {} ended {} before it applied a decision. Inspect `orbit \
+             run show {}`, then move the task by hand.",
+            run.run_id, run.state, run.run_id
         ),
-        "human_action": format!(
-            "Inspect `orbit run show {}`, then move the task by hand.",
-            run.run_id
-        ),
+        "summary": "Orbit looked at why this task stopped, but its look ended without an answer.",
+        "human_action": "Look at the stopped run, then decide whether the task should be tried \
+                         again.",
         "fault": RecoveryFault::Unknown.as_str(),
         "fault_evidence": format!(
             "blocked-task recovery run {} ended {} without judging the failure",
@@ -721,7 +723,7 @@ fn without_resume(
         return decision;
     };
     let step = step_id.trim();
-    let human_action = match &input.failed_run_id {
+    let route = match &input.failed_run_id {
         Some(run_id) => format!(
             "Resume `{run_id}` from `{step}` with `orbit job resume {run_id}` if the diagnosis \
              holds, or requeue the task."
@@ -732,11 +734,20 @@ fn without_resume(
         act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "final recovery proposed resuming from `{step}`, which the blocked-task backstop \
-             never does: {}",
+             never does: {}\n{route}",
             rationale.trim()
         ),
-        human_action,
-        summary: None,
+        human_action: if input.failed_run_id.is_some() {
+            "The details give the reason. If it holds, press \"Run\" next to \"Resume\" on this \
+             task; otherwise send the task back for another run."
+        } else {
+            "The details give the reason. Send the task back for another run once it is settled."
+        }
+        .to_string(),
+        summary: Some(
+            "Orbit found a way to go on with the stopped run, but may not resume it by itself."
+                .to_string(),
+        ),
     }
 }
 

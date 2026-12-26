@@ -295,7 +295,9 @@ pub(crate) use mutation_proposal::{
 pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
-pub(crate) use owner_source_identity::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
+pub(crate) use owner_source_identity::{
+    OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct,
+};
 pub(crate) use params::TaskRecordUpdateParams;
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;

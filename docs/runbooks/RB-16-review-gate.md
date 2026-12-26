@@ -194,7 +194,7 @@ Both admission and the early minutes preflight end the run [`held`](#terms), out
 
 A **[claimed leaf](#terms)** keeps that ledger on the executing host until settlement copies it to the owner. A claim is one attempt and keys its own lineage, so its budget is not reset and the leaf is not resumed. The gate's refusal names `orbit task requeue` instead of a reset.
 
-When final recovery escalates a `review_budget_exhausted` lineage, the escalation's open decision request holds the owner's requeue command in its `human_action`. That text names the owner host.
+When final recovery escalates a `review_budget_exhausted` lineage, the escalation's open decision request holds the owner's requeue command in its `operator_detail`. That text names the owner host.
 
 1. Read it with `orbit task show <task-id> --json` under `open_decisions[]`. The task comment records the escalation's outcome and diagnosis, and a `decision: <id>` line that names the request.
 2. Run the command on the owner, not on a replica. A replica does not hold the task, and it refuses control-plane writes. The command has this form:

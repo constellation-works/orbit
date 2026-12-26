@@ -9,6 +9,7 @@ use orbit_common::security::redaction::redact_all;
 use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, JobTargetType, PipelineState};
 use serde_json::{Value, json};
 
+use super::stop_sentence::stop_sentence;
 use crate::runtime::audit::run::RunAuditStep;
 
 /// Where the steps a run view renders came from.
@@ -139,6 +140,13 @@ impl RunDisplayStep {
         }
     }
 
+    /// What stopped the step, in one plain sentence. `None` when its code is
+    /// not one Orbit defines, and always for an audit-derived step, whose
+    /// events carry no code.
+    pub fn error_sentence(&self) -> Option<String> {
+        stop_sentence(self.error_code.as_deref(), self.error_message.as_deref())
+    }
+
     /// The output this step recorded in the run's checkpoint state.
     ///
     /// Read by step id. The audit-derived `step_index` counts steps in
@@ -167,6 +175,7 @@ impl RunDisplayStep {
             "lock_wait_ms": self.lock_wait_ms,
             "exit_code": self.exit_code,
             "agent_response_json": self.agent_response_json,
+            "error_sentence": self.error_sentence(),
             "error_code": self.error_code,
             "error_message": self.error_message,
             "error_diagnostic": self.error_diagnostic,

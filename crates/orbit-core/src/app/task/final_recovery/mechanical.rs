@@ -27,7 +27,7 @@ use orbit_types::workflow::{
     PrAutoFixBaseRed,
 };
 
-use super::plan::Plan;
+use super::plan::{Plan, RaisedDecision};
 use super::publication::unresumable_publication;
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound};
 use super::requeue_count::recent_requeues;
@@ -374,11 +374,17 @@ pub(super) fn plan_friction_reported(
                 ""
             }
         );
-        let summary = summary
-            .map(str::to_string)
-            .unwrap_or_else(|| diagnosis.clone());
-        Ok(Plan::escalated_asking_action(
-            request, header, &diagnosis, "", None, &summary, action,
+        let (act, human_action) = action;
+        let summary = summary.map(str::to_string).unwrap_or_else(|| {
+            format!("A fault in Orbit itself stopped this task. It is recorded as \"{title}\".")
+        });
+        Ok(Plan::escalated_with_decision(
+            request,
+            header,
+            &diagnosis,
+            "",
+            None,
+            RaisedDecision::asking_action(&summary, act, human_action).with_finding(&diagnosis),
         ))
     };
     attempt().unwrap_or_else(|refusal| refused_step(request, header, "friction_reported", refusal))
@@ -412,18 +418,27 @@ pub(in crate::app::task) fn operator_only_requeue(runtime: &Stored, task: &Task)
 
 /// The escalation a refused step records: nothing else changed.
 fn refused_step(request: &FinalRecoveryRequest, header: &str, step: &str, refusal: String) -> Plan {
-    let human_action = format!(
-        "The automatic `{step}` did not apply. Read the reason, then requeue the task or move it \
-         by hand."
-    );
-    Plan::escalated_asking_action(
+    let summary = match step {
+        "resume_run" => "Orbit wanted to resume the stopped run, but that is not possible.",
+        "rerun_ci" => "Orbit wanted to run the failed checks again, but that is not possible.",
+        _ => "Orbit found a fault in itself, but could not record it.",
+    };
+    Plan::escalated_with_decision(
         request,
         header,
         &refusal,
         "",
         Some(refusal.clone()),
-        &refusal,
-        (Some(FinalRecoveryAct::Reversible), &human_action),
+        RaisedDecision::asking_action(
+            summary,
+            Some(FinalRecoveryAct::Reversible),
+            "The details give the reason. Decide whether the task should be tried again.",
+        )
+        .with_finding(&refusal)
+        .with_route(format!(
+            "The automatic `{step}` did not apply. Read the reason, then requeue the task or \
+             move it by hand."
+        )),
     )
 }
 

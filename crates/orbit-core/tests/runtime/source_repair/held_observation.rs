@@ -160,7 +160,8 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
         ["dismiss"]
     );
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {run}"))
             && action.contains("delivery_forge_observation_unavailable"),
@@ -420,7 +421,7 @@ fn an_interrupted_publication_offers_an_applicable_answer() {
     assert!(request.answers[0].option.is_none());
     assert!(
         request
-            .human_action
+            .operator_detail
             .as_deref()
             .unwrap()
             .contains(&format!("orbit job resume {}", f.source.run_id))
@@ -541,7 +542,7 @@ fn interrupted_decisions_with_only_unchanged_rewrites_fall_back() {
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
     assert!(
         request
-            .human_action
+            .operator_detail
             .as_deref()
             .unwrap()
             .contains(&format!("orbit job resume {}", f.source.run_id))
@@ -586,7 +587,8 @@ fn interrupted_decisions_strip_every_backlog_return_without_rewrite() {
     );
     assert!(request.answers[0].option.is_none());
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {}", f.source.run_id)),
         "the human action names the resume: {action}"
@@ -624,7 +626,8 @@ fn interrupted_decisions_keep_the_option_that_does_not_return_the_task() {
         ["2"]
     );
     assert_eq!(request.recommended.as_deref(), Some("2"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {}", f.source.run_id)),
         "the human action names the resume: {action}"
