@@ -3,8 +3,8 @@
 import { captureWorkspaceVisit, el, fetchJson, isAggregateView, postJson, relativeTime, setBadgeDescription, setRailCountText } from './common.js';
 import { conditionStateLabel, renderAutomation } from './automation.js';
 import { createRoutineCatalogue, resetRoutineCatalogue } from './operations-routines-catalogue.js';
-import { closeRoutineEditors, routineEditButton, routineEditorElement } from './operations-routines-editor.js';
-import { breakable, holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
+import { closeRoutineEditors, routineEditButton, routineEditorElement, routineEditorOpen } from './operations-routines-editor.js';
+import { breakable, holdRowFocus, listPair, listRow, openListRow, phoneRows } from './list-row.js';
 
 import {
   $,
@@ -36,6 +36,7 @@ import {
   routineScheduleText,
   runLink,
   runOperation,
+  selectedWorkspace,
   selectedWorkspaceName,
   selectionSnapshot,
   time,
@@ -545,6 +546,10 @@ function routineFigure(routine, trial) {
   return at ? relativeTime(at) : (routine.next_evaluation?.state || "").replaceAll("_", " ");
 }
 
+function routineRowKey(workspaceId, routine) {
+  return `routine:${workspaceId}:${routine.name}`;
+}
+
 function routineEditor(payload, routine) {
   return routineEditorElement({ payload, routine, nextAt: routineNextAt(routine), onClose: (saved) => {
     if (saved) routinesFetchOperations().catch(() => {});
@@ -580,7 +585,7 @@ function routinePhoneRow(payload, routine, workspaceId) {
   const runs = jobLink(routine.target);
   runs.replaceChildren(...breakable(job));
   const row = listRow({
-    key: `routine:${workspaceId}:${routine.name}`,
+    key: routineRowKey(workspaceId, routine),
     title: routine.name,
     figure: routineFigure(routine, trial),
     facts: [cadence, job],
@@ -711,8 +716,18 @@ function routineRow(payload, routine, workspaceId) {
   return card;
 }
 
+function openEditedRoutineRows(payload) {
+  const workspaceId = selectedWorkspace()?.id || null;
+  if (!workspaceId) return;
+  for (const routine of scopedRoutines(payload)) {
+    if (routineEditorOpen(routine)) openListRow(routineRowKey(workspaceId, routine));
+  }
+}
+
 phoneRows.addEventListener("change", () => {
-  if (operationsState.lastOperations && routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations);
+  if (!operationsState.lastOperations || !routinesRenderOperations) return;
+  if (phoneRows.matches) openEditedRoutineRows(operationsState.lastOperations);
+  routinesRenderOperations(operationsState.lastOperations, { force: true, clock: false });
 });
 
 export function renderRoutineRows(payload, body, { workspace, workspaceId, routines, inactive, ownerOnly }) {

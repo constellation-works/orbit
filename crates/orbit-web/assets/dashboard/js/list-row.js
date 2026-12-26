@@ -12,6 +12,12 @@ export const phoneRows = window.matchMedia(PHONE_SHEET_QUERY);
 const openedRows = new Set();
 let rowNumber = 0;
 
+/// Mark a phone row open before a repaint, e.g. when narrowing across 760px
+/// with an inline editor or confirmation open in desktop columns.
+export function openListRow(key) {
+  openedRows.add(key);
+}
+
 /// A long id wraps after an underscore or a hyphen, not inside a word.
 export function breakable(id) {
   return String(id).split(/(?<=[_-])/).flatMap((part) => [part, el("wbr")]);

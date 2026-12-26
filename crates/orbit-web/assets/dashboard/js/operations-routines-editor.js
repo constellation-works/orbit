@@ -24,6 +24,10 @@ function routineEditKey(routine) {
   return `routine-trigger:${getWorkspace()}:${routine.name}`;
 }
 
+export function routineEditorOpen(routine) {
+  return isOpen(routineEditKey(routine));
+}
+
 export function routineEditButton({ payload, routine, onOpened }) {
   const key = routineEditKey(routine);
   return scheduleEditButton({
