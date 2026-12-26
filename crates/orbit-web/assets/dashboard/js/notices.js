@@ -18,6 +18,7 @@
 // this tab.
 
 import { bindTaskLink, captureWorkspaceVisit, el, enableRovingRows, fetchJson, formatDateTime, getHost, getHostRevision, getServingHost, getWorkspace, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange, pinnedInfoHint, requestJson, requestPanel, setBadgeDescription, syncNodes } from './common.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 const text = (value) => (typeof value === "string" ? value : "");
@@ -265,18 +266,69 @@ function hideNoticeBanner() {
 // cannot restore them, and a failed read for the new scope shows none of them.
 onWorkspaceChange(() => {
   setDockNoticeCount(0);
+  bannerPayload = null;
   hideNoticeBanner();
 });
+
+// On a phone each banner row is one line until it is opened. A row stays as the
+// reader left it while the same notice is shown; another one starts folded.
+const openedBanner = new Set();
+const phoneBanner = window.matchMedia(PHONE_SHEET_QUERY);
+let bannerPayload = null;
+phoneBanner.addEventListener("change", () => {
+  if (bannerPayload) paintBanner(bannerPayload);
+});
+
+// Wide, a row is its severity, title, facts and links on one wrapping line. On
+// a phone the severity and title are one button and the rest follows it once
+// opened, so no link stands inside a button.
+function bannerRow(key, attrs, kind, title, facts, links) {
+  const meta = el("span", { class: "notice-banner-meta", text: facts });
+  if (!phoneBanner.matches) {
+    const row = el("div", attrs, [
+      noticeKindPill(kind), el("span", { class: "notice-banner-title", text: title }), meta, ...links,
+    ]);
+    row.dataset.key = key;
+    return row;
+  }
+  const open = openedBanner.has(key);
+  const detail = el("div", { class: "notice-banner-detail", id: `${key}-detail` }, [meta, ...links]);
+  detail.hidden = !open;
+  const button = el("button", {
+    class: "notice-banner-toggle", type: "button", "aria-expanded": String(open), "aria-controls": detail.id,
+  }, [
+    noticeKindPill(kind),
+    el("span", { class: "notice-banner-title", text: title }),
+    el("span", { class: "notice-banner-mark", "aria-hidden": "true" }),
+  ]);
+  button.addEventListener("click", () => {
+    const next = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(next));
+    detail.hidden = !next;
+    if (next) openedBanner.add(key);
+    else openedBanner.delete(key);
+  });
+  const row = el("div", attrs, [button, detail]);
+  row.dataset.key = key;
+  return row;
+}
 
 export function renderNoticeBanner(payload) {
   const banner = $("notice-banner");
   if (!banner) return;
   if (!admitBannerPaint(payload)) return;
+  setDockNoticeCount(Array.isArray(payload?.open) ? payload.open.length : 0, degradedReasons(payload));
+  bannerPayload = payload;
+  paintBanner(payload);
+}
+
+function paintBanner(payload) {
+  const banner = $("notice-banner");
   const reasons = degradedReasons(payload);
   const openCount = Array.isArray(payload?.open) ? payload.open.length : 0;
-  setDockNoticeCount(openCount, reasons);
   const notices = Array.isArray(payload?.banner) ? payload.banner : [];
   if (!notices.length && !reasons.length) {
+    openedBanner.clear();
     hideNoticeBanner();
     return;
   }
@@ -285,20 +337,30 @@ export function renderNoticeBanner(payload) {
   // Notices link opens the complete list, including informational notices.
   const lead = notices.find((notice) => notice.kind === "incident") || notices[0];
   const rows = lead ? [lead].map((notice) => {
-    const row = el("div", { class: `notice-banner-row notice-${text(notice.kind)}` }, [
-      noticeKindPill(text(notice.kind)),
-      el("span", { class: "notice-banner-title", text: text(notice.title) }),
-      el("span", { class: "notice-banner-meta", text: [text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)].filter(Boolean).join(" · ") }),
-      linkedStatePill(notice),
-      noticeLink(notice, openCount),
-    ]);
-    row.dataset.key = `banner-${text(notice.id)}`;
-    row.dataset.hash = JSON.stringify([notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now), openCount, linkedKey(notice)]);
+    const row = bannerRow(
+      `banner-${text(notice.id)}`,
+      { class: `notice-banner-row notice-${text(notice.kind)}` },
+      text(notice.kind),
+      text(notice.title),
+      [text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)].filter(Boolean).join(" · "),
+      [linkedStatePill(notice), noticeLink(notice, openCount)],
+    );
+    row.dataset.hash = JSON.stringify([phoneBanner.matches, notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now), openCount, linkedKey(notice)]);
     return row;
   }) : [];
   if (reasons.length) rows.unshift(coverageBannerRow(reasons, notices.length > 0));
+  for (const key of openedBanner) {
+    if (!rows.some((row) => row.dataset.key === key)) openedBanner.delete(key);
+  }
   banner.hidden = false;
+  const held = banner.contains(document.activeElement)
+    ? document.activeElement.closest(".notice-banner-row")?.dataset.key : null;
   syncNodes(banner, rows);
+  // A rebuilt row whose links changed may not get the focus back by position.
+  if (held && document.activeElement === document.body) {
+    Array.from(banner.children).find((row) => row.dataset.key === held)
+      ?.querySelector(".notice-banner-toggle")?.focus({ preventScroll: true });
+  }
 }
 
 export async function fetchAndRenderNoticeBanner({ shareRecent = false, read = null } = {}) {
@@ -360,14 +422,15 @@ function coverageBannerRow(reasons, hasNotices) {
   const lead = coverageLead(hasNotices);
   const link = el("a", { class: "notice-banner-link", text: "Notices" });
   link.href = "#notices";
-  const row = el("div", { class: "notice-banner-row notice-coverage-banner", role: "status" }, [
-    noticeKindPill("partial"),
-    el("span", { class: "notice-banner-title", text: lead }),
-    el("span", { class: "notice-banner-meta", text: reasons.join(" · ") }),
-    link,
-  ]);
-  row.dataset.key = "banner-coverage";
-  row.dataset.hash = JSON.stringify([lead, ...reasons]);
+  const row = bannerRow(
+    "banner-coverage",
+    { class: "notice-banner-row notice-coverage-banner", role: "status" },
+    "partial",
+    lead,
+    reasons.join(" · "),
+    [link],
+  );
+  row.dataset.hash = JSON.stringify([phoneBanner.matches, lead, ...reasons]);
   return row;
 }
 
