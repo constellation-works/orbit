@@ -233,7 +233,9 @@
   .notice-group-heading, .notice-open-empty, .notice-coverage { padding-inline: var(--space-12); }
   /* Phones: each banner row is one line, one button that opens it in place.
      Folded it is the severity, the title cut at its end and a mark; open it is
-     the title in full, then the facts and the links (notices.js). */
+     the title in full, then the facts and the links (notices.js). An incident
+     is an error the operator must act on, so its title is whole even folded
+     (STD-07 §R14). */
   .notice-banner { padding: 0 var(--space-12); }
   .notice-banner-row { display: block; padding: 0; }
   .notice-banner-row + .notice-banner-row { border-top: 1px solid var(--hair); }
@@ -262,7 +264,8 @@
     white-space: nowrap;
     overflow-wrap: normal;
   }
-  .notice-banner-toggle[aria-expanded="true"] > .notice-banner-title {
+  .notice-banner-toggle[aria-expanded="true"] > .notice-banner-title,
+  .notice-incident .notice-banner-title {
     padding: var(--space-8) 0;
     overflow: visible;
     white-space: normal;

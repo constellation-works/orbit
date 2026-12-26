@@ -85,7 +85,8 @@ rule it follows, is in
    (STD-07 R30).
 6. **Room to touch.** A control at 760px and below is at least 44px high, or has that much
    space of its own.
-7. **One line for a notice.** It folds to its title. An open incident stays visible.
+7. **One line for a notice.** It folds to its title. An open incident stays visible, with its
+   whole title (STD-07 R14).
 8. **Nothing lost.** What a phone moves behind a tap stays reachable there. The card of an
    act request shows all it shows on a wide screen.
 
