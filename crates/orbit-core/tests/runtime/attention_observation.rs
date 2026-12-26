@@ -1475,6 +1475,16 @@ fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
     let (done, done_run) = fail_task_run(&runtime, "Settled owner task", TaskStatus::Review);
     settle_task(&runtime, &done);
     let (open, open_run) = fail_task_run(&runtime, "Open owner task", TaskStatus::Backlog);
+    let raw = "recorded worker process is no longer alive";
+    let now = Utc::now();
+    record_step(
+        &runtime,
+        &open_run,
+        (0, "implement_one", JobRunState::Interrupted),
+        (now, now),
+        Some(("worker_terminated", raw.into())),
+        None,
+    );
 
     let r = op_kind(&runtime, "run_failed");
     assert!(
@@ -1488,6 +1498,11 @@ fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
     let item = one_item(&r, "owner run_failed");
     assert_eq!(item["refs"]["run_id"], open_run, "{r}");
     assert_eq!(item["refs"]["task_id"], open, "{r}");
+    assert_eq!(item["reason"], raw, "{r}");
+    assert_eq!(
+        item["detail"]["error_sentence"], "The run's process ended before the run was finished",
+        "the item says what its run page says: {r}"
+    );
     assert_run_failed_claim(item, false, false, "medium");
     assert!(
         run_failed_degraded(&r).is_empty(),
