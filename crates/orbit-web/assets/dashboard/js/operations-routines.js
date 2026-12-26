@@ -589,8 +589,10 @@ function routinePhoneRow(payload, routine, workspaceId) {
         el("span", { text: [cadence, condition ? conditionStateLabel(condition) : null].filter(Boolean).join(" · ") }),
         !routineEventDriven(routine) && routine.cron && cadence !== routine.cron ? el("span", { class: "mono", text: ` · ${routine.cron}` }) : null,
       ]), edit]),
+      !routineEventDriven(routine) && routine.trigger?.when ? listPair("Guard", el("span", { class: "mono", text: routine.trigger.when })) : null,
       routineEditor(payload, routine),
       listPair(trial.kind !== "idle" ? "Next trial" : "Next fire", el("span", { text: next })),
+      breaker && ["timed", "due", "idle"].includes(trial.kind) ? listPair("Trial", el("span", { text: trialDetail(trial) })) : null,
       listPair("Last run", fire ? [
         el("span", { class: "operation-outcome" }, [
           outcomeDot(fire.state),
