@@ -123,18 +123,14 @@ export function autoDrainPhase(payload) {
   return { live, capacity, phase, running, label, pulling, pullLabel };
 }
 
-export function autoDrainCapacity(capacity, counts, blocked, { pull = false, approvalSummary = null } = {}) {
+// Why nothing more is starting: `summary`, with `detail` behind it. Both are
+// empty while eligible work has free slots. `held` is that something would
+// start and cannot.
+export function autoDrainWhy(capacity, counts, blocked, { pull = false } = {}) {
   const workspaceBusy = autoDrainNumber(capacity.active_leaf_runs ?? capacity.occupancy?.active_leaf_runs);
   const workspaceLimit = autoDrainNumber(capacity.max_active_leaf_runs);
-  const drainBusy = autoDrainNumber(capacity.drain_running_tasks);
-  const drainLimit = autoDrainNumber(capacity.drain_concurrency);
-  const drainRunning = !pull && (capacity.drain_phase === "draining" || capacity.drain_phase === "winding_down")
-    && Number.isFinite(drainBusy) && Number.isFinite(drainLimit) && drainLimit > 0;
-  const busy = drainRunning ? drainBusy : workspaceBusy;
-  const limit = drainRunning ? drainLimit : workspaceLimit;
-  const free = autoDrainNumber(capacity.free_slots);
   const workspaceKnown = Number.isFinite(workspaceBusy) && Number.isFinite(workspaceLimit) && workspaceLimit > 0;
-  const known = Number.isFinite(busy) && Number.isFinite(limit) && limit > 0;
+  const free = autoDrainNumber(capacity.free_slots);
   // Each message is short enough for one line at the 336px dock and the 375px
   // phone dock. Detail the short wording drops is `detail`: it shows as focusable
   // hover help beside the message, so it reads without a mouse. With eligible work
@@ -160,6 +156,25 @@ export function autoDrainCapacity(capacity, counts, blocked, { pull = false, app
       : "Backlog is empty.";
     }
   }
+  // An empty backlog holds nothing back, and a CPU-light budget still admits.
+  const held = (Boolean(hold) && !summary.includes("may start")
+    && !(capacity.host_shutdown && capacity.host_shutdown_holding === false && !capacity.resource_throttle))
+    || (Number.isFinite(free) && free <= 0) || (counts.eligible === 0 && blocked + counts.waiting > 0);
+  return { summary, detail, held };
+}
+
+export function autoDrainCapacity(capacity, counts, blocked, { pull = false, approvalSummary = null, phone = false } = {}) {
+  const workspaceBusy = autoDrainNumber(capacity.active_leaf_runs ?? capacity.occupancy?.active_leaf_runs);
+  const workspaceLimit = autoDrainNumber(capacity.max_active_leaf_runs);
+  const drainBusy = autoDrainNumber(capacity.drain_running_tasks);
+  const drainLimit = autoDrainNumber(capacity.drain_concurrency);
+  const drainRunning = !pull && (capacity.drain_phase === "draining" || capacity.drain_phase === "winding_down")
+    && Number.isFinite(drainBusy) && Number.isFinite(drainLimit) && drainLimit > 0;
+  const busy = drainRunning ? drainBusy : workspaceBusy;
+  const limit = drainRunning ? drainLimit : workspaceLimit;
+  const free = autoDrainNumber(capacity.free_slots);
+  const known = Number.isFinite(busy) && Number.isFinite(limit) && limit > 0;
+  const { summary, detail } = autoDrainWhy(capacity, counts, blocked, { pull });
   const label = known
     ? drainRunning
       ? `Drain: ${busy} of ${limit} task slots in use`
@@ -204,9 +219,10 @@ export function autoDrainCapacity(capacity, counts, blocked, { pull = false, app
   const breakdown = pinnedInfoHint([label, workspaceBreakdown, ...byPipeline].filter(Boolean).join("\n"));
   breakdown.classList.add("drain-capacity-hint");
   breakdown.prepend(bar);
-  const result = el("div", { class: "drain-capacity" }, [breakdown]);
+  // A phone draws no band with nothing in it, and its sentence says why.
+  const result = el("div", { class: "drain-capacity" }, phone && !(busy > 0) ? [] : [breakdown]);
   const notices = el("div", { class: "drain-notices" }, approvalSummary ? [approvalSummary] : []);
-  if (summary) {
+  if (summary && !phone) {
     const message = el("p", { class: `drain-slots${held ? " held" : ""}`, text: summary });
     notices.appendChild(el("div", { class: "drain-slots-row" }, detail ? [message, infoHint(detail)] : [message]));
   }
@@ -218,7 +234,7 @@ export function autoDrainCapacity(capacity, counts, blocked, { pull = false, app
     list.setAttribute("aria-label", "Workspace slots by pipeline");
     result.appendChild(list);
   }
-  return result;
+  return result.childElementCount ? result : null;
 }
 
 export function autoDrainPlural(n, word) {

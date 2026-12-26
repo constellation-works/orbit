@@ -602,6 +602,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/operations-drain-capacity.js"),
     ),
     (
+        "/static/js/operations-drain-phone.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/operations-drain-phone.js"),
+    ),
+    (
         "/static/js/operations-shared.js",
         JS,
         include_bytes!("../assets/dashboard/js/operations-shared.js"),

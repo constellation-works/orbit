@@ -37,11 +37,11 @@
 /* The title and the phase (dot and word) lead; the target select takes the
    rest of the row. Every member keeps its full size wherever the row fits
    (STD-07 R39). operations-drain.js measures the row's natural width against
-   the header and adds `drain-head-dot` (the pill reduces to its dot) and then
-   `drain-head-notitle` (the title is dropped) only when the full-size row would
-   not fit; the select gives up width first, down to the floor that still shows
-   the host and role. A fixed width breakpoint would also catch widths where the
-   row fits. The dropped words stay in the header's tooltip and accessible name. */
+   the header and adds `drain-head-notitle` (the title is dropped, never the
+   state's word) only when the full-size row would not fit; the select gives up
+   width first, down to the floor that still shows the host and role. A fixed
+   width breakpoint would also catch widths where the row fits. The dropped
+   title stays in the header's tooltip and accessible name. */
 #dock-pane-drain #auto-drain-panel > header {
   position: relative; justify-content: flex-start; align-items: center; flex-wrap: nowrap;
   overflow: hidden; white-space: nowrap; min-height: 59px; box-sizing: border-box;
@@ -65,10 +65,6 @@
   background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
 }
 #auto-drain-panel > header.drain-head-tight #auto-drain-target { min-width: 0; }
-#auto-drain-panel > header.drain-head-dot .drain-phase {
-  gap: 0; padding: 0; border: 0; background: transparent; overflow: visible;
-}
-#auto-drain-panel > header.drain-head-dot #auto-drain-phase-label,
 #auto-drain-panel > header.drain-head-notitle .drain-title {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
@@ -427,3 +423,19 @@
 
 .drain-backlog-forecast-gap { order: 2; flex: 1 1 100%; color: var(--warn-fg); overflow-wrap: anywhere; }
 .drain-backlog-forecast-scope, .drain-backlog-forecast-owner { order: 2; flex: 1 1 100%; overflow-wrap: anywhere; }
+
+/* A phone leads with how the drain is and what is in flight
+   (operations-drain-phone.js), and draws no forecast that does not exist. */
+.drain-now { display: flex; flex-direction: column; gap: var(--space-12); min-width: 0; }
+.drain-sentence { margin: 0; color: var(--fg-strong); font: 600 var(--text-lg) var(--font-sans); line-height: 1.35; overflow-wrap: anywhere; }
+.drain-sentence[data-state="stuck"], .drain-sentence[data-state="unknown"] { color: var(--warn-fg); }
+.drain-sentence-row { display: flex; align-items: flex-start; gap: var(--space-8); }
+.drain-flights { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.drain-flight { display: flex; flex-direction: column; justify-content: center; gap: var(--space-2); min-height: 44px; padding: var(--space-8) 0; border-bottom: 1px solid var(--border); text-decoration: none; color: inherit; min-width: 0; }
+.drain-flight-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg-strong); font: 500 var(--text-sm) var(--font-sans); line-height: 1.35; }
+.drain-flight-facts, .drain-flight-unread { margin: 0; color: var(--fg-dim); font: 400 var(--text-xs) var(--font-sans); font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .drain-forecast[data-forecast-state="none"] > .drain-forecast-head { display: none; }
+  .drain-forecast[data-forecast-state="none"]:not(:has(> :not(.drain-forecast-head))) { display: none; }
+  #auto-drain-body > .drain-backlog-forecast[data-forecast="unavailable"] { display: none; }
+}

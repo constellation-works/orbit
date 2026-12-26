@@ -595,6 +595,25 @@ open `#tasks?dock=log`; `#drain/start` opens `#tasks?dock=start`, selecting
 Drain and revealing its existing Start card. There is no separate Drain page,
 composer or page-only admission-pass, recorded-inputs, pull-status or waits panel. The host-resource detail's **Open Tasks dock** link leads to the Tasks dock.
 
+At 760px and below the status card leads with how the drain is [ORB-42034]: one
+sentence (running, idle, stopped or stuck, since when, until when a window runs,
+and why it is not running as wished), then the task runs in flight, one row each
+with the task's title, id and age; a row opens its run, where the step is. The
+controls follow as on a wide screen. A read that does not answer has its own
+sentence and never reads as idle.
+
+**Stuck** is only what is certain: the standing drain's breaker open, or a
+window's launcher stopped before it started. An open window with nothing running
+and nothing able to start reads "Running ..., but nothing can start" with the
+reason; a provider limit, a full host or a held task is not a fault.
+
+The runs in flight and the last drain's end (read only when idle; a pulling host
+runs `workspace_pull_pipeline`) come from `GET /api/job-runs`, with the page's
+own refresh, never more often, and only while the Drain page is on screen. A time
+that is not known is left out. A phone draws no zero count, empty slot bar or
+missing forecast. The header keeps the phase word at every width and drops the
+card's title first.
+
 Both cards project `GET /api/workflows/auto/readiness`. The status header
 carries the phase (Idle, Draining, Winding down, Pull drain or Read-only). The
 live window shows live pilots, recovery agents and reviewers from readiness
