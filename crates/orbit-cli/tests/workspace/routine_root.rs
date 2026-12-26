@@ -24,6 +24,15 @@ macro_rules! isolated_child {
 /// UTC reads bracketing one human-output run so its clock read lies inside.
 type ClockWindow = (DateTime<Utc>, DateTime<Utc>);
 
+/// Two `--format json` reads and one human-output read in a fixed zone, with the
+/// clock window that bracketed the human-output run.
+struct TzSample {
+    before: Value,
+    text: String,
+    after: Value,
+    clock: ClockWindow,
+}
+
 struct Fixture {
     _temp: TempDir,
     home: PathBuf,
@@ -255,7 +264,7 @@ impl Fixture {
             .to_string()
     }
 
-    fn sample_tz_window(&self, args: &[&str], tz: &str) -> (Value, String, Value, ClockWindow) {
+    fn sample_tz_window(&self, args: &[&str], tz: &str) -> TzSample {
         let base = self.args(args);
         let json_args = [base.as_slice(), &["--format", "json"]].concat();
         let env = [("TZ", tz)];
@@ -269,7 +278,12 @@ impl Fixture {
             )
         });
         let after = self.json_in(&self.repo, &json_args, None, &env);
-        (before, text, after, clock)
+        TzSample {
+            before,
+            text,
+            after,
+            clock,
+        }
     }
 }
 
@@ -506,9 +520,17 @@ fn clock_tick_reports_where_the_pass_spent_its_time() {
     );
     assert!(timing["steps"].is_array(), "{doc}");
     let reports = doc["reports"].as_array().expect("reports");
-    let routines: Vec<_> = reports.iter().filter(|r| r["kind"] == "routine").collect();
+    let routines: Vec<_> = reports
+        .iter()
+        .filter(|report| report["kind"] == "routine")
+        .collect();
     assert!(!routines.is_empty(), "{doc}");
-    assert!(routines.iter().all(|r| r["elapsed_ms"].is_u64()), "{doc}");
+    assert!(
+        routines
+            .iter()
+            .all(|routine| routine["elapsed_ms"].is_u64()),
+        "{doc}"
+    );
 
     // A pass that fails once it has begun still says where its time went.
     let clock_toml = fx.root.join("clock.toml");
@@ -523,7 +545,12 @@ fn clock_tick_reports_where_the_pass_spent_its_time() {
             !out.status.success() && out.stdout.is_empty(),
             "{args:?}: {out:?}"
         );
-        let err: Value = serde_json::from_slice(&out.stderr).expect("error JSON");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|parse| {
+            panic!(
+                "{args:?}: one JSON object on stderr ({parse}):\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
         assert!(
             err["code"].is_string() && err["error"].is_string(),
             "{args:?}: {err}"
@@ -576,7 +603,7 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         let rows = list["routines"].as_array().expect("routines");
         due_str(
             rows.iter()
-                .find(|r| r["name"] == sched)
+                .find(|row| row["name"] == sched)
                 .unwrap_or_else(|| panic!("{list}")),
         )
         .to_string()
@@ -593,8 +620,12 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         );
     }
 
-    let (before_l, text, after_l, clock_l) =
-        fx.sample_tz_window(&["routine", "list"], "Asia/Kolkata");
+    let TzSample {
+        before: before_l,
+        text,
+        after: after_l,
+        clock: clock_l,
+    } = fx.sample_tz_window(&["routine", "list"], "Asia/Kolkata");
     let row = text
         .lines()
         .find(|ln| ln.contains(&sched))
@@ -638,8 +669,12 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     }
     fx.run(&["routine", "pause", &sched]);
 
-    let (before_d, detail, detail_json, clock_d) =
-        fx.sample_tz_window(&["routine", "show", &sched], "Asia/Kolkata");
+    let TzSample {
+        before: before_d,
+        text: detail,
+        after: detail_json,
+        clock: clock_d,
+    } = fx.sample_tz_window(&["routine", "show", &sched], "Asia/Kolkata");
     let (due_json, paused_at) = (
         due_str(&detail_json),
         detail_json["paused_at"].as_str().expect("paused_at"),
@@ -866,7 +901,12 @@ fn routine_pause_and_resume_warn_when_their_audit_row_cannot_be_written() {
             "{fmt}: stdout not empty: {:?}",
             out.stdout
         );
-        let err: Value = serde_json::from_slice(&out.stderr).expect("error JSON");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap_or_else(|parse| {
+            panic!(
+                "{fmt}: one JSON object on stderr ({parse}):\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
         assert!(
             err["error"]
                 .as_str()
@@ -1391,7 +1431,7 @@ fn routine_show_includes_automation_admitted_runs_and_cron_retries() {
     let state_list = fx.json_fmt(&["routine", "list"]);
     let listed = state_list["routines"]
         .as_array()
-        .and_then(|rows| rows.iter().find(|r| r["name"] == state_rt))
+        .and_then(|rows| rows.iter().find(|row| row["name"] == state_rt))
         .unwrap_or_else(|| panic!("state routine in list: {state_list}"));
     let state_doc = assert_fires(
         state_rt,
