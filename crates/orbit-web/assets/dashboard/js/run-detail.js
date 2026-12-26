@@ -14,7 +14,7 @@
 // The run-action builders come straight from runs.js.
 
 import { recordActorValue } from './record-actor.js';
-import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
+import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint, readFailureNote, setReadFailure } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
 import { appendLinkified, buildRunOutcome, foldRunRows, forgetRunFolds } from './run-outcome.js';
@@ -161,11 +161,15 @@ function retireRunDetailView() {
   timelineOpen = false;
   forgetRunFolds();
   if (typeof document !== "undefined" && document.getElementById("run-detail-meta")) {
+    setReadFailure(document.getElementById("run-detail-meta"), null);
     renderRunDetailEmpty(activeRunId ? "Loading run…" : "No run selected.", { preserveFeedback: false });
     renderRunSteps();
     renderRunGantt();
   }
 }
+
+/// Whether the detail on screen is the given run's, so a failed re-read keeps it.
+export function hasRunDetail(runId) { return Boolean(runId) && activeRunDetail?.run?.run_id === runId; }
 
 export function getActiveRunId() { return activeRunId; }
 export function setActiveRunId(v) {
@@ -223,11 +227,9 @@ export function setActiveRunRetries(events) {
   activeRunRetriesError = null;
 }
 
-export function setActiveRunRetriesError(message) {
-  activeRunRetries = [];
-  activeRunRetriesLoaded = false;
-  activeRunRetriesTruncated = false;
-  activeRunRetriesError = message;
+// Markers already read stay on the timeline.
+export function setActiveRunRetriesError(error) {
+  activeRunRetriesError = error;
 }
 
 export function setActiveRunLogs(v) {
@@ -832,6 +834,13 @@ function openRunStep(step) {
   showRunStep(step, true, "start")?.focus({ preventScroll: true });
 }
 
+function keyedFailure(key, error) {
+  const note = readFailureNote(error);
+  note.dataset.key = key;
+  note.dataset.hash = note.textContent;
+  return note;
+}
+
 export function renderRunSteps() {
   const body = $("run-steps-body");
   if (!body) return;
@@ -845,11 +854,7 @@ export function renderRunSteps() {
     }
     return;
   }
-  const notices = activeRunLogsError ? [el("div", {
-    class: "action-error",
-    role: "alert",
-    text: `Unable to load agent logs: ${activeRunLogsError}. Retrying automatically.`,
-  })] : [];
+  const notices = activeRunLogsError ? [keyedFailure("run-logs-failure", activeRunLogsError)] : [];
   const steps = (activeRunDetail && activeRunDetail.steps) || [];
   if (steps.length === 0) {
     syncNodes(body, [...notices, el("div", { class: "empty-state" }, [
@@ -1169,8 +1174,9 @@ export function renderRunGantt() {
     legend.appendChild(el("span", { class: "gantt-retry-key", text: "● Retry" }));
   }
   panel.appendChild(legend);
+  if (activeRunRetriesError) panel.appendChild(readFailureNote(activeRunRetriesError));
   const retryNotice = activeRunRetriesError
-    ? `Retry markers unavailable: ${activeRunRetriesError}. Retrying automatically.`
+    ? null
     : activeRunRetriesTruncated
       ? `Showing the first ${RUN_RETRIES_LIMIT} retries; later retry markers are omitted.`
       : !activeRunRetriesLoaded ? "Loading retry markers…" : null;
@@ -1315,7 +1321,7 @@ function buildStepDetail(step) {
     for (const block of blocks) section.appendChild(block);
     wrap.appendChild(section);
   } else if (activeRunLogsError) {
-    wrap.appendChild(el("div", { class: "step-logs-empty", text: "Logs unavailable; retrying automatically." }));
+    wrap.appendChild(el("div", { class: "step-logs-empty", text: "Logs not read." }));
   } else if (!activeRunLogsLoaded) {
     wrap.appendChild(el("div", { class: "step-logs-empty", role: "status", text: "Loading logs…" }));
   } else {
@@ -1387,15 +1393,12 @@ function buildEventDetail(key, fields) {
 export function renderRunEvents() {
   const body = $("run-events-body");
   if (!body) return;
-  if (activeRunEventsError) {
-    syncNodes(body, [el("div", { class: "empty-state" }, [
-      el("div", { class: "icon", text: "!" }),
-      el("div", { class: "text", text: activeRunEventsError }),
-      el("div", { class: "text", text: "Retrying automatically." }),
-    ])]);
+  const events = activeRunEvents || [];
+  const failed = activeRunEventsError ? [keyedFailure("run-events-failure", activeRunEventsError)] : [];
+  if (failed.length && events.length === 0) {
+    syncNodes(body, failed);
     return;
   }
-  const events = activeRunEvents || [];
   if (events.length === 0) {
     syncNodes(body, [el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
@@ -1435,7 +1438,7 @@ export function renderRunEvents() {
   } else {
     tbody = table.querySelector("tbody");
   }
-  syncNodes(body, [controls, table]);
+  syncNodes(body, [...failed, controls, table]);
   const rows = [];
   let previousDay = null;
   groupRunEvents(events).forEach((group, i) => {

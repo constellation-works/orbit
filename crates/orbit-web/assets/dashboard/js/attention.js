@@ -24,7 +24,7 @@ import {
   pinnedInfoHint,
   setBadgeDescription,
   setRailCountText,
-  syncNodes,
+  syncNodes, readFailureWords
 } from './common.js';
 import {
   buildAttentionDetail,
@@ -601,10 +601,12 @@ function renderBody() {
 
   const nodes = [];
   if (failure && failure.visit.isCurrent()) {
-    const prefix = visitIsCurrent(current)
-      ? `Refresh failed; showing the previous list from ${formatAge(new Date(current.receivedAt))} ago`
-      : "Attention read failed";
-    nodes.push(stateNode("attention-error", `${prefix}: ${failure.message}. Use Refresh to try again.`, "panel-placeholder action-error"));
+    // This page is not read again by itself, so the way out is Refresh.
+    const words = readFailureWords({ message: failure.message, networkFailure: failure.unanswered }, {
+      readAt: visitIsCurrent(current) ? current.receivedAt : 0,
+      next: "Use Refresh to try again.",
+    });
+    nodes.push(stateNode("attention-error", words, "panel-placeholder action-error"));
   }
 
   if (!visitIsCurrent(current)) {

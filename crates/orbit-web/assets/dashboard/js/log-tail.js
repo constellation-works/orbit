@@ -252,6 +252,19 @@ function wireDockTabDismiss(group) {
   }, true);
 }
 
+// The floating message lies over the foot of the view. The page under it ends
+// with that much room, so a phone can scroll every row and control clear.
+function wireMessageRoom() {
+  const main = $("tasks-main");
+  const messages = $("tasks-messages");
+  if (!main || !messages || typeof ResizeObserver !== "function") return;
+  new ResizeObserver(() => {
+    const height = messages.offsetHeight;
+    main.classList.toggle("message-room", height > 0);
+    main.style.setProperty("--tasks-message-room", `${height + 12}px`);
+  }).observe(messages);
+}
+
 function wireDockTabFit() {
   if (dockTabFitWired) return;
   const head = document.querySelector("#side-dock > .dock-head");
@@ -847,6 +860,7 @@ export function initLogTail() {
   wireLogWrapToggle();
   wireDockAlignment();
   wireDockTabFit();
+  wireMessageRoom();
   fitLogPanelToViewport();
   syncLogFilterPills();
   loadLogSnapshot();

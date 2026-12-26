@@ -1130,6 +1130,19 @@ main.tasks-layout.task-pane-open > .tasks-dock > #side-dock { display: none; }
 #tasks-notices { display: flex; flex-direction: column; gap: var(--space-6); }
 .tasks-messages > .panel-placeholder:not(.quiet) { flex: none; position: static; padding: var(--space-6) var(--space-12); border-left: 3px solid var(--border-strong); border-radius: var(--radius-xs); background: var(--bg-elev); }
 .tasks-messages > .panel-placeholder.action-error { border-left-color: var(--state-failed); }
+/* Where the dock shows the drain or the residents in place of the list, the
+   list's own read state belongs to the list: those pages say their own. */
+main.tasks-layout.dock-route:has(#side-dock:is([data-mode="drain"], [data-mode="residents"])) .tasks-messages > [data-panel-status] { display: none; }
+/* The floating message takes no rows with it: the page under it ends with room
+   for it (`--tasks-message-room`, log-tail.js), so scrolling there frees all. */
+@media (max-width: 760px) {
+  main.tasks-layout.message-room :is(#tasks-body, #dock-pane-drain, #dock-pane-residents, #notices-panel > .body, .log-stream)::after {
+    content: "";
+    display: block;
+    flex: 0 0 var(--tasks-message-room);
+    height: var(--tasks-message-room);
+  }
+}
 .tasks-messages .task-action-notice { background: color-mix(in srgb, var(--state-success) 10%, var(--bg-elev)); }
 /* The floating area, at the foot of the Tasks view (the active tab pane is
    its containing block): under the list while a task is open, so it covers

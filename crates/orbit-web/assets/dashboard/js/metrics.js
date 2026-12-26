@@ -133,7 +133,7 @@ async function fetchMetric(path, selectedWindow, notYet) {
     }
     return payload;
   } catch (error) {
-    return { unavailable: error.routeMissing && notYet ? notYet : error.message };
+    return { unavailable: error.routeMissing && notYet ? notYet : error.message, failure: error.routeMissing ? null : error };
   }
 }
 
@@ -179,12 +179,20 @@ export function fetchAndRenderMetrics() {
   }, (entries) => {
     if (selectedTrend !== view.trend) return;
     lastPayload ??= { windowKey: selectedWindow };
+    let failure = null;
     for (const [key, payload] of entries) {
-      if (!TREND_SOURCES[key] || TREND_SOURCES[key].isCurrent(payload, selectedWindow)) {
+      if (TREND_SOURCES[key] && !TREND_SOURCES[key].isCurrent(payload, selectedWindow)) continue;
+      if (!payload.failure) {
         lastPayload[key] = checkedTrendWindow(payload, selectedWindow, key);
+        continue;
       }
+      // A failed re-read keeps the chart it had; the panel says why once.
+      failure ??= payload.failure;
+      const had = lastPayload[key];
+      if (!had || had.unavailable || had.query !== payload.query) lastPayload[key] = { ...payload, unavailable: "Not read." };
     }
     renderMetrics();
+    if (failure) throw failure;
   });
 }
 

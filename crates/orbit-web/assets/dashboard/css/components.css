@@ -850,6 +850,10 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
   font-size: var(--text-sm);
   font-style: italic;
 }
+/* Another note on this page already gives this failed read's cause. */
+[data-panel-status].said-elsewhere:not(.unread) { display: none; }
+[data-panel-status].said-elsewhere.unread { font-size: 0; }
+[data-panel-status].said-elsewhere.unread::after { content: "Not read."; font-size: var(--text-sm); }
 [data-panel-status] {
   position: sticky;
   top: 0;

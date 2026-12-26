@@ -25,7 +25,7 @@ import {
   setBadgeDescription,
   setRailCountText,
   syncNodes,
-  workspaceDisplayName,
+  workspaceDisplayName, readFailureCause, readTime, READ_RETRIES
 } from './common.js';
 import {
   acknowledgedOf,
@@ -635,11 +635,11 @@ function messageNode(key, className, lines, action = null) {
 }
 
 function failureNode(read) {
-  const cause = read.failure.unanswered ? "Orbit cannot be reached" : `The read failed: ${read.failure.message}`;
+  const cause = readFailureCause({ message: read.failure.message, networkFailure: read.failure.unanswered });
   const retry = el("button", { class: "action for-you-action", type: "button", text: "Try again" });
   retry.addEventListener("click", () => { void refreshForYou(); });
-  const lines = [["for-you-message", cause.replace(/[.\s]+$/, "") + "."]];
-  if (read.known) lines.push(["for-you-note", `This is what waited ${formatAge(new Date(read.receivedAt))} ago.`]);
+  const age = read.known ? `Showing what was read at ${readTime(read.receivedAt)}. ` : "";
+  const lines = [["for-you-message", cause], ["for-you-note", `${age}${READ_RETRIES}`]];
   const node = messageNode("for-you-failure", "for-you-state for-you-failure", lines, retry);
   node.setAttribute("role", "alert");
   return node;
