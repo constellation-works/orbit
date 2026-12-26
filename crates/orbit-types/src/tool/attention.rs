@@ -19,6 +19,12 @@ mod empty_as_null {
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Maximum character length of [`AttentionItem::reason`].
+pub const ATTENTION_REASON_MAX_CHARS: usize = 240;
+
+/// Maximum character length of [`AttentionItem::reason_full`].
+pub const ATTENTION_REASON_FULL_MAX_CHARS: usize = 2000;
+
 /// Closed vocabulary of attention source conditions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -436,8 +442,15 @@ pub struct AttentionItem {
     /// Attached decision expiration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// Bounded one-line quotation of the source.
+    /// Bounded one-line quotation of the source (at most
+    /// [`ATTENTION_REASON_MAX_CHARS`] characters).
     pub reason: String,
+    /// Full bounded quotation of the source (at most
+    /// [`ATTENTION_REASON_FULL_MAX_CHARS`] characters) when the source exceeds
+    /// [`Self::reason`]'s limit; omitted when [`Self::reason`] already holds
+    /// the complete text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_full: Option<String>,
     /// Bounded kind-specific context.
     pub detail: Value,
     /// What a `blocked` or `pilot_hold` task waits for, where recorded.

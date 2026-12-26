@@ -18,9 +18,9 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_store::contract::FrictionLandingOutcome;
 use orbit_types::task::{
-    PullRequestDeliveryEvidence, RESOLVES_TARGET_NOTE_PREFIX, RecordedFinalRecovery,
-    ResolvesSideEffectRecord, ResolvesSideEffectState, Task, TaskHistoryEntry, TaskStatus,
-    pending_resolves_entries, resolves_relation_targets,
+    FINAL_RECOVERY_COMPLETED_EVENT, PullRequestDeliveryEvidence, RESOLVES_TARGET_NOTE_PREFIX,
+    RecordedFinalRecovery, ResolvesSideEffectRecord, ResolvesSideEffectState, Task,
+    TaskHistoryEntry, TaskStatus, pending_resolves_entries, resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::handoff::{
@@ -33,7 +33,6 @@ use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpda
 use crate::app::port::TaskCodebase;
 use crate::app::port::TaskNotice;
 use crate::app::task;
-use crate::app::task::FINAL_RECOVERY_COMPLETED_EVENT;
 use crate::app::task::TaskRecords;
 use crate::runtime::Run;
 use crate::runtime::Stored;

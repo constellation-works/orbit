@@ -13,7 +13,6 @@ mod catalog_command;
 mod claimed;
 mod dashboard;
 mod dashboard_drain;
-mod delivery_attention;
 mod detail;
 mod exec;
 mod execution;
@@ -41,8 +40,6 @@ mod record;
 mod reliability;
 mod resume;
 mod review_hold;
-mod run_stage;
-mod run_worktree;
 mod script;
 mod script_step;
 mod show;
@@ -54,7 +51,6 @@ mod task_labels;
 mod task_port;
 mod triage_submit;
 mod upgrade_resume;
-mod why_stuck;
 mod workflow;
 
 use std::marker::PhantomData;
@@ -113,13 +109,6 @@ pub(crate) use claimed::{
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
     current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
 };
-pub(crate) use delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
-    landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
-    newest_single_task_delivery_run, stalled_review_deliveries,
-};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
 pub use exec::V2JobRunResult;
 pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
 #[cfg(not(feature = "test-support"))]
@@ -303,8 +292,6 @@ pub(crate) use review_hold::{
     current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
     settle_merged_command,
 };
-pub(crate) use run_stage::job_run_stage;
-pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
 pub use script::DashboardScriptGrant;
 pub use script_step::ScriptGrantOverview;
 pub(crate) use script_step::{
@@ -328,6 +315,15 @@ pub(crate) use standing_drain_keeper::{
     standing_drain_work_waiting,
 };
 pub(crate) use task_port::TaskPort;
+pub(crate) use task_port::job_run_stage;
+pub(crate) use task_port::{
+    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
+    landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
+    newest_single_task_delivery_run, stalled_review_deliveries,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use task_port::{delivery_attention, delivery_attention_map};
+pub(crate) use task_port::{job_run_worktree, local_run_branches, recorded_run_worktree};
 pub use triage_submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use triage_submit::{
@@ -361,11 +357,6 @@ pub use port::pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use delivery_attention::{
-    delivery_attention, delivery_attention_map, with_review_read_budget_for_test,
-};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use exec::{
@@ -417,6 +408,9 @@ pub use script_step::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use standing_drain_keeper::standing_drain_keeper_view;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use task_port::{delivery_attention, delivery_attention_map, with_review_read_budget_for_test};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};

@@ -822,6 +822,27 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
             "After editing the description, acceptance criteria or context_files, run `task repilot`; automatic re-pilot depends on the routine. A comment alone does not clear the hold.",
             "{item}"
         );
+        if kind == "pilot_hold" {
+            let reason = item["reason"].as_str().unwrap();
+            assert_eq!(
+                reason.chars().count(),
+                orbit_types::tool::ATTENTION_REASON_MAX_CHARS,
+                "{item}"
+            );
+            assert!(reason.ends_with('…'), "{item}");
+            let reason_full = item["reason_full"]
+                .as_str()
+                .expect("long pilot_hold reason must populate reason_full");
+            let expected_cmd = format!("orbit task update {id} --tag no-pilot");
+            assert!(
+                reason_full.contains(&expected_cmd),
+                "expected full command `{expected_cmd}` in reason_full: {item}"
+            );
+            assert!(
+                reason_full.starts_with(reason.trim_end_matches('…')),
+                "{item}"
+            );
+        }
     }
 }
 

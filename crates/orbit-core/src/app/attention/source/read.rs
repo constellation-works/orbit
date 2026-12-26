@@ -374,7 +374,18 @@ fn prepare_task_candidates<'a>(
                         error.to_string(),
                     ));
                 }
-                // A blocked item is still complete without the cause.
+                if filter.selected(K::Blocked) {
+                    // A blocked item is still returned, but without the
+                    // dependency read its cause is incomplete; an absent
+                    // `cause.dependencies` would otherwise read as "no
+                    // unfinished dependency".
+                    result.degraded.push(item::workspace_degraded(
+                        workspace,
+                        K::Blocked.as_str(),
+                        "source_unavailable",
+                        format!("Blocked causes are incomplete: {error}"),
+                    ));
+                }
                 tracing::warn!(%error, "attention could not read dependency statuses");
                 None
             }

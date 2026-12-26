@@ -14,7 +14,7 @@ use orbit_types::tool::{
 };
 use serde_json::{Value, json};
 
-use super::source::attention_reason;
+use super::source::attention_reason_parts;
 use crate::app::run::standing_drain_keeper_breaker;
 use crate::app::run::standing_drain_work_waiting;
 use crate::app::run::workspace_drain_intent;
@@ -139,6 +139,7 @@ fn keeper_item(
             also: Vec::new(),
         }],
     };
+    let (reason, reason_full) = attention_reason_parts(&keeper.reason);
     let mut item = AttentionItem {
         id: cursor::attention_item_id(
             keeper.kind,
@@ -156,7 +157,8 @@ fn keeper_item(
         since: Some(keeper.since),
         age_seconds: Some((now - keeper.since).num_seconds().max(0) as u64),
         expires_at: None,
-        reason: attention_reason(&keeper.reason),
+        reason,
+        reason_full,
         detail: keeper.detail,
         next,
         cause: None,

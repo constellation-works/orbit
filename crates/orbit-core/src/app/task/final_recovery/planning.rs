@@ -3,15 +3,14 @@
 //! requeue it may not take.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskStatus, decision_option_answers};
+use orbit_types::task::{
+    FINAL_RECOVERY_COMPLETED_EVENT, Task, TaskStatus, decision_option_answers,
+};
 use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::FINAL_RECOVERY_REQUEUED_EVENT;
 use super::mechanical::{FrictionRef, plan_friction_reported, plan_rerun_ci, plan_resume_run};
-use super::plan::{
-    ARCHIVED_EVENT, FINAL_RECOVERY_COMPLETED_EVENT, Plan, REJECTED_EVENT, RaisedDecision,
-    comment_header,
-};
+use super::plan::{ARCHIVED_EVENT, Plan, REJECTED_EVENT, RaisedDecision, comment_header};
 use super::publication::unresumable_publication;
 use super::request::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TERMINAL_REFUSAL_MARK,

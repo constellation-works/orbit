@@ -11,8 +11,6 @@ use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::option_returns_blocked_task_to_backlog;
 use crate::app::task::{OwnerSourceIdentityRefusal, PipelineWaitPublication, PublicationAct};
 
-pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
-
 pub(super) const REJECTED_EVENT: &str = "final_recovery_rejected";
 
 pub(super) const ARCHIVED_EVENT: &str = "final_recovery_archived";

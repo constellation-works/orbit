@@ -49,11 +49,12 @@ impl RecordedFinalRecovery {
     ///
     /// Pairs `entry` (which must be a [`FINAL_RECOVERY_COMPLETED_EVENT`]) with
     /// the nearest [`TaskDecision::FinalRecovery`] recorded on
-    /// [`FINAL_RECOVERY_DECIDED_EVENT`] for the same run id. When that paired
-    /// decision exists, its outcome is authoritative even when `entry.note`
-    /// disagrees or is absent. Only when no paired `FinalRecovery` decision
-    /// exists (and `entry` carries no unrelated decision) does it fall back to
-    /// parsing the legacy `covering commit <sha> is reachable` prose.
+    /// [`FINAL_RECOVERY_DECIDED_EVENT`] for the same run id via
+    /// [`paired_final_recovery_entry`]. When that paired decision exists, its
+    /// outcome is authoritative even when `entry.note` disagrees or is absent.
+    /// Only when no paired `FinalRecovery` decision exists (and `entry` carries
+    /// no unrelated decision) does it fall back to parsing the legacy
+    /// `covering commit <sha> is reachable` prose.
     pub fn completed_commit<'a>(
         entry: &'a TaskHistoryEntry,
         history: &'a [TaskHistoryEntry],
@@ -70,7 +71,8 @@ impl RecordedFinalRecovery {
             None => entry.transition_run_id(),
         };
         if let Some(run_id) = run_id
-            && let Some(outcome) = paired_final_recovery_outcome(entry, history, run_id)
+            && let Some(decided) = paired_final_recovery_entry(entry, history, run_id)
+            && let Some(TaskDecision::FinalRecovery { outcome, .. }) = &decided.decision
         {
             return outcome.verified_completed_commit();
         }
@@ -267,29 +269,31 @@ impl PilotAdmissionOperatorRecord {
     }
 }
 
-/// The [`RecordedFinalRecovery`] recorded for `run_id` on the
-/// [`FINAL_RECOVERY_DECIDED_EVENT`] entry nearest `entry` in time.
-fn paired_final_recovery_outcome<'a>(
+/// The [`FINAL_RECOVERY_DECIDED_EVENT`] entry carrying a
+/// [`TaskDecision::FinalRecovery`] for `run_id` that is nearest `entry` in
+/// time.
+///
+/// When two matching entries are equally near `entry`, the later one in
+/// `history` wins.
+pub fn paired_final_recovery_entry<'a>(
     entry: &TaskHistoryEntry,
     history: &'a [TaskHistoryEntry],
     run_id: &str,
-) -> Option<&'a RecordedFinalRecovery> {
+) -> Option<&'a TaskHistoryEntry> {
     history
         .iter()
         .rev()
         .filter(|decided| decided.event == FINAL_RECOVERY_DECIDED_EVENT)
-        .filter_map(|decided| match &decided.decision {
-            Some(TaskDecision::FinalRecovery {
-                run_id: decided_run,
-                outcome,
-                ..
-            }) if decided_run == run_id => {
-                Some(((decided.at - entry.at).num_milliseconds().abs(), outcome))
-            }
-            _ => None,
+        .filter(|decided| {
+            matches!(
+                &decided.decision,
+                Some(TaskDecision::FinalRecovery {
+                    run_id: decided_run,
+                    ..
+                }) if decided_run == run_id
+            )
         })
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, outcome)| outcome)
+        .min_by_key(|decided| (decided.at - entry.at).abs())
 }
 
 /// Parse the covering commit from a legacy [`FINAL_RECOVERY_COMPLETED_EVENT`]

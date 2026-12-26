@@ -93,7 +93,7 @@ pub use decision::{
     agent_decision_options_in_answer_order, bounded_landing_repair_cause,
     correlate_landing_repairs, current_candidate_identity, decision_answer_line,
     decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
-    normalize_agent_decision_topic, recorded_review_settlements,
+    normalize_agent_decision_topic, paired_final_recovery_entry, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
 pub use error::TaskError;

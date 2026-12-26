@@ -17,8 +17,8 @@ use std::time::Instant;
 
 use super::run_memory::MEMORY_PRESSURE_CAUSE;
 use super::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason_parts,
+    attention_task, workspace_degraded,
 };
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
@@ -62,6 +62,7 @@ impl RuntimeAttention<'_> {
             refs.clone()
         };
         let task = refs["task_id"].as_str().and_then(|id| self.tasks.get(id));
+        let (reason, reason_full) = attention_reason_parts(reason);
         AttentionItem {
             id: cursor::attention_item_id(
                 kind,
@@ -79,7 +80,8 @@ impl RuntimeAttention<'_> {
             since: Some(since),
             age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: attention_reason(reason),
+            reason,
+            reason_full,
             detail,
             next,
             cause: None,
