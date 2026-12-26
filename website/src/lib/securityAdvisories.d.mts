@@ -54,7 +54,7 @@ export interface SecurityAdvisory {
 export interface LoadAdvisoriesOptions {
   apiUrl?: string;
   fetchFn?: typeof globalThis.fetch;
-  snapshotPath?: string | null;
+  loadSnapshot?: () => Promise<unknown>;
   fallbackToSnapshot?: boolean;
   logger?: Pick<Console, 'warn'> | null;
 }

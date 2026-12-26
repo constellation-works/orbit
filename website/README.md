@@ -30,9 +30,10 @@ generates `/security/`, `/security/<GHSA-id>/`, and `/security/advisories.atom`.
 
 If the GitHub API is unreachable, rate-limited, returns an unexpected payload, or returns zero
 advisories while the previous snapshot held advisories, the build falls back to the generated
-last-good snapshot at `src/data/security-advisories.json` with a one-line warning rather than
-publishing an empty or partial `/security/` section. If no valid snapshot is present either,
-the build fails with a one-line error. Never edit `src/data/security-advisories.json` by hand;
+last-good snapshot at `src/data/security-advisories.json`, which the build bundles, with a
+one-line warning that names the snapshot's date, rather than publishing an empty or partial
+`/security/` section. If the snapshot is empty or unusable too, the build fails with a one-line
+error. Never edit `src/data/security-advisories.json` by hand;
 refresh it from the live API with:
 
 ```bash

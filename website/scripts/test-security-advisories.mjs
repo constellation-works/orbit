@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   deriveAffectedComponent,
   fetchPublishedAdvisoriesFromGitHub,
@@ -12,6 +9,7 @@ import {
   renderAdvisoryMarkdown,
   renderAtomFeed,
 } from '../src/lib/securityAdvisories.mjs';
+import trackedSnapshot from '../src/data/security-advisories.json' with { type: 'json' };
 
 function makeAdvisory(overrides = {}) {
   return {
@@ -193,22 +191,20 @@ function makeResponse(body, { status = 200, statusText = 'OK', link = null } = {
 }
 
 // 3. Degrade safely rules with fixtures
-const tempDir = await mkdtemp(join(tmpdir(), 'orbit-advisories-test-'));
-try {
-  const snapshotPath = join(tempDir, 'snapshot.json');
+{
   const snapshotPayload = {
     source: 'https://api.example.test/advisories',
     fetchedAt: '2026-12-07T10:00:00Z',
     advisories: [makeAdvisory({ ghsa_id: 'GHSA-5555-6666-7777' })],
   };
-  await writeFile(snapshotPath, JSON.stringify(snapshotPayload), 'utf8');
+  const loadSnapshot = async () => snapshotPayload;
 
   const warnings = [];
   const logger = { warn: (msg) => warnings.push(msg) };
 
   // Network error -> falls back to last-good snapshot
   const netFallback = await loadSecurityAdvisories({
-    snapshotPath,
+    loadSnapshot,
     logger,
     fetchFn: async () => {
       throw new Error('ECONNREFUSED');
@@ -216,11 +212,11 @@ try {
   });
   assert.equal(netFallback.length, 1);
   assert.equal(netFallback[0].ghsaId, 'GHSA-5555-6666-7777');
-  assert.match(warnings.at(-1), /ECONNREFUSED/u);
+  assert.match(warnings.at(-1), /ECONNREFUSED.*using last-good snapshot of 2026-12-07/u);
 
   // HTTP 403 rate limit -> falls back to last-good snapshot
   const rateFallback = await loadSecurityAdvisories({
-    snapshotPath,
+    loadSnapshot,
     logger,
     fetchFn: async () => makeResponse({ message: 'API rate limit exceeded' }, { status: 403, statusText: 'Forbidden' }),
   });
@@ -228,7 +224,7 @@ try {
 
   // Unexpected JSON shape (object instead of array) -> falls back
   const shapeFallback = await loadSecurityAdvisories({
-    snapshotPath,
+    loadSnapshot,
     logger,
     fetchFn: async () => makeResponse({ unexpected: true }),
   });
@@ -236,7 +232,7 @@ try {
 
   // Successful fetch returning zero advisories when previous snapshot had some -> treated as failure & falls back
   const emptyFallback = await loadSecurityAdvisories({
-    snapshotPath,
+    loadSnapshot,
     logger,
     fetchFn: async () => makeResponse([]),
   });
@@ -244,12 +240,10 @@ try {
   assert.match(warnings.at(-1), /0 published advisories/u);
 
   // An empty snapshot is not a last-good fallback for an empty live result.
-  const emptySnapshotPath = join(tempDir, 'empty-snapshot.json');
-  await writeFile(emptySnapshotPath, JSON.stringify({ advisories: [] }), 'utf8');
   await assert.rejects(
     () =>
       loadSecurityAdvisories({
-        snapshotPath: emptySnapshotPath,
+        loadSnapshot: async () => ({ advisories: [] }),
         fetchFn: async () => makeResponse([]),
       }),
     /no non-empty fallback snapshot exists/u,
@@ -259,7 +253,9 @@ try {
   await assert.rejects(
     () =>
       loadSecurityAdvisories({
-        snapshotPath: join(tempDir, 'missing.json'),
+        loadSnapshot: async () => {
+          throw new Error('no snapshot');
+        },
         fetchFn: async () => makeResponse([], { status: 503, statusText: 'Service Unavailable' }),
       }),
     /Failed to load Orbit security advisories: GitHub advisories API returned HTTP 503/u,
@@ -268,14 +264,22 @@ try {
   await assert.rejects(
     () =>
       loadSecurityAdvisories({
-        snapshotPath,
+        loadSnapshot,
         fallbackToSnapshot: false,
         fetchFn: async () => makeResponse([]),
       }),
     /0 published advisories while previous snapshot held 1/u,
   );
-} finally {
-  await rm(tempDir, { recursive: true, force: true });
+
+  // The tracked list is the default, with no snapshot given
+  const stored = await loadSecurityAdvisories({
+    logger,
+    fetchFn: async () => makeResponse([], { status: 403, statusText: 'rate limit exceeded' }),
+  });
+  assert.deepEqual(
+    stored.map((advisory) => advisory.ghsaId).sort(),
+    trackedSnapshot.advisories.map((advisory) => advisory.ghsa_id).sort(),
+  );
 }
 
 // 4. Atom feed rendering & XML escaping

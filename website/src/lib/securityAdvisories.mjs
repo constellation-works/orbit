@@ -1,6 +1,3 @@
-import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { defineHastPlugin, markdownToHtml } from 'satteri';
 import { inlineCodeWrap } from '../../plugins/inline-code.mjs';
 
@@ -9,13 +6,6 @@ export const GITHUB_ADVISORIES_API_URL =
 export const SECURITY_POLICY_REPORT_URL =
   'https://github.com/constellation-works/orbit/security/advisories/new';
 export const SITE_ORIGIN = 'https://orbit-cli.com';
-
-const DEFAULT_SNAPSHOT_PATH = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'data',
-  'security-advisories.json',
-);
 
 const GHSA_RE = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i;
 const SAFE_LINK_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
@@ -524,30 +514,24 @@ export async function fetchPublishedAdvisoriesFromGitHub({
   return validateAndFilterRawAdvisories(allRecords);
 }
 
-async function readSnapshotFile(snapshotPath) {
-  if (!snapshotPath) return null;
-  let text;
-  try {
-    text = await readFile(snapshotPath, 'utf8');
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return null;
-    throw new Error(`Unable to read advisory snapshot at ${snapshotPath}: ${error.message}`);
+/**
+ * The tracked last-good snapshot. Imported, not read by path, so that the
+ * build bundles it: the built module no longer sits beside `src/data`.
+ */
+async function importStoredSnapshot() {
+  const stored = await import('../data/security-advisories.json', { with: { type: 'json' } });
+  return stored.default;
+}
+
+/** A snapshot's advisories and the day they were fetched. */
+function readSnapshot(snapshot) {
+  if (!isPlainObject(snapshot) || !Array.isArray(snapshot.advisories)) {
+    throw new Error('Advisory snapshot has an unexpected structure');
   }
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`Invalid JSON in advisory snapshot ${snapshotPath}: ${error.message}`);
-  }
-  const rawList = Array.isArray(parsed)
-    ? parsed
-    : isPlainObject(parsed) && Array.isArray(parsed.advisories)
-      ? parsed.advisories
-      : null;
-  if (!rawList) {
-    throw new Error(`Advisory snapshot ${snapshotPath} has an unexpected structure`);
-  }
-  return validateAndFilterRawAdvisories(rawList);
+  return {
+    advisories: validateAndFilterRawAdvisories(snapshot.advisories),
+    fetchedOn: formatIsoDate(snapshot.fetchedAt) ?? 'an unknown date',
+  };
 }
 
 /**
@@ -569,15 +553,18 @@ export async function loadSecurityAdvisories(options = {}) {
     const {
       apiUrl = GITHUB_ADVISORIES_API_URL,
       fetchFn = globalThis.fetch,
-      snapshotPath = DEFAULT_SNAPSHOT_PATH,
+      loadSnapshot = importStoredSnapshot,
       fallbackToSnapshot = true,
       logger = console,
     } = options;
 
     let snapshotRaw = null;
+    let snapshotFetchedOn = null;
     let snapshotError = null;
     try {
-      snapshotRaw = await readSnapshotFile(snapshotPath);
+      ({ advisories: snapshotRaw, fetchedOn: snapshotFetchedOn } = readSnapshot(
+        await loadSnapshot(),
+      ));
     } catch (error) {
       snapshotError = error;
     }
@@ -598,7 +585,7 @@ export async function loadSecurityAdvisories(options = {}) {
     } catch (fetchError) {
       if (fallbackToSnapshot && snapshotRaw && snapshotRaw.length > 0) {
         logger?.warn?.(
-          `[security-advisories] Live fetch failed (${fetchError.message}); using last-good generated snapshot.`,
+          `[security-advisories] Live fetch failed (${fetchError.message}); using last-good snapshot of ${snapshotFetchedOn}.`,
         );
         return await normalizeAndSortAdvisories(snapshotRaw);
       }
