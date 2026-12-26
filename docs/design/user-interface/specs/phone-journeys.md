@@ -127,6 +127,11 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     (health checks, log lines, the host on an Attention row), a figure's label,
     and the wide tables and diffs of Reliability, Forecast, incident evidence
     and scripts, which scroll in their own box.
+14. The last pages answer first, with one line of facts (built: Incidents and
+    Frictions open on their lists, with one line of the counts that are not zero and
+    the filters behind one button; an event is a sentence and one line; a script's
+    labels stand beside their values; a drain's warnings follow its steps; Fleet
+    says in one sentence that this dashboard cannot change hosts).
 
 ## Task References
 

@@ -21,10 +21,13 @@
 
 import { currentHostToken, incidentClassLabel, INCIDENT_CLASS_TITLES, auditActorLabel, el, fetchJson, syncNodes, getWindow, setWindow, notifyScopeChange, DASHBOARD_WINDOWS, getWorkspace, getHost, getWorkspaceRevision, onWorkspaceChange, formatAge, formatDateTime, bindRunLink, bindTaskLink, makeCopyButton, truncate } from './common.js';
 import { navigateToDrilldown } from './audit.js';
+import { createFilterFold } from './filter-fold.js';
 
 const $ = (id) => document.getElementById(id);
 
 const CLASS_ORDER = ["unexpected", "expected", "denied", "diagnostic", "deferred"];
+// The class counts share one line on a phone, under these names.
+const CLASS_SHORT = { unexpected: "failures", expected: "refusals", denied: "denials", diagnostic: "diagnostics", deferred: "deferred" };
 const CLASS_NAMES = {
   unexpected: "Unexpected failure",
   expected: "Expected refusal",
@@ -57,6 +60,8 @@ const GROUP_MODES = [["cause", "By cause"], ["signature", "By signature"]];
 let incidentClass = "unexpected";
 let windowOverride = null;
 let searchQuery = "";
+// On a phone the window and the grouping fold behind one button in the header.
+let filterFold = null;
 let groupMode = "cause";
 let selectedKey = null;
 let signaturesExpanded = false;
@@ -504,7 +509,7 @@ function axisNode(axis, parts, className) {
 function windowSegmentsNode() {
   const current = getIncidentWindow();
   const values = INCIDENT_WINDOWS.includes(current) ? INCIDENT_WINDOWS : [...INCIDENT_WINDOWS, current];
-  const group = el("div", { class: "mx-seg", role: "group", "aria-label": "Time window" });
+  const group = el("div", { class: "mx-seg", role: "group", "aria-label": "Time window", id: "incident-window", "data-fold-region": "" });
   for (const value of values) {
     const on = value === current;
     const help = `Show incidents ${windowPhrase(value)}`;
@@ -539,8 +544,19 @@ export function renderIncidentWindowHeader(visible) {
   }
   if (!slot) return;
   slot.hidden = !visible;
-  syncNodes(slot, visible ? [windowSegmentsNode()] : []);
+  syncNodes(slot, visible ? [foldButtonNode(), windowSegmentsNode()] : []);
   settle(slot);
+}
+
+// The button stands with the window control, so it is there while a read is
+// running or has failed.
+function foldButtonNode() {
+  filterFold ??= createFilterFold($("diagnostics-panel"));
+  filterFold.summarize([getIncidentWindow(), GROUP_MODES.find(([mode]) => mode === groupMode)[1].toLowerCase()]);
+  const button = filterFold.button(["incident-window", "incident-modes"]);
+  button.dataset.key = "incident-fold";
+  button.dataset.hash = "incident-fold";
+  return button;
 }
 
 function selectWindow(value) {
@@ -590,12 +606,14 @@ function classTilesNode(payload, window) {
       el("span", { class: "stat-tile-label" }, [
         el("span", { class: "incident-dot", "aria-hidden": "true" }),
         el("span", { class: "stat-tile-label-text", text: INCIDENT_CLASS_TITLES[key] }),
+        el("span", { class: "incident-tile-short", text: CLASS_SHORT[key] }),
       ]),
       el("span", { class: "stat-tile-figure", text: number(incidents) }),
       el("span", { class: "stat-tile-compare", text: `${plural(events, "event")} · ${plural(runs, "run")}` }),
       key === "diagnostic" ? el("span", { class: "stat-tile-note", text: "excluded from tool rates" }) : null,
     ]);
     tile.dataset.class = key;
+    if (incidents === 0) tile.dataset.zero = "";
     tile.addEventListener("click", () => selectClass(key));
     row.appendChild(tile);
   }
@@ -784,7 +802,7 @@ function ensureLayout(body) {
   search.addEventListener("input", () => { searchQuery = search.value; rerender(); });
   const searchLabel = el("label", { class: "visually-hidden", text: "Filter incidents" });
   searchLabel.htmlFor = "incident-search";
-  const modes = el("div", { class: "mx-seg mx-seg-wrap incident-modes", role: "group", "aria-label": "Group rows" });
+  const modes = el("div", { class: "mx-seg mx-seg-wrap incident-modes", role: "group", "aria-label": "Group rows", id: "incident-modes", "data-fold-region": "" });
   const modeButtons = GROUP_MODES.map(([mode, text]) => {
     const button = el("button", { class: "mx-seg-btn", type: "button", text });
     button.dataset.mode = mode;
@@ -1239,6 +1257,17 @@ export function renderIncidents(payload, ctx = {}, { interactive = false } = {})
     class: "incident-list-count",
     text: pending ? "" : ` ${plural(visible.length, "signature")}${visible.length === groups.length ? "" : ` of ${groups.length}`}${byCause ? ` in ${plural(causeCount(groups, visible), "cause")}` : ""}`,
   }));
+  // A phone's class counts have no room for the events and runs behind them, so
+  // the list's heading says them for the class on screen.
+  const category = (payload.failure_categories || {})[incidentClass] || {};
+  const events = asCount(category.raw_events ?? (payload.raw_events_by_class || {})[incidentClass]);
+  const runs = asCount(category.affected_runs ?? (payload.affected_runs_by_class || {})[incidentClass]);
+  if (!pending && events > 0) {
+    view.heading.appendChild(el("span", {
+      class: "incident-list-facts",
+      text: ` · ${plural(events, "event")} · ${plural(runs, "run")}${incidentClass === "diagnostic" ? " · excluded from tool rates" : ""}`,
+    }));
+  }
   for (const button of view.modeButtons) {
     const on = button.dataset.mode === groupMode;
     button.className = `mx-seg-btn${on ? " on" : ""}`;

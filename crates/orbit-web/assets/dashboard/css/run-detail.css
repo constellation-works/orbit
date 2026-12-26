@@ -111,6 +111,8 @@ a.failure-id-link:focus-visible {
   margin-bottom: var(--space-6);
 }
 .child-dispatch-notice strong { color: var(--fg); }
+/* A notice is prose, in the page's type. */
+.child-dispatch-notice, .settlement-remedy { font-family: var(--font-sans); }
 .child-dispatch-row {
   display: flex;
   flex-wrap: wrap;

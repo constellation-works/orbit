@@ -56,6 +56,8 @@ let ganttDrawnWidth = 0;
 // On a phone the timeline is one row until it is opened.
 let timelineOpen = false;
 const PHONE_LAYOUT = window.matchMedia("(max-width: 760px)");
+// The warnings change places with the steps.
+PHONE_LAYOUT.addEventListener?.("change", () => { if (activeRunDetail) renderRunDetailMeta(); });
 
 let _runDetailCtx = null;
 
@@ -288,6 +290,7 @@ export function renderRunDetailEmpty(message, { preserveFeedback = true, failure
     el("div", { class: "icon", text: "✧" }),
     el("div", { class: "text", text: message }),
   ]), ...(feedback ? [feedback] : [])]);
+  $("run-detail-warnings")?.replaceChildren();
   const facts = $("run-detail-facts");
   if (facts) facts.replaceChildren();
   const title = $("run-detail-title");
@@ -406,14 +409,18 @@ export function renderRunDetailMeta() {
   const leaves = Array.isArray(detail.claimed_leaves) ? detail.claimed_leaves : [];
   // What the run is waiting for or warns about comes with the outcome, above
   // the steps. The facts and the lists follow the steps.
+  // On a phone the steps come first and the warnings follow them; what stopped
+  // a run is in its outcome, which stays on top.
+  const warnings = [buildRequestsHeld(detail), buildPassWarning(run), buildPilotWarning(run)].filter(Boolean);
+  const below = PHONE_LAYOUT.matches;
   wrap.append(...[
     buildRunOutcome(run, steps, { openStep: openRunStep }),
     buildDrainCancel(run, leaves),
-    buildRequestsHeld(detail),
-    buildPassWarning(run),
-    buildPilotWarning(run),
+    ...(below ? [] : warnings),
   ].filter(Boolean));
   syncNodes(meta, [wrap, feedback]);
+  const after = $("run-detail-warnings");
+  if (after) syncNodes(after, below ? warnings : []);
   const facts = $("run-detail-facts");
   if (facts) syncNodes(facts, [
     grid,

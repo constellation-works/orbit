@@ -1120,3 +1120,22 @@ td .rel-rate { font-size: var(--text-sm); }
 @media (max-width: 600px) {
   .attention-fact { grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-6); }
 }
+
+/* Health › Incidents on a phone: the list comes first. The window and grouping
+   fold behind one button, and the class counts are one line of the classes that
+   have any. */
+.incident-tile-short, .incident-list-facts { display: none; }
+@media (max-width: 760px) {
+  #diagnostics-panel > header { flex-wrap: wrap; }
+  #diag-window:not([hidden]) { display: contents; }
+  #diag-window > .chip.filter-fold { flex: 1 1 0; }
+  #diag-window > .mx-seg { margin-left: auto; }
+  .incident-classes .stat-tiles-row { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+  .incident-classes .stat-tile { flex-direction: row; align-items: center; gap: var(--space-6); min-height: 44px; padding: 0 var(--space-12); }
+  .incident-classes .stat-tile[data-zero] { display: none; }
+  .incident-classes .stat-tile-figure { font-size: var(--text-md); line-height: 1; }
+  .incident-classes :is(.stat-tile-label-text, .stat-tile-compare, .stat-tile-note) { display: none; }
+  .incident-classes .incident-tile-short { display: inline; }
+  .incident-classes:not(:has(.stat-tile:not([data-zero]), .incident-scan-note)) { display: none; }
+  .incident-list-facts { display: inline; color: var(--fg-mute); font: 400 var(--text-sm) var(--font-mono); }
+}
