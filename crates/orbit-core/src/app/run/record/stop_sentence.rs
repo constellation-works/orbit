@@ -26,12 +26,20 @@ use super::{
     ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE, WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE,
     WORKER_RESOURCE_LIMIT_ERROR_CODE, WORKER_TERMINATED_ERROR_CODE,
 };
+use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
 /// What stopped `run`, in one plain sentence, from the step that explains its
 /// end. `None` when that step's code is not one Orbit defines.
 pub(crate) fn run_stop_sentence(run: &JobRun) -> Option<String> {
     let step = run_error_step(run)?;
+    stop_sentence(step.error_code.as_deref(), step.error_message.as_deref())
+}
+
+/// What stopped one audit-trail step attempt, from the code its finishing
+/// event recorded. `None` when it recorded none, or one Orbit does not define.
+#[must_use]
+pub fn audit_step_error_sentence(step: &RunAuditStep) -> Option<String> {
     stop_sentence(step.error_code.as_deref(), step.error_message.as_deref())
 }
 

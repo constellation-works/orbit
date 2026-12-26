@@ -828,9 +828,10 @@ fn an_implementer_blocker_ends_implement_one_without_recovery() {
     let finished_blocked = has_event(&events, |kind| {
         matches!(
             kind,
-            V2AuditEventKind::StepFinished { step_id, outcome, error_message, .. }
+            V2AuditEventKind::StepFinished { step_id, outcome, error_message, error_code, .. }
                 if step_id == "implement_one"
                     && outcome == "failed"
+                    && error_code.as_deref() == Some("task_blocked_by_agent")
                     && error_message.as_deref().is_some_and(|message| {
                         message.contains(marker) && message.contains("kind=environment")
                     })
@@ -1265,9 +1266,14 @@ fn leaf_completion_records_file_and_store_waits_without_leaking_between_steps() 
             if let V2AuditEventKind::StepFinished {
                 step_id,
                 lock_wait_ms,
+                outcome,
+                error_code,
                 ..
             } = event.kind
             {
+                if outcome == "success" {
+                    assert_eq!(error_code, None, "{step_id} succeeded");
+                }
                 finished.insert(step_id, lock_wait_ms);
             }
         }

@@ -169,6 +169,7 @@ pub(crate) use standing_drain::{
 pub(in crate::app::run) use state_write::{RunStateCreation, update_or_create_run_state};
 pub(crate) use state_write::{ensure_run_not_terminal, terminal_run_error};
 pub(crate) use step_recovery::{recovery_run_descends_from, validate_step_recovery_mutation};
+pub use stop_sentence::audit_step_error_sentence;
 pub(crate) use stop_sentence::run_stop_sentence;
 pub use types::{
     JobRunCancelOutcome, JobRunCancelResult, JobRunCancelResultProfile, JobRunListParams,
