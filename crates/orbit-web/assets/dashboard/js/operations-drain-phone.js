@@ -186,19 +186,25 @@ function flightRow(run, workspaceId) {
 // often and however late it is drawn.
 const arrivedAt = new WeakMap();
 
-/// Note that `payload` has just arrived.
-export function noteDrainAnswer(payload) {
-  if (payload && !arrivedAt.has(payload)) arrivedAt.set(payload, new Date().toISOString());
+// What is held for the card and state a read is for: the runs only when they are its own.
+const knownFor = read => facts.key === read.key ? facts : emptyFacts(read.key);
+
+/// Note that `payload` has just arrived for `scope`'s card. What it says is the
+/// last known for that card, for a later read that does not answer. The desktop
+/// never draws the sentence, so this is where that is kept. A redraw keeps the
+/// arrival it had.
+export function noteDrainAnswer(payload, scope) {
+  if (!payload || arrivedAt.has(payload)) return;
+  const at = new Date().toISOString();
+  arrivedAt.set(payload, at);
+  const read = readScope(payload, scope);
+  lastSaid = { card: read.card, state: stateWords(payload, knownFor(read)).state, at };
 }
 
-// The sentence from what is held for this card and state, which it remembers
-// for a later read that does not answer.
+// The sentence from what is held for this card and state.
 function say(payload, scope) {
-  const read = readScope(payload, scope);
-  const known = facts.key === read.key ? facts : emptyFacts(read.key);
-  const words = sentence(payload, known);
-  lastSaid = { card: read.card, state: words.state, at: arrivedAt.get(payload) };
-  return { words, known };
+  const known = knownFor(readScope(payload, scope));
+  return { words: sentence(payload, known), known };
 }
 
 /// The words the card leads with, for a view that says how the drain is.

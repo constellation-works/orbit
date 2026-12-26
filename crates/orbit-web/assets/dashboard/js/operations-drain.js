@@ -793,7 +793,7 @@ function renderUnreachableDrain(payload) {
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;
-  noteDrainAnswer(payload);
+  noteDrainAnswer(payload, scope);
   tellDrainListeners({ payload, scope });
   if (payload?.host_unreachable) {
     operationsState.lastAutoDrain = payload;
