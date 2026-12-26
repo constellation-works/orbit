@@ -510,4 +510,107 @@ impl TaskRegistryStore {
         self.indexed_task_selection(partition_id, &filter, false, None)
             .map(|selection| selection.rows.into_iter().map(|row| row.task_id).collect())
     }
+
+    /// Rebuild workspace index rows from `envelopes`, replacing only tasks for
+    /// which `should_replace(task_id)` returns `true` inside the SQLite write
+    /// transaction.
+    ///
+    /// Tasks for which `should_replace` returns `false` keep their existing
+    /// `task_bundle_index`, `task_bundle_tags` and `task_bundle_relations` rows
+    /// untouched, while relation validation runs against the replacement set
+    /// together with any retained rows. Orphan rows for task ids no longer
+    /// registered to `partition_id` are still removed.
+    pub(crate) fn replace_workspace_task_indexes_if<F>(
+        &self,
+        partition_id: &str,
+        envelopes: &[TaskEnvelopeV2],
+        mut should_replace: F,
+    ) -> Result<(), OrbitError>
+    where
+        F: FnMut(&str) -> bool,
+    {
+        let partition_id = validate_partition_id(partition_id)?;
+        for envelope in envelopes {
+            envelope.validate()?;
+        }
+
+        self.db.write(|tx| {
+            let registered = task_ids_for_workspace(tx, &partition_id)?;
+            let requested = envelopes
+                .iter()
+                .map(|envelope| envelope.id.clone())
+                .collect::<BTreeSet<_>>();
+            if registered != requested {
+                return Err(OrbitError::Store(format!(
+                    "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
+                    partition_id, registered, requested
+                )));
+            }
+
+            let to_replace = envelopes
+                .iter()
+                .filter(|envelope| should_replace(&envelope.id))
+                .cloned()
+                .collect::<Vec<_>>();
+
+            tx.execute(
+                "DELETE FROM task_bundle_tags
+                 WHERE workspace_id = ?1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM task_bundle_bindings b
+                       WHERE b.task_id = task_bundle_tags.task_id
+                         AND b.workspace_id = ?1
+                   )",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+            tx.execute(
+                "DELETE FROM task_bundle_relations
+                 WHERE workspace_id = ?1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM task_bundle_bindings b
+                       WHERE b.task_id = task_bundle_relations.source_task_id
+                         AND b.workspace_id = ?1
+                   )",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+            tx.execute(
+                "DELETE FROM task_bundle_index
+                 WHERE workspace_id = ?1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM task_bundle_bindings b
+                       WHERE b.task_id = task_bundle_index.task_id
+                         AND b.workspace_id = ?1
+                   )",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+
+            validate_replacement_relations(tx, &partition_id, &to_replace)?;
+
+            if !to_replace.is_empty() {
+                let mut delete_tags = tx
+                    .prepare_cached("DELETE FROM task_bundle_tags WHERE task_id = ?1")
+                    .map_err(sqlite_store_error)?;
+                let mut delete_relations = tx
+                    .prepare_cached("DELETE FROM task_bundle_relations WHERE source_task_id = ?1")
+                    .map_err(sqlite_store_error)?;
+                for envelope in &to_replace {
+                    delete_tags
+                        .execute([&envelope.id])
+                        .map_err(sqlite_store_error)?;
+                    delete_relations
+                        .execute([&envelope.id])
+                        .map_err(sqlite_store_error)?;
+                }
+
+                let mut writer = TaskIndexWriter::prepare(tx)?;
+                for envelope in &to_replace {
+                    writer.write(&partition_id, envelope)?;
+                }
+            }
+            Ok(())
+        })
+    }
 }
