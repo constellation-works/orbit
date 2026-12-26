@@ -261,12 +261,17 @@ typed record, never from the words of a reason, and is absent without one:
 | Part | Kinds | Record |
 |---|---|---|
 | `blocker_kind` | `blocked` | the kind of the blocker the implementer declared for the current block |
-| `dependencies` | `blocked` | each unfinished dependency as `{task_id, title?}`, judged as admission judges it |
-| `duplicate_of` | `pilot_hold` with `detail.hold` `pilot_duplicate` | the task the pilot's assessment names, as `{task_id, title?}` |
+| `dependencies` | `blocked` | each unfinished dependency as `{task_id, title?, workspace_id?}`, judged as admission judges it |
+| `duplicate_of` | `pilot_hold` with `detail.hold` `pilot_duplicate` | the task the pilot's assessment names, as `{task_id, title?, workspace_id?}` |
 | `decision_id` | `blocked`, `pilot_hold` | the open request folded into the item |
 
-`title` is given for a task that is still open. A blocker's kind names no particular thing, so
-two items of one kind are not known to wait for the same one.
+A named task may belong to another registered workspace of the same host, as a dependency may.
+`title` is given for a task that is still open, in whichever workspace; it is also absent where
+the task's record cannot be read. `workspace_id` is given only where the task belongs to another
+workspace than the item's, and is the id that reads it (`--workspace`). A task id is one task on
+a host, so items of different workspaces that name the same `task_id` wait for the same task.
+A blocker's kind names no particular thing, so two items of one kind are not known to wait for
+the same one.
 
 In `answers`, `changes` says whether choosing the answer changes anything beyond recording it: a
 block-triage answer changes something only when it carries an option, and rejecting a resident

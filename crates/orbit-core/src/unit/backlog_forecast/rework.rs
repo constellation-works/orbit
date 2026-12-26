@@ -144,6 +144,116 @@ pub(super) struct RegressionRework {
 }
 
 impl RegressionRework {
+    /// The item's pool is drawable and either no unsupported fix belongs to
+    /// it or its gaps are bounded.
+    pub(super) fn history_supported(&self, index: usize) -> bool {
+        !self.pools[index].is_empty()
+            && (self.pool_gaps[index].is_empty() || self.history_bounded(index))
+    }
+
+    /// The item's pool holds gaps, but has at least
+    /// [`model::MIN_CELL_SAMPLES`] bundles and at most
+    /// [`MAX_BOUNDED_GAP_SHARE`] of its fix observations are gaps, so its
+    /// adjusted totals are reported with a `bounded_gap` qualifier instead of
+    /// withheld. The gaps are disclosed, never counted as zero rework.
+    pub(super) fn history_bounded(&self, index: usize) -> bool {
+        let gaps = self.pool_gaps[index].len();
+        gaps > 0
+            && self.pools[index].len() >= model::MIN_CELL_SAMPLES
+            && gaps as f64 / (gaps + self.pool_fixes[index]) as f64 <= MAX_BOUNDED_GAP_SHARE
+    }
+
+    /// The bounded-gap qualifier over `members`' bounded pools: the distinct
+    /// gaps and drawable fixes in them, the gaps' share and reasons; null
+    /// when no member samples a bounded pool.
+    pub(super) fn member_bounded_gap(&self, members: &[usize]) -> Value {
+        let bounded: Vec<usize> = members
+            .iter()
+            .copied()
+            .filter(|index| self.history_bounded(*index))
+            .collect();
+        if bounded.is_empty() {
+            return Value::Null;
+        }
+        let gaps: BTreeSet<usize> = bounded
+            .iter()
+            .flat_map(|index| self.pool_gaps[*index].iter().copied())
+            .collect();
+        let fixes = bounded
+            .iter()
+            .flat_map(|index| self.pools[*index].iter())
+            .flat_map(|bundle| self.bundles[*bundle].fixes.iter().map(|fix| fix.donor))
+            .collect::<BTreeSet<usize>>()
+            .len();
+        let share = gaps.len() as f64 / (gaps.len() + fixes) as f64;
+        json!({
+            "tasks": bounded.len(),
+            "gaps": gaps.len(),
+            "drawn_fixes": fixes,
+            "gap_share": (share * 1000.0).round() / 1000.0,
+            "max_gap_share": MAX_BOUNDED_GAP_SHARE,
+            "by_reason": self.gap_counts(gaps.into_iter()),
+        })
+    }
+
+    /// Gaps relevant to any of `members`' pools, counted once by reason.
+    pub(super) fn member_gaps(&self, members: &[usize]) -> Value {
+        let relevant: BTreeSet<usize> = members
+            .iter()
+            .flat_map(|index| self.pool_gaps[*index].iter().copied())
+            .collect();
+        self.gap_counts(relevant.into_iter())
+    }
+
+    pub(super) fn regression_inputs_supported(&self, included: &[bool]) -> bool {
+        included
+            .iter()
+            .take(self.probabilities.len())
+            .enumerate()
+            .all(|(index, included)| {
+                !included || (self.probabilities[index].is_some() && self.history_supported(index))
+            })
+    }
+
+    pub(super) fn regression_history_report(&self) -> Value {
+        json!({
+            "generation_limit": 1,
+            "missing_fix_history": self.gaps.len(),
+            "missing_by_reason": self.gap_counts(0..self.gaps.len()),
+            "recovered_footprints": self.donors.iter().filter(|donor| donor.recovered).count(),
+            "recovered_in_origin_review": self.in_origin_review,
+            "max_bounded_gap_share": MAX_BOUNDED_GAP_SHARE,
+            "excluded": {
+                "origin_absent": self.excluded_links.get("origin_absent").copied().unwrap_or(0),
+                "origin_not_completed": self
+                    .excluded_links
+                    .get("origin_not_completed")
+                    .copied()
+                    .unwrap_or(0),
+            },
+            "history_fixes": self
+                .donors
+                .iter()
+                .filter(|d| d.task.relations.iter()
+                    .any(|l| l.relation_type == TaskRelationType::RegressionFrom))
+                .count(),
+            "history_bundles": self.bundles.len(),
+            "history_thin": self.bundles.len() < model::MIN_CELL_SAMPLES,
+        })
+    }
+
+    fn gap_counts(&self, gaps: impl Iterator<Item = usize>) -> Value {
+        let mut counts: serde_json::Map<String, Value> = FixGap::ALL
+            .iter()
+            .map(|reason| (reason.key().to_string(), json!(0)))
+            .collect();
+        for gap in gaps {
+            let key = self.gaps[gap].reason.key();
+            counts[key] = json!(counts[key].as_u64().unwrap_or(0) + 1);
+        }
+        Value::Object(counts)
+    }
+
     /// Construct bundles from distinct measured fixes; links to multiple
     /// culprits retain one donor identity for per-scenario deduplication.
     /// Every fix completed in the lookback is classified first, and each
@@ -306,107 +416,6 @@ impl RegressionRework {
             };
             self.gaps.push(HistoryGap { reason, origins });
         }
-    }
-
-    /// The item's pool is drawable and either no unsupported fix belongs to
-    /// it or its gaps are bounded.
-    pub(super) fn history_supported(&self, index: usize) -> bool {
-        !self.pools[index].is_empty()
-            && (self.pool_gaps[index].is_empty() || self.history_bounded(index))
-    }
-
-    /// The item's pool holds gaps, but has at least
-    /// [`model::MIN_CELL_SAMPLES`] bundles and at most
-    /// [`MAX_BOUNDED_GAP_SHARE`] of its fix observations are gaps, so its
-    /// adjusted totals are reported with a `bounded_gap` qualifier instead of
-    /// withheld. The gaps are disclosed, never counted as zero rework.
-    pub(super) fn history_bounded(&self, index: usize) -> bool {
-        let gaps = self.pool_gaps[index].len();
-        gaps > 0
-            && self.pools[index].len() >= model::MIN_CELL_SAMPLES
-            && gaps as f64 / (gaps + self.pool_fixes[index]) as f64 <= MAX_BOUNDED_GAP_SHARE
-    }
-
-    /// The bounded-gap qualifier over `members`' bounded pools: the distinct
-    /// gaps and drawable fixes in them, the gaps' share and reasons; null
-    /// when no member samples a bounded pool.
-    pub(super) fn member_bounded_gap(&self, members: &[usize]) -> Value {
-        let bounded: Vec<usize> = members
-            .iter()
-            .copied()
-            .filter(|index| self.history_bounded(*index))
-            .collect();
-        if bounded.is_empty() {
-            return Value::Null;
-        }
-        let gaps: BTreeSet<usize> = bounded
-            .iter()
-            .flat_map(|index| self.pool_gaps[*index].iter().copied())
-            .collect();
-        let fixes = bounded
-            .iter()
-            .flat_map(|index| self.pools[*index].iter())
-            .flat_map(|bundle| self.bundles[*bundle].fixes.iter().map(|fix| fix.donor))
-            .collect::<BTreeSet<usize>>()
-            .len();
-        let share = gaps.len() as f64 / (gaps.len() + fixes) as f64;
-        json!({
-            "tasks": bounded.len(),
-            "gaps": gaps.len(),
-            "drawn_fixes": fixes,
-            "gap_share": (share * 1000.0).round() / 1000.0,
-            "max_gap_share": MAX_BOUNDED_GAP_SHARE,
-            "by_reason": self.gap_counts(gaps.into_iter()),
-        })
-    }
-
-    /// Gaps relevant to any of `members`' pools, counted once by reason.
-    pub(super) fn member_gaps(&self, members: &[usize]) -> Value {
-        let relevant: BTreeSet<usize> = members
-            .iter()
-            .flat_map(|index| self.pool_gaps[*index].iter().copied())
-            .collect();
-        self.gap_counts(relevant.into_iter())
-    }
-
-    fn gap_counts(&self, gaps: impl Iterator<Item = usize>) -> Value {
-        let mut counts: serde_json::Map<String, Value> = FixGap::ALL
-            .iter()
-            .map(|reason| (reason.key().to_string(), json!(0)))
-            .collect();
-        for gap in gaps {
-            let key = self.gaps[gap].reason.key();
-            counts[key] = json!(counts[key].as_u64().unwrap_or(0) + 1);
-        }
-        Value::Object(counts)
-    }
-
-    pub(super) fn regression_inputs_supported(&self, included: &[bool]) -> bool {
-        included
-            .iter()
-            .take(self.probabilities.len())
-            .enumerate()
-            .all(|(index, included)| {
-                !included || (self.probabilities[index].is_some() && self.history_supported(index))
-            })
-    }
-
-    pub(super) fn regression_history_report(&self) -> Value {
-        json!({
-            "generation_limit": 1,
-            "missing_fix_history": self.gaps.len(),
-            "missing_by_reason": self.gap_counts(0..self.gaps.len()),
-            "recovered_footprints": self.donors.iter().filter(|donor| donor.recovered).count(),
-            "recovered_in_origin_review": self.in_origin_review,
-            "max_bounded_gap_share": MAX_BOUNDED_GAP_SHARE,
-            "excluded": {
-                "origin_absent": self.excluded_links.get("origin_absent").copied().unwrap_or(0),
-                "origin_not_completed": self.excluded_links.get("origin_not_completed").copied().unwrap_or(0),
-            },
-            "history_fixes": self.donors.iter().filter(|d| d.task.relations.iter().any(|l| l.relation_type == TaskRelationType::RegressionFrom)).count(),
-            "history_bundles": self.bundles.len(),
-            "history_thin": self.bundles.len() < model::MIN_CELL_SAMPLES,
-        })
     }
 }
 

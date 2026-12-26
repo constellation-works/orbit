@@ -68,7 +68,7 @@ pub(super) enum InheritedRoute {
 }
 
 /// A refresh the pass decided to start.
-pub(in crate::app::run::pr_repair) struct InheritedRefresh {
+pub(in crate::app::run::resume::pr_repair) struct InheritedRefresh {
     pub(super) task_id: String,
     pub(super) status: TaskStatus,
     pub(super) pr_number: String,
@@ -86,7 +86,7 @@ pub(in crate::app::run::pr_repair) struct InheritedRefresh {
 
 impl InheritedRefresh {
     /// The decided refresh, before it starts.
-    pub(in crate::app::run::pr_repair) fn summary(&self, run: &JobRun) -> Value {
+    pub(in crate::app::run::resume::pr_repair) fn summary(&self, run: &JobRun) -> Value {
         json!({
             "task_id": self.task_id,
             "source_run_id": run.run_id,
@@ -162,7 +162,7 @@ struct RefreshIdentity {
 }
 
 /// Whether `history` records any failure as inherited from the base.
-pub(in crate::app::run::pr_repair) fn records_inherited_failure(
+pub(in crate::app::run::resume::pr_repair) fn records_inherited_failure(
     history: &[TaskHistoryEntry],
 ) -> bool {
     history.iter().any(|entry| {
@@ -261,7 +261,7 @@ pub(super) fn inherited_route(
 /// Start `refresh` of `run`'s pull request: re-check that the task has not
 /// moved and nothing of it started, reserve the head and base tip, then
 /// refresh through the audited operation and record its outcome.
-pub(in crate::app::run::pr_repair) fn start_inherited_refresh(
+pub(in crate::app::run::resume::pr_repair) fn start_inherited_refresh(
     rt: &Run,
     run: &JobRun,
     authority: &RepairAuthority<'_>,

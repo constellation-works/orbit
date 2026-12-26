@@ -116,7 +116,7 @@ Other crates reach VCS only through the names the [crate root](../../crates/orbi
 
 ### Recovery callbacks
 
-The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callbacks are in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` and seven modules in `crates/orbit-core/src/adapter/engine_host/runtime_host/`: `activity_tools`, `auto_task`, `checkpoints`, `crew`, `invocation`, `recovery` and `recovery_evidence`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/final_recovery.rs) refuses that while the failed run is live and escalates instead.
+The engine calls `orbit-core` back through the `Recovery` trait while a run is still live. The callbacks are in `crates/orbit-core/src/adapter/engine_host/runtime_host/host/recovery.rs` and seven modules in `crates/orbit-core/src/adapter/engine_host/runtime_host/`: `activity_tools`, `auto_task`, `checkpoints`, `crew`, `invocation`, `recovery` and `recovery_evidence`. The guard refuses an import there that submits, resumes, replays or launches a run. If a recovery decides to resume a run, [the host](../../crates/orbit-core/src/app/run/resume/final_recovery.rs) refuses that while the failed run is live and escalates instead.
 
 ## RuntimeHost capability triples
 

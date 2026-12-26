@@ -47,8 +47,8 @@ approval.
 | Printed `git` recipes | 6: a review-repair cherry-pick, stale-branch recovery, a stranded candidate patch, `git worktree repair`, `git reset`, `git pull && make install` | `orbit-engine/.../vcs/candidate/publication.rs`, `orbit-types/.../delivery_refusal.rs`, `app/task/requeue/candidate.rs`, `app/update/channel.rs` | The two that are one line (`git worktree repair`, the source update) can be `free_form` acts Orbit raises itself. Recipes that need judgement between steps stay prose. A recipe Orbit prints often is a candidate for a shipped script |
 | Dashboard "Copy command" on a job card | 1 | `dashboard/js/operations-jobs.js` | A run button. The operator starts it, so it needs no request |
 | The fleet register drawer and its multi-host script | 2 | `dashboard/js/fleet-membership.js` | Stay copies. They run on a machine that may not have Orbit yet |
-| Printed `orbit script grant` commands | 7 lines | `app/doctor/script_grant.rs`, `app/run/script_step/step.rs` | The `script_grant` request's own button, as today, or "Grant and run" on a `script` act (§4.1) |
-| Printed `decision answer` commands | About 8 sites | `orbit-cli/src/output/config/payload.rs`, `app/resident/default_right.rs`, `app/run/script_step/grant_request.rs` | Drop the command and keep the request id. The card answers |
+| Printed `orbit script grant` commands | 7 lines | `app/doctor/script_grant.rs`, `app/run/pipeline/script_step/step.rs` | The `script_grant` request's own button, as today, or "Grant and run" on a `script` act (§4.1) |
+| Printed `decision answer` commands | About 8 sites | `orbit-cli/src/output/config/payload.rs`, `app/resident/default_right.rs`, `app/run/pipeline/script_step/grant_request.rs` | Drop the command and keep the request id. The card answers |
 | Skill text that tells an agent what to relay to the operator | 192 embedded files, not read line by line | `crates/orbit-core/assets/skills/` | The guidance changes from "ask the operator to run" to "raise an act" (§9, stage 2) |
 
 Core has no mail renderer. Mail text lives in the channel plugin, outside this repository.

@@ -5,8 +5,8 @@ use orbit_types::workflow::activity_job::{ScriptGrant, ScriptGrantLimits};
 use std::path::PathBuf;
 
 #[cfg(unix)]
-use crate::app::run::script_step::keep_declared_outputs;
-use crate::app::run::script_step::{script_env, script_launcher_env_from};
+use crate::app::run::pipeline::keep_declared_outputs;
+use crate::app::run::pipeline::{script_env, script_launcher_env_from};
 #[cfg(unix)]
 use crate::app::run::write_run_definition_snapshot;
 #[cfg(unix)]
@@ -291,7 +291,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
 #[test]
 #[cfg(unix)]
 fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
-    use crate::app::run::script_step::{ceiling_write_roots_or_message, council_masked_trees};
+    use crate::app::run::pipeline::{ceiling_write_roots_or_message, council_masked_trees};
     use orbit_config::CouncilCeiling;
     use orbit_types::workspace::{
         Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,

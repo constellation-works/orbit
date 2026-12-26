@@ -32,6 +32,14 @@ impl TaskV2Store {
         self.registered_task_with(id, Self::observe_task)
     }
 
+    /// [`Self::registered_task_workspace`] outside the commit boundary.
+    pub fn observe_registered_task_workspace(
+        &self,
+        id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.registered_task_workspace_bare(id)
+    }
+
     /// [`Self::task_envelopes_for_ids`] from the settled snapshot: one keyed
     /// envelope read per id, with no recovery. An id whose bundle is in
     /// flight or absent is left out.

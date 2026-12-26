@@ -90,6 +90,7 @@ function reviewSentence(detail) {
 /// The one task a stopped item waits for, where its record names exactly one:
 /// the task it duplicates, or its only unfinished dependency. A blocker's kind is
 /// no shared cause, as two blockers of one kind need not be the same thing.
+/// A task id is one task on a whole host, whichever workspaces wait for it.
 export function attentionCause(item) {
   if (item.kind !== "blocked" && item.kind !== "pilot_hold") return null;
   const duplicate = item.cause?.duplicate_of;
@@ -97,7 +98,7 @@ export function attentionCause(item) {
   const task = duplicate || (dependencies?.length === 1 ? dependencies[0] : null);
   if (!task?.task_id) return null;
   const relation = duplicate ? "duplicate" : "dependency";
-  return { key: `${relation}:${item.workspace?.id || ""}:${task.task_id}`, relation, task };
+  return { key: `${relation}:${item.host?.machine_id || ""}:${task.task_id}`, relation, task };
 }
 
 /// What `count` tasks with one cause say in one line.

@@ -369,7 +369,7 @@ pub(super) fn plan(
 
 /// The opening of `text` for a card: its first two sentences, at most 280
 /// characters.
-fn first_sentences(text: &str) -> &str {
+pub(in crate::app::task) fn first_sentences(text: &str) -> &str {
     let text = text.trim();
     let mut end = text.len();
     let mut sentences = 0;
