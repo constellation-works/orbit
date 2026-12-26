@@ -13,9 +13,11 @@ use crate::app::run::catalog::{
 };
 use crate::app::run::normalize_pipeline_wait_poll_interval;
 use crate::app::run::normalize_pipeline_wait_timeout;
+#[cfg(unix)]
+use crate::app::run::pipeline::wait_pipeline_runs_through_broker;
 use crate::app::run::pipeline::{
     PipelineWaitResult, pipeline_wait_runs_settled, record_pipeline_wait_started,
-    settle_pipeline_wait, wait_pipeline_runs_through_broker,
+    settle_pipeline_wait,
 };
 use crate::app::run::submit_catalog_job_run_with_priority;
 use crate::app::run::submit_child_pipeline_run;
