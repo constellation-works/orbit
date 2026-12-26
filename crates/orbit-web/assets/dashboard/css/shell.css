@@ -1370,6 +1370,15 @@ main {
   }
 }
 
+/* With the Events filters folded (filter-fold.js), the search and the fold
+   button take a row each, and the chips in the open fold are 44px high. */
+@media (max-width: 760px) {
+  #audit-events-controls > #audit-search { flex: 1 1 100%; height: 44px; }
+  #audit-scope-chips,
+  #audit-filter { flex-wrap: wrap; width: 100%; }
+  #audit-events-controls .chip:not(.filter-fold) { min-height: 44px; }
+}
+
 .tab-pane { display: none; animation: fadeIn 0.3s ease; }
 .tab-pane.active { display: block; position: relative; z-index: 0; }
 

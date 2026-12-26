@@ -3,6 +3,7 @@
 // Pure vanilla JS, split into ES modules with no build step.
 
 import { auditActorLabel, captureWorkspaceVisit, currentHostToken, figureCoverageText, groupsPastLimit, INCIDENT_CLASS_TITLES, el, fetchJson, fetchJsonPage, fmtDuration, formatAge, formatDateTime, getHost, getHostRevision, isCurrentHostToken, syncNodes, makeToggleRow, pinnedInfoHint, positiveIntParam, isAggregateView, isMultiWorkspace, isWorkspaceListReady, renderPanelPlaceholder, requestPanel, onWorkspaceChange, onWorkspaceNamesChange, workspaceDisplayName, getWindow, setWindow, getWorkspace, setWorkspace, persistScopeToUrl, runHref, DEFAULT_DASHBOARD_WINDOW } from './common.js';
+import { createFilterFold } from './filter-fold.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -162,9 +163,47 @@ function scopeChip(label, value, onRemove) {
   return chip;
 }
 
+// The chips are rebuilt on every change. A focused one that stays keeps the
+// focus; a removed one hands it to its neighbour, or to the chosen status.
 function renderScopeChips() {
   const host = $("audit-scope-chips");
   if (!host) return;
+  const held = host.contains(document.activeElement) ? document.activeElement : null;
+  const at = held ? Array.from(host.children).indexOf(held) : -1;
+  buildScopeChips(host);
+  auditFold?.summarize(scopeSummary(host));
+  if (!held) return;
+  const chips = Array.from(host.children).filter((chip) => chip.tagName === "BUTTON");
+  const next = chips.find((chip) => chip.dataset.chip && chip.dataset.chip === held.dataset.chip)
+    || chips[Math.min(at, chips.length - 1)]
+    || document.querySelector("#audit-filter .chip.active");
+  next?.focus({ preventScroll: true });
+}
+
+// The active scope in the words of its chips, what narrows most first.
+const SCOPE_ORDER = ["tool", "actor", "agent family", "execution", "profile", "metric", "incident events", "status", "hiding", "window", "workspace"];
+const BARE_SCOPES = ["status", "window", "workspace"];
+
+function scopeSummary(host) {
+  return Array.from(host.querySelectorAll(".scope-facet"))
+    .map((chip) => [chip.dataset.chip, chip.querySelector(".chip-label").textContent])
+    .sort(([a], [b]) => SCOPE_ORDER.indexOf(a) - SCOPE_ORDER.indexOf(b))
+    .map(([key, value]) => (BARE_SCOPES.includes(key) ? value : key === "hiding" ? `hiding ${value}` : `${key}: ${value}`));
+}
+
+// On a phone the fold holds the scope chips and the status choices; the search
+// stays in view above its button.
+let auditFold = null;
+
+function wireAuditFold() {
+  const pane = $("audit-pane");
+  const anchor = $("audit-scope-chips");
+  if (auditFold || !pane || !anchor) return;
+  auditFold = createFilterFold(pane);
+  anchor.before(auditFold.button(["audit-scope-chips", "audit-filter"]));
+}
+
+function buildScopeChips(host) {
   host.innerHTML = "";
   const workspace = getWorkspace();
   if (workspace) {
@@ -1193,6 +1232,7 @@ function buildAuditChips(ctx) {
     window.location.hash = buildAuditHash();
   });
   container.appendChild(hideChip);
+  wireAuditFold();
   syncAuditControls();
 }
 

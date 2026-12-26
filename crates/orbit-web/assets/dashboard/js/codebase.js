@@ -18,6 +18,8 @@
 // as it was.
 
 import { bindTaskLink, captureWorkspaceVisit, copyText, onWorkspaceChange, el, fetchJson, figureCoverageText, groupsPastLimit, isAggregateView, pinnedInfoHint, renderPanelPlaceholder, requestPanel, scopedHashHref, syncNodes, formatDateTime } from './common.js';
+import { createFilterFold } from './filter-fold.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -205,7 +207,52 @@ function segmentButtons(id) {
   return group ? Array.from(group.querySelectorAll("button")) : [];
 }
 
+const ROLLUP_WORDS = { file: "by file", dir: "by directory", crate: "by crate" };
+let filterFold = null;
+// Changing a filter clears the panel while the new answer loads, and the
+// regression selects go with it. The one that was changed takes the focus back
+// when it returns.
+let refocusDimension = null;
+
+function restoreFilterFocus(body) {
+  const select = refocusDimension && body.querySelector(`select[data-dimension="${refocusDimension}"]`);
+  if (!select) return;
+  refocusDimension = null;
+  if (document.activeElement === document.body) select.focus({ preventScroll: true });
+}
+
+// What is set, in the words of the controls. A set regression select comes
+// first, since it narrows the most and a long label is cut at its end. A value
+// that limits nothing is left out, and the selects count only on the view that
+// shows them.
+function filterSummary(query = codebaseQuery) {
+  const regressions = route.view === "hotspots" ? activeFilters(query) : [];
+  return [
+    ...regressions.map((dimension) => `${dimension.label}: ${valueLabel(query[dimension.key])}`),
+    query.window === "all" ? null : query.window,
+    ROLLUP_WORDS[query.rollup],
+    query.min_support > 1 ? `${query.min_support}+ tasks` : null,
+  ].filter(Boolean);
+}
+
+// On a phone the fold holds the toolbar's filters and the regression selects,
+// and the path search stays in view above its button.
+function wireCodebaseFold() {
+  const panel = $("codebase-panel");
+  const toolbar = $("codebase-toolbar");
+  const anchor = $("codebase-window");
+  const search = $("codebase-search");
+  if (!panel || !toolbar || !anchor || !search) return;
+  filterFold = createFilterFold(panel);
+  anchor.before(filterFold.button(["codebase-window", "codebase-rollup", "codebase-min", "codebase-regression-filters"]));
+  const phone = window.matchMedia(PHONE_SHEET_QUERY);
+  const placeSearch = () => (phone.matches ? toolbar.prepend(search) : toolbar.append(search));
+  phone.addEventListener("change", placeSearch);
+  placeSearch();
+}
+
 function syncCodebaseControls() {
+  filterFold?.summarize(filterSummary());
   for (const [id, value] of [["codebase-window", codebaseQuery.window], ["codebase-rollup", codebaseQuery.rollup]]) {
     for (const button of segmentButtons(id)) {
       const on = button.dataset.value === value;
@@ -320,6 +367,7 @@ function wireCodebaseControls(onChange) {
       link.addEventListener("click", (event) => followLink(event, { view: link.dataset.view }));
     }
   }
+  wireCodebaseFold();
   syncCodebaseControls();
 }
 
@@ -589,7 +637,11 @@ function lowerSupportButton(data, label) {
 // ---- hotspots ---------------------------------------------------------------
 
 function clearFiltersButton() {
-  return actionButton("Clear filters", () => updateQuery(DEFAULT_FILTER), "small");
+  // The button goes with the filters it clears, so the first select takes its focus.
+  return actionButton("Clear filters", () => {
+    refocusDimension = REGRESSION_DIMENSIONS[0].key;
+    updateQuery(DEFAULT_FILTER);
+  }, "small");
 }
 
 /// One select per dimension, every value some link takes (and the chosen
@@ -599,9 +651,10 @@ function filtersNode(model) {
   const regressions = section(data, "regressions");
   const breakdowns = regressions.breakdowns || {};
   const filter = data.regression_filter || {};
-  const block = el("div", { class: "codebase-filters", role: "group", "aria-label": "Filter regressions" }, [
+  const block = el("div", { id: "codebase-regression-filters", class: "codebase-filters", role: "group", "aria-label": "Filter regressions" }, [
     el("span", { class: "codebase-filters-label", text: "Regressions only:" }),
   ]);
+  block.dataset.foldRegion = "";
   if (!Number(regressions.links) && !activeFilters(filter).length) {
     block.appendChild(el("span", { class: "codebase-extra", text: "no regression link targets a task done in this window" }));
     return keyed(block, "filters", { links: 0 });
@@ -622,7 +675,10 @@ function filtersNode(model) {
       control.appendChild(option);
     }
     control.value = filter[dimension.key] || "";
-    control.addEventListener("change", () => updateQuery({ [dimension.key]: control.value || null }));
+    control.addEventListener("change", () => {
+      refocusDimension = dimension.key;
+      updateQuery({ [dimension.key]: control.value || null });
+    });
     selects.push(shown.map((entry) => [entry.value, entry.links]));
     block.appendChild(el("label", { class: "codebase-filter" }, [dimension.label, control]));
   }
@@ -1524,6 +1580,7 @@ function paint() {
       : hotspotNodes(model);
   body.dataset.view = route.view;
   syncNodes(body, nodes);
+  restoreFilterFocus(body);
   // Opening another view starts at its top, not where the last one scrolled.
   const opened = `${route.view}\n${route.path ?? ""}`;
   if (paintedView !== null && paintedView !== opened) {
