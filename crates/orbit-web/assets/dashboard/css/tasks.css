@@ -874,11 +874,12 @@ main.tasks-layout > .controls {
   #tasks-body > .row.no-quick .task-quick-cell { display: none; }
 }
 
-/* Small viewports (760px and below): two-line rows. Line 1 is the title with
-   any qualifying badge; line 2 puts ID, wait or run, risk and crew as muted
-   metadata on the left and the row's action in one fixed-width column on the
-   right across rows and groups. No crew select is rendered in the row. Placed
-   after the tasks-panel container queries so widths 621–760px follow it too. */
+/* Small viewports (760px and below): two-line rows. Line 1 is the title, with
+   any active triage link wrapped beneath it; line 2 puts ID, wait or run,
+   qualifying badges, any hold, prefix, risk and crew as muted metadata on the
+   left and the row's action in one fixed-width column on the right across rows
+   and groups. No crew select is rendered in the row. Placed after the
+   tasks-panel container queries so widths 621–760px follow it too. */
 @media (max-width: 760px) {
   #tasks-body { --task-action-width: 73px; }
   #tasks-body > .row,
@@ -905,6 +906,9 @@ main.tasks-layout > .controls {
   }
   #tasks-body[data-quick-actions="none"] > .row .task-quick-cell { display: none; }
   #tasks-body > .row > .title-line { grid-area: title; height: auto; min-height: 20px; }
+  #tasks-body > .row > .title-line:has(.triage-run-link) { flex-wrap: wrap; }
+  #tasks-body > .row > .title-line:has(.triage-run-link) > .title { flex: 1 1 100%; }
+  #tasks-body > .row .title-tags:has(.triage-run-link) { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
   #tasks-body > .row > .row-meta { grid-area: meta; }
   /* A title takes two lines before it is cut; one that fits on one keeps the
      row's height. */
