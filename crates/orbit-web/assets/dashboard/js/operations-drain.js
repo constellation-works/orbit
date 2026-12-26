@@ -65,8 +65,9 @@ export function onDrainRead(listener) {
 }
 
 /// The drain the card shows: its `payload` and `scope`, or the `failure` of
-/// the last read, and the `host` it is asked of where that is not the serving
-/// one. All are empty before the first read of a visit.
+/// the last read, and the `host` name it is asked of, the serving host's name
+/// included. The caller compares it with the header's host. All are empty
+/// before the first read of a visit.
 export function drainRead() {
   const answer = drainAnswer?.visit.isCurrent() && drainAnswer.scope?.isCurrent() !== false ? drainAnswer : null;
   const name = answer?.scope?.hostName || answer?.payload?.host_name || answer?.failure?.hostName || "";
@@ -74,7 +75,7 @@ export function drainRead() {
     payload: answer?.payload || null,
     scope: answer?.scope || null,
     failure: answer?.failure || null,
-    host: findRegisteredHost(name)?.local ? "" : name,
+    host: name,
   };
 }
 
