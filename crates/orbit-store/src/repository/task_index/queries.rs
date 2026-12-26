@@ -210,13 +210,13 @@ where
 
 /// Indexed form of [`TaskComplexity`]: a populated band, or `""` for unset.
 /// SQL `NULL` is reserved for “column not yet backfilled”.
-fn indexed_complexity(complexity: Option<TaskComplexity>) -> String {
+pub(super) fn indexed_complexity(complexity: Option<TaskComplexity>) -> String {
     complexity
         .map(|value| value.to_string())
         .unwrap_or_default()
 }
 
-fn terminal_month(
+pub(super) fn terminal_month(
     status: orbit_types::task::TaskStatus,
     updated_at: DateTime<Utc>,
 ) -> Option<String> {

@@ -15,10 +15,156 @@ use crate::contract::{
 };
 use crate::repository::task_index::partition_id::validate_partition_id;
 use crate::repository::task_index::queries::{
-    TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace,
+    TaskIndexWriter, indexed_complexity, task_bundle_by_id, task_ids_for_workspace, terminal_month,
 };
-use crate::repository::task_index::relations::validate_replacement_relations;
+use crate::repository::task_index::relations::{
+    relation_type_name, validate_replacement_relations,
+};
 use crate::repository::task_index::store::TaskRegistryStore;
+
+const WORKSPACE_INDEX_SNAPSHOT_SQL: &str = "
+SELECT 0 AS kind,
+       task_id,
+       status,
+       priority,
+       job_run_id,
+       created_at,
+       updated_at,
+       terminal_month,
+       complexity,
+       task_type
+FROM task_bundle_index
+WHERE workspace_id = ?1
+UNION ALL
+SELECT 1 AS kind,
+       task_id,
+       tag,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL
+FROM task_bundle_tags
+WHERE workspace_id = ?1
+UNION ALL
+SELECT 2 AS kind,
+       source_task_id,
+       relation_type,
+       target_task_id,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL
+FROM task_bundle_relations
+WHERE workspace_id = ?1";
+
+const WORKSPACE_INDEX_SNAPSHOT_LEGACY_SQL: &str = "
+SELECT 0 AS kind,
+       task_id,
+       status,
+       priority,
+       job_run_id,
+       created_at,
+       updated_at,
+       terminal_month,
+       complexity,
+       NULL
+FROM task_bundle_index
+WHERE workspace_id = ?1
+UNION ALL
+SELECT 1 AS kind,
+       task_id,
+       tag,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL
+FROM task_bundle_tags
+WHERE workspace_id = ?1
+UNION ALL
+SELECT 2 AS kind,
+       source_task_id,
+       relation_type,
+       target_task_id,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL,
+       NULL
+FROM task_bundle_relations
+WHERE workspace_id = ?1";
+
+/// Snapshot of a workspace's stored SQLite index, tag and relation rows taken
+/// before a read-triggered bundle scan, used inside the rebuild write
+/// transaction to leave concurrently updated tasks untouched without probing
+/// the filesystem under the write lock.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WorkspaceIndexSnapshot {
+    tasks: BTreeMap<String, WorkspaceTaskIndexState>,
+}
+
+impl WorkspaceIndexSnapshot {
+    fn task(&self, task_id: &str) -> Option<&WorkspaceTaskIndexState> {
+        self.tasks.get(task_id)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WorkspaceTaskIndexState {
+    index: Option<WorkspaceTaskIndexRow>,
+    tags: BTreeSet<String>,
+    relations: BTreeSet<(String, String)>,
+}
+
+impl WorkspaceTaskIndexState {
+    fn from_envelope(envelope: &TaskEnvelopeV2) -> Self {
+        Self {
+            index: Some(WorkspaceTaskIndexRow {
+                status: envelope.status.to_string(),
+                priority: envelope.priority.to_string(),
+                job_run_id: envelope.job_run_id.clone(),
+                created_at: envelope.created_at.to_rfc3339(),
+                updated_at: envelope.updated_at.to_rfc3339(),
+                terminal_month: terminal_month(envelope.status, envelope.updated_at),
+                complexity: Some(indexed_complexity(envelope.complexity)),
+                task_type: Some(envelope.task_type.to_string()),
+            }),
+            tags: normalize_task_tags(envelope.tags.clone())
+                .into_iter()
+                .collect(),
+            relations: envelope
+                .relations
+                .iter()
+                .map(|relation| {
+                    (
+                        relation_type_name(relation.relation_type).to_string(),
+                        relation.target.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WorkspaceTaskIndexRow {
+    status: String,
+    priority: String,
+    job_run_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+    terminal_month: Option<String>,
+    complexity: Option<String>,
+    task_type: Option<String>,
+}
 
 impl TaskRegistryStore {
     pub fn replace_task_index(
@@ -511,24 +657,31 @@ impl TaskRegistryStore {
             .map(|selection| selection.rows.into_iter().map(|row| row.task_id).collect())
     }
 
-    /// Rebuild workspace index rows from `envelopes`, replacing only tasks for
-    /// which `should_replace(task_id)` returns `true` inside the SQLite write
-    /// transaction.
+    /// Snapshot every indexed row, tag and relation currently stored in SQLite
+    /// for `partition_id`, from one consistent SQLite read snapshot.
+    pub(crate) fn workspace_index_snapshot(
+        &self,
+        partition_id: &str,
+    ) -> Result<WorkspaceIndexSnapshot, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let has_task_type = self.index_has_task_type(&conn)?;
+        read_workspace_index_snapshot(&conn, &partition_id, has_task_type)
+    }
+
+    /// Rebuild workspace index rows from `envelopes`, leaving alone any task
+    /// whose `task_bundle_index`, `task_bundle_tags` or `task_bundle_relations`
+    /// rows changed in SQLite since `before` was captured.
     ///
-    /// Tasks for which `should_replace` returns `false` keep their existing
-    /// `task_bundle_index`, `task_bundle_tags` and `task_bundle_relations` rows
-    /// untouched, while relation validation runs against the replacement set
-    /// together with any retained rows. Orphan rows for task ids no longer
-    /// registered to `partition_id` are still removed.
-    pub(crate) fn replace_workspace_task_indexes_if<F>(
+    /// Relation validation runs against every untouched task together with any
+    /// retained rows of concurrently updated tasks. Orphan rows for task ids no
+    /// longer registered to `partition_id` are still removed.
+    pub(crate) fn replace_workspace_task_indexes_if_unchanged(
         &self,
         partition_id: &str,
         envelopes: &[TaskEnvelopeV2],
-        mut should_replace: F,
-    ) -> Result<(), OrbitError>
-    where
-        F: FnMut(&str) -> bool,
-    {
+        before: &WorkspaceIndexSnapshot,
+    ) -> Result<(), OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
         for envelope in envelopes {
             envelope.validate()?;
@@ -546,12 +699,6 @@ impl TaskRegistryStore {
                     partition_id, registered, requested
                 )));
             }
-
-            let to_replace = envelopes
-                .iter()
-                .filter(|envelope| should_replace(&envelope.id))
-                .cloned()
-                .collect::<Vec<_>>();
 
             tx.execute(
                 "DELETE FROM task_bundle_tags
@@ -587,16 +734,32 @@ impl TaskRegistryStore {
             )
             .map_err(sqlite_store_error)?;
 
+            let has_task_type = self.index_has_task_type(tx)?;
+            let current = read_workspace_index_snapshot(tx, &partition_id, has_task_type)?;
+            let to_replace = envelopes
+                .iter()
+                .filter(|envelope| current.task(&envelope.id) == before.task(&envelope.id))
+                .cloned()
+                .collect::<Vec<_>>();
+
             validate_replacement_relations(tx, &partition_id, &to_replace)?;
 
-            if !to_replace.is_empty() {
+            let to_write = to_replace
+                .iter()
+                .filter(|envelope| {
+                    current.task(&envelope.id)
+                        != Some(&WorkspaceTaskIndexState::from_envelope(envelope))
+                })
+                .collect::<Vec<_>>();
+
+            if !to_write.is_empty() {
                 let mut delete_tags = tx
                     .prepare_cached("DELETE FROM task_bundle_tags WHERE task_id = ?1")
                     .map_err(sqlite_store_error)?;
                 let mut delete_relations = tx
                     .prepare_cached("DELETE FROM task_bundle_relations WHERE source_task_id = ?1")
                     .map_err(sqlite_store_error)?;
-                for envelope in &to_replace {
+                for envelope in &to_write {
                     delete_tags
                         .execute([&envelope.id])
                         .map_err(sqlite_store_error)?;
@@ -606,11 +769,60 @@ impl TaskRegistryStore {
                 }
 
                 let mut writer = TaskIndexWriter::prepare(tx)?;
-                for envelope in &to_replace {
+                for envelope in &to_write {
                     writer.write(&partition_id, envelope)?;
                 }
             }
             Ok(())
         })
     }
+}
+
+fn read_workspace_index_snapshot(
+    conn: &rusqlite::Connection,
+    partition_id: &str,
+    has_task_type: bool,
+) -> Result<WorkspaceIndexSnapshot, OrbitError> {
+    let sql = if has_task_type {
+        WORKSPACE_INDEX_SNAPSHOT_SQL
+    } else {
+        WORKSPACE_INDEX_SNAPSHOT_LEGACY_SQL
+    };
+    let mut stmt = conn.prepare_cached(sql).map_err(sqlite_store_error)?;
+    let mut rows = stmt.query([partition_id]).map_err(sqlite_store_error)?;
+    let mut tasks: BTreeMap<String, WorkspaceTaskIndexState> = BTreeMap::new();
+    while let Some(row) = rows.next().map_err(sqlite_store_error)? {
+        let kind: i64 = row.get(0).map_err(sqlite_store_error)?;
+        let task_id: String = row.get(1).map_err(sqlite_store_error)?;
+        let entry = tasks.entry(task_id).or_default();
+        match kind {
+            0 => {
+                entry.index = Some(WorkspaceTaskIndexRow {
+                    status: row.get(2).map_err(sqlite_store_error)?,
+                    priority: row.get(3).map_err(sqlite_store_error)?,
+                    job_run_id: row.get(4).map_err(sqlite_store_error)?,
+                    created_at: row.get(5).map_err(sqlite_store_error)?,
+                    updated_at: row.get(6).map_err(sqlite_store_error)?,
+                    terminal_month: row.get(7).map_err(sqlite_store_error)?,
+                    complexity: row.get(8).map_err(sqlite_store_error)?,
+                    task_type: row.get(9).map_err(sqlite_store_error)?,
+                });
+            }
+            1 => {
+                let tag: String = row.get(2).map_err(sqlite_store_error)?;
+                entry.tags.insert(tag);
+            }
+            2 => {
+                let relation_type: String = row.get(2).map_err(sqlite_store_error)?;
+                let target_task_id: String = row.get(3).map_err(sqlite_store_error)?;
+                entry.relations.insert((relation_type, target_task_id));
+            }
+            other => {
+                return Err(OrbitError::Store(format!(
+                    "unexpected workspace index snapshot row kind {other}"
+                )));
+            }
+        }
+    }
+    Ok(WorkspaceIndexSnapshot { tasks })
 }

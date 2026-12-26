@@ -2123,3 +2123,203 @@ fn read_triggered_index_rebuild_preserves_concurrent_writer_row() {
         );
     }
 }
+
+#[test]
+fn read_triggered_index_rebuild_repairs_without_envelope_probes_in_write_tx() {
+    if !allocation_admission_isolated(
+        "task_index::read_triggered_index_rebuild_repairs_without_envelope_probes_in_write_tx",
+    ) {
+        return;
+    }
+    use orbit_store::contract::TaskHistoryUpdateParams;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    struct PauseAfterWorkspaceScan {
+        remaining: AtomicUsize,
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        proceed: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl<S> Layer<S> for PauseAfterWorkspaceScan
+    where
+        S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+    {
+        fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(&id) else {
+                return;
+            };
+            if span.name() != "task_bundle_lightweight_read" {
+                return;
+            }
+            if self.remaining.fetch_sub(1, Ordering::SeqCst) != 1 {
+                return;
+            }
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.proceed.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
+    struct RestoreEnvelopeOnDrop {
+        aside: PathBuf,
+        original: PathBuf,
+    }
+
+    impl Drop for RestoreEnvelopeOnDrop {
+        fn drop(&mut self) {
+            if self.aside.exists() {
+                let _ = std::fs::rename(&self.aside, &self.original);
+            }
+        }
+    }
+
+    enum RebuildPath {
+        ScanAndRepairIndex,
+        EnsureTaskTypeIndexed,
+        EnsureComplexityIndexed,
+    }
+
+    for path in [
+        RebuildPath::ScanAndRepairIndex,
+        RebuildPath::EnsureTaskTypeIndexed,
+        RebuildPath::EnsureComplexityIndexed,
+    ] {
+        let label = match path {
+            RebuildPath::ScanAndRepairIndex => "scan_and_repair_index",
+            RebuildPath::EnsureTaskTypeIndexed => "ensure_task_type_indexed",
+            RebuildPath::EnsureComplexityIndexed => "ensure_complexity_indexed",
+        };
+        let root = TempDir::new().unwrap();
+        let owner = Coordinated::open(root.path());
+        let untouched = owner.create_task_with_status(
+            "Untouched stale",
+            &["src/a.rs"],
+            TaskStatus::Backlog,
+            None,
+        );
+        let raced_stale =
+            owner.create_task_with_status("Raced stale", &["src/b.rs"], TaskStatus::Backlog, None);
+
+        let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+        match path {
+            RebuildPath::ScanAndRepairIndex | RebuildPath::EnsureTaskTypeIndexed => {
+                for id in [&untouched.id, &raced_stale.id] {
+                    sql.execute("DELETE FROM task_bundle_index WHERE task_id = ?1", [id])
+                        .unwrap();
+                }
+            }
+            RebuildPath::EnsureComplexityIndexed => {
+                for id in [&untouched.id, &raced_stale.id] {
+                    sql.execute(
+                        "UPDATE task_bundle_index SET complexity = NULL WHERE task_id = ?1",
+                        [id],
+                    )
+                    .unwrap();
+                }
+            }
+        }
+
+        let registered = owner
+            .registry
+            .tasks_for_workspace(PARTITION_ID)
+            .unwrap()
+            .len();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let layer = PauseAfterWorkspaceScan {
+            remaining: AtomicUsize::new(registered),
+            entered: Mutex::new(Some(entered_tx)),
+            proceed: Mutex::new(Some(proceed_rx)),
+        };
+        let dispatch = tracing::Dispatch::new(Registry::default().with(layer));
+        let writer_owner = Coordinated::open(root.path());
+        let untouched_envelope = owner
+            .bundle_path(&untouched.id)
+            .join(TASK_ENVELOPE_FILE_NAME);
+        let aside_envelope = untouched_envelope.with_extension("aside");
+
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                tracing::dispatcher::with_default(&dispatch, || match path {
+                    RebuildPath::ScanAndRepairIndex => {
+                        let _ = owner.task_store().list_tasks().unwrap();
+                    }
+                    RebuildPath::EnsureTaskTypeIndexed => {
+                        let _ = owner.task_store().task_defect_filings(None).unwrap();
+                    }
+                    RebuildPath::EnsureComplexityIndexed => {
+                        let _ = owner.task_store().task_completion_by_complexity().unwrap();
+                    }
+                });
+            });
+
+            entered_rx.recv().unwrap();
+
+            // Move `untouched`'s envelope aside after the bundle scan finishes
+            // and before the index write transaction begins. Any per-task
+            // filesystem probe inside the write transaction would see ENOENT
+            // and fail to repair `untouched`.
+            std::fs::rename(&untouched_envelope, &aside_envelope).unwrap();
+            let _restore = RestoreEnvelopeOnDrop {
+                aside: aside_envelope.clone(),
+                original: untouched_envelope.clone(),
+            };
+
+            // A concurrent writer commits a row for `raced_stale` whose pre-scan
+            // row was missing or lacked complexity.
+            writer_owner
+                .backends
+                .task
+                .history
+                .update_task_history(
+                    &raced_stale.id,
+                    TaskHistoryUpdateParams {
+                        actor: "operator".to_string(),
+                        status: Some(TaskStatus::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            proceed_tx.send(()).unwrap();
+            reader.join().unwrap();
+        });
+
+        let (untouched_status, untouched_complexity): (String, Option<String>) = sql
+            .query_row(
+                "SELECT status, complexity FROM task_bundle_index WHERE task_id = ?1",
+                [&untouched.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            untouched_status, "backlog",
+            "{label}: untouched row must repair without probing task.yaml inside the write tx"
+        );
+        assert!(
+            untouched_complexity.is_some(),
+            "{label}: untouched row must populate complexity without probing task.yaml"
+        );
+
+        let (raced_status, raced_complexity): (String, Option<String>) = sql
+            .query_row(
+                "SELECT status, complexity FROM task_bundle_index WHERE task_id = ?1",
+                [&raced_stale.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            raced_status, "in-progress",
+            "{label}: concurrent writer's row starting from missing/null state must survive"
+        );
+        assert!(
+            raced_complexity.is_some(),
+            "{label}: concurrent writer's row keeps non-null complexity"
+        );
+    }
+}

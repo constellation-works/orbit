@@ -207,15 +207,6 @@ pub(super) struct RepairTicket {
 }
 
 impl RepairTicket {
-    /// The envelope stamp captured for `task_id` before the bundle scan.
-    pub(super) fn envelope_stamp(&self, task_id: &str) -> Option<EnvelopeStamp> {
-        self.evidence
-            .as_ref()
-            .and_then(|evidence| evidence.envelopes.get(task_id))
-            .copied()
-            .flatten()
-    }
-
     /// The rebuild published: forget any recorded failure.
     pub(super) fn succeeded(mut self) {
         self.evidence = None;
