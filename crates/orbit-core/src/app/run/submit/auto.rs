@@ -20,7 +20,7 @@ use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 /// Inputs only `resize` accepts.
 const RESIZE_ONLY_FIELDS: [&str; 3] = ["id", "if_revision", "reason"];
 
-pub(super) fn control(
+pub(in crate::app::run) fn control(
     runtime: &Run,
     input: Value,
     trigger: JobRunTrigger,

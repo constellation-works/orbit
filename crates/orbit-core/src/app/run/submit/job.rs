@@ -1,7 +1,6 @@
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
-use super::{Command, Operation, Outcome};
 use crate::app::run::V2JobRunResult;
 use crate::app::run::execute_pipeline_run_worker;
 use crate::app::run::job_default_input;
@@ -15,6 +14,7 @@ use crate::app::run::submit_job_run_with_binding;
 use crate::app::run::submit_pipeline_run;
 use crate::app::run::submit_resume_run;
 use crate::app::run::wait_pipeline_runs;
+use crate::app::run::{Command, Operation, Outcome, RowDue, replay_job_run_with_claim};
 use crate::app::run::{SubmissionKind, submission_notices};
 use crate::app::task;
 use crate::app::task::pilot::validate_task_pilot_base_branch;
@@ -178,7 +178,7 @@ impl SubmittedJob {
         Ok(Outcome {
             value: Self { invoke, waited },
             exit_code,
-            row: super::RowDue::Declared,
+            row: RowDue::Declared,
         })
     }
 }
@@ -232,12 +232,12 @@ impl<'a> Command<'a, V2JobRunResult> {
         Self {
             operation: job_run_operation("replay", id),
             flow: Box::new(move |core| {
-                let value = super::replay_job_run_with_claim(core.run()?, id, claim_token)?;
+                let value = replay_job_run_with_claim(core.run()?, id, claim_token)?;
                 let exit_code = i32::from(!value.success);
                 Ok(Outcome {
                     value,
                     exit_code,
-                    row: super::RowDue::Declared,
+                    row: RowDue::Declared,
                 })
             }),
         }
@@ -278,7 +278,7 @@ impl Command<'static, PilotDispatch> {
                 Ok(Outcome {
                     value: dispatch,
                     exit_code,
-                    row: super::RowDue::Declared,
+                    row: RowDue::Declared,
                 })
             }),
         }

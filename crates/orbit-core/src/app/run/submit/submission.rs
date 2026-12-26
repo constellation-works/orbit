@@ -1,4 +1,3 @@
-use super::{Command, Operation};
 use crate::app::run::auto_drain_submission_receipt;
 use crate::app::run::extend_drain_window;
 use crate::app::run::list_job_catalog_with_last_run;
@@ -13,6 +12,7 @@ use crate::app::run::{
     AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt, AutoDrainSubmissionSource,
     JobCatalogEntry, JobCatalogFilter, ShipSubmissionProfile, ShipSubmissionReceipt,
 };
+use crate::app::run::{Command, Operation, Outcome, RowDue};
 use crate::app::run::{
     DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWorkerLimitChange,
     JobRunCancelOptions, JobRunCancelRequest, JobRunCancelResult,
@@ -60,10 +60,10 @@ impl<'a> Command<'a, JobRunCancelResult> {
                 let exit_code = i32::from(
                     !result.unstopped_leaves.is_empty() || !result.unstopped_children.is_empty(),
                 );
-                Ok(super::Outcome {
+                Ok(Outcome {
                     value: result,
                     exit_code,
-                    row: super::RowDue::Declared,
+                    row: RowDue::Declared,
                 })
             }),
         }
@@ -140,7 +140,7 @@ impl<'a> Command<'a, ShipSubmissionReceipt> {
     }
 }
 
-pub(super) fn submit_auto(
+pub(in crate::app::run) fn submit_auto(
     rt: &crate::runtime::Run,
     request: AutoDrainRequest<'_>,
     profile: AutoDrainSubmissionProfile,
@@ -149,7 +149,7 @@ pub(super) fn submit_auto(
     auto_drain_submission_receipt(rt, &invoke, AutoDrainSubmissionSource::Local, profile)
 }
 
-pub(super) fn submit_ship(
+pub(in crate::app::run) fn submit_ship(
     runtime: &crate::runtime::Run,
     request: ShipRunRequest<'_>,
     profile: ShipSubmissionProfile,

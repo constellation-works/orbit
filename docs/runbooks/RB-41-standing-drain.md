@@ -5,7 +5,7 @@ summary: Read the recorded drain intent and keep a drain going with the opt-in s
 reader: "an operator who wants a workspace to keep draining without being restarted by hand"
 question: "what drain intent is recorded, and how does the standing drain keeper resubmit drains?"
 tags: [operations, distributed-drain, standing-drain]
-paths: ["crates/orbit-core/src/app/run/standing_drain_keeper.rs", "crates/orbit-core/src/app/doctor/standing_drain.rs", "crates/orbit-store/src/repository/drain_intent.rs"]
+paths: ["crates/orbit-core/src/app/run/submit/standing_drain_keeper.rs", "crates/orbit-core/src/app/doctor/standing_drain.rs", "crates/orbit-store/src/repository/drain_intent.rs"]
 related_features: [standing-drain]
 related_artifacts: []
 last_validated: 2026-11-29

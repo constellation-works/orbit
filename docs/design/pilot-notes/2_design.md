@@ -202,7 +202,7 @@ stays local (`crates/orbit-cli/src/command/host_route/preflight.rs:89-99`). The 
 as follows:
 
 1. `PilotRequest::submit` refuses any explicit task that is not `proposed` or `backlog`
-   (`crates/orbit-core/src/app/run/job.rs:61-89`). `dispatch_pilot` then submits the run
+   (`crates/orbit-core/src/app/run/submit/job.rs:61-89`). `dispatch_pilot` then submits the run
    (`job.rs:300-320`).
 2. Submission persists the run and calls `spawn_pipeline_worker` in the same process
    (`crates/orbit-core/src/app/run/pipeline/admission.rs:427-431`).

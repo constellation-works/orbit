@@ -1,9 +1,9 @@
 use orbit_common::governance::authorization::DASHBOARD_SCRIPT_GRANT;
 use orbit_types::workflow::activity_job::ScriptGrant;
 
-use super::{Command, Operation, Outcome, RowDue};
 use crate::OrbitError;
 use crate::app::DashboardOrigin;
+use crate::app::run::{Command, Operation, Outcome, RowDue, grant_script_from_dashboard};
 use crate::runtime::audit::run::RunScriptExecution;
 use crate::runtime::scripts::{ScriptGrantOptions, ScriptStatus};
 
@@ -128,12 +128,7 @@ impl<'a> Command<'a, DashboardScriptGrant> {
                 let (value, row) = match reviewed {
                     None => (DashboardScriptGrant::DigestMissing, RowDue::Nothing),
                     Some(reviewed) => {
-                        match super::grant_script_from_dashboard(
-                            core.run()?,
-                            name,
-                            &reviewed,
-                            grantor,
-                        ) {
+                        match grant_script_from_dashboard(core.run()?, name, &reviewed, grantor) {
                             Ok(grant) => (
                                 DashboardScriptGrant::Granted(Box::new(grant)),
                                 RowDue::Declared,

@@ -110,7 +110,7 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 
 **Recorded:** 2026-11-30 · [ORB-30933] · superseded for `no-diff-expected` / `no-diff-needed` by [ORB-38455] (g-21: "no pilot on no-diff-expected rule should just pertain to task_pilot routine, not manual or any other means")
 
-**Code anchors:** `crates/orbit-core/src/app/run/pilot_submit.rs::check_task_pilot_request`, `crates/orbit-core/src/app/task/pilot/prepare/run.rs`
+**Code anchors:** `crates/orbit-core/src/app/run/submit/pilot_submit.rs::check_task_pilot_request`, `crates/orbit-core/src/app/task/pilot/prepare/run.rs`
 
 ### Context
 
