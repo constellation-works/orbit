@@ -693,6 +693,8 @@ function filtersNode(model) {
 function cellNode(key, hit, total) {
   const cell = el("td", { class: "codebase-cell-td" });
   cell.dataset.signal = key;
+  cell.dataset.label = SIGNAL_INFO[key].label;
+  cell.setAttribute("role", "cell");
   if (!hit) {
     cell.appendChild(el("span", { class: "codebase-cell empty", text: "—" }));
     return cell;
@@ -714,17 +716,23 @@ function cellNode(key, hit, total) {
 function hotRow(model, path) {
   const hits = model.index.get(path) || {};
   const row = el("tr", { class: "codebase-hot-row" }, [
-    el("td", { class: "codebase-hot-path" }, [fileLink(path)]),
+    withRole(el("td", { class: "codebase-hot-path" }, [fileLink(path)]), "cell"),
     ...model.signals.map((key) => cellNode(key, hits[key], rankedCount(model.data, key))),
   ]);
   row.dataset.path = path;
-  return row;
+  return withRole(row, "row");
+}
+
+// A phone lays the hot table out as blocks, which drops a table's own roles.
+function withRole(node, role) {
+  node.setAttribute("role", role);
+  return node;
 }
 
 function sectionRow(model, text, kind) {
-  const cell = el("td", { class: "codebase-hot-section", text });
+  const cell = withRole(el("td", { class: "codebase-hot-section", text }), "cell");
   cell.setAttribute("colspan", String(model.signals.length + 1));
-  const row = el("tr", {}, [cell]);
+  const row = withRole(el("tr", {}, [cell]), "row");
   row.dataset.section = kind;
   return row;
 }
@@ -802,7 +810,11 @@ function hotspotTable(model) {
       return cell;
     }),
   ]);
-  for (const cell of head.children) cell.setAttribute("scope", "col");
+  for (const cell of head.children) {
+    cell.setAttribute("scope", "col");
+    cell.setAttribute("role", "columnheader");
+  }
+  head.setAttribute("role", "row");
   const body = el("tbody");
   if (multi.length) {
     body.appendChild(sectionRow(model, `Flagged by two or more signals · ${count(multi.length)}`, "multi"));
@@ -816,10 +828,12 @@ function hotspotTable(model) {
   if (!multi.length && !singles.length) {
     const cell = el("td", { class: "codebase-empty", text: query ? `No ranked path matches “${view.search.trim()}”.` : "No path is ranked in this window." });
     cell.setAttribute("colspan", String(signals.length + 1));
-    body.appendChild(el("tr", {}, [cell]));
+    cell.setAttribute("role", "cell");
+    body.appendChild(withRole(el("tr", {}, [cell]), "row"));
   }
   const table = el("table", { class: "codebase-hot-table" }, [el("thead", {}, [head]), body]);
   table.setAttribute("aria-label", "Paths by signal");
+  table.setAttribute("role", "table");
   // The table scrolls sideways inside its box on a narrow screen.
   const scroll = el("div", { class: "codebase-hot-scroll", role: "region", "aria-label": "Paths by signal" }, [table]);
   scroll.tabIndex = 0;

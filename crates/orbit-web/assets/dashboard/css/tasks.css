@@ -932,11 +932,18 @@ main.tasks-layout > .controls {
   .row-meta .run-host:not(.none) { min-width: 3ch; }
   /* Beside a badge or a hold neither moves to a line of its own, where its dot
      would stand before nothing. */
-  .row-meta.wraps > :is(.run-cell, .row-reason) { flex: 1 1 8ch; max-width: max-content; overflow: hidden; }
-  .row-meta > .row-hold { flex: 1000 1 10ch; min-width: 10ch; max-width: max-content; }
+  .row-meta.wraps > .run-cell { flex: 1 1 8ch; max-width: max-content; overflow: hidden; }
+  .row-meta.wraps > .row-reason { overflow: hidden; }
+  /* The wait, a hold and the end of the line keep their width: one that does
+     not fit beside the others takes a line of its own, and only what is longer
+     than the line is cut. */
+  .row-meta > :is(.row-reason, .row-hold) { flex: 0 0 auto; min-width: 0; max-width: 100%; }
   /* A badge's border sets the hold apart, so no dot can start a wrapped line. */
   .row-meta > :is(.badge, .pill) ~ .row-hold::before { content: none; }
-  .row-meta > .row-meta-end { flex: 1 1 0; }
+  .row-meta.wraps > .row-meta-end { flex: 0 0 auto; max-width: 100%; height: auto; }
+  /* A part that takes a line of its own starts it without a dot. */
+  .row-meta.wraps > :is(.row-reason, .row-hold)::before,
+  .row-meta.wraps > .row-meta-end > :first-child::before { content: none; }
   #tasks-body > .row > .crew-cell { display: none; }
   #tasks-body > .row > .task-quick-cell { grid-area: quick; }
   #tasks-body > .row.has-quick-error {

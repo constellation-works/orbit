@@ -112,6 +112,9 @@
   white-space: nowrap;
 }
 .friction-row .title { color: var(--fg); }
+@media (max-width: 760px) {
+  .knowledge-row.friction-row .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+}
 .friction-row .tags {
   display: flex;
   flex-wrap: wrap;
