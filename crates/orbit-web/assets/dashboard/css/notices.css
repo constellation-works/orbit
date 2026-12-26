@@ -290,7 +290,9 @@
   }
   .notice-banner-detail[hidden] { display: none; }
   .notice-banner-link { display: inline-flex; align-items: center; min-height: 44px; margin-left: auto; white-space: nowrap; }
-  /* The linked task's link keeps its pill's look; its tap target reaches past it. */
-  .notice-banner-detail > a.notice-linked-state { position: relative; }
+  /* The linked task's link keeps its pill's look; its tap target reaches past it.
+     Its vertical margin reserves that room inside its row without overlapping
+     the toggle above or a wrapped line below. */
+  .notice-banner-detail > a.notice-linked-state { position: relative; overflow: visible; margin-block: var(--space-12); }
   .notice-banner-detail > a.notice-linked-state::after { content: ""; position: absolute; inset: calc(-1 * var(--space-12)) calc(-1 * var(--space-4)); }
 }
