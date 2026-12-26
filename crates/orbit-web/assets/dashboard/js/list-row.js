@@ -85,16 +85,19 @@ function controlPlace(container, active, selector, name) {
 /// Call before a view rebuilds its rows, and call the result afterwards: the
 /// control that held the focus takes it back, or its row does. A control of an
 /// editor or confirmation marked `data-form-key` is found by its form, which
-/// desktop columns hold without a list row, and keeps its caret.
+/// desktop columns hold without a list row, and keeps its caret. Once that form
+/// has closed, or its control is gone or disabled, the focus goes to the row's
+/// toggle: the row's own buttons are not the form's, so their place is not a match.
 export function holdRowFocus(container) {
   const active = document.activeElement;
   if (!container.contains(active)) return () => {};
   const inForm = controlPlace(container, active, "[data-form-key]", "formKey");
+  const inEditor = active.closest("[data-form-key]") !== null;
   const { selectionStart, selectionEnd, selectionDirection } = active;
   const row = active.closest("[data-list-row]");
   const key = row?.dataset.listRow;
   const kind = row ? kindOf(active) : null;
-  const at = row ? controlsOfKind(row, kind).indexOf(active) : -1;
+  const at = row && !inEditor ? controlsOfKind(row, kind).indexOf(active) : -1;
   return () => {
     if (document.activeElement !== document.body && document.activeElement !== active) return;
     const field = inForm();
@@ -107,7 +110,7 @@ export function holdRowFocus(container) {
     const next = Array.from(container.querySelectorAll("[data-list-row]"))
       .find((node) => node.dataset.listRow === key);
     if (!next) return;
-    const control = controlsOfKind(next, kind)[at];
+    const control = at >= 0 ? controlsOfKind(next, kind)[at] : null;
     const target = control && !control.disabled ? control : next.querySelector(".list-row-toggle");
     target?.focus({ preventScroll: true });
   };
