@@ -491,7 +491,10 @@ in-flight writers without waiting, and merge settled stale bundle reads.
 Coordinated reads may best-effort repair those stale rows individually;
 read-only observation does not repair. An incomplete snapshot or excess
 exclusions falls back to a bundle scan, with a gated best-effort rebuild only
-on coordinated paths. Completed task creation and update
+on coordinated paths. Inside the registry write transaction, the rebuild
+compares each task's current envelope stamp against the stamp captured before
+the bundle scan and leaves any task whose envelope changed untouched, so a
+concurrent writer's index row survives. Completed task creation and update
 publish the generated row before returning, including history-only updates.
 A refused writable repair is recorded per process,
 registry and workspace against the envelope stamps of every registered task

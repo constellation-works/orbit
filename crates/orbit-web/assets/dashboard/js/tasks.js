@@ -826,14 +826,14 @@ export function renderTasks(tasks, context) {
         ].filter(Boolean);
         // At 760px and below the badges read on the facts line, so none of them
         // narrows the title; a triage link, which wraps under the title, stays.
-        // With a hold or a badge beside them, the risk and the crew end the
-        // facts line and give way there, the crew first. Alone they are cut as
-        // any other text.
+        // Trailing prefixes, risk and crew end the facts line in `.row-meta-end`
+        // so they give way cleanly (crew first, then risk, then prefixes) before
+        // wait or run metadata shrinks.
         const inTitle = small ? tags.filter((tag) => tag.classList.contains("triage-run-link")) : tags;
         const inFacts = small ? tags.filter((tag) => !inTitle.includes(tag)) : [];
         const hold = recordedHold(t);
         const ending = [
-          small && prefixes.length ? el("span", { class: "row-prefix", text: prefixes.join(" · ") }) : null,
+          ...(small ? prefixes.map((label) => el("span", { class: "row-prefix", text: label })) : []),
           buildRiskRowPart(t),
           crewLabel ? el("span", { class: "row-crew mono", text: crewLabel }) : null,
         ].filter(Boolean);
@@ -846,7 +846,7 @@ export function renderTasks(tasks, context) {
           run ? buildRunCell(t) : null,
           ...inFacts,
           hold ? el("span", { class: "row-hold", text: `held until: ${holdUntilText(hold, small)}` }) : null,
-          ...(shared ? [el("span", { class: "row-meta-end" }, ending)] : ending),
+          ...(ending.length && (shared || small) ? [el("span", { class: "row-meta-end" }, ending)] : ending),
         ]);
         const until = hold ? holdUntilText(hold) : "";
         const held = hold ? `held until: ${until}\nReason: ${hold.reason}` : "";
