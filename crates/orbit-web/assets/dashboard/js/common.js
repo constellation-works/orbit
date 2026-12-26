@@ -1022,10 +1022,17 @@ export async function requestPanel(bodyId, scope, request, render, countId, sett
   try {
     const payload = await request();
     if (!current()) return;
+    const { loaded } = state;
     state.loaded = true;
     state.pending = false;
     state.settledText = settledNote ? settledNote(payload) : null;
-    render(payload);
+    try {
+      render(payload);
+    } catch (error) {
+      // Set before the render for its local redraws; a throw loads nothing.
+      state.loaded = loaded;
+      throw error;
+    }
     state.readAt = Date.now();
   } catch (error) {
     if (!current()) return;
@@ -1037,6 +1044,13 @@ export async function requestPanel(bodyId, scope, request, render, countId, sett
       panelMessage(bodyId, state);
     }
   }
+}
+
+/// For a render that kept nothing from the panel's earlier read, so that a
+/// failure does not name that read's time.
+export function forgetPanelReadTime(bodyId) {
+  const state = panelRequests.get(bodyId);
+  if (state) state.readAt = 0;
 }
 
 // Update a retained panel's settled status without hiding pending/error notices.
