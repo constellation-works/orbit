@@ -41,23 +41,27 @@ tr.audit-detail-row td {
   background: var(--bg-sunk);
   border-bottom: 1px solid var(--border);
 }
+/* What only a phone's event row and opened event say. */
+.audit-said, .audit-phone-fact { display: none; }
+/* On a phone an event is its sentence and one line of facts. Exit code and
+   duration are on the opened event. */
 @media (max-width: 600px) {
-  table.audit-table tbody tr.audit-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "command command status"
-      "time time time"
-      "target target target"
-      "role exit duration";
-  }
-  table.audit-table td.c-command { grid-area: command; font-family: var(--font-mono); color: var(--fg); }
-  table.audit-table td.c-status { grid-area: status; text-align: right; }
-  table.audit-table td.c-time { grid-area: time; text-align: right; color: var(--fg-dim); }
-  table.audit-table td.c-target { grid-area: target; color: var(--fg-dim); }
-  table.audit-table td.c-role { grid-area: role; color: var(--fg-dim); }
-  table.audit-table td.c-exit { grid-area: exit; }
-  table.audit-table td.c-exit::before { content: "exit "; color: var(--fg-dim); font-family: var(--font-sans); }
-  table.audit-table td.c-duration { grid-area: duration; color: var(--fg-dim); }
+  table.audit-table tbody tr.audit-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-6); }
+  table.audit-table tbody tr.audit-row > td { max-width: none; padding: var(--space-2) 0; }
+  table.audit-table tbody tr.audit-row > td.c-command { flex: 0 0 100%; font-family: var(--font-mono); color: var(--fg); }
+  table.audit-table tbody tr.audit-row > :is(td.c-status, td.c-duration, td.c-exit, td.c-target:empty) { display: none; }
+  table.audit-table tbody tr.audit-row > :is(td.c-target, td.c-role, td.c-time) { min-width: 0; overflow: hidden; color: var(--fg-dim); white-space: nowrap; text-overflow: ellipsis; }
+  /* Target and caller share the line and are cut short on it, so no fact drops
+     to a line that would start with its dot. */
+  table.audit-table tbody tr.audit-row > td.c-target { order: 1; flex: 1 1 0; max-width: max-content; }
+  table.audit-table tbody tr.audit-row > td.c-role { order: 2; flex: 1 1 0; max-width: max-content; }
+  table.audit-table tbody tr.audit-row > td.c-time { order: 3; flex: none; }
+  table.audit-table tbody tr.audit-row:has(> td.c-target:not(:empty)) > td.c-role::before,
+  table.audit-table tbody tr.audit-row > td.c-time::before { content: "·"; margin-right: var(--space-6); color: var(--fg-disabled); }
+  .audit-said { display: inline; font-family: var(--font-sans); }
+  .audit-said.failure { color: var(--state-failed); }
+  .audit-said.denied { color: var(--accent); }
+  .audit-phone-fact { display: inline; }
   table.audit-table tbody tr.audit-detail-row { display: block; padding: 0; }
   table.audit-table tbody tr.audit-detail-row td { padding: var(--space-12) var(--space-16); }
 }

@@ -379,3 +379,12 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+
+/* The counts are one line on a phone, of those that have any. */
+@media (max-width: 760px) {
+  #friction-stats .stat-tiles-row { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); padding: 0 var(--space-16); }
+  #friction-stats .stat-tile { flex-direction: row; align-items: baseline; gap: var(--space-6); padding: var(--space-8) 0; border: 0; background: none; }
+  #friction-stats .stat-tile[data-zero] { display: none; }
+  #friction-stats .stat-tile-figure { order: -1; font-size: var(--text-md); line-height: 1; }
+  #friction-stats:not(:has(.stat-tile:not([data-zero]))) { display: none; }
+}

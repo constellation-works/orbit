@@ -29,7 +29,7 @@
   .group-toggle { min-height: 44px; margin-block: calc(-1 * var(--space-12)); }
 
   /* A closed section's one line. */
-  :is(.operation-details, .script-diff) > summary { min-height: 44px; align-content: center; }
+  :is(.operation-details, .script-diff, .fleet-readonly) > summary { min-height: 44px; align-content: center; }
 
   /* A table row that opens something. */
   .summary-table tr.clickable > td { height: 44px; }

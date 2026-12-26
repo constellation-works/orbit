@@ -1256,6 +1256,8 @@ function wireAuditSearch(ctx) {
   });
 }
 
+const AUDIT_SAID = { success: "succeeded", failure: "failed", denied: "was denied" };
+
 function renderAudit(events, ctx) {
   const body = $("audit-body");
   if (!body) return;
@@ -1319,7 +1321,11 @@ function renderAudit(events, ctx) {
     statusTd.appendChild(el("span", { class: `audit-status ${ev.status}`, text: ev.status }));
     tr.appendChild(statusTd);
     tr.appendChild(el("td", { class: "c-role", text: auditActorLabel(ev.role) }));
-    tr.appendChild(el("td", { class: "c-command", text: ev.tool_name || cmd || "-" }));
+    const commandTd = el("td", { class: "c-command", text: ev.tool_name || cmd || "-" });
+    // On a phone the row opens with a sentence; above that width the status
+    // column says the same.
+    commandTd.appendChild(el("span", { class: `audit-said ${ev.status}`, text: ` ${AUDIT_SAID[ev.status] || ev.status}` }));
+    tr.appendChild(commandTd);
     tr.appendChild(el("td", { class: "c-target", text: target }));
     tr.appendChild(el("td", { class: "num c-duration", text: fmtDuration(ev.duration_ms) }));
     tr.appendChild(el("td", { class: `${exitClass} c-exit`, text: exit == null ? "-" : String(exit) }));
@@ -1356,9 +1362,9 @@ function buildAuditDetailRow(ev) {
   td.addEventListener("click", (e) => e.stopPropagation());
 
   const meta = el("div", { class: "audit-detail-meta" });
-  const addMeta = (label, value) => {
+  const addMeta = (label, value, className = null) => {
     if (value == null || value === "") return;
-    meta.appendChild(el("span", {}, [
+    meta.appendChild(el("span", { class: className }, [
       el("span", { class: "label", text: `${label}:` }),
       el("span", { class: "value", text: String(value) }),
     ]));
@@ -1372,6 +1378,11 @@ function buildAuditDetailRow(ev) {
       link,
     ]));
   };
+  // What a phone's row leaves out stands first on the opened event.
+  addMeta("actor", auditActorLabel(ev.role), "audit-phone-fact");
+  addMeta("target", ev.target_id || ev.target_type, "audit-phone-fact");
+  addMeta("exit", ev.exit_code ?? "-", "audit-phone-fact");
+  addMeta("duration", fmtDuration(ev.duration_ms), "audit-phone-fact");
   addMeta("execution_id", ev.execution_id);
   addMeta("session_id", ev.session_id);
   addMeta("task_id", ev.task_id || "-");

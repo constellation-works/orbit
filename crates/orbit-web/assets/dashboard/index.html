@@ -410,6 +410,7 @@
           </nav>
           <div class="body" id="run-steps-body" style="display: none;"></div>
           <div class="body scoreboard-table-wrap" id="run-events-body" style="display: none;"></div>
+          <div id="run-detail-warnings" tabindex="-1"></div>
           <div class="body" id="run-detail-facts"></div>
           <div class="knowledge-panel" id="run-knowledge-panel" style="display: none;"></div>
         </section>
@@ -878,7 +879,7 @@
           </div>
           <div class="controls" id="friction-controls">
             <input type="search" id="friction-search" placeholder="Search frictions..." autocomplete="off" spellcheck="false" aria-label="Search frictions" />
-            <label class="friction-filter-control" for="friction-status-filter">
+            <label class="friction-filter-control" for="friction-status-filter" id="friction-status-control" data-fold-region>
               <span>Show</span>
               <select id="friction-status-filter" aria-controls="frictions-body">
                 <option value="active" selected>Active</option>
@@ -888,13 +889,13 @@
                 <option value="all">All</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="friction-origin-filter">
+            <label class="friction-filter-control" for="friction-origin-filter" id="friction-origin-control" data-fold-region>
               <span>Filed in</span>
               <select id="friction-origin-filter" aria-controls="frictions-body">
                 <option value="" selected>All workspaces</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="friction-applies-filter">
+            <label class="friction-filter-control" for="friction-applies-filter" id="friction-applies-control" data-fold-region>
               <span>Applies to</span>
               <select id="friction-applies-filter" aria-controls="frictions-body">
                 <option value="" selected>Any</option>

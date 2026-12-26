@@ -56,6 +56,8 @@ let ganttDrawnWidth = 0;
 // On a phone the timeline is one row until it is opened.
 let timelineOpen = false;
 const PHONE_LAYOUT = window.matchMedia("(max-width: 760px)");
+// The warnings change places with the steps.
+PHONE_LAYOUT.addEventListener?.("change", () => { if (activeRunDetail) renderRunDetailMeta(); });
 
 let _runDetailCtx = null;
 
@@ -288,6 +290,7 @@ export function renderRunDetailEmpty(message, { preserveFeedback = true, failure
     el("div", { class: "icon", text: "✧" }),
     el("div", { class: "text", text: message }),
   ]), ...(feedback ? [feedback] : [])]);
+  $("run-detail-warnings")?.replaceChildren();
   const facts = $("run-detail-facts");
   if (facts) facts.replaceChildren();
   const title = $("run-detail-title");
@@ -406,14 +409,22 @@ export function renderRunDetailMeta() {
   const leaves = Array.isArray(detail.claimed_leaves) ? detail.claimed_leaves : [];
   // What the run is waiting for or warns about comes with the outcome, above
   // the steps. The facts and the lists follow the steps.
+  // On a phone the steps come first and the warnings follow them; what stopped
+  // a run is in its outcome, which stays on top.
+  const held = buildRequestsHeld(detail);
+  const others = [buildPassWarning(run), buildPilotWarning(run)].filter(Boolean);
+  const warnings = [held, ...others].filter(Boolean);
+  const below = PHONE_LAYOUT.matches;
+  const outcome = buildRunOutcome(run, steps, { openStep: openRunStep });
+  if (below && warnings.length) outcome.appendChild(buildWarningsBelowLink(Boolean(held), others.length));
   wrap.append(...[
-    buildRunOutcome(run, steps, { openStep: openRunStep }),
+    outcome,
     buildDrainCancel(run, leaves),
-    buildRequestsHeld(detail),
-    buildPassWarning(run),
-    buildPilotWarning(run),
+    ...(below ? [] : warnings),
   ].filter(Boolean));
   syncNodes(meta, [wrap, feedback]);
+  const after = $("run-detail-warnings");
+  if (after) syncNodes(after, below ? warnings : []);
   const facts = $("run-detail-facts");
   if (facts) syncNodes(facts, [
     grid,
@@ -425,6 +436,20 @@ export function renderRunDetailMeta() {
     buildCrewWindow(detail.crew_window || null),
     buildProviderProcesses(detail.provider_processes),
   ].filter(Boolean));
+}
+
+// On a phone the warnings stand under the steps: the outcome says in one line
+// what is there and goes to it.
+function buildWarningsBelowLink(held, count) {
+  const there = [held ? "Requests held" : "", count ? `${count} ${count === 1 ? "warning" : "warnings"}` : ""]
+    .filter(Boolean).join(" and ");
+  const link = el("button", { class: "failure-id-link run-outcome-below", type: "button", text: `${there}, below\u00a0the\u00a0steps` });
+  link.addEventListener("click", () => {
+    const target = $("run-detail-warnings");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  });
+  return link;
 }
 
 // Match the CLI's Requests held, Breaker and Settlement refused lines. The

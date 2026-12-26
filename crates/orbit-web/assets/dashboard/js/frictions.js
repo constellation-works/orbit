@@ -13,6 +13,7 @@ import {
   FRICTION_STATUSES, frictionApplicableNames, frictionDisplayId, frictionKey, frictionOriginName,
   paintFrictionDetail,
 } from './friction-detail.js';
+import { createFilterFold } from './filter-fold.js';
 
 const FRICTION_LIMIT = Math.min(positiveIntParam("frictions", 100), 100);
 // A render bound for records already fetched. FRICTION_LIMIT is only how
@@ -88,7 +89,11 @@ function paintFrictionStat(id, value) {
   if (!node) return;
   node.textContent = formatBigInt(value);
   // Zero is a real count. The unknown state is only the unpainted placeholder.
-  if (node.parentElement) delete node.parentElement.dataset.state;
+  if (node.parentElement) {
+    delete node.parentElement.dataset.state;
+    // A phone's counts are one line, and a zero takes no place in it.
+    node.parentElement.toggleAttribute("data-zero", node.textContent === "0");
+  }
 }
 
 function renderFrictionStats(stats = {}) {
@@ -371,6 +376,28 @@ function paintScopeFilters() {
   if (origin) scopeSelectOptions(origin, "All workspaces", frictionOrigin);
   const applies = $("friction-applies-filter");
   if (applies) scopeSelectOptions(applies, "Any", frictionAppliesTo);
+  summarizeFilters();
+}
+
+// On a phone the three selects fold behind one button that says what is set.
+let filterFold = null;
+
+function wireFrictionFold() {
+  const panel = $("knowledge-panel");
+  const search = $("friction-search");
+  if (filterFold || !panel || !search) return;
+  filterFold = createFilterFold(panel);
+  search.after(filterFold.button(["friction-status-control", "friction-origin-control", "friction-applies-control"]));
+  summarizeFilters();
+}
+
+function summarizeFilters() {
+  const chosen = (id) => $(id)?.selectedOptions?.[0]?.textContent || "";
+  filterFold?.summarize([
+    chosen("friction-status-filter"),
+    frictionOrigin ? chosen("friction-origin-filter") : "",
+    frictionAppliesTo ? chosen("friction-applies-filter") : "",
+  ].filter(Boolean));
 }
 
 function renderFrictions(payload) {
@@ -550,6 +577,7 @@ function wireFrictionStatusFilter() {
   select.value = frictionStatusFilter;
   select.addEventListener("change", (e) => {
     frictionStatusFilter = e.target.value;
+    summarizeFilters();
     releaseFrictionAddress();
     if (ctx.isKnowledgeTab()) fetchAndRenderFrictions().catch(console.error);
   });
@@ -600,7 +628,10 @@ function clearFrictionFigures() {
     const node = $(id);
     if (!node) continue;
     node.textContent = "-";
-    if (node.parentElement) node.parentElement.dataset.state = "unknown";
+    if (node.parentElement) {
+      node.parentElement.dataset.state = "unknown";
+      node.parentElement.removeAttribute("data-zero");
+    }
   }
   const count = $("knowledge-count");
   if (count) {
@@ -667,6 +698,7 @@ export function initFrictions(context) {
   wireFrictionSearch();
   wireFrictionStatusFilter();
   wireFrictionScopeFilters();
+  wireFrictionFold();
   wireFrictionResponsiveDetail();
   wireFrictionPagination();
 }
