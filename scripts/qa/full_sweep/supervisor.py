@@ -153,6 +153,25 @@ def reap(root, deadline_s=REAP_TERM_SECONDS, kill_grace_s=REAP_KILL_GRACE_SECOND
             detached.append({key: value for key, value in record.items() if key != "detached"})
     return detached, open_descendants
 
+def reap_adopted(command_pid):
+    if not subreaper or not hasattr(os, "waitid"):
+        return
+    # Peek with WNOWAIT so the direct command stays unreaped for Popen.poll();
+    # reaping it with waitpid(-1) would make Popen lose its exit status.
+    while True:
+        try:
+            info = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except (ChildProcessError, OSError):
+            break
+        if info is None or info.si_pid <= 0 or info.si_pid == command_pid:
+            break
+        try:
+            waited, _status = os.waitpid(info.si_pid, os.WNOHANG)
+        except (ChildProcessError, OSError):
+            break
+        if waited == 0:
+            break
+
 def watch_owner():
     try:
         os.read(owner_fd, 1)
@@ -181,6 +200,8 @@ else:
             pass
         except InterruptedError:
             pass
+        if command.returncode is None and not stop.is_set():
+            reap_adopted(command.pid)
     if command.poll() is None:
         try:
             os.kill(command.pid, signal.SIGKILL)
