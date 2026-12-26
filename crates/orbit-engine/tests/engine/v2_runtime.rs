@@ -1699,6 +1699,61 @@ fn step_recovery_footprint_unavailable_bypasses_final_recovery_and_failure_hando
     assert_eq!(deterministic_calls, ["setup", "work", "final_recovery"]);
 }
 
+/// A held step records its typed hold code on `StepFinished`, not the
+/// generic pipeline failure code: the audit-derived step is what
+/// `run_display_steps` and the dashboard read, so a generic code would
+/// clobber the run's typed `error_code`.
+#[test]
+fn held_steps_record_their_typed_hold_codes_on_step_finished() {
+    use orbit_types::workflow::ForgeUnavailableHold;
+
+    fn forge_hold() -> DispatchError {
+        let now = chrono::Utc::now();
+        DispatchError::ForgeUnavailableHold(Box::new(ForgeUnavailableHold {
+            target_ref: "refs/heads/agent-main".to_string(),
+            head_sha: "abc123".to_string(),
+            attempts: 3,
+            waited_ms: 1_000,
+            diagnostic: "! [remote rejected] (Internal Server Error)".to_string(),
+            step_id: "push".to_string(),
+            held_at: now,
+            held_since: now,
+        }))
+    }
+
+    for step_id in ["push", "work"] {
+        let host = StubHost {
+            calls: Mutex::new(Vec::new()),
+            respond: |action: &str, _: &Value| {
+                if action == "push" {
+                    Err(forge_hold())
+                } else {
+                    Err(DispatchError::GitObjectLinkEscape(
+                        "Git protection refuses symlink entry <primary>/.git/objects/ab/cdef"
+                            .to_string(),
+                    ))
+                }
+            },
+        };
+        let job = det_job(&[step_id]);
+        let (_, events) = run_job_resume(&job, json!({}), "held-codes", &host, None);
+        let code = if step_id == "push" {
+            "forge_unavailable"
+        } else {
+            "git_object_link_escape"
+        };
+        assert!(
+            has_event(&events, |kind| matches!(
+                kind,
+                V2AuditEventKind::StepFinished { step_id: id, outcome, error_code, .. }
+                    if id == step_id && outcome == "held"
+                        && error_code.as_deref() == Some(code)
+            )),
+            "{step_id}: expected held StepFinished with error_code {code} in {events:?}"
+        );
+    }
+}
+
 #[test]
 fn pr_conflict_recovery_git_object_link_escape_holds_without_retry_or_final_recovery() {
     use orbit_common::RecoverableVcsConflict;
@@ -1937,10 +1992,12 @@ fn pr_conflict_recovery_git_object_link_escape_holds_without_retry_or_final_reco
     assert!(
         has_event(&events, |kind| matches!(
             kind,
-            V2AuditEventKind::StepFinished { step_id, outcome, .. }
-            if step_id == "sync_base" && outcome == "held"
+            V2AuditEventKind::StepFinished { step_id, outcome, error_code, .. }
+            if step_id == "sync_base"
+                && outcome == "held"
+                && error_code.as_deref() == Some("git_object_link_escape")
         )),
-        "held recovery finalizes the step as held in {events:?}"
+        "held recovery finalizes the step as held with its typed code in {events:?}"
     );
     assert_eq!(
         final_recovery_calls, 0,
