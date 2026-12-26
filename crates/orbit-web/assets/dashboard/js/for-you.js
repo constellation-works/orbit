@@ -418,17 +418,21 @@ function detailNode(item) {
 }
 
 /// Another item of the same line: its sentence, and what it asks or offers.
-/// A line that names none of its tasks heads each with `heading` and `notes`.
-function otherNode(item, heading = attentionSentence(item), notes = []) {
+/// A line that names none of its tasks heads each with `heading` and `notes`,
+/// and sets `offerTask` so an unfolded item still links to its own task.
+function otherNode(item, heading = attentionSentence(item), notes = [], offerTask = false) {
   const action = itemAction(item);
   const parts = action.open ? buildAttentionDetailParts(item, itemHooksFor(item)) : null;
+  const openTask = parts && offerTask && item.refs?.task_id
+    ? actionNode(item, { label: "Open task", hash: `#tasks/${encodeURIComponent(item.refs.task_id)}` })
+    : null;
   return el("section", { class: "for-you-other" }, [
     el("h3", { class: "for-you-sentence", text: heading }),
     ...notes,
     item.kind === "host_unhealthy" && item.workspace?.name
       ? el("span", { class: "for-you-subject", text: item.workspace.name })
       : null,
-    ...(parts ? [parts.reason, parts.decision || parts.next] : [actionNode(item, action)]),
+    ...(parts ? [parts.reason, parts.decision || parts.next, openTask] : [actionNode(item, action)]),
   ].filter(Boolean));
 }
 
@@ -443,7 +447,7 @@ function waitingNodes(waiting) {
     ...waiting.map(({ lead }, index) => otherNode(lead, attentionSubject(lead).title || lead.refs?.task_id, [
       el("span", { class: "for-you-facts" }, factNodes(lead, "", 0)),
       shared ? null : note(sentences[index]),
-    ].filter(Boolean))),
+    ].filter(Boolean), true)),
   ].filter(Boolean);
 }
 
