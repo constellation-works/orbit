@@ -522,13 +522,15 @@ list's loading note (`Loading…`) and page loading are never painted here: a
 refresh, page change or first load writes it to the live region only. Each
 keeps its `role="status"` live region; the newest is
 on top, and more than fit scroll
-inside the area. Where the dock is hidden by an open task, or the window is
-narrower than two columns, the area floats over the foot of the view. In a dock
+inside the area. Where the dock is hidden by an open task or collapsed, the window is
+narrower than two columns, or the room is too short for a message (one row of
+status chips on a wide screen), the area floats over the foot of the view. In a dock
 route showing Drain or Residents the list's own read note is not painted: those
 pages say their own. At 760px and below, while the area holds something, the
 list, the dock page under it and the log end with as much room as the area is
-tall (`wireMessageRoom` in `log-tail.js`), so scrolling to the end leaves every
-row and control clear without anything moving when a message comes or goes.
+tall, and so does the list where the area floats on two columns
+(`wireMessageRoom` in `log-tail.js`), so scrolling to the end leaves every row
+and control clear without anything moving when a message comes or goes.
 Static group hints stay with their cards, and the create composer's feedback
 stays in the composer. Host readings live only in the rail's Host block.
 

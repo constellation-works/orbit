@@ -396,6 +396,9 @@ export function setDockRouteShown(shown) {
 /// first task block. The bar heads the list column, or spans the list and
 /// dock columns to make room for full labels (`placeTaskFilterBar`); either
 /// way the measurement below is relative to the dock's own top.
+// A two-line message card and the space under it.
+const MESSAGE_ROOM_MIN = 60;
+
 /// `--tasks-dock-lead` on #tasks-dock is the room above #side-dock that
 /// takes, and tasks.css gives it to the fixed message area; the tab bar sits
 /// inside that room, above the line. It is measured from the dock's own top
@@ -427,6 +430,8 @@ export function alignTasksDock() {
   const room = Math.round((body.getBoundingClientRect().top - listLead - dock.getBoundingClientRect().top - firstDockCardOffset(side)) * 100) / 100;
   setLead(dock, "--tasks-dock-lead", Math.max(0, room));
   setLead(panel, "--tasks-list-lead", Math.max(0, -room));
+  // Too little room to show a message in: the area floats instead (tasks.css).
+  $("tasks-main")?.classList.toggle("messages-float", room < MESSAGE_ROOM_MIN);
 }
 
 // Measure the full-label row even when the compact row is currently visible.

@@ -854,7 +854,7 @@ export function readFailureWords(error, { readAt = 0, next = READ_RETRIES } = {}
 }
 
 function writeReadFailure(note, error, options) {
-  note.textContent = readFailureWords(error, options);
+  note.replaceChildren(el("span", { class: "read-failure-words", text: readFailureWords(error, options) }));
   note.dataset.cause = readFailureCause(error);
   sayReadFailuresOnce();
 }
