@@ -369,7 +369,8 @@ function pickTrend(key) {
     lastPayload = { windowKey: lastPayload.windowKey };
     rerender();
   }
-  fetchAndRenderMetrics();
+  // The panel says why a failed read failed.
+  fetchAndRenderMetrics().catch(console.error);
 }
 
 function activeTrendSource() {

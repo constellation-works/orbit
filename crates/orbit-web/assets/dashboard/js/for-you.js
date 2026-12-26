@@ -25,7 +25,7 @@ import {
   setBadgeDescription,
   setRailCountText,
   syncNodes,
-  workspaceDisplayName, readFailureCause, readTime, READ_RETRIES
+  workspaceDisplayName, readFailureCause, readTime
 } from './common.js';
 import {
   acknowledgedOf,
@@ -638,8 +638,10 @@ function failureNode(read) {
   const cause = readFailureCause({ message: read.failure.message, networkFailure: read.failure.unanswered });
   const retry = el("button", { class: "action for-you-action", type: "button", text: "Try again" });
   retry.addEventListener("click", () => { void refreshForYou(); });
-  const age = read.known ? `Showing what was read at ${readTime(read.receivedAt)}. ` : "";
-  const lines = [["for-you-message", cause], ["for-you-note", `${age}${READ_RETRIES}`]];
+  // The page does not promise a retry: with an item open it reads again only
+  // when asked, and **Try again** stands under these words.
+  const lines = [["for-you-message", cause]];
+  if (read.known) lines.push(["for-you-note", `Showing what was read at ${readTime(read.receivedAt)}.`]);
   const node = messageNode("for-you-failure", "for-you-state for-you-failure", lines, retry);
   node.setAttribute("role", "alert");
   return node;

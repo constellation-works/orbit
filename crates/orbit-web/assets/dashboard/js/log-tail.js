@@ -8,7 +8,7 @@
 // the two call sites that remain in app.js (`refreshDashboard` and `setActiveTab`),
 // and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
-import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, withHost } from './common.js';
+import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, sayReadFailuresOnce, withHost } from './common.js';
 import { dropResidentDetailSelection } from './operations-residents.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
 
@@ -152,6 +152,7 @@ function applyDockMode() {
   // chrome. Reassert alignment without anchoring it to drain-only notices.
   alignTasksDock();
   fitDockTabs();
+  sayReadFailuresOnce();
 }
 
 // The tab strip keeps its full size wherever it fits (STD-07 R39): shrink

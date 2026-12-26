@@ -14,7 +14,7 @@
 // The run-action builders come straight from runs.js.
 
 import { recordActorValue } from './record-actor.js';
-import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint, readFailureNote, setReadFailure } from './common.js';
+import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint, readFailureNote, sayReadFailuresOnce, setReadFailure } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
 import { appendLinkified, buildRunOutcome, foldRunRows, forgetRunFolds } from './run-outcome.js';
@@ -31,6 +31,8 @@ const TERMINAL_RUN_STATES = new Set(["success", "failed", "timeout", "cancelled"
 let activeRunId = null;
 let activeRunDetail = null;
 let activeRunDetailError = null;
+// The run on screen is older than the last read of it, which failed.
+let activeRunDetailStale = false;
 let activeRunEvents = [];
 let activeRunEventsTotal = 0;
 let activeRunEventsOffset = 0;
@@ -144,6 +146,7 @@ function retireRunDetailView() {
   terminalRunReads.clear();
   activeRunDetail = null;
   activeRunDetailError = null;
+  activeRunDetailStale = false;
   activeRunEvents = [];
   activeRunEventsTotal = 0;
   activeRunEventsOffset = 0;
@@ -193,7 +196,7 @@ export function runDetailPollNeeded(channel, runId) {
   if (!loadedRunDetailIsTerminal(runId)) return true;
   const unfinishedProviders = (activeRunDetail.provider_processes || []).some(process => !process.finished);
   if (channel !== "detail") return unfinishedProviders || !terminalRunReads.has(channel);
-  return Boolean(activeRunDetailError)
+  return Boolean(activeRunDetailError) || activeRunDetailStale
     || (activeRunDetail.run.child_dispatches || []).some(child => !TERMINAL_RUN_STATES.has(child.state))
     || unfinishedProviders;
 }
@@ -201,8 +204,11 @@ export function runDetailPollNeeded(channel, runId) {
 export function setActiveRunDetail(v) {
   activeRunDetail = v;
   activeRunDetailError = null;
+  activeRunDetailStale = false;
   if (!loadedRunDetailIsTerminal(activeRunId)) terminalRunReads.clear();
 }
+/// A failed re-read keeps the run on screen; the poll reads it again.
+export function setActiveRunDetailStale() { activeRunDetailStale = true; }
 export function setActiveRunDetailError(v) {
   activeRunDetailError = v;
   if (v) terminalRunReads.clear();
@@ -218,7 +224,12 @@ export function setActiveRunEvents(v) {
 export function getActiveRunEventsOffset() { return activeRunEventsOffset; }
 export function setActiveRunEventsLoading(v) { activeRunEventsLoading = v; }
 
-export function setActiveRunEventsError(v) { activeRunEventsError = v || null; }
+export function setActiveRunEventsError(v) {
+  activeRunEventsError = v || null;
+  // The read is over: the paging buttons answer again.
+  activeRunEventsLoading = false;
+  if (v) terminalRunReads.delete("events");
+}
 
 export function setActiveRunRetries(events) {
   activeRunRetries = events.slice(0, RUN_RETRIES_LIMIT);
@@ -230,6 +241,7 @@ export function setActiveRunRetries(events) {
 // Markers already read stay on the timeline.
 export function setActiveRunRetriesError(error) {
   activeRunRetriesError = error;
+  if (error) terminalRunReads.delete("retries");
 }
 
 export function setActiveRunLogs(v) {
@@ -240,7 +252,10 @@ export function setActiveRunLogs(v) {
 
 export function setActiveRunLogsError(v) {
   activeRunLogsError = v || null;
-  if (v) activeRunLogsLoaded = false;
+  if (v) {
+    activeRunLogsLoaded = false;
+    terminalRunReads.delete("logs");
+  }
 }
 
 export function getActiveRunSubtab() { return activeRunSubtab; }
@@ -963,6 +978,8 @@ function observeGanttWidth(panel) {
 export function renderRunGantt() {
   const panel = $("run-gantt-panel");
   if (!panel) return;
+  // The panel is rebuilt whole, its failed-read note with it.
+  sayReadFailuresOnce();
   const activeEl = typeof document !== "undefined" ? document.activeElement : null;
   const focusedStepIndex = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-bar")
     ? activeEl.dataset.stepIndex

@@ -538,12 +538,15 @@ stays in the composer. Host readings live only in the rail's Host block.
 (**Orbit cannot be reached.**, or **The read failed: …**), when what is still on
 screen was read (**Showing what was read at …**), and the way out on that page:
 **Trying again automatically.** where the poll reads it again, or **Use Refresh
-…** on Attention and Doctor, which the poll does not reread. A route the host
-lacks names the upgrade instead. A page says one cause once: of the notes on
-screen that give it, the first keeps the words, and a panel with nothing to show
-says **Not read.** A read that fails again keeps the old data on screen,
-including the run page, its events and logs, and the Metrics charts; the note
-goes when a read succeeds.
+…** on Attention and Doctor, which the poll does not reread. For you names no way
+out in words, since with an item open it does not reread: its **Try again** button
+stands under them. A finished run, and a Decisions list with further pages
+loaded, are read again by the poll after a failed read. A route the host lacks
+names the upgrade instead. A page says one cause once: of the notes on screen
+that give it, the first keeps the words, and a panel with nothing to show says
+**Not read.** A read that fails again keeps the old data on screen, including the
+run page, its events and logs, and the Metrics charts; the note goes when a read
+succeeds.
 
 The rail's **Drain** item sits under Tasks only at 1315px and narrower, where the
 dock stands in for the list. Above 1315px it is hidden, because the dock beside

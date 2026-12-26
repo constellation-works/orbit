@@ -56,6 +56,7 @@ import {
   runDetailPollNeeded,
   setActiveRunDetail,
   setActiveRunDetailError,
+  setActiveRunDetailStale,
   setActiveRunEvents,
   setActiveRunEventsError,
   getActiveRunEventsOffset,
@@ -1355,6 +1356,7 @@ function fetchAndRenderRunDetail() {
     // A failed re-read keeps the run on screen and says how old it is.
     if (!missing && hasRunDetail(runId)) {
       setReadFailure($("run-detail-meta"), e, { readAt: runDetailReadAt });
+      setActiveRunDetailStale();
       throw e;
     }
     setReadFailure($("run-detail-meta"), null);

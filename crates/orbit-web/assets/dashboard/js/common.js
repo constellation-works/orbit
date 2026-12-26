@@ -872,15 +872,20 @@ export function readFailureNote(error, options) {
 export function setReadFailure(body, error, options) {
   if (!body) return;
   const held = body.previousElementSibling?.dataset?.panelStatus ? body.previousElementSibling : null;
-  if (!error) held?.remove();
-  else if (held) writeReadFailure(held, error, options);
-  else body.before(readFailureNote(error, options));
+  if (error) {
+    if (held) writeReadFailure(held, error, options);
+    else body.before(readFailureNote(error, options));
+  } else if (held) {
+    held.remove();
+    sayReadFailuresOnce();
+  }
 }
 
 // A page says one failed read once: of the notes on screen that give the same
-// cause, the first keeps the words.
+// cause, the first keeps the words. Ask again whenever a note goes, and once
+// other notes come on screen.
 let sayingOnce = false;
-function sayReadFailuresOnce() {
+export function sayReadFailuresOnce() {
   if (sayingOnce) return;
   sayingOnce = true;
   queueMicrotask(() => {
@@ -894,9 +899,6 @@ function sayReadFailuresOnce() {
     }
   });
 }
-// Which notes are on screen changes with the page.
-globalThis.window?.addEventListener?.("hashchange", sayReadFailuresOnce);
-
 // A panel whose body names a message area (`data-messages`, the Tasks list)
 // keeps its status note there, so a load error never moves its rows.
 function panelStatusHost(body) {
@@ -980,6 +982,7 @@ export function resetPanel(bodyId, countId) {
   const count = document.getElementById(countId);
   if (count) count.textContent = "—";
   panelMessage(bodyId, state);
+  sayReadFailuresOnce();
 }
 
 onWorkspaceChange(() => {
@@ -2114,6 +2117,7 @@ export function syncNodes(container, newNodesArr) {
     if (!kept.has(node)) {
       container.removeChild(node);
       teardownOnce(node);
+      if (node.dataset?.panelStatus) sayReadFailuresOnce();
     }
   }
 
