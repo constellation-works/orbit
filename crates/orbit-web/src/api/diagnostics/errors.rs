@@ -8,7 +8,7 @@ use orbit_common::storage::blob_store::BlobStore;
 use orbit_core::Core;
 use orbit_core::app::audit::V2AuditEventFilter;
 use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::{AuditStepOutcome, RunAuditStep, audit_step_error_sentence};
+use orbit_core::app::run::{AuditStepOutcome, RunAuditStep};
 use orbit_types::workflow::JobRunState;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -216,9 +216,6 @@ fn diagnostics_error_rows(
             );
             if let Some(step) = step_attempt_for_error(steps, &row) {
                 row["step_index"] = json!(step.step_index);
-                if let Some(sentence) = audit_step_error_sentence(step) {
-                    row["error_sentence"] = json!(sentence);
-                }
                 if let Some(message) = step
                     .error_message
                     .as_deref()

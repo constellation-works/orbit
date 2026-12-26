@@ -84,8 +84,6 @@ pub struct RunAuditStep {
     /// Recorded ending. Absent until the step finishes, is skipped or is denied.
     pub outcome: Option<AuditStepOutcome>,
     pub error_message: Option<String>,
-    /// The failure's typed code. Absent when the finishing event recorded none.
-    pub error_code: Option<String>,
     /// Structured detail recorded independently of the readable error.
     pub error_diagnostic: Option<Value>,
 }

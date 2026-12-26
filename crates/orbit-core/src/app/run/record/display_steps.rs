@@ -141,8 +141,8 @@ impl RunDisplayStep {
     }
 
     /// What stopped the step, in one plain sentence. `None` when its code is
-    /// not one Orbit defines, and always for an audit-derived step, which is
-    /// projected without one.
+    /// not one Orbit defines, and always for an audit-derived step, whose
+    /// events carry no code.
     pub fn error_sentence(&self) -> Option<String> {
         stop_sentence(self.error_code.as_deref(), self.error_message.as_deref())
     }

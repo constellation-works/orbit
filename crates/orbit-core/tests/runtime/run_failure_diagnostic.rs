@@ -46,7 +46,6 @@ fn historical_and_audited_worktree_failures_keep_reachable_diagnostics() {
             finished_at: None,
             outcome: Some(AuditStepOutcome::Error),
             error_message: Some(readable.into()),
-            error_code: None,
             error_diagnostic: Some(diagnostic.clone()),
         }]
     });

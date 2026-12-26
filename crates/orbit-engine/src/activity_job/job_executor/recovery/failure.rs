@@ -27,7 +27,12 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
         return;
     }
     let pipeline = ctx.pipeline_value();
-    let error_code = handoff_error_code(original_err, failure_code);
+    let error_code = match original_err.failure_code() {
+        "pipeline_step_failed" => failure_code
+            .map(orbit_types::workflow::StepFailureCode::as_str)
+            .unwrap_or("pipeline_step_failed"),
+        classified => classified,
+    };
     let input = serde_json::json!({
         "failed_step_id": step.id,
         "activity_name": step_activity_name(step),
@@ -84,19 +89,5 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
             error = %error,
             "terminal failure activity failed; preserving original step error"
         ),
-    }
-}
-
-/// The code of a failed step: the class of its error, else the typed code the
-/// step declared.
-pub(in crate::activity_job::job_executor) fn handoff_error_code<'a>(
-    error: &DispatchError,
-    typed: Option<&'a orbit_types::workflow::StepFailureCode>,
-) -> &'a str {
-    match error.failure_code() {
-        "pipeline_step_failed" => typed
-            .map(orbit_types::workflow::StepFailureCode::as_str)
-            .unwrap_or("pipeline_step_failed"),
-        classified => classified,
     }
 }
