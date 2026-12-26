@@ -106,6 +106,10 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     let no_drain = proposal("No-drain proposal", &["no-auto-approve", "no-drain"]);
     let no_drain_only = proposal("No-drain-only proposal", &["no-drain"]);
     let security = proposal("Security proposal", &["security"]);
+    let both = proposal(
+        "Opted-out security proposal",
+        &["no-auto-approve", "security"],
+    );
     let ordinary = proposal("Ordinary proposal", &[]);
     let promote =
         |id: &str| fx.agent_call("orbit.task.update", json!({"id": id, "status": "backlog"}));
@@ -154,6 +158,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     });
 
     assess(&fx, &security, json!([]));
+    assess(&fx, &both, json!([]));
     assess(&fx, &warned, json!([]));
     assess(
         &fx,
@@ -185,6 +190,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
             (&no_drain, "no-drain"),
             (&no_drain_only, "no-drain"),
             (&security, "a person approves the proposal"),
+            (&both, "a person approves the proposal"),
         ] {
             let error = promote(id).unwrap_err();
             assert!(
