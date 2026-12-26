@@ -7,7 +7,7 @@
 // refresh. A time that is not known is left out, and a read that does not answer
 // never reads as idle.
 
-import { captureWorkspaceVisit, el, fetchJson, formatAge, formatDateTime, isAggregateView, pinnedInfoHint } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatAge, isAggregateView, pinnedInfoHint, readFailureCause, readTime, READ_RETRIES } from './common.js';
 import { phoneRows } from './list-row.js';
 import { REFRESH_INTERVAL_MS } from './polling.js';
 import { drainCheckout } from './drain-start.js';
@@ -35,13 +35,7 @@ export function drainOnPhone() {
 }
 
 // "12:03 UTC" for a time today, else the date with it.
-function when(value) {
-  const text = formatDateTime(value);
-  const today = formatDateTime(new Date().toISOString());
-  return text.slice(0, 10) === today.slice(0, 10) ? text.slice(11) : text;
-}
-
-const since = value => value ? ` since ${when(value)}` : "";
+const since = value => value ? ` since ${readTime(value)}` : "";
 
 // A card is one host's drain of one workspace; the board's own host is "".
 const cardOf = (hostName, workspaceId) => `${hostName || ""}|${workspaceId || ""}`;
@@ -130,7 +124,7 @@ function stateWords(payload, known) {
   const breaker = payload.drain_keeper?.breaker;
   if (phase === "draining") {
     const from = started(capacity.drain_status_run_id || live.runId);
-    return open(`Running${since(from)}`, capacity.ends_at ? `, until ${when(capacity.ends_at)}` : "");
+    return open(`Running${since(from)}`, capacity.ends_at ? `, until ${readTime(capacity.ends_at)}` : "");
   }
   if (phase === "winding_down") {
     const still = `${autoDrainPlural(Number(capacity.running_admitted_workers) || 0, "run")} still finishing`;
@@ -264,12 +258,12 @@ export function refreshDrainPhoneFacts(payload, scope, repaint) {
 
 /// The readiness read did not answer: the sentence says so, and what it last
 /// knew, in place of a state that may have changed.
-export function drainPhoneUnanswered(body, hostName, workspaceId) {
+export function drainPhoneUnanswered(body, error, hostName, workspaceId) {
   if (!drainOnPhone() || !body) return;
   const known = lastSaid && lastSaid.card === cardOf(hostName, workspaceId) && lastSaid.state !== "unknown"
-    ? ` At ${when(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
+    ? ` At ${readTime(lastSaid.at)} it was ${lastSaid.state === "idle" ? "idle" : lastSaid.state}.`
     : " Whether it is draining is not known.";
-  const line = el("p", { class: "drain-sentence", text: `No answer from Orbit.${known}` });
+  const line = el("p", { class: "drain-sentence", text: `${readFailureCause(error)}${known} ${error?.remedy || READ_RETRIES}` });
   line.dataset.state = "unknown";
   const section = el("div", { class: "drain-now" }, [line]);
   // The sentence leads, above the panel's own note of the failed refresh.

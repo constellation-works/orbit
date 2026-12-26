@@ -113,6 +113,9 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 9. The folded notice (built: each banner row is one button that opens it in place).
 10. The drain page says first how the drain is, then what is in flight (built: the
     third journey's sentence and run rows lead the Drain card).
+11. A failed read says so once and covers nothing (built: one wording with the age
+    of what is shown and the way out, and room at the end of a page for the
+    floating message).
 
 ## Task References
 

@@ -38,7 +38,7 @@ import {
   renderPanelPlaceholder,
   syncNodes,
   setBadgeDescription,
-  setRailCountText,
+  setRailCountText, readFailureWords
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 
@@ -171,7 +171,7 @@ async function load(mode) {
       }
     } catch (error) {
       if (!settles()) return;
-      failure = { visit, message: error.message || String(error) };
+      failure = { visit, message: error.message || String(error), networkFailure: Boolean(error.networkFailure) };
     } finally {
       if (running === entry) running = null;
       if (visit.isCurrent()) renderDoctor();
@@ -583,8 +583,11 @@ function renderBody() {
   }
   const nodes = [];
   if (failure && failure.visit.isCurrent()) {
-    const prefix = visitIsCurrent(current) ? "Doctor failed; showing the previous result" : "Doctor failed";
-    nodes.push(stateNode("doctor-error", `${prefix}: ${failure.message}. Use the Doctor panel's Refresh button to run doctor again.`, "panel-placeholder action-error"));
+    const words = readFailureWords(failure, {
+      readAt: visitIsCurrent(current) ? current.receivedAt : 0,
+      next: "Use Refresh to run doctor again.",
+    });
+    nodes.push(stateNode("doctor-error", words, "panel-placeholder action-error"));
   }
   if (!visitIsCurrent(current)) {
     if (!nodes.length) {

@@ -826,6 +826,79 @@ export function raiseMessageSlot(node) {
   if (node && node.style) node.style.order = String(-(++messageSlotOrder));
 }
 
+/// What a failed read says next, where the page reads again by itself.
+export const READ_RETRIES = "Trying again automatically.";
+
+/// A past time: the clock today, the date with it before that.
+export function readTime(value) {
+  const text = formatDateTime(value);
+  const today = formatDateTime(new Date().toISOString());
+  return text.slice(0, 10) === today.slice(0, 10) ? text.slice(11) : text;
+}
+
+/// Why a read failed, in the words every page uses.
+export function readFailureCause(error) {
+  if (error?.routeMissing) return "This host's Orbit does not offer this view yet.";
+  if (error?.networkFailure) return "Orbit cannot be reached.";
+  return `The read failed: ${String(error?.message || error).replace(/[.\s]+$/, "")}.`;
+}
+
+/// A failed read, said one way everywhere: why, how old what is on screen is
+/// (`readAt`, when something is), and the way out on this page. A route the
+/// host lacks cannot be retried, so it names the upgrade.
+export function readFailureWords(error, { readAt = 0, next = READ_RETRIES } = {}) {
+  const cause = readFailureCause(error);
+  if (error?.routeMissing) return `${cause} Upgrade it to see this view.`;
+  const age = readAt ? ` Showing what was read at ${readTime(readAt)}.` : "";
+  return `${cause}${age} ${error?.remedy || next}`;
+}
+
+function writeReadFailure(note, error, options) {
+  note.replaceChildren(el("span", { class: "read-failure-words", text: readFailureWords(error, options) }));
+  note.dataset.cause = readFailureCause(error);
+  sayReadFailuresOnce();
+}
+
+/// A failure note for a view that draws its own body.
+export function readFailureNote(error, options) {
+  const note = el("div", { class: "panel-placeholder action-error" });
+  note.dataset.panelStatus = "true";
+  note.setAttribute("role", "status");
+  writeReadFailure(note, error, options);
+  return note;
+}
+
+/// The note above `body` for a view outside `requestPanel`; no `error` removes it.
+export function setReadFailure(body, error, options) {
+  if (!body) return;
+  const held = body.previousElementSibling?.dataset?.panelStatus ? body.previousElementSibling : null;
+  if (error) {
+    if (held) writeReadFailure(held, error, options);
+    else body.before(readFailureNote(error, options));
+  } else if (held) {
+    held.remove();
+    sayReadFailuresOnce();
+  }
+}
+
+// A page says one failed read once: of the notes on screen that give the same
+// cause, the first keeps the words. Ask again whenever a note goes, and once
+// other notes come on screen.
+let sayingOnce = false;
+export function sayReadFailuresOnce() {
+  if (sayingOnce) return;
+  sayingOnce = true;
+  queueMicrotask(() => {
+    sayingOnce = false;
+    const said = new Set();
+    for (const note of document.querySelectorAll("[data-panel-status]")) {
+      note.classList.remove("said-elsewhere");
+      if (!note.dataset.cause || !note.getClientRects().length) continue;
+      if (said.has(note.dataset.cause)) note.classList.add("said-elsewhere");
+      else said.add(note.dataset.cause);
+    }
+  });
+}
 // A panel whose body names a message area (`data-messages`, the Tasks list)
 // keeps its status note there, so a load error never moves its rows.
 function panelStatusHost(body) {
@@ -860,17 +933,17 @@ function panelMessage(bodyId, state) {
     ? "panel-placeholder action-error"
     : quiet ? "panel-placeholder quiet" : "panel-placeholder";
   if (state.error) {
-    const label = state.loaded ? "Refresh failed; showing stale data" : "Unable to load";
-    // Refresh cannot reach a route the host lacks, so the note names the upgrade
-    // instead of the API path and the retry advice.
-    const { message, remedy } = state.error.routeMissing
-      ? { message: "This host's Orbit does not offer this view yet", remedy: "Upgrade it to see this view." }
-      : { message: state.error.message, remedy: state.error.remedy || "Reload the page to retry." };
-    note.textContent = `${label}: ${message}. ${remedy}`;
-  } else if (state.pending) {
-    note.textContent = state.loaded ? "Refreshing… showing previous data." : "Loading…";
+    writeReadFailure(note, state.error, { readAt: state.loaded ? state.readAt : 0 });
+    // A panel with nothing to show still says why it is empty when another
+    // note has the cause (STD-07 R22).
+    note.classList.toggle("unread", !state.loaded);
   } else {
-    note.textContent = state.settledText || "Updated.";
+    if (note.dataset.cause) {
+      delete note.dataset.cause;
+      sayReadFailuresOnce();
+    }
+    if (state.pending) note.textContent = state.loaded ? "Refreshing… showing previous data." : "Loading…";
+    else note.textContent = state.settledText || "Updated.";
   }
   if (host !== body && !quiet && note.textContent !== previousText) raiseMessageSlot(note);
 }
@@ -909,6 +982,7 @@ export function resetPanel(bodyId, countId) {
   const count = document.getElementById(countId);
   if (count) count.textContent = "—";
   panelMessage(bodyId, state);
+  sayReadFailuresOnce();
 }
 
 onWorkspaceChange(() => {
@@ -952,6 +1026,7 @@ export async function requestPanel(bodyId, scope, request, render, countId, sett
     state.pending = false;
     state.settledText = settledNote ? settledNote(payload) : null;
     render(payload);
+    state.readAt = Date.now();
   } catch (error) {
     if (!current()) return;
     state.error = error;
@@ -2042,6 +2117,7 @@ export function syncNodes(container, newNodesArr) {
     if (!kept.has(node)) {
       container.removeChild(node);
       teardownOnce(node);
+      if (node.dataset?.panelStatus) sayReadFailuresOnce();
     }
   }
 

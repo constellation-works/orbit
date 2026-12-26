@@ -1,7 +1,7 @@
 // Orbit dashboard — terminal-dark, manually refreshed SPA.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText } from './js/common.js';
+import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText, readFailureWords, setReadFailure } from './js/common.js';
 import { taskPilotWarningsFilter, buildChips, buildTasksHash, buildTasksFilterHash, applyTasksHashQuery, cacheCrewPayload, copyTaskIdWithNotice, refreshChips, refreshPinnedTask, renderTasks, syncTaskControls, wireQuickFilter, wireTaskPane } from './js/tasks.js';
 import { dropAggregateCrewsForOtherHosts, loadAggregateCrews } from './js/task-crew.js';
 import * as globalSearch from './js/global-search.js';
@@ -56,6 +56,7 @@ import {
   runDetailPollNeeded,
   setActiveRunDetail,
   setActiveRunDetailError,
+  setActiveRunDetailStale,
   setActiveRunEvents,
   setActiveRunEventsError,
   getActiveRunEventsOffset,
@@ -75,7 +76,7 @@ import {
   renderRunSteps,
   renderRunKnowledge,
   renderRunGantt,
-  renderRunEvents,
+  renderRunEvents, hasRunDetail
 } from './js/run-detail.js';
 
 const STATUS_ORDER = [
@@ -1326,6 +1327,9 @@ function runDetailPath(path) {
   return `${path}${path.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(replica)}`;
 }
 
+// When the run on screen was last read.
+let runDetailReadAt = 0;
+
 function fetchAndRenderRunDetail() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
@@ -1335,6 +1339,8 @@ function fetchAndRenderRunDetail() {
   return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}`)).then((data) => {
     if (!runDetailFetchCurrent("detail", token)) return;
     if (historyWorkspace() && data?.run) data.run.workspace_id = historyWorkspace();
+    setReadFailure($("run-detail-meta"), null);
+    runDetailReadAt = Date.now();
     setActiveRunDetail(data);
     renderRunDetailMeta();
     renderRunKnowledge();
@@ -1347,14 +1353,21 @@ function fetchAndRenderRunDetail() {
     // hunting for a run that is fine. A coded 404 names the host that holds
     // the run and why it cannot be shown here.
     const missing = e.status === 404;
+    // A failed re-read keeps the run on screen and says how old it is.
+    if (!missing && hasRunDetail(runId)) {
+      setReadFailure($("run-detail-meta"), e, { readAt: runDetailReadAt });
+      setActiveRunDetailStale();
+      throw e;
+    }
+    setReadFailure($("run-detail-meta"), null);
     renderRunDetailEmpty(
       missing
         ? (e.code ? e.message : `Run not found: ${runId}`)
-        : `Unable to load run ${runId}: ${e.message}. Retrying automatically.`,
+        : readFailureWords(e),
     );
     setActiveRunDetailError(missing
       ? `No steps: ${e.code ? "this run cannot be shown here" : "the run was not found"}.`
-      : `Unable to load steps: ${e.message}. Retrying automatically.`);
+      : "No steps: the run was not read.");
     renderRunSteps();
     throw e;
   });
@@ -1373,8 +1386,8 @@ function fetchAndRenderRunEvents(offset = getActiveRunEventsOffset()) {
     renderRunEvents();
   }).catch((error) => {
     if (!runDetailFetchCurrent("events", token)) return;
-    setActiveRunEvents([]);
-    if (error.status !== 404) setActiveRunEventsError(error.message);
+    if (error.status === 404) setActiveRunEvents([]);
+    else setActiveRunEventsError(error);
     renderRunEvents();
     if (error.status !== 404) throw error;
   });
@@ -1393,7 +1406,7 @@ function fetchAndRenderRunRetries() {
   }).catch((error) => {
     if (!runDetailFetchCurrent("retries", token)) return;
     if (error.status === 404) setActiveRunRetries([]);
-    else setActiveRunRetriesError(error.message);
+    else setActiveRunRetriesError(error);
     renderRunGantt();
     if (error.status !== 404) throw error;
   });
@@ -1410,8 +1423,8 @@ function fetchAndRenderRunLogs() {
     renderRunSteps();
   }).catch((error) => {
     if (!runDetailFetchCurrent("logs", token)) return;
-    setActiveRunLogs([]);
-    if (error.status !== 404) setActiveRunLogsError(error.message);
+    if (error.status === 404) setActiveRunLogs([]);
+    else setActiveRunLogsError(error);
     renderRunSteps();
     if (error.status !== 404) throw error;
   });

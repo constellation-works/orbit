@@ -75,6 +75,10 @@
 /* The panel's "Updated." / "Refreshing…" note stays out of the card;
    only the first load and a failed refresh show. */
 #auto-drain-body > [data-panel-status]:not(.action-error):not(:only-child) { display: none; }
+/* A phone's drain sentence gives a failed read's cause and way out itself. */
+@media (max-width: 760px) {
+  #auto-drain-body:has(> .drain-now [data-state="unknown"]) > [data-panel-status].action-error { display: none; }
+}
 #auto-drain-body .operations-readonly-note { margin: 0; }
 
 /* The live window: one row of figures, number then word. One line at every

@@ -79,6 +79,8 @@ const view = {
   // The last list read failed with no rows to show. A linked request still
   // paints from its own read, and the list stays out of the way.
   listFailed: false,
+  // The last list read failed, with or without rows on screen.
+  readFailed: false,
 };
 
 let ctx = {};
@@ -800,7 +802,8 @@ export async function fetchAndRenderDecisions() {
   const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
   // A tick must not replace pages the operator already loaded with the first
   // page, and re-reading every later page on each tick is the wrong cost.
-  if (isPanelPoll() && !linked && view.scope === scope && view.nextOffset > LIST_LIMIT) return;
+  // After a failed read the tick does read, so the list is tried again.
+  if (isPanelPoll() && !linked && !view.readFailed && view.scope === scope && view.nextOffset > LIST_LIMIT) return;
   if (seq === null) seq = ++view.listSeq;
   view.paging = false;
   const wanted = view.activeId;
@@ -811,6 +814,7 @@ export async function fetchAndRenderDecisions() {
     await requestPanel("decisions-body", scope, () => readDecisionPages({ span, findId }), (payload) => {
       if (seq !== view.listSeq) return;
       view.listFailed = false;
+      view.readFailed = false;
       if (scope !== view.scope) {
         view.scope = scope;
         view.page = 0;
@@ -823,6 +827,7 @@ export async function fetchAndRenderDecisions() {
     // The panel shows why the list failed. A request the address names was
     // read on its own, so it still paints: the one-column layout hosts it in
     // the list body, which only a render mounts.
+    if (seq === view.listSeq) view.readFailed = true;
     if (linked && view.pendingId === linked && seq === view.listSeq) {
       if (scope !== view.scope) {
         view.items = [];
@@ -875,6 +880,7 @@ onWorkspaceChange(() => {
   view.detail = null;
   view.detailSeq += 1;
   view.listFailed = false;
+  view.readFailed = false;
   renderList();
 });
 

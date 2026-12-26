@@ -4,7 +4,7 @@ type: design
 title: "User Interface — Design"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-23
+updated_date: 2026-12-26
 last_validated: 2026-11-29
 status: Draft
 feature: user-interface
@@ -516,17 +516,37 @@ the dock has no room to give, so it sets `--tasks-list-lead` on
 chips sit at least 12px above the first block. The room above the dock is the **Tasks
 message area** (`#tasks-messages`), as tall as that room whatever it holds, so
 passing notices move neither the list nor the dock: task-ID lookup feedback,
-page failure, the list's failure notes (`Refresh failed`, `Unable to load`), and
+page failure, the list's failed-read note, and
 action or folded-status notices for approvals or a task hidden by the filter. The
 list's loading note (`Loading…`) and page loading are never painted here: a
 refresh, page change or first load writes it to the live region only. Each
 keeps its `role="status"` live region; the newest is
 on top, and more than fit scroll
-inside the area. Where the dock is hidden by an open task the area floats over
-the foot of the list; in a phone dock route it is hidden with the list, and
-its notices show again when the list returns. Static group hints stay with their
-cards, and the create composer's feedback stays in the composer. Host
-readings live only in the rail's Host block.
+inside the area. Where the dock is hidden by an open task or collapsed, the window is
+narrower than two columns, or the room is too short for a message (one row of
+status chips on a wide screen), the area floats over the foot of the view. In a dock
+route showing Drain or Residents the list's own read note is not painted: those
+pages say their own. At 760px and below, while the area holds something, the
+list, the dock page under it and the log end with as much room as the area is
+tall, and so does the list where the area floats on two columns
+(`wireMessageRoom` in `log-tail.js`), so scrolling to the end leaves every row
+and control clear without anything moving when a message comes or goes.
+Static group hints stay with their cards, and the create composer's feedback
+stays in the composer. Host readings live only in the rail's Host block.
+
+**A failed read** is worded in one place (`readFailureWords` in `common.js`): why
+(**Orbit cannot be reached.**, or **The read failed: …**), when what is still on
+screen was read (**Showing what was read at …**), and the way out on that page:
+**Trying again automatically.** where the poll reads it again, or **Use Refresh
+…** on Attention and Doctor, which the poll does not reread. For you names no way
+out in words, since with an item open it does not reread: its **Try again** button
+stands under them. A finished run, and a Decisions list with further pages
+loaded, are read again by the poll after a failed read. A route the host lacks
+names the upgrade instead. A page says one cause once: of the notes on screen
+that give it, the first keeps the words, and a panel with nothing to show says
+**Not read.** A read that fails again keeps the old data on screen, including the
+run page, its events and logs, and the Metrics charts; the note goes when a read
+succeeds.
 
 The rail's **Drain** item sits under Tasks only at 1315px and narrower, where the
 dock stands in for the list. Above 1315px it is hidden, because the dock beside
@@ -601,8 +621,10 @@ and why it is not running as wished), then the task runs in flight, one row each
 with the task's title, id and age and a `›` sign; a row opens its run, where the
 step is. The slot bar says its count and the live agents in words, and is drawn
 only with something in flight. The controls follow as on a wide screen. A read
-that does not answer has its own sentence, above the panel's refresh note, and
-never reads as idle. A time on another day carries its date.
+that does not answer has its own sentence, which gives the cause, the last known
+state with its time and the way out, so neither the panel's note nor the
+floating message repeats it, and never reads as idle. A time on another day
+carries its date.
 
 The sentence is the phone's only statement of the state: the header draws no phase
 pill, so it keeps the card's title, and the bottom bar shows the slot count or

@@ -18,5 +18,10 @@
     "label": "the task",
     "doc": "*",
     "reason": "Ordinary prose naming the task a step concerns, not the removed Attention degradation placeholder."
+  },
+  {
+    "label": "Orbit cannot be reached",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "The dashboard still says it, as a whole sentence with its period, from readFailureCause in common.js."
   }
 ]

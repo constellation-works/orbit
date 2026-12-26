@@ -940,7 +940,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
         // Retire any retained controls too: a failed connection/readiness
         // refresh cannot leave a write enabled with stale authority.
         retireFailedDrainReadiness();
-        drainPhoneUnanswered($("auto-drain-body"), aggregateDrainHost, aggregateDrainWorkspace);
+        drainPhoneUnanswered($("auto-drain-body"), error, aggregateDrainHost, aggregateDrainWorkspace);
       }
       throw error;
     });
@@ -988,7 +988,7 @@ function fetchAndRenderAutoDrain({ detailTaskId = null, forecast = true } = {}) 
     // Asked before the retire below, which moves the generation on.
     const current = generation === drainScopeGeneration && visit.isCurrent();
     if (remembered && current) retireFailedDrainReadiness();
-    if (current) drainPhoneUnanswered($("auto-drain-body"), boardDrainHost, workspace.id);
+    if (current) drainPhoneUnanswered($("auto-drain-body"), error, boardDrainHost, workspace.id);
     throw error;
   });
   // The optional summary paints itself and contains its failures. A slow

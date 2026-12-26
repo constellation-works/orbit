@@ -8,7 +8,7 @@
 // the two call sites that remain in app.js (`refreshDashboard` and `setActiveTab`),
 // and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
-import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, withHost } from './common.js';
+import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, sayReadFailuresOnce, withHost } from './common.js';
 import { dropResidentDetailSelection } from './operations-residents.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
 
@@ -152,6 +152,7 @@ function applyDockMode() {
   // chrome. Reassert alignment without anchoring it to drain-only notices.
   alignTasksDock();
   fitDockTabs();
+  sayReadFailuresOnce();
 }
 
 // The tab strip keeps its full size wherever it fits (STD-07 R39): shrink
@@ -250,6 +251,19 @@ function wireDockTabDismiss(group) {
     event.preventDefault();
     event.stopPropagation();
   }, true);
+}
+
+// The floating message lies over the foot of the view. The page under it ends
+// with that much room, so a phone can scroll every row and control clear.
+function wireMessageRoom() {
+  const main = $("tasks-main");
+  const messages = $("tasks-messages");
+  if (!main || !messages || typeof ResizeObserver !== "function") return;
+  new ResizeObserver(() => {
+    const height = messages.offsetHeight;
+    main.classList.toggle("message-room", height > 0);
+    main.style.setProperty("--tasks-message-room", `${height + 12}px`);
+  }).observe(messages);
 }
 
 function wireDockTabFit() {
@@ -383,6 +397,9 @@ export function setDockRouteShown(shown) {
 /// first task block. The bar heads the list column, or spans the list and
 /// dock columns to make room for full labels (`placeTaskFilterBar`); either
 /// way the measurement below is relative to the dock's own top.
+// A two-line message card and the space under it.
+const MESSAGE_ROOM_MIN = 60;
+
 /// `--tasks-dock-lead` on #tasks-dock is the room above #side-dock that
 /// takes, and tasks.css gives it to the fixed message area; the tab bar sits
 /// inside that room, above the line. It is measured from the dock's own top
@@ -414,6 +431,8 @@ export function alignTasksDock() {
   const room = Math.round((body.getBoundingClientRect().top - listLead - dock.getBoundingClientRect().top - firstDockCardOffset(side)) * 100) / 100;
   setLead(dock, "--tasks-dock-lead", Math.max(0, room));
   setLead(panel, "--tasks-list-lead", Math.max(0, -room));
+  // Too little room to show a message in: the area floats instead (tasks.css).
+  $("tasks-main")?.classList.toggle("messages-float", room < MESSAGE_ROOM_MIN);
 }
 
 // Measure the full-label row even when the compact row is currently visible.
@@ -847,6 +866,7 @@ export function initLogTail() {
   wireLogWrapToggle();
   wireDockAlignment();
   wireDockTabFit();
+  wireMessageRoom();
   fitLogPanelToViewport();
   syncLogFilterPills();
   loadLogSnapshot();
