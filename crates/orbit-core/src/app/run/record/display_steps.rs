@@ -127,7 +127,7 @@ impl RunDisplayStep {
             exit_code: None,
             agent_response_json: None,
             state,
-            error_code: None,
+            error_code: step.error_code,
             error_message: legacy
                 .as_ref()
                 .map(|(message, _)| message.clone())
@@ -141,8 +141,8 @@ impl RunDisplayStep {
     }
 
     /// What stopped the step, in one plain sentence. `None` when its code is
-    /// not one Orbit defines, and always for an audit-derived step, whose
-    /// events carry no code.
+    /// not one Orbit defines, or when it has none, as a step recorded before
+    /// step events kept the code.
     pub fn error_sentence(&self) -> Option<String> {
         stop_sentence(self.error_code.as_deref(), self.error_message.as_deref())
     }

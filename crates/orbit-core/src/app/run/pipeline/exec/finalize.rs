@@ -596,7 +596,7 @@ fn persist_detached_worker_steps(
                 exit_code: None,
                 agent_response_json: None,
                 state,
-                error_code: None,
+                error_code: step.error_code,
                 error_message: step
                     .error_message
                     .map(|m| orbit_common::security::redaction::redact_all(&m)),

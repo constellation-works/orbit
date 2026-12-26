@@ -16,7 +16,7 @@ use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
 use super::*;
 
 pub(super) use commit::{FinalRecoveryRepair, commit_final_recovery_repair};
-pub(super) use failure::attempt_failure_activity;
+pub(super) use failure::{attempt_failure_activity, handoff_error_code};
 pub(super) use input::{
     MAX_RECOVERY_ERROR_MESSAGE_BYTES, bounded_recovery_input, bounded_recovery_text,
     redacted_recovery_diagnostic,
