@@ -14,6 +14,7 @@
 // (throttle keys included), and the blocks every page shares in settings-ui.js;
 // this module owns the tab, Crews and the throttle panel.
 
+import { listPair, listRow, phoneRows } from './list-row.js';
 import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
@@ -648,6 +649,9 @@ function crewsPanel(payload) {
   const crews = payload.crews || [];
   const { section: panel, body } = settingsSection("Crews", { count: "" });
   panel.classList.add("config-crews");
+  // Keyed, so a re-read keeps the focus on a control under the list although
+  // a status line above the panel comes and goes.
+  panel.dataset.key = "crews-panel";
   const count = panel.querySelector(".settings-section-count");
   const list = el("div", { class: "config-crew-list" });
   const more = el("div", { class: "config-crew-more" });
@@ -669,7 +673,7 @@ function crewsPanel(payload) {
     count.textContent = crewQuery ? `${matches.length} of ${total}` : total;
     status.textContent = matches.length ? `Showing ${Math.min(crewLimit, matches.length)} of ${matches.length}${crewQuery ? " matching" : ""} crews` : "";
     renderCrewMore(more, status, matches.length, () => refresh(), (from) => refresh(from));
-    if (revealFrom != null) list.children[revealFrom]?.focus();
+    if (revealFrom != null) (list.children[revealFrom]?.querySelector(".list-row-toggle") || list.children[revealFrom])?.focus();
   };
   const lead = crews.length
     ? [settingsSearchField({
@@ -809,6 +813,7 @@ function crewRow(crew, payload) {
     node.appendChild(crewEditor(crew, payload, false));
     return node;
   }
+  if (phoneRows.matches) return crewPhoneRow(crew, payload, node.className);
   const identity = el("span", { class: "config-crew-identity" }, [
     el("span", { class: "config-key mono" }, [
       el("span", { text: crew.name }),
@@ -842,6 +847,42 @@ function crewRow(crew, payload) {
   node.appendChild(crewDetailToggle(node, crew.name));
   return node;
 }
+
+// The phone form: name and model, then the provider. A human crew names an
+// operator and has neither, so the facts say what it is.
+function crewPhoneRow(crew, payload, classes) {
+  const referenced = crew.referenced_by || [];
+  const human = !crew.provider && !crew.model;
+  const tags = crew.tags != null && String(crew.tags) !== "" ? displayCrewValue(crew.tags) : null;
+  const node = listRow({
+    key: `crew:${getWorkspace()}:${crew.name}`,
+    title: crew.name,
+    mono: true,
+    figure: crew.model ? el("span", { class: "mono", text: display(crew.model) }) : null,
+    facts: [
+      human ? "human crew" : displayCrewValue(crew.provider),
+      crew.enabled === false ? "disabled" : null,
+      crew.limit?.gated ? "gated" : null,
+    ],
+    body: [
+      crew.description ? el("div", { class: "list-row-work", text: crew.description }) : null,
+      crewEnvLine(crew.env),
+      crew.limit ? listPair("Limit", crewLimitCell(crew.limit)) : null,
+      crew.effort ? listPair("Effort", el("span", { text: display(crew.effort) })) : null,
+      tags ? listPair("Tags", el("span", { text: tags })) : null,
+      crew.source ? listPair("Source", settingsSource(crew.source, { set: settingsSourceIsSet(crew.source) })) : null,
+      referenced.length ? listPair("Used by", crewUsage(crew.name, referenced)) : null,
+      editable(payload) ? el("div", { class: "list-row-actions" }, [settingsEditButton(() => startEdit({ kind: "crew", name: crew.name }), `Edit crew ${crew.name}`)]) : null,
+    ],
+  });
+  node.classList.add(...classes.split(" "));
+  node.dataset.key = `crews.${crew.name}`;
+  return node;
+}
+
+phoneRows.addEventListener("change", () => {
+  if (lastPayload && activeSubtab === "crews") render(lastPayload);
+});
 
 function crewDetailToggle(node, name) {
   const open = crewExpanded.has(name);

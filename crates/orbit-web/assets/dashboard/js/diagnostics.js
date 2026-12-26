@@ -17,6 +17,7 @@
 
 import { panelCanRender, resetPanel, el, syncNodes, getHostRevision, getWindow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, formatAge, formatDateTime, listItems, bindRunLink, truncate } from './common.js';
 import { renderIncidents } from './incidents.js';
+import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -31,16 +32,12 @@ onWorkspaceChange(() => {
   errorsPageScope = "";
 });
 
-// Ordinary error cards are paged in the browser. The fetch cap stays a separate
-// control (Load more errors). Phone cards are several hundred pixels tall, so
-// the page is shorter there than the desktop table rows.
-const ERRORS_PAGE_PHONE = 4;
-const ERRORS_PAGE_DESKTOP = 8;
-const ERRORS_PHONE_QUERY = "(max-width: 600px)";
+// Ordinary errors are paged in the browser. The fetch cap stays a separate
+// control (Load more errors).
+const ERRORS_PAGE_SIZE = 8;
 let errorsPageStart = 0;
 let errorsPageScope = "";
 let lastErrorsCtx = null;
-let errorsMediaBound = false;
 
 function shortenWorktreePaths(message) {
   return String(message || "").replace(/(?:\/[\w.@~+-]+)+\/\.orbit\/state\/worktrees\/[^\s/:"'<>]+\/?/g, "[worktree]/");
@@ -195,10 +192,10 @@ function getDiagErrorsColumns(ctx) {
         return link;
       },
     },
-    { key: "provider", label: "provider", emptyText: "Not recorded", num: false, render: (v) => v || "-" },
-    { key: "step", label: "step", emptyText: "Not recorded", num: false, render: (v) => v || "-" },
-    { key: "target", label: "target", emptyText: "Not recorded", num: false, render: (v) => v || "-" },
-    { key: "recovered", label: "recovery", emptyText: "Not recovered", num: false, render: (v) => v ? "recovered — run succeeded" : "-" },
+    { key: "provider", label: "provider", num: false, render: (v) => v || "-" },
+    { key: "step", label: "step", num: false, render: (v) => v || "-" },
+    { key: "target", label: "target", num: false, render: (v) => v || "-" },
+    { key: "recovered", label: "recovery", num: false, render: (v) => v ? "recovered — run succeeded" : "-" },
     {
       key: "message",
       label: "message",
@@ -207,6 +204,48 @@ function getDiagErrorsColumns(ctx) {
       render: (v, row, td) => errorMessageDisclosure(v, row, ctx, td),
     },
   ];
+}
+
+// A run link from a phone row goes to the failed step, as a click on the wide
+// row does. In another workspace it opens the run.
+function errorRunLink(row, ctx) {
+  const link = el("a", { class: "mono operation-run-link", text: row.job_run, title: `Open ${row.job_run}` });
+  const workspace = row.workspace_id || getWorkspace();
+  if (row.step_index != null && workspace === getWorkspace() && hasCtx(ctx, "setActiveTab")) {
+    link.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      ctx.setActiveTab(`runs/${encodeURIComponent(row.job_run)}?step=${encodeURIComponent(row.step_index)}`);
+    });
+  }
+  bindRunLink(link, row.job_run, { workspace });
+  return link;
+}
+
+// The phone form of one error: what went wrong and its age, then where.
+function errorPhoneRow(row, ctx) {
+  const raw = String(row.message || "").trim();
+  const words = truncate(shortenWorktreePaths(raw), 220);
+  // Given whole in the opened row unless the title already shows all of it.
+  const whole = raw && (row.truncated === true || raw.length > 60 || words !== raw);
+  const key = JSON.stringify([row.workspace_id || getWorkspace(), errorDisclosureKey(row)]);
+  const node = listRow({
+    key: `error:${key}`,
+    title: words || "No message recorded",
+    figure: row.ts ? formatAge(row.ts) : null,
+    facts: [row.step, row.source, row.recovered === true ? "recovered" : null],
+    body: [
+      whole ? el("div", { class: "error-message-full", text: raw }) : null,
+      truncatedMessageNote(row, ctx),
+      listPair("Run", row.job_run ? errorRunLink(row, ctx) : el("span", { text: row.affiliation === "unaffiliated" ? "unaffiliated" : "Not recorded" })),
+      row.target ? listPair("Target", el("span", { class: "mono", text: row.target })) : null,
+      row.provider ? listPair("Provider", el("span", { text: row.provider })) : null,
+    ],
+  });
+  node.dataset.key = key;
+  // As the table rows do: rebuilt when the shown age advances.
+  node.dataset.hash = `${JSON.stringify(row)}|${row.ts ? formatAge(row.ts) : ''}`;
+  return node;
 }
 
 function renderDiagnosticsTable(rows, columns, ctx, emptyText, { cards = false, body = $("diag-body") } = {}) {
@@ -218,13 +257,22 @@ function renderDiagnosticsTable(rows, columns, ctx, emptyText, { cards = false, 
     ])]);
     return;
   }
+
+  if (phoneRows.matches) {
+    let list = body.querySelector(":scope > .diag-rows");
+    if (!list) {
+      list = el("div", { class: "diag-rows" });
+      syncNodes(body, [list]);
+    }
+    syncNodes(list, rows.map((row) => errorPhoneRow(row, ctx)));
+    return;
+  }
   
   let table = body.querySelector("table.scoreboard-table");
   let tbody;
   const tableSig = `${cards ? "cards:" : ""}${columns.map(c => c.key).join("-")}`;
   if (!table || table.dataset.sig !== tableSig) {
-    // `cards` tables restack each row as a card on narrow screens (health.css).
-    table = el("table", { class: `scoreboard-table${cards ? " card-table diag-table" : ""}` });
+    table = el("table", { class: `scoreboard-table${cards ? " diag-table" : ""}` });
     table.dataset.sig = tableSig;
     const thead = el("thead");
     const headRow = el("tr");
@@ -250,12 +298,7 @@ function renderDiagnosticsTable(rows, columns, ctx, emptyText, { cards = false, 
       const td = el("td", { class: baseClass });
       const v = row[col.key];
       const rendered = col.render ? col.render(v, row, td) : v == null ? "" : String(v);
-      td.appendChild(el("span", { class: "diag-cell-label", text: col.label }));
-      const empty = col.emptyText && (v == null || v === "" || v === false);
-      if (empty) {
-        td.appendChild(el("span", { class: "diag-empty-desktop", text: rendered || "-" }));
-        td.appendChild(el("span", { class: "diag-empty-phone", text: col.emptyText }));
-      } else if (rendered && typeof rendered === "object" && rendered.nodeType) td.appendChild(rendered);
+      if (rendered && typeof rendered === "object" && rendered.nodeType) td.appendChild(rendered);
       else td.appendChild(document.createTextNode(rendered));
       tr.appendChild(td);
     }
@@ -291,11 +334,6 @@ function errorsCoverageLabel(payload) {
   const since = Date.parse(payload.since);
   if (!Number.isNaN(since) && coverage <= since) return "";
   return `covers since ${formatDateTime(payload.coverage_since)}`;
-}
-
-function errorsPageSize() {
-  if (typeof window.matchMedia !== "function") return ERRORS_PAGE_DESKTOP;
-  return window.matchMedia(ERRORS_PHONE_QUERY).matches ? ERRORS_PAGE_PHONE : ERRORS_PAGE_DESKTOP;
 }
 
 function syncErrorsPageScope() {
@@ -348,7 +386,7 @@ function focusErrorsPageButton(direction) {
 }
 
 function moveErrorsPage(direction) {
-  errorsPageStart += direction === "next" ? errorsPageSize() : -errorsPageSize();
+  errorsPageStart += direction === "next" ? ERRORS_PAGE_SIZE : -ERRORS_PAGE_SIZE;
   if (lastErrorsCtx) renderDiagnostics(lastErrorsCtx);
   // The click removes the button that received it. Focus the replacement
   // after the browser has finished leaving the detached control.
@@ -400,19 +438,11 @@ function errorsCountCompactText(ordinary) {
   return `${ordinary.length} errors · ${getWindow()}`;
 }
 
-function bindErrorsPageMedia() {
-  if (errorsMediaBound || typeof window.matchMedia !== "function") return;
-  const query = window.matchMedia(ERRORS_PHONE_QUERY);
-  const onChange = () => {
-    if (!lastErrorsCtx) return;
-    const sub = lastErrorsCtx.getActiveDiagSubtab ? lastErrorsCtx.getActiveDiagSubtab() : "errors";
-    if (sub !== "errors") return;
-    renderDiagnostics(lastErrorsCtx);
-  };
-  if (typeof query.addEventListener === "function") query.addEventListener("change", onChange);
-  else if (typeof query.addListener === "function") query.addListener(onChange);
-  errorsMediaBound = true;
-}
+phoneRows.addEventListener("change", () => {
+  if (!lastErrorsCtx) return;
+  const sub = lastErrorsCtx.getActiveDiagSubtab ? lastErrorsCtx.getActiveDiagSubtab() : "errors";
+  if (sub === "errors") renderDiagnostics(lastErrorsCtx);
+});
 
 function renderDiagnostics(ctx = {}) {
   const sub = ctx.getActiveDiagSubtab ? ctx.getActiveDiagSubtab() : "errors";
@@ -431,11 +461,10 @@ function renderDiagnostics(ctx = {}) {
 
   const rows = listItems(last.errors);
   lastErrorsCtx = ctx;
-  bindErrorsPageMedia();
   syncErrorsPageScope();
   pruneOpenErrorMessages(rows);
   const ordinary = rows.filter(row => !recoverableAgentDiagnostic(row));
-  const size = errorsPageSize();
+  const size = ERRORS_PAGE_SIZE;
   const paged = ordinary.length > size;
   const start = paged ? alignErrorsPageStart(ordinary.length, size) : 0;
   errorsPageStart = start;
@@ -460,6 +489,7 @@ function renderDiagnostics(ctx = {}) {
   const columns = getDiagErrorsColumns(ctx).filter(column =>
     ["ts", "source", "job_run", "message"].includes(column.key) || errorColumnHasData(rows, column.key));
   const diagBody = $("diag-body");
+  const restoreRowFocus = holdRowFocus(diagBody);
   const main = errorsMain(diagBody);
   const internal = rows.filter(recoverableAgentDiagnostic);
   renderDiagnosticsTable(paged ? ordinary.slice(start, end) : ordinary, columns, ctx,
@@ -479,6 +509,7 @@ function renderDiagnostics(ctx = {}) {
     children.push(details);
   }
   syncNodes(diagBody, children);
+  restoreRowFocus();
 }
 
 export { renderDiagnostics };
