@@ -39,3 +39,11 @@
   .drain-field-row:has(> .drain-switch) { min-height: 28px; }
   .drain-field-row > .drain-switch::before { content: ""; position: absolute; inset: -10px -2px; }
 }
+
+/* A control that is high enough and has a neighbour at its side is 44px wide
+   as well. */
+@media (max-width: 760px) {
+  :is(.settings-bar-actions .settings-quiet, .runs-filter-button, .log-filter-group .chip, .scoreboard-window-seg, .task-complexity-select, .detail-tab, .fleet-seg > button) { min-width: 44px; }
+  :is(.settings-bar-actions .settings-quiet, .log-filter-group .chip) { justify-content: center; }
+  .task-levers-controls[data-fit="dot"] .complexity-cell::before { left: calc((44px - 7px) / 2); }
+}

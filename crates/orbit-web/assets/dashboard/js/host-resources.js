@@ -383,7 +383,8 @@ function bindHostDetail() {
 }
 
 const listeners = new Set();
-/// Called with each fresh payload (or null when the poll failed).
+/// Called with each fresh payload, or with null and the failure when the poll
+/// failed. A reset sends null alone.
 export function onHostResources(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -422,6 +423,8 @@ export async function fetchHostResourcePayloadFor(hostName, { shareSelected = fa
     return await response.json();
   } catch (error) {
     if (controller.signal.aborted) throw new Error('Request timed out after 30 seconds');
+    // As `fetchJson` marks it: a transport failure is a TypeError.
+    error.networkFailure = error instanceof TypeError;
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -503,7 +506,7 @@ export function fetchAndRenderHostResources({ shareRecent = false } = {}) {
         lastPayload = null;
         renderHostResources(null);
         renderProviderUsage(null);
-        for (const listener of listeners) listener(null);
+        for (const listener of listeners) listener(null, error);
       }
       throw error;
     } finally {

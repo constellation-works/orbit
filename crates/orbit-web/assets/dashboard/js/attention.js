@@ -24,7 +24,8 @@ import {
   pinnedInfoHint,
   setBadgeDescription,
   setRailCountText,
-  syncNodes, readFailureWords
+  syncNodes, readFailureWords,
+  workspaceDisplayName,
 } from './common.js';
 import {
   buildAttentionDetail,
@@ -492,7 +493,7 @@ function degradedScopeLabel(scope) {
   const at = text.indexOf(":");
   if (at <= 0) return humanizeToken(text);
   const type = text.slice(0, at);
-  const name = text.slice(at + 1);
+  const name = type === "workspace" ? workspaceDisplayName(text.slice(at + 1)) : text.slice(at + 1);
   return name ? `${humanizeToken(type)} ${name}` : humanizeToken(type);
 }
 
@@ -515,23 +516,37 @@ function degradedTaskId(entry) {
   return TASK_SUBJECT_KINDS.has(entry.kind) && TASK_ID_PATTERN.test(entry.subject) ? entry.subject : "";
 }
 
-// Entries with the same scope, kind, code and wording collapse into one group.
-// Entries about a task list it as affected; any other subject stays part of the
-// group key so each distinct diagnostic remains its own row.
+// Entries with the same code and wording collapse into one group, which names
+// the workspaces or hosts and the sources it stands for, so a sentence is said
+// once. Entries about a task list it as affected; any other subject stays part of the group key so
+// each distinct diagnostic remains its own row.
 function groupDegraded(entries) {
   const groups = new Map();
   for (const entry of entries) {
     const message = degradedMessageText(entry.message);
     const taskId = degradedTaskId(entry);
-    const key = [entry.scope, entry.kind, entry.code, message, taskId ? "" : entry.subject].join("\u0000");
+    const key = [entry.code, message, taskId ? "" : entry.subject].join("\u0000");
     let group = groups.get(key);
     if (!group) {
-      group = { entry, message, tasks: new Set() };
+      group = { entry, message, scopes: new Set(), tasks: new Set(), kinds: new Set() };
       groups.set(key, group);
     }
+    group.scopes.add(entry.scope);
+    if (entry.kind && entry.kind !== "host_unhealthy") group.kinds.add(DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind));
     if (taskId) group.tasks.add(taskId);
   }
   return [...groups.values()];
+}
+
+// "Workspaces a, b" for several of one type; each type once.
+function degradedScopesLabel(scopes) {
+  const byType = new Map();
+  for (const label of [...scopes].map(degradedScopeLabel)) {
+    const [type, ...name] = label.split(" ");
+    if (!byType.has(type)) byType.set(type, []);
+    if (name.length) byType.get(type).push(name.join(" "));
+  }
+  return [...byType].map(([type, names]) => (names.length ? `${type}${names.length > 1 ? "s" : ""} ${names.join(", ")}` : type)).join(", ");
 }
 
 function degradedGroupNode(group) {
@@ -540,10 +555,10 @@ function degradedGroupNode(group) {
   badge.setAttribute("data-tone", "warning");
   return el("li", { class: "attention-degraded-row" }, [
     el("span", { class: "attention-degraded-head" }, [
-      el("span", { class: "attention-degraded-scope", text: degradedScopeLabel(entry.scope) }),
+      el("span", { class: "attention-degraded-scope", text: degradedScopesLabel(group.scopes) }),
       badge,
-      entry.kind && entry.kind !== "host_unhealthy"
-        ? el("span", { class: "attention-degraded-kind", text: DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind) })
+      group.kinds.size
+        ? el("span", { class: "attention-degraded-kind", text: [...group.kinds].join(", ") })
         : null,
     ]),
     el("span", { class: "attention-degraded-message", text: message }),
@@ -580,7 +595,7 @@ function degradedSectionNode(entries, expanded, touched, revision) {
   if (touched) section.dataset.touched = "1";
   section.dataset.key = "attention-degraded";
   section.dataset.visit = String(revision);
-  section.dataset.hash = JSON.stringify([revision, entries, touched ? "touched" : expanded]);
+  section.dataset.hash = JSON.stringify([revision, entries, groups.map((group) => degradedScopesLabel(group.scopes)), touched ? "touched" : expanded]);
   return section;
 }
 

@@ -1059,6 +1059,10 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .topbar :is(#phone-search-open, #phone-search-close)::before {
     inset: calc(-1 * var(--phone-band) - 1px) -3px;
   }
+  /* Search and New task have 88px from the pickers to the screen's edge: each
+     takes half, so both targets are 44px wide as well. */
+  .topbar #phone-search-open::before { left: -7px; right: -5px; }
+  .topbar #task-create-open::before { left: -2px; right: -8px; }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }
 

@@ -260,7 +260,7 @@ function defectLineageCard(payload, completions, lineageSeries) {
     items.push(panelTable(["Rate", "Value"], [["Defects per completed task", rate]]));
   }
   return card(title, null, items, "mx-narrow", completions?.unavailable
-    ? `Completion count unavailable. ${completions.unavailable}`
+    ? (completions.failure ? "Completion count not read." : `Completion count unavailable. ${completions.unavailable}`)
     : "Defects filed divided by tasks that reached done in the same window. No rate is available when no tasks reached done.");
 }
 

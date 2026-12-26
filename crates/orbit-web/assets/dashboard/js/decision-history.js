@@ -6,6 +6,7 @@
 // listed, and an earlier answer is shown as evidence with no authority.
 
 import { recordActorValue } from './record-actor.js';
+import { createFilterFold } from './filter-fold.js';
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
   isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
@@ -267,6 +268,27 @@ function paintFilterControls() {
   if (state) state.value = view.state;
   if (kind) kind.value = view.kind;
   if (search && search.value !== view.q) search.value = view.q;
+  summarizeFilters();
+}
+
+// On a phone the two selects fold behind one button that says what is set.
+let filterFold = null;
+
+function wireDecisionFold() {
+  const panel = $("decisions-panel");
+  const search = $("decisions-search");
+  if (filterFold || !panel || !search) return;
+  filterFold = createFilterFold(panel);
+  search.after(filterFold.button(["decisions-state-control", "decisions-kind-control"]));
+  summarizeFilters();
+}
+
+function summarizeFilters() {
+  const chosen = (id) => $(id)?.selectedOptions?.[0]?.textContent || "";
+  filterFold?.summarize([
+    chosen("decisions-state-filter"),
+    view.kind === "questions" ? "" : chosen("decisions-kind-filter"),
+  ].filter(Boolean));
 }
 
 // A request the filters in view exclude widens them to its state and kind, so
@@ -940,6 +962,7 @@ export function initDecisionHistory(context) {
     state.value = view.state;
     state.addEventListener("change", (event) => {
       view.state = STATE_FILTERS[event.target.value] ? event.target.value : "answered";
+      summarizeFilters();
       resetSelection();
       refreshIfActive();
     });
@@ -949,6 +972,7 @@ export function initDecisionHistory(context) {
     kind.value = view.kind;
     kind.addEventListener("change", (event) => {
       view.kind = KIND_GATES[event.target.value] ? event.target.value : "questions";
+      summarizeFilters();
       resetSelection();
       refreshIfActive();
     });
@@ -964,4 +988,5 @@ export function initDecisionHistory(context) {
     });
   }
   accordionMedia.addEventListener("change", () => renderList());
+  wireDecisionFold();
 }

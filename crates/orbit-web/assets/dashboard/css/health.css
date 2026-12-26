@@ -1139,3 +1139,6 @@ td .rel-rate { font-size: var(--text-sm); }
   .incident-classes:not(:has(.stat-tile:not([data-zero]), .incident-scan-note)) { display: none; }
   .incident-list-facts { display: inline; color: var(--fg-mute); font: 400 var(--text-sm) var(--font-mono); }
 }
+
+/* Reliability without a report shows the reason alone. */
+#reliability-breakdown-panel[hidden], #reliability-activities-panel[hidden], .rel-chart-wrap[hidden] { display: none; }

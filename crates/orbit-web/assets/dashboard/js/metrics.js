@@ -18,7 +18,7 @@ import {
   el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors,
   notifyScopeChange, wireWindowSelector, requestPanel, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, formatClock, getClockZone,
-  DASHBOARD_WINDOWS, pinnedInfoHint, forgetPanelReadTime,
+  DASHBOARD_WINDOWS, pinnedInfoHint, forgetPanelReadTime, readFailureCause,
 } from './common.js';
 import { linePath, svg } from './sparkline.js';
 import { fetchTokens, isCurrentTokensPayload, tokenSpendModel, tokensModel, tokensQuery, tokensTools } from './metrics-tokens.js';
@@ -541,7 +541,7 @@ function trendSection() {
   const tools = el("div", { class: "mx-trend-tools" }, foldChoices(choices, hint));
   const panel = el("div", { class: "mx-trend-view", id: "metrics-trend-view", role: "tabpanel" }, [
     seriesCards(model.cards),
-    model.empty ? emptyTrend(model.empty) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
+    model.empty ? emptyTrend(trendReadFailure(model.empty)) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
   ]);
   return el("section", { class: "card mx-card mx-trends", "aria-label": "Trends" }, [
     el("div", { class: "mx-trend-head" }, [trendTabs(), tools]),
@@ -628,6 +628,18 @@ function seriesCards(cards) {
       return button;
     })),
   ]);
+}
+
+/// The empty state of the trend on screen, when its read failed: it was not
+/// read, which is no answer that the figure is unavailable. A host's own
+/// "unavailable" answer keeps its heading.
+function trendReadFailure(empty) {
+  const key = { duration: "durations", completed: "completions" }[view.trend] || view.trend;
+  const failure = lastPayload[key]?.failure;
+  if (!failure) return empty;
+  // The panel's note says why after a re-read; a filter's own read says it here.
+  const detail = empty.detail === "Not read." ? "" : readFailureCause(failure);
+  return { title: "Not read.", detail, noWiden: true };
 }
 
 function pendingTrend(title, blurb, payload) {

@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Phone Journeys"
 tags: ["user-interface"]
-last_validated: 2026-12-24
+last_validated: 2026-12-26
 created_date: 2026-12-24
 ---
 
@@ -132,6 +132,12 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     the filters behind one button; an event is a sentence and one line; a script's
     labels stand beside their values; a drain's warnings follow its steps; Fleet
     says in one sentence that this dashboard cannot change hosts).
+15. A failed read says so where it was, and no control is narrow beside a neighbour
+    (built: Reliability shows only its note; Settings › Machine keeps the last host
+    readings with their time; a Metrics read that failed is not headed
+    "unavailable"; Attention's note names workspaces and says a sentence once; the
+    narrow controls are 44px wide; an open task's action row stands clear of the
+    floating message; Decisions folds its filters as Frictions does).
 
 ## Task References
 
