@@ -921,8 +921,13 @@ function crewPhoneRow(crew, payload, classes) {
   return node;
 }
 
+// Crossing 760px changes every Settings page's layout: a phone folds sections
+// into section heads and takes the phone shape of crew rows. Redraw from the
+// held payload, which reads the width afresh. An open editor or key drawer
+// waits, as the host poll does: a rebuild would discard its focus, undo
+// history and IME input, and closing it redraws the page at the current width.
 phoneRows.addEventListener("change", () => {
-  if (lastPayload && activeSubtab === "crews") render(lastPayload);
+  if (lastPayload && !editing && !topicDrawerOpen()) render(lastPayload);
 });
 
 function crewDetailToggle(node, name) {
