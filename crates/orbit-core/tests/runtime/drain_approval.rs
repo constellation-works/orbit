@@ -17,7 +17,7 @@ mod required_tools;
 mod step_graph;
 mod unresolved_footprint;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
@@ -35,12 +35,16 @@ use orbit_types::task::{
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{
     ChildDispatch, DeliveryEvidenceGap, JobRunState, JobRunTrigger, JobTargetType, LandingMethod,
-    LandingObservationStatus, PipelineState,
+    LandingObservationStatus, PipelineState, RunDeliveryObservation,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::TempDir;
+
+const NEW_FILE: &str = "file:src/new.rs";
+
+const NO_COMMIT: &str = "A finding that names no commit.";
 
 struct Workspace {
     // Shared with the worker guard, which keeps it if a worker outlives teardown.
@@ -65,11 +69,7 @@ impl Workspace {
             format!("[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[crews.sol]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[crews.grok]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\nsystem_crew = \"fixture\"\n{extra_config}"),
         )
         .unwrap();
-        let git = |args: &[&str]| {
-            let mut command = crate::git_test_support::command();
-            let output = command.args(args).current_dir(&repo).output().unwrap();
-            assert!(output.status.success(), "git {args:?}: {output:?}");
-        };
+        let git = |args: &[&str]| git_in(&repo, args);
         for args in [
             &["init", "-b", "main"][..],
             &["config", "user.name", "Orbit Test"][..],
@@ -97,14 +97,7 @@ impl Workspace {
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities");
             std::fs::copy(source.join(&file), activities.join(file)).unwrap();
         }
-        let runtime = orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap();
-        let runtime = orbit_core::runtime::with_automation_machine_identity(
-            orbit_core::runtime::with_host_resource_probe(
-                runtime,
-                super::dispatch_admission::PressureProbe::calm(),
-            ),
-            Some("fixture-machine".into()),
-        );
+        let runtime = open_runtime(&global, &repo.join(".orbit"));
         Self {
             _root: Arc::new(root),
             runtime,
@@ -113,10 +106,7 @@ impl Workspace {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let mut command = crate::git_test_support::command();
-        let output = command.args(args).current_dir(&self.repo).output().unwrap();
-        assert!(output.status.success(), "git {args:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_string()
+        git_in(&self.repo, args)
     }
 
     fn commit(&self, message: &str) -> String {
@@ -143,16 +133,17 @@ impl Workspace {
         sha
     }
 
+    fn fast_forward_culprit(&self) -> String {
+        let culprit = self.branch_commit_file("culprit", "README.md", "culprit\n", "the culprit");
+        self.git(&["merge", "--ff-only", "culprit"]);
+        let head = self.git(&["rev-parse", "HEAD"]);
+        assert_eq!(head, culprit, "the culprit reaches main by fast-forward");
+        culprit
+    }
+
     fn merge(&self, branch: &str, message: &str) -> String {
         self.git(&["merge", "--no-ff", branch, "-m", message]);
         self.git(&["rev-parse", "HEAD"])
-    }
-
-    fn side_commit(&self) -> String {
-        self.git(&["checkout", "-b", "side"]);
-        let sha = self.commit("side change");
-        self.git(&["checkout", "main"]);
-        sha
     }
 
     fn add(&self, params: TaskAddParams) -> Task {
@@ -217,7 +208,14 @@ impl Workspace {
     }
 
     fn crewed_task(&self, title: &str, crew: Option<&str>) -> Task {
-        self.task_with_crew(title, &[], &["file:README.md"], TaskComplexity::Low, crew)
+        let mut params =
+            Self::proposed_params(title, &[], &["file:README.md"], TaskComplexity::Low);
+        params.crew = crew.map(ToString::to_string);
+        self.add(params)
+    }
+
+    fn unassessed(&self, title: &str, tags: &[&str], context: &[&str]) -> Task {
+        self.task(title, tags, context, TaskComplexity::Unassessed)
     }
 
     fn run_state(&self, run_id: &str) -> PipelineState {
@@ -249,15 +247,11 @@ impl Workspace {
     }
 
     fn apply_ok(&self, run_id: &str, assessments: Vec<Value>, authority: Value) -> Value {
-        let applied = self.apply(run_id, assessments, authority).unwrap();
-        assert_eq!(applied["status"], "succeeded", "{applied}");
-        applied
+        succeeded(self.apply(run_id, assessments, authority).unwrap())
     }
 
     fn pilot_ok(&self, drain: &str, pilot: &str, assessments: Vec<Value>) -> Value {
-        let applied = self.pilot(drain, pilot, assessments).unwrap();
-        assert_eq!(applied["status"], "succeeded", "{applied}");
-        applied
+        succeeded(self.pilot(drain, pilot, assessments).unwrap())
     }
 
     fn sweep_ok(&self, task: &Task, assessed: Value) -> Value {
@@ -291,40 +285,46 @@ impl Workspace {
         self.add(params)
     }
 
-    /// Catalog job the observation reads when a run has no pinned snapshot.
-    fn install_delivery_job(&self) {
+    /// The catalog job an observation reads when a run has no pinned snapshot:
+    /// a commit step, then `step` running `activity`.
+    fn install_delivery_job(&self, job: &str, step: &str, activity: &str) {
         let resources = self.runtime.base().paths().global_dir.join("resources");
         std::fs::create_dir_all(resources.join("activities")).unwrap();
         std::fs::create_dir_all(resources.join("jobs")).unwrap();
-        for activity in ["git_commit", "pr_complete"] {
-            std::fs::copy(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join(format!("assets/activities/{activity}.yaml")),
-                resources.join(format!("activities/{activity}.yaml")),
-            )
-            .unwrap();
+        for name in ["git_commit", activity] {
+            let file = format!("activities/{name}.yaml");
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+            std::fs::copy(source.join(&file), resources.join(file)).unwrap();
         }
         std::fs::write(
-            resources.join("jobs/fixture_delivery.yaml"),
-            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_delivery\nspec:\n  \
-             state: enabled\n  task_delivery: {}\n  steps:\n    - id: commit\n      \
-             target: activity:git_commit\n    - id: complete_pr\n      target: activity:pr_complete\n",
+            resources.join(format!("jobs/{job}.yaml")),
+            format!(
+                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {job}\nspec:\n  \
+                 state: enabled\n  task_delivery: {{}}\n  steps:\n    - id: commit\n      \
+                 target: activity:git_commit\n    - id: {step}\n      target: activity:{activity}\n"
+            ),
         )
         .unwrap();
     }
 
-    /// A successful catalog-backed delivery whose merge checkpoint names `landed`.
-    fn record_landed_delivery(&self, task: &Task, landed: &str) {
-        self.install_delivery_job();
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
-            .insert_job_run(
-                "fixture_delivery",
-                1,
-                Utc::now(),
-                Some(json!({"task_ids": [task.id]})),
-                None,
-            )
-            .unwrap();
+    fn insert_delivery_run(&self, job: &str, task: &Task) -> orbit_types::workflow::JobRun {
+        let input = Some(json!({"task_ids": [task.id]}));
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .insert_job_run(job, 1, Utc::now(), input, None)
+            .unwrap()
+    }
+
+    /// A successful run of `job`: it committed `commit_sha`, then its `step`
+    /// recorded the `landing` checkpoint.
+    fn record_delivery(
+        &self,
+        task: &Task,
+        job: &str,
+        commit_sha: &str,
+        step: &str,
+        landing: Value,
+    ) {
+        let mut run = self.insert_delivery_run(job, task);
         run.state = JobRunState::Success;
         self.runtime
             .stored()
@@ -335,48 +335,37 @@ impl Workspace {
                     .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
+        let commit = json!({
+            "phase": "commit",
+            "decision": "performed",
+            "committed": true,
+            "commit_sha": commit_sha,
+            "base_sha": "a".repeat(40),
+            "job_run_id": run.run_id,
+            "task_id": task.id,
+        });
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
-        for (index, step_id, output) in [
-            (
-                0u32,
-                "commit",
-                json!({
-                    "phase": "commit",
-                    "decision": "performed",
-                    "committed": true,
-                    "commit_sha": landed,
-                    "base_sha": "a".repeat(40),
-                    "job_run_id": run.run_id,
-                    "task_id": task.id,
-                }),
-            ),
-            (
-                1,
-                "complete_pr",
-                json!({
-                    "phase": "complete",
-                    "merge": {"merged": true, "pr_number": "3507", "landed_commit": landed},
-                }),
-            ),
-        ] {
+        for (index, step_id, output) in [(0u32, "commit", commit), (1, step, landing)] {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
         orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
     }
 
+    /// A successful catalog-backed delivery whose merge checkpoint names `landed`.
+    fn record_landed_delivery(&self, task: &Task, landed: &str) {
+        self.install_delivery_job("fixture_delivery", "complete_pr", "pr_complete");
+        let complete = json!({
+            "phase": "complete",
+            "merge": {"merged": true, "pr_number": "3507", "landed_commit": landed},
+        });
+        self.record_delivery(task, "fixture_delivery", landed, "complete_pr", complete);
+    }
+
     /// The same delivery job, pinned as a present file that does not parse.
     fn pin_malformed_delivery(&self, task: &Task) {
-        self.install_delivery_job();
-        let run = orbit_core::test_support::EngineHost::new(&self.runtime)
-            .insert_job_run(
-                "fixture_delivery",
-                1,
-                Utc::now(),
-                Some(json!({"task_ids": [task.id]})),
-                None,
-            )
-            .unwrap();
+        self.install_delivery_job("fixture_delivery", "complete_pr", "pr_complete");
+        let run = self.insert_delivery_run("fixture_delivery", task);
         let path = self
             .runtime
             .base()
@@ -398,46 +387,7 @@ impl Workspace {
         commit_sha: &str,
         merged: bool,
     ) {
-        self.install_delivery_job();
-        std::fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities/git_merge.yaml"),
-            self.runtime
-                .base()
-                .paths()
-                .global_dir
-                .join("resources/activities/git_merge.yaml"),
-        )
-        .unwrap();
-        std::fs::write(
-            self.runtime
-                .base()
-                .paths()
-                .global_dir
-                .join("resources/jobs/fixture_local_delivery.yaml"),
-            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_local_delivery\nspec:\n  \
-             state: enabled\n  task_delivery: {}\n  steps:\n    - id: commit\n      \
-             target: activity:git_commit\n    - id: merge\n      target: activity:git_merge\n",
-        )
-        .unwrap();
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
-            .insert_job_run(
-                "fixture_local_delivery",
-                1,
-                Utc::now(),
-                Some(json!({"task_ids": [task.id]})),
-                None,
-            )
-            .unwrap();
-        run.state = JobRunState::Success;
-        self.runtime
-            .stored()
-            .sqlite_store()
-            .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
-            })
-            .unwrap();
+        self.install_delivery_job("fixture_local_delivery", "merge", "git_merge");
         let mut merge = json!({
             "merged": merged,
             "already_contained": !merged,
@@ -450,40 +400,15 @@ impl Workspace {
         if let Some(sha) = landed {
             merge["landed_commit"] = json!(sha);
         }
-        let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
-        for (index, step_id, output) in [
-            (
-                0u32,
-                "commit",
-                json!({
-                    "phase": "commit",
-                    "decision": "performed",
-                    "committed": true,
-                    "commit_sha": commit_sha,
-                    "base_sha": "a".repeat(40),
-                    "job_run_id": run.run_id,
-                    "task_id": task.id,
-                }),
-            ),
-            (1, "merge", merge),
-        ] {
-            state.record_step(index, JobRunState::Success, Some(output.clone()), None);
-            state.record_pipeline_output(step_id, output);
-        }
-        orbit_core::app::run::write_run_state(self.runtime.stored(), &run.run_id, &state).unwrap();
+        self.record_delivery(task, "fixture_local_delivery", commit_sha, "merge", merge);
     }
 
-    fn task_with_crew(
-        &self,
-        title: &str,
-        tags: &[&str],
-        context: &[&str],
-        complexity: TaskComplexity,
-        crew: Option<&str>,
-    ) -> Task {
-        let mut params = Self::proposed_params(title, tags, context, complexity);
-        params.crew = crew.map(ToString::to_string);
-        self.add(params)
+    fn observe(&self, task: &Task) -> Result<RunDeliveryObservation, OrbitError> {
+        orbit_core::app::run::observe_task_delivery(&self.runtime, &task.id, None)
+    }
+
+    fn regression_finding(&self, title: &str, target: &Task) -> Task {
+        self.readme_finding(title, NO_COMMIT.into(), regression_from(target))
     }
 
     fn creation_task(&self, title: &str) -> Task {
@@ -508,18 +433,7 @@ impl Workspace {
         if !foreign_config.exists() {
             std::fs::copy(self.repo.join(".orbit/config.toml"), foreign_config).unwrap();
         }
-        let runtime = orbit_core::composition::from_roots(
-            &self.runtime.base().global_root(),
-            &root.join(".orbit"),
-        )
-        .unwrap();
-        orbit_core::runtime::with_automation_machine_identity(
-            orbit_core::runtime::with_host_resource_probe(
-                runtime,
-                super::dispatch_admission::PressureProbe::calm(),
-            ),
-            Some("fixture-machine".into()),
-        )
+        open_runtime(&self.runtime.base().global_root(), &root.join(".orbit"))
     }
 
     fn complete_foreign_task(&self, task: &Task) {
@@ -682,6 +596,27 @@ impl Workspace {
         applied
     }
 
+    /// Select for `drain` and require the batch to be exactly `tasks`.
+    fn select_ids(&self, drain: &str, tasks: &[&Task]) -> Value {
+        let selection = self.select(drain);
+        assert_task_ids(&selection, tasks);
+        selection
+    }
+
+    /// [`Self::select_ids`], then dispatch that batch's pilot child.
+    fn dispatch(&self, drain: &str, tasks: &[&Task]) -> String {
+        let selection = self.select_ids(drain, tasks);
+        self.pilot_child(drain, &selection["task_ids"])
+    }
+
+    /// Dispatch the pilot for `task`, fail it, and let the drain record that.
+    fn abandon_pilot(&self, drain: &str, task: &Task) -> String {
+        let pilot = self.dispatch(drain, &[task]);
+        self.pilot_failed(&pilot);
+        self.record(drain);
+        pilot
+    }
+
     fn record(&self, drain: &str) -> Value {
         self.action("record_proposed_approvals", json!({ "run_id": drain }))
             .unwrap()
@@ -693,16 +628,26 @@ impl Workspace {
         assessments: Vec<Value>,
         authority: Value,
     ) -> Result<Value, String> {
-        let task_ids = assessments
-            .iter()
-            .map(|assessment| assessment["task_id"].clone())
-            .collect::<Vec<_>>();
+        let task_ids = assessed_ids(&assessments);
         let prepared = self.action(
             "prepare_task_pilot",
             json!({
                 "task_ids": task_ids, "workspace_path": self.repo, "base_branch": "main",
             }),
         )?;
+        self.apply_prepared(run_id, &prepared, assessments, authority)
+    }
+
+    /// Apply `assessments` over an existing preparation. `authority` adds to,
+    /// or overrides, the promotion-authorized input.
+    fn apply_prepared(
+        &self,
+        run_id: &str,
+        prepared: &Value,
+        assessments: Vec<Value>,
+        authority: Value,
+    ) -> Result<Value, String> {
+        let task_ids = assessed_ids(&assessments);
         let mut input = json!({
             "run_id": run_id,
             "workspace_path": self.repo,
@@ -747,27 +692,56 @@ impl Workspace {
         prepared: &Value,
         assessed: Value,
     ) -> Value {
-        let task_id = assessed["task_id"].clone();
-        let mut input = json!({
-            "run_id": run_id, "workspace_path": self.repo, "prepared": prepared,
-            "promotion_authorized": false,
-        });
-        input["results"] = json!([{
-            "partition_index": 0, "task_ids": [task_id], "tasks": [assessed],
-        }]);
-        self.action("apply_task_pilot_results", input)
+        let unpromoted = json!({"promotion_authorized": false});
+        self.apply_prepared(run_id, prepared, vec![assessed], unpromoted)
             .unwrap_or_else(|error| panic!("apply without promotion: {error}"))
     }
 
-    fn pilot_applications(&self, task: &Task) -> usize {
+    fn event_count(&self, task: &Task, event: &str) -> usize {
         self.history(task)
             .iter()
-            .filter(|entry| entry.event == "task_pilot_applied")
+            .filter(|entry| entry.event == event)
             .count()
+    }
+
+    fn pilot_applications(&self, task: &Task) -> usize {
+        self.event_count(task, "task_pilot_applied")
     }
 }
 
-const NEW_FILE: &str = "file:src/new.rs";
+fn git_in(repo: &Path, args: &[&str]) -> String {
+    let mut command = crate::git_test_support::command();
+    let output = command.args(args).current_dir(repo).output().unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// A runtime with a calm host probe and the fixture machine identity.
+fn open_runtime(global: &Path, orbit: &Path) -> Run {
+    let runtime = orbit_core::composition::from_roots(global, orbit).unwrap();
+    let calm = super::dispatch_admission::PressureProbe::calm();
+    orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_host_resource_probe(runtime, calm),
+        Some("fixture-machine".into()),
+    )
+}
+
+fn assessed_ids(assessments: &[Value]) -> Vec<Value> {
+    let ids = assessments.iter().map(|one| one["task_id"].clone());
+    ids.collect()
+}
+
+fn succeeded(applied: Value) -> Value {
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    applied
+}
+
+/// Every key of `expected` holds that value in `actual`.
+fn assert_fields(actual: &Value, expected: Value) {
+    for (key, expected) in expected.as_object().unwrap() {
+        assert_eq!(&actual[key], expected, "{key}: {actual}");
+    }
+}
 
 fn assessment(task: &Task) -> Value {
     json!({
@@ -796,10 +770,6 @@ fn held_reason<'a>(selection: &'a Value, task: &Task) -> Option<&'a str> {
     held_field(selection, task, "reason")
 }
 
-fn held_detail<'a>(selection: &'a Value, task: &Task) -> Option<&'a str> {
-    held_field(selection, task, "detail")
-}
-
 fn assert_task_ids(selection: &Value, tasks: &[&Task]) {
     let ids = json!(tasks.iter().map(|task| task.id.clone()).collect::<Vec<_>>());
     assert_eq!(selection["task_ids"], ids, "{selection}");
@@ -811,7 +781,7 @@ fn assert_held(selection: &Value, task: &Task, reason: &str) {
 
 fn assert_held_detail(selection: &Value, task: &Task, needle: &str) {
     assert!(
-        held_detail(selection, task).is_some_and(|d| d.contains(needle)),
+        held_field(selection, task, "detail").is_some_and(|d| d.contains(needle)),
         "{selection}"
     );
 }
@@ -849,29 +819,28 @@ fn harness_for(seconds: u64) -> (Workspace, String) {
     (ws, drain)
 }
 
-fn assert_crew_partition(ws: &Workspace, drain: &str, first: &[&Task], deferred: &Task) {
-    let selection = ws.select(drain);
-    assert_task_ids(&selection, first);
-    assert_eq!(
-        selection["candidate_count"],
-        json!(first.len()),
-        "{selection}"
+/// Three proposals in two crew groups: the first and last share one batch and
+/// the middle one is deferred to the next.
+fn assert_crew_partition(titles: [&str; 3], crews: [Option<&str>; 3]) {
+    let (ws, drain) = harness_for(3600);
+    let [first, deferred, last] =
+        std::array::from_fn(|index| ws.crewed_task(titles[index], crews[index]));
+    let selection = ws.select_ids(&drain, &[&first, &last]);
+    assert_fields(
+        &selection,
+        json!({"candidate_count": 2, "deferred_candidates": 1}),
     );
-    assert_eq!(selection["deferred_candidates"], 1, "{selection}");
-    let pilot = ws.pilot_child(drain, &selection["task_ids"]);
-    let assessments = first
-        .iter()
-        .map(|task| assessment(task))
-        .collect::<Vec<_>>();
-    ws.pilot_ok(drain, &pilot, assessments);
-    for task in first {
-        assert_status(ws, task, TaskStatus::Backlog);
+    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
+    ws.pilot_ok(&drain, &pilot, vec![assessment(&first), assessment(&last)]);
+    for task in [&first, &last] {
+        assert_status(&ws, task, TaskStatus::Backlog);
     }
-    assert_status(ws, deferred, TaskStatus::Proposed);
-    let next = ws.select(drain);
-    assert_task_ids(&next, &[deferred]);
-    assert_eq!(next["candidate_count"], 1, "{next}");
-    assert_eq!(next["deferred_candidates"], 0, "{next}");
+    assert_status(&ws, &deferred, TaskStatus::Proposed);
+    let next = ws.select_ids(&drain, &[&deferred]);
+    assert_fields(
+        &next,
+        json!({"candidate_count": 1, "deferred_candidates": 0}),
+    );
 }
 
 fn explicit_pilot(ws: &Workspace, task: &Task) -> (String, Value) {
@@ -899,14 +868,6 @@ fn verified_cases(cases: &[(&Task, String)]) -> Vec<Value> {
         .collect()
 }
 
-fn assert_closed_sorted(selection: &Value, tasks: &[&Task]) {
-    let mut closed = selection["closed"].as_array().unwrap().clone();
-    closed.sort_by_key(|id| id.as_str().unwrap().to_string());
-    let mut expected = tasks.iter().map(|task| json!(task.id)).collect::<Vec<_>>();
-    expected.sort_by_key(|id| id.as_str().unwrap().to_string());
-    assert_eq!(closed, expected, "{selection}");
-}
-
 fn assert_verified_no_diff_outside(
     ws: &Workspace,
     drain: &str,
@@ -916,7 +877,12 @@ fn assert_verified_no_diff_outside(
 ) -> Value {
     apply_verified_outside(ws, cases);
     let selection = ws.select(drain);
-    assert_closed_sorted(&selection, closed);
+    let mut actual = selection["closed"].as_array().unwrap().clone();
+    let mut expected = closed.iter().map(|task| json!(task.id)).collect::<Vec<_>>();
+    for ids in [&mut actual, &mut expected] {
+        ids.sort_by_key(|id| id.as_str().unwrap().to_string());
+    }
+    assert_eq!(actual, expected, "{selection}");
     for task in closed {
         assert_status(ws, task, TaskStatus::Archived);
     }
@@ -946,6 +912,13 @@ fn assert_prepare_excluded(prepared: &Value, reason: &str) {
     assert_eq!(prepared["partitions"], json!([]), "{prepared}");
 }
 
+/// A pass that pilots nothing and holds `task` for `reason`.
+fn assert_idle_hold(ws: &Workspace, drain: &str, task: &Task, reason: &str) -> Value {
+    let selection = ws.select_ids(drain, &[]);
+    assert_held(&selection, task, reason);
+    selection
+}
+
 fn creation_hold_scenario(failed_pilot: bool) {
     let (ws, drain) = harness();
     let original = (!failed_pilot).then(|| ws.readme_task("original"));
@@ -956,17 +929,9 @@ fn creation_hold_scenario(failed_pilot: bool) {
     } else {
         "duplicate"
     };
-    let selection = ws.select(&drain);
+    let batch = original.iter().chain([&creating, &ordinary]);
+    let pilot = ws.dispatch(&drain, &batch.collect::<Vec<_>>());
     if let Some(original) = &original {
-        assert_task_ids(&selection, &[original, &creating, &ordinary]);
-    } else {
-        assert_task_ids(&selection, &[&creating, &ordinary]);
-    }
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    if failed_pilot {
-        ws.pilot_failed(&pilot);
-    } else {
-        let original = original.as_ref().unwrap();
         let assessments = vec![
             assessment(original),
             duplicate_assessment(&creating, original, true),
@@ -974,51 +939,40 @@ fn creation_hold_scenario(failed_pilot: bool) {
         ];
         ws.pilot_ok(&drain, &pilot, assessments);
         assert_status(&ws, &creating, TaskStatus::Proposed);
-    }
-    assert_eq!(
-        ws.history(&creating)
-            .iter()
-            .filter(|entry| entry.event == CONTEXT_CREATION_AUTHORIZED_EVENT)
-            .count(),
-        1,
-        "unchanged creation scope carries its envelope seal without appending duplicate grant rows"
-    );
-    if !failed_pilot {
         assert_eq!(ws.last_event(&creating), "task_pilot_applied");
+    } else {
+        ws.pilot_failed(&pilot);
     }
-    let assert_held_both = |selection: &Value| {
-        assert_held(selection, &creating, reason);
-        assert_held(selection, &ordinary, reason);
+    let assert_one_grant = || {
+        assert_eq!(
+            ws.event_count(&creating, CONTEXT_CREATION_AUTHORIZED_EVENT),
+            1,
+            "unchanged creation scope carries its envelope seal without appending duplicate grant rows"
+        );
     };
-    let next = ws.select(&drain);
-    assert_task_ids(&next, &[]);
-    assert_held_both(&next);
+    let assert_both_held = || {
+        let next = assert_idle_hold(&ws, &drain, &creating, reason);
+        assert_held(&next, &ordinary, reason);
+        next
+    };
+    assert_one_grant();
+    let next = assert_both_held();
     if !failed_pilot {
         assert_eq!(next["held_by_reason"]["duplicate"], 2);
     }
     ws.comment(&creating);
     ws.comment(&ordinary);
-    assert_eq!(
-        ws.history(&creating)
-            .iter()
-            .filter(|entry| entry.event == CONTEXT_CREATION_AUTHORIZED_EVENT)
-            .count(),
-        1
-    );
-    assert_eq!(
-        ws.last_event(&creating),
-        if failed_pilot {
-            "crew_assigned"
-        } else {
-            "task_pilot_applied"
-        }
-    );
-    let next = ws.select(&drain);
-    assert_task_ids(&next, &[]);
-    assert_held_both(&next);
+    assert_one_grant();
+    let last = if failed_pilot {
+        "crew_assigned"
+    } else {
+        "task_pilot_applied"
+    };
+    assert_eq!(ws.last_event(&creating), last);
+    assert_both_held();
     ws.rename(&creating);
     ws.rename(&ordinary);
-    assert_task_ids(&ws.select(&drain), &[&creating, &ordinary]);
+    ws.select_ids(&drain, &[&creating, &ordinary]);
     for edit in [
         Workspace::edit_description,
         Workspace::edit_plan,
@@ -1027,12 +981,11 @@ fn creation_hold_scenario(failed_pilot: bool) {
         let selection = ws.select(&drain);
         assert!(selected(&selection, &creating), "{selection}");
         let pilot = ws.pilot_child(&drain, &json!([creating.id.clone()]));
-        if failed_pilot {
-            ws.pilot_failed(&pilot);
-        } else {
-            let original = original.as_ref().unwrap();
+        if let Some(original) = &original {
             let assessments = vec![duplicate_assessment(&creating, original, true)];
             ws.pilot_ok(&drain, &pilot, assessments);
+        } else {
+            ws.pilot_failed(&pilot);
         }
         let held = ws.select(&drain);
         assert!(!selected(&held, &creating), "{held}");
@@ -1082,27 +1035,23 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
 
 fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass() {
     let (ws, drain) = harness_for(3600);
-    let tagged = ws.task(
-        "tagged",
-        &["no-diff-expected"],
-        &[],
-        TaskComplexity::Unassessed,
-    );
+    let tagged = ws.unassessed("tagged", &["no-diff-expected"], &[]);
     let scoped = ws.readme_task("scoped");
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&tagged, &scoped]);
+    let selection = ws.select_ids(&drain, &[&tagged, &scoped]);
     assert_eq!(selection["drain_promotion"], json!({"run_id": drain}));
-    assert_eq!(selection["pilot_active"], true, "this pass starts a pilot");
-    assert_eq!(selection["pilot_live"], false);
-    assert_eq!(selection["pilot_finished"], false);
+    // This pass starts a pilot.
+    assert_fields(
+        &selection,
+        json!({"pilot_active": true, "pilot_live": false, "pilot_finished": false}),
+    );
     let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
     let late = ws.readme_task("late");
-    let during = ws.select(&drain);
-    assert_task_ids(&during, &[]);
-    assert_eq!(during["pilot_live"], true);
-    assert_eq!(during["live_pilot_run_ids"], json!([pilot]));
-    assert_eq!(during["pilot_active"], true);
-    assert_eq!(during["deferred_candidates"], 1, "{during}");
+    let during = ws.select_ids(&drain, &[]);
+    assert_fields(
+        &during,
+        json!({"pilot_live": true, "live_pilot_run_ids": [pilot], "pilot_active": true,
+               "deferred_candidates": 1}),
+    );
     for task in [&tagged, &scoped] {
         assert_held(&during, task, "pilot_running");
     }
@@ -1123,23 +1072,24 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
         "{applied}"
     );
     assert_approved_by_drain(&ws, &[&tagged, &scoped], &drain);
-    let still_running = ws.select(&drain);
+    let still_running = ws.select_ids(&drain, &[]);
     assert_eq!(still_running["pilot_finished"], false, "{still_running}");
-    assert_task_ids(&still_running, &[]);
     ws.finish(&pilot, JobRunState::Success);
+    // The next pilot starts.
     let observing = ws.select(&drain);
-    assert_eq!(observing["pilot_finished"], true, "{observing}");
-    assert_eq!(observing["pilot_live"], false);
-    assert_eq!(
-        observing["task_ids"],
-        json!([late.id]),
-        "the next pilot starts"
+    assert_fields(
+        &observing,
+        json!({"pilot_finished": true, "pilot_live": false, "task_ids": [late.id]}),
     );
     let recorded = ws.record(&drain);
-    assert_eq!(recorded["approved"], json!([tagged.id, scoped.id]));
-    assert_eq!(recorded["approved_count"], 2);
-    assert_eq!(recorded["pilots"][0]["run_id"], json!(pilot));
-    assert_eq!(recorded["pilots"][0]["status"], "success");
+    assert_fields(
+        &recorded,
+        json!({"approved": [tagged.id, scoped.id], "approved_count": 2}),
+    );
+    assert_fields(
+        &recorded["pilots"][0],
+        json!({"run_id": pilot, "status": "success"}),
+    );
     assert_eq!(ws.drain_report(&drain).approved_total, 2);
     let input = json!({"run_id": drain, "max_active_leaf_runs": 4});
     let admitted = ws.action("classify_workspace_auto_tasks", input).unwrap();
@@ -1157,76 +1107,44 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
 
 fn a_drain_keeps_independent_opt_outs_and_no_pilot_held_while_piloting_no_diff_tasks() {
     let (ws, drain) = harness_for(3600);
-    let unassessed_alias = ws.task(
-        "unassessed alias",
-        &["no-diff-needed"],
-        &[],
-        TaskComplexity::Unassessed,
-    );
-    let mixed_no_pilot = ws.task(
-        "mixed no-pilot",
-        &["no-diff-expected", "no-pilot"],
-        &[],
-        TaskComplexity::Unassessed,
-    );
+    let unassessed_alias = ws.unassessed("unassessed alias", &["no-diff-needed"], &[]);
+    let mixed_no_pilot = ws.unassessed("mixed no-pilot", &["no-diff-expected", "no-pilot"], &[]);
     let opted_out = ws.tagged_task("opted out", &["no-drain", "no-diff-expected"]);
-    let held_only = ws.select(&drain);
-    assert_task_ids(&held_only, &[]);
-    assert_eq!(held_only["candidate_count"], 0, "{held_only}");
-    assert_eq!(held_only["pilot_active"], false, "{held_only}");
+    let held_only = ws.select_ids(&drain, &[]);
+    assert_fields(
+        &held_only,
+        json!({"candidate_count": 0, "pilot_active": false}),
+    );
     assert_held(&held_only, &unassessed_alias, "missing_context_files");
     assert_held(&held_only, &mixed_no_pilot, "no_pilot");
     assert_held(&held_only, &opted_out, "no-drain");
 
-    let no_diff = ws.task(
-        "no diff",
-        &["no-diff-expected"],
-        &[],
-        TaskComplexity::Unassessed,
-    );
-    let assessed_alias = ws.task(
-        "assessed alias",
-        &["no-diff-needed"],
-        &["file:README.md"],
-        TaskComplexity::Low,
-    );
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&no_diff, &assessed_alias]);
+    let no_diff = ws.unassessed("no diff", &["no-diff-expected"], &[]);
+    let assessed_alias = ws.tagged_task("assessed alias", &["no-diff-needed"]);
+    let selection = ws.select_ids(&drain, &[&no_diff, &assessed_alias]);
     assert_eq!(selection["pilot_active"], true, "{selection}");
 }
 
 fn unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons() {
     let (ws, drain) = harness();
-    let unassessed = ws.task(
-        "unassessed",
-        &["no-pilot"],
-        &["file:README.md"],
-        TaskComplexity::Unassessed,
-    );
+    let unassessed = ws.unassessed("unassessed", &["no-pilot"], &["file:README.md"]);
     let bare = ws.task("bare", &["no-pilot"], &[], TaskComplexity::Low);
     let original = ws.readme_task("original");
     let duplicate = ws.readme_task("duplicate");
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&original, &duplicate]);
+    let selection = ws.select_ids(&drain, &[&original, &duplicate]);
     assert_held(&selection, &unassessed, "unassessed_complexity");
     assert_held(&selection, &bare, "missing_context_files");
     let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    let applied = ws.pilot_ok(
-        &drain,
-        &pilot,
-        vec![
-            assessment(&original),
-            duplicate_assessment(&duplicate, &original, false),
-        ],
-    );
-    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let assessments = vec![
+        assessment(&original),
+        duplicate_assessment(&duplicate, &original, false),
+    ];
+    ws.pilot_ok(&drain, &pilot, assessments);
     assert_status(&ws, &original, TaskStatus::Backlog);
     for task in [&unassessed, &bare, &duplicate] {
         assert_status(&ws, task, TaskStatus::Proposed);
     }
-    let next = ws.select(&drain);
-    assert_task_ids(&next, &[]);
-    assert_held(&next, &duplicate, "duplicate");
+    let next = assert_idle_hold(&ws, &drain, &duplicate, "duplicate");
     assert_eq!(next["held_by_reason"]["duplicate"], 1);
 }
 
@@ -1234,6 +1152,10 @@ fn no_auto_approve_is_held_by_every_promotion_authority() {
     let (ws, drain) = harness();
     let opted_out = ws.tagged_task("opted out", &["no-auto-approve", "no-diff-expected"]);
     assert_tag_holds_at_drain(&ws, &drain, &opted_out, "no-auto-approve");
+    // `no-drain` binds the drain's own auto-approval the same way.
+    let tags = ["no-drain", "no-diff-expected"];
+    let interactive = ws.tagged_task("interactive-owned proposed", &tags);
+    assert_tag_holds_at_drain(&ws, &drain, &interactive, "no-drain");
     let filed = ws.tagged_task(
         "ci failure",
         &[
@@ -1245,15 +1167,6 @@ fn no_auto_approve_is_held_by_every_promotion_authority() {
     let applied = ws.sweep_ok(&filed, assessment(&filed));
     assert_classification(&applied, "ci_sweep_admission", "no-auto-approve");
     assert_status(&ws, &filed, TaskStatus::Proposed);
-}
-
-fn no_drain_is_held_by_drain_auto_approval() {
-    let (ws, drain) = harness();
-    let held = ws.tagged_task(
-        "interactive-owned proposed",
-        &["no-drain", "no-diff-expected"],
-    );
-    assert_tag_holds_at_drain(&ws, &drain, &held, "no-drain");
 }
 
 fn drain_authority_is_verified_before_any_approval() {
@@ -1286,22 +1199,16 @@ fn an_unresolved_pilot_of_a_creation_target_task_is_retried_only_after_a_real_ch
 fn an_undecided_pilot_is_not_run_again_by_a_later_drain_until_the_task_really_changes() {
     let (ws, drain) = harness();
     let ordinary = ws.readme_task("ordinary");
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&ordinary]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    ws.pilot_failed(&pilot);
-    ws.record(&drain);
+    let pilot = ws.abandon_pilot(&drain, &ordinary);
     let later = ws.drain();
-    let next = ws.select(&later);
-    assert_task_ids(&next, &[]);
-    assert_held(&next, &ordinary, "pilot_unresolved");
+    let next = assert_idle_hold(&ws, &later, &ordinary, "pilot_unresolved");
     assert_held_detail(
         &next,
         &ordinary,
         &format!("task-pilot run {pilot} left no decision"),
     );
     ws.rename(&ordinary);
-    assert_task_ids(&ws.select(&later), &[&ordinary]);
+    ws.select_ids(&later, &[&ordinary]);
 }
 
 /// A hold written before `task_pilot_unresolved` carried a typed decision
@@ -1310,9 +1217,7 @@ fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
     let (ws, drain) = harness();
     let ordinary = ws.readme_task("ordinary");
     append_unresolved_pilot_entry(&ws, &ordinary, "jrun-legacy-undecided");
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[]);
-    assert_held(&selection, &ordinary, "pilot_unresolved");
+    let selection = assert_idle_hold(&ws, &drain, &ordinary, "pilot_unresolved");
     assert_held_detail(
         &selection,
         &ordinary,
@@ -1321,59 +1226,50 @@ fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
 }
 
 fn a_task_independent_pilot_failure_does_not_hold_the_task() {
-    for (error_code, error_message) in [
+    for (task_independent, error_code, error_message) in [
         // A step recorded before the typed code: no code, the token only in
         // the wrapped executor diagnostic.
         (
+            true,
             None,
             "job executor: invalid input: inspection_crew_unavailable: no inspection-capable crew \
              is configured",
         ),
         (
+            true,
             Some("inspection_crew_unavailable"),
             "job validation failed: activity crew drawn from `workflow.purpose_crews.task_pilot` \
              cannot be resolved or used",
+        ),
+        // Contrast: an ordinary pilot failure with no independent cause keeps
+        // its task held after the same drain cycle.
+        (
+            false,
+            None,
+            "job executor: invalid input: task pilot returned no usable assessment",
         ),
     ] {
         let ws = Workspace::new();
         let ordinary = ws.readme_task("ordinary");
         let drain = ws.drain();
-        let selection = ws.select(&drain);
-        assert_task_ids(&selection, &[&ordinary]);
-        let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
+        let pilot = ws.dispatch(&drain, &[&ordinary]);
         fail_pilot_prepare_step(&ws, &pilot, error_code, error_message);
         ws.record(&drain);
-        let history = ws.history(&ordinary);
-        assert!(
-            !history
-                .iter()
-                .any(|entry| entry.event == "task_pilot_unresolved"),
+        if !task_independent {
+            let later = ws.drain();
+            assert_held(&ws.select(&later), &ordinary, "pilot_unresolved");
+            continue;
+        }
+        assert_eq!(
+            ws.event_count(&ordinary, "task_pilot_unresolved"),
+            0,
             "{error_code:?}"
         );
         append_unresolved_pilot_entry(&ws, &ordinary, &pilot);
         // The failure is task-independent, so the hold releases with no
         // executor or crew configuration change.
-        let later = ws.drain();
-        assert_task_ids(&ws.select(&later), &[&ordinary]);
+        ws.select_ids(&ws.drain(), &[&ordinary]);
     }
-
-    // Contrast: an ordinary pilot failure with no independent cause keeps
-    // its task held after the same drain cycle.
-    let ws = Workspace::new();
-    let ordinary = ws.readme_task("ordinary");
-    let drain = ws.drain();
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&ordinary]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    fail_pilot_prepare_step(
-        &ws,
-        &pilot,
-        None,
-        "job executor: invalid input: task pilot returned no usable assessment",
-    );
-    ws.record(&drain);
-    let later = ws.drain();
-    assert_held(&ws.select(&later), &ordinary, "pilot_unresolved");
 }
 
 /// Finishes `pilot`'s prepare step as failed with `error_code` and
@@ -1414,19 +1310,17 @@ fn selected(selection: &Value, task: &Task) -> bool {
 }
 
 fn proposed_candidates_of_mixed_crews_are_selected_homogeneously_and_deferred() {
-    let (ws, drain) = harness_for(3600);
-    let task_a1 = ws.crewed_task("task_a1", Some("sol"));
-    let task_b = ws.crewed_task("task_b", Some("grok"));
-    let task_a2 = ws.crewed_task("task_a2", Some("sol"));
-    assert_crew_partition(&ws, &drain, &[&task_a1, &task_a2], &task_b);
+    assert_crew_partition(
+        ["task_a1", "task_b", "task_a2"],
+        [Some("sol"), Some("grok"), Some("sol")],
+    );
 }
 
 fn candidates_with_no_crew_are_never_bundled_with_crewed_candidates() {
-    let (ws, drain) = harness_for(3600);
-    let uncrewed_1 = ws.crewed_task("uncrewed_1", None);
-    let crewed = ws.crewed_task("crewed", Some("sol"));
-    let uncrewed_2 = ws.crewed_task("uncrewed_2", None);
-    assert_crew_partition(&ws, &drain, &[&uncrewed_1, &uncrewed_2], &crewed);
+    assert_crew_partition(
+        ["uncrewed_1", "crewed", "uncrewed_2"],
+        [None, Some("sol"), None],
+    );
 }
 
 fn verified_no_diff(task: &Task, evidence: &str) -> Value {
@@ -1438,14 +1332,65 @@ fn verified_no_diff(task: &Task, evidence: &str) -> Value {
     verified
 }
 
+fn is_culprit(sha: &str) -> String {
+    format!("Commit {sha} is the culprit.")
+}
+
+fn repaired(sha: &str) -> String {
+    format!("Commit {sha} repaired the README.")
+}
+
+fn already_fixed(sha: &str) -> String {
+    format!("Commit {sha} already fixed the README.")
+}
+
+fn regression_from(target: &Task) -> Vec<TaskRelation> {
+    vec![TaskRelation {
+        relation_type: TaskRelationType::RegressionFrom,
+        target: target.id.clone(),
+        regression: None,
+    }]
+}
+
+fn assert_undelivered(ws: &Workspace, task: &Task) {
+    assert!(
+        matches!(
+            ws.observe(task),
+            Err(OrbitError::TaskDeliveryUnavailable(_))
+        ),
+        "a task with no recorded delivery stays unavailable"
+    );
+}
+
+fn assert_local_merge(observed: &RunDeliveryObservation, landed: Option<&str>) {
+    let landing = &observed.landing;
+    assert_eq!(landing.method, Some(LandingMethod::LocalFastForward));
+    assert_eq!(landing.status, LandingObservationStatus::Merged);
+    assert_eq!(
+        landing.landed_commit.as_deref(),
+        landed,
+        "the local checkpoint names exactly the commit it recorded: {observed:?}"
+    );
+}
+
+/// The archive comment on `task` names `commit`, and only it, as covering.
+fn assert_covered_by(ws: &Workspace, task: &Task, commit: &str) -> String {
+    let comment = ws.last_comment(task);
+    assert!(
+        comment.message.contains("Covering commit(s)")
+            && comment.message.contains(&format!(": {commit}.")),
+        "only the later commit is named as covering: {comment:?}"
+    );
+    comment.message
+}
+
 fn verified_no_diff_merge_proof_uses_only_the_first_parent_change() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     ws.branch_commit_file("unrelated", "side.txt", "unrelated\n", "unrelated");
     let culprit = ws.commit("the culprit");
     let unrelated_merge = ws.merge("unrelated", "merge unrelated branch");
     ws.branch_commit_file("touching", "README.md", "later fix\n", "later fix");
     let covering_merge = ws.merge("touching", "merge README fix");
-    let drain = ws.drain();
     let finding = |title: &str| {
         ws.finding(
             title,
@@ -1456,34 +1401,23 @@ fn verified_no_diff_merge_proof_uses_only_the_first_parent_change() {
     };
     let unrelated = finding("unrelated merge does not cover the finding");
     let covered = finding("first-parent change covers the finding");
-    let selection = assert_verified_no_diff_outside(
+    // A merge's second-parent diff must not make it cover the finding.
+    assert_verified_no_diff_outside(
         &ws,
         &drain,
         verified_cases(&[
-            (
-                &unrelated,
-                format!("Commit {unrelated_merge} already fixed the README."),
-            ),
-            (
-                &covered,
-                format!("Commit {covering_merge} already fixed the README."),
-            ),
+            (&unrelated, already_fixed(&unrelated_merge)),
+            (&covered, already_fixed(&covering_merge)),
         ]),
         &[&covered],
         &[(&unrelated, None)],
     );
-    assert_eq!(
-        held_reason(&selection, &unrelated),
-        Some("pilot_verified_no_diff"),
-        "a merge's second-parent diff must not make it cover the finding: {selection}"
-    );
 }
 
 fn an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     let landed = ws.commit("the fix");
-    let side = ws.side_commit();
-    let drain = ws.drain();
+    let side = ws.branch_commit_file("side", "README.md", "side change\n", "side change");
     let sweep_tags = ["ci-failure-sweep", "ci-failure:fixture-key"];
     let covered = ws.tagged_task("covered", &sweep_tags);
     let off_base = ws.tagged_task("off base", &sweep_tags);
@@ -1493,14 +1427,8 @@ fn an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof() {
         &ws,
         &drain,
         verified_cases(&[
-            (
-                &covered,
-                format!("Commit {landed} already fixed the README."),
-            ),
-            (
-                &off_base,
-                format!("Commit {side} already fixed the README."),
-            ),
+            (&covered, already_fixed(&landed)),
+            (&off_base, already_fixed(&side)),
             (
                 &unknown,
                 format!("Run 18234567890 passed after {landed} and 0badc0ffee1."),
@@ -1534,45 +1462,32 @@ fn an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof() {
 }
 
 fn a_verified_no_diff_citing_only_the_findings_own_commits_is_held() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     let older = ws.commit("older change");
     let culprit = ws.commit("the culprit");
     let fix = ws.commit("the fix");
-    let drain = ws.drain();
     let named = |title: &str| {
         format!(
             "{title}: introduced by {} on the base branch.",
             &culprit[..9]
         )
     };
-    let regression = TaskRelation {
-        relation_type: TaskRelationType::RegressionFrom,
-        target: ws.readme_task("culprit task").id,
-        regression: None,
-    };
+    let regression = regression_from(&ws.readme_task("culprit task"));
     let finding = |title: &str, relations: Vec<TaskRelation>| {
         ws.readme_finding(title, named(title), relations)
     };
-    let own_culprit = finding("own culprit", vec![regression.clone()]);
-    let fixed = finding("fixed after culprit", vec![regression.clone()]);
-    let before_culprit = finding("cites older commit", vec![regression]);
-    let other_path = ws.finding(
-        "other path",
-        "A finding that names no commit.".into(),
-        &["file:src/other.rs"],
-        Vec::new(),
-    );
-    let related = ws.readme_finding(
-        "related change",
-        "A finding that names no commit.".into(),
-        Vec::new(),
-    );
+    let own_culprit = finding("own culprit", regression.clone());
+    let fixed = finding("fixed after culprit", regression.clone());
+    let before_culprit = finding("cites older commit", regression);
+    let other_context = ["file:src/other.rs"];
+    let other_path = ws.finding("other path", NO_COMMIT.into(), &other_context, Vec::new());
+    let related = ws.readme_finding("related change", NO_COMMIT.into(), Vec::new());
     assert_verified_no_diff_outside(
         &ws,
         &drain,
         verified_cases(&[
             // Quoting the culprit the finding names is not a fix.
-            (&own_culprit, format!("Commit {culprit} is the culprit.")),
+            (&own_culprit, is_culprit(&culprit)),
             (
                 &fixed,
                 format!("Commit {culprit} broke it and {fix} repaired the README."),
@@ -1581,8 +1496,8 @@ fn a_verified_no_diff_citing_only_the_findings_own_commits_is_held() {
                 &before_culprit,
                 format!("Commit {older} touched the README."),
             ),
-            (&other_path, format!("Commit {fix} repaired the README.")),
-            (&related, format!("Commit {fix} repaired the README.")),
+            (&other_path, repaired(&fix)),
+            (&related, repaired(&fix)),
         ]),
         &[&fixed, &related],
         &[
@@ -1591,30 +1506,18 @@ fn a_verified_no_diff_citing_only_the_findings_own_commits_is_held() {
             (&other_path, None),
         ],
     );
-    let comment = ws.last_comment(&fixed);
-    assert!(
-        comment.message.contains("Covering commit(s)")
-            && comment.message.contains(&format!(": {fix}.")),
-        "only the later commit is named as covering: {comment:?}"
-    );
+    assert_covered_by(&ws, &fixed, &fix);
 }
 
 fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     let culprit = ws.commit("the culprit");
     let fix = ws.commit("the fix");
-    let drain = ws.drain();
     let never_delivered = ws.readme_task("never delivered");
-    assert!(
-        matches!(
-            orbit_core::app::run::observe_task_delivery(&ws.runtime, &never_delivered.id, None),
-            Err(OrbitError::TaskDeliveryUnavailable(_))
-        ),
-        "a task with no recorded delivery stays unavailable"
-    );
+    assert_undelivered(&ws, &never_delivered);
     let unreadable_target = ws.readme_task("unreadable delivery");
     ws.pin_malformed_delivery(&unreadable_target);
-    match orbit_core::app::run::observe_task_delivery(&ws.runtime, &unreadable_target.id, None) {
+    match ws.observe(&unreadable_target) {
         Err(OrbitError::TaskDeliveryUnavailable(_)) => {
             panic!("an unreadable delivery definition must not look like no delivery");
         }
@@ -1628,38 +1531,26 @@ fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
     }
     let readable_target = ws.readme_task("readable delivery");
     ws.record_landed_delivery(&readable_target, &culprit);
-    let observed =
-        orbit_core::app::run::observe_task_delivery(&ws.runtime, &readable_target.id, None)
-            .expect("a readable delivery is observed");
+    let observed = ws
+        .observe(&readable_target)
+        .expect("a readable delivery is observed");
     assert_eq!(
         observed.landing.landed_commit.as_deref(),
         Some(culprit.as_str()),
         "the readable delivery still names its landed commit: {observed:?}"
     );
-    let relation = |target: &Task| TaskRelation {
-        relation_type: TaskRelationType::RegressionFrom,
-        target: target.id.clone(),
-        regression: None,
-    };
-    let finding = |title: &str, target: &Task| {
-        ws.readme_finding(
-            title,
-            "A finding that names no commit.".into(),
-            vec![relation(target)],
-        )
-    };
-    let unreadable = finding("unreadable culprit", &unreadable_target);
-    let cites_culprit = finding("cites the landed culprit", &readable_target);
-    let later_fix = finding("later fix", &readable_target);
-    let missing = finding("no recorded delivery", &never_delivered);
+    let unreadable = ws.regression_finding("unreadable culprit", &unreadable_target);
+    let cites_culprit = ws.regression_finding("cites the landed culprit", &readable_target);
+    let later_fix = ws.regression_finding("later fix", &readable_target);
+    let missing = ws.regression_finding("no recorded delivery", &never_delivered);
     assert_verified_no_diff_outside(
         &ws,
         &drain,
         verified_cases(&[
-            (&unreadable, format!("Commit {culprit} is the culprit.")),
-            (&cites_culprit, format!("Commit {culprit} is the culprit.")),
-            (&later_fix, format!("Commit {fix} repaired the README.")),
-            (&missing, format!("Commit {fix} repaired the README.")),
+            (&unreadable, is_culprit(&culprit)),
+            (&cites_culprit, is_culprit(&culprit)),
+            (&later_fix, repaired(&fix)),
+            (&missing, repaired(&fix)),
         ]),
         &[&later_fix, &missing],
         &[
@@ -1670,87 +1561,46 @@ fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
 }
 
 fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     let older = ws.commit("older readme change");
-    let culprit = ws.branch_commit_file("culprit", "README.md", "culprit readme\n", "the culprit");
-    ws.git(&["merge", "--ff-only", "culprit"]);
-    assert_eq!(
-        ws.git(&["rev-parse", "HEAD"]),
-        culprit,
-        "the culprit reaches main by fast-forward"
-    );
+    let culprit = ws.fast_forward_culprit();
     let fix = ws.commit("the later repair");
-    let drain = ws.drain();
     let known = ws.readme_task("known local landing");
     ws.record_local_fast_forward(&known, Some(&culprit), &culprit, true);
-    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &known.id, None)
+    let observed = ws
+        .observe(&known)
         .expect("a local fast-forward with a landed commit is observed");
-    assert_eq!(
-        observed.landing.method,
-        Some(LandingMethod::LocalFastForward)
-    );
-    assert_eq!(observed.landing.status, LandingObservationStatus::Merged);
-    assert_eq!(
-        observed.landing.landed_commit.as_deref(),
-        Some(culprit.as_str()),
-        "the local checkpoint names the fast-forwarded commit: {observed:?}"
-    );
+    assert_local_merge(&observed, Some(&culprit));
     let unnamed = ws.readme_task("landed without a commit");
     ws.record_local_fast_forward(&unnamed, None, &culprit, true);
-    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &unnamed.id, None)
+    let observed = ws
+        .observe(&unnamed)
         .expect("an older local checkpoint is still a merged landing");
-    assert_eq!(
-        observed.landing.method,
-        Some(LandingMethod::LocalFastForward)
-    );
-    assert_eq!(observed.landing.status, LandingObservationStatus::Merged);
-    assert!(
-        observed.landing.landed_commit.is_none(),
-        "an older local checkpoint records no landed commit: {observed:?}"
-    );
+    assert_local_merge(&observed, None);
     let unchanged = ws.readme_task("already included in base");
     ws.record_local_fast_forward(&unchanged, None, &fix, false);
-    let observed =
-        orbit_core::app::run::observe_task_delivery(&ws.runtime, &unchanged.id, None).unwrap();
+    let observed = ws.observe(&unchanged).unwrap();
     assert_eq!(
         observed.landing.status,
         LandingObservationStatus::NotRequested
     );
     assert!(observed.landing.landed_commit.is_none());
     let never_delivered = ws.readme_task("never delivered");
-    assert!(
-        matches!(
-            orbit_core::app::run::observe_task_delivery(&ws.runtime, &never_delivered.id, None),
-            Err(OrbitError::TaskDeliveryUnavailable(_))
-        ),
-        "a task with no recorded delivery stays unavailable"
-    );
-    let relation = |target: &Task| TaskRelation {
-        relation_type: TaskRelationType::RegressionFrom,
-        target: target.id.clone(),
-        regression: None,
-    };
-    let finding = |title: &str, target: &Task| {
-        ws.readme_finding(
-            title,
-            "A finding that names no commit.".into(),
-            vec![relation(target)],
-        )
-    };
-    let cites_culprit = finding("cites the fast-forward culprit", &known);
-    let cites_older = finding("cites the older readme change", &known);
-    let later_repair = finding("later repair of the known culprit", &known);
-    let unavailable = finding("unavailable landing identity", &unnamed);
-    let no_delivery = finding("no recorded delivery", &never_delivered);
+    assert_undelivered(&ws, &never_delivered);
+    let cites_culprit = ws.regression_finding("cites the fast-forward culprit", &known);
+    let cites_older = ws.regression_finding("cites the older readme change", &known);
+    let later_repair = ws.regression_finding("later repair of the known culprit", &known);
+    let unavailable = ws.regression_finding("unavailable landing identity", &unnamed);
+    let no_delivery = ws.regression_finding("no recorded delivery", &never_delivered);
     assert_verified_no_diff_outside(
         &ws,
         &drain,
         verified_cases(&[
-            (&cites_culprit, format!("Commit {culprit} is the culprit.")),
+            (&cites_culprit, is_culprit(&culprit)),
             (&cites_older, format!("Commit {older} touched the README.")),
-            (&later_repair, format!("Commit {fix} repaired the README.")),
-            (&unavailable, format!("Commit {fix} repaired the README.")),
-            (&no_delivery, format!("Commit {fix} repaired the README.")),
+            (&later_repair, repaired(&fix)),
+            (&unavailable, repaired(&fix)),
+            (&no_delivery, repaired(&fix)),
         ]),
         &[&later_repair, &no_delivery],
         &[
@@ -1759,27 +1609,21 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
             (&unavailable, Some("without a recorded commit")),
         ],
     );
-    let comment = ws.last_comment(&later_repair);
+    let message = assert_covered_by(&ws, &later_repair, &fix);
     assert!(
-        comment.message.contains("Covering commit(s)")
-            && comment.message.contains(&format!(": {fix}.")),
-        "only the later repair is named as covering: {comment:?}"
-    );
-    assert!(
-        !comment.message.contains(&culprit),
-        "the fast-forward culprit is not covering: {comment:?}"
+        !message.contains(&culprit),
+        "the fast-forward culprit is not covering: {message}"
     );
 }
 
 fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_finding() {
-    let ws = Workspace::new();
-    let culprit = ws.branch_commit_file("culprit", "README.md", "culprit readme\n", "the culprit");
-    ws.git(&["merge", "--ff-only", "culprit"]);
+    let (ws, drain) = harness();
+    let culprit = ws.fast_forward_culprit();
     let fix = ws.commit("the later repair");
-    let drain = ws.drain();
     let malformed = ws.readme_task("malformed landed commit");
     ws.record_local_fast_forward(&malformed, Some("abc"), &culprit, true);
-    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &malformed.id, None)
+    let observed = ws
+        .observe(&malformed)
         .expect("a malformed landing checkpoint is still observed");
     assert_eq!(
         observed.landing.status,
@@ -1790,28 +1634,16 @@ fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_fin
         Some(DeliveryEvidenceGap::OutputMalformed)
     );
     let never_delivered = ws.readme_task("never delivered");
-    let relation = |target: &Task| TaskRelation {
-        relation_type: TaskRelationType::RegressionFrom,
-        target: target.id.clone(),
-        regression: None,
-    };
-    let finding = |title: &str, target: &Task| {
-        ws.readme_finding(
-            title,
-            "A finding that names no commit.".into(),
-            vec![relation(target)],
-        )
-    };
-    let cites_culprit = finding("cites the unreadable culprit", &malformed);
-    let later_repair = finding("later repair of the unreadable culprit", &malformed);
-    let no_delivery = finding("no recorded delivery", &never_delivered);
+    let cites_culprit = ws.regression_finding("cites the unreadable culprit", &malformed);
+    let later_repair = ws.regression_finding("later repair of the unreadable culprit", &malformed);
+    let no_delivery = ws.regression_finding("no recorded delivery", &never_delivered);
     assert_verified_no_diff_outside(
         &ws,
         &drain,
         verified_cases(&[
-            (&cites_culprit, format!("Commit {culprit} is the culprit.")),
-            (&later_repair, format!("Commit {fix} repaired the README.")),
-            (&no_delivery, format!("Commit {fix} repaired the README.")),
+            (&cites_culprit, is_culprit(&culprit)),
+            (&later_repair, repaired(&fix)),
+            (&no_delivery, repaired(&fix)),
         ]),
         &[&no_delivery],
         &[
@@ -1822,14 +1654,13 @@ fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_fin
 }
 
 fn a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     // About 4% of 7-char abbreviations are all digits: recommit until one is.
     let culprit = (0..1000)
         .map(|attempt| ws.commit(&format!("the culprit {attempt}")))
         .find(|sha| sha[..7].bytes().all(|byte| byte.is_ascii_digit()))
         .expect("an all-digit abbreviation within 1000 commits");
     let fix = ws.commit("the fix");
-    let drain = ws.drain();
     let description = format!("Introduced by {} on the base branch.", &culprit[..7]);
     let own_culprit = ws.readme_finding("own culprit", description.clone(), Vec::new());
     let fixed = ws.readme_finding("fixed after culprit", description, Vec::new());
@@ -1837,8 +1668,8 @@ fn a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count() {
         &ws,
         &drain,
         verified_cases(&[
-            (&own_culprit, format!("Commit {culprit} is the culprit.")),
-            (&fixed, format!("Commit {fix} repaired the README.")),
+            (&own_culprit, is_culprit(&culprit)),
+            (&fixed, repaired(&fix)),
         ]),
         &[&fixed],
         &[(&own_culprit, None)],
@@ -1846,14 +1677,11 @@ fn a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count() {
 }
 
 fn an_orchestrator_filed_verified_no_diff_is_held_with_its_evidence_and_never_closed() {
-    let ws = Workspace::new();
+    let (ws, drain) = harness();
     let landed = ws.commit("the fix");
-    let drain = ws.drain();
     let filed = ws.tagged_task("filed", &["drain-robustness"]);
     let evidence = format!("Commit {landed} already carries the README change.");
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&filed]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
+    let pilot = ws.dispatch(&drain, &[&filed]);
     let applied = ws.pilot_ok(&drain, &pilot, vec![verified_no_diff(&filed, &evidence)]);
     let decision = &applied["drain_approval"][0];
     assert_classification(&applied, "drain_approval", "pilot_verified_no_diff");
@@ -1895,8 +1723,10 @@ fn the_ci_sweep_closes_a_verified_no_diff_by_the_same_proof() {
     );
     let decision = &applied["ci_sweep_admission"][0];
     assert_classification(&applied, "ci_sweep_admission", "pilot_verified_no_diff");
-    assert_eq!(decision["closed"], true, "{applied}");
-    assert_eq!(decision["covering_commits"], json!([landed]));
+    assert_fields(
+        decision,
+        json!({"closed": true, "covering_commits": [landed]}),
+    );
     assert_status(&ws, &covered, TaskStatus::Archived);
     let uncited = ws.tagged_task("uncited", &tags);
     let applied = ws.sweep_ok(
@@ -1912,14 +1742,8 @@ fn the_ci_sweep_closes_a_verified_no_diff_by_the_same_proof() {
     assert_status(&ws, &uncited, TaskStatus::Proposed);
 }
 
-fn append_history(
-    ws: &Workspace,
-    task: &Task,
-    actor: &str,
-    at: DateTime<Utc>,
-    event: &str,
-    note: String,
-) {
+/// The note-only shape `task_pilot_unresolved` had before its typed decision.
+fn append_unresolved_pilot_entry(ws: &Workspace, task: &Task, pilot_run_id: &str) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
             &ws.runtime.base().global_root(),
@@ -1934,10 +1758,10 @@ fn append_history(
     .unwrap();
     let entry = orbit_types::task::TaskHistoryEntry {
         actor: None,
-        at,
-        by: actor.into(),
-        event: event.into(),
-        note: Some(note),
+        at: Utc::now(),
+        by: "system".into(),
+        event: "task_pilot_unresolved".into(),
+        note: Some(json!({"pilot_run_id": pilot_run_id}).to_string()),
         from_status: None,
         to_status: None,
         operation_id: None,
@@ -1946,7 +1770,7 @@ fn append_history(
         caller: None,
     };
     let params = orbit_store::contract::TaskHistoryUpdateParams {
-        actor: actor.into(),
+        actor: "system".into(),
         append_history: vec![entry],
         ..Default::default()
     };
@@ -1957,33 +1781,17 @@ fn append_history(
         .unwrap();
 }
 
-/// The note-only shape `task_pilot_unresolved` had before its typed decision.
-fn append_unresolved_pilot_entry(ws: &Workspace, task: &Task, pilot_run_id: &str) {
-    let note = json!({"pilot_run_id": pilot_run_id}).to_string();
-    append_history(
-        ws,
-        task,
-        "system",
-        Utc::now(),
-        "task_pilot_unresolved",
-        note,
-    );
-}
-
 fn explicit_assessment_is_promoted_once_while_the_drain_child_stands_down() {
     let (ws, drain) = harness_for(3600);
     let assessed = ws.readme_task("assessed");
     let (explicit, prepared) = explicit_pilot(&ws, &assessed);
     ws.checkpoint_prepare(&explicit, &prepared);
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[]);
-    assert_held(&selection, &assessed, "pilot_running");
+    assert_idle_hold(&ws, &drain, &assessed, "pilot_running");
     let child = ws.pilot_child(&drain, &json!([assessed.id]));
     ws.set_trigger(&child, JobRunTrigger::child());
     let stood_down = ws.prepare_named(&child, std::slice::from_ref(&assessed.id));
     assert_prepare_excluded(&stood_down, "already_preparing");
-    let applied = ws.apply_unpromoted(&explicit, &prepared, &assessed);
-    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let applied = succeeded(ws.apply_unpromoted(&explicit, &prepared, &assessed));
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_status(&ws, &assessed, TaskStatus::Proposed);
     assert_eq!(ws.pilot_applications(&assessed), 1);
@@ -2006,12 +1814,13 @@ fn explicit_assessment_is_promoted_once_while_the_drain_child_stands_down() {
     );
     let unauthorized = ws.running("workspace_auto_pipeline", json!({}));
     let forged = ws.select(&unauthorized);
-    assert_eq!(forged["reused"], json!([]), "{forged}");
-    assert_eq!(forged["awaiting_reuse"], json!([assessed.id]), "{forged}");
+    assert_fields(
+        &forged,
+        json!({"reused": [], "awaiting_reuse": [assessed.id]}),
+    );
     assert_status(&ws, &assessed, TaskStatus::Proposed);
     let fresh = ws.readme_task("fresh");
-    let promoted = ws.select(&drain);
-    assert_task_ids(&promoted, &[&fresh]);
+    let promoted = ws.select_ids(&drain, &[&fresh]);
     assert_eq!(promoted["reused"], json!([assessed.id]), "{promoted}");
     assert_status(&ws, &assessed, TaskStatus::Backlog);
     assert_eq!(ws.pilot_applications(&assessed), 1);
@@ -2033,8 +1842,7 @@ fn explicit_assessment_is_promoted_once_while_the_drain_child_stands_down() {
         ),
         "the reuse approval records the drain and the reused receipt: {approval:?}"
     );
-    let again = ws.select(&drain);
-    assert_task_ids(&again, &[&fresh]);
+    let again = ws.select_ids(&drain, &[&fresh]);
     assert_eq!(again["reused"], json!([]), "{again}");
     assert_eq!(ws.pilot_applications(&assessed), 1);
 }
@@ -2080,8 +1888,7 @@ fn record_execution_claim(ws: &Workspace, task: &Task) {
 fn stale_explicit_task(ws: &Workspace) -> Task {
     let task = ws.readme_task("edited");
     let (explicit, prepared) = explicit_pilot(ws, &task);
-    let applied = ws.apply_unpromoted(&explicit, &prepared, &task);
-    assert_eq!(applied["status"], "succeeded", "{applied}");
+    succeeded(ws.apply_unpromoted(&explicit, &prepared, &task));
     ws.finish(&explicit, JobRunState::Success);
     ws.edit_description(&task);
     assert_status(ws, &task, TaskStatus::Proposed);
@@ -2093,8 +1900,7 @@ fn a_stale_explicit_assessment_is_repiloted_by_the_drain_and_admitted() {
     let (ws, drain) = harness();
     let task = stale_explicit_task(&ws);
     // No operator repilot: the drain queues a fresh pilot like a new proposal.
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&task]);
+    let selection = ws.select_ids(&drain, &[&task]);
     assert_eq!(selection["reused"], json!([]), "{selection}");
     assert!(held_reason(&selection, &task).is_none(), "{selection}");
     // The dispatched child assesses the edited task instead of standing down.
@@ -2102,21 +1908,9 @@ fn a_stale_explicit_assessment_is_repiloted_by_the_drain_and_admitted() {
     ws.set_trigger(&pilot, JobRunTrigger::child());
     let prepared = ws.prepare_named(&pilot, std::slice::from_ref(&task.id));
     assert_eq!(prepared["task_count"], 1, "{prepared}");
-    let applied = ws
-        .action(
-            "apply_task_pilot_results",
-            json!({
-                "run_id": pilot, "workspace_path": ws.repo, "prepared": prepared,
-                "results": [{
-                    "partition_index": 0, "task_ids": [task.id],
-                    "tasks": [assessment(&task)],
-                }],
-                "promotion_authorized": true,
-                "drain_promotion": {"run_id": drain},
-            }),
-        )
-        .unwrap();
-    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let authority = json!({"drain_promotion": {"run_id": drain}});
+    let applied = ws.apply_prepared(&pilot, &prepared, vec![assessment(&task)], authority);
+    succeeded(applied.unwrap());
     ws.finish(&pilot, JobRunState::Success);
     assert_eq!(ws.pilot_applications(&task), 2);
     assert_status(&ws, &task, TaskStatus::Backlog);
@@ -2125,30 +1919,19 @@ fn a_stale_explicit_assessment_is_repiloted_by_the_drain_and_admitted() {
 fn a_failed_repilot_of_a_stale_assessment_still_holds() {
     let (ws, drain) = harness();
     let task = stale_explicit_task(&ws);
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[&task]);
-    let pilot = ws.pilot_child(&drain, &selection["task_ids"]);
-    ws.pilot_failed(&pilot);
-    ws.record(&drain);
-    let next = ws.select(&drain);
-    assert_task_ids(&next, &[]);
-    assert_held(&next, &task, "pilot_unresolved");
+    ws.abandon_pilot(&drain, &task);
+    assert_idle_hold(&ws, &drain, &task, "pilot_unresolved");
     assert_status(&ws, &task, TaskStatus::Proposed);
     // A later drain holds it too, until the task changes or an operator acts.
-    let later = ws.drain();
-    let held = ws.select(&later);
-    assert_task_ids(&held, &[]);
-    assert_held(&held, &task, "pilot_unresolved");
+    assert_idle_hold(&ws, &ws.drain(), &task, "pilot_unresolved");
 }
 
 fn a_stale_assessment_on_a_claimed_task_still_holds() {
     let (ws, drain) = harness();
     let task = stale_explicit_task(&ws);
     record_execution_claim(&ws, &task);
-    let selection = ws.select(&drain);
-    assert_task_ids(&selection, &[]);
+    let selection = assert_idle_hold(&ws, &drain, &task, "changed_since_pilot");
     assert_eq!(selection["reused"], json!([]), "{selection}");
-    assert_held(&selection, &task, "changed_since_pilot");
     assert_status(&ws, &task, TaskStatus::Proposed);
     assert_eq!(ws.pilot_applications(&task), 1);
 }
@@ -2168,7 +1951,6 @@ crate::scenario_table!(
     a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain,
     unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons,
     no_auto_approve_is_held_by_every_promotion_authority,
-    no_drain_is_held_by_drain_auto_approval,
     drain_authority_is_verified_before_any_approval,
     a_pilot_hold_on_a_creation_target_task_survives_until_the_task_really_changes,
     an_unresolved_pilot_of_a_creation_target_task_is_retried_only_after_a_real_change,
