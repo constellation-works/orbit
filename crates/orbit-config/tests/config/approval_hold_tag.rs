@@ -21,10 +21,10 @@ fn approval_hold_tags_default_to_security_and_layer_as_a_whole_list() {
             .map_err(|error| error.to_string())
     };
 
-    assert_eq!(load("", "").unwrap(), ["security"]);
-    assert_eq!(load("[\" Billing \"]", "").unwrap(), ["billing"]);
-    assert_eq!(load("[\"billing\"]", "[\"legal\"]").unwrap(), ["legal"]);
-    assert!(load("[\"billing\"]", "[]").unwrap().is_empty());
-    let error = load("[\"  \"]", "").unwrap_err();
+    assert_eq!(load("", "").expect("load config"), ["security"]);
+    assert_eq!(load("[\" Billing \"]", "").expect("load config"), ["billing"]);
+    assert_eq!(load("[\"billing\"]", "[\"legal\"]").expect("load config"), ["legal"]);
+    assert!(load("[\"billing\"]", "[]").expect("load config").is_empty());
+    let error = load("[\"  \"]", "").expect_err("a blank tag is refused");
     assert!(error.contains("workflow.approval_hold_tags"), "{error}");
 }
