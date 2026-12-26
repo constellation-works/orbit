@@ -163,9 +163,8 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   commit, `qa-full-sweep`.
 
   A security-behaviour finding is filed tagged `security-review` as well as
-  `delivery-code-review`, with a title that names the change, not the gap. The
-  pull request body carries the task's description, acceptance criteria and
-  execution summary by default.
+  `delivery-code-review`, with a title that names the change, not the gap. By
+  default its pull request carries the title and the execution summary only.
 
   The gap's evidence therefore stays in `context_files` and in the finding entry
   of the review's `automation-coverage.json`. The filed description points to it

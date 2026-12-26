@@ -33,10 +33,9 @@ template:
     provide, or a guard that is missing or weaker than the docs or design say it
     is. Search with `orbit.search` for an open task that already covers the gap;
     file one only when none exists. Its `title` names the change to make, not
-    the gap, because the title becomes the pull request's title. The pull
-    request body carries the task's description, acceptance criteria and
-    execution summary by default, so name the change there without describing
-    the gap. Keep the gap's evidence in `context_files` and this run's
+    the gap, because the title becomes the pull request's title. A workspace
+    may publish the task's description and acceptance criteria there too, so
+    they name the change without describing the gap. Keep the gap's evidence in `context_files` and this run's
     `automation-coverage.json` `findings` entry, and point the description to
     task `<this task ID>`, artifact `automation-coverage.json`. Where
     `orbit.task.update` is granted (claimed runs lack it), also comment the

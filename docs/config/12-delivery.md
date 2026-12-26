@@ -54,7 +54,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Keep a held task's text off the pull request
 
-A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security`. Its PR carries the title and the execution summary, not the description or the acceptance criteria. Those stay on the task. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
+A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security` or `security-review`. Its PR carries the title and the execution summary, not the description or the acceptance criteria. Those stay on the task. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
 
 Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published, so they name the change to make and not the gap. The machine that opens the PR applies its own setting, a follower included.
 

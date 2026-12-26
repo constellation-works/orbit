@@ -403,14 +403,11 @@ spec:
        or a non-obvious gotcha that cost over 10 minutes.
        A finding beyond this task about security behaviour (redaction,
        authority, containment, a sandbox or a grant, or what is accepted as
-       published) becomes a task of its own. Search with `orbit.search` for an
-       open task that already covers the gap; file one only when none exists,
-       with `orbit.task.add` and the tags `security` and `no-drain`. Its
-       `title` names the change to make, not the gap, because the title
-       becomes the pull request's title. Its description and acceptance
-       criteria name the change too. Comment the gap's evidence on the filed
-       task (claimed mode: in your `comment` output), never in the execution
-       summary, a commit or a code comment.
+       published) is a task of its own. Unless `orbit.search` finds an open one
+       that covers it, file it with `orbit.task.add`, tagged `security` and
+       `no-drain`. Its title, description and criteria name the change to make,
+       not the gap. Comment the evidence on that task (claimed mode: in your
+       `comment` output), never in the execution summary, a commit or the code.
     9. Review the deliverable and diff for accuracy, unintended changes and
        stale material. After your last repair, rerun the pre-handoff checks.
     10. Clean up (see Scratch and cleanup), then reconcile, even if cleanup
