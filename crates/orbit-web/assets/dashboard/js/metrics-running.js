@@ -299,12 +299,23 @@ export function tagPicker({ tags, offered, apply }) {
       apply({ tags: [...tags, picker.value].sort() });
     }
   });
-  const chips = tags.map((tag) => {
+  const chips = tags.map((tag, index) => {
     const chip = el("button", { class: "chip mono", type: "button", "aria-description": `Stop comparing ${tag}`, "aria-label": `Remove tag ${tag}` }, [el("span", { class: "chip-label", text: tag }), el("span", { "aria-hidden": "true", text: "×" })]);
-    chip.addEventListener("click", () => apply({ tags: tags.filter((other) => other !== tag) }));
+    chip.addEventListener("click", () => {
+      const hadFocus = document.activeElement === chip;
+      apply({ tags: tags.filter((other) => other !== tag) });
+      if (!hadFocus) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== chip) return;
+      const host = document.querySelector('[data-key="metrics-tags"]');
+      if (!host) return;
+      const remaining = Array.from(host.querySelectorAll("button.chip"));
+      const next = remaining[Math.min(index, remaining.length - 1)] || host.querySelector("select");
+      next?.focus({ preventScroll: true });
+    });
     return chip;
   });
-  return el("div", { class: "mx-tags", role: "group", "aria-label": "Tag cohorts" }, [picker, ...chips]);
+  return el("div", { class: "mx-tags", role: "group", "aria-label": "Tag cohorts", "data-key": "metrics-tags" }, [picker, ...chips]);
 }
 
 /// "43.9m", "1h 05m", "45s" — minutes carry one decimal so close trends stay
