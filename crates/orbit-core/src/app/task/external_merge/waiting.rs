@@ -586,18 +586,7 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
         return Err(reason("an operator decision is still open".into()));
     }
     let pr = task.github_pr_number().unwrap_or_default();
-    let prior_native_merge = pr_completion_mutation_attempts(&history).any(|(entry, unsent)| {
-        unsent.is_none()
-            && entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_none_or(|note| {
-                    note["operation"] != "rebase"
-                        && note["source"] != "operator"
-                        && note["pr_number"].as_str().is_none_or(|number| number == pr)
-                })
-    });
+    let prior_native_merge = has_unresolved_native_merge_for_pr(&history, pr);
     if prior_native_merge || pending_operator_merge_in(&history, &task.id, pr)?.is_some() {
         return Err(reason(
             "a previous merge request may still be in flight; check its outcome before merging"
@@ -618,4 +607,24 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
     }
     task::ensure_mutation_proposals_applied(rt.stored(), task)?;
     task::ensure_resolves_are_workspace_local(rt.stored(), task)
+}
+
+/// Keep a native merge attempt from racing the operator, scoped to this PR.
+/// Local rebases and base refresh merges never call the forge merge endpoint;
+/// unknown or unreadable operations remain fail-closed.
+fn has_unresolved_native_merge_for_pr(history: &[TaskHistoryEntry], pr: &str) -> bool {
+    pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
+        unsent.is_none()
+            && entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                .is_none_or(|note| {
+                    !matches!(
+                        note["operation"].as_str(),
+                        Some("rebase" | "base_refresh_merge")
+                    ) && note["source"] != "operator"
+                        && note["pr_number"].as_str().is_none_or(|number| number == pr)
+                })
+    })
 }
