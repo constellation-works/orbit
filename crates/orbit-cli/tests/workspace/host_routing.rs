@@ -1372,7 +1372,13 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
     let remote = routed.remote_task.as_str();
     let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
     let cases: [(&str, &str, &[u8]); 3] = [
-        ("notes/readme.txt", "text/plain", "h\u{e9}llo\n".as_bytes()),
+        // A CRLF, an escape byte and a joined emoji: a pipe gets all three as
+        // stored.
+        (
+            "notes/readme.txt",
+            "text/plain",
+            "h\u{e9}llo\r\n\x1b[31m\u{1f469}\u{200d}\u{1f4bb}\n".as_bytes(),
+        ),
         ("shots/pixel.png", "image/png", png),
         (
             "blobs/data.bin",

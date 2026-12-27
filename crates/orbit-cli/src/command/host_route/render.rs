@@ -227,5 +227,6 @@ fn artifact_output(value: Value, out: Option<PathBuf>, holder: &HostEntry) -> Co
             holder.name, holder.ssh
         )));
     };
-    Ok(Payload::detail(doc, content.to_string()).into())
+    // Stored bytes, not a view: a pipe or file gets them unchanged.
+    Ok(Payload::blocks(doc, vec![Block::content(content)]).into())
 }
