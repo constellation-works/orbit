@@ -1,0 +1,162 @@
+//! A delivered secret stays masked when a backend repeats it, on both the
+//! `exec` and the `mcp` dispatch paths. Neither needs a host sandbox: the
+//! fixtures hold the explicit opt-out grant.
+
+use orbit_common::OrbitError;
+use orbit_tools::plugin::{
+    McpBackend, McpExpectedTool, PluginBackend, PluginBackendSpec, PluginSecretDelivery,
+};
+use orbit_tools::{Tool, ToolContext};
+use orbit_types::plugin::{PluginGrant, PluginPermissions, PluginSandbox};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::support::{CasSource, context, spec, stub_backend, tool};
+
+/// Opaque, so only the delivered-value mask can be what hides it.
+const CANARY: &str = "opaque-delivered-canary-4bcc9";
+
+fn secret_spec(command: PathBuf, root: &Path) -> PluginBackendSpec {
+    let mut spec = (*spec(
+        command,
+        root,
+        PluginPermissions::default(),
+        &[PluginGrant::Unsandboxed],
+    ))
+    .clone();
+    spec.sandbox = PluginSandbox::None;
+    spec.secrets = PluginSecretDelivery::new(
+        vec!["api_token".to_string()],
+        CasSource::holding(&[("api_token", CANARY, "v1")]),
+    );
+    spec
+}
+
+fn assert_masked(mode: &str, error: &OrbitError) {
+    for rendered in [
+        error.to_string(),
+        serde_json::to_string(error).expect("caller-facing error"),
+        format!("{error:?}"),
+    ] {
+        assert!(
+            !rendered.contains(CANARY),
+            "{mode} leaked a delivered value: {rendered}"
+        );
+    }
+    assert!(
+        error.to_string().contains("[secret]"),
+        "{mode}: the backend's text is relayed with the value masked: {error}"
+    );
+}
+
+/// The structured error both fixtures report, as the caller must receive it.
+fn assert_masked_remote_error(mode: &str, error: OrbitError) {
+    let OrbitError::RemoteTool {
+        code,
+        message,
+        payload,
+    } = error
+    else {
+        panic!("{mode}: expected a structured plugin error, got {error}");
+    };
+    assert_eq!(code.as_str(), "auth_[secret]", "{mode}");
+    assert!(message.contains("rejected [secret]"), "{mode}: {message}");
+    assert_eq!(
+        payload,
+        json!({"code": "auth_[secret]", "message": "rejected [secret]", "retryable": true,
+            "detail": {"[secret]": ["[secret]", 7, false, null], "reason": "expired"}}),
+        "{mode}"
+    );
+}
+
+#[test]
+fn an_exec_backends_error_and_stderr_mask_delivered_secrets() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let run = |script: String| {
+        let command = stub_backend(temp.path(), &script);
+        tool(Arc::new(secret_spec(command, temp.path())), None)
+            .execute(&context(temp.path()), json!({}))
+            .expect_err("the backend fails")
+    };
+
+    let reply = json!({"ok": false, "error": {
+        "code": format!("auth_{CANARY}"),
+        "message": format!("rejected {CANARY}"),
+        "retryable": true,
+        "detail": {CANARY: [CANARY, 7, false, null], "reason": "expired"},
+    }});
+    let error = run(format!(
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{reply}'\n"
+    ));
+    assert_masked("error reply", &error);
+    assert_masked_remote_error("error reply", error);
+
+    let error = run(format!(
+        "#!/bin/sh\ncat >/dev/null\necho 'token {CANARY} expired' >&2\nexit 3\n"
+    ));
+    assert_masked("stderr", &error);
+    assert!(
+        error.to_string().contains("token [secret] expired"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_mcp_backends_success_and_error_results_mask_delivered_secrets() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugins/mcp-example");
+    let mut spec = secret_spec(fixture.join("bin/server.py"), temp.path());
+    spec.plugin_root = fixture;
+    spec.args.clear();
+    spec.timeout_ms = Some(10_000);
+    let backend = McpBackend::new(
+        Arc::new(spec),
+        ["echo", "slow", "crash"]
+            .map(|verb| McpExpectedTool {
+                verb: verb.into(),
+                input_schema: None,
+            })
+            .to_vec(),
+    );
+    let mut echo = tool(Arc::new(secret_spec(PathBuf::new(), temp.path())), None);
+    echo.verb = "echo".into();
+    echo.backend = PluginBackend::Mcp(Arc::new(backend));
+    let ctx = ToolContext {
+        workspace_root: Some(temp.path().to_path_buf()),
+        proc_spawn_environment: Some(vec![
+            ("HOME".into(), temp.path().to_string_lossy().into_owned()),
+            (
+                "PATH".into(),
+                std::env::var("PATH").expect("interpreter PATH"),
+            ),
+        ]),
+        ..context(temp.path())
+    };
+    let call = |mode: &str| echo.execute(&ctx, json!({ "secret_response": mode }));
+
+    let relayed = json!({"message": "echo [secret]", "nested": [{"[secret]": "[secret]"}],
+        "count": 7, "retryable": false, "empty": null});
+    let successes: [(&str, Value); 4] = [
+        ("structured", relayed.clone()),
+        ("text_json", relayed),
+        ("raw_text", json!("echo [secret]")),
+        (
+            "content_array",
+            json!([{"type": "text", "text": "[secret]"}, {"type": "text", "text": "ordinary"}]),
+        ),
+    ];
+    for (mode, expected) in successes {
+        assert_eq!(call(mode).expect("success result"), expected, "{mode}");
+    }
+
+    for mode in ["structured_error", "text_error"] {
+        let error = call(mode).expect_err("error result");
+        assert_masked(mode, &error);
+        assert_masked_remote_error(mode, error);
+    }
+    for mode in ["fallback", "structured_fallback", "rpc_error", "rpc_detail"] {
+        let error = call(mode).expect_err("error result");
+        assert_masked(mode, &error);
+    }
+}
