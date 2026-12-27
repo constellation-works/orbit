@@ -102,7 +102,7 @@ floor (resident writes are refused).
 | `acts.host_workspace` | unset | Owned name or `ws_*` | Holds raises with no task or owned workspace (unbound MCP, replica, or `host` without task/workspace). Missing/unowned refused. |
 | `acts.env_pass` | `[]` | Env names (no `ORBIT_*`) | Names a `free_form` act may pass. Unlisted names refuse raise; later removal fails as `script_act_unavailable`. Values are redacted. |
 | `acts.machine_approval` | `off` | `off`, `shadow`, `on` | `off`: operator only. `shadow`: record council ballots beside operator answer. `on`: council releases at threshold. |
-| `acts.orbit` | `single` | `single`, `quorum`, `all` | Threshold for `orbit` acts (`single`: 1 approve, 0 decline; `quorum`: majority; `all`: unanimous). |
+| `acts.orbit` | `single` | `single`, `quorum`, `all` | Threshold for `orbit` acts that add or update an auto-task; the operator approves every other (`single`: 1 approve, 0 decline; `quorum`: majority; `all`: unanimous). |
 | `acts.script` | `single` | `single`, `quorum`, `all` | Threshold for `script` acts. |
 | `acts.free_form` | `all` | `single`, `quorum`, `all` | Threshold for `free_form` acts. |
 | `acts.council` | `[]` | Global crew names (`<crew>@<effort>`) | One read-only member per crew; raiser's crew sits out across all efforts. Empty with `shadow`/`on` fails load; must be dispatchable (`enabled`, CLI `inspection_args`). |

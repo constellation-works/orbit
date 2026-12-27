@@ -21,6 +21,7 @@ use serde_json::Value;
 use std::borrow::Cow;
 
 use crate::app::task;
+use crate::app::task::ActFailure;
 use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
 use crate::runtime::{Base, Host};
 
@@ -109,19 +110,42 @@ pub(crate) fn council_release(
     }
 }
 
-/// Why `act` is on the floor, if it is: an `orbit` call that makes
-/// authority or releases a held proposal, a `script` act whose approval would grant the script, or
-/// a line that names an `ORBIT_*` variable, which could spell the operator
-/// override (operator acts §9, stage 4). A free-form name is read after
+/// Refuse the call of a council-approved `act` that is on the floor now: the
+/// floor holds where an act is called, whatever its approval was judged by.
+/// For today's [`COUNCIL_RELEASES`] the floor reads the call's own input alone,
+/// which cannot move after the ballot; this is for an entry whose floor reads
+/// a record.
+///
+/// [`COUNCIL_RELEASES`]: orbit_common::governance::floor::COUNCIL_RELEASES
+pub(crate) fn ensure_council_may_call(rt: &Host, act: &DecisionAct) -> Result<(), ActFailure> {
+    match floor_reason(rt, act) {
+        None => Ok(()),
+        Some(reason) => Err(ActFailure {
+            code: "caller_not_allowed".into(),
+            message: format!(
+                "{reason} stays the operator's under any [acts] table, so the call was not made"
+            ),
+        }),
+    }
+}
+
+/// Why `act` is on the floor, if it is: an `orbit` call that makes authority,
+/// releases a held proposal or is not on the council's list, a `script` act
+/// whose approval would grant the script, or a line that names an `ORBIT_*`
+/// variable, which could spell the operator override (operator acts §9,
+/// stage 4). An `orbit` call is judged by the operation it resolves to; one
+/// that resolves to none is on the floor. A free-form name is read after
 /// the shell removes quotes and backslashes. A line whose words cannot be
 /// read is on the floor too: its eligibility is not established.
 fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<Cow<'static, str>> {
     let reason = match act {
         DecisionAct::Orbit(act) => {
-            let (operation, call) = rt
+            let Ok((operation, call)) = rt
                 .tool_registry()
                 .resolve_tool_call(&act.tool, act.input.clone())
-                .unwrap_or_else(|_| (act.tool.clone(), act.input.clone()));
+            else {
+                return Some(Cow::Borrowed("a call that names no tool of this host"));
+            };
             if let Some(reason) = held_proposal_reason(rt, &operation, &call) {
                 return Some(Cow::Owned(reason));
             }

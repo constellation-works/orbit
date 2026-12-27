@@ -5,7 +5,8 @@
 #[path = "../github_log_goldens/mod.rs"]
 mod github_log_goldens;
 
-use orbit_tools::{ToolContext, ToolRegistry};
+use orbit_common::governance::floor::{COUNCIL_RELEASES, act_call_floor_reason};
+use orbit_tools::{ToolContext, ToolExecutionKind, ToolRegistry};
 use orbit_types::tool::tool_family;
 use std::collections::BTreeSet;
 
@@ -44,6 +45,43 @@ const INACTIVE_TOOL_NAMES: &[&str] = &[
     "orbit.task.delete",
     "orbit.task.lint",
 ];
+
+/// Every active write is the operator's to approve unless it is on the
+/// council's list, so a new tool starts with the operator; and each name on
+/// the list is such a write.
+#[test]
+fn every_active_write_is_the_operators_unless_the_councils_list_names_it() {
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let writes = registry
+        .all_schemas()
+        .into_iter()
+        .flat_map(|schema| match tool_family(&schema.name) {
+            Some(family) => family
+                .actions
+                .iter()
+                .map(|action| action.operation.to_string())
+                .collect(),
+            None => vec![schema.name],
+        })
+        .filter(|operation| {
+            registry.is_active(operation)
+                && registry.execution_kind(operation) != Some(ToolExecutionKind::ReadOnly)
+        })
+        .collect::<BTreeSet<_>>();
+    assert!(writes.len() > COUNCIL_RELEASES.len(), "{writes:?}");
+    for operation in &writes {
+        let reason = act_call_floor_reason(operation, &serde_json::json!({}));
+        assert_eq!(
+            reason.is_none(),
+            COUNCIL_RELEASES.contains(&operation.as_str()),
+            "{operation}: {reason:?}"
+        );
+    }
+    for listed in COUNCIL_RELEASES {
+        assert!(writes.contains(*listed), "{listed} is no active write");
+    }
+}
 
 #[test]
 fn registry_validated_task_tools_reject_unknown_and_mistyped_fields_at_dispatch() {

@@ -69,6 +69,13 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The operations of an `orbit` act that a council may release, by resolved
+/// name. Every other operation is the operator's under any `[acts]` table, so
+/// a new tool starts there. The floor's own rules stand ahead of this list.
+pub const COUNCIL_RELEASES: &[&str] = &["orbit.auto_task.add", "orbit.auto_task.update"];
+
+const NOT_RELEASED: &str = "an operation that is not on the council's list";
+
 /// Settings that name seats, rights or the keeper: a resident never sets them.
 const RESIDENT_FLOOR_KEYS: &[&str] = &["resident.seats", "resident.default_rights"];
 
@@ -230,19 +237,24 @@ pub fn act_call_floor_reason(operation: &str, input: &Value) -> Option<&'static 
 
 /// Why an act calling `operation` with these canonical inputs must be
 /// approved by the operator whatever the approval table says (operator acts
-/// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant
-/// or `expected_enabled` field, and a setting the resident configuration floor
-/// keeps or any `resident.*` key.
+/// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant or
+/// `expected_enabled` field, a setting of the resident configuration floor or
+/// under `resident.*`, and any operation not in [`COUNCIL_RELEASES`].
 pub fn act_floor_reason(
     operation: &str,
     inputs: &BTreeMap<String, String>,
 ) -> Option<&'static str> {
-    if let Some(reason) = floor_reason(operation, inputs) {
-        return Some(reason);
-    }
-    if let Some(reason) = act_present_floor_reason(operation, |field| inputs.contains_key(field)) {
-        return Some(reason);
-    }
+    floor_reason(operation, inputs)
+        .or_else(|| act_present_floor_reason(operation, |field| inputs.contains_key(field)))
+        .or_else(|| act_setting_floor_reason(operation, inputs))
+        .or_else(|| (!COUNCIL_RELEASES.contains(&operation)).then_some(NOT_RELEASED))
+}
+
+/// The named reason of a setting change whose key has one.
+fn act_setting_floor_reason(
+    operation: &str,
+    inputs: &BTreeMap<String, String>,
+) -> Option<&'static str> {
     if operation != CONFIG_SET_TOOL && operation != DASHBOARD_CONFIG_SET.id {
         return None;
     }

@@ -389,6 +389,6 @@ home-broker checks pass: the `default_input: true` input floor
 with `workspace` omitted, the mandate deadline also refuses it as
 `resident_right_refused` before the act route.
 The resident [raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
-instead. The act council releases a config change or an auto-task definition
-under `[acts] machine_approval = "on"`; store GC runs on the operator's
-approval.
+instead. The act council releases an auto-task definition
+under `[acts] machine_approval = "on"`; a config change and store GC run on the
+operator's approval.

@@ -25,6 +25,7 @@ use crate::app::task::decision::answering::fresh::{admit_derived_answer, evaluat
 use crate::app::task::decision::answering::plugin_apply::run_plugin_decision_apply;
 use crate::app::task::decision::answering::resident::resident_triage_refusal;
 use crate::app::task::decision::answering::{decision_comment, ensure_request_answerable, option};
+use crate::app::task::decision::approval::ensure_council_may_call;
 use crate::app::task::decision::council::council_call_session;
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::decision::handoff_landing::handoff_answer_refused;
@@ -502,7 +503,7 @@ pub(super) fn answer_decision_request_admitted(
         let task_id = call.task_id.clone();
         let approver = call.approver.clone();
         let via = provenance.as_deref().unwrap_or("cli").to_string();
-        let recorded = run_act_apply(rt.stored(), call, &mut |act| match act {
+        let call_act = |act: &DecisionAct| match act {
             DecisionAct::Orbit(act) => {
                 // Recheck persisted acts raised before the current tool surface rules.
                 checked_write_call(rt.host(), &act.tool, &act.input).map_err(|message| {
@@ -539,6 +540,12 @@ pub(super) fn answer_decision_request_admitted(
             DecisionAct::FreeForm(act) => TaskJob(rt)
                 .start_free_form_act(request_id, act, &approver, &via)
                 .map(|run_id| ActCalled::Started { run_id }),
+        };
+        let recorded = run_act_apply(rt.stored(), call, &mut |act| {
+            if approver == ACT_COUNCIL_ACTOR {
+                ensure_council_may_call(rt.host(), act)?;
+            }
+            call_act(act)
         });
         if recorded {
             complete_when_every_act_applied(rt, &task_id, request_id);
