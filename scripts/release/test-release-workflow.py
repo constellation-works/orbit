@@ -3,14 +3,11 @@
 
 import base64
 import hashlib
-import importlib.util
-import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import sys
 import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
@@ -1181,180 +1178,15 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class SmokeNpmPublisherPinTests(unittest.TestCase):
-    """The static guard holds the smoke step to the reviewed publisher pin and verify-first order."""
-
-    # (label, pattern, replacement, expected stderr fragment); each pattern must match once.
-    MUTATIONS = (
-        ("reviewed version replaced", r'(publisher_version=)"v1\.8\.1"', r'\1"v1.8.2"',
-         "`publisher_version` must be assigned once"),
-        ("linux digest replaced", r'(linux_amd64_sha256=)"[0-9a-f]{64}"', r'\1"' + "0" * 64 + '"',
-         "`linux_amd64_sha256` must be assigned once"),
-        ("darwin digest removed", r'\n *darwin_arm64_sha256="[0-9a-f]{64}"', "",
-         "`darwin_arm64_sha256` must be assigned once"),
-        ("download URL with a literal version", r'releases/download/\$\{publisher_version\}/',
-         "releases/download/v1.8.2/", "the download URL must be built from"),
-        ("publisher archive never verified", r'^ *verify_sha256 "\$archive" "\$publisher_sha256"\n',
-         "", "must be checked with"),
-        ("verification only in a comment", r'^( *)verify_sha256 "\$archive" "\$publisher_sha256"$',
-         r'\1# verify_sha256 "$archive" "$publisher_sha256"', "must be checked with"),
-        ("verification failure ignored", r'(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1 || true", "must be checked with"),
-        ("extraction before verification",
-         r'(^ *verify_sha256 "\$archive" "\$publisher_sha256"\n)( *tar xzf "\$archive" mcp-publisher\n)',
-         r"\2\1", "must not be extracted before the digest check has passed"),
-        ("darwin arm checks the linux digest", r'publisher_sha256="\$darwin_arm64_sha256"',
-         'publisher_sha256="$linux_amd64_sha256"', "the `Darwin:arm64)` arm must select"),
-        ("pinned step renamed away", r"name: Download and verify the pinned MCP publisher",
-         "name: Download MCP publisher", "needs a step named"),
-        ("shell changed away from bash", r"(name: Download and verify the pinned MCP publisher\n +shell: )bash",
-         r"\1sh", "must set `shell: bash`"),
-        ("strict shell header removed", r"(name: Download and verify the pinned MCP publisher\n +shell: bash\n +run: \|\n) +set -euo pipefail\n",
-         r"\1", "strict shell mode"),
-        ("errexit dropped from set flags", r"(name: Download and verify the pinned MCP publisher\n +shell: bash\n +run: \|\n +)set -euo pipefail",
-         r"\1set -uo pipefail", "strict shell mode"),
-        ("pipefail dropped from set flags", r"(name: Download and verify the pinned MCP publisher\n +shell: bash\n +run: \|\n +)set -euo pipefail",
-         r"\1set -eu", "strict shell mode"),
-        ("errexit disabled before verify", r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1set +e\n\1\2", "disabling `errexit` or `pipefail`"),
-        ("pipefail disabled before verify", r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1set +o pipefail\n\1\2", "disabling `errexit` or `pipefail`"),
-        ("verify helper replaced with return 0",
-         r'actual_sha256="\$\(shasum -a 256 "\$archive" \| awk \'\{print \$1\}\'\)"\n +\[\[ "\$actual_sha256" == "\$expected_sha256" \]\]',
-         "return 0", "`verify_sha256` must hash its `$1` archive"),
-        ("verify helper masks failure with trailing true",
-         r'(\[\[ "\$actual_sha256" == "\$expected_sha256" \]\])',
-         r"\1\n            true", "`verify_sha256` must hash its `$1` archive"),
-        ("verify helper hashes test_archive instead of archive",
-         r'shasum -a 256 "\$archive"',
-         'shasum -a 256 "$test_archive"', "`verify_sha256` must hash its `$1` archive"),
-        ("verify helper compares expected_sha256 to itself",
-         r'\[\[ "\$actual_sha256" == "\$expected_sha256" \]\]',
-         '[[ "$expected_sha256" == "$expected_sha256" ]]', "`verify_sha256` must hash its `$1` archive"),
-        ("verify helper uses inequality",
-         r'\[\[ "\$actual_sha256" == "\$expected_sha256" \]\]',
-         '[[ "$actual_sha256" != "$expected_sha256" ]]', "`verify_sha256` must hash its `$1` archive"),
-        ("verify helper redefined as no-op",
-         r'^( *)(resolve_publisher "\$\(uname -s\):\$\(uname -m\)")$',
-         r"\1verify_sha256() { return 0; }\n\1\2", "`verify_sha256` must be defined once"),
-        ("shasum overridden by shell function",
-         r'^( *)(resolve_publisher "\$\(uname -s\):\$\(uname -m\)")$',
-         r'\1shasum() { echo "$publisher_sha256"; }\n\1\2', "unexpected shell function definition"),
-        ("duplicate publisher_url override",
-         r'^( *)(publisher_url="https://github\.com/modelcontextprotocol/registry/releases/download/\$\{publisher_version\}/\$\{publisher_asset\}")$',
-         r'\1\2\n\1publisher_url="https://example.invalid/mcp-publisher.tar.gz"',
-         "the download URL must be built from"),
-        ("publisher_version reassigned on same line",
-         r'^( *)(publisher_version="[^"]+")$',
-         r'\1\2; publisher_version="v9.9.9"',
-         "`publisher_version` must be assigned once"),
-        ("publisher_version appended with +=",
-         r'^( *)(publisher_version="[^"]+")$',
-         r'\1\2\n\1publisher_version+="-evil"',
-         "`publisher_version` must be assigned once"),
-        ("publisher_sha256 overwritten outside resolve_publisher",
-         r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r'\1publisher_sha256="0000"\n\1\2',
-         "`publisher_sha256` must only be assigned inside `resolve_publisher`"),
-        ("publisher_asset overwritten outside resolve_publisher",
-         r'^( *)(publisher_url=)',
-         r'\1publisher_asset="other.tar.gz"\n\1\2',
-         "`publisher_asset` must only be assigned inside `resolve_publisher`"),
-        ("resolve_publisher default arm returns 0",
-         r'(Unsupported MCP publisher platform: \$1" >&2\n +)return 1',
-         r"\1return 0", "`resolve_publisher` default `*)` arm must exit/return nonzero"),
-        ("resolve_publisher call removed",
-         r'^ *resolve_publisher "\$\(uname -s\):\$\(uname -m\)"\n',
-         "", "the platform pin must be resolved once at top level"),
-        ("resolve_publisher hardcoded to Linux",
-         r'resolve_publisher "\$\(uname -s\):\$\(uname -m\)"',
-         'resolve_publisher "Linux:x86_64"',
-         "the platform pin must be resolved once at top level"),
-        ("nested resolve_publisher sneaks between resolve and url",
-         r'^( *)(resolve_publisher "\$\(uname -s\):\$\(uname -m\)")$',
-         r'\1\2\n\1if true; then resolve_publisher "Linux:x86_64"; fi',
-         "no command may run between resolving the platform pin and building `publisher_url`"),
-        ("curl drops --fail",
-         r"curl --fail --location",
-         "curl --location", "curl must require `--fail`, `--proto '=https'`, and `--tlsv1.2`"),
-        ("curl drops --proto =https",
-         r" --proto '=https'",
-         "", "curl must require `--fail`, `--proto '=https'`, and `--tlsv1.2`"),
-        ("curl drops --tlsv1.2",
-         r" --tlsv1\.2",
-         "", "curl must require `--fail`, `--proto '=https'`, and `--tlsv1.2`"),
-        ("curl writes to different archive variable",
-         r'"\$publisher_url" --output "\$archive"',
-         '"$publisher_url" --output "$test_archive"',
-         'the archive must be fetched from "$publisher_url" into "$archive"'),
-        ("archive reassigned between verify and tar",
-         r'^( *)(tar xzf "\$archive" mcp-publisher)$',
-         r'\1archive="$test_archive"\n\1\2',
-         "`archive` must be assigned once at top level"),
-        ("archive swapped between verify and tar",
-         r'^( *)(tar xzf "\$archive" mcp-publisher)$',
-         r'\1cp "$test_archive" "$archive"\n\1\2',
-         'no command may run between verifying and extracting "$archive"'),
-        ("command inserted between curl and verify",
-         r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r'\1cp "$test_archive" "$archive"\n\1\2',
-         'no command may run between downloading and verifying "$archive"'),
-        ("verify wrapped in if condition",
-         r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1if \2; then :; fi",
-         "must be checked with"),
-        ("verify chained with || across lines",
-         r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1\2 ||\n\1  true",
-         "must be checked with"),
-        ("second tar extracts before verify",
-         r'^( *)(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r'\1tar xzf "$archive" mcp-publisher\n\1\2',
-         'mcp-publisher must be extracted from "$archive"'),
-        ("trailing command overwrites mcp-publisher after tar",
-         r'^( *)(chmod 755 mcp-publisher)$',
-         r'\1\2\n\1cp "$test_archive" mcp-publisher',
-         "only `chmod 755 mcp-publisher` may follow archive extraction"),
-        ("EXIT trap runs arbitrary command",
-         r"trap 'rm -f \"\$test_archive\" \"\$archive\"' EXIT",
-         "trap 'cp \"$test_archive\" mcp-publisher' EXIT",
-         "the EXIT trap may only run `rm -f`"),
-        ("step env overrides BASH_ENV",
-         r"(name: Download and verify the pinned MCP publisher\n +shell: bash\n)",
-         r"\1        env:\n          BASH_ENV: /tmp/evil.sh\n",
-         "step env must not override BASH_ENV"),
-        ("GitHub expression in publisher step",
-         r'^( *)(chmod 755 mcp-publisher)$',
-         r"\1\2\n\1echo '${{ github.ref }}'",
-         "GitHub expressions in the publisher run script are not permitted"),
-        ("eval used in publisher step",
-         r'^( *)(resolve_publisher "\$\(uname -s\):\$\(uname -m\)")$',
-         r'\1eval "true"\n\1\2',
-         "shell builtin `eval` is not permitted"),
-        ("indirect command execution via variable",
-         r'^( *)(resolve_publisher "\$\(uname -s\):\$\(uname -m\)")$',
-         r'\1cmd=set\n\1"$cmd" +e\n\1\2',
-         "indirect command names via shell expansion are not permitted"),
-        ("another step downloads mcp-publisher",
-         r"(\./mcp-publisher validate server\.json)",
-         r"curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/mcp-publisher_linux_amd64.tar.gz -o a.tgz\n          \1",
-         "must not download or extract mcp-publisher outside"),
-    )
-
-    @classmethod
-    def load_guard_module(cls):
-        spec = importlib.util.spec_from_file_location(
-            "check_workflow_yaml", ROOT / "scripts/ci/check-workflow-yaml.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+    """The smoke step stays its reviewed copy, and that copy extracts only the pinned archive."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-publisher-pin-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/ci/check-workflow-yaml.py", self.root / "scripts/ci")
+        for name in ("check-workflow-yaml.py", "smoke-publisher-step.sh"):
+            shutil.copy2(ROOT / "scripts/ci" / name, self.root / "scripts/ci")
         (self.root / ".github/workflows").mkdir(parents=True)
         self.workflow = self.root / ".github/workflows" / SMOKE_WORKFLOW.name
         self.text = SMOKE_WORKFLOW.read_text()
@@ -1366,191 +1198,54 @@ class SmokeNpmPublisherPinTests(unittest.TestCase):
             step="check-workflow-yaml", cwd=self.root, env=dict(os.environ),
             text=True, capture_output=True)
 
-    def build_fixture_archive(self, destination: Path, payload: bytes) -> str:
-        with tarfile.open(destination, "w:gz") as bundle:
-            info = tarfile.TarInfo("mcp-publisher")
-            info.size = len(payload)
-            info.mode = 0o755
-            bundle.addfile(info, io.BytesIO(payload))
-        return hashlib.sha256(destination.read_bytes()).hexdigest()
-
-    def run_publisher_step(self, sysname, machine, archive_path: Path, mapped_digest=None):
-        """Execute the real smoke-npm-install.yml download step offline with stubbed uname/curl."""
-        document = yaml.safe_load(self.text)
-        step = next(item for item in document["jobs"]["smoke"]["steps"]
-                    if item.get("name") == "Download and verify the pinned MCP publisher")
-        case_dir = Path(tempfile.mkdtemp(dir=self.root, prefix="publisher-exec-"))
-        work = case_dir / "work"
-        bins = case_dir / "bin"
-        work.mkdir()
-        bins.mkdir()
-        curl_log = case_dir / "curl.log"
-        events_log = case_dir / "events.log"
-        curl_log.write_text("")
-        events_log.write_text("")
-        real_tar = shutil.which("tar")
-        self.assertIsNotNone(real_tar, "tar is required for offline workflow execution")
-
-        def write_stub(name, content):
-            path = bins / name
-            path.write_text(content)
-            path.chmod(0o700)
-
-        write_stub("uname", textwrap.dedent("""\
-            #!/usr/bin/env bash
-            set -euo pipefail
-            case "${1:-}" in
-              -s) printf '%s\\n' "$FAKE_UNAME_S" ;;
-              -m) printf '%s\\n' "$FAKE_UNAME_M" ;;
-              *) echo "unexpected uname args: $*" >&2; exit 64 ;;
-            esac
-            """))
-        write_stub("curl", textwrap.dedent("""\
-            #!/usr/bin/env bash
-            set -euo pipefail
-            output=""
-            prev=""
-            for arg in "$@"; do
-              printf '%s\\n' "$arg" >> "$FAKE_CURL_LOG"
-              if [[ "$prev" == "--output" ]]; then
-                output="$arg"
-              fi
-              prev="$arg"
-            done
-            if [[ -z "$output" ]]; then
-              echo "curl missing --output" >&2
-              exit 64
-            fi
-            cp "$FAKE_ARCHIVE" "$output"
-            printf 'curl %s\\n' "$output" >> "$FAKE_EVENTS_LOG"
-            """))
-        write_stub("shasum", textwrap.dedent("""\
-            #!/usr/bin/env python3
-            import hashlib, os, sys
-            args = sys.argv[1:]
-            assert args[:2] == ["-a", "256"] and len(args) == 3, args
-            target = args[2]
-            digest = hashlib.sha256(open(target, "rb").read()).hexdigest()
-            with open(os.environ["FAKE_EVENTS_LOG"], "a", encoding="utf-8") as log:
-                log.write(f"shasum {target}\\n")
-            mapped_from = os.environ.get("FAKE_MAP_FROM", "")
-            mapped_to = os.environ.get("FAKE_MAP_TO", "")
-            if mapped_from and digest == mapped_from:
-                digest = mapped_to
-            print(f"{digest}  {target}")
-            """))
-        write_stub("tar", textwrap.dedent("""\
-            #!/usr/bin/env bash
-            set -euo pipefail
-            printf 'tar %s\\n' "$2" >> "$FAKE_EVENTS_LOG"
-            exec "$FAKE_REAL_TAR" "$@"
-            """))
-
-        env = {
-            "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "LANG": "C",
-            "LC_ALL": "C",
-            "TMPDIR": str(case_dir),
-            "FAKE_UNAME_S": sysname,
-            "FAKE_UNAME_M": machine,
-            "FAKE_ARCHIVE": str(archive_path),
-            "FAKE_CURL_LOG": str(curl_log),
-            "FAKE_EVENTS_LOG": str(events_log),
-            "FAKE_REAL_TAR": real_tar,
-        }
-        if mapped_digest is not None:
-            env["FAKE_MAP_FROM"], env["FAKE_MAP_TO"] = mapped_digest
-        result = self_test_hang.run(
-            ["bash", "-c", step["run"]],
-            step=f"smoke publisher step ({sysname}:{machine})",
-            cwd=work, env=env, text=True, capture_output=True)
-        return result, work, curl_log.read_text().splitlines(), events_log.read_text().splitlines()
-
-    def test_reviewed_pin_passes(self):
+    def test_reviewed_step_passes(self):
         result = self.run_guard(self.text)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_each_unpinned_or_unverified_form_fails(self):
-        for label, pattern, replacement, expected in self.MUTATIONS:
+    def test_changed_line_or_added_env_fails(self):
+        step = "pinned MCP publisher\n        shell: bash\n"
+        for label, old, new, expected in (
+            ("one changed line", " --tlsv1.2", "", "differs from scripts/ci/"),
+            ("step env", step, step + "        env:\n          BASH_ENV: x\n", "the step sets `env`"),
+            ("job env", "    strategy:\n", "    env:\n      BASH_ENV: x\n    strategy:\n",
+             "job smoke sets `env`"),
+            ("workflow env", "\njobs:\n", "\nenv:\n  BASH_ENV: x\njobs:\n", "the workflow sets `env`"),
+        ):
             with self.subTest(label):
-                mutated, count = re.subn(pattern, replacement, self.text, flags=re.M)
-                self.assertEqual(count, 1, f"mutation did not apply: {label}")
-                result = self.run_guard(mutated)
+                self.assertEqual(self.text.count(old), 1, label)
+                result = self.run_guard(self.text.replace(old, new))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(expected, result.stderr)
 
-    def test_reviewed_step_verifies_same_archive_before_extraction_on_each_platform(self):
-        guard = self.load_guard_module()
-        payload = b"#!/bin/sh\necho verified-publisher\n"
-        archive = self.root / "verified.tar.gz"
-        real_digest = self.build_fixture_archive(archive, payload)
-        for uname_pair, (key, asset) in guard.PUBLISHER_ARMS.items():
-            sysname, machine = uname_pair.split(":", 1)
-            reviewed_digest = guard.PUBLISHER_DIGESTS[key]
-            with self.subTest(platform=uname_pair):
-                result, work, curl_args, events = self.run_publisher_step(
-                    sysname, machine, archive, mapped_digest=(real_digest, reviewed_digest))
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                expected_url = (
-                    "https://github.com/modelcontextprotocol/registry/releases/download/"
-                    f"{guard.PUBLISHER_VERSION}/{asset}"
-                )
-                self.assertIn(expected_url, curl_args)
-                for flag in ("--fail", "--proto", "=https", "--tlsv1.2"):
-                    self.assertIn(flag, curl_args)
-                # The downloaded archive path must be hashed before tar extracts that same path.
-                curl_events = [e.split(" ", 1)[1] for e in events if e.startswith("curl ")]
-                self.assertEqual(len(curl_events), 1, events)
-                downloaded = curl_events[0]
-                curl_pos = events.index(f"curl {downloaded}")
-                self.assertTrue(
-                    any(e.startswith("shasum ") and e != f"shasum {downloaded}"
-                        for e in events[:curl_pos]),
-                    f"expected negative checksum self-test before download: {events}",
-                )
-                self.assertEqual(
-                    events[curl_pos:],
-                    [f"curl {downloaded}", f"shasum {downloaded}", f"tar {downloaded}"],
-                )
-                binary = work / "mcp-publisher"
-                self.assertTrue(binary.is_file())
-                self.assertEqual(binary.read_bytes(), payload)
-                self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o755)
-
-    def test_reviewed_step_rejects_substituted_archive_without_extraction_on_each_platform(self):
-        guard = self.load_guard_module()
-        archive = self.root / "substituted.tar.gz"
-        self.build_fixture_archive(archive, b"#!/bin/sh\necho tampered\n")
-        for uname_pair, (_, asset) in guard.PUBLISHER_ARMS.items():
-            sysname, machine = uname_pair.split(":", 1)
-            with self.subTest(platform=uname_pair):
-                result, work, curl_args, events = self.run_publisher_step(sysname, machine, archive)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                expected_url = (
-                    "https://github.com/modelcontextprotocol/registry/releases/download/"
-                    f"{guard.PUBLISHER_VERSION}/{asset}"
-                )
-                self.assertIn(expected_url, curl_args)
-                curl_events = [e.split(" ", 1)[1] for e in events if e.startswith("curl ")]
-                self.assertEqual(len(curl_events), 1, events)
-                downloaded = curl_events[0]
-                self.assertEqual(
-                    events[events.index(f"curl {downloaded}"):],
-                    [f"curl {downloaded}", f"shasum {downloaded}"],
-                )
-                self.assertFalse(any(e.startswith("tar ") for e in events), events)
-                self.assertFalse((work / "mcp-publisher").exists())
-
-    def test_reviewed_step_rejects_unsupported_platform_before_download(self):
-        archive = self.root / "unused.tar.gz"
-        self.build_fixture_archive(archive, b"#!/bin/sh\necho unused\n")
-        for sysname, machine in (("Linux", "aarch64"), ("Windows", "x86_64")):
-            with self.subTest(platform=f"{sysname}:{machine}"):
-                result, work, curl_args, events = self.run_publisher_step(sysname, machine, archive)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(curl_args, [])
-                self.assertFalse(any(e.startswith(("curl ", "tar ")) for e in events), events)
-                self.assertFalse((work / "mcp-publisher").exists())
+    def test_reviewed_copy_extracts_only_the_pinned_archive(self):
+        # The comparison fixes the text, not what it does: run it, curl and uname stubbed.
+        bins = self.root / "bin"
+        bins.mkdir()
+        for name, body in (
+            ("curl", 'while [ "$1" != --output ]; do shift; done; cp "$ARCHIVE" "$2"'),
+            ("uname", 'case "$1" in -s) echo "$SYSNAME" ;; *) echo "$MACHINE" ;; esac'),
+        ):
+            (bins / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bins / name).chmod(0o700)
+        archive = self.root / "publisher.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.addfile(tarfile.TarInfo("mcp-publisher"))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        reviewed = (self.root / "scripts/ci/smoke-publisher-step.sh").read_text()
+        for sysname, machine, key in (("Linux", "x86_64", "linux_amd64"),
+                                      ("Darwin", "arm64", "darwin_arm64")):
+            pinned, count = re.subn(rf'({key}_sha256=")[0-9a-f]+', rf"\g<1>{digest}", reviewed)
+            self.assertEqual(count, 1, key)
+            for script, extracts in ((pinned, True), (reviewed, False)):
+                with self.subTest(platform=sysname, extracts=extracts):
+                    work = Path(tempfile.mkdtemp(dir=self.root))
+                    result = self_test_hang.run(
+                        ["bash", "-c", script], step="smoke publisher step", cwd=work,
+                        env={"PATH": f"{bins}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(work),
+                             "SYSNAME": sysname, "MACHINE": machine, "ARCHIVE": str(archive)},
+                        text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, extracts, result.stderr)
+                    self.assertEqual((work / "mcp-publisher").exists(), extracts)
 
 
 if __name__ == "__main__":

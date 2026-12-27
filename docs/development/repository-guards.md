@@ -26,7 +26,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - [Unused dependencies](#unused-dependencies)
 - [Portability guards](#portability-guards)
 - [CodeQL production paths](#codeql-production-paths)
-- [Workflow YAML and npm smoke publisher pin](#workflow-yaml-and-npm-smoke-publisher-pin)
+- [Workflow YAML and the npm smoke publisher step](#workflow-yaml-and-the-npm-smoke-publisher-step)
 - [Verified downloads in Linux CI](#verified-downloads-in-linux-ci)
 - [Where guard scripts live](#where-guard-scripts-live)
 
@@ -38,7 +38,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - test shell waits and test child runners;
 - dependency direction, including its shared clean fixture layout;
 - self-test registration and orphan modules;
-- workflow YAML parsing, the Homebrew shell-injection check and the npm smoke MCP publisher pin guard (`scripts/ci/check-workflow-yaml.py`);
+- workflow YAML parsing, the Homebrew shell-injection check and the npm smoke publisher step (`scripts/ci/check-workflow-yaml.py`);
 - vendored standards integrity (`docs/standards/check.sh`);
 - doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
 - the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`);
@@ -509,15 +509,9 @@ These rules apply recursively to nested gates. Declarations inside a test-only m
 
 Unsupported gates and unrecognized module layouts fail closed. In those cases, use a filename that CodeQL includes.
 
-## Workflow YAML and npm smoke publisher pin
+## Workflow YAML and the npm smoke publisher step
 
-[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) runs in `make ci-guards` and parses every workflow under `.github/workflows/`. For `.github/workflows/smoke-npm-install.yml`, it also enforces the reviewed MCP publisher pin and verify-before-extract guarantee on both supported platforms (`Linux:x86_64` and `Darwin:arm64`):
-
-- the download step runs under `shell: bash` with top-level `errexit` and `pipefail` enabled before platform resolution and never disabled, and rejects GitHub expressions, dangerous environment overrides (`BASH_ENV`, `PATH`, `SHELLOPTS`, etc.), indirect command execution and unsafe builtins;
-- `publisher_version` and both per-platform SHA-256 digests are each assigned once to their reviewed literals, `resolve_publisher` selects only the reviewed Linux and macOS archives/digests and fails closed on unknown platforms, and `verify_sha256` hashes its `$1` archive with `shasum -a 256` and ends in the digest equality check;
-- `resolve_publisher "$(uname -s):$(uname -m)"`, `publisher_url=...`, `curl` (`--fail`, `--proto '=https'`, `--tlsv1.2`, `"$publisher_url"`, `--output "$archive"`), standalone `verify_sha256 "$archive" "$publisher_sha256"` and `tar` extraction of `mcp-publisher` from `"$archive"` execute in strict contiguous order with no intervening archive mutation and no other step downloading or extracting `mcp-publisher`.
-
-Bumping the MCP publisher updates the reviewed version and digests in both `.github/workflows/smoke-npm-install.yml` and `scripts/ci/check-workflow-yaml.py`. Offline guard and Bash execution fixtures live in `python3 scripts/release/test-release-workflow.py SmokeNpmPublisherPinTests`.
+[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) parses every workflow. It also compares the step in `smoke-npm-install.yml` that downloads, verifies and extracts the MCP publisher with its reviewed copy, [smoke-publisher-step.sh](../../scripts/ci/smoke-publisher-step.sh), and refuses any difference, a shell other than `bash`, another step key, or `env` on the step, its job or the workflow. A publisher bump edits the workflow and the copy together.
 
 ## Verified downloads in Linux CI
 
