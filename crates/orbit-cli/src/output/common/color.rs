@@ -16,6 +16,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::OnceLock;
 
+use crate::output::common::render::escape_detail_value;
 use crate::output::common::table::Cell;
 
 /// How a call site tags a value: with a [`Role`] outright when it knows the
@@ -148,6 +149,7 @@ pub fn text(value: &str, tag: impl Tag) -> String {
 }
 
 fn string_for(value: &str, role: Role) -> String {
+    let value = escape_detail_value(value);
     let styled = match role.line_color() {
         Some(color) => value.color(color),
         None => value.normal(),
@@ -178,12 +180,12 @@ fn mark(styled: String) -> String {
 /// Structure, not severity: a field label or the primary identifier column
 /// (spec §3). Never used to mean "worse" — that is what [`Role::Error`] is for.
 pub fn bold(text: &str) -> String {
-    mark(text.bold().to_string())
+    mark(escape_detail_value(text).bold().to_string())
 }
 
 /// De-emphasis for a value the reader may skip. Prefer
 /// `text(value, Role::Muted)` when the dimness is carrying a *meaning*; this is
 /// for incidental chrome such as a bracketed timestamp.
 pub fn dimmed(text: &str) -> String {
-    mark(text.dimmed().to_string())
+    mark(escape_detail_value(text).dimmed().to_string())
 }

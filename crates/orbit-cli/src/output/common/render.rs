@@ -242,11 +242,17 @@ pub(crate) fn escape_multiline_control(value: &str) -> Cow<'_, str> {
     )
 }
 
-/// Text of a human view as it is written: control and formatting characters,
-/// which stored text may carry, show as their escapes; line breaks and tabs
-/// stay; and the styling Orbit applied itself (see [`color::style_mark`]) is
-/// restored. A CRLF counts as a line break.
+/// Text of a human view as it is written: stored text shows as
+/// [`escape_detail_value`] has it, and the styling Orbit applied itself (see
+/// [`color::style_mark`]) is restored.
 pub(crate) fn detail_text(value: &str) -> String {
+    escape_detail_value(value).replace(color::style_mark(), "\x1b")
+}
+
+/// Control and formatting characters show as their escapes; line breaks and
+/// tabs stay. A CRLF counts as a line break. The styling helpers apply this to
+/// a value before they style it, so that only Orbit's own codes are marked.
+pub(crate) fn escape_detail_value(value: &str) -> String {
     let value = value.replace("\r\n", "\n");
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -256,7 +262,7 @@ pub(crate) fn detail_text(value: &str) -> String {
             escaped.push(ch);
         }
     }
-    escaped.replace(color::style_mark(), "\x1b")
+    escaped
 }
 
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`

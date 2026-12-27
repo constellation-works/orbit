@@ -684,8 +684,8 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     }
 }
 
-/// Routed `orbit task show` text drops terminal controls stored in a task,
-/// as the local show does; its JSON keeps the stored text.
+/// Routed `orbit task show` text shows terminal controls stored in a task as
+/// escapes, as the local show does; its JSON keeps the stored text.
 fn routed_task_show_neutralizes_terminal_controls() {
     let routed = Routed::new();
     let title = "Probe \u{1b}[31mred\u{9b}0m";
@@ -708,12 +708,19 @@ fn routed_task_show_neutralizes_terminal_controls() {
     assert_eq!(shown["description"], description, "{shown}");
     assert_eq!(shown["comments"][0]["message"], comment, "{shown}");
     for (show, expected) in [
-        (cmd!("task show {id}"), "Title: Probe [31mred0m"),
+        (
+            cmd!("task show {id}"),
+            r"Title: Probe \u{1b}[31mred\u{9b}0m",
+        ),
         (
             cmd!("task show {id} --fields title,description"),
-            "]52;c;YWJjclipboard\nsecond\tline tail",
+            "\\u{1b}]52;c;YWJj\\u{7}clipboard\nsecond\tline \\u{7f}tail",
         ),
-        (cmd!("task show {id} --fields comments"), "2Kdone"),
+        // Comments print as JSON, which has its own escape for ESC.
+        (
+            cmd!("task show {id} --fields comments"),
+            r"\u001b[2K\u{9b}2Kdone",
+        ),
     ] {
         let text = routed.text(&show);
         let leaked = text
