@@ -534,11 +534,13 @@ status chips on a wide screen), the area floats over the foot of the view. Above
 where the floating area overlaps an open task, the message stands above the task's
 action row and the task ends with as much room as the area is tall. At 760px and below,
 an open task covers the whole viewport over the message area, so the task adds no room
-for it, and says a failed read itself, under its title: the common sentence with the
-time of the last answer, when the list read or the task's own re-read failed. It
-stays with the head while the task scrolls, on the Comments tab too, where the head
-scrolls away, and goes when a read succeeds; adding or dropping it moves no line the
-reader is on and takes neither focus nor a draft. In a dock
+for it, and says a failed read itself, floated above its foot (and above any visible
+action row or composer): the common sentence with the time of the last answer, when
+the list read or the task's own re-read failed. It stays on screen while the task
+scrolls, on the Comments tab too, without offsetting expanded comment headers, and
+goes when a read succeeds; adding or dropping it moves no line the reader is on
+(at the top or already scrolled) and takes neither focus nor a draft, and the active
+tab ends with room to scroll the last line clear of it. In a dock
 route showing Drain or Residents the list's own read note is not painted: those
 pages say their own. At 760px and below, while the area holds something, the
 list, the dock page under it and the log end with as much room as the area is
