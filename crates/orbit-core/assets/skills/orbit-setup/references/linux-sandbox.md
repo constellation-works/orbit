@@ -72,7 +72,7 @@ stay available. Non-Linux hosts are unaffected.
 
 ## Launch-time refusals
 
-A ready sandbox can still refuse a run at launch. Three refusals are the
+A ready sandbox can still refuse a run at launch. Four refusals are the
 hardening working, not a readiness failure `orbit doctor providers --json`
 would report: the probe checks Bubblewrap and user namespaces, while these
 checks run when the run's sandbox is compiled.
@@ -114,3 +114,18 @@ Remedy: remove or rework the other mount; never weaken the mask. This check
 depends on the run's masks, so `orbit doctor providers --json` can report
 ready while a launch still refuses. Verify readiness there (`sandbox_ready`,
 `sandbox_readiness_detail`), then act on the cause the refusal names.
+
+On Linux, Bubblewrap gives a run a private `/tmp`, so a linked checkout
+under the host `/tmp` would lose its Git metadata. Before launch, the
+sandbox resolves that metadata directly from disk — the `.git` file's
+`gitdir:` pointer and any `commondir` pointer it names — without invoking
+Git and ignoring ambient Git overrides. Each resolved target must be a
+directory narrower than host `/tmp`; a qualifying target under `/tmp` is
+mounted read-only into the private `/tmp` at the same path.
+
+An invalid or empty pointer, a target that is not a directory, or a target
+that is `/tmp` itself refuses the run at launch.
+
+Remedy: keep linked-checkout Git metadata in a dedicated subdirectory
+narrower than `/tmp` with valid pointer files, so each pointer names a real
+Git directory below `/tmp` rather than `/tmp` itself.
