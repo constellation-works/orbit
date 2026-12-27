@@ -189,7 +189,7 @@ pub(crate) fn run_history_payload(
     }
     let mut table = Table::new(columns).empty_message("no runs recorded");
     for ((index, cascaded), error) in rows.iter().zip(&errors) {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         let (run, state) = (&runs[*index], &states[*index]);
         let mut row = vec![
             Cell::new(&run.run_id),
@@ -270,7 +270,7 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
         .empty_message("no failures recorded")
         .keep_all_columns();
     for row in rows {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(row.task_id.as_deref().unwrap_or("-")),
             Cell::new(&row.run_id),

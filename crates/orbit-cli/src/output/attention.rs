@@ -4,6 +4,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::attention::{AttentionWaitOutcome, AttentionWaitStatus};
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::{Value, json};
 
 use crate::output::common::payload::{Block, CommandOutput, Payload};
@@ -50,23 +51,33 @@ impl AttentionRow {
 
     /// Format a labeled item block for terminal display.
     fn terminal_text(&self) -> String {
-        let mut heading = format!("{} {}", self.severity, self.kind);
+        let mut heading = format!(
+            "{} {}",
+            escape_terminal_control(&self.severity),
+            escape_terminal_control(&self.kind),
+        );
         if let Some(host) = self.host.as_ref().filter(|host| !host.is_empty()) {
-            heading.push_str(&format!(" on {host}"));
+            heading.push_str(&format!(" on {}", escape_terminal_control(host)));
         }
         if !self.workspace.is_empty() {
-            heading.push_str(&format!(" — {}", self.workspace));
+            heading.push_str(&format!(" — {}", escape_terminal_control(&self.workspace)));
         }
         if !self.reference.is_empty() {
-            heading.push_str(&format!(" ({})", self.reference));
+            heading.push_str(&format!(" ({})", escape_terminal_control(&self.reference)));
         }
         if !self.age.is_empty() {
-            heading.push_str(&format!(" [{}]", self.age));
+            heading.push_str(&format!(" [{}]", escape_terminal_control(&self.age)));
         }
 
-        let mut text = format!("{heading}\n  Reason: {}", self.reason);
+        let mut text = format!(
+            "{heading}\n  Reason: {}",
+            escape_terminal_control(&self.reason)
+        );
         if !self.next_command.is_empty() {
-            text.push_str(&format!("\n  Next: {}", self.next_command));
+            text.push_str(&format!(
+                "\n  Next: {}",
+                escape_terminal_control(&self.next_command)
+            ));
         }
         text
     }
@@ -132,7 +143,7 @@ pub(crate) fn wait_output(outcome: AttentionWaitOutcome) -> Result<CommandOutput
         ),
         AttentionWaitStatus::Unreadable => format!(
             "attention could not be read: {}",
-            outcome.error.as_deref().unwrap_or("unknown error")
+            escape_terminal_control(outcome.error.as_deref().unwrap_or("unknown error"))
         ),
     };
     let Some(mut response) = outcome.response else {
@@ -154,7 +165,9 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
         .as_array()
         .is_some_and(|hosts| !hosts.is_empty());
     let mut blocks: Vec<Block> = note.map(Block::text).into_iter().collect();
-    blocks.push(Block::text(value["message"].as_str().unwrap_or_default()));
+    blocks.push(Block::text(
+        escape_terminal_control(value["message"].as_str().unwrap_or_default()).into_owned(),
+    ));
     let mut records = value["items"].as_array().cloned().unwrap_or_default();
     let mut rows = Vec::with_capacity(records.len());
     for item in &records {
@@ -214,16 +227,18 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     for host in value["acknowledged"].as_array().into_iter().flatten() {
         if let (Some(name), Some(reason)) = (host["name"].as_str(), host["reason"].as_str()) {
             blocks.push(Block::text(format!(
-                "{name} acknowledged offline: {reason}"
+                "{} acknowledged offline: {}",
+                escape_terminal_control(name),
+                escape_terminal_control(reason),
             )));
         }
     }
     for degraded in value["degraded"].as_array().into_iter().flatten() {
         blocks.push(Block::text(format!(
             "{} {}: {}",
-            degraded["scope"].as_str().unwrap_or_default(),
-            degraded["kind"].as_str().unwrap_or_default(),
-            degraded["message"].as_str().unwrap_or_default()
+            escape_terminal_control(degraded["scope"].as_str().unwrap_or_default()),
+            escape_terminal_control(degraded["kind"].as_str().unwrap_or_default()),
+            escape_terminal_control(degraded["message"].as_str().unwrap_or_default()),
         )));
     }
     let mut summary = json!({

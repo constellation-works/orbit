@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use std::io::Write as _;
 use std::process::Output;
 
+use crate::output::attention;
 use crate::output::common::render;
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
@@ -2146,4 +2147,385 @@ fn render_scorecard_child() {
     writeln!(std::io::stdout(), "BEGIN_SCORECARD").expect("start marker");
     render::emit(Payload::blocks(doc, blocks).into(), &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_SCORECARD").expect("end marker");
+}
+
+/// Remove only valid ANSI SGR sequences (`ESC [ <digits/;>* m`) that Orbit's
+/// own terminal styling emits, leaving any non-SGR escape sequence or other
+/// control/formatting character exposed for assertion.
+#[cfg(unix)]
+fn strip_ansi_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let mut lookahead = chars.clone();
+            lookahead.next(); // consume '['
+            let mut sgr = false;
+            for next in lookahead.by_ref() {
+                if next == 'm' {
+                    sgr = true;
+                    break;
+                }
+                if !(next.is_ascii_digit() || next == ';') {
+                    break;
+                }
+            }
+            if sgr {
+                chars = lookahead;
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[track_caller]
+fn assert_no_raw_terminal_controls(case: &str, text: &str, allow_tab: bool) {
+    for ch in text.chars() {
+        if ch == '\n' || (allow_tab && ch == '\t') {
+            continue;
+        }
+        assert!(
+            !orbit_types::plugin::is_unsafe_terminal_char(ch),
+            "{case}: raw terminal control character U+{:04X} in {text:?}",
+            ch as u32
+        );
+    }
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_terminal_output_escapes_stored_controls(case: &str, raw_stdout: &str) {
+    let normalized = raw_stdout.replace("\r\n", "\n");
+    let stripped = strip_ansi_sgr(&normalized);
+    assert_no_raw_terminal_controls(case, &stripped, false);
+}
+
+/// Stored ESC, C1 and bidirectional control characters must be visibly escaped
+/// across CLI list, search, friction and attention views in both terminal table
+/// and plain forms while preserving Orbit's own styling, intended line breaks,
+/// plain separator escaping and byte-exact `--json` output.
+#[test]
+fn human_cli_views_escape_terminal_controls_and_preserve_json() {
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const ESCAPED_PROBE: &str = r"probe \u{1b}[1A\u{1b}[2K forged \u{9b}2K\u{202e}rtl";
+    const MULTILINE_BODY: &str =
+        "first body line\nprobe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl\nlast body line";
+    const COMBINED_PLAIN_TITLE: &str =
+        "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    const ESCAPED_PLAIN_TITLE: &str =
+        r"probe plain\nsecond\tfield\\slash\r\u{1b}[2K\u{9b}2K\u{202e}rtl";
+
+    let workspace = workspace();
+
+    // 1. `orbit friction add`: default human output escapes stored controls
+    //    while keeping intended line breaks in the record and body.
+    let friction_add_out = workspace.run(
+        &[
+            "friction",
+            "add",
+            "--title",
+            CONTROL_PROBE,
+            "--body",
+            MULTILINE_BODY,
+            "--tag",
+            "other",
+            "--model",
+            "codex",
+        ],
+        "friction add with terminal controls",
+    );
+    let add_stdout = utf8(friction_add_out.stdout);
+    assert_no_raw_terminal_controls("friction add", &add_stdout, false);
+    assert_has(
+        "friction add",
+        &add_stdout,
+        &[
+            "ID: ",
+            "first body line\n",
+            ESCAPED_PROBE,
+            "\nlast body line",
+        ],
+    );
+    let friction_id = add_stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("ID: "))
+        .expect("friction ID in add output")
+        .trim()
+        .to_string();
+
+    // 2. `orbit friction show`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args) in [
+        (
+            "friction show plain",
+            vec!["friction", "show", &friction_id],
+        ),
+        (
+            "friction show table",
+            vec!["friction", "show", &friction_id, "--format", "table"],
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, false);
+        assert_has(
+            case,
+            &stdout,
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+    }
+    let friction_json = document(&workspace, &format!("friction show {friction_id} --json"));
+    assert_eq!(friction_json["title"], CONTROL_PROBE);
+    assert_eq!(friction_json["body"], MULTILINE_BODY);
+
+    // 3. `orbit friction list`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args, allow_tab) in [
+        ("friction list plain", words("friction list"), true),
+        (
+            "friction list explicit plain",
+            words("friction list --format plain"),
+            true,
+        ),
+        (
+            "friction list table",
+            words("friction list --format table"),
+            false,
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&friction_id, ESCAPED_PROBE]);
+    }
+    let friction_list_json = document(&workspace, "friction list --json");
+    let listed_friction = friction_list_json
+        .as_array()
+        .expect("friction list array")
+        .iter()
+        .find(|record| record["id"] == friction_id)
+        .expect("seeded friction in list JSON");
+    assert_eq!(listed_friction["title"], CONTROL_PROBE);
+
+    // 4. `orbit task list`: plain (including reversible `\t`/`\n`/`\r`/`\\`
+    //    escaping combined with control escaping), `--format table`, PTY and `--json`.
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(CONTROL_PROBE),
+        workspace.task_seed(COMBINED_PLAIN_TITLE),
+    ]);
+    let probe_task_id = seeded[0]["id"].as_str().expect("probe task id").to_string();
+    run(
+        &workspace,
+        &format!("task update {probe_task_id} --priority high --json"),
+    );
+
+    let task_plain = stdout_of(&workspace, "task list");
+    assert_no_raw_terminal_controls("task list plain", &task_plain, true);
+    let plain_cells: Vec<&str> = task_plain.lines().flat_map(tabbed).collect();
+    assert!(
+        plain_cells.contains(&ESCAPED_PROBE),
+        "task list plain must carry exact escaped CONTROL_PROBE field without synthetic resets: {plain_cells:?}"
+    );
+    assert!(
+        plain_cells.contains(&ESCAPED_PLAIN_TITLE),
+        "task list plain must carry exact escaped COMBINED_PLAIN_TITLE field without double-escaping or synthetic resets: {plain_cells:?}"
+    );
+    let task_table = stdout_of(&workspace, "task list --format table");
+    assert_no_raw_terminal_controls("task list table", &task_table, false);
+    assert_has(
+        "task list table",
+        &task_table,
+        &[&probe_task_id, ESCAPED_PROBE],
+    );
+    assert_lacks("task list table", &task_table, &[r"\u{1b}[0m"]);
+
+    let task_list_json = document(&workspace, "task list --json");
+    let task_titles: Vec<&str> = task_list_json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect();
+    assert!(
+        task_titles.contains(&CONTROL_PROBE),
+        "task list --json must keep CONTROL_PROBE: {task_titles:?}"
+    );
+    assert!(
+        task_titles.contains(&COMBINED_PLAIN_TITLE),
+        "task list --json must keep COMBINED_PLAIN_TITLE: {task_titles:?}"
+    );
+
+    // 5. `orbit search probe`: plain, `--format table`, PTY and `--json`.
+    for (case, line, allow_tab) in [
+        ("search plain", "search probe", true),
+        ("search table", "search probe --format table", false),
+    ] {
+        let stdout = stdout_of(&workspace, line);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&probe_task_id, ESCAPED_PROBE]);
+    }
+    let search_json = document(&workspace, "search probe --json");
+    let search_titles: Vec<&str> = search_json["results"]
+        .as_array()
+        .expect("search results array")
+        .iter()
+        .filter_map(|hit| {
+            hit.get("title")
+                .or_else(|| hit.get("summary"))
+                .and_then(Value::as_str)
+        })
+        .collect();
+    assert!(
+        search_titles.contains(&CONTROL_PROBE),
+        "search --json must keep CONTROL_PROBE: {search_titles:?}"
+    );
+
+    // 6. Real PTY terminal checks: Orbit's own styling survives while stored
+    //    ESC, C1 and bidi characters remain visibly escaped.
+    #[cfg(unix)]
+    {
+        let (friction_show_pty, _) =
+            terminal(&workspace, &format!("friction show {friction_id}"), "200");
+        assert_terminal_output_escapes_stored_controls("friction show PTY", &friction_show_pty);
+        assert_has(
+            "friction show PTY",
+            &friction_show_pty.replace("\r\n", "\n"),
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+
+        let (friction_list_pty, _) = terminal(&workspace, "friction list", "200");
+        assert_terminal_output_escapes_stored_controls("friction list PTY", &friction_list_pty);
+        assert_has(
+            "friction list PTY",
+            &friction_list_pty,
+            &["\x1b[2m", &friction_id, ESCAPED_PROBE],
+        );
+
+        let (task_list_pty, _) = terminal(&workspace, "task list --format table", "240");
+        assert_terminal_output_escapes_stored_controls("task list PTY", &task_list_pty);
+        assert_has(
+            "task list PTY",
+            &task_list_pty,
+            &[
+                "\x1b[2m",
+                "\x1b[93mproposed",
+                "\x1b[91mhigh",
+                &probe_task_id,
+                ESCAPED_PROBE,
+            ],
+        );
+        assert_lacks("task list PTY", &task_list_pty, &[r"\u{1b}[0m"]);
+
+        let (search_pty, _) = terminal(&workspace, "search probe", "240");
+        assert_terminal_output_escapes_stored_controls("search PTY", &search_pty);
+        assert_has(
+            "search PTY",
+            &search_pty,
+            &["\x1b[2m", &probe_task_id, ESCAPED_PROBE],
+        );
+
+        // Attention through the real CLI on a pilot warning containing CONTROL_PROBE.
+        let warning = json!({"text": CONTROL_PROBE, "holds_promotion": true});
+        let receipt = format!(
+            "operation_id={}\n{}",
+            "b".repeat(64),
+            json!({"assessment": {"utility_warnings": [warning]}})
+        );
+        orbit_command(&workspace)
+            .env("ORBIT_ACTOR", "task-pilot")
+            .args([
+                "task",
+                "update",
+                &probe_task_id,
+                "--comment",
+                &receipt,
+                "--json",
+            ])
+            .assert()
+            .success();
+
+        let attention = "attention --kind pilot_warning";
+        let attention_plain =
+            utf8(operator(&workspace, &format!("{attention} --format plain")).stdout);
+        assert_no_raw_terminal_controls("attention plain", &attention_plain, true);
+        assert_has("attention plain", &attention_plain, &[ESCAPED_PROBE]);
+
+        let attention_pty = operator_terminal(&workspace, attention, "240").replace("\r\n", "\n");
+        assert_terminal_output_escapes_stored_controls("attention PTY", &attention_pty);
+        assert_has(
+            "attention PTY",
+            &attention_pty,
+            &["\n  Reason: ", "\n  Next: ", ESCAPED_PROBE],
+        );
+
+        let attention_json: Value =
+            serde_json::from_slice(&operator(&workspace, &format!("{attention} --json")).stdout)
+                .expect("attention JSON");
+        assert!(
+            attention_json["items"][0]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(CONTROL_PROBE)),
+            "attention --json must keep raw stored warning text: {attention_json}"
+        );
+    }
+
+    // 7. Attention rows across all stored fields (`host`, `workspace`, `reference`,
+    //    `reason`, `next_command`, `acknowledged`, `degraded`) in table and plain forms.
+    for (mode, allow_tab) in [("table", false), ("plain", true)] {
+        let output = run_child(
+            "table_rendering::render_attention_control_escape_child",
+            ("ORBIT_ATTENTION_ESCAPE_MODE", mode),
+        );
+        let body = marked(&utf8(output.stdout), "ATTENTION_ESCAPE");
+        assert_no_raw_terminal_controls(&format!("attention {mode}"), &body, allow_tab);
+        assert_has(&format!("attention {mode}"), &body, &[ESCAPED_PROBE]);
+        if mode == "table" {
+            assert_has(
+                "attention table line breaks",
+                &body,
+                &["\n  Reason: ", "\n  Next: "],
+            );
+        } else {
+            assert_has(
+                "attention plain separator escaping",
+                &body,
+                &[ESCAPED_PLAIN_TITLE],
+            );
+        }
+    }
+}
+
+#[test]
+fn render_attention_control_escape_child() {
+    let Ok(mode) = std::env::var("ORBIT_ATTENTION_ESCAPE_MODE") else {
+        return;
+    };
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const COMBINED_PLAIN: &str = "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    let format = match mode.as_str() {
+        "table" => FormatArg::Table,
+        "plain" => FormatArg::Plain,
+        other => panic!("unknown attention escape mode: {other}"),
+    };
+    let sink = OutputSink::resolve(false, &SinkEnv::default(), None, Some(format), false);
+    let envelope = json!({
+        "message": format!("1 item needs attention: {CONTROL_PROBE}"),
+        "hosts": [{"name": CONTROL_PROBE}],
+        "items": [{
+            "severity": "high",
+            "kind": "friction_untriaged",
+            "host": {"name": CONTROL_PROBE},
+            "workspace": {"name": CONTROL_PROBE},
+            "refs": {"friction_id": CONTROL_PROBE},
+            "age_seconds": 3600,
+            "reason": COMBINED_PLAIN,
+            "next": {"command": CONTROL_PROBE}
+        }],
+        "acknowledged": [{"name": CONTROL_PROBE, "reason": CONTROL_PROBE}],
+        "degraded": [{"scope": "ws", "kind": "source", "message": CONTROL_PROBE}],
+        "counts": {"returned": 1},
+        "cursor": {"next": "atc1.x"}
+    });
+    let output = attention::envelope_output(envelope).expect("envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_ESCAPE").expect("start marker");
+    render::emit(output, &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_ESCAPE").expect("end marker");
 }

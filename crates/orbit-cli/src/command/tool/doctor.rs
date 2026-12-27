@@ -62,7 +62,7 @@ pub(super) fn execute_tool_doctor(core: &Core, name: Option<&str>) -> CommandOut
         if r.status != DoctorStatus::Ok {
             issues += 1;
         }
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(&r.tool_name),
             crate::output::common::color::cell(status_str, Domain::DoctorStatus),

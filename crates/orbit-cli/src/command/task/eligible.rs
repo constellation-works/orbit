@@ -1,11 +1,10 @@
 //! `orbit task eligible` rendering.
 
-use comfy_table::Cell;
 use serde_json::{Map, Value};
 
 use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::color::Domain;
-use crate::output::common::table::{Column, Table};
+use crate::output::common::table::{Cell, Column, Table};
 
 pub(super) fn render(input: &Map<String, Value>, value: Value) -> CommandOut {
     let explain = input.get("explain") == Some(&Value::Bool(true));

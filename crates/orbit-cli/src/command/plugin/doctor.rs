@@ -16,8 +16,8 @@ pub(super) fn execute_doctor(core: &Core) -> CommandOut {
         unreachable!("plugin command returned an unrelated outcome");
     };
 
+    use crate::output::common::table::Cell;
     use crate::output::common::table::{Column, Table};
-    use comfy_table::Cell;
     let mut table = Table::new(vec![
         Column::new("PLUGIN").fixed(),
         Column::new("STATUS").fixed(),

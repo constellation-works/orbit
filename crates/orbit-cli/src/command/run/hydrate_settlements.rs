@@ -109,7 +109,7 @@ impl RunHydrateSettlementsArgs {
         ])
         .empty_message("no settled claims selected");
         for row in &report.rows {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             table.add_row(vec![
                 Cell::new(&row.task_id),
                 Cell::new(&row.machine_id),

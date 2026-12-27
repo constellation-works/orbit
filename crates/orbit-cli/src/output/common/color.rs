@@ -11,7 +11,9 @@
 //! (ADR-0308).
 
 use colored::Colorize;
-use comfy_table::{Attribute, Cell, Color as TableColor};
+use comfy_table::Color as TableColor;
+
+use crate::output::common::table::Cell;
 
 /// How a call site tags a value: with a [`Role`] outright when it knows the
 /// meaning, or with the [`Domain`] the value came from when the mapping table
@@ -133,26 +135,13 @@ pub fn role_for(domain: Domain, value: &str) -> Role {
 /// The role's color is attached unconditionally; whether `comfy_table` emits it
 /// is the sink's call, applied per render in `output::common::table`.
 pub fn cell(value: &str, tag: impl Tag) -> Cell {
-    cell_for(value, tag.role_of(value))
+    Cell::with_role(value, tag.role_of(value))
 }
 
 /// A role-tagged value as a styled line, for the `println!` paths that are not
 /// tables. Emits nothing when the sink disallowed color.
 pub fn text(value: &str, tag: impl Tag) -> String {
     string_for(value, tag.role_of(value))
-}
-
-fn cell_for(value: &str, role: Role) -> Cell {
-    let cell = Cell::new(value);
-    let cell = match role.table_color() {
-        Some(color) => cell.fg(color),
-        None => cell,
-    };
-    if role.is_dim() {
-        cell.add_attribute(Attribute::Dim)
-    } else {
-        cell
-    }
 }
 
 fn string_for(value: &str, role: Role) -> String {

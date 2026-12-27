@@ -1035,7 +1035,7 @@ fn render_fixture_child() {
             || en.message.clone(),
             |fx| format!("{} | Action: {fx}", en.message),
         );
-        let cells = [en.check_name.as_str(), st, det.as_str()].map(comfy_table::Cell::new);
+        let cells = [en.check_name.as_str(), st, det.as_str()];
         table.add_row(cells.to_vec());
     }
     let jrows = entries

@@ -64,8 +64,8 @@ impl PluginTestArgs {
             unreachable!("plugin command returned an unrelated outcome");
         };
 
+        use crate::output::common::table::Cell;
         use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("TEST").fixed(),
             Column::new("TOOL").fixed(),

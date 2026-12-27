@@ -113,8 +113,7 @@ pub(super) fn task_table(
     full: bool,
     filtered: TaskTableFilters,
 ) -> crate::output::common::table::Table {
-    use crate::output::common::table::Column;
-    use comfy_table::Cell;
+    use crate::output::common::table::{Cell, Column};
     // `orbit task show <id>` prints the untruncated title and body of any row.
     let mut columns = vec![
         Column::new("ID").fixed(),

@@ -1,12 +1,11 @@
 use clap::Args;
-use comfy_table::Cell;
 use orbit_cmd::registry_routines::{routine_statuses, routine_statuses_for_workspace};
 use orbit_core::app::routine::{FireField, RetiredRoutine, RoutineField, RoutineStatus};
 use serde_json::json;
 use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
-use crate::output::common::table::{Column, Table};
+use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::timestamp::short_utc_str;
 
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[

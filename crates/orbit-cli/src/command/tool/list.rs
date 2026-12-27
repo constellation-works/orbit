@@ -70,7 +70,7 @@ impl ExecuteCore for ToolListArgs {
             "no active tools (retry with --all to include inactive tools)"
         });
         for tool in &tools {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             table.add_row(vec![
                 Cell::new(&tool.name),
                 crate::output::common::color::cell(tool_status(tool), Domain::JobState),

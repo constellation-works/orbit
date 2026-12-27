@@ -226,7 +226,7 @@ pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::comm
     let mut table =
         Table::new(columns).empty_message("no steps recorded in the run record or its audit trail");
     for step in steps {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         let mut cells = vec![
             // One-based, as the dashboard numbers them; `step_index` stays
             // zero-based in `--json`.
