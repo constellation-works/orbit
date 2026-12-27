@@ -84,7 +84,7 @@ let sectionRevealWired = false;
 function isTruncated(node) {
   if (!node || !node.clientWidth) return false;
   const style = getComputedStyle(node);
-  return style.overflowX === 'hidden' && style.textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth + 1;
+  return style.overflowX === 'hidden' && style.textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth;
 }
 
 function placeSectionReveal(head) {
