@@ -568,12 +568,15 @@ succeeds.
 
 **A write that got no answer** may still have arrived, so it is neither refused nor
 failed. `requestJson` marks it and every view says the same thing
-(`writeUnknownWords` in `common.js`): **Orbit cannot be reached. It is not known
+(`writeUnknownWords` in `common.js`): **Orbit could not be reached. It is not known
 whether this arrived.**, then what to do there: **Look before you press again.**,
 where to look after a drain start, or how to recover a new task. No browser text or
 code shows. An answer the server gave keeps its own words and code. Nothing is sent
 again, typed notes and drafts stay, and once `/healthz` answers the page reads the
-open decisions, the items and the current view again, so what did arrive shows.
+open decisions, the items and the current view again, so what did arrive shows. The
+words are in the past tense, since they stay after Orbit answers. At 760px and below
+a press's words are scrolled into view where they would land outside it, those of a
+refusal and a drain start's receipt too (`revealWords`); above that nothing moves.
 
 Where a report was never read, nothing stands in for it: Reliability › Pipeline
 hides its chart, attribution and recovery panels and leaves the note. Metrics

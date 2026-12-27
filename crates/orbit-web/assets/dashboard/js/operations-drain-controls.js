@@ -1,6 +1,6 @@
 import { AUTO_DRAIN_APPROVE_RULE, drainCheckout } from './drain-start.js';
 import { revealDockStart } from './log-tail.js';
-import { captureWorkspaceVisit, describePullSettlements, el, getHost, infoHint, pinnedInfoHint, postJson, requestJson, reviewLayerText, submissionNoticeLines, writeFailureText, writeUnknownWords } from './common.js';
+import { captureWorkspaceVisit, describePullSettlements, el, getHost, infoHint, pinnedInfoHint, postJson, requestJson, reviewLayerText, submissionNoticeLines, writeFailureText, writeUnknownWords, revealWords } from './common.js';
 import { $, autoDrainNumber, feedback, operationsState, pendingOperations, selectedWorkspace } from './operations-shared.js';
 import { phoneRows } from './list-row.js';
 import { autoDrainAdmissionHold, autoDrainCounts, autoDrainLiveWindow, autoDrainPhase, autoDrainReasons } from './operations-drain-capacity.js';
@@ -496,6 +496,8 @@ function autoDrainStartButton(payload, form) {
       const receipt = checkout.replica
         ? `Run ${runId ?? "(no run id)"} ${state} (${parallel} parallel): pulling from ${result?.selector || checkout.pullSelector || checkout.ownerHost}.`
         : `Run ${runId ?? "(no run id)"} ${state} (${parallel} parallel, completion: ${completion}).`;
+      // The receipt draws under the Start bar on a phone.
+      revealWords(receipt);
       feedback("auto-drain-operation-feedback", "success", [`${receipt}${result?.approve_proposed === true ? " Approving qualifying proposed tasks." : ""}`, ...(result?.auto_fix === true ? ["Auto-fix PR blockers enabled."] : []), ...(result?.auto_concurrency?.mode ? [`Auto-concurrency: ${result.auto_concurrency.mode} (${result.auto_concurrency.source}).`] : []), ...(result?.review?.timing ? [`Review before landing: ${reviewLayerText(result.review)}.`] : []), ...submissionNoticeLines(result)].join("\n"));
       await refreshDrainAfterAction();
     } catch (error) {

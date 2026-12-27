@@ -712,7 +712,7 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
   if (actOutcome) showActOutcome(flightKey, answered, context);
   taskShared.taskState.taskActionNotice = actOutcome
     ? `${task.id}: decision ${requestId} approved; ${actOutcome}`
-    : `${task.id}: decision ${requestId} answered (${answer})`;
+    : `${task.id}: decision ${requestId} answered with “${btnNode.textContent}”`;
   forgetTaskDetailLoad(task);
   taskShared.notifyDecisionAnswered();
   await taskShared.refreshTasks(context);
