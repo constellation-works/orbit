@@ -128,22 +128,7 @@ pub(super) fn refuse_unacknowledged_newer_deliveries(
     task_id: &str,
     admitted: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let runs = jobs
-        .list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(task_id.into()),
-            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
-            include_steps: false,
-            ..Default::default()
-        })?
-        .into_iter()
-        .filter(|run| Some(run.run_id.as_str()) != admitted)
-        .take(SUCCESSOR_CHAIN_WINDOW)
-        .collect::<Vec<_>>();
-    let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
-        return Err(refuse(
-            "newer executions exceed the bounded inspection window",
-        ));
-    };
+    let (runs, source_at) = bounded_newer_runs(jobs, task_id, &source.run_id, admitted)?;
     if runs[..source_at]
         .iter()
         .any(|run| orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id))
@@ -164,24 +149,8 @@ fn successor_chain(
     current: &JobRun,
     admitted: Option<&str>,
 ) -> Result<Vec<JobRun>, OrbitError> {
-    let runs = rt
-        .stores()
-        .jobs()
-        .list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(task.id.clone()),
-            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
-            include_steps: false,
-            ..Default::default()
-        })?
-        .into_iter()
-        .filter(|run| Some(run.run_id.as_str()) != admitted)
-        .take(SUCCESSOR_CHAIN_WINDOW)
-        .collect::<Vec<_>>();
-    let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
-        return Err(refuse(
-            "newer executions exceed the bounded inspection window",
-        ));
-    };
+    let (runs, source_at) =
+        bounded_newer_runs(rt.stores().jobs(), &task.id, &source.run_id, admitted)?;
     let Some(current_at) = runs.iter().position(|run| run.run_id == current.run_id) else {
         return Err(refuse(
             "newer execution makes publication association ambiguous",
@@ -210,6 +179,33 @@ fn successor_chain(
             get_job_run_backend(rt, &run.run_id)?.ok_or_else(|| refuse("newer execution missing"))
         })
         .collect()
+}
+
+/// Read the task's newest step-free runs excluding `admitted`, retain up to
+/// [`SUCCESSOR_CHAIN_WINDOW`], and return the window with `source_run_id`'s index.
+fn bounded_newer_runs(
+    jobs: &orbit_runtime::JobRuns,
+    task_id: &str,
+    source_run_id: &str,
+    admitted: Option<&str>,
+) -> Result<(Vec<JobRun>, usize), OrbitError> {
+    let runs = jobs
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(task_id.into()),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
+            include_steps: false,
+            ..Default::default()
+        })?
+        .into_iter()
+        .filter(|run| Some(run.run_id.as_str()) != admitted)
+        .take(SUCCESSOR_CHAIN_WINDOW)
+        .collect::<Vec<_>>();
+    let Some(source_at) = runs.iter().position(|run| run.run_id == source_run_id) else {
+        return Err(refuse(
+            "newer executions exceed the bounded inspection window",
+        ));
+    };
+    Ok((runs, source_at))
 }
 
 /// One newer binding's acknowledged evidence, or the reason it cannot be
