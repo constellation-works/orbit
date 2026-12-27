@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::policy::fs_rules::CompiledFsRules;
 use crate::policy::glob::validate_glob_rule;
-use crate::policy::{PolicyError, PolicyTimestamp};
+use crate::policy::{PolicyError, PolicyTimestamp, glob};
 use crate::resource::validate_resource_name;
 
 pub const DEFAULT_POLICY_NAME: &str = "default";
@@ -497,7 +497,7 @@ fn glob_patterns_inside_subtree(glob: &str, prefix: &str) -> Option<Vec<String>>
         &mut seen,
         &mut patterns,
     );
-    if crate::policy::glob::match_glob(glob, prefix).unwrap_or(false) {
+    if glob::match_glob(glob, prefix).unwrap_or(false) {
         push_unique(&mut patterns, prefix.to_string());
     }
     Some(patterns)
@@ -597,7 +597,7 @@ fn render_glob_segments(segments: &[GlobSeg]) -> String {
 }
 
 fn segment_matches(pattern: &str, segment: &str) -> bool {
-    crate::policy::glob::match_glob(pattern, segment).unwrap_or(false)
+    glob::match_glob(pattern, segment).unwrap_or(false)
 }
 
 fn push_unique(patterns: &mut Vec<String>, pattern: String) {
@@ -708,7 +708,7 @@ fn normalize_rule(rule: &str, label: &str) -> Result<String, PolicyError> {
     // segments, no duplicate/trailing separators) so a rule like `src/` or
     // `src/./foo` matches the paths it visibly refers to instead of
     // silently matching nothing.
-    let mut normalized = crate::policy::glob::join_normal_components(path);
+    let mut normalized = glob::join_normal_components(path);
     if normalized.is_empty() {
         normalized = ".".to_string();
     }

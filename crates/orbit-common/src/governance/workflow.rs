@@ -11,6 +11,7 @@ use crate::governance::operation::{
     CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType, RetiredField,
     ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The tool-only workflow-run noun.
 pub const WORKFLOW: NounSpec<WorkflowVerb> = NounSpec {
@@ -152,7 +153,7 @@ const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
         required(mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         )),
     ]],
     at_least_one_of: &[],

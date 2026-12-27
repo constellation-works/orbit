@@ -6,6 +6,7 @@ use orbit_store::contract::{AdmissionForecastRecord, DeliveryRunResources};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::host::resource::RESOURCE_SAMPLE_INTERVAL;
+use crate::host::resource::forecast::PENDING_PULL_PREFIX;
 
 struct RunLoad<'a> {
     run: &'a DeliveryRunResources,
@@ -70,11 +71,10 @@ impl<'a> Attribution<'a> {
         // use the claimed task ID. Until the report can resolve that mapping,
         // omit the whole attributed comparison instead of presenting only
         // the baseline as though it covered the forecast's cohort.
-        if deliveries.iter().any(|delivery| {
-            delivery
-                .task_id
-                .starts_with(crate::host::resource::forecast::PENDING_PULL_PREFIX)
-        }) {
+        if deliveries
+            .iter()
+            .any(|delivery| delivery.task_id.starts_with(PENDING_PULL_PREFIX))
+        {
             return None;
         }
         for delivery in deliveries {

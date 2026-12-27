@@ -9,7 +9,7 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::activity_job::dispatcher::DispatchError;
+use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::HostEnvironment;
 use crate::sandbox_spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
 
@@ -127,7 +127,7 @@ pub(super) fn require_crew_env(
 pub(crate) fn provider_child_environment(
     host: &(impl HostEnvironment + ?Sized),
     provider: &str,
-    sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
+    sandbox: Option<&ResolvedSandbox>,
     crew_env: &[CrewEnvVar],
     required_env_vars: &[&str],
 ) -> Vec<(String, String)> {

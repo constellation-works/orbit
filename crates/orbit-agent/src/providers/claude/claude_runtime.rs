@@ -3,6 +3,7 @@ use orbit_common::env_vars;
 use std::collections::HashMap;
 
 use crate::providers::claude::claude_cli::{CLAUDE_CLI_FIXED_ENV, ClaudeCliTransport};
+use crate::providers::usage_window;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
@@ -55,14 +56,14 @@ impl AgentRuntime for ClaudeRuntime {
     }
 
     fn conversation_ref(&self, stdout: &[u8]) -> Option<String> {
-        crate::providers::usage_window::stream_session_id(stdout)
+        usage_window::stream_session_id(stdout)
     }
 
     fn resume_failed(&self, exit_code: Option<i32>, stdout: &[u8], _stderr: &[u8]) -> bool {
         if exit_code != Some(0) {
             return true;
         }
-        crate::providers::usage_window::top_level_frames(stdout).any(|(_, frame)| {
+        usage_window::top_level_frames(stdout).any(|(_, frame)| {
             frame.get("type").and_then(serde_json::Value::as_str) == Some("result")
                 && frame.get("is_error").and_then(serde_json::Value::as_bool) == Some(true)
                 && frame

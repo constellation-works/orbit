@@ -5,6 +5,8 @@ use orbit_cmd::task_owner::WorkspaceIdentity;
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
+use crate::output::common::timestamp;
+
 /// Name the owning workspace on an unprojected `orbit.task.show` result.
 ///
 /// Human `orbit task show`, `orbit tool run orbit.task.show`, and MCP
@@ -126,8 +128,5 @@ fn local_not_before(raw: &str) -> Result<Option<String>, OrbitError> {
 /// the CLI's short UTC form.
 pub(crate) fn not_before_line(task: &orbit_types::task::Task) -> Option<String> {
     let not_before = task.not_before?;
-    Some(format!(
-        "Not before: {}",
-        crate::output::common::timestamp::short_utc(not_before)
-    ))
+    Some(format!("Not before: {}", timestamp::short_utc(not_before)))
 }

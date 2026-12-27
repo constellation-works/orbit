@@ -8,6 +8,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use crate::output::common::color;
 use crate::output::common::timestamp::short_utc;
 
 /// `CatalogReferenceLayer::layer` for a definition this binary ships.
@@ -571,13 +572,7 @@ pub(super) fn catalog_layer_lines(layers: &[CatalogReferenceLayer], verbose: boo
     layers
         .iter()
         .filter(|layer| verbose || layer.layer != SHIPPED_CATALOG_LAYER)
-        .map(|layer| {
-            format!(
-                "\n{} {}",
-                crate::output::common::color::bold("Catalog:"),
-                layer.to_line()
-            )
-        })
+        .map(|layer| format!("\n{} {}", color::bold("Catalog:"), layer.to_line()))
         .collect()
 }
 
@@ -596,7 +591,7 @@ pub(super) fn agent_invocation_lines(value: &Value) -> String {
     let text = |key: &str| result.get(key).and_then(Value::as_str);
     let mut lines = format!(
         "\n{} outcome={} envelope_completed={} timed_out={} exit_code={} provider_sandbox={}",
-        crate::output::common::color::bold("Invocation:"),
+        color::bold("Invocation:"),
         text("outcome").unwrap_or("-"),
         result
             .get("completed_envelope")
@@ -748,7 +743,7 @@ pub(super) fn live_provider_process_lines(processes: &[RunProviderProcess]) -> S
             let blocked = process.blocked_on_stopped_descendant();
             let mut lines = format!(
                 "\n{} provider={} pid={} step={} liveness={}{} started_at={}",
-                crate::output::common::color::bold("Agent:"),
+                color::bold("Agent:"),
                 process.provider.as_deref().unwrap_or("-"),
                 process.pid,
                 process.step_id.as_deref().unwrap_or("-"),

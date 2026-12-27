@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use crate::registry_runtime::RegisteredRuntimeFactory;
+
 pub(crate) struct WorkerOwner {
     runtime: Opening,
     opened: Mutex<Option<orbit_runtime::Run>>,
@@ -283,12 +285,11 @@ impl LocalDrainMcpHost {
                     "tool '{name}' requires an explicit workspace selector"
                 ))
             })?;
-        let selected =
-            crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
-                &self.env,
-                &self.global_root,
-                selector,
-            )?;
+        let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+            &self.env,
+            &self.global_root,
+            selector,
+        )?;
         let operation = tool_operation_name(name, &input);
         federated::ensure_tool_class_held(
             operation,
@@ -298,7 +299,7 @@ impl LocalDrainMcpHost {
         // process (such as leaf self-settlement) so the owner endpoint
         // executes against its own store rather than re-entering worker
         // routing.
-        let core = crate::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
+        let core = RegisteredRuntimeFactory::open_registered_checkout(
             &self.env,
             &self.global_root,
             &selected.workspace,

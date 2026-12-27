@@ -17,7 +17,7 @@ use super::protocol::{
     write_frame,
 };
 use crate::base::policy::is_resident_drain_observation_call;
-use crate::host::plugin::HOST_CALL_WAIT;
+use crate::host::plugin::{HOST_CALL_WAIT, sandbox_mask};
 use crate::stored::ReportConnect;
 
 const UNAVAILABLE: &str = RemoteToolCode::PluginBrokerUnavailable.as_str();
@@ -269,7 +269,7 @@ fn is_deadline_elapsed(error: &io::Error) -> bool {
 /// store reads as unavailable, so the nested process never runs the call
 /// itself; it is refused before anything is spawned.
 pub fn refuse_unbrokered_call(global_root: &Path, tool: &str) -> Result<(), OrbitError> {
-    if crate::host::plugin::sandbox_mask::plugin_trees_masked(global_root) {
+    if sandbox_mask::plugin_trees_masked(global_root) {
         return Err(unavailable(format!(
             "plugin tool '{tool}' runs only through this run's plugin broker: the agent sandbox \
              hides plugin state and secrets, and ORBIT_PLUGIN_BROKER is not set"
@@ -284,7 +284,7 @@ pub fn refuse_unbrokered_call(global_root: &Path, tool: &str) -> Result<(), Orbi
 /// the refusal names the cause instead. The plugin-tree mask is the signal:
 /// every sandbox that masks credentials lays it.
 pub fn refuse_unbrokered_host_read(global_root: &Path, tool: &str) -> Result<(), OrbitError> {
-    if crate::host::plugin::sandbox_mask::plugin_trees_masked(global_root) {
+    if sandbox_mask::plugin_trees_masked(global_root) {
         return Err(OrbitError::CapabilityDenied(format!(
             "'{tool}' needs the host's GitHub CLI credentials, which the agent sandbox masks \
              (~/.config/gh is hidden); it runs only through this run's plugin broker, and \

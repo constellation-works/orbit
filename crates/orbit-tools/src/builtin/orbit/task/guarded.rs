@@ -6,6 +6,7 @@ use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use serde_json::{Value, json};
 
+use crate::builtin::orbit;
 use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
 use crate::{OrbitBuiltinAction, ToolContext};
 
@@ -409,11 +410,7 @@ pub(super) fn validate(input: &Value, create: bool) -> Result<(), OrbitError> {
 
 pub(super) fn write(ctx: &ToolContext, input: Value, create: bool) -> Result<Value, OrbitError> {
     let (request, projection) = prepare(input, create)?;
-    let result = crate::builtin::orbit::execute_host_action(
-        ctx,
-        request,
-        OrbitBuiltinAction::DesktopTaskWrite,
-    )?;
+    let result = orbit::execute_host_action(ctx, request, OrbitBuiltinAction::DesktopTaskWrite)?;
     // Outcome receipts must remain distinguishable even when a caller selects
     // only a payload field (including the unkeyed `field` form). Keep their
     // accompanying diagnostics and recovery information together as well.

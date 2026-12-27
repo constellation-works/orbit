@@ -9,6 +9,7 @@ use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::commit::retry_lineage::ensure_retry_descends_from;
+use crate::executor::automation::vcs::git;
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {
@@ -123,7 +124,7 @@ pub(super) fn recovery_checkpoint_lookup<
             )?;
         }
         let target = required_input_string(checkpoint, "base_sha")?;
-        if !crate::executor::automation::vcs::git::is_ancestor(
+        if !git::is_ancestor(
             &host.run_settings().execution.delivery,
             workspace,
             target,

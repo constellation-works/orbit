@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
+use crate::executor::automation::vcs::checks::jobs;
+use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
 use crate::executor::automation::vcs::operations;
 
 /// What authenticating a waiter's dependency record reads through the
@@ -169,14 +171,11 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         .map(|job| {
             // The planner authenticates a stopped job only as a transient root
             // carrying its conclusion signature; a log-classified job stays flaky.
-            let classification =
-                if crate::executor::automation::vcs::checks::jobs::is_conclusion_signature(
-                    &job.signature,
-                ) {
-                    CheckFailureClass::Transient.as_str()
-                } else {
-                    "flaky"
-                };
+            let classification = if jobs::is_conclusion_signature(&job.signature) {
+                CheckFailureClass::Transient.as_str()
+            } else {
+                "flaky"
+            };
             orbit_types::workflow::CiRerunRoot {
                 job_id: job.job_id,
                 check: job.label.clone(),
@@ -188,7 +187,7 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
     if roots.is_empty() {
         return None;
     }
-    let request = crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest {
+    let request = RerunPlanRequest {
         workspace,
         pr: pr.to_string(),
         head,

@@ -19,6 +19,7 @@ use super::git::{
 use super::review::landing::Landing;
 use super::review::repair::Repair;
 use crate::context::{HostEnvironment, VcsEnvironment};
+use crate::executor::automation::vcs::git;
 
 pub use super::candidate::interrupted_review_ref;
 pub use super::commit::handoff::implementer_summary;
@@ -305,12 +306,7 @@ pub fn contains_commit(
     ancestor: &str,
     descendant: &str,
 ) -> Result<bool, OrbitError> {
-    crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        ancestor,
-        descendant,
-    )
+    git::is_ancestor(process_env, workspace_path, ancestor, descendant)
 }
 
 /// Publish a held candidate `commit` on `origin` as

@@ -9,6 +9,8 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentRight;
 use std::collections::BTreeSet;
 
+use crate::base::managed_env;
+
 /// Canonical tool name of the delegated-human decision submission, named once for its admission.
 pub(crate) const DECISION_SUBMIT_OPERATION_ID: &str = "orbit.decision.submit";
 
@@ -148,7 +150,7 @@ pub fn is_resident_act_route_operation(tool: &str) -> bool {
 pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
     (resident_workspace_write_right(tool).is_some() || is_resident_act_route_operation(tool))
         && env.orbit_plugin_broker().is_some()
-        && crate::base::managed_env::managed_run_context_run_id_from_env(env).is_some()
+        && managed_env::managed_run_context_run_id_from_env(env).is_some()
 }
 
 /// What a caller the chokepoint has already admitted actually holds.

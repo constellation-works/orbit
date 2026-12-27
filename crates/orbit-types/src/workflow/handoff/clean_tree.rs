@@ -5,6 +5,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+use crate::workflow::HostSandboxCommand;
+
 /// The implementer output field that carries an [`AlreadyResolved`].
 pub const ALREADY_RESOLVED_FIELD: &str = "already_resolved";
 
@@ -153,7 +155,7 @@ impl AlreadyResolved {
         Self::check_selector_count(self.selectors.len())?;
         let mut admitted: Vec<crate::workflow::HostSandboxCommand> = Vec::new();
         for selector in &self.selectors {
-            let command = crate::workflow::HostSandboxCommand::admit(selector, &[]).map_err(|refusal| {
+            let command = HostSandboxCommand::admit(selector, &[]).map_err(|refusal| {
                 format!(
                     "`{ALREADY_RESOLVED_FIELD}` selector `{selector}` is not admitted ({}): {}; \
                      a selector is `cargo test -p <crate> --test <target> [<filter>]` or \

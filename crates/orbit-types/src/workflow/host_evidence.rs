@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::task::HostOs;
+
 /// Text a sandbox wrapper or a sandbox test prints when this host cannot
 /// apply the sandbox at all.
 const SANDBOX_UNAVAILABLE_MARKERS: &[&str] = &[
@@ -116,9 +118,9 @@ impl EvidenceHostOs {
     /// The evidence OS of an admission host OS, when a check can name it.
     pub fn of_host(os: Option<crate::task::HostOs>) -> Option<Self> {
         match os? {
-            crate::task::HostOs::Linux => Some(Self::Linux),
-            crate::task::HostOs::Macos => Some(Self::Macos),
-            crate::task::HostOs::Windows => None,
+            HostOs::Linux => Some(Self::Linux),
+            HostOs::Macos => Some(Self::Macos),
+            HostOs::Windows => None,
         }
     }
 

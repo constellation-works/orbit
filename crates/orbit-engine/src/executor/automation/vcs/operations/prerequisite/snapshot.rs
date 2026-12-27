@@ -8,6 +8,8 @@ use crate::context::VcsEnvironment;
 use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
+use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
+use crate::executor::automation::vcs::operations::{input, read_cache, read_reset};
 
 /// First wait between reads of unreadable-but-possibly-transient evidence.
 const FIRST_RETRY_WAIT_MS: u64 = 5_000;
@@ -80,7 +82,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
     workspace: &Path,
     selector: PullRequestSelector<'_>,
     poll_interval_ms: u64,
-    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
+    pass: &SnapshotWaits,
 ) -> Result<Snapshot, OrbitError> {
     let PullRequestSelector {
         pr,
@@ -90,9 +92,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
     } = selector;
     if pr.is_empty()
         || !pr.bytes().all(|byte| byte.is_ascii_digit())
-        || !crate::executor::automation::vcs::operations::input::valid_expected_remote_sha(Some(
-            head,
-        ))
+        || !input::valid_expected_remote_sha(Some(head))
     {
         return Err(unreadable("PR/head selector"));
     }
@@ -116,7 +116,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
         };
         // [ORB-25864] A rate-limited read waits for the provider's reset
         // within the deadline and reads the whole snapshot again.
-        if crate::executor::automation::vcs::operations::read_reset::wait_for_reset(
+        if read_reset::wait_for_reset(
             process_env,
             deadline,
             workspace,
@@ -127,7 +127,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
         }
         // The snapshot's waits are spent: the enclosing pass must not read
         // the snapshot again over the same throttle.
-        if crate::executor::automation::vcs::operations::read_reset::is_rate_limited(&error) {
+        if read_reset::is_rate_limited(&error) {
             pass.mark_spent();
         }
         // An in-flight retry can itself run out of time. Keep the last
@@ -145,9 +145,7 @@ pub(in crate::executor::automation::vcs::operations) fn snapshot(
             return Err(error);
         }
         // Unreadable evidence may come from a stale repository identity.
-        crate::executor::automation::vcs::operations::read_cache::forget_repository_identity(
-            workspace,
-        );
+        read_cache::forget_repository_identity(workspace);
         // The wait is bounded by the deadline itself, not by one read's cap.
         let Ok(remaining) = deadline.remaining_uncapped() else {
             return Err(error);
@@ -188,11 +186,7 @@ fn snapshot_once_classified(
     branch: &str,
     base: &str,
 ) -> Result<Snapshot, SnapshotError> {
-    let repo = crate::executor::automation::vcs::operations::read_cache::repository_identity(
-        process_env,
-        deadline,
-        workspace,
-    )?;
+    let repo = read_cache::repository_identity(process_env, deadline, workspace)?;
     let repository = text(&repo, "full_name", unreadable)?.to_string();
     let repository_id = number(&repo, "id", unreadable)?;
     let pull = api(

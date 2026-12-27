@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::support::tool_status;
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table;
 
 #[derive(Args)]
 pub struct ToolShowArgs {
@@ -127,8 +128,7 @@ impl ExecuteCore for ToolShowArgs {
         // A parameter schema, not a result set: keep every column even when
         // every parameter happens to share a type or be required.
         let mut table =
-            crate::output::common::table::build_table(&["NAME", "TYPE", "REQUIRED", "DESCRIPTION"])
-                .keep_all_columns();
+            table::build_table(&["NAME", "TYPE", "REQUIRED", "DESCRIPTION"]).keep_all_columns();
         for p in &tool.parameters {
             let req = tool_parameter_requirement(p.required, &p.name, constraints.as_ref());
             let description = if p.enum_values.is_empty() {

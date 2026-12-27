@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+use crate::output::common::sink;
 use crate::output::common::sink::{stderr_is_terminal, stdin_is_terminal};
 
 const INSTALL: &str = "orbit config browser-kit install";
@@ -93,7 +94,7 @@ fn interactive() -> bool {
 }
 
 fn operator_accepts(marker: &str) -> bool {
-    let mut stderr = crate::output::common::sink::stderr();
+    let mut stderr = sink::stderr();
     let asked = write!(
         stderr,
         "This repository has a web UI ({marker}). Install the headless browser kit workers \

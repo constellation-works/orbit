@@ -27,8 +27,10 @@ use crate::boundary::section_probe::{SECTIONS, SectionCost};
 use crate::boundary::{publish_checkpoint, slow_apply};
 use crate::claim::AdmissionCall;
 use crate::contract::*;
-use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
+use crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint;
+use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_io, bundle_lock_target};
 use crate::repository as store_records;
+use crate::repository::task_bundle::TaskBundleStoreV2;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 use crate::task::TaskV2Store;
 use crate::task::listing::listing_status_checkpoint;
@@ -61,7 +63,7 @@ const HOLD_ROUNDS: usize = 10;
 /// Handles used to inspect the durable rows and files at interrupted commit points.
 pub(super) struct TestPartition {
     pub(super) partition_dir: PathBuf,
-    pub(super) bundle_store: crate::repository::task_bundle::TaskBundleStoreV2,
+    pub(super) bundle_store: TaskBundleStoreV2,
     pub(super) store: Store,
     claims: crate::TaskCoordination,
 }
@@ -73,10 +75,7 @@ impl TestPartition {
             partition_dir: registry
                 .workspace_partition_dir(partition)
                 .expect("partition"),
-            bundle_store: crate::repository::task_bundle::TaskBundleStoreV2::new(
-                registry,
-                partition.into(),
-            ),
+            bundle_store: TaskBundleStoreV2::new(registry, partition.into()),
             store,
             claims: crate::TaskCoordination::new(boundary),
         }
@@ -1742,9 +1741,8 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
     writer.join().expect("completed document writer finishes");
 
     // Pause after the envelope rename while the bundle lock and journal remain.
-    let before_events =
-        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
-            .expect("read committed history before write");
+    let before_events = bundle_io::read_committed_events_at(&completed_bundle)
+        .expect("read committed history before write");
     let events_path = completed_bundle.join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let original_events = std::fs::read(&events_path).expect("read event bytes");
     let old_envelope =
@@ -1756,15 +1754,12 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
     let id = completed_archive.id.clone();
     let target = completed_bundle.clone();
     let writer = std::thread::spawn(move || {
-        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
-            target,
-            move || {
-                paused_tx.send(()).expect("signal finish checkpoint");
-                release
-                    .recv_timeout(HANDSHAKE_TIMEOUT)
-                    .expect("release finish checkpoint");
-            },
-        );
+        pending_finish_checkpoint::set(target, move || {
+            paused_tx.send(()).expect("signal finish checkpoint");
+            release
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("release finish checkpoint");
+        });
         tasks
             .update_task_document(
                 &id,
@@ -1795,8 +1790,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
         .write_all(&original_events)
         .expect("append unsettled events");
     let committed =
-        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
-            .expect("read committed prefix");
+        bundle_io::read_committed_events_at(&completed_bundle).expect("read committed prefix");
     assert_eq!(committed.len(), before_events.len());
     for variant in 0..4 {
         let page = run_compact_ready(variant);
@@ -1920,9 +1914,8 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
     events_file
         .write_all(&original_events)
         .expect("append unsettled events after failure");
-    let committed =
-        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
-            .expect("read prefix after failed sync");
+    let committed = bundle_io::read_committed_events_at(&completed_bundle)
+        .expect("read prefix after failed sync");
     assert_eq!(committed.len(), before_events.len());
     events_file
         .set_len(original_events.len() as u64)

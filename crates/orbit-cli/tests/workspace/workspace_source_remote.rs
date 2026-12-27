@@ -13,6 +13,8 @@ use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 const OLD_REMOTE: &str = "git@github.com:example/orbit.git";
 
 const NEW_REMOTE: &str = "ssh://github.com/example/orbit-renamed.git";
@@ -206,7 +208,7 @@ fn force_init_recovers_identity_with_an_unchanged_non_portable_origin() {
     ] {
         let home = tempdir().expect("home");
         let repo = tempdir().expect("repo");
-        crate::git_repo::SeededRepo::new(repo.path())
+        SeededRepo::new(repo.path())
             .host_default_branch()
             .no_commit()
             .build();
@@ -406,7 +408,7 @@ fn force_init_cannot_bind_first_origin_from_a_replica_or_foreign_owner() {
 fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
     let home = tempdir().expect("home");
     let repo = tempdir().expect("repo");
-    crate::git_repo::SeededRepo::new(repo.path())
+    SeededRepo::new(repo.path())
         .host_default_branch()
         .no_commit()
         .build();
@@ -545,7 +547,7 @@ fn owner_can_dry_run_apply_read_back_and_retry_source_remote_rebind() {
 fn credential_bearing_rebind_is_redacted_and_does_not_mutate() {
     let home = tempdir().expect("home");
     let repo = tempdir().expect("repo");
-    crate::git_repo::SeededRepo::new(repo.path())
+    SeededRepo::new(repo.path())
         .host_default_branch()
         .no_commit()
         .build();

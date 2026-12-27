@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 use crate::fixture_crew;
+use crate::git_repo::SeededRepo;
 use crate::routine_runs::RoutineRuns;
 
 const OWNER: &str = "gc-owner";
@@ -64,7 +65,7 @@ fn routine_breaker_refuses_an_owner_only_routine_naming_the_owner() {
     let home = temp.path().join("home");
     let replica_repo = temp.path().join("replica");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&replica_repo)
+    SeededRepo::new(&replica_repo)
         .readme("# replica breaker\n")
         .build();
     run_success(
@@ -133,10 +134,10 @@ fn replica_store_gc_prunes_the_local_store_and_does_not_contact_the_owner() {
     let owner_repo = temp.path().join("owner");
     let replica_repo = temp.path().join("replica");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&owner_repo)
+    SeededRepo::new(&owner_repo)
         .readme("# replica store gc\n")
         .build();
-    crate::git_repo::SeededRepo::new(&replica_repo)
+    SeededRepo::new(&replica_repo)
         .readme("# replica store gc\n")
         .build();
     run_success(
@@ -415,10 +416,10 @@ fn exercise_routine_settlement(assertion_failure: bool) {
     let owner_repo = temp.path().join("owner");
     let replica_repo = temp.path().join("replica");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&owner_repo)
+    SeededRepo::new(&owner_repo)
         .readme("# replica routines\n")
         .build();
-    crate::git_repo::SeededRepo::new(&replica_repo)
+    SeededRepo::new(&replica_repo)
         .readme("# replica routines\n")
         .build();
 
@@ -715,10 +716,10 @@ fn replica_auto_task_definition_mutations_refuse_without_changing_local_state() 
     let owner_repo = temp.path().join("owner");
     let replica_repo = temp.path().join("replica");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&owner_repo)
+    SeededRepo::new(&owner_repo)
         .readme("# replica routines\n")
         .build();
-    crate::git_repo::SeededRepo::new(&replica_repo)
+    SeededRepo::new(&replica_repo)
         .readme("# replica routines\n")
         .build();
 

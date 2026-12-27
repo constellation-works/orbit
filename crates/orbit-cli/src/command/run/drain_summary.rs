@@ -7,6 +7,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use super::format::{WaitingTaskFormatter, summarize_error_message, waiting_reason};
+use crate::output::common::color;
 use crate::output::common::timestamp::short_utc;
 
 /// Consecutive idle owner answers after which a pull drain says why it
@@ -261,7 +262,7 @@ fn approval_lines(report: &DrainApprovalReport, formatter: &WaitingTaskFormatter
     };
     let mut lines = vec![format!(
         "{} {} proposed task(s) moved to backlog{closed}; {} held{}",
-        crate::output::common::color::bold("Approved:"),
+        color::bold("Approved:"),
         report.approved_total,
         report.held_total,
         if report.held_by_reason.is_empty() {
@@ -310,7 +311,7 @@ fn throttle_line(
         .unwrap_or_default();
     format!(
         "{} {}{at}",
-        crate::output::common::color::bold("Throttled:"),
+        color::bold("Throttled:"),
         throttle.hold_reason()
     )
 }
@@ -330,7 +331,7 @@ pub(super) fn pass_refusal_line(pass: &DrainAdmissionPass) -> Option<String> {
     pass.admission_refusal.as_ref().map(|refusal| {
         format!(
             "{} {refusal} (last pass {})",
-            crate::output::common::color::bold("Requests held:"),
+            color::bold("Requests held:"),
             short_utc(pass.recorded_at)
         )
     })

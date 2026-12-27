@@ -26,6 +26,9 @@ use std::time::Duration;
 use tempfile::{TempDir, tempdir};
 use toml_edit::DocumentMut;
 
+use crate::child_guard::ChildGuard;
+use crate::git_repo::SeededRepo;
+
 const MCP_RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One machine with an external Orbit root and a single checkout registered
@@ -73,7 +76,7 @@ impl ExternalRootFixture {
 
     fn init_at(home_suffix: Option<&str>) -> Self {
         let fixture = Self::paths_at(home_suffix);
-        crate::git_repo::SeededRepo::new(&fixture.checkout).build();
+        SeededRepo::new(&fixture.checkout).build();
 
         fixture
             .orbit(
@@ -300,8 +303,8 @@ impl SharedRootCheckoutPairFixture {
         for directory in [&home, &elsewhere] {
             fs::create_dir_all(directory).expect("fixture directory");
         }
-        crate::git_repo::SeededRepo::new(&checkout_a).build();
-        crate::git_repo::SeededRepo::new(&checkout_b).build();
+        SeededRepo::new(&checkout_a).build();
+        SeededRepo::new(&checkout_b).build();
 
         let fixture = Self {
             _temp: temp,
@@ -403,8 +406,8 @@ impl RegisteredCheckoutPairFixture {
         let checkout_a = temp.path().join("checkout-a");
         let checkout_b = temp.path().join("checkout-b");
         fs::create_dir_all(&home).expect("fixture home");
-        crate::git_repo::SeededRepo::new(&checkout_a).build();
-        crate::git_repo::SeededRepo::new(&checkout_b).build();
+        SeededRepo::new(&checkout_a).build();
+        SeededRepo::new(&checkout_b).build();
 
         let fixture = Self {
             _temp: temp,
@@ -1304,8 +1307,7 @@ fn mcp_tool_result(home: &Path, cwd: &Path, args: &[String], tool: &str) -> Valu
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = crate::child_guard::ChildGuard::spawn(&mut command)
-        .expect("spawn the emitted orbit mcp serve");
+    let mut child = ChildGuard::spawn(&mut command).expect("spawn the emitted orbit mcp serve");
     let mut stdin = child.stdin.take().expect("server stdin");
     let stdout = child.stdout.take().expect("server stdout");
     let stderr = child.stderr.take().expect("server stderr");
@@ -1651,7 +1653,7 @@ fn emitted_external_root_launch_lists_tasks_without_inherited_orbit_root() {
 #[test]
 fn global_data_dir_refuses_workspace_setup_without_touching_home_config() {
     let fixture = ExternalRootFixture::paths_at(None);
-    crate::git_repo::SeededRepo::new(&fixture.home).build();
+    SeededRepo::new(&fixture.home).build();
     let global = fixture.home.join(".orbit");
     fs::create_dir_all(&global).expect("global Orbit directory");
     let config = fixture.home.join(".codex/config.toml");

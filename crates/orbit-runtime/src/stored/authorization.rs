@@ -29,6 +29,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::RESIDENT_CYCLE_JOB;
 
+use crate::base::managed_env;
 use crate::base::policy::{
     OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID,
 };
@@ -60,7 +61,7 @@ impl Stored {
 
     /// Routing hint for the nested client. Only the broker authenticates the run.
     pub fn env_names_resident_cycle(&self, env: &orbit_common::Env) -> bool {
-        crate::base::managed_env::managed_run_context_run_id_from_env(env)
+        managed_env::managed_run_context_run_id_from_env(env)
             .is_some_and(|run_id| self.is_resident_cycle_run(&run_id))
     }
 
@@ -73,10 +74,10 @@ impl Stored {
         let named = |value: Option<&std::ffi::OsStr>| {
             value
                 .and_then(std::ffi::OsStr::to_str)
-                .and_then(crate::base::managed_env::non_empty)
+                .and_then(managed_env::non_empty)
                 .is_some_and(|run_id| self.is_act_council_run(run_id))
         };
-        crate::base::managed_env::managed_dispatch_context_from_env(env)
+        managed_env::managed_dispatch_context_from_env(env)
             && (named(env.orbit_run_id()) || named(env.orbit_session_id()))
     }
 

@@ -19,7 +19,8 @@ use crate::migrate::task::publish::{PendingWriteStage, publish_task_snapshot_inn
 use crate::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationInspectRequest,
     PublicationLastSuccess, PublicationPublishOutcome, PublicationPublishRequest,
-    PublicationPublishStatus, ScannerFailureBehavior, inspect_publication, publish_task_snapshot,
+    PublicationPublishStatus, ScannerFailureBehavior, inspect, inspect_publication,
+    publish_task_snapshot,
 };
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore};
 
@@ -186,7 +187,7 @@ fn inspect_with_swapped_envelope(
     let preserved = fixture
         .cache
         .join(format!("checked-envelope-{cache_name}.yaml"));
-    crate::migrate::task::inspect::set_snapshot_open_hook(move |path| {
+    inspect::set_snapshot_open_hook(move |path| {
         fs::rename(path, &preserved).expect("preserve pre-checked envelope");
         swap(path);
     });

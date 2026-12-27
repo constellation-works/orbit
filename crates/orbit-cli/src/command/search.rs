@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table;
 
 pub struct SearchCommand {
     pub query: Invocation<SearchVerb>,
@@ -158,7 +159,7 @@ fn render(value: &Value) -> CommandOut {
         .into())
 }
 
-fn search_table(results: &[Value]) -> crate::output::common::table::Table {
+fn search_table(results: &[Value]) -> table::Table {
     use crate::output::common::table::{Column, Table};
     // A federated query labels every hit; a single-workspace one labels none,
     // so the column appears exactly when it carries information [ORB-11027].

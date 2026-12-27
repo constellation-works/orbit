@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use crate::context::{RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{
     git_command_success, git_output, git_output_exact_paths, git_output_paths,
 };
@@ -339,7 +340,7 @@ pub fn validate_claim_new_paths(
         // Refuse candidate symlinks and gitlinks even when the owner's
         // worktree has not checked out this commit. Inspect the immutable
         // Git tree mode, including replacements of existing tracked files.
-        let entry = crate::executor::automation::vcs::git::git_output(
+        let entry = git::git_output(
             process_env,
             workspace_path,
             &["--literal-pathspecs", "ls-tree", candidate, "--", path],

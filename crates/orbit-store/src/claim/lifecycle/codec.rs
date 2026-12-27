@@ -1,6 +1,8 @@
 use orbit_common::OrbitError;
 use serde::Serialize;
 
+#[cfg(test)]
+use crate::boundary::section_probe::STATE_DECODES;
 use crate::contract::{ClaimInspection, TaskCoordinationRow};
 
 pub(crate) const CLAIM: &str = "distributed-execution-claim-v1";
@@ -77,7 +79,7 @@ pub(in crate::claim) fn decode<T: serde::de::DeserializeOwned>(
 /// decode goes through here, so a test can count what one section decodes.
 pub(in crate::claim) fn decode_state(value: &str) -> Result<ClaimInspection, OrbitError> {
     #[cfg(test)]
-    crate::boundary::section_probe::STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
+    STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
     decode(value)
 }
 

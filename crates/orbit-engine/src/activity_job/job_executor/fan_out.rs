@@ -1,4 +1,5 @@
 use super::*;
+use crate::activity_job::cli_runner;
 
 /// Upper bound on rendered `fan_out.items`; see [`run_fan_out`].
 const MAX_FAN_OUT_ITEMS: usize = 256;
@@ -71,8 +72,7 @@ pub(super) fn run_fan_out(
                 // the same value; `base_input` will be moved into worker_ctx
                 // below and is no longer accessible afterwards.
                 let worker_task_id =
-                    crate::activity_job::cli_runner::task_id_from_input(&base_input)
-                        .map(str::to_string);
+                    cli_runner::task_id_from_input(&base_input).map(str::to_string);
                 emit_job_event_lossy(
                     &audit,
                     worker_task_id.as_deref(),

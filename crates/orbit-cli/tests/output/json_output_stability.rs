@@ -22,6 +22,8 @@ use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
 
+use crate::git_repo::WorkCheckout;
+
 /// Commands with a `--json` flag whose output must not shift. Each is a list
 /// or detail command that renders through a different code path.
 const JSON_COMMANDS: &[&[&str]] = &[&["task", "list"], &["tool", "list"], &["config", "show"]];
@@ -33,7 +35,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let checkout = crate::git_repo::WorkCheckout::new();
+    let checkout = WorkCheckout::new();
     Fixture {
         _temp: checkout.temp,
         home: checkout.home,
@@ -113,7 +115,7 @@ fn json_flag_output_is_untouched_by_the_global_format_machinery() {
 /// from its own empty workspace, not the enclosing checkout's config.
 #[test]
 fn shared_checkout_does_not_inherit_config_when_tempdir_is_nested_in_checkout() {
-    let checkout = crate::git_repo::WorkCheckout::new_in(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let checkout = WorkCheckout::new_in(Path::new(env!("CARGO_MANIFEST_DIR")));
     assert_eq!(
         run(
             &checkout.home,

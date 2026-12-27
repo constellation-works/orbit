@@ -1,5 +1,6 @@
 use super::FIXTURE_STEP_DEADLINE;
 use crate::env_vars;
+use crate::process::{BoundedRunError, identity};
 
 /// A `ps` run from a test: its output, or why the sandbox refused to start it.
 #[derive(Debug)]
@@ -144,7 +145,7 @@ pub fn harden_dir(_path: &std::path::Path) {}
 /// the code under test. The message carries the probe error so the skip is
 /// attributable from a log line.
 pub fn start_identity_probe_blocker() -> Option<String> {
-    crate::process::identity::self_start_identity_probe_blocker()
+    identity::self_start_identity_probe_blocker()
 }
 
 /// Run `ps -o lstart= -p <pid>` under the UTC / C locale that persisted owner
@@ -183,8 +184,8 @@ fn ps_field_utc(pid: u32, field: &str) -> PsRun {
             stdout: captured.stdout,
             stderr: captured.stderr,
         }),
-        Err(crate::process::BoundedRunError::Spawn(error)) => Err(error),
-        Err(crate::process::BoundedRunError::Run(error)) => panic!("run ps: {error}"),
+        Err(BoundedRunError::Spawn(error)) => Err(error),
+        Err(BoundedRunError::Run(error)) => panic!("run ps: {error}"),
     };
     super::classify_ps(spawned)
 }

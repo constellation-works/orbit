@@ -1,4 +1,5 @@
 use super::*;
+use crate::plugin::schema;
 
 /// Read `<root>/plugin.yaml`, validate its structure, resolve schema `$ref`s
 /// inside the root, and locate the backend command.
@@ -398,7 +399,7 @@ fn resolve_config_section(
         })
         .unwrap_or_default();
     if let Some(schema) = &schema {
-        let compiled = crate::plugin::schema::compile_validator(schema).map_err(|error| {
+        let compiled = schema::compile_validator(schema).map_err(|error| {
             PluginManifestError::new(
                 "spec.config.schema",
                 format!("is not a compilable JSON Schema: {error}"),

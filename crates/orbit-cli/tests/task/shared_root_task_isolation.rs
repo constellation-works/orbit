@@ -8,6 +8,8 @@ use std::fs;
 use std::path::Path;
 use tempfile::{tempdir, tempdir_in};
 
+use crate::git_repo::SeededRepo;
+
 #[test]
 fn shared_explicit_root_keeps_task_bundles_isolated_by_selected_workspace() {
     let temp = tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
@@ -19,12 +21,8 @@ fn shared_explicit_root_keeps_task_bundles_isolated_by_selected_workspace() {
     for directory in [&home, &elsewhere] {
         fs::create_dir_all(directory).expect("fixture directory");
     }
-    crate::git_repo::SeededRepo::new(&alpha_repo)
-        .host_default_branch()
-        .build();
-    crate::git_repo::SeededRepo::new(&beta_repo)
-        .host_default_branch()
-        .build();
+    SeededRepo::new(&alpha_repo).host_default_branch().build();
+    SeededRepo::new(&beta_repo).host_default_branch().build();
     let root_arg = root.to_str().expect("utf8 root");
 
     run_orbit(
@@ -203,9 +201,7 @@ fn non_orb_task_accepts_valid_foreign_prefix_relation() {
     let root = temp.path().join("shared-root");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("fixture home");
-    crate::git_repo::SeededRepo::new(&repo)
-        .host_default_branch()
-        .build();
+    SeededRepo::new(&repo).host_default_branch().build();
     let root_arg = root.to_str().expect("utf8 root");
 
     run_orbit(

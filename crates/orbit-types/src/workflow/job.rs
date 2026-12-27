@@ -5,7 +5,7 @@ use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
 use crate::identity::OrbitId;
-use crate::workflow::JobRunStateError;
+use crate::workflow::{JobRunStateError, StepFailureCode};
 
 /// Shipped delivery leaf that publishes a task through a pull request.
 pub const TASK_PR_PIPELINE_JOB: &str = "task_pr_pipeline";
@@ -548,11 +548,9 @@ impl JobRunStep {
     /// record written before the typed field existed.
     #[must_use]
     pub fn typed_failure_code(&self) -> Option<crate::workflow::StepFailureCode> {
-        self.failure_code.clone().or_else(|| {
-            self.error_code
-                .as_deref()
-                .map(crate::workflow::StepFailureCode::parse)
-        })
+        self.failure_code
+            .clone()
+            .or_else(|| self.error_code.as_deref().map(StepFailureCode::parse))
     }
 
     /// [`Self::typed_failure_code`], with a code-less record written before
@@ -564,7 +562,7 @@ impl JobRunStep {
     pub fn failure_code_with_legacy_markers(&self) -> Option<crate::workflow::StepFailureCode> {
         self.typed_failure_code().or_else(|| {
             crate::workflow::is_image_not_seen(None, self.error_message.as_deref())
-                .then_some(crate::workflow::StepFailureCode::ImageNotSeen)
+                .then_some(StepFailureCode::ImageNotSeen)
         })
     }
 }

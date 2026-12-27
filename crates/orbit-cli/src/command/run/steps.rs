@@ -11,6 +11,7 @@ use super::format::{
 };
 use crate::command::{CommandOut, Payload};
 use crate::output::common::color::Domain;
+use crate::output::common::{color, table};
 
 pub(crate) use orbit_core::app::run::RunRead;
 pub(crate) use orbit_core::app::run::{
@@ -206,7 +207,7 @@ pub(crate) fn activity_provenance_lines(
         .collect()
 }
 
-pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::common::table::Table {
+pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> table::Table {
     use crate::output::common::table::{Column, Table};
     // `orbit run show <run_id> -s <step>` prints one step's untruncated record.
     let mut columns = vec![
@@ -232,7 +233,7 @@ pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::comm
             // zero-based in `--json`.
             Cell::new(step.step_index + 1),
             Cell::new(&step.target_id),
-            crate::output::common::color::cell(&step.state, Domain::JobState),
+            color::cell(&step.state, Domain::JobState),
             Cell::new(format_duration(step.duration_ms)),
             Cell::new(step.error_code.as_deref().unwrap_or("-")),
             Cell::new(summarize_error_message(step.error_message.as_deref())),

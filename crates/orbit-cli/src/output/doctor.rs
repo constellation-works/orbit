@@ -12,6 +12,7 @@ use orbit_types::policy::DEFAULT_POLICY_NAME;
 use orbit_types::telemetry::incident::DOCTOR_FINDINGS_MESSAGE_PREFIX;
 use serde_json::{Value, json};
 
+use crate::output::common::color;
 use crate::output::common::color::{Domain, Role};
 use crate::output::common::payload::{Block, CommandOutput, Payload};
 use crate::output::common::sink::OutputMode;
@@ -223,7 +224,7 @@ pub(crate) fn report_output(
         for row in &results {
             table.add_row(vec![
                 Cell::new(&row.check_name),
-                crate::output::common::color::cell(status_label(row.status), Domain::DoctorStatus),
+                color::cell(status_label(row.status), Domain::DoctorStatus),
                 Cell::new(human_detail(row).replace('\n', " | ")),
             ]);
         }
@@ -231,7 +232,7 @@ pub(crate) fn report_output(
         blocks.push(findings_block(results.clone()));
 
         if failures == 0 && warnings == 0 {
-            let healthy_notice = crate::output::common::color::text("Workspace healthy.", Role::Ok);
+            let healthy_notice = color::text("Workspace healthy.", Role::Ok);
             blocks.push(Block::custom(move |sink| {
                 eprintln!("{}", sink.wrap_prose(&healthy_notice));
             }));

@@ -84,6 +84,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use super::v2_runtime::{build_writer_and_sinks, job_asset, workspace_root};
+use crate::v2_worktree_lifecycle::preparation;
 use checkout::{
     Fixture, advance_remote_branch, commit_local, delete_remote_branch, git, merge_remote_head,
     open_pr_files, path_str, remote_ref,
@@ -6522,7 +6523,7 @@ fn recovered_conflict_base_churn_holds_and_preserves_candidate() {
     isolated(
         "recovered_conflict_base_churn_holds_and_preserves_candidate",
         |_| {
-            crate::v2_worktree_lifecycle::preparation::recovered_conflict_base_churn_holds_and_preserves_candidate();
+            preparation::recovered_conflict_base_churn_holds_and_preserves_candidate();
         },
     );
 }

@@ -29,6 +29,7 @@ use std::time::Duration;
 use super::identity::{Access, CompatibilityIdentity};
 use super::paths::validated_generation_root;
 use super::refusal;
+use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 const PARTICIPANTS_DIR: &str = ".generation-participants";
@@ -209,7 +210,7 @@ impl Drop for PendingClaim {
             hook();
         }
         let _ = self.file.set_len(0);
-        let _ = crate::fs::io::sync_file_data(&self.file);
+        let _ = io::sync_file_data(&self.file);
         let _ = FileExt::unlock(&self.file);
     }
 }
@@ -262,7 +263,7 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     if !dir.starts_with(&root) {
         return None;
     }
-    crate::fs::io::create_private_dir_all(&dir).ok()?;
+    io::create_private_dir_all(&dir).ok()?;
     let _ = live_participants(&root, None, true);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).ok()?;
@@ -277,12 +278,12 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     // then renamed into place: no collector sees it unlocked.
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
-    let mut file = crate::fs::io::open_private_file(&staged, &mut options).ok()?;
+    let mut file = io::open_private_file(&staged, &mut options).ok()?;
     let registered = (|| {
         FileExt::try_lock_exclusive(&file).ok()?;
         let encoded = serde_json::to_vec(record).ok()?;
         file.write_all(&encoded).ok()?;
-        crate::fs::io::sync_file_data(&file).ok()?;
+        io::sync_file_data(&file).ok()?;
         std::fs::rename(&staged, &path).ok()?;
         Some(Registration {
             file: file.try_clone().ok()?,
@@ -338,7 +339,7 @@ pub(super) fn live_participants(
             }
             Some(RELEASING_EXTENSION) if collect => {
                 // Renamed while locked, so an unlocked one has been released.
-                if let Ok(file) = crate::fs::io::open_read_only_no_follow(&path)
+                if let Ok(file) = io::open_read_only_no_follow(&path)
                     && FileExt::try_lock_shared(&file).is_ok()
                 {
                     let _ = FileExt::unlock(&file);
@@ -351,7 +352,7 @@ pub(super) fn live_participants(
         if except.is_some_and(|own| own.path == path) {
             continue;
         }
-        let Ok(mut file) = crate::fs::io::open_read_only_no_follow(&path) else {
+        let Ok(mut file) = io::open_read_only_no_follow(&path) else {
             continue;
         };
         if FileExt::try_lock_shared(&file).is_ok() {
@@ -428,7 +429,7 @@ pub fn observe_participants(root: &Path) -> ParticipantLookup {
         let Some(registration) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
-        let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
+        let mut file = match io::open_read_only_no_follow(&path) {
             Ok(file) => file,
             // Withdrawn between the listing and the open.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -491,7 +492,7 @@ pub(super) fn releasing(root: &Path) -> bool {
         let path = entry.path();
         path.starts_with(&dir)
             && path.extension().and_then(|ext| ext.to_str()) == Some(RELEASING_EXTENSION)
-            && crate::fs::io::open_read_only_no_follow(&path)
+            && io::open_read_only_no_follow(&path)
                 .is_ok_and(|file| FileExt::try_lock_shared(&file).is_err())
     })
 }
@@ -508,7 +509,7 @@ pub(super) fn collect_abandoned_stage(path: &Path) {
     if !abandoned {
         return;
     }
-    let Ok(file) = crate::fs::io::open_read_only_no_follow(path) else {
+    let Ok(file) = io::open_read_only_no_follow(path) else {
         return;
     };
     if FileExt::try_lock_shared(&file).is_ok() {
@@ -543,7 +544,7 @@ pub(super) fn claim_pending(
     }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    let mut file = crate::fs::io::open_private_file(&path, &mut options).map_err(|error| {
+    let mut file = io::open_private_file(&path, &mut options).map_err(|error| {
         refusal::upgrade_admission_refusal(
             UpgradeAdmissionRefusalKind::Other,
             format!("cannot record the pending generation switch: {error}"),
@@ -578,7 +579,7 @@ pub(super) fn claim_pending(
     file.set_len(encoded.len() as u64).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    crate::fs::io::sync_file_data(&file).map_err(|error| {
+    io::sync_file_data(&file).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
     Ok(claim)
@@ -600,7 +601,7 @@ pub(super) fn observe_pending_switch(root: &Path) -> Result<Option<PendingSwitch
     if !path.starts_with(&root) {
         return Err("the pending record path escapes the root".to_string());
     }
-    let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
+    let mut file = match io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("the pending record cannot be opened: {error}")),

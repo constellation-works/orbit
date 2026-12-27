@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::host::ServerMcpHost;
+use crate::command::task::support;
 
 impl McpHost for ServerMcpHost {
     fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
@@ -182,5 +183,5 @@ pub(super) fn execute_core_tool(
         },
     )?
     .into_value()?;
-    crate::command::task::support::attach_bound_workspace_identity(name, &input, owner, output)
+    support::attach_bound_workspace_identity(name, &input, owner, output)
 }

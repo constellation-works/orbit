@@ -2,9 +2,12 @@ use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, IMPLEMENT_ONE_STEP_ID};
 
 use super::reviewer::ReviewerInvocation;
 use super::*;
+use crate::activity_job::dispatcher;
+use crate::activity_job::dispatcher::DispatchOutcome;
 use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use crate::executor::automation::vcs::check_named_base_ci_tests;
+use crate::executor::automation::vcs;
+use crate::executor::automation::vcs::{ImplementerLane, check_named_base_ci_tests};
 
 /// Run-input keys the executor owns and hands every nested target of the
 /// step they belong to unchanged: a final-recovery `resume`'s context and a
@@ -27,7 +30,7 @@ const CONTRACT_CORRECTION_VALUE_BYTES: usize = 4_096;
 
 /// One dispatch of the step's activity.
 struct Dispatched {
-    outcome: crate::activity_job::dispatcher::DispatchOutcome,
+    outcome: DispatchOutcome,
     timed_out: bool,
     /// The dispatch was the reviewer of an admitted attempt.
     reviewer: bool,
@@ -38,12 +41,12 @@ struct Dispatched {
 enum ContractCorrection {
     /// A successful response: its fields overlay the original's.
     Accepted {
-        outcome: crate::activity_job::dispatcher::DispatchOutcome,
+        outcome: DispatchOutcome,
         input: Value,
     },
     /// A response that is not successful: the original refusal stands.
     Refused {
-        outcome: crate::activity_job::dispatcher::DispatchOutcome,
+        outcome: DispatchOutcome,
         input: Value,
     },
 }
@@ -225,7 +228,7 @@ pub(super) fn run_target(
         && matches!(dispatched_spec, ActivityV2Spec::AgentLoop(_))
         && is_implementer_step(step, t)
     {
-        match crate::executor::automation::vcs::require_implementer_no_diff_artifacts(
+        match vcs::require_implementer_no_diff_artifacts(
             ctx.host,
             &dispatched_input,
             &dispatch.output,
@@ -420,7 +423,7 @@ fn review_report_request(
 fn hold_failed_reviewer_for_evidence(
     ctx: &ExecCtx<'_, impl ReviewGate + ?Sized>,
     input: &Value,
-    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+    dispatch: &mut DispatchOutcome,
 ) {
     if dispatch.success {
         return;
@@ -594,7 +597,7 @@ fn correct_implementer_contract(
     ctx: &ExecCtx<'_>,
     spec: &ActivityV2Spec,
     input: &Value,
-    first: &crate::activity_job::dispatcher::DispatchOutcome,
+    first: &DispatchOutcome,
 ) -> Option<ContractCorrection> {
     if !first.success
         || input.get(CONTRACT_CORRECTION_KEY).is_some()
@@ -729,25 +732,19 @@ fn accept_implementer_deferral(
     input: &Value,
     success: bool,
     message: Option<String>,
-    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+    dispatch: &mut DispatchOutcome,
 ) -> (bool, Option<String>) {
     if !success || !is_implementer_step(step, target) {
         return (success, message);
     }
-    let lane = crate::executor::automation::vcs::ImplementerLane {
+    let lane = ImplementerLane {
         provider: dispatch
             .invocation
             .as_ref()
             .map(|invocation| invocation.provider.as_str()),
         fs_profile: target.fs_profile.as_deref(),
     };
-    match crate::executor::automation::vcs::accept_implementer_deferral(
-        ctx.host,
-        &ctx.run_id,
-        input,
-        &dispatch.output,
-        &lane,
-    ) {
+    match vcs::accept_implementer_deferral(ctx.host, &ctx.run_id, input, &dispatch.output, &lane) {
         Ok(Some(record)) => {
             if let (Some(output), Ok(record)) = (
                 dispatch.output.as_object_mut(),
@@ -773,17 +770,12 @@ fn accept_implementer_owed_criteria(
     input: &Value,
     success: bool,
     message: Option<String>,
-    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+    dispatch: &mut DispatchOutcome,
 ) -> (bool, Option<String>) {
     if !success || !is_implementer_step(step, target) {
         return (success, message);
     }
-    match crate::executor::automation::vcs::accept_implementer_owed_criteria(
-        ctx.host,
-        &ctx.run_id,
-        input,
-        &dispatch.output,
-    ) {
+    match vcs::accept_implementer_owed_criteria(ctx.host, &ctx.run_id, input, &dispatch.output) {
         Ok(Some(owed)) => {
             if let (Some(output), Ok(owed)) =
                 (dispatch.output.as_object_mut(), serde_json::to_value(owed))
@@ -808,17 +800,12 @@ fn record_implementer_unmet_criteria(
     input: &Value,
     success: bool,
     message: Option<String>,
-    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+    dispatch: &mut DispatchOutcome,
 ) -> (bool, Option<String>) {
     if !success || !is_implementer_step(step, target) {
         return (success, message);
     }
-    match crate::executor::automation::vcs::record_implementer_unmet_criteria(
-        ctx.host,
-        &ctx.run_id,
-        input,
-        &dispatch.output,
-    ) {
+    match vcs::record_implementer_unmet_criteria(ctx.host, &ctx.run_id, input, &dispatch.output) {
         Ok(Some(unmet)) => {
             if let (Some(output), Ok(unmet)) =
                 (dispatch.output.as_object_mut(), serde_json::to_value(unmet))
@@ -906,7 +893,7 @@ pub(super) fn persist_dispatch_invocation(
     ctx: &ExecCtx<'_, impl Recovery + ?Sized>,
     step_id: &str,
     input: &Value,
-    dispatch: &crate::activity_job::dispatcher::DispatchOutcome,
+    dispatch: &DispatchOutcome,
 ) {
     let Some(invocation) = dispatch.invocation.as_ref() else {
         return;
@@ -935,8 +922,7 @@ pub(super) fn crew_overridden_spec(
     // Crew selection precedes dispatch. A stateful pool draw needs the same
     // executing identity here that dispatch supplies when `run_id` names a
     // different, originating run (such as a failed follower claim).
-    let rendered_input =
-        crate::activity_job::dispatcher::inject_run_id(rendered_input, &ctx.run_id);
+    let rendered_input = dispatcher::inject_run_id(rendered_input, &ctx.run_id);
     let Some(resolved) = resolve_crew_settings(ctx.host, inline_spec, &rendered_input, &ctx.input)?
     else {
         return Ok(None);

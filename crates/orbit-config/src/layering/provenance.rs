@@ -12,7 +12,7 @@ use super::{
 };
 use crate::config_document;
 use crate::crew_defaults::builtin_default_crews;
-use crate::registry::ConfigSnapshot;
+use crate::registry::{AdmissionScope, AutoConcurrencyMemoryThreshold, ConfigSnapshot};
 use crate::resolved::{ResolvedConfig, crews_from_raw};
 
 /// What a key resolves to when neither file sets it.
@@ -41,9 +41,8 @@ impl BelowFiles {
                 env_default,
                 crate::registry::AdmissionOptions {
                     require_default_crew: false,
-                    auto_memory_threshold:
-                        crate::registry::AutoConcurrencyMemoryThreshold::EffectiveLayer,
-                    scope: crate::registry::AdmissionScope::Layered,
+                    auto_memory_threshold: AutoConcurrencyMemoryThreshold::EffectiveLayer,
+                    scope: AdmissionScope::Layered,
                     acts_crews: None,
                 },
             )

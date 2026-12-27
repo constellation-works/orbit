@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
 
+use crate::builtin::orbit;
 use crate::{OrbitBuiltinAction, Tool, ToolContext};
 
 pub struct OrbitPipelineWaitTool;
@@ -46,6 +47,6 @@ impl Tool for OrbitPipelineWaitTool {
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
-        crate::builtin::orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
+        orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineWait)
     }
 }

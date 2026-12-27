@@ -11,6 +11,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use tempfile::tempdir;
 
+use crate::isolated_cli_fixture::Fixture;
+
 const SOURCE_REMOTE: &str = "ssh://source.test/orbit.git";
 
 const PUBLICATION_REMOTE: &str = "ssh://publication.test/orbit-tasks.git";
@@ -781,7 +783,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     if !crate::review_after_landing_cli::in_isolated_child(TEST) {
         return;
     }
-    let fixture = crate::isolated_cli_fixture::Fixture::new();
+    let fixture = Fixture::new();
     configure_git(&fixture.repo);
     fs::write(fixture.repo.join("candidate.txt"), "before\n").unwrap();
     git(&fixture.repo, &["add", "candidate.txt"]);

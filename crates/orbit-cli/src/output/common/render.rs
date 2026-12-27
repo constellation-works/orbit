@@ -22,6 +22,7 @@ use std::io::Write;
 
 use crate::output::common::payload::{Block, CommandOutput, View};
 use crate::output::common::sink::{OutputMode, OutputSink};
+use crate::output::common::{json, pipe};
 
 /// Project a command's output into the resolved mode and write it to stdout.
 ///
@@ -129,7 +130,7 @@ fn block_notices(view: &View, document_dropped: bool) -> Vec<&str> {
 
 /// One document, pretty-printed only for a human (spec §3).
 fn emit_json(doc: &Value, pretty: bool) -> Result<(), OrbitError> {
-    crate::output::common::json::print_with_format(doc, pretty)
+    json::print_with_format(doc, pretty)
 }
 
 /// One complete JSON value per line, flushed per record (spec §3).
@@ -141,15 +142,15 @@ fn emit_json(doc: &Value, pretty: bool) -> Result<(), OrbitError> {
 fn emit_ndjson(doc: &Value) -> Result<(), OrbitError> {
     let mut stdout = std::io::stdout().lock();
     for record in ndjson_records(doc) {
-        let line = crate::output::common::json::render(record, false)?;
+        let line = json::render(record, false)?;
         match writeln!(stdout, "{line}") {
             Ok(()) => {}
-            Err(err) if crate::output::common::pipe::is_broken_pipe(&err) => return Ok(()),
+            Err(err) if pipe::is_broken_pipe(&err) => return Ok(()),
             Err(err) => return Err(write_error(err)),
         }
         match stdout.flush() {
             Ok(()) => {}
-            Err(err) if crate::output::common::pipe::is_broken_pipe(&err) => return Ok(()),
+            Err(err) if pipe::is_broken_pipe(&err) => return Ok(()),
             Err(err) => return Err(write_error(err)),
         }
     }

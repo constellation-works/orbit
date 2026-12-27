@@ -6,7 +6,11 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::host::forge;
 use crate::host::forge::task_forge_gh_request;
+#[cfg(unix)]
+use crate::host::forge::{BaseBranchChecks, BaseMergeInspection};
 use crate::host::forge::{GhTaskPrForge, PullRequestMergeOutcome, ReviewDelivery, TaskPrForge};
 
 #[test]
@@ -213,10 +217,7 @@ fn merge_permission_refusal_stays_refused() {
 /// classic protection and no rulesets, so it requires no checks. `nodes` is
 /// the tip commit's rollup contexts, or `null` for no rollup.
 #[cfg(unix)]
-fn base_checks_with_fake_gh(
-    scratch: &std::path::Path,
-    nodes: &str,
-) -> Option<crate::host::forge::BaseBranchChecks> {
+fn base_checks_with_fake_gh(scratch: &std::path::Path, nodes: &str) -> Option<BaseBranchChecks> {
     use std::os::unix::fs::PermissionsExt;
 
     let tip = "b".repeat(40);
@@ -329,11 +330,10 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
         ));
         let env = orbit_common::Env::from_vars(vars);
 
-        let inspected =
-            crate::host::forge::inspect_base_merge(&env, scratch, &head, &base).unwrap();
+        let inspected = forge::inspect_base_merge(&env, scratch, &head, &base).unwrap();
         assert_eq!(
             inspected,
-            crate::host::forge::BaseMergeInspection::Clean {
+            BaseMergeInspection::Clean {
                 merged_tree: "c".repeat(40),
             }
         );
@@ -343,7 +343,7 @@ fn refresh_git_children_receive_sanitized_env_without_secrets_or_git_overrides()
             .unwrap();
         assert!(matches!(
             outcome,
-            crate::host::forge::PullRequestRefreshOutcome::Refused { .. }
+            forge::PullRequestRefreshOutcome::Refused { .. }
         ));
 
         let direct = orbit_common::fs::git::run_git_within(

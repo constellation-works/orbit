@@ -14,14 +14,15 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use super::title::FRICTION_TITLE_MAX_CHARS;
 use crate::governance::operation::{
     CliArgKind, CliBinding, CliHelp, Description, Effect, NounSpec, OperationSpec, ParamSpec,
-    ParamType, RETIRED_AGENT_FIELD, Redaction, UnknownFields, operation_registry,
+    ParamType, RETIRED_AGENT_FIELD, Redaction, ToolOnlyRegistration, UnknownFields,
+    operation_registry,
 };
 
 /// The friction noun.
 pub const FRICTION: NounSpec<FrictionVerb> = NounSpec {
     cli_name: "friction",
     tool_prefix: "orbit.friction",
-    tool_only_registration: crate::governance::operation::ToolOnlyRegistration::Inactive,
+    tool_only_registration: ToolOnlyRegistration::Inactive,
     cli_about: "Report, list, and triage friction records",
     audit_target_type: "friction",
     audit_target_param: "id",

@@ -19,6 +19,7 @@ use crate::activity_job::cli_runner::envelope::{
     parse_cli_invocation_trace_from, parse_cli_response_result_from,
 };
 use crate::activity_job::cli_runner::orchestrator::limit::{record_limit, record_usage_windows};
+use crate::activity_job::cli_runner::orchestrator::{continuation, response_correction};
 use crate::activity_job::cli_runner::response_diagnostics::bounded_diagnostic;
 use crate::activity_job::cli_runner::spawn_diagnostics::linux_bwrap_failed_write_diagnostic;
 use crate::activity_job::cli_runner::stdout_preview::{
@@ -42,8 +43,8 @@ const ORBIT_OWNED_STEP_OUTPUT_KEYS: &[&str] = &[
     "build_budget_waits",
     "timed_out",
     "stalled",
-    crate::activity_job::cli_runner::orchestrator::continuation::REQUEST_OUTPUT_KEY,
-    crate::activity_job::cli_runner::orchestrator::response_correction::REQUEST_OUTPUT_KEY,
+    continuation::REQUEST_OUTPUT_KEY,
+    response_correction::REQUEST_OUTPUT_KEY,
     "print_timeout_ms",
     "effective_deadline_ms",
     "response_result_fields",
@@ -517,7 +518,7 @@ where
     if spec.incomplete_continuation.is_some() {
         insert_orbit_owned_output(
             &mut output,
-            crate::activity_job::cli_runner::orchestrator::continuation::REQUEST_OUTPUT_KEY,
+            continuation::REQUEST_OUTPUT_KEY,
             continuation_request.map_or(
                 Value::Null,
                 |request| serde_json::json!({ "remaining_work": request.remaining_work }),
@@ -527,7 +528,7 @@ where
     if spec.response_correction.is_some() {
         insert_orbit_owned_output(
             &mut output,
-            crate::activity_job::cli_runner::orchestrator::response_correction::REQUEST_OUTPUT_KEY,
+            response_correction::REQUEST_OUTPUT_KEY,
             response_correction_request.unwrap_or(Value::Null),
         );
     }

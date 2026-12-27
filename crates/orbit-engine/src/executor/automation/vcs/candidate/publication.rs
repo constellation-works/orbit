@@ -563,20 +563,10 @@ fn push_decision(
     ]);
     let fetch_refs: Vec<&str> = fetch_args.iter().map(String::as_str).collect();
     git_success(process_env, workspace_path, &fetch_refs)?;
-    if crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        remote_sha,
-        local_sha,
-    )? {
+    if git::is_ancestor(process_env, workspace_path, remote_sha, local_sha)? {
         return Ok(PushDecision::FastForward);
     }
-    if crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        local_sha,
-        remote_sha,
-    )? {
+    if git::is_ancestor(process_env, workspace_path, local_sha, remote_sha)? {
         return Ok(PushDecision::RemoteAhead);
     }
     Ok(PushDecision::Diverged)
@@ -688,12 +678,7 @@ fn repair_commits(
     lease: &str,
     local_sha: &str,
 ) -> Result<Option<Vec<String>>, OrbitError> {
-    if !crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        lease,
-        local_sha,
-    )? {
+    if !git::is_ancestor(process_env, workspace_path, lease, local_sha)? {
         return Ok(None);
     }
     let listed = git_output(
@@ -756,12 +741,7 @@ fn merge_commit_on_base(
         return Ok(false);
     }
     let remote_base = format!("refs/remotes/origin/{base}");
-    crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        merge_commit,
-        &remote_base,
-    )
+    git::is_ancestor(process_env, workspace_path, merge_commit, &remote_base)
 }
 
 /// Push `local_sha` to the evidence-hold ref, then to the durable candidate

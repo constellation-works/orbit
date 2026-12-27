@@ -16,6 +16,7 @@ mod selection;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
+use crate::repository::task_index::TaskRegistryStore;
 
 pub(crate) use admission::active_claim_reason;
 pub use admission::{AdmissionCall, admission_refusal};
@@ -47,7 +48,7 @@ impl TaskCoordination {
     /// Open the commit boundary and execution claims of one partition.
     pub fn open(
         store: crate::Store,
-        registry: crate::repository::task_index::TaskRegistryStore,
+        registry: TaskRegistryStore,
         workspace_id: String,
     ) -> Result<Self, orbit_common::OrbitError> {
         Ok(Self::new(Arc::new(TaskCommitBoundary::new_with_checks(

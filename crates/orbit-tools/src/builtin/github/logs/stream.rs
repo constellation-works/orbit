@@ -7,8 +7,8 @@ use serde_json::Value;
 use super::selection::*;
 use crate::builtin::github::log_cache::{LogCache, LogCacheKey, RedactedLog};
 use crate::builtin::github::throttle::{check_read_result, throttle_of};
-use crate::builtin::github::without_attempt_suffix;
 use crate::builtin::github::{LogSelection, StreamedLog, StreamedLogCollector};
+use crate::builtin::github::{MAX_CHECKOUT_LOG_SCAN_BYTES, without_attempt_suffix};
 
 /// Why one fallback job read produced no log.
 pub(super) enum JobLogFailure {
@@ -192,7 +192,7 @@ pub(super) fn stream_log_source(
                     return Ok((collector.finish(), source));
                 }
                 source_bytes += read;
-                if source_bytes > crate::builtin::github::MAX_CHECKOUT_LOG_SCAN_BYTES {
+                if source_bytes > MAX_CHECKOUT_LOG_SCAN_BYTES {
                     return Err(OrbitError::Execution(limit_error));
                 }
                 collector.push(&chunk[..read]);

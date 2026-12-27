@@ -18,7 +18,7 @@ use crate::command::task::operation::{
     declared_write_model, prepare_artifact_put_input, remote_update_input, trimmed_identity,
 };
 use crate::command::task::{TaskInvocation, TaskSubcommand};
-use crate::command::{Cli, Commands};
+use crate::command::{Cli, Commands, notice};
 
 /// One tool call a command reduces to, and how its answer renders.
 struct RoutedCall {
@@ -85,7 +85,7 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
             let invocation = &notice.command;
             let mut input = invocation.input.clone();
             if invocation.spec.verb == NoticeVerb::Post {
-                crate::command::notice::post_cli_input(&mut input)?;
+                notice::post_cli_input(&mut input)?;
             }
             Ok(RoutedCall {
                 name: invocation.spec.tool_name.into(),

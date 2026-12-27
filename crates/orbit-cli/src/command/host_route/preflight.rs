@@ -16,13 +16,15 @@ use super::request::{
     caller_authority, caller_authority_for_declared_model, carry_declared_model, deliver,
     input_declared_model,
 };
+use crate::command::attention::AttentionCommand;
 use crate::command::run::RunSubcommand;
 use crate::command::task::operation::require_update_fields;
 use crate::command::task::{TaskInvocation, TaskSubcommand};
 use crate::command::tool::{self, ToolSubcommand};
-use crate::command::{Cli, CommandOut, Commands};
+use crate::command::{Cli, CommandOut, Commands, mcp};
 use crate::entry::forward_warning::ForwardWarning;
 use crate::entry::resolved::Resolved;
+use crate::output::{attention, notice};
 
 /// What the preflight decided.
 pub(crate) enum Preflight {
@@ -244,7 +246,7 @@ fn notice_preflight(cli: &mut Cli, global_root: &Path, env: &Env) -> Result<Pref
 /// workspace, `--root`, or a host with no registered hosts stays local.
 fn attention_preflight(
     cli: &Cli,
-    attention: &crate::command::attention::AttentionCommand,
+    attention: &AttentionCommand,
     global_root: &Path,
     env: &Env,
 ) -> Result<Preflight, OrbitError> {
@@ -287,11 +289,8 @@ fn attention_preflight(
             "this machine has no [machine] identity yet; run `orbit init` first".into(),
         ));
     }
-    let client = crate::command::mcp::federated_aggregate_client(
-        global_root.to_path_buf(),
-        caller_authority(env),
-        env,
-    )?;
+    let client =
+        mcp::federated_aggregate_client(global_root.to_path_buf(), caller_authority(env), env)?;
     let answer = orbit_mcp::McpHost::call_tool(
         &client,
         attention.query.spec.tool_name,
@@ -299,7 +298,7 @@ fn attention_preflight(
         ToolSessionContext::default(),
     );
     Ok(Preflight::Remote(
-        answer.and_then(crate::output::attention::envelope_output),
+        answer.and_then(attention::envelope_output),
     ))
 }
 
@@ -525,13 +524,10 @@ fn deliver_notice_aggregate(
     }
     let authority =
         caller_authority_for_declared_model(input_declared_model(&input).as_deref(), env);
-    let client =
-        crate::command::mcp::federated_aggregate_client(global_root.to_path_buf(), authority, env)?;
+    let client = mcp::federated_aggregate_client(global_root.to_path_buf(), authority, env)?;
     let answer = orbit_mcp::McpHost::call_tool(&client, name, input, ToolSessionContext::default());
     Ok(Preflight::Remote(answer.and_then(|value| match render {
-        AggregateRender::Notice(verb) => {
-            Ok(crate::output::notice::render_notice(verb, value).into())
-        }
+        AggregateRender::Notice(verb) => Ok(notice::render_notice(verb, value).into()),
         AggregateRender::ToolRun(shape) => shape.render_tool_run_output(value),
     })))
 }

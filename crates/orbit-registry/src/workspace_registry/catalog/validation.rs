@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::WorkspaceRegistryMachineContext;
+use crate::workspace_registry::publication;
 
 /// The fields checked before a typed deserialize is trusted to explain a
 /// failure: a missing `schema_version` selects the pre-path-free refusal, and a
@@ -350,7 +351,7 @@ pub fn validate_workspace_registry(
             }
         }
     }
-    crate::workspace_registry::publication::validate_publication_bindings(registry, context)?;
+    publication::validate_publication_bindings(registry, context)?;
     Ok(changed)
 }
 

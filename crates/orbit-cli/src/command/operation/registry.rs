@@ -5,6 +5,7 @@ use super::run::run_operation;
 use super::spec::*;
 use super::task::task_command_operation;
 use super::workspace::workspace_operation;
+use crate::command::mcp::ServeMode;
 use crate::command::{Commands, ExecuteCore};
 
 impl Commands {
@@ -597,7 +598,7 @@ impl Commands {
                         operation.rotates_jsonl_on_start = true;
                         operation.participant_role =
                             orbit_common::fs::generation::ParticipantRole::McpServe;
-                        if !matches!(serve.mode, Some(crate::command::mcp::ServeMode::Remote))
+                        if !matches!(serve.mode, Some(ServeMode::Remote))
                             && orbit_mcp::stdin_supports_handover()
                         {
                             operation.handover_capability =

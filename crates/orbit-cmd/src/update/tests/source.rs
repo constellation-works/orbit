@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
+use crate::tests::lib;
 use crate::update::source::{HttpReleaseSource, MAX_METADATA_BYTES, validated_release_url};
 
 /// Read an HTTP request through its blank line. Closing a socket with request
@@ -19,7 +20,7 @@ fn read_request_head(stream: &mut impl Read) -> Vec<u8> {
 
 #[test]
 fn http_rejects_declared_and_streamed_oversized_bodies() {
-    if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+    if lib::run_isolated_test(std::any::type_name_of_val(
         &http_rejects_declared_and_streamed_oversized_bodies,
     )) {
         return;
@@ -65,7 +66,7 @@ fn http_rejects_declared_and_streamed_oversized_bodies() {
 
 #[test]
 fn release_requests_never_leave_https() {
-    if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+    if lib::run_isolated_test(std::any::type_name_of_val(
         &release_requests_never_leave_https,
     )) {
         return;

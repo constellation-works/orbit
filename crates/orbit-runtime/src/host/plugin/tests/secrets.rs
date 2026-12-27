@@ -6,7 +6,8 @@ use crate::host::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE;
 #[cfg(unix)]
 use crate::host::plugin::secrets::observe_secret_write;
 use crate::host::plugin::secrets::{
-    PluginSecretStore, PluginSecretValue, observe_secret_lock, observe_secret_syncs,
+    MAX_PLUGIN_SECRET_BYTES, PluginSecretStore, PluginSecretSwap, PluginSecretValue,
+    observe_secret_lock, observe_secret_syncs,
 };
 
 /// Restores a directory's mode on drop so a failed assertion still lets the
@@ -34,7 +35,7 @@ fn invalid_names_and_values_are_refused_without_echoing_the_value() {
     assert!(store.put("demo", "Bad Name", &value("x")).is_err());
     assert!(store.put("../demo", "token", &value("x")).is_err());
     assert!(PluginSecretValue::new(String::new()).is_err());
-    let oversized = "s".repeat(crate::host::plugin::secrets::MAX_PLUGIN_SECRET_BYTES + 1);
+    let oversized = "s".repeat(MAX_PLUGIN_SECRET_BYTES + 1);
     let error = PluginSecretValue::new(oversized.clone())
         .expect_err("oversized value")
         .to_string();
@@ -231,10 +232,7 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     let swap = store
         .compare_and_swap("demo", "token", &value("rotated"), Some(&first))
         .expect("compare and swap");
-    assert!(matches!(
-        swap,
-        crate::host::plugin::secrets::PluginSecretSwap::Applied { .. }
-    ));
+    assert!(matches!(swap, PluginSecretSwap::Applied { .. }));
     assert_eq!(
         events.replace(Vec::new()),
         expected
@@ -306,7 +304,7 @@ fn first_noop_publishes_directories_before_later_put() {
                 store
                     .compare_and_swap("demo", "token", &value("secret"), Some("stale"))
                     .expect("stale swap"),
-                crate::host::plugin::secrets::PluginSecretSwap::Stale { .. }
+                PluginSecretSwap::Stale { .. }
             ));
         } else {
             assert!(!store.remove("demo", "token").expect("absent removal"));

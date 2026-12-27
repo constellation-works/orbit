@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::delivery::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, resolve_permitted_merge,
 };
@@ -64,7 +65,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
         Err(error) => return Err(error),
     };
     if status.head_sha.as_deref() != Some(&context.candidate.candidate.commit)
-        && crate::executor::automation::vcs::checks::verify_published_base_update(
+        && checks::verify_published_base_update(
             &process_env,
             workspace,
             &context.candidate,
@@ -140,7 +141,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
         }));
     }
     if gate == LandingWaitGate::JobLogsUnavailable {
-        let failed = crate::executor::automation::vcs::checks::failed_checks(&status);
+        let failed = checks::failed_checks(&status);
         if !failed.is_empty() {
             let Some(head) = status.head_sha.as_deref() else {
                 return Ok(false);
@@ -148,13 +149,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + ?Sized>(
             // Keep each sweep observation bounded too. No repair or CI
             // mutation is admitted here, even if the newly readable log fails.
             let deadline_ms = now_ms()?.saturating_add(60_000);
-            return crate::executor::automation::vcs::checks::failed_job_logs_readable(
-                host,
-                workspace,
-                head,
-                &failed,
-                deadline_ms,
-            );
+            return checks::failed_job_logs_readable(host, workspace, head, &failed, deadline_ms);
         }
     }
     if gate == LandingWaitGate::ForgeObservationUnavailable {

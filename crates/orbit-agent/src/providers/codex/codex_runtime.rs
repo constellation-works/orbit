@@ -3,6 +3,7 @@ use orbit_common::env_vars;
 use std::collections::HashMap;
 
 use crate::providers::codex::codex_cli::CodexCliTransport;
+use crate::providers::usage_window;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
@@ -65,7 +66,7 @@ impl AgentRuntime for CodexRuntime {
         let mut turn_failed = false;
         let mut turn_completed = false;
         let mut diagnostics = String::from_utf8_lossy(stderr).into_owned();
-        for (_, frame) in crate::providers::usage_window::top_level_frames(stdout) {
+        for (_, frame) in usage_window::top_level_frames(stdout) {
             match frame.get("type").and_then(serde_json::Value::as_str) {
                 Some("turn.completed") => {
                     turn_completed = true;

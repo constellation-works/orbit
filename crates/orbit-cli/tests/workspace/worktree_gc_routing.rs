@@ -51,7 +51,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
-use crate::fixture_crew;
+use crate::child_guard::ChildGuard;
+use crate::routine_runs::RoutineRuns;
+use crate::{fixture_crew, git_repo};
 
 struct Workspace {
     repo: PathBuf,
@@ -70,7 +72,7 @@ fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&repo).unwrap();
-    crate::git_repo::SeededRepo::new(&repo)
+    git_repo::SeededRepo::new(&repo)
         .readme("# worktree gc routing test\n")
         .build();
     run_success(
@@ -218,10 +220,10 @@ fn routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspa
     fs::create_dir_all(&home).expect("create isolated home");
     fs::create_dir_all(&repo_a).expect("create repo a");
     fs::create_dir_all(&repo_b).expect("create repo b");
-    crate::git_repo::SeededRepo::new(&repo_a)
+    git_repo::SeededRepo::new(&repo_a)
         .readme("# worktree gc routing test\n")
         .build();
-    crate::git_repo::SeededRepo::new(&repo_b)
+    git_repo::SeededRepo::new(&repo_b)
         .readme("# worktree gc routing test\n")
         .build();
 
@@ -268,7 +270,7 @@ fn routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspa
     let (worktree_b, task_b) = seed_eligible_worktree(&workspace_b, &home, "B");
     // Own all dispatched workers through assertions and unwind. HostOutput
     // drops first, settling its deliberately active passive fixture owner.
-    let mut routine_runs = crate::routine_runs::RoutineRuns::new(temp, &home, &[&repo_a, &repo_b]);
+    let mut routine_runs = RoutineRuns::new(temp, &home, &[&repo_a, &repo_b]);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let host_output = host_output::HostOutput::seed(&workspace_b, &home);
     assert!(worktree_a.exists(), "workspace A fixture worktree missing");
@@ -547,7 +549,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     test_env::clear_inherited_authority(|name| {
         owner_command.env_remove(name);
     });
-    let mut owner = crate::child_guard::ChildGuard::new(
+    let mut owner = ChildGuard::new(
         owner_command
             .args(["-c", "read -r release; exit 0"])
             .stdin(std::process::Stdio::piped())
@@ -816,10 +818,10 @@ fn direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree(
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&repo_a).unwrap();
     fs::create_dir_all(&repo_b).unwrap();
-    crate::git_repo::SeededRepo::new(&repo_a)
+    git_repo::SeededRepo::new(&repo_a)
         .readme("# worktree gc routing test\n")
         .build();
-    crate::git_repo::SeededRepo::new(&repo_b)
+    git_repo::SeededRepo::new(&repo_b)
         .readme("# worktree gc routing test\n")
         .build();
     run_success(

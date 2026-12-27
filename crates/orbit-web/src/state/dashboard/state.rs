@@ -15,8 +15,8 @@ use crate::doctor_report::DoctorReports;
 use crate::runtime_memo::RuntimeMemo;
 use crate::state::{
     CheckoutFingerprint, HostFileState, INITIAL_GENERATION, Pinned, PinnedHosts,
-    RegistryFingerprint, RegistrySource, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData, WsEntry,
-    checkout_fingerprints,
+    RegistryFingerprint, RegistrySource, RemoteAccess, SINGLE_WORKSPACE_ID, Snapshot, SnapshotData,
+    WsEntry, checkout_fingerprints,
 };
 use crate::state::{HostTunnels, TunnelConfig, run_read};
 #[cfg(test)]
@@ -492,7 +492,7 @@ impl DashboardState {
     pub(crate) fn remote_access(&self) -> Arc<crate::state::RemoteAccess> {
         self.inner
             .remote_access
-            .get_or_init(|| Arc::new(crate::state::RemoteAccess::default()))
+            .get_or_init(|| Arc::new(RemoteAccess::default()))
             .clone()
     }
 

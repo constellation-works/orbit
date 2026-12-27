@@ -15,6 +15,7 @@ use crate::executor::automation::vcs::checks::classify::onto_passing_tip;
 use crate::executor::automation::vcs::checks::failure::{
     CheckFailureClass, FailedJob, unreadable_job_text,
 };
+use crate::executor::automation::vcs::checks::failure_ledger;
 use crate::executor::automation::vcs::checks::jobs::describe;
 use crate::executor::automation::vcs::checks::rerun::{
     CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_classification_rerun,
@@ -219,10 +220,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                         | CheckFailureClass::Inconclusive
                 )
         })
-        && !crate::executor::automation::vcs::checks::failure_ledger::head_was_rerun(
-            history(),
-            head,
-        )
+        && !failure_ledger::head_was_rerun(history(), head)
     {
         match request_classification_rerun(
             host,

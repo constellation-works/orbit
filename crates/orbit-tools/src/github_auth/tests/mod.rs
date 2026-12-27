@@ -6,6 +6,8 @@ use orbit_exec::{EnvironmentMode, ExecRequest};
 
 use crate::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use crate::github_auth::{GithubAuthMode, bind_gh_environment, gh_environment, mode};
+#[cfg(unix)]
+use crate::github_quota::GithubCaller;
 
 fn host_env() -> Env {
     Env::from_vars([
@@ -209,12 +211,7 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
     let env = Env::from_vars([("PATH", format!("{}:/usr/bin:/bin", home.path().display()))])
         .with_github(env.github_app().cloned(), None);
     let request = crate::github_cli::gh_exec_request(vec!["api".into()], None, 10_000);
-    let result = crate::github_quota::run_gh_request(
-        &env,
-        crate::github_quota::GithubCaller::Agent,
-        &request,
-    )
-    .unwrap();
+    let result = crate::github_quota::run_gh_request(&env, GithubCaller::Agent, &request).unwrap();
     assert!(!result.success);
     assert!(result.stderr.contains("HTTP 401"));
     assert_eq!(

@@ -1,6 +1,8 @@
 use orbit_common::OrbitError;
 use rusqlite::Connection;
 
+use crate::driver::sqlite::authority;
+
 pub(super) fn completion_core_quota_holds(connection: &Connection) -> Result<(), OrbitError> {
     connection
         .execute_batch(
@@ -9,10 +11,5 @@ pub(super) fn completion_core_quota_holds(connection: &Connection) -> Result<(),
                  evidence_json TEXT NOT NULL
              ) WITHOUT ROWID;",
         )
-        .map_err(|error| {
-            crate::driver::sqlite::authority::authority_error(
-                "create completion quota holds",
-                error,
-            )
-        })
+        .map_err(|error| authority::authority_error("create completion quota holds", error))
 }

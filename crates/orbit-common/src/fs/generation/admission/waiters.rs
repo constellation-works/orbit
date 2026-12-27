@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::fs::generation::paths::validated_generation_root;
 use crate::fs::generation::refusal;
 use crate::fs::generation::registry::collect_abandoned_stage;
+use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 const WAITERS_DIR: &str = ".generation-admission-waiters";
@@ -34,9 +35,9 @@ impl ExclusiveWaiter {
                 "admission waiter directory escapes the root",
             ));
         }
-        match crate::fs::io::create_private_dir_all(&dir) {
+        match io::create_private_dir_all(&dir) {
             Ok(()) => {}
-            Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => return Ok(None),
+            Err(error) if io::is_readonly_or_access_error(&error) => return Ok(None),
             Err(error) => {
                 return Err(refusal::upgrade_admission_refusal(
                     UpgradeAdmissionRefusalKind::Other,
@@ -71,9 +72,9 @@ impl ExclusiveWaiter {
         }
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
-        let file = match crate::fs::io::open_private_file(&staged, &mut options) {
+        let file = match io::open_private_file(&staged, &mut options) {
             Ok(file) => file,
-            Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => return Ok(None),
+            Err(error) if io::is_readonly_or_access_error(&error) => return Ok(None),
             Err(error) => {
                 return Err(refusal::upgrade_admission_refusal(
                     UpgradeAdmissionRefusalKind::Other,
@@ -169,7 +170,7 @@ pub(super) fn pending(root: &Path, collect: bool) -> Result<bool, OrbitError> {
             }
             _ => continue,
         }
-        let file = match crate::fs::io::open_read_only_no_follow(&path) {
+        let file = match io::open_read_only_no_follow(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {

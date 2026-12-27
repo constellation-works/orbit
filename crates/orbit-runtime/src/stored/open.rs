@@ -13,6 +13,7 @@ use super::stores::OrbitStores;
 use crate::base::binding::{
     UNBOUND_DATA_DIR_PARTITION_ID, is_explicit_data_dir, selected_explicit_root_workspace_id,
 };
+use crate::stored::job_runs::JobRuns;
 use crate::{Base, OrbitRuntimeRoots, Stored, WorkspaceRuntimeBinding};
 
 /// How much state a runtime may write while it is being composed.
@@ -67,7 +68,7 @@ impl Stored {
 
         let lexical_index =
             super::stores::SearchIndex::new(persistence.semantic_db.clone(), write_free);
-        let job_runs = crate::stored::job_runs::JobRuns::shared(store.clone(), workspace_id);
+        let job_runs = JobRuns::shared(store.clone(), workspace_id);
 
         // Executors and policies are global-only. Jobs always persist run state
         // under the workspace state directory.

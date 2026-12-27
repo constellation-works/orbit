@@ -15,6 +15,8 @@ use orbit_types::tool::{McpTransport, ToolSessionContext, tool_operation_name};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
+use crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS;
+use crate::command::task::support;
 use crate::command::{CommandOut, Payload};
 
 /// Runtime route for one `orbit tool run` invocation, chosen before bootstrap.
@@ -126,9 +128,7 @@ impl ToolRunArgs {
         if let Some(selector) = trimmed_string_field(&value, "workspace") {
             return Ok(ToolRunBootstrap::SelectedWorkspace(selector));
         }
-        if crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS
-            .contains(&tool_operation_name(&self.name, &value))
-        {
+        if ID_RESOLVED_WORKSPACE_TOOLS.contains(&tool_operation_name(&self.name, &value)) {
             if value.get("id").is_some()
                 && value
                     .get(orbit_common::governance::task::TASK_ID_WIRE_ALIAS)
@@ -291,12 +291,8 @@ impl ToolRunArgs {
         )?
         .into_value()?;
         orbit_core::app::resident::take_failed_resident_action_key();
-        let output = crate::command::task::support::attach_bound_workspace_identity(
-            &self.name,
-            &input,
-            owner.as_ref(),
-            output,
-        )?;
+        let output =
+            support::attach_bound_workspace_identity(&self.name, &input, owner.as_ref(), output)?;
         shape.render_tool_run_output(output)
     }
 }

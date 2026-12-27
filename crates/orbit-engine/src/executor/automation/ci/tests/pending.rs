@@ -2,6 +2,8 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::support::{FakeQueries, input, run};
+#[cfg(all(unix, feature = "test-support"))]
+use crate::executor::automation::ci;
 use crate::executor::automation::ci::collect::{collect, collect_at};
 use crate::executor::automation::ci::history::RetryableHistory;
 use crate::executor::automation::ci::query::LogScope;
@@ -597,8 +599,7 @@ esac
         "integration_branch": "topic",
         "workspace_path": std::env::current_dir().expect("cwd"),
     });
-    let output = crate::executor::automation::ci::collect_ci_evidence(&Host, &input)
-        .expect("collect action");
+    let output = ci::collect_ci_evidence(&Host, &input).expect("collect action");
     let evidence = &output["ci_evidence"];
     for (section, expected) in [
         ("current_failures", 9201),

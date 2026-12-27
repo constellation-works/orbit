@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use crate::executor::automation::github_host::run_gh;
+use crate::executor::automation::vcs::git;
 
 #[test]
 fn background_read_at_the_background_reserve_runs_nothing() {
@@ -23,8 +24,7 @@ fn background_read_at_the_background_reserve_runs_nothing() {
         timeout_ms: Some(10_000),
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
-                .unwrap(),
+            git::gh_environment(&orbit_common::Env::capture()).unwrap(),
         ),
         debug: false,
     };

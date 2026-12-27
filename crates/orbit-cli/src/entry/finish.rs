@@ -4,6 +4,7 @@ use serde_json::Value;
 use super::resolved::Resolved;
 use crate::command;
 use crate::output;
+use crate::output::common::json;
 use crate::output::common::json::error_payload;
 use crate::output::common::sink::{OutputMode, OutputSink};
 
@@ -157,7 +158,7 @@ pub(super) fn report_error(
             let warning = Value::String(failure.to_string());
             fields.insert("audit_warning".to_string(), warning);
         }
-        if let Ok(rendered) = crate::output::common::json::render(&payload, pretty) {
+        if let Ok(rendered) = json::render(&payload, pretty) {
             eprintln!("{rendered}");
             return;
         }

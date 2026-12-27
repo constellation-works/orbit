@@ -10,6 +10,7 @@ use super::input::refused;
 use crate::context::{ClaimExecutionContext, HostEnvironment, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::require_clean_checkout;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::revision;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
@@ -158,12 +159,7 @@ pub fn observe_candidate(
              no-diff delivery is not part of this route",
         ));
     }
-    let ancestor = crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        &base.commit,
-        &candidate.commit,
-    )?;
+    let ancestor = git::is_ancestor(process_env, workspace_path, &base.commit, &candidate.commit)?;
     if !ancestor {
         return Err(refused(format!(
             "candidate '{}' does not descend from validated base '{}'",
@@ -228,7 +224,7 @@ pub(super) fn observe_with(
         },
     )?;
     if let Some(declared) = input_string_field(input, "base_sha") {
-        let contains_declared = crate::executor::automation::vcs::git::is_ancestor(
+        let contains_declared = git::is_ancestor(
             process_env,
             workspace_path,
             &declared,

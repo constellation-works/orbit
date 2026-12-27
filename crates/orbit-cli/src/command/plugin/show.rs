@@ -4,6 +4,7 @@ use orbit_core::app::plugin::{Command, Outcome, exec};
 
 use super::support::{host_state, plugin_record, state_reason};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table;
 
 #[derive(Args)]
 pub struct PluginShowArgs {
@@ -130,8 +131,7 @@ impl ExecuteCore for PluginShowArgs {
         if !plugin.permissions.is_empty() {
             blocks.push(Block::text(bold("Permissions:")));
             let mut permissions =
-                crate::output::common::table::build_table(&["GRANT", "REQUESTED", "GRANTED"])
-                    .keep_all_columns();
+                table::build_table(&["GRANT", "REQUESTED", "GRANTED"]).keep_all_columns();
             for permission in &plugin.permissions {
                 permissions.add_row(vec![
                     permission.grant.as_str().to_string(),
@@ -157,8 +157,7 @@ impl ExecuteCore for PluginShowArgs {
         if !plugin.programs.is_empty() {
             blocks.push(Block::text(bold("Programs:")));
             let mut programs =
-                crate::output::common::table::build_table(&["PROGRAM", "RESOLVED PATH", "GRANTED"])
-                    .keep_all_columns();
+                table::build_table(&["PROGRAM", "RESOLVED PATH", "GRANTED"]).keep_all_columns();
             for program in &plugin.programs {
                 programs.add_row(vec![
                     program.name.clone(),
@@ -187,9 +186,7 @@ impl ExecuteCore for PluginShowArgs {
 
         if !plugin.panels.is_empty() || !plugin.links.is_empty() {
             blocks.push(Block::text(bold("Dashboard:")));
-            let mut dashboard =
-                crate::output::common::table::build_table(&["KIND", "NAME", "SOURCE"])
-                    .keep_all_columns();
+            let mut dashboard = table::build_table(&["KIND", "NAME", "SOURCE"]).keep_all_columns();
             for panel in &plugin.panels {
                 dashboard.add_row(vec![
                     format!("panel ({})", panel.render.as_str()),
@@ -209,10 +206,9 @@ impl ExecuteCore for PluginShowArgs {
 
         if !plugin.pages.is_empty() {
             blocks.push(Block::text(bold("Pages:")));
-            let mut pages = crate::output::common::table::build_table(&[
-                "ID", "TITLE", "KIT", "TOOLS", "ACTIONS", "STATE",
-            ])
-            .keep_all_columns();
+            let mut pages =
+                table::build_table(&["ID", "TITLE", "KIT", "TOOLS", "ACTIONS", "STATE"])
+                    .keep_all_columns();
             for page in &plugin.pages {
                 pages.add_row(vec![
                     page.id.clone(),
@@ -245,14 +241,8 @@ impl ExecuteCore for PluginShowArgs {
             return Ok(Payload::blocks(doc, blocks).into());
         }
         blocks.push(Block::text(bold("Tools:")));
-        let mut table = crate::output::common::table::build_table(&[
-            "NAME",
-            "MCP",
-            "KIND",
-            "AGENT CALLABLE",
-            "STATUS",
-        ])
-        .keep_all_columns();
+        let mut table = table::build_table(&["NAME", "MCP", "KIND", "AGENT CALLABLE", "STATUS"])
+            .keep_all_columns();
         for tool in &plugin.tools {
             table.add_row(vec![
                 tool.name.clone(),

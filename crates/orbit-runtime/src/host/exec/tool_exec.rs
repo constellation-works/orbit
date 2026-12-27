@@ -13,8 +13,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use crate::base::Base;
+use crate::base::path::paths;
 use crate::base::path::paths::git_location_override_set;
+use crate::base::{Base, managed_env, policy};
 use crate::host::Host;
 use crate::stored::Stored;
 
@@ -80,13 +81,11 @@ impl Host {
     ) -> Result<Option<String>, OrbitError> {
         self.stored().check_tool_enabled(name)?;
         check_tool_active(self.tool_registry(), name)?;
-        Ok(
-            if crate::base::policy::is_resident_drain_observation_call(name, input) {
-                resident_cycle_run_id(tool_context)
-            } else {
-                None
-            },
-        )
+        Ok(if policy::is_resident_drain_observation_call(name, input) {
+            resident_cycle_run_id(tool_context)
+        } else {
+            None
+        })
     }
 
     /// The second half: the capability row and the input-dependent
@@ -211,9 +210,7 @@ fn resident_cycle_run_id(tool_context: &ToolContext) -> Option<String> {
                 .as_ref()
                 .map(|binding| binding.job_run_id.clone())
         })
-        .or_else(|| {
-            crate::base::managed_env::managed_run_context_run_id_from_env(&tool_context.env)
-        })
+        .or_else(|| managed_env::managed_run_context_run_id_from_env(&tool_context.env))
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
 }
@@ -343,10 +340,12 @@ pub fn resolve_task_id_from_context(
         return Ok(binding
             .task_id
             .as_deref()
-            .and_then(crate::base::managed_env::non_empty)
+            .and_then(managed_env::non_empty)
             .map(ToOwned::to_owned));
     }
-    Ok(crate::base::managed_env::managed_run_context_task_id_from_env(runtime.env()))
+    Ok(managed_env::managed_run_context_task_id_from_env(
+        runtime.env(),
+    ))
 }
 
 fn resolve_workspace_root_from_context(
@@ -549,8 +548,7 @@ fn linked_worktree_root_from_gitfile(
                 if !meta.is_file() {
                     return GitfileResolution::NeedsGitProbe;
                 }
-                let Some(main_root) =
-                    crate::base::path::paths::resolve_main_repo_from_worktree_gitfile(&git_path)
+                let Some(main_root) = paths::resolve_main_repo_from_worktree_gitfile(&git_path)
                 else {
                     return GitfileResolution::NeedsGitProbe;
                 };

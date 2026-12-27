@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo::SeededRepo;
+
 struct Fixture {
     _temp: TempDir,
     home: PathBuf,
@@ -25,9 +27,7 @@ impl Fixture {
         let root = temp.path().join("custom-root");
         fs::create_dir_all(&home).expect("create empty home");
         fs::create_dir_all(&repo).expect("create repo");
-        crate::git_repo::SeededRepo::new(&repo)
-            .readme("# sweep root test\n")
-            .build();
+        SeededRepo::new(&repo).readme("# sweep root test\n").build();
 
         let root_arg = root.to_string_lossy().into_owned();
         run_success(

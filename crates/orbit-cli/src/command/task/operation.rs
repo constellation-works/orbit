@@ -20,7 +20,7 @@ use std::ffi::OsStr;
 
 use crate::command::operation::DispatchContext;
 use crate::command::operation_args::Invocation;
-use crate::command::{CommandOut, Payload};
+use crate::command::{CommandOut, Payload, locks};
 
 /// `orbit task add`'s CLI-only flags, carried to the handler as its CLI
 /// options under the names it reads.
@@ -158,7 +158,7 @@ fn prepare(
                 .shift_remove("ttl")
                 .and_then(|value| value.as_str().map(ToOwned::to_owned))
                 .unwrap_or_else(|| "30m".into());
-            let seconds = crate::command::locks::reservation_ttl_seconds(&raw)?;
+            let seconds = locks::reservation_ttl_seconds(&raw)?;
             input.insert("ttl_seconds".into(), json!(seconds));
             Ok(ListView::default())
         }
@@ -469,10 +469,8 @@ fn render(
         TaskVerb::ArtifactGet => {
             super::artifact::render_get(answer(outcome)?, view.artifact_out.as_deref())
         }
-        TaskVerb::LocksReserve => crate::command::locks::render(verb, outcome.into_reservation()?),
-        TaskVerb::LocksList | TaskVerb::LocksRelease => {
-            crate::command::locks::render(verb, answer(outcome)?)
-        }
+        TaskVerb::LocksReserve => locks::render(verb, outcome.into_reservation()?),
+        TaskVerb::LocksList | TaskVerb::LocksRelease => locks::render(verb, answer(outcome)?),
         TaskVerb::List => super::list::render(input, answer(outcome)?, view),
         TaskVerb::Eligible => super::eligible::render(input, answer(outcome)?),
         TaskVerb::Show => super::show::render(input, outcome),

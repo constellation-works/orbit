@@ -20,6 +20,9 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::update::bundled_bwrap;
+use crate::update::bundled_bwrap::StagedBwrap;
+
 const PROFILE_SOURCE: &str = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
 
 const PROFILE_TARGET: &str = "/etc/apparmor.d/bwrap-userns-restrict";
@@ -122,7 +125,7 @@ struct RealHost<'a> {
     probe_user: Option<(u32, u32)>,
     env: &'a Env,
     /// Kept until preparation ends so the staged file outlives `install`.
-    staged: Option<crate::update::bundled_bwrap::StagedBwrap>,
+    staged: Option<StagedBwrap>,
 }
 
 impl<'a> RealHost<'a> {
@@ -277,7 +280,7 @@ impl Host for RealHost<'_> {
     }
 
     fn stage_bundled(&mut self) -> Result<(String, String), OrbitError> {
-        let staged = crate::update::bundled_bwrap::stage_bundled_bwrap_for_this_release(self.env)?;
+        let staged = bundled_bwrap::stage_bundled_bwrap_for_this_release(self.env)?;
         let staged = self.staged.insert(staged);
         Ok((staged.path().display().to_string(), staged.sha256.clone()))
     }

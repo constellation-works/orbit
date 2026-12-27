@@ -1,6 +1,7 @@
 //! Cancelled and timed-out jobs rerun from the conclusion when the log is unreadable.
 
 use super::*;
+use crate::pr_landing::auto_fix;
 
 const AWAIT_CANCELLED: &str = "\
 lint\tWait\tci-await: test concluded cancelled: https://github.com/orbit/test/actions/runs/700
@@ -160,7 +161,7 @@ fn exhausted_cancel_budget_names_the_jobs_and_skips_auto_fix() {
                 config["run_override"] = json!({"conclusion": "cancelled"});
                 config["log_404_jobs"] = json!([1000]);
             });
-            crate::pr_landing::auto_fix::seed_auto_fix_history(
+            auto_fix::seed_auto_fix_history(
                 &host,
                 "ci_check_rerun",
                 &json!({"head": fx.candidate, "run_id": 700, "pr_number": 42}),

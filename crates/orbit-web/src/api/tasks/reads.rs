@@ -10,9 +10,9 @@ use orbit_core::app::task::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::api::helpers;
 use crate::api::pagination::TaskPageQuery;
 use crate::api::{bad_request, blocking, server_error, validate_id};
+use crate::api::{helpers, jobs, workspaces};
 use crate::projections::cached_riskiness_model;
 use crate::state::{DashboardState, Ws, WsCore, WsRejection};
 
@@ -284,7 +284,7 @@ fn task_page_json(
             ),
         }
         if query.include_detail_runs() {
-            match crate::api::jobs::task_runs_page(&WsCore::over(&ws.0, session).0, detail_id, 20) {
+            match jobs::task_runs_page(&WsCore::over(&ws.0, session).0, detail_id, 20) {
                 Ok(runs) => result["detail_runs"] = runs,
                 Err(error) => {
                     tracing::debug!(task_id = %detail_id, %error, "task list Runs projection unavailable");
@@ -416,7 +416,7 @@ fn find_task_owner(
         .entries()
         .iter()
         .filter(|entry| entry.active)
-        .filter(|entry| crate::api::workspaces::entry_is_owned(entry))
+        .filter(|entry| workspaces::entry_is_owned(entry))
     {
         let ws = match pinned.runtime_for(&entry.id) {
             Ok(runtime) => Ws(runtime),
@@ -436,10 +436,7 @@ fn find_task_owner(
                 return Ok(TaskOwner {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
-                    root: crate::api::workspaces::abbreviate_home(
-                        &entry.repo_root,
-                        home.as_deref(),
-                    ),
+                    root: workspaces::abbreviate_home(&entry.repo_root, home.as_deref()),
                     ws,
                     read,
                 });

@@ -5,6 +5,7 @@ use orbit_types::workflow::{PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY
 use super::input::{bind_recovery_context, validate_bound_recovery_context};
 use super::observation::{RecoveryObservation, recovery_base_ref};
 use super::*;
+use crate::activity_job::dispatcher::DispatchOutcome;
 use crate::activity_job::workspace::allocate_resolution_intent;
 use crate::activity_job::workspace::generated_paths::conflicted_generated_paths;
 use crate::context::{
@@ -14,7 +15,7 @@ use crate::context::{
 /// A completed recovery dispatch, the decision slot its input named, and
 /// what the engine observed before it ran.
 pub(super) struct RecoveryDispatch {
-    pub(super) dispatch: crate::activity_job::dispatcher::DispatchOutcome,
+    pub(super) dispatch: DispatchOutcome,
     pub(super) slot: Option<StepRecoveryDecisionSlot>,
     pub(super) observation: Option<RecoveryObservation>,
     /// The dispatched spec's resolved model: the agent that made the repair,
