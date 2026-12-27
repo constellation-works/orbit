@@ -144,19 +144,21 @@ fn parse_envelope_key_literal(text: &str) -> Option<(&'static str, &str)> {
     None
 }
 
-/// The text of the object that begins `slice`, through the bracket that closes
+/// The text of the object that begins `slice`, through the brace that closes
 /// it, or all of `slice` when the object never closes.
 ///
-/// Brackets inside strings do not count. The scan stops at the closing bracket,
-/// so text after a malformed candidate is never evidence for it.
+/// Braces inside strings do not count, and array brackets are ignored so an
+/// unbalanced `[` or `]` cannot shift the object boundary. The scan stops at
+/// the closing brace, so text after a malformed candidate is never evidence for
+/// it.
 fn object_body(slice: &str) -> &str {
     let bytes = slice.as_bytes();
     let mut depth = 0usize;
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => {
+            b'{' => depth += 1,
+            b'}' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return &slice[..=index];
