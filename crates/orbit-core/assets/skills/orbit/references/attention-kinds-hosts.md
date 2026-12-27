@@ -63,7 +63,7 @@ With a hold recorded the item is low and stays low however old it is; `reason` i
 
 `next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `hold.reason` and `hold.until` (fields of the `hold` object).
 
-Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
+Reading the card only derives the suggested action; it does not write either value. If the operator confirms the record-hold action, Attention requires both operator-provided values, adds them to the nested `hold` input and invokes `orbit.task.update` to record the hold. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
 
 ## Parked locks
 
