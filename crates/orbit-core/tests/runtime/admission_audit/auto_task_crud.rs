@@ -52,6 +52,117 @@ fn task_count(runtime: &Run) -> usize {
 }
 
 #[test]
+fn auto_task_definition_writes_use_the_session_writer() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "auto_task_definition_writes_use_the_session_writer",
+    ) {
+        return;
+    }
+
+    use orbit_core::app::auto_task::{AutoTaskTemplatePatch, AutoTaskUpdateParams};
+    use orbit_core::app::task::TaskAddParams;
+    use orbit_types::identity::{RecordActor, RecordActorKind};
+    use orbit_types::task::TaskWriteProvenance;
+
+    let runtime = runtime();
+    let session_write = TaskWriteProvenance {
+        actor: Some(Box::new(RecordActor::new(
+            RecordActorKind::AgentSession,
+            "claude",
+        ))),
+        ..Default::default()
+    };
+
+    let created = task::with_task_write_provenance(session_write.clone(), || {
+        orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("session-created", 60))
+    })
+    .expect("create session-authored definition");
+    let created_task = task::with_task_write_provenance(session_write.clone(), || {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Task created by the same session".into(),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("create task through the same session");
+    assert_eq!(created.created_by, created_task.created_by);
+    assert_eq!(created.updated_by, created_task.created_by);
+
+    orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("session-updated", 60))
+        .expect("create definition before session edit");
+    let updated = task::with_task_write_provenance(session_write.clone(), || {
+        orbit_core::app::auto_task::auto_task_update(
+            &runtime,
+            "session-updated",
+            AutoTaskUpdateParams {
+                template: Some(AutoTaskTemplatePatch {
+                    title: Some("Edited by session".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("edit definition through session");
+    let updated_task = task::with_task_write_provenance(session_write, || {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Task created by the editing session".into(),
+                ..Default::default()
+            },
+        )
+    })
+    .expect("create comparison task through the same session");
+    assert_eq!(updated.updated_by, updated_task.created_by);
+}
+
+#[test]
+fn auto_task_definition_writes_without_session_keep_process_actor() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "auto_task_definition_writes_without_session_keep_process_actor",
+    ) {
+        return;
+    }
+
+    let runtime = runtime();
+    let old_process_actor = runtime
+        .base()
+        .actor()
+        .resolve_write_label(None, None)
+        .expect("resolve process actor");
+    let created =
+        orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("process-created", 60))
+            .expect("create process-authored definition");
+    assert_eq!(
+        created.created_by.as_deref(),
+        Some(old_process_actor.as_str())
+    );
+    assert_eq!(
+        created.updated_by.as_deref(),
+        Some(old_process_actor.as_str())
+    );
+
+    let updated = orbit_core::app::auto_task::auto_task_update(
+        &runtime,
+        "process-created",
+        orbit_core::app::auto_task::AutoTaskUpdateParams {
+            description: Some("Updated without a session".into()),
+            ..Default::default()
+        },
+    )
+    .expect("update process-authored definition");
+    assert_eq!(
+        updated.updated_by.as_deref(),
+        Some(old_process_actor.as_str())
+    );
+}
+
+#[test]
 fn doc_duties_mint_drops_missing_contributing_anchor() {
     if !crate::admission_audit::isolate(
         module_path!(),
