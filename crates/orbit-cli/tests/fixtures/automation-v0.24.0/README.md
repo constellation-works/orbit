@@ -4,8 +4,9 @@ Historical input for the upgrade test. `delivery-qa.yaml` is the v0.24.0
 definition Orbit no longer ships; the test proves an unmodified seeded copy is
 retired on refresh. Do not treat it as a current default.
 
-The YAML definitions come from Orbit `v0.24.0`, commit
-`abca0ee670d1a4e633990974356e889fded97878`:
+The YAML definitions come from Orbit `v0.24.0`, release commit
+`f1300bf5189eda57b2f9f31aee28702147bbe41f` (annotated tag object
+`abca0ee670d1a4e633990974356e889fded97878`):
 
 - `crates/orbit-core/assets/routines/task_pilot.yaml`
 - `crates/orbit-core/assets/auto_tasks/delivery-qa.yaml` (retired; kept here as the migration input)
