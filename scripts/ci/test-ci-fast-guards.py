@@ -391,7 +391,7 @@ jobs:
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
         inputs match them, every other route runs all of them. The static lane
-        always runs the pilot-fixture check and no other self-test."""
+        always runs the pilot-fixture and .gitignore checks and no other self-test."""
         everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                       if path.is_file() and path.suffix in (".py", ".sh")
                       and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
@@ -402,7 +402,7 @@ jobs:
             if selected is not None:
                 expected = {Path(relative).name for relative in selected} & everything
         if mode == "--static":
-            expected = {"test-pilot-fixtures.py"}
+            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & everything
         self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
@@ -506,7 +506,7 @@ exec {shlex.quote(sys.executable)} "$@"
     def test_crates_only_guard_modes_check_yaml_before_the_body_history_generator(self):
         """The body-history generator runs for crates-only changes, so every guard
         mode checks PyYAML before Cargo or any guard starts. The static lane still
-        runs the pilot-fixture check; other self-tests stay unselected.
+        runs the pilot-fixture and .gitignore checks; other self-tests stay unselected.
         --guards-core is the hosted CI guardrails route."""
         self.prepare_python_prerequisite()
         invocations = (
@@ -1544,7 +1544,11 @@ sys.exit(3)
         self.assertEqual(fast.returncode, 0, fast.stderr)
         expected = {path.name for path in self.guard_calls.iterdir()
                     if not path.name.startswith("test-")
-                    or path.name in {"test-qa-full-sweep.py", "test-pilot-fixtures.py"}}
+                    or path.name in {
+                        "test-qa-full-sweep.py",
+                        "test-pilot-fixtures.py",
+                        "test-gitignore-bytecode.py",
+                    }}
         expected -= {"check-workflow-action-pins.sh", "check-desktop-ui.sh", "smoke-plugin-install.sh"}
         self.log.unlink()
         # A real production-string guard, not a stubbed failure. Check clean,

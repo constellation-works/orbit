@@ -40,7 +40,8 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - vendored standards integrity (`docs/standards/check.sh`);
 - doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
 - the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`);
-- the pilot-fixture check (`scripts/pilot-fixtures/test-pilot-fixtures.py`), which fails when a fixture in `scripts/pilot-fixtures/cases.yaml` contradicts the pilot activity.
+- the pilot-fixture check (`scripts/pilot-fixtures/test-pilot-fixtures.py`), which fails when a fixture in `scripts/pilot-fixtures/cases.yaml` contradicts the pilot activity;
+- the `.gitignore` regression check (`scripts/build/test-gitignore-bytecode.py`), which fails when `scripts/build` Python bytecode or dotenv secret files (`.env`, `.env.local`, `.env.production` at the root or under a nested directory) stop being ignored or when `.env.example` becomes ignored, with global excludes disabled.
 
 The command uses the same bounded pool as `make ci-fast`. It names failing guards, returns a nonzero status on failure, and prints per-guard and total wall times.
 
