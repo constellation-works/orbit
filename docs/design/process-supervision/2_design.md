@@ -2,8 +2,8 @@
 title: Process Supervision — Design
 owner: claude
 created_date: 2026-10-12
-updated_date: 2026-12-24
-last_validated: 2026-12-24
+updated_date: 2026-12-27
+last_validated: 2026-12-27
 status: Draft
 feature: process-supervision
 doc_role: design
@@ -206,10 +206,13 @@ is no profile temp file to retain. Non-Unix stdin is refused.
   shared `OwnedChild` handle for startup failures and session cleanup. Only its ownership
   is in scope (§5 step 2); its request loop is not a supervisor wait loop.
 - **Federated SSH owner-readiness sessions** —
-  [`crates/orbit-mcp/src/federated/probe/session/mod.rs`](../../../crates/orbit-mcp/src/federated/probe/session/mod.rs)
-  and [`child.rs`](../../../crates/orbit-mcp/src/federated/probe/session/child.rs). Dedicated
-  owner-readiness probes hold their process-group leader through `SessionChild::Group(OwnedChild)`,
-  while shared SSH connections keep a direct child handle ([ORB-31731], [ORB-31864]).
+  [`crates/orbit-mcp/src/federated/probe/session/lifecycle.rs`](../../../crates/orbit-mcp/src/federated/probe/session/lifecycle.rs),
+  which defines `DestinationSession` and constructs its `SessionChild` guard, and
+  [`child.rs`](../../../crates/orbit-mcp/src/federated/probe/session/child.rs),
+  which defines `SessionChildKind`. Dedicated owner-readiness probes hold
+  their process-group leader through `SessionChildKind::Group(OwnedChild)`,
+  while shared SSH connections keep the direct-child branch
+  `SessionChildKind::Direct { child, reaped }` ([ORB-31731], [ORB-31864]).
 
 ## 2. Caller inventory
 
@@ -241,13 +244,13 @@ Tests that call a supervisor directly are left out.
 
 | Caller | Entry point | What it needs |
 |--------|-------------|---------------|
-| `orbit-runtime/src/host/forge/gh.rs` (via `orbit-tools/src/github_quota/request.rs`) | `run_process` | Deadline, fail-at-limit capture, signal fan-out |
+| `orbit-runtime/src/host/forge/gh.rs` (via `orbit-tools/src/github_quota/admission.rs`; `request.rs` supplies only credential and quota probes) | `run_process` (via `run_gh_request`) | Deadline, fail-at-limit capture, signal fan-out |
 | `orbit-core/src/app/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
 | `orbit-tools/src/external.rs`, `builtin/proc/spawn.rs` (`proc.spawn`) | `run_process` | Stdin payload, deadline, capture, debug echo |
-| `orbit-tools/src/builtin/github/{common,auth}.rs` (via `orbit-tools/src/github_quota/request.rs`), `orbit-tools/src/builtin/github/logs/{stream,fallback}.rs` | `run_process` (via `run_gh_request`); `run_process_kill_at_once` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view); `run_process_streaming_stdout` (`logs/stream.rs`) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
+| `orbit-tools/src/builtin/github/{common,auth}.rs` (via `orbit-tools/src/github_quota/admission.rs`), `orbit-tools/src/builtin/github/logs/{stream,fallback}.rs` | `run_process` (via `run_gh_request`); `run_process_kill_at_once` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view); `run_process_streaming_stdout` (`logs/stream.rs`) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |
 | `orbit-tools/src/plugin/tool.rs` (exec backend) | `spawn_owned_supervised_cancellable` | Owned transfer, signal guard over spawn and `bind_pid`, stdin payload, cancellation flag |
-| `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` (via `github_host.rs` and `orbit-tools/src/github_quota/request.rs`) | `run_process` | Deadline, capture |
+| `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` (via `github_host.rs` `run_gh_process` into `orbit-tools/src/github_quota/admission.rs`) | `run_process` (via `run_gh_request`) | Deadline, capture |
 | `orbit-exec/src/git/command.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory with typed capture-limit classification ([ORB-38764], [ORB-38797]) |
 | `orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs`, `orbit-engine/src/executor/automation/vcs/operations/push_retry.rs` | `run_process` | Branch publication and legacy push attempts |
 | `orbit-engine/src/executor/automation/vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture (`vcs/commit/git_ops.rs` delegates through `orbit-exec/src/git/`) |
@@ -269,7 +272,7 @@ Tests that call a supervisor directly are left out.
 | Caller | Lifetime | What it needs |
 |--------|------|---------------|
 | `orbit-tools/src/plugin/mcp.rs` (`McpBackend::spawn`) | session lifetime | Owned group killed when the session ends (no wait loop) |
-| `orbit-mcp/src/federated/probe/session/{mod,child}.rs` (`DestinationSession`) | session lifetime | Dedicated owner-readiness sessions hold `OwnedChild`; shared SSH connections keep a direct child handle ([ORB-31731], [ORB-31864]) |
+| `orbit-mcp/src/federated/probe/session/{lifecycle,child}.rs` (`DestinationSession`, defined and initialized in `lifecycle.rs`; guard in `child.rs`) | session lifetime | Dedicated owner-readiness sessions hold their leader through `SessionChildKind::Group(OwnedChild)`; shared SSH connections keep the `SessionChildKind::Direct { child, reaped }` branch ([ORB-31731], [ORB-31864]) |
 
 ## 3. Capability matrix
 
