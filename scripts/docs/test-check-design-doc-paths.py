@@ -6,6 +6,7 @@ suppression, glob matching semantics, frontmatter validation, and base
 resolution in throwaway Git repositories outside the checkout.
 """
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -93,6 +94,48 @@ def design_doc(paths: list[str] | None = None) -> str:
 class CheckDesignDocPathsTests(unittest.TestCase):
     def _temp_repo(self):
         return tempfile.TemporaryDirectory(prefix="design-doc-paths-", dir=SCRATCH_ROOT)
+
+    def test_website_manifest_validation_and_overlap(self) -> None:
+        with self._temp_repo() as directory:
+            repo = init_repo(directory)
+            doc = "website/src/content/docs/reference/resident.md"
+            source = "crates/resident/src/lib.rs"
+            manifest = "scripts/docs/website-doc-paths.json"
+            write_file(repo, doc, "# Resident\n")
+            write_file(repo, source, "original\n")
+            write_file(repo, manifest, json.dumps({doc: ["crates/resident/**"]}))
+            base = commit_all(repo, "base")
+
+            clean = run_checker(repo, "--base", base)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+            self.assertNotIn("website-doc-paths:", clean.stdout)
+            write_file(repo, source, "changed\n")
+            changed = run_checker(repo, "--base", base)
+            self.assertEqual(changed.returncode, 0, changed.stdout + changed.stderr)
+            self.assertIn(f"website-doc-paths: {doc} untouched; changed: {source}", changed.stdout)
+            write_file(repo, doc, "# Resident updated\n")
+            touched = run_checker(repo, "--base", base)
+            self.assertEqual(touched.returncode, 0, touched.stdout + touched.stderr)
+            self.assertNotIn("website-doc-paths:", touched.stdout)
+
+            for payload, diagnostic in (
+                ({doc: ["crates/missing/**"]}, "crates/missing/**"),
+                ({"website/src/content/docs/missing.md": [source]}, "missing.md"),
+                ({"docs/other.md": [source]}, "docs/other.md"),
+                ({doc: "not a list"}, doc),
+                ({doc: [42]}, doc),
+                ([], "expected an object"),
+            ):
+                with self.subTest(payload=payload):
+                    write_file(repo, manifest, json.dumps(payload))
+                    result = run_checker(repo, "--base", base)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(diagnostic, result.stderr)
+            write_file(repo, manifest, "{broken")
+            malformed = run_checker(repo, "--base", base)
+            self.assertEqual(malformed.returncode, 1, malformed.stdout + malformed.stderr)
+            self.assertIn(manifest, malformed.stderr)
+            self.assertIn("invalid JSON", malformed.stderr)
 
     def test_dead_path_exact_and_glob_exit_nonzero(self) -> None:
         with self._temp_repo() as directory:

@@ -14,6 +14,7 @@ Two checks run together:
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,8 @@ from removal_diff_base import comparison_base
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGN_DOC_GLOB = "docs/design/*/2_design.md"
+WEBSITE_MANIFEST = "scripts/docs/website-doc-paths.json"
+WEBSITE_PREFIX = "website/src/content/docs/"
 MAX_LISTED_MATCHES = 8
 GLOB_CHARS = frozenset("*?[")
 
@@ -248,6 +251,37 @@ def is_live_design_doc(rel_path: str) -> bool:
     )
 
 
+def load_website_docs(repo: Path, tracked_set: set[str], errors: list[str]) -> dict[str, list[str]]:
+    """Load and validate the optional contributor website mapping."""
+    manifest = repo / WEBSITE_MANIFEST
+    if not manifest.exists():
+        return {}
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        errors.append(f"{WEBSITE_MANIFEST}: invalid JSON: {exc}")
+        return {}
+    if not isinstance(data, dict):
+        errors.append(f"{WEBSITE_MANIFEST}: expected an object mapping docs to source globs")
+        return {}
+    result = {}
+    for doc, entries in data.items():
+        parts = doc.split("/")
+        if (not doc.startswith(WEBSITE_PREFIX) or not doc.endswith(".md")
+                or any(part in ("", ".", "..") for part in parts)):
+            errors.append(f"{WEBSITE_MANIFEST}: invalid website doc path {doc!r}")
+        elif doc not in tracked_set:
+            errors.append(f"{WEBSITE_MANIFEST}: website doc {doc!r} is not tracked")
+        if not isinstance(entries, list) or not entries:
+            errors.append(f"{WEBSITE_MANIFEST}: {doc!r}: expected a non-empty list of source globs")
+            continue
+        if any(not isinstance(entry, str) or not entry.strip() for entry in entries):
+            errors.append(f"{WEBSITE_MANIFEST}: {doc!r}: source globs must be non-empty strings: {entries!r}")
+            continue
+        result[doc] = [entry.strip() for entry in entries]
+    return result
+
+
 def check_repo(repo: Path, base_arg: str | None = None) -> tuple[list[str], list[str], int, int]:
     """Run dead-path and overlap checks on `repo`.
 
@@ -292,6 +326,20 @@ def check_repo(repo: Path, base_arg: str | None = None) -> tuple[list[str], list
                 errors.append(f"{rel_path}: dead path '{entry}' matches 0 tracked files")
         parsed_docs.append((rel_path, matchers))
 
+    website_docs = []
+    for rel_path, entries in load_website_docs(repo, tracked_set, errors).items():
+        matchers = []
+        for entry in entries:
+            try:
+                matcher = compile_matcher(entry)
+            except re.error as exc:
+                errors.append(f"{WEBSITE_MANIFEST}: {rel_path}: invalid path pattern {entry!r}: {exc}")
+                continue
+            matchers.append((entry, matcher))
+            if not any(matcher(path) for path in all_tracked):
+                errors.append(f"{WEBSITE_MANIFEST}: {rel_path}: dead path {entry!r} matches 0 tracked files")
+        website_docs.append((rel_path, matchers))
+
     notices: list[str] = []
     base, unavailable_notice = resolve_base(repo, base_arg)
     if unavailable_notice is not None:
@@ -299,18 +347,19 @@ def check_repo(repo: Path, base_arg: str | None = None) -> tuple[list[str], list
     if base is not None:
         changed = changed_files(repo, base)
         changed_set = set(changed)
-        for rel_path, matchers in parsed_docs:
-            if rel_path in changed_set:
-                continue
-            matched = [
-                path for path in changed
-                if any(matcher(path) for _, matcher in matchers)
-            ]
-            if matched:
-                notices.append(
-                    f"design-doc-paths: {rel_path} untouched; "
-                    f"changed: {format_matched_paths(matched)}"
-                )
+        for label, docs in (("design-doc-paths", parsed_docs), ("website-doc-paths", website_docs)):
+            for rel_path, matchers in docs:
+                if rel_path in changed_set:
+                    continue
+                matched = [
+                    path for path in changed
+                    if any(matcher(path) for _, matcher in matchers)
+                ]
+                if matched:
+                    notices.append(
+                        f"{label}: {rel_path} untouched; "
+                        f"changed: {format_matched_paths(matched)}"
+                    )
 
     return errors, notices, len(parsed_docs), entry_count
 
