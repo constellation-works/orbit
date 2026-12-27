@@ -293,7 +293,8 @@ function positionTaskReadNote() {
   const footer = Array.from(pane.querySelectorAll(".task-action-footer"))
     .find((node) => !node.hidden && node.getClientRects().length > 0) || null;
   const panel = footer?.parentElement?.querySelector(":scope > .detail-tabpanel:not([hidden])") || null;
-  syncTaskReadObservers(note, footer, panel, body);
+  const band = footer?.parentElement?.querySelector(":scope > .detail-band") || null;
+  syncTaskReadObservers(note, footer, panel, band, body);
   const noteRect = note.getBoundingClientRect();
   const noteHeight = Math.ceil(noteRect.height || note.offsetHeight || 0);
   let room = noteHeight > 0 ? noteHeight + 16 : 0;
