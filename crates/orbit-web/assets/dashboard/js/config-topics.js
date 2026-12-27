@@ -29,10 +29,13 @@ const NOTICE_MS = 10000;
 
 export function resetTopics() { drawer = null; bulkRemoval = null; workflowQuery = ''; workflowChoices = new Map(); workflowSearchChoices = new Map(); sectionChoices = new Map(); expandedValues = new Set(); rawScope = null; rawText = null; notice = null; landedHash = null; }
 
-// The Machine page's key drawer is this module's state. config.js's host
-// poll must not rebuild the tab while it is open.
-export function topicDrawerOpen() {
-  return drawer != null;
+// Whether the key drawer is currently displayed in `body` (`#config-body`).
+// `drawer` stays in module state across subtab switches so its draft survives
+// a visit to Crews, which does not mount it; redraw guards check this so a
+// retained but unmounted drawer never stalls another view.
+export function topicDrawerOpen(body = document.getElementById('config-body')) {
+  const panel = drawer ? body?.querySelector('.config-drawer') : null;
+  return Boolean(panel && !panel.closest('[hidden]'));
 }
 
 export function flatten(payload) {
