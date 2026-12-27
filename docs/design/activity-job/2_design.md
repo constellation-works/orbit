@@ -67,8 +67,8 @@ The common `agent_loop` fields are:
   see §7.6a; only `agent_implement` declares it)
 - optional `response_correction` (`{max_rounds, min_remaining_seconds}`; bounds
   the fresh invocations a read-only activity may get to replace a reply that
-  says `success` and carries `error`, or a clean prose ending with no envelope,
-  inside its own wall-clock budget — see §7.6a; `task_pilot`
+  says `success` and carries `error`, or a clean ending with a missing or
+  malformed envelope, inside its own wall-clock budget — see §7.6a; `task_pilot`
   declare it)
 - `provider_denial_guidance` (default `false`; when `true`, every dispatch
   appends the engine's built-in provider CLI permission-denial text,
@@ -1207,7 +1207,14 @@ Completion, response parsing and status peeking share bounded envelope discovery
 When the document stream will not parse — a wrapped tool writing to the same
 stdout, a stray warning line, prose before the final JSON answer — they scan
 the raw answer for a complete JSON envelope. Its structured fields alone supply
-the response result; no field is inferred from surrounding prose. Content
+the response result; no field is inferred from surrounding prose. When discovery
+finds no valid envelope and no abnormal provider ending, but a candidate begins
+as an Orbit response envelope with invalid JSON, the refusal keeps the
+`stdout does not contain an Orbit response envelope` prefix and appends the
+JSON syntax/EOF error and its line/column position from a closed static set
+without quoting agent text; the malformed text is never repaired or accepted,
+and truncated captures surface the same detail from a retained terminal
+assistant message unless a retained terminal `result` superseded it. Content
 validation still checks exit alignment and the response result separately from
 the completion frame, and the raw provider capture stays retained.
 
@@ -1279,12 +1286,14 @@ in `task_pr_pipeline`:
   `status: "success"` and carries an `error` object stays a parser refusal: neither
   the parser nor the provider schema changes, and the error is never dropped.
   An activity that declares `response_correction` may replace that reply, or a
-  clean turn that ended in prose with no envelope; that prose never supplies a
-  result. The
+  clean turn that ended in prose or a malformed response envelope with no valid
+  envelope; neither supplies a result. The
   projection records the request only when that exact refusal is the invocation's
   sole failure (clean exit, no failure frame from the provider, recognized or not,
   and no print-budget failure), so explicit `failed`/`timeout` replies and other malformed
-  replies never start one. A missing envelope also needs a non-empty assistant
+  replies never start one. A missing envelope (matching either the generic
+  refusal or the closed malformed-envelope diagnostic, never an abnormal wrapper
+  ending or quoted agent text) also needs a non-empty assistant
   message, and starts nothing when the parser named an abnormal wrapper ending, the
   capture was truncated, a sandbox write was denied, or the provider's stderr or
   terminal reports authentication, a usage limit, capacity, a refusal or a background
