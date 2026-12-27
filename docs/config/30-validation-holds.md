@@ -164,7 +164,7 @@ Read-only PR status, required-checks or merge-capability transport failures afte
 
 In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
 
-For a parked task in `blocked`, a requeue is refused while the run is held: its block decision offers no requeue and names `orbit job resume <run>`, which reads the forge again and readmits the task on the same candidate; discarding stays an explicit `--discard-candidate` choice.
+For a parked task in `blocked`, a requeue is refused while the run is held. Its block decision names **Run** next to **Resume** as the task action. The exact shell command, `orbit job resume <run>`, appears in the decision request's operator detail and the recovery comment's `route:` line; it reads the forge again and readmits the task on the same candidate. Discarding stays an explicit `--discard-candidate` choice.
 
 The last base read before a merge follows the same rules in completion when a transport error loses it. Exhausted quota there holds at once, without the short retry. The batch pull-request merge (`git_merge` with `strategy: pr_merge`) holds this way for both. After a recorded merge or auto-merge request, a quota failure stays a failure.
 
