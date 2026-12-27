@@ -13,7 +13,7 @@ use orbit_engine::DispatchError;
 use orbit_store::RegisteredTaskResolution;
 use orbit_types::task::{
     APPROVAL_HOLD_TAGS_KEY, NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskComment, TaskStatus,
-    TaskType, is_valid_orb_task_id,
+    TaskType, is_valid_orb_task_id, normalize_task_tags,
 };
 use orbit_types::workflow::{DrainHoldFinding, normalize_instruction_tag};
 use serde_json::{Value, json};
@@ -435,18 +435,18 @@ pub(crate) fn configured_hold_tag<'a>(hold_tags: &[String], tags: &'a [String]) 
 }
 
 /// Whether replacing the `stored` tags of a proposal with `requested` takes
-/// off one that holds it for a person.
+/// off one that holds it for a person. Both sides take the persisted task-tag
+/// form that the write stores, so an equivalent spelling keeps the hold.
 pub(crate) fn drops_auto_approval_hold(
     hold_tags: &[String],
     stored: &[String],
     requested: &[String],
 ) -> bool {
-    stored.iter().any(|tag| {
-        is_auto_approval_hold_tag(hold_tags, tag)
-            && !requested
-                .iter()
-                .any(|kept| kept.trim().eq_ignore_ascii_case(tag.trim()))
-    })
+    let kept = normalize_task_tags(requested.to_vec());
+    let stored = normalize_task_tags(stored.to_vec());
+    stored
+        .iter()
+        .any(|tag| is_auto_approval_hold_tag(hold_tags, tag) && !kept.contains(tag))
 }
 
 /// Whether `tag` is one a proposal must keep until a person approves it.
