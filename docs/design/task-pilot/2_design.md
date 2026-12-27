@@ -37,11 +37,14 @@ the task carries the machine-readable `stable-tier-breaking` tag:
   decision path (`task-pilot-admission: clear` or `approve-anyway` with
   evidence, recorded with a human actor — agent, system, pilot actors and
   free-text comments cannot satisfy it), or an operator removing the
-  `stable-tier-breaking` tag (while the hold stands, shared field validation
-  refuses tag removal from any non-operator writer — including agents, system
-  writers and the `orbit.task.update` tool surface). Editing the task text does
-  not release the hold. Tasks already in `backlog` or later states are not
-  retroactively held.
+  `stable-tier-breaking` tag. While the hold stands, shared field validation and
+  the approval transition refuse any non-operator writer — including agents,
+  system writers and the `orbit.task.update` tool surface — that removes the tag
+  or moves the task to `backlog`, `in-progress`, `someday` or `blocked`.
+  Rejecting and archiving stay open, and a task rejected from `proposed` without
+  sign-off keeps both refusals, so reopening it needs an operator. Editing the
+  task text does not release the hold. Tasks already in `backlog` or later states
+  are not retroactively held.
 - **Untagged prose-only declaration — pilot judgement ([ORB-31403], made workspace-neutral in [ORB-38920]).** For untagged tasks in
   a workspace whose guide defines the rule, the pilot enforces it before
   implementation by returning a `utility_warnings` finding with

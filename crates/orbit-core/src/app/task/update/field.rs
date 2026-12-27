@@ -16,7 +16,8 @@ use crate::app::task;
 use crate::app::task::ContextCreationAuthorization;
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::pilot::{
-    STABLE_TIER_BREAKING_TAG, refuse_unauthorized_pilot_skip, stable_tier_breaking_hold,
+    STABLE_TIER_BREAKING_TAG, StableTierBreakingHold, refuse_unauthorized_pilot_skip,
+    stable_tier_breaking_hold,
 };
 use crate::app::task::refuse_unauthorized_readiness_waiver;
 use crate::app::task::{
@@ -203,6 +204,9 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         refuse_unauthorized_stable_tier_breaking_removal(rt.host(), task, &tags, writer)?;
         params.tags = Some(tags);
     }
+    if let Some(target) = params.status {
+        refuse_unauthorized_stable_tier_breaking_release(rt.host(), task, target, writer)?;
+    }
     // [granted-tools §1] An unchanged grant is no change, so it needs no
     // window and writes no history. A changed one names tools exactly as
     // a requirement does and is admitted only before dispatch.
@@ -351,7 +355,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
 
 /// Refuse a writer other than an operator that removes `stable-tier-breaking`
 /// (from the normalized `tags` it would store) while a deterministic
-/// stable-tier breaking hold stands on `task`.
+/// stable-tier breaking hold stands on `task`, or stood when the proposal was
+/// rejected.
 fn refuse_unauthorized_stable_tier_breaking_removal(
     rt: &Host,
     task: &Task,
@@ -359,15 +364,12 @@ fn refuse_unauthorized_stable_tier_breaking_removal(
     writer: TaskFieldWriter,
 ) -> Result<(), OrbitError> {
     if writer == TaskFieldWriter::Operator
-        || task.status != TaskStatus::Proposed
         || tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
         || !task.tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
     {
         return Ok(());
     }
-    let Some(hold) =
-        stable_tier_breaking_hold(rt, task, &|| task::get_task_history(rt.stored(), &task.id))?
-    else {
+    let Some(hold) = unreleased_stable_tier_breaking_hold(rt, task)? else {
         return Ok(());
     };
     Err(OrbitError::CapabilityDenied(format!(
@@ -377,4 +379,61 @@ fn refuse_unauthorized_stable_tier_breaking_removal(
          or `approve-anyway` with evidence)",
         task.id, hold.guide_file
     )))
+}
+
+/// Refuse a writer other than an operator that moves a held proposal toward
+/// work: a move out of `proposed` ends the hold without sign-off. Rejecting and
+/// archiving stay open. Every update, start and approval passes this check.
+pub(crate) fn refuse_unauthorized_stable_tier_breaking_release(
+    rt: &Host,
+    task: &Task,
+    target: TaskStatus,
+    writer: TaskFieldWriter,
+) -> Result<(), OrbitError> {
+    if writer == TaskFieldWriter::Operator
+        || target == task.status
+        || !matches!(
+            target,
+            TaskStatus::Backlog
+                | TaskStatus::InProgress
+                | TaskStatus::Someday
+                | TaskStatus::Blocked
+        )
+    {
+        return Ok(());
+    }
+    let Some(hold) = unreleased_stable_tier_breaking_hold(rt, task)? else {
+        return Ok(());
+    };
+    Err(OrbitError::CapabilityDenied(format!(
+        "only an operator can move held task {} to {target}: the stable-tier breaking hold \
+         ({}) has no sign-off. Ask an operator to make this move or to release the hold",
+        task.id, hold.guide_file
+    )))
+}
+
+/// The stable-tier breaking hold on `task` that only an operator may lift: the
+/// one on a proposal, or the one a proposal still carried when it was rejected,
+/// since reopening a rejected task would otherwise skip it.
+fn unreleased_stable_tier_breaking_hold(
+    rt: &Host,
+    task: &Task,
+) -> Result<Option<StableTierBreakingHold>, OrbitError> {
+    let history = || task::get_task_history(rt.stored(), &task.id);
+    if task.status != TaskStatus::Rejected
+        || !task.tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
+    {
+        return stable_tier_breaking_hold(rt, task, &history);
+    }
+    let rejected_as_proposal = history()?
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(TaskStatus::Rejected))
+        .is_some_and(|entry| entry.from_status == Some(TaskStatus::Proposed));
+    if !rejected_as_proposal {
+        return Ok(None);
+    }
+    let mut proposal = task.clone();
+    proposal.status = TaskStatus::Proposed;
+    stable_tier_breaking_hold(rt, &proposal, &history)
 }
