@@ -3,7 +3,7 @@
 
 use orbit_types::task::{
     ExternalRef, TASK_SHOW_PROJECTION_FIELDS, TASK_SHOW_PROJECTION_FIELDS_CSV,
-    ordered_external_refs_for_show, unknown_task_show_field_message,
+    is_task_show_projection_field, ordered_external_refs_for_show, unknown_task_show_field_message,
 };
 
 #[test]
@@ -176,4 +176,22 @@ fn blocked_reason_selector_names_history_as_its_source() {
         )
     );
     assert!(!TASK_SHOW_PROJECTION_FIELDS.contains(&"blocked_reason"));
+}
+
+#[test]
+fn crew_source_selector_names_unprojected_record_as_its_source() {
+    assert_eq!(
+        unknown_task_show_field_message("crew_source"),
+        format!(
+            "unknown field selector `crew_source`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `crew_source` is not a projection field; it is returned when `fields` is omitted and records the task's crew assignment provenance. For projected crew data, select `crew`, `resolved_crew` or `crew_model`."
+        )
+    );
+    assert!(
+        !is_task_show_projection_field("crew_source"),
+        "`crew_source` must stay outside the projection vocabulary"
+    );
+    assert!(
+        !unknown_task_show_field_message("not_a_task_field").contains("crew_source"),
+        "the `crew_source` hint must not leak into unrelated unknown-selector refusals"
+    );
 }
