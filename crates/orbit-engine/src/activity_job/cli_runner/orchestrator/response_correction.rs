@@ -1,15 +1,16 @@
 //! Bounded correction of rejected provider output, either for
-//! saying `success` and carrying an `error` object [ORB-22426] or for ending a
-//! clean turn in prose with no envelope [ORB-22427], or for Claude's exact
+//! saying `success` and carrying an `error` object [ORB-22426], for ending a
+//! clean turn in prose or a malformed reply with no valid envelope on an
+//! untruncated stdout capture [ORB-22427] [ORB-42215], or for Claude's exact
 //! structured-output retry exhaustion terminal [ORB-22663].
 //!
 //! The parser stays the authority: a correction hands the rejected reply back
 //! to a fresh invocation, and the step succeeds only if that invocation's own
-//! reply parses. Each correction re-runs the ordinary per-invocation dispatch,
-//! so it has the same crew, tool grant and sandbox. Its wall clock is the
-//! unspent part of the activity's budget, never more. Asset load admits the
-//! policy only on a read-only activity, so a repeated invocation cannot repeat
-//! a mutation.
+//! reply parses as a complete valid envelope. Each correction re-runs the
+//! ordinary per-invocation dispatch, so it has the same crew, tool grant and
+//! sandbox. Its wall clock is the unspent part of the activity's budget, never
+//! more. Asset load admits the policy only on a read-only activity, so a
+//! repeated invocation cannot repeat a mutation.
 
 use orbit_types::workflow::activity_job::{AgentLoopSpec, ResponseCorrectionPolicy};
 use serde_json::{Value, json};
@@ -30,7 +31,8 @@ const CORRECTION_INPUT_KEY: &str = "response_correction";
 /// `rejection` of a reply that says `success` and carries `error`.
 pub(super) const CONTRADICTORY_REPLY: &str = "contradictory_reply";
 
-/// `rejection` of a clean turn that ended without an envelope.
+/// `rejection` of a clean turn that ended without a valid envelope (prose or a
+/// malformed reply on an untruncated stdout capture).
 pub(super) const MISSING_ENVELOPE: &str = "missing_envelope";
 
 /// `rejection` of Claude's provider-owned structured-output retry exhaustion.
