@@ -1147,19 +1147,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .rail-count:empty { display: none; }
   .phone-nav .rail-count-full { position: absolute; clip-path: inset(50%); }
   .phone-nav .rail-count-compact { display: inline; }
+  /* An alert number stands beside its icon, at the icon's right edge and just
+     above its top, so the label and any volume count keep their slots. The
+     icon is centred in its grid area, so 50% is the icon's centre and the
+     10px offset clears its right edge (8.5px from the centre). */
   .phone-nav .rail-count.alert {
     position: absolute;
-    inset: var(--space-4) var(--space-4) auto auto;
+    grid-area: icon;
+    inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10));
     line-height: 14px;
     padding: 0 var(--space-4);
   }
-  /* The count of what waits sits at the icon, so the label keeps its slot. */
-  .phone-nav #rail-count-for-you { grid-area: icon; inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10)); }
   .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
-  /* An alert normally shares the count grid area, so pin it to the icon row
-     only while a volume count is also visible. This keeps both values clear
-     without moving badges on their own. */
-  .phone-nav .tab:has(> .rail-count.alert:not([hidden]):not(:empty)):has(> .rail-count:not(.alert):not(:empty)) > .rail-count.alert { grid-area: icon; }
   .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
   .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
   .phone-nav .rail-drain-state.rail-drain-full .rail-count-full { position: static; clip-path: none; }
