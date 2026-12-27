@@ -27,6 +27,7 @@ use std::io::Write as _;
 use std::process::Output;
 
 use crate::output::attention;
+use crate::output::common::color;
 use crate::output::common::render;
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
@@ -2528,6 +2529,54 @@ fn render_attention_control_escape_child() {
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_ESCAPE").expect("start marker");
     render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_ESCAPE").expect("end marker");
+}
+
+/// A value inside Orbit's own styling is escaped like any other text of a
+/// detail view; only the codes Orbit adds reach the terminal.
+#[test]
+fn styled_values_escape_terminal_controls() {
+    for color in ["on", "off"] {
+        let output = run_child(
+            "table_rendering::render_styled_control_escape_child",
+            ("ORBIT_STYLED_ESCAPE_COLOR", color),
+        );
+        let body = marked(&utf8(output.stdout), "STYLED_ESCAPE");
+        let plain = strip_ansi_sgr(&body);
+        assert_no_raw_terminal_controls(&format!("styled color {color}"), &plain, false);
+        assert!(!body.contains("\x1b[31m"), "color {color}: {body:?}");
+        let shown = plain.matches(r"\u{1b}[31mforged \u{9b}\u{202e}").count();
+        assert_eq!(shown, 3, "color {color}: {body:?}");
+        assert_eq!(body.contains("\x1b[1m"), color == "on", "{body:?}");
+        assert_eq!(body.contains('\x1b'), color == "on", "{body:?}");
+    }
+}
+
+#[test]
+fn render_styled_control_escape_child() {
+    use crate::output::payload::{Block, Payload};
+
+    let Ok(color_mode) = std::env::var("ORBIT_STYLED_ESCAPE_COLOR") else {
+        return;
+    };
+    const PROBE: &str = "\x1b[31mforged \u{009b}\u{202e}";
+    colored::control::set_override(color_mode == "on");
+    let text = format!(
+        "Title: {}\nUpdated: {}\nStatus: {}\n",
+        color::bold(PROBE),
+        color::dimmed(PROBE),
+        color::text(PROBE, color::Domain::TaskStatus),
+    );
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Table),
+        false,
+    );
+    let payload = Payload::blocks(json!({}), vec![Block::prose(text)]);
+    writeln!(std::io::stdout(), "BEGIN_STYLED_ESCAPE").expect("start marker");
+    render::emit(payload.into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_STYLED_ESCAPE").expect("end marker");
 }
 
 /// Detail views print no raw terminal control or formatting character from
