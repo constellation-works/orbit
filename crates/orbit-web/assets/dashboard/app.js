@@ -13,7 +13,7 @@ import { applyCodebaseHashQuery, buildCodebaseHash, fetchAndRenderCodebase, wire
 import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/scoreboard.js';
 import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgentsRole, wireAgentControls } from './js/agents.js';
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
-import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
+import { openDoctor, peekDoctor, refreshDoctor, wireDoctorPanel } from './js/doctor.js';
 import { openAttention, refreshAttention, wireAttentionPanel } from './js/attention.js';
 import { openForYou, refreshForYou, wireForYouPanel } from './js/for-you.js';
 import { forgetDecisionDetails } from './js/task-decision.js';
@@ -1724,6 +1724,9 @@ wireForYouPanel();
 onReconnect(() => {
   forgetDecisionDetails();
   void (activeTab === "for-you" ? refreshForYou() : refreshAttention());
+  // The tick only repaints Doctor's cached report, so an unconfirmed
+  // remediation that arrived before the drop would stay out of view.
+  if (activeTab === "diagnostics" && activeDiagSubtab === "doctor") void refreshDoctor();
   refreshDashboardNow();
 });
 setScopeChangeListener(() => {
