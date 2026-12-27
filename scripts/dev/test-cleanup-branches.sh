@@ -67,12 +67,14 @@ fi
 if [[ -n "\${FAIL_RELIST_AFTER_PRUNE:-}" && -e "$TMP/pruned-marker" && "\${1:-}" == worktree && "\${2:-}" == list ]]; then
   exit 2
 fi
-# Emit the real listing, then 1 MiB of unrecognised lines, so the producer
-# outlives any early-exiting reader regardless of scheduling.
+# Emit the real listing, then a record of 1 MiB of unrecognised lines, so the
+# producer outlives any early-exiting reader regardless of scheduling. Like
+# Git's own, the record ends with an empty line, or an empty field with -z.
 if [[ "\${1:-}" == worktree && "\${2:-}" == list && "\${3:-}" == --porcelain ]]; then
   "$REAL_GIT" "\$@"
-  head -c 1048576 /dev/zero | tr '\\0' 'x' | fold -w 80
-  echo
+  end='\\n'
+  [[ "\${4:-}" != -z ]] || end='\\0'
+  { head -c 1048576 /dev/zero | tr '\\0' 'x' | fold -w 80; echo; echo; } | tr '\\n' "\$end"
   exit 0
 fi
 exec "$REAL_GIT" "\$@"

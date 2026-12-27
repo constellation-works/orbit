@@ -5,17 +5,25 @@
 # marking DIRTY worktrees, worktrees with HIDDEN_EDITS (tracked files edited
 # while marked skip-worktree or assume-unchanged, or absent while only
 # assume-unchanged), worktrees with IGNORED files, worktrees kept for
-# SUBMODULE work, LOCKED worktrees, UNREADABLE worktrees, MISSING worktrees
-# (PRUNABLE or LOCKED), UNMERGED worktrees/branches, and orbit/* branches, and
-# changes nothing. A selected worktree that exists with a valid .git link is
-# also marked CONTAINS_DAMAGED when it contains a damaged registered worktree,
-# CONTAINS_PRIMARY when it contains the primary worktree, CONTAINS_INVOKING when
-# it contains the invoking checkout, CONTAINS_PROTECTED when it contains a
-# checkout on main or agent-main, or CONTAINS_KEPT when it contains a selected
-# worktree that --confirm keeps (such as one with hidden edits, unsaved
-# submodule work, a lock, unreadable state, or another kept worktree inside
+# SUBMODULE work, LOCKED worktrees, UNREADABLE worktrees, UNSAVABLE worktrees
+# (dirty or ignored worktrees whose backup cannot be saved, such as unmerged
+# index entries, an untracked directory or symlink to one, an unreadable file,
+# a .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no surviving
+# backup location), MISSING worktrees (PRUNABLE or LOCKED), UNMERGED
+# worktrees/branches, and orbit/* branches, and changes nothing. A selected
+# worktree that exists with a valid .git link is also marked CONTAINS_DAMAGED
+# when it contains a damaged registered worktree, CONTAINS_PRIMARY when it
+# contains the primary worktree, CONTAINS_INVOKING when it contains the
+# invoking checkout, CONTAINS_PROTECTED when it contains a checkout on main or
+# agent-main, or CONTAINS_KEPT when it contains a selected worktree that
+# --confirm keeps (such as one with hidden edits, unsaved submodule work, a
+# lock, unreadable state, unsavable backups, or another kept worktree inside
 # it); --confirm keeps it. A selected worktree whose contained selected
-# worktrees --confirm removes first gets no CONTAINS_* mark.
+# worktrees --confirm removes first gets no CONTAINS_* mark. A branch checked
+# out in a selected worktree that --confirm keeps, or held by an in-progress
+# rebase or bisect in any worktree that stays (the primary and invoking
+# checkouts included), is marked IN_KEPT_WORKTREE: Git refuses to delete it, so
+# --confirm keeps it and counts a failed removal.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -59,8 +67,18 @@
 # directory is inspected from that git directory (never an enclosing
 # repository) and kept along with its .git/worktrees/<name> directory, as is
 # any selected worktree that contains it. A locked worktree is kept and
-# reported without removing it or writing backups. Selected worktrees are
-# processed with contained worktrees before any worktree that holds them, so a
+# reported without removing it or writing backups. A branch that a worktree
+# which stays holds (checked out there, or held by an in-progress rebase or
+# bisect there) is kept, named and counted as a failed removal, with no backup
+# ref written during the branch step; that is decided from Git's registrations
+# when the branch is reached. Exception: if a selected worktree checked out on
+# an unmerged branch is kept only after the worktree step pinned its tip (such
+# as an unsavable backup, a late registration, containment, or lock change, a
+# missing worktree that reappeared or changed, or a failed removal), the
+# heads/<branch> ref written during the worktree step stays. When it cannot be
+# established whether a worktree holds a branch, its tip is pinned and the
+# branch kept. Selected worktrees are processed with
+# contained worktrees before any worktree that holds them, so a
 # contained worktree is backed up and removed first when both may go; a
 # selected worktree is kept and reported while any registered worktree inside
 # it still exists (including a kept selected worktree, a damaged worktree, the
@@ -88,30 +106,42 @@ checkouts, main, agent-main and their checked-out branches.
 
   (no flags)  Dry run: print worktrees and branches that would be removed,
               marking DIRTY, HIDDEN_EDITS, IGNORED, SUBMODULE, LOCKED,
-              UNREADABLE, MISSING, UNMERGED, and ORBIT items; change nothing.
-              HIDDEN_EDITS marks a worktree holding tracked edits hidden by
-              skip-worktree or assume-unchanged (or deletions of files marked
-              only assume-unchanged; absent skip-worktree files are a sparse
-              checkout and stay clean). LOCKED marks a locked worktree (present
-              or missing), which --confirm keeps. A selected worktree that
-              exists with a valid .git link is also marked CONTAINS_DAMAGED
-              when it contains a damaged registered worktree, CONTAINS_PRIMARY
-              when it contains the primary worktree, CONTAINS_INVOKING when it
-              contains the invoking checkout, CONTAINS_PROTECTED when it
-              contains a checkout on main or agent-main, or CONTAINS_KEPT when
-              it contains a selected worktree that --confirm keeps (such as one
-              with hidden edits, unsaved submodule work, a lock, unreadable
-              state, or another kept worktree inside it); --confirm keeps it. A
-              selected worktree whose contained selected worktrees --confirm
-              removes first gets no CONTAINS_* mark.
+              UNREADABLE, UNSAVABLE, MISSING, UNMERGED, and ORBIT items;
+              change nothing. HIDDEN_EDITS marks a worktree holding tracked
+              edits hidden by skip-worktree or assume-unchanged (or deletions
+              of files marked only assume-unchanged; absent skip-worktree
+              files are a sparse checkout and stay clean). LOCKED marks a
+              locked worktree (present or missing), which --confirm keeps.
+              UNSAVABLE marks a dirty or ignored worktree whose backup
+              --confirm cannot save (such as unmerged index entries, an
+              untracked directory or symlink to one, an unreadable file, a
+              .ignored.tar over CLEANUP_BRANCHES_IGNORED_MAX_BYTES, or no
+              surviving backup location), which --confirm keeps. A selected
+              worktree that exists with a valid .git link is also marked
+              CONTAINS_DAMAGED when it contains a damaged registered worktree,
+              CONTAINS_PRIMARY when it contains the primary worktree,
+              CONTAINS_INVOKING when it contains the invoking checkout,
+              CONTAINS_PROTECTED when it contains a checkout on main or
+              agent-main, or CONTAINS_KEPT when it contains a selected
+              worktree that --confirm keeps (such as one with hidden edits,
+              unsaved submodule work, a lock, unreadable state, unsavable
+              backups, or another kept worktree inside it); --confirm keeps
+              it. A selected worktree whose contained selected worktrees
+              --confirm removes first gets no CONTAINS_* mark. A branch
+              checked out in a selected worktree that --confirm keeps, or held
+              by an in-progress rebase or bisect in any worktree that stays
+              (the primary and invoking checkouts included), is marked
+              IN_KEPT_WORKTREE: Git refuses to delete it, so --confirm keeps it
+              and counts a failed removal.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
               tip of every unmerged worktree (including missing worktrees
-              before pruning) and branch under refs/cleanup-backups/<run>/
-              (restore with `git branch <name> <ref>`), then force-remove
-              selected worktrees and force-delete selected local branches
-              (DESTRUCTIVE). A directory with a valid CACHEDIR.TAG, such as
+              before pruning) and of every unmerged branch it deletes under
+              refs/cleanup-backups/<run>/ (restore with `git branch <name>
+              <ref>`), then force-remove selected worktrees and force-delete
+              selected local branches (DESTRUCTIVE). A directory with a valid
+              CACHEDIR.TAG, such as
               Cargo's target/, is build output: it is named, not saved. A
               worktree is kept when its other ignored files cannot be saved
               or their .ignored.tar would hold more than
@@ -136,11 +166,22 @@ checkouts, main, agent-main and their checked-out branches.
               link to its own git directory is marked UNREADABLE from its own
               git directory and kept along with that git directory, as is any
               selected worktree that contains it. A locked worktree is kept and
-              reported without removing it or writing backups. Selected
-              worktrees are processed with contained worktrees before any
-              worktree that holds them, so a contained worktree is backed up
-              and removed first when both may go; a selected worktree is kept
-              and reported while any registered worktree inside it still exists
+              reported without removing it or writing backups. A branch that a
+              worktree which stays holds (checked out there, or held by an
+              in-progress rebase or bisect there) is kept, named and counted as
+              a failed removal, with no backup ref written during the branch
+              step. Exception: if a selected worktree checked out on an
+              unmerged branch is kept only after the worktree step pinned its
+              tip (such as an unsavable backup, a late registration,
+              containment, or lock change, a missing worktree that reappeared
+              or changed, or a failed removal), the heads/<branch> ref written
+              during the worktree step stays. When it cannot be established
+              whether a worktree holds a branch, its tip is pinned and the
+              branch kept. Selected worktrees are processed
+              with contained worktrees before any worktree that holds them, so
+              a contained worktree is backed up and removed first when both may
+              go; a selected worktree is kept and reported while any registered
+              worktree inside it still exists
               (including a kept selected worktree, a damaged worktree, the
               primary worktree, the invoking checkout, or a checkout on main or
               agent-main).
@@ -273,11 +314,277 @@ read_worktree() {
   return "$rc"
 }
 
-# Porcelain status of a worktree, used as its dirty marker. Untracked files are
-# always listed: `--untracked-files=all` overrides a user's
-# status.showUntrackedFiles=no, which would otherwise hide them from the gates.
+# True when $1 equals any subsequent argument ($2..).
+string_in_list() {
+  local needle=$1
+  shift
+  local item
+  for item in "$@"; do
+    [[ "$item" != "$needle" ]] || return 0
+  done
+  return 1
+}
+
+# Sets `ita_paths` to the intent-to-add (`git add -N`) paths in checkout $1
+# (optionally restricted to pathspecs $2..). Fails closed when the index cannot
+# be read.
+list_intent_to_add_paths() {
+  local wt_path=$1
+  shift
+  local empty_tree all_listing visible_listing path
+  local -a all_paths=()
+  local -a visible_paths=()
+  local -a pathspec_args=()
+  local vi=0 vn=0
+  ita_paths=()
+  if [[ "$#" -gt 0 ]]; then
+    pathspec_args=(-- "$@")
+  fi
+  empty_tree=$(read_worktree "$wt_path" hash-object -t tree /dev/null) || return 1
+  all_listing=$(
+    read_worktree "$wt_path" -c advice.sparseIndexExpanded=false -c diff.relative=false \
+      -c diff.renames=false diff-index --cached --no-ext-diff --no-textconv --no-renames \
+      --name-only -z "$empty_tree" ${pathspec_args[@]+"${pathspec_args[@]}"} |
+      tr '\0' '\001'
+  ) || return 1
+  visible_listing=$(
+    read_worktree "$wt_path" -c advice.sparseIndexExpanded=false -c diff.relative=false \
+      -c diff.renames=false diff-index --cached --ita-invisible-in-index --no-ext-diff \
+      --no-textconv --no-renames --name-only -z "$empty_tree" \
+      ${pathspec_args[@]+"${pathspec_args[@]}"} |
+      tr '\0' '\001'
+  ) || return 1
+  if [[ "$all_listing" == "$visible_listing" ]]; then
+    return 0
+  fi
+  while IFS= read -r -d $'\001' path; do
+    all_paths+=("$path")
+  done <<<"$all_listing"
+  while IFS= read -r -d $'\001' path; do
+    visible_paths+=("$path")
+  done <<<"$visible_listing"
+  vn=${#visible_paths[@]}
+  for path in ${all_paths[@]+"${all_paths[@]}"}; do
+    if [[ "$vi" -lt "$vn" && "${visible_paths[vi]}" == "$path" ]]; then
+      vi=$((vi + 1))
+    else
+      ita_paths+=("$path")
+    fi
+  done
+  [[ "$vi" -eq "$vn" ]]
+}
+
+# Sets `absent_ita_paths` to the intent-to-add paths in checkout $1 (under
+# optional pathspecs $2..) whose file is absent from disk (including replaced
+# by a directory), so `diff-files --ita-invisible-in-index` would emit a
+# deletion for a path absent from both base and `.staged.patch`. Fails closed
+# when the index or working tree cannot be read.
+list_absent_intent_to_add_paths() {
+  local wt_path=$1
+  shift
+  local -a ita_paths=()
+  local -a ita_specs=()
+  local raw_listing entry path
+  absent_ita_paths=()
+  list_intent_to_add_paths "$wt_path" "$@" || return 1
+  if [[ "${#ita_paths[@]}" -eq 0 ]]; then
+    return 0
+  fi
+  for path in "${ita_paths[@]}"; do
+    ita_specs+=(":(literal)$path")
+  done
+  raw_listing=$(
+    read_worktree "$wt_path" -c advice.sparseIndexExpanded=false -c diff.relative=false \
+      -c diff.renames=false diff-files --raw --ita-invisible-in-index --no-ext-diff \
+      --no-textconv --no-renames -z -- "${ita_specs[@]}" |
+      tr '\0' '\001'
+  ) || return 1
+  while IFS= read -r -d $'\001' entry; do
+    IFS= read -r -d $'\001' path || return 1
+    if [[ "${entry##* }" == "D" ]]; then
+      absent_ita_paths+=("$path")
+    fi
+  done <<<"$raw_listing"
+}
+
+# Porcelain status of worktree $1 (under optional pathspecs $2..), omitting
+# working-tree-only deletions (` D `) of absent intent-to-add entries that
+# neither the base commit nor `.staged.patch` creates (and therefore have
+# nothing to save). Real staged deletions (`DD`) and untracked files under a
+# directory replacing an absent intent-to-add path (`??`) are kept.
+read_worktree_status_excluding_absent_ita() {
+  local wt_path=$1
+  shift
+  local -a pathspec_args=()
+  local -a absent_ita_paths=()
+  local status_raw entry xy path orig_path
+  if [[ "$#" -gt 0 ]]; then
+    pathspec_args=(-- "$@")
+  fi
+  status_raw=$(
+    read_worktree "$wt_path" status --porcelain --no-renames -z --untracked-files=all \
+      ${pathspec_args[@]+"${pathspec_args[@]}"} |
+      tr '\0' '\001'
+  ) || return 1
+  if [[ -z "$status_raw" ]]; then
+    return 0
+  fi
+  if [[ "$status_raw" == " D "* || "$status_raw" == *$'\001'" D "* ]]; then
+    list_absent_intent_to_add_paths "$wt_path" "$@" || return 1
+  fi
+  while IFS= read -r -d $'\001' entry; do
+    xy=${entry:0:2}
+    path=${entry:3}
+    if [[ "$xy" == *R* || "$xy" == *C* ]]; then
+      IFS= read -r -d $'\001' orig_path || return 1
+    fi
+    if [[ "$xy" == " D" && "${#absent_ita_paths[@]}" -gt 0 ]] &&
+      string_in_list "$path" "${absent_ita_paths[@]}"; then
+      continue
+    fi
+    printf '%s\n' "$entry"
+  done <<<"$status_raw"
+}
+
+# Prints one status line per index entry of worktree $1 under literal
+# pathspecs $2.. that will appear as a working-tree deletion (or unmerged
+# entry) once those simulated-removed directories are gone from disk. Skips
+# entries whose skip-worktree or assume-unchanged bit hides absence from
+# `git status` and `git diff-files` (checked separately by `list_hidden_edits`),
+# and skips intent-to-add (`git add -N`) entries unless `--include-ita` is
+# passed (used for submodules, where `git status` keeps reporting them).
+# Fails closed when the index cannot be read.
+list_simulated_removed_index_deletions() {
+  local include_ita=0
+  if [[ "${1-}" == "--include-ita" ]]; then
+    include_ita=1
+    shift
+  fi
+  local wt_path=$1
+  shift
+  local listing entry meta tag stage path
+  local -a ita_paths=()
+  listing=$(
+    read_worktree "$wt_path" -c advice.sparseIndexExpanded=false \
+      ls-files -v --stage -z -- "$@" |
+      tr '\0' '\001'
+  ) || return 1
+  if [[ -z "$listing" ]]; then
+    return 0
+  fi
+  if [[ "$include_ita" -eq 0 ]]; then
+    list_intent_to_add_paths "$wt_path" "$@" || return 1
+  fi
+  while IFS= read -r -d $'\001' entry; do
+    meta=${entry%%$'\t'*}
+    path=${entry#*$'\t'}
+    tag=${meta%% *}
+    stage=${meta##* }
+    if [[ "$stage" != "0" ]]; then
+      printf 'U  %s\n' "$path"
+      continue
+    fi
+    case "$tag" in
+      S | s | [abcdefghijklmnopqrstuvwxyz])
+        continue
+        ;;
+      *)
+        if [[ "$include_ita" -eq 0 && "${#ita_paths[@]}" -gt 0 ]] &&
+          string_in_list "$path" "${ita_paths[@]}"; then
+          continue
+        fi
+        printf ' D %s\n' "$path"
+        ;;
+    esac
+  done <<<"$listing"
+}
+
+# Porcelain status of a worktree (or submodule checkout), used as its dirty
+# marker. Untracked files are always listed: `--untracked-files=all` overrides
+# a user's status.showUntrackedFiles=no, which would otherwise hide them from
+# the gates. Absent intent-to-add entries that neither base nor `.staged.patch`
+# creates are omitted unless `--include-ita` is passed (for submodules). During
+# dry run, simulates each contained removable worktree as already gone from
+# disk: paths outside those directories come from `git status`, paths at or
+# below them keep their staged diffs and missing tracked entries, and populated
+# submodules containing a simulated-removed worktree are checked recursively so
+# a clean submodule holding only a removable worktree does not falsely mark its
+# enclosing worktree dirty.
 worktree_status() {
-  read_worktree "$1" status --porcelain --untracked-files=all
+  local include_ita=0
+  if [[ "${1-}" == "--include-ita" ]]; then
+    include_ita=1
+    shift
+  fi
+  local wt_path=$1
+  local base="" listing entry path last="" sm_dir sm_raw sm_commit inner sm_status
+  local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
+  local -a status_excludes=()
+  local -a sim_submodules=()
+  collect_simulated_removed_excludes "$wt_path"
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    status_excludes=("${sim_removed_excludes[@]}")
+    listing=$(read_worktree "$wt_path" ls-files --stage -z | tr '\0' '\001') || return 1
+    while IFS= read -r -d $'\001' entry; do
+      [[ "$entry" == "160000 "* ]] || continue
+      path=${entry#*$'\t'}
+      [[ "$path" != "$last" ]] || continue
+      last=$path
+      sm_dir="$wt_path/$path"
+      [[ -d "$sm_dir" && ! -L "$sm_dir" && -e "$sm_dir/.git" ]] || continue
+      if has_simulated_removed_inside "$sm_dir"; then
+        sim_submodules+=("$path")
+        status_excludes+=(":(exclude,literal)$path")
+      fi
+    done <<<"$listing"
+
+    if [[ "$include_ita" -eq 1 ]]; then
+      read_worktree "$wt_path" status --porcelain --untracked-files=all \
+        -- . "${status_excludes[@]}" || return 1
+    else
+      read_worktree_status_excluding_absent_ita "$wt_path" . "${status_excludes[@]}" || return 1
+    fi
+    if read_worktree "$wt_path" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+      base="HEAD"
+    elif read_worktree "$wt_path" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      base=$(read_worktree "$wt_path" hash-object -t tree /dev/null) || return 1
+    else
+      return 1
+    fi
+    read_worktree "$wt_path" diff-index --cached --name-status \
+      --ita-invisible-in-index "$base" -- "${sim_removed_includes[@]}" || return 1
+    if [[ "$include_ita" -eq 1 ]]; then
+      list_simulated_removed_index_deletions --include-ita "$wt_path" \
+        "${sim_removed_includes[@]}" || return 1
+    else
+      list_simulated_removed_index_deletions "$wt_path" "${sim_removed_includes[@]}" || return 1
+    fi
+
+    for path in ${sim_submodules[@]+"${sim_submodules[@]}"}; do
+      sm_raw=$(read_worktree "$wt_path" status --porcelain \
+        --untracked-files=all -- ":(literal)$path") || return 1
+      [[ -n "$sm_raw" ]] || continue
+      sm_commit=$(read_worktree "$wt_path" status --porcelain \
+        --untracked-files=all --ignore-submodules=dirty \
+        -- ":(literal)$path") || return 1
+      if [[ -n "$sm_commit" ]]; then
+        printf '%s\n' "$sm_commit"
+        continue
+      fi
+      sm_dir="$wt_path/$path"
+      inner=$(git --no-optional-locks -C "$sm_dir" rev-parse --show-prefix </dev/null) || return 1
+      [[ -z "$inner" ]] || return 1
+      sm_status=$(worktree_status --include-ita "$sm_dir") || return 1
+      if [[ -n "$sm_status" ]]; then
+        printf ' M %s\n' "$path"
+      fi
+    done
+  elif [[ "$include_ita" -eq 1 ]]; then
+    read_worktree "$wt_path" status --porcelain --untracked-files=all
+  else
+    read_worktree_status_excluding_absent_ita "$wt_path"
+  fi
 }
 
 # Reads boolean Git config $2 in repo $1, printing $3 when unset. Fails on
@@ -299,6 +606,145 @@ read_git_bool() {
   return 1
 }
 
+# Checks whether one tracked index entry (path $2, mode $3, oid $4, stage $5,
+# skip-worktree flag $6, core.filemode $7, core.symlinks $8) in checkout $1
+# holds an edit hidden from `git status` and `git diff`. Returns 0 when edited,
+# 1 when clean (including absent skip-worktree files in a sparse checkout), and
+# 2 when the path or an ancestor cannot be read.
+check_hidden_edit_path() {
+  local repo=$1
+  local path=$2
+  local mode=$3
+  local oid=$4
+  local stage=$5
+  local is_skip_worktree=$6
+  local use_filemode=$7
+  local use_symlinks=$8
+  local file="$repo/$path"
+  local rel_dir cur rest seg raw_oid stored_oid target link_oid sub_prefix sub_head
+
+  if [[ "$stage" != "0" ]]; then
+    return 0
+  fi
+
+  if is_under_simulated_removed "$file"; then
+    if [[ "$is_skip_worktree" -eq 1 ]]; then
+      return 1
+    fi
+    return 0
+  fi
+
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    # Distinguish truly absent paths from EACCES on an ancestor directory.
+    if [[ "$path" == */* ]]; then
+      rel_dir=${path%/*}
+      cur=$repo
+      rest=$rel_dir
+      while [[ -n "$rest" ]]; do
+        if [[ "$rest" == */* ]]; then
+          seg=${rest%%/*}
+          rest=${rest#*/}
+        else
+          seg=$rest
+          rest=""
+        fi
+        cur="$cur/$seg"
+        if [[ -d "$cur" && ! -x "$cur" ]]; then
+          return 2
+        fi
+        [[ -d "$cur" ]] || break
+      done
+    fi
+    if [[ "$is_skip_worktree" -eq 1 ]]; then
+      return 1
+    fi
+    return 0
+  fi
+
+  case "$mode" in
+    100644 | 100755)
+      if [[ -L "$file" || ! -f "$file" ]]; then
+        return 0
+      fi
+      if [[ ! -r "$file" ]]; then
+        return 2
+      fi
+      if [[ "$use_filemode" == "true" ]]; then
+        if [[ "$mode" == "100755" && ! -x "$file" ]]; then
+          return 0
+        fi
+        if [[ "$mode" == "100644" && -x "$file" ]]; then
+          return 0
+        fi
+      fi
+      raw_oid=$(
+        git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
+      ) || return 2
+      if [[ "$raw_oid" == "$oid" ]]; then
+        return 1
+      fi
+      stored_oid=$(
+        git --no-optional-locks -C "$repo" hash-object --path="$path" --stdin <"$file" 2>/dev/null
+      ) || return 2
+      if [[ "$stored_oid" == "$oid" ]]; then
+        return 1
+      fi
+      return 0
+      ;;
+    120000)
+      if [[ -L "$file" ]]; then
+        target=$(readlink "$file" 2>/dev/null && printf '\001') || return 2
+        target=${target%$'\001'}
+        target=${target%$'\n'}
+        link_oid=$(
+          printf '%s' "$target" |
+            git --no-optional-locks -C "$repo" hash-object --no-filters --stdin 2>/dev/null
+        ) || return 2
+        [[ "$link_oid" != "$oid" ]] && return 0
+        return 1
+      elif [[ "$use_symlinks" != "true" && -f "$file" ]]; then
+        if [[ ! -r "$file" ]]; then
+          return 2
+        fi
+        raw_oid=$(
+          git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
+        ) || return 2
+        [[ "$raw_oid" != "$oid" ]] && return 0
+        return 1
+      fi
+      return 0
+      ;;
+    160000)
+      if [[ -L "$file" || ! -d "$file" ]]; then
+        return 0
+      fi
+      if [[ ! -e "$file/.git" && ! -L "$file/.git" ]]; then
+        return 1
+      fi
+      if ! sub_prefix=$(
+        git --no-optional-locks -C "$file" rev-parse --show-prefix </dev/null 2>/dev/null
+      ) || [[ -n "$sub_prefix" ]]; then
+        return 2
+      fi
+      if ! sub_head=$(
+        git --no-optional-locks -C "$file" rev-parse --verify -q \
+          "HEAD^{commit}" </dev/null 2>/dev/null
+      ); then
+        if git --no-optional-locks -C "$file" symbolic-ref -q HEAD \
+          </dev/null >/dev/null 2>&1; then
+          return 0
+        fi
+        return 2
+      fi
+      [[ "$sub_head" != "$oid" ]] && return 0
+      return 1
+      ;;
+    *)
+      return 2
+      ;;
+  esac
+}
+
 # Sets hidden_edits to the tracked paths in checkout $1 whose skip-worktree or
 # assume-unchanged index bit hides a working-tree modification or deletion from
 # `git status` and `git diff`. Absent skip-worktree files are a sparse checkout
@@ -306,10 +752,9 @@ read_git_bool() {
 # Fails closed when the index, config, or an inspected path cannot be read.
 list_hidden_edits() {
   local repo=$1
-  local listing entry meta tag rest mode oid stage path file
+  local listing entry meta tag rest mode oid stage path
   local is_skip_worktree config_loaded=0 use_filemode="true" use_symlinks="true"
-  local rel_dir cur seg raw_oid stored_oid target link_oid sub_prefix sub_head
-  local last_hidden=""
+  local last_hidden="" check_rc=0
 
   hidden_edits=()
   listing=$(
@@ -345,178 +790,17 @@ list_hidden_edits() {
     oid=${rest%% *}
     stage=${rest#* }
 
-    if [[ "$stage" != "0" ]]; then
+    check_rc=0
+    check_hidden_edit_path "$repo" "$path" "$mode" "$oid" "$stage" \
+      "$is_skip_worktree" "$use_filemode" "$use_symlinks" || check_rc=$?
+    if [[ "$check_rc" -eq 0 ]]; then
       if [[ "$path" != "$last_hidden" ]]; then
         hidden_edits+=("$path")
         last_hidden=$path
       fi
-      continue
+    elif [[ "$check_rc" -ne 1 ]]; then
+      return 1
     fi
-
-    file="$repo/$path"
-    if [[ ! -e "$file" && ! -L "$file" ]]; then
-      # Distinguish truly absent paths from EACCES on an ancestor directory.
-      if [[ "$path" == */* ]]; then
-        rel_dir=${path%/*}
-        cur=$repo
-        rest=$rel_dir
-        while [[ -n "$rest" ]]; do
-          if [[ "$rest" == */* ]]; then
-            seg=${rest%%/*}
-            rest=${rest#*/}
-          else
-            seg=$rest
-            rest=""
-          fi
-          cur="$cur/$seg"
-          if [[ -d "$cur" && ! -x "$cur" ]]; then
-            return 1
-          fi
-          [[ -d "$cur" ]] || break
-        done
-      fi
-      if [[ "$is_skip_worktree" -eq 1 ]]; then
-        continue
-      fi
-      if [[ "$path" != "$last_hidden" ]]; then
-        hidden_edits+=("$path")
-        last_hidden=$path
-      fi
-      continue
-    fi
-
-    case "$mode" in
-      100644 | 100755)
-        if [[ -L "$file" || ! -f "$file" ]]; then
-          if [[ "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-          continue
-        fi
-        if [[ ! -r "$file" ]]; then
-          return 1
-        fi
-        if [[ "$use_filemode" == "true" ]]; then
-          if [[ "$mode" == "100755" && ! -x "$file" ]]; then
-            if [[ "$path" != "$last_hidden" ]]; then
-              hidden_edits+=("$path")
-              last_hidden=$path
-            fi
-            continue
-          fi
-          if [[ "$mode" == "100644" && -x "$file" ]]; then
-            if [[ "$path" != "$last_hidden" ]]; then
-              hidden_edits+=("$path")
-              last_hidden=$path
-            fi
-            continue
-          fi
-        fi
-        raw_oid=$(
-          git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
-        ) || return 1
-        if [[ "$raw_oid" == "$oid" ]]; then
-          continue
-        fi
-        stored_oid=$(
-          git --no-optional-locks -C "$repo" hash-object --path="$path" --stdin <"$file" 2>/dev/null
-        ) || return 1
-        if [[ "$stored_oid" == "$oid" ]]; then
-          continue
-        fi
-        if [[ "$path" != "$last_hidden" ]]; then
-          hidden_edits+=("$path")
-          last_hidden=$path
-        fi
-        ;;
-      120000)
-        if [[ "$use_symlinks" == "true" ]]; then
-          if [[ ! -L "$file" ]]; then
-            if [[ "$path" != "$last_hidden" ]]; then
-              hidden_edits+=("$path")
-              last_hidden=$path
-            fi
-            continue
-          fi
-          target=$(readlink "$file" 2>/dev/null && printf '\001') || return 1
-          target=${target%$'\001'}
-          target=${target%$'\n'}
-          link_oid=$(
-            printf '%s' "$target" |
-              git --no-optional-locks -C "$repo" hash-object --no-filters --stdin 2>/dev/null
-          ) || return 1
-          if [[ "$link_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-        elif [[ -L "$file" ]]; then
-          target=$(readlink "$file" 2>/dev/null && printf '\001') || return 1
-          target=${target%$'\001'}
-          target=${target%$'\n'}
-          link_oid=$(
-            printf '%s' "$target" |
-              git --no-optional-locks -C "$repo" hash-object --no-filters --stdin 2>/dev/null
-          ) || return 1
-          if [[ "$link_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-        elif [[ -f "$file" ]]; then
-          if [[ ! -r "$file" ]]; then
-            return 1
-          fi
-          raw_oid=$(
-            git --no-optional-locks -C "$repo" hash-object --no-filters --stdin <"$file" 2>/dev/null
-          ) || return 1
-          if [[ "$raw_oid" != "$oid" && "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-        else
-          if [[ "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-        fi
-        ;;
-      160000)
-        if [[ -L "$file" || ! -d "$file" ]]; then
-          if [[ "$path" != "$last_hidden" ]]; then
-            hidden_edits+=("$path")
-            last_hidden=$path
-          fi
-          continue
-        fi
-        if [[ ! -e "$file/.git" && ! -L "$file/.git" ]]; then
-          continue
-        fi
-        if ! sub_prefix=$(
-          git --no-optional-locks -C "$file" rev-parse --show-prefix </dev/null 2>/dev/null
-        ) || [[ -n "$sub_prefix" ]]; then
-          return 1
-        fi
-        if ! sub_head=$(
-          git --no-optional-locks -C "$file" rev-parse --verify -q "HEAD^{commit}" </dev/null 2>/dev/null
-        ); then
-          if git --no-optional-locks -C "$file" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
-            if [[ "$path" != "$last_hidden" ]]; then
-              hidden_edits+=("$path")
-              last_hidden=$path
-            fi
-            continue
-          fi
-          return 1
-        fi
-        if [[ "$sub_head" != "$oid" && "$path" != "$last_hidden" ]]; then
-          hidden_edits+=("$path")
-          last_hidden=$path
-        fi
-        ;;
-      *)
-        return 1
-        ;;
-    esac
   done <<<"$listing"
 }
 
@@ -639,6 +923,57 @@ add_held_module_gitdirs() {
   done <<<"$listing"
 }
 
+# Prints one ignored-file status line per ignored entry in checkout $1 that
+# survives removing `simulated_removed_paths` (including build output with
+# CACHEDIR.TAG, since submodule content is never saved). Fails closed when the
+# listing cannot be read.
+list_simulated_surviving_ignored() {
+  local repo=$1
+  local listing ig_path
+  listing=$(
+    read_worktree "$repo" ls-files --others --ignored --exclude-standard -z -- . |
+      tr '\0' '\001'
+  ) || return 1
+  while IFS= read -r -d $'\001' ig_path; do
+    if [[ -L "$repo/${ig_path%/}" ]] || ! is_under_simulated_removed "$repo/${ig_path%/}"; then
+      printf '!! %s\n' "$ig_path"
+    fi
+  done <<<"$listing"
+}
+
+# Porcelain status of populated submodule $1 (including untracked and ignored
+# files). During dry run, simulates any contained removable worktrees as
+# already gone from disk, keeping staged diffs, tracked deletions under those
+# paths, surviving ignored entries, and nested submodule commit changes (nested
+# submodule working trees are checked by the recursive `add_held_submodules`
+# call).
+submodule_status() {
+  local dir=$1
+  local base=""
+  local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
+  collect_simulated_removed_excludes "$dir"
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignore-submodules=dirty -- . "${sim_removed_excludes[@]}" || return 1
+    if read_worktree "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+      base="HEAD"
+    elif read_worktree "$dir" symbolic-ref -q HEAD >/dev/null 2>&1; then
+      base=$(read_worktree "$dir" hash-object -t tree /dev/null) || return 1
+    else
+      return 1
+    fi
+    read_worktree "$dir" diff-index --cached --name-status --ita-invisible-in-index \
+      "$base" -- "${sim_removed_includes[@]}" || return 1
+    list_simulated_removed_index_deletions --include-ita "$dir" \
+      "${sim_removed_includes[@]}" || return 1
+    list_simulated_surviving_ignored "$dir" || return 1
+  else
+    read_worktree "$dir" status --porcelain --untracked-files=all \
+      --ignored --ignore-submodules=none
+  fi
+}
+
 # Appends to held_submodules the submodules of checkout $1, nested ones
 # included, that hold something removal would destroy and no patch or archive
 # here saves: modified, untracked or ignored files, commits no remote-tracking
@@ -651,6 +986,7 @@ add_held_submodules() {
   local prefix=$2
   local wt_root=${3:-$1}
   local listing entry path last="" dir inner mod_git_dir files commits repo_git_dir
+  local unpop_listing unpop_entry
   if [[ -z "$prefix" ]]; then
     checked_module_gitdirs=()
   fi
@@ -663,12 +999,26 @@ add_held_submodules() {
     last=$path
     dir="$repo/$path"
     [[ -d "$dir" && ! -L "$dir" ]] || continue
+    is_under_simulated_removed "$dir" && continue
     if [[ ! -e "$dir/.git" ]]; then
-      if ! files=$(ls -A "$dir"); then
-        warn "failed to read submodule: $wt_root/$prefix$path"
-        return 1
+      if [[ "${#simulated_removed_paths[@]}" -gt 0 ]]; then
+        if ! unpop_listing=$(find "$dir" -mindepth 1 -maxdepth 1 -print0 | tr '\0' '\001'); then
+          warn "failed to read submodule: $wt_root/$prefix$path"
+          return 1
+        fi
+        while IFS= read -r -d $'\001' unpop_entry; do
+          if [[ -L "$unpop_entry" ]] || ! is_under_simulated_removed "$unpop_entry"; then
+            record_held_submodule "$prefix$path"
+            break
+          fi
+        done <<<"$unpop_listing"
+      else
+        if ! files=$(ls -A "$dir"); then
+          warn "failed to read submodule: $wt_root/$prefix$path"
+          return 1
+        fi
+        [[ -z "$files" ]] || record_held_submodule "$prefix$path"
       fi
-      [[ -z "$files" ]] || record_held_submodule "$prefix$path"
       continue
     fi
     # A broken .git can make Git answer for the enclosing repository instead.
@@ -683,8 +1033,7 @@ add_held_submodules() {
     mod_git_dir=${mod_git_dir%$'\001'}
     mod_git_dir=${mod_git_dir%$'\n'}
     hidden_edits=()
-    if ! files=$(read_worktree "$dir" status --porcelain --untracked-files=all \
-      --ignored --ignore-submodules=none) ||
+    if ! files=$(submodule_status "$dir") ||
       ! commits=$(check_module_gitdir_commits "$mod_git_dir") ||
       ! list_hidden_edits "$dir"; then
       warn "failed to read submodule: $wt_root/$prefix$path"
@@ -721,27 +1070,39 @@ cachedir_signature="Signature: 8a477f597d28d172789f06886806bc55"
 # without one is user data, and a tag in the worktree's root does not count.
 list_saveable_ignored() {
   local wt_path=$1
-  local tag sig
+  local tag sig ig_path
   local -a excludes=()
+  local -a kept_ignored=()
   build_dirs=()
   list_ignored "$wt_path" ':(glob)**/CACHEDIR.TAG' || return 1
   for tag in ${ignored_paths[@]+"${ignored_paths[@]}"}; do
     [[ "$tag" == */CACHEDIR.TAG && -f "$wt_path/$tag" && ! -L "$wt_path/$tag" ]] || continue
+    is_under_simulated_removed "$wt_path/$tag" && continue
     sig=$(head -c "${#cachedir_signature}" "$wt_path/$tag" 2>/dev/null | tr -d '\0') || continue
     [[ "$sig" == "$cachedir_signature" ]] || continue
     build_dirs+=("${tag%/CACHEDIR.TAG}")
     excludes+=(":(exclude,literal)${tag%/CACHEDIR.TAG}")
   done
-  list_ignored "$wt_path" . ${excludes[@]+"${excludes[@]}"}
+  list_ignored "$wt_path" . ${excludes[@]+"${excludes[@]}"} || return 1
+  if [[ "${#simulated_removed_paths[@]}" -gt 0 && "${#ignored_paths[@]}" -gt 0 ]]; then
+    for ig_path in "${ignored_paths[@]}"; do
+      if ! is_under_simulated_removed "$wt_path/${ig_path%/}"; then
+        kept_ignored+=("$ig_path")
+      fi
+    done
+    ignored_paths=(${kept_ignored[@]+"${kept_ignored[@]}"})
+  fi
 }
 
 # Archives ignored_paths of worktree $1 into $2 (restore with `tar -xf` in a
-# checkout). Writes at most one byte over the size limit, and fails when the
-# archive is larger or a file cannot be read.
+# checkout; pass `/dev/null` during dry run to verify without storing a file).
+# Writes at most one byte over the size limit, and fails when the archive is
+# larger or a file cannot be read.
 save_worktree_ignored() {
   local wt_path=$1
   local archive=$2
   local max=${CLEANUP_BRANCHES_IGNORED_MAX_BYTES:-268435456}
+  local size_file="${scratch_dir:-$inventory_dir}/ignored-size"
   local size
   local -a rcs
   if [[ ! "$max" =~ ^[1-9][0-9]{0,17}$ ]]; then
@@ -750,24 +1111,34 @@ save_worktree_ignored() {
   fi
   printf '%s\0' "${ignored_paths[@]}" |
     tar -cf - -C "$wt_path" --null -T - |
-    head -c "$((max + 1))" >"$archive"
+    head -c "$((max + 1))" |
+    tee "$archive" |
+    wc -c >"$size_file"
   rcs=("${PIPESTATUS[@]}")
-  size=$(wc -c <"$archive") || return 1
+  size=$(tr -d '[:space:]' <"$size_file") || {
+    rm -f "$size_file"
+    return 1
+  }
+  rm -f "$size_file"
+  if [[ -z "$size" || ! "$size" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
   if [[ "$size" -gt "$max" ]]; then
     warn "the .ignored.tar holds over $max bytes;" \
       "move them, or raise CLEANUP_BRANCHES_IGNORED_MAX_BYTES"
     return 1
   fi
-  [[ "${rcs[*]}" == "0 0 0" ]]
+  [[ "${rcs[*]}" == "0 0 0 0 0" ]]
 }
 
 save_worktree_patch() {
   local wt_path=$1
   local patch_file=$2
   local staged_patch_file=$3
+  local tmp_dir=${scratch_dir:-$inventory_dir}
 
-  local unmerged_list="$scratch_dir/unmerged"
-  if ! git -C "$wt_path" ls-files --unmerged -z </dev/null >"$unmerged_list"; then
+  local unmerged_list="$tmp_dir/unmerged"
+  if ! read_worktree "$wt_path" ls-files --unmerged -z >"$unmerged_list"; then
     return 1
   fi
   if [[ -s "$unmerged_list" ]]; then
@@ -776,34 +1147,101 @@ save_worktree_patch() {
   fi
 
   local base=""
-  if git -C "$wt_path" rev-parse --verify -q HEAD </dev/null >/dev/null 2>&1; then
+  if read_worktree "$wt_path" rev-parse --verify -q HEAD >/dev/null 2>&1; then
     base="HEAD"
   else
-    base=$(git -C "$wt_path" hash-object -t tree /dev/null </dev/null) || return 1
+    base=$(read_worktree "$wt_path" hash-object -t tree /dev/null) || return 1
   fi
 
   # Saved patches must apply with `git apply`: pin prefixes, and disable
   # colour codes, textconv and external diff drivers from the user's config.
-  local -a diff_cmd=(
+  # Use plumbing `diff-index`/`diff-files` for index and working-tree diffs so
+  # neither dry run nor --confirm refreshes or rewrites the worktree's index,
+  # and pass `--ita-invisible-in-index` so existing `git add -N` entries appear
+  # only as new files in the working-tree patch (not empty new files in both).
+  # For an intent-to-add entry whose file is absent from disk (or replaced by a
+  # directory), `diff-files --ita-invisible-in-index` still emits a deletion of
+  # a path absent from both base and `.staged.patch`; exclude those paths from
+  # `diff-files` while still saving untracked files under any replacing
+  # directory via `ls-files --others`.
+  local -a diff_cfg=(
     -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.relative=false
-    diff --no-ext-diff --no-textconv --no-color --binary
+  )
+  local -a diff_flags=(
+    --no-ext-diff --no-textconv --no-color --binary
   )
 
-  if ! git -C "$wt_path" "${diff_cmd[@]}" --cached "$base" </dev/null >"$staged_patch_file"; then
+  local -a sim_removed_excludes=()
+  local -a sim_removed_includes=()
+  local -a absent_ita_paths=()
+  local -a diff_files_excludes=()
+  local absent_ita=""
+  local sim_deleted_tracked=0
+  local sim_deletions=""
+  collect_simulated_removed_excludes "$wt_path"
+
+  if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-index -p \
+    --ita-invisible-in-index "${diff_flags[@]}" --cached "$base" \
+    >"$staged_patch_file"; then
     return 1
   fi
 
-  if ! git -C "$wt_path" "${diff_cmd[@]}" </dev/null >"$patch_file"; then
-    return 1
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    if ! list_absent_intent_to_add_paths "$wt_path" . "${sim_removed_excludes[@]}"; then
+      return 1
+    fi
+    diff_files_excludes=("${sim_removed_excludes[@]}")
+    for absent_ita in ${absent_ita_paths[@]+"${absent_ita_paths[@]}"}; do
+      diff_files_excludes+=(":(exclude,literal)$absent_ita")
+    done
+    if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+      --ita-invisible-in-index "${diff_flags[@]}" -- . \
+      "${diff_files_excludes[@]}" >"$patch_file"; then
+      return 1
+    fi
+    if ! sim_deletions=$(list_simulated_removed_index_deletions \
+      "$wt_path" "${sim_removed_includes[@]}"); then
+      return 1
+    fi
+    if [[ -n "$sim_deletions" ]]; then
+      sim_deleted_tracked=1
+    fi
+  else
+    if ! list_absent_intent_to_add_paths "$wt_path"; then
+      return 1
+    fi
+    for absent_ita in ${absent_ita_paths[@]+"${absent_ita_paths[@]}"}; do
+      diff_files_excludes+=(":(exclude,literal)$absent_ita")
+    done
+    if [[ "${#diff_files_excludes[@]}" -gt 0 ]]; then
+      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+        --ita-invisible-in-index "${diff_flags[@]}" -- . \
+        "${diff_files_excludes[@]}" >"$patch_file"; then
+        return 1
+      fi
+    else
+      if ! read_worktree "$wt_path" "${diff_cfg[@]}" diff-files -p \
+        --ita-invisible-in-index "${diff_flags[@]}" >"$patch_file"; then
+        return 1
+      fi
+    fi
   fi
 
-  local untracked_list="$scratch_dir/untracked"
-  if ! git -C "$wt_path" ls-files --others --exclude-standard -z </dev/null >"$untracked_list"; then
-    return 1
+  local untracked_list="$tmp_dir/untracked"
+  if [[ "${#sim_removed_excludes[@]}" -gt 0 ]]; then
+    if ! read_worktree "$wt_path" ls-files --others \
+      --exclude-standard -z -- . "${sim_removed_excludes[@]}" \
+      >"$untracked_list"; then
+      return 1
+    fi
+  else
+    if ! read_worktree "$wt_path" ls-files --others --exclude-standard -z >"$untracked_list"; then
+      return 1
+    fi
   fi
 
   local rel_path=""
-  local one_patch="$scratch_dir/untracked-one.patch"
+  local one_patch="$tmp_dir/untracked-one.patch"
   while IFS= read -r -d '' rel_path; do
     [[ -n "$rel_path" ]] || continue
     # `[[ -d ]]` follows links, so a symlink to a directory is refused too.
@@ -815,7 +1253,8 @@ save_worktree_patch() {
     local diff_rc=0
     (
       cd "$wt_path" &&
-        git "${diff_cmd[@]}" --no-index -- /dev/null "$rel_path" </dev/null
+        git --no-optional-locks "${diff_cfg[@]}" diff \
+          "${diff_flags[@]}" --no-index -- /dev/null "$rel_path" </dev/null
     ) >"$one_patch" || diff_rc=$?
     # Exit 1 means the file differs from /dev/null, which is the normal
     # result for a new file. A path whose diff writes nothing is not saved,
@@ -827,7 +1266,7 @@ save_worktree_patch() {
     cat "$one_patch" >>"$patch_file"
   done <"$untracked_list"
 
-  [[ -s "$staged_patch_file" || -s "$patch_file" ]]
+  [[ -s "$staged_patch_file" || -s "$patch_file" || "$sim_deleted_tracked" -eq 1 ]]
 }
 
 # Pin $2 (a commit) under the recovery namespace as $1 so the tip outlives the
@@ -875,6 +1314,18 @@ path_within() {
   [[ "$path" == "$base" || "$path" == "${base%/}/"* ]]
 }
 
+# Resolves directory $1 to its canonical physical path, setting
+# `canonical_dir_path`. Returns 1 when $1 cannot be entered.
+resolve_canonical_dir() {
+  local dir=$1
+  local resolved
+  canonical_dir_path=""
+  resolved=$(cd "$dir" 2>/dev/null && pwd -P && printf '\001') || return 1
+  resolved=${resolved%$'\001'}
+  canonical_dir_path=${resolved%$'\n'}
+  return 0
+}
+
 # True when the canonical directory $1 lies within any selected worktree that
 # still exists. Removing such a worktree would delete everything inside $1,
 # whether $1 was reached through a symlink or not.
@@ -883,9 +1334,8 @@ within_selected_worktree() {
   local idx wt_real
   for idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
     [[ -e "${wt_paths[idx]}" ]] || continue
-    if wt_real=$(cd "${wt_paths[idx]}" 2>/dev/null && pwd -P && printf '\001'); then
-      wt_real=${wt_real%$'\001'}
-      wt_real=${wt_real%$'\n'}
+    if resolve_canonical_dir "${wt_paths[idx]}"; then
+      wt_real=$canonical_dir_path
     else
       # Cannot canonicalize: fall back to the registered path so an
       # uncertain location is never trusted.
@@ -898,28 +1348,53 @@ within_selected_worktree() {
   return 1
 }
 
+# Sets `candidate_backup_base` to the parent directory of candidate $1 when it
+# exists, is writable, and resolves outside every selected worktree.
+surviving_backup_base() {
+  local candidate=$1
+  local base real
+  candidate_backup_base=""
+  base=${candidate%/}
+  [[ -n "$base" ]] || base=/
+  resolve_canonical_dir "$base" || return 1
+  real=$canonical_dir_path
+  if within_selected_worktree "$real"; then
+    warn "backup location is inside a selected worktree; skipping: $candidate"
+    return 1
+  fi
+  [[ -w "$real" && -x "$real" ]] || return 1
+  candidate_backup_base=$base
+  return 0
+}
+
+# True when at least one candidate backup location survives removing every
+# selected worktree.
+has_surviving_backup_location() {
+  local candidate
+  local -a candidates=("${TMPDIR:-/tmp}" /tmp /var/tmp)
+  for candidate in "${candidates[@]}"; do
+    if surviving_backup_base "$candidate" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Create the backup directory in the first candidate location that survives the
 # removal of every selected worktree and print its path. Fails when none does.
 make_surviving_patch_dir() {
-  local candidate base real dir
+  local candidate real dir
   local -a candidates=("${TMPDIR:-/tmp}" /tmp /var/tmp)
   for candidate in "${candidates[@]}"; do
-    base=${candidate%/}
-    [[ -n "$base" ]] || base=/
-    real=$(cd "$base" 2>/dev/null && pwd -P && printf '\001') || continue
-    real=${real%$'\001'}
-    real=${real%$'\n'}
-    if within_selected_worktree "$real"; then
-      warn "backup location is inside a selected worktree; skipping: $candidate"
+    surviving_backup_base "$candidate" || continue
+    dir=$(mktemp -d "${candidate_backup_base%/}/cleanup-branches-patches.XXXXXX" 2>/dev/null) ||
+      continue
+    # Re-check the created directory: it must still resolve outside.
+    if ! resolve_canonical_dir "$dir"; then
+      rmdir "$dir" 2>/dev/null || true
       continue
     fi
-    dir=$(mktemp -d "${base%/}/cleanup-branches-patches.XXXXXX" 2>/dev/null) || continue
-    # Re-check the created directory: it must still resolve outside.
-    real=$(cd "$dir" 2>/dev/null && pwd -P && printf '\001') || {
-      rmdir "$dir" 2>/dev/null || true; continue
-    }
-    real=${real%$'\001'}
-    real=${real%$'\n'}
+    real=$canonical_dir_path
     if within_selected_worktree "$real"; then
       rmdir "$dir" 2>/dev/null || true
       continue
@@ -928,6 +1403,126 @@ make_surviving_patch_dir() {
     return 0
   done
   return 1
+}
+
+# Checks whether --confirm can back up worktree $1's uncommitted changes ($2)
+# and saveable ignored files (`ignored_paths`) without leaving files behind or
+# mutating the worktree. Runs the same backup checks as --confirm.
+can_backup_worktree() {
+  local wt_path=$1
+  local wt_status=$2
+  local dry_patch="$inventory_dir/dry.patch"
+  local dry_staged="$inventory_dir/dry.staged.patch"
+  local ok=0
+
+  if ! has_surviving_backup_location; then
+    return 1
+  fi
+  if [[ -n "$wt_status" ]]; then
+    if ! save_worktree_patch "$wt_path" "$dry_patch" "$dry_staged" 2>/dev/null; then
+      ok=1
+    fi
+    rm -f "$dry_patch" "$dry_staged"
+    if [[ "$ok" -ne 0 ]]; then
+      return 1
+    fi
+  fi
+  if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
+    if ! save_worktree_ignored "$wt_path" /dev/null 2>/dev/null; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+# Parses `git worktree list --porcelain -z` records from stdin split on
+# delimiter $1 (empty string for NUL) into `wt_rec_paths`, `wt_rec_heads`,
+# `wt_rec_branches`, `wt_rec_locked` and `wt_rec_prunable`. When $2 is given,
+# parsing fails (clearing the arrays) unless `<$2> 0` follows a record's
+# terminating empty field and ends the stream, so a final record missing that
+# field is rejected even when the producer exits 0.
+read_worktree_records() {
+  local delim=$1
+  local status_prefix=${2-}
+  local field rec_path="" rec_head="" rec_branch="" rec_locked=0 rec_prunable=0
+  local saw_status=0 producer_rc="" rec_open=0
+  wt_rec_paths=()
+  wt_rec_heads=()
+  wt_rec_branches=()
+  wt_rec_locked=()
+  wt_rec_prunable=()
+  while IFS= read -r -d "$delim" field; do
+    if [[ -n "$status_prefix" && "$field" == "$status_prefix "* ]]; then
+      # A marker inside an open record means that record lost its terminator.
+      if [[ "$rec_open" -eq 0 ]]; then
+        saw_status=1
+        producer_rc=${field#"$status_prefix "}
+      fi
+      continue
+    fi
+    saw_status=0
+    rec_open=1
+    case "$field" in
+      "worktree "*)
+        rec_path=${field#worktree }
+        rec_head=""
+        rec_branch=""
+        rec_locked=0
+        rec_prunable=0
+        ;;
+      "HEAD "*) rec_head=${field#HEAD } ;;
+      "branch "*)
+        rec_branch=${field#branch }
+        rec_branch=${rec_branch#refs/heads/}
+        ;;
+      "locked" | "locked "*) rec_locked=1 ;;
+      "prunable" | "prunable "*) rec_prunable=1 ;;
+      "")
+        rec_open=0
+        if [[ -n "$rec_path" ]]; then
+          wt_rec_paths+=("$rec_path")
+          wt_rec_heads+=("$rec_head")
+          wt_rec_branches+=("$rec_branch")
+          wt_rec_locked+=("$rec_locked")
+          wt_rec_prunable+=("$rec_prunable")
+        fi
+        rec_path=""
+        rec_head=""
+        rec_branch=""
+        rec_locked=0
+        rec_prunable=0
+        ;;
+    esac
+  done
+  if [[ -n "$rec_path" ]]; then
+    wt_rec_paths+=("$rec_path")
+    wt_rec_heads+=("$rec_head")
+    wt_rec_branches+=("$rec_branch")
+    wt_rec_locked+=("$rec_locked")
+    wt_rec_prunable+=("$rec_prunable")
+  fi
+  if [[ -n "$status_prefix" && ("$saw_status" -ne 1 || "$producer_rc" != "0") ]]; then
+    wt_rec_paths=()
+    wt_rec_heads=()
+    wt_rec_branches=()
+    wt_rec_locked=()
+    wt_rec_prunable=()
+    return 1
+  fi
+}
+
+# Reads live `git worktree list --porcelain -z` records directly on NUL
+# delimiters into `wt_rec_*` without writing to TMPDIR (which may lie inside a
+# worktree removed earlier in this run) or replacing NUL with a byte that can
+# appear in valid paths. Returns 1 if Git fails or the stream is truncated.
+read_live_worktree_records() {
+  local status_prefix="cleanup-branches-status"
+  local git_rc
+  read_worktree_records "" "$status_prefix" < <(
+    git_rc=0
+    git worktree list --porcelain -z </dev/null || git_rc=$?
+    printf '%s %d\0' "$status_prefix" "$git_rc"
+  )
 }
 
 # Re-read Git's registration of the selected checkout $1 and compare it with
@@ -945,46 +1540,20 @@ selection_unchanged() {
     check_head=1
     want_head=$3
   fi
-  local listing field cur_path="" cur_branch="" cur_head="" found=0
+  local idx found=0
   local cur_found_branch="" cur_found_head="" cur_display=""
-  # Held in memory, not in a file: the scratch directory may lie inside a
-  # worktree removed earlier in this run. NUL becomes \001 so bash keeps it,
-  # and pipefail fails the capture when the listing fails.
-  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+  local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
+  if ! read_live_worktree_records; then
     echo "cannot re-read worktree registrations"
     return 1
   fi
-  while IFS= read -r -d $'\001' field; do
-    case "$field" in
-      "worktree "*)
-        cur_path=${field#worktree }
-        cur_branch=""
-        cur_head=""
-        ;;
-      "HEAD "*)
-        cur_head=${field#HEAD }
-        ;;
-      "branch "*)
-        cur_branch=${field#branch }
-        cur_branch=${cur_branch#refs/heads/}
-        ;;
-      "")
-        if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
-          found=1
-          cur_found_branch=$cur_branch
-          cur_found_head=$cur_head
-        fi
-        cur_path=""
-        cur_branch=""
-        cur_head=""
-        ;;
-    esac
-  done <<<"$listing"
-  if [[ -n "$cur_path" && "$cur_path" == "$wt_path" ]]; then
-    found=1
-    cur_found_branch=$cur_branch
-    cur_found_head=$cur_head
-  fi
+  for idx in ${wt_rec_paths[@]+"${!wt_rec_paths[@]}"}; do
+    if [[ "${wt_rec_paths[idx]}" == "$wt_path" ]]; then
+      found=1
+      cur_found_branch=${wt_rec_branches[idx]}
+      cur_found_head=${wt_rec_heads[idx]}
+    fi
+  done
   if [[ "$found" -eq 0 ]]; then
     echo "its registration is gone"
     return 1
@@ -1161,11 +1730,9 @@ inspect_worktree_git_dir() {
 # to lexical normalization otherwise.
 real_or_parent_path() {
   local path=$1
-  local norm parent base parent_real
-  if parent_real=$(cd "$path" 2>/dev/null && pwd -P && printf '\001'); then
-    parent_real=${parent_real%$'\001'}
-    parent_real=${parent_real%$'\n'}
-    printf '%s\001' "$parent_real"
+  local norm parent base
+  if resolve_canonical_dir "$path"; then
+    printf '%s\001' "$canonical_dir_path"
     return 0
   fi
   norm=$(normalize_abs_path "$path")
@@ -1173,10 +1740,8 @@ real_or_parent_path() {
   if [[ "$norm" != "/" ]]; then
     parent=${norm%/*}
     base=${norm##*/}
-    if parent_real=$(cd "${parent:-/}" 2>/dev/null && pwd -P && printf '\001'); then
-      parent_real=${parent_real%$'\001'}
-      parent_real=${parent_real%$'\n'}
-      printf '%s\001' "${parent_real%/}/$base"
+    if resolve_canonical_dir "${parent:-/}"; then
+      printf '%s\001' "${canonical_dir_path%/}/$base"
       return 0
     fi
   fi
@@ -1246,6 +1811,60 @@ is_simulated_removed() {
   return 1
 }
 
+# True when $1 lies at or below any path in `simulated_removed_paths`. Always
+# false during --confirm, where `simulated_removed_paths` stays empty.
+is_under_simulated_removed() {
+  local path=$1
+  local removed
+  for removed in ${simulated_removed_paths[@]+"${simulated_removed_paths[@]}"}; do
+    if worktree_contains_path "$removed" "$path"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# True when any path in `simulated_removed_paths` lies strictly inside $1.
+# Always false during --confirm, where `simulated_removed_paths` stays empty.
+has_simulated_removed_inside() {
+  local dir=$1
+  local dir_real removed removed_real
+  [[ "${#simulated_removed_paths[@]}" -gt 0 ]] || return 1
+  dir_real=$(real_or_parent_path "$dir")
+  dir_real=${dir_real%$'\001'}
+  for removed in "${simulated_removed_paths[@]}"; do
+    removed_real=$(real_or_parent_path "$removed")
+    removed_real=${removed_real%$'\001'}
+    if [[ "$removed_real" == "${dir_real%/}/"* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Populates `sim_removed_excludes` with Git exclude pathspecs and
+# `sim_removed_includes` with matching literal include pathspecs for every path
+# in `simulated_removed_paths` that lies strictly inside worktree $1. Both stay
+# empty during --confirm, where `simulated_removed_paths` stays empty.
+collect_simulated_removed_excludes() {
+  local wt_path=$1
+  local wt_real removed removed_real rel
+  sim_removed_excludes=()
+  sim_removed_includes=()
+  [[ "${#simulated_removed_paths[@]}" -gt 0 ]] || return 0
+  wt_real=$(real_or_parent_path "$wt_path")
+  wt_real=${wt_real%$'\001'}
+  for removed in "${simulated_removed_paths[@]}"; do
+    removed_real=$(real_or_parent_path "$removed")
+    removed_real=${removed_real%$'\001'}
+    if [[ "$removed_real" == "${wt_real%/}/"* ]]; then
+      rel=${removed_real#"${wt_real%/}/"}
+      sim_removed_excludes+=(":(exclude,literal)$rel")
+      sim_removed_includes+=(":(literal)$rel")
+    fi
+  done
+}
+
 # Checks whether removing worktree $1 would delete any kept damaged worktree or
 # any other currently registered worktree whose directory still exists on disk
 # (primary, damaged, invoking, main/agent-main, or any other registered
@@ -1254,11 +1873,9 @@ is_simulated_removed() {
 # verified.
 check_contained_worktree() {
   local wt_path=$1
-  local kept listing field cand_path="" cand_branch="" cand_prunable=0
+  local kept cand_path="" cand_branch="" cand_prunable=0
   local cand_real idx first_registered=""
-  local -a cand_paths=()
-  local -a cand_branches=()
-  local -a cand_prunables=()
+  local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
 
   for kept in ${kept_damaged_paths[@]+"${kept_damaged_paths[@]}"}; do
     if worktree_contains_path "$wt_path" "$kept"; then
@@ -1269,39 +1886,16 @@ check_contained_worktree() {
 
   # Also check live registrations in case a nested worktree is unselected (for
   # example, on main or agent-main), was kept earlier in this run, was added
-  # after discovery, or became damaged after the first pass. Held in memory,
-  # not in a file: TMPDIR may lie inside a removed worktree.
-  if ! listing=$(git worktree list --porcelain -z </dev/null | tr '\0' '\001'); then
+  # after discovery, or became damaged after the first pass.
+  if ! read_live_worktree_records; then
     echo "cannot re-read worktree registrations"
     return 1
   fi
-  while IFS= read -r -d $'\001' field; do
-    case "$field" in
-      "worktree "*) cand_path=${field#worktree } ;;
-      "branch "*) cand_branch=${field#branch refs/heads/} ;;
-      "prunable" | "prunable "*) cand_prunable=1 ;;
-      "")
-        if [[ -n "$cand_path" ]]; then
-          cand_paths+=("$cand_path")
-          cand_branches+=("$cand_branch")
-          cand_prunables+=("$cand_prunable")
-        fi
-        cand_path=""
-        cand_branch=""
-        cand_prunable=0
-        ;;
-    esac
-  done <<<"$listing"
-  if [[ -n "$cand_path" ]]; then
-    cand_paths+=("$cand_path")
-    cand_branches+=("$cand_branch")
-    cand_prunables+=("$cand_prunable")
-  fi
 
-  for idx in ${cand_paths[@]+"${!cand_paths[@]}"}; do
-    cand_path=${cand_paths[idx]}
-    cand_branch=${cand_branches[idx]}
-    cand_prunable=${cand_prunables[idx]}
+  for idx in ${wt_rec_paths[@]+"${!wt_rec_paths[@]}"}; do
+    cand_path=${wt_rec_paths[idx]}
+    cand_branch=${wt_rec_branches[idx]}
+    cand_prunable=${wt_rec_prunable[idx]}
     [[ "$cand_path" != "$wt_path" ]] || continue
     [[ -e "$cand_path" || -L "$cand_path" ]] || continue
     is_simulated_removed "$cand_path" && continue
@@ -1316,9 +1910,8 @@ check_contained_worktree() {
     fi
     # An intact checkout that is the invoking tree, or that is on main or
     # agent-main, is removed with the selected worktree too.
-    if cand_real=$(cd "$cand_path" 2>/dev/null && pwd -P && printf '\001'); then
-      cand_real=${cand_real%$'\001'}
-      cand_real=${cand_real%$'\n'}
+    if resolve_canonical_dir "$cand_path"; then
+      cand_real=$canonical_dir_path
     else
       cand_real=$cand_path
     fi
@@ -1356,18 +1949,19 @@ rem_entry_contains() {
 
 # Depth-first post-order helper for `order_contained_worktrees`.
 visit_contained_worktree() {
-  local i=$1
-  local j
-  rem_state[i]=1
-  for ((j = 0; j < rem_count; j++)); do
-    [[ "$j" -ne "$i" ]] || continue
-    [[ "${rem_state[j]}" -eq 0 ]] || continue
-    if rem_entry_contains "$i" "$j" && ! rem_entry_contains "$j" "$i"; then
-      visit_contained_worktree "$j"
+  local current_index=$1
+  local candidate_index
+  rem_state[current_index]=1
+  for ((candidate_index = 0; candidate_index < rem_count; candidate_index++)); do
+    [[ "$candidate_index" -ne "$current_index" ]] || continue
+    [[ "${rem_state[candidate_index]}" -eq 0 ]] || continue
+    if rem_entry_contains "$current_index" "$candidate_index" &&
+      ! rem_entry_contains "$candidate_index" "$current_index"; then
+      visit_contained_worktree "$candidate_index"
     fi
   done
-  rem_state[i]=2
-  ordered_wt_indices+=("${remaining_wt_indices[i]}")
+  rem_state[current_index]=2
+  ordered_wt_indices+=("${remaining_wt_indices[current_index]}")
 }
 
 # Reorders `remaining_wt_indices` so every contained worktree is processed
@@ -1378,27 +1972,38 @@ order_contained_worktrees() {
   if [[ "$rem_count" -le 1 ]]; then
     return 0
   fi
-  local i wt_path norm real
+  local loop_index wt_path norm real
   local -a rem_raw=()
   local -a rem_norm=()
   local -a rem_real=()
   local -a rem_state=()
   local -a ordered_wt_indices=()
-  for ((i = 0; i < rem_count; i++)); do
-    wt_path=${wt_paths[remaining_wt_indices[i]]}
-    rem_raw[i]=$wt_path
+  for ((loop_index = 0; loop_index < rem_count; loop_index++)); do
+    wt_path=${wt_paths[remaining_wt_indices[loop_index]]}
+    rem_raw[loop_index]=$wt_path
     norm=$(normalize_abs_path "$wt_path")
-    rem_norm[i]=${norm%$'\001'}
+    rem_norm[loop_index]=${norm%$'\001'}
     real=$(real_or_parent_path "$wt_path")
-    rem_real[i]=${real%$'\001'}
-    rem_state[i]=0
+    rem_real[loop_index]=${real%$'\001'}
+    rem_state[loop_index]=0
   done
-  for ((i = 0; i < rem_count; i++)); do
-    if [[ "${rem_state[i]}" -eq 0 ]]; then
-      visit_contained_worktree "$i"
+  for ((loop_index = 0; loop_index < rem_count; loop_index++)); do
+    if [[ "${rem_state[loop_index]}" -eq 0 ]]; then
+      visit_contained_worktree "$loop_index"
     fi
   done
   remaining_wt_indices=("${ordered_wt_indices[@]}")
+}
+
+# Records a kept worktree or branch ($1 is "worktree" or "branch", $2 is its
+# path or name), warning with $3 first when given.
+record_kept_item() {
+  local kind=$1
+  local target=$2
+  if [[ $# -ge 3 ]]; then
+    warn "$3"
+  fi
+  failed_items+=("$kind: $target")
 }
 
 # Keeps a selected worktree whose directory still exists on disk but whose
@@ -1417,9 +2022,8 @@ keep_damaged_worktree() {
   kept_damaged_paths+=("$wt_path")
 
   if ! find_worktree_git_dir "$wt_path"; then
-    warn "failed to locate worktree git directory; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "failed to locate worktree git directory; keeping: $wt_path"
     return 0
   fi
   wt_git_dir=$found_wt_git_dir
@@ -1448,8 +2052,7 @@ keep_damaged_worktree() {
     fi
   fi
 
-  failed_items+=("worktree: $wt_path")
-  failures=$((failures + 1))
+  record_kept_item worktree "$wt_path"
 }
 
 # Inspects a selected worktree whose directory is missing ($1, branch $2,
@@ -1465,18 +2068,16 @@ prune_missing_worktree() {
   local changed wt_git_dir held wt_base pin_name pin_what
 
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
-    warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "selected worktree changed since discovery ($changed); keeping: $wt_path"
     return 0
   fi
 
   if ! find_worktree_git_dir "$wt_path"; then
-    warn "failed to locate missing worktree git directory; keeping: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "failed to locate missing worktree git directory; keeping: $wt_path"
     return 0
   fi
   wt_git_dir=$found_wt_git_dir
@@ -1485,10 +2086,8 @@ prune_missing_worktree() {
     checked_module_gitdirs=()
     held_submodules=()
     if ! add_held_module_gitdirs "$wt_git_dir/modules" "$wt_path" ""; then
-      warn "failed to read submodules; keeping: $wt_path"
       keep_missing_worktrees=1
-      failed_items+=("worktree: $wt_path")
-      failures=$((failures + 1))
+      record_kept_item worktree "$wt_path" "failed to read submodules; keeping: $wt_path"
       return 0
     fi
     if [[ "${#held_submodules[@]}" -gt 0 ]]; then
@@ -1496,16 +2095,13 @@ prune_missing_worktree() {
         warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
       done
       keep_missing_worktrees=1
-      failed_items+=("worktree: $wt_path")
-      failures=$((failures + 1))
+      record_kept_item worktree "$wt_path"
       return 0
     fi
   fi
 
   if [[ "$locked" -eq 1 || -e "$wt_git_dir/locked" || -L "$wt_git_dir/locked" ]]; then
-    warn "missing worktree is locked; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "missing worktree is locked; keeping: $wt_path"
     return 0
   fi
 
@@ -1524,84 +2120,128 @@ prune_missing_worktree() {
     fi
     if ! preserve_unmerged_tip "$pin_name" "$wt_base" "$pin_what"; then
       keep_missing_worktrees=1
-      failed_items+=("worktree: $wt_path")
-      failures=$((failures + 1))
+      record_kept_item worktree "$wt_path"
       return 0
     fi
   elif git --no-optional-locks --git-dir="$wt_git_dir" \
     symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
     wt_base="" # unborn branch: no commit to lose
   else
-    warn "failed to read worktree HEAD; keeping: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to read worktree HEAD; keeping: $wt_path"
     return 0
   fi
 
   if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
-    warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "selected worktree changed since discovery ($changed); keeping: $wt_path"
     return 0
   fi
   if [[ -e "$wt_path" ]]; then
-    warn "missing worktree reappeared before pruning; keeping: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "missing worktree reappeared before pruning; keeping: $wt_path"
     return 0
   fi
 
   echo "Pruning missing worktree: $wt_path (branch: ${branch:-detached})"
   if ! git worktree remove --force "$wt_path" </dev/null; then
-    warn "failed to prune missing worktree: $wt_path"
     keep_missing_worktrees=1
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to prune missing worktree: $wt_path"
   fi
+}
+
+# Appends to held_branches the branches that git directory $1 records for an
+# in-progress rebase (those `--update-refs` will move included) or bisect. Git
+# refuses to delete them, though `git worktree list` shows such a worktree as
+# detached. Lines that name no branch (object IDs, `detached HEAD`) match none.
+# Sets held_unreadable to 1 when that cannot be established: the directory or a
+# rebase directory cannot be entered, or a state file that may name a branch
+# exists but cannot be read.
+add_held_branches() {
+  local git_dir=$1
+  local state line sub
+  local -a states=(rebase-merge/update-refs)
+  if [[ ! -r "$git_dir" || ! -x "$git_dir" ]]; then
+    held_unreadable=1
+    return 0
+  fi
+  for sub in rebase-merge rebase-apply; do
+    if [[ -d "$git_dir/$sub" && (! -r "$git_dir/$sub" || ! -x "$git_dir/$sub") ]]; then
+      held_unreadable=1
+    fi
+  done
+  if [[ ! -e "$git_dir/rebase-apply" ]]; then
+    states+=(rebase-merge/head-name)
+  elif [[ ! -e "$git_dir/rebase-apply/applying" ]]; then
+    states+=(rebase-apply/head-name) # `applying` marks `git am`, not a rebase
+  fi
+  [[ ! -e "$git_dir/BISECT_LOG" ]] || states+=(BISECT_START)
+  for state in "${states[@]}"; do
+    if [[ ! -f "$git_dir/$state" || ! -r "$git_dir/$state" ]]; then
+      if [[ -e "$git_dir/$state" || -L "$git_dir/$state" ]]; then
+        held_unreadable=1
+      fi
+      continue
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      held_branches+=("${line#refs/heads/}")
+    done <"$git_dir/$state"
+  done
+  return 0
+}
+
+# Sets `holder_reason` to how a worktree that stays holds branch $1 (checked out
+# there, or held by an in-progress rebase or bisect there), or to empty when none
+# does, and returns 1 when that cannot be established. Decided from Git's current
+# registrations, so a worktree removed earlier in this run no longer counts.
+branch_holder() {
+  local branch=$1
+  local idx git_dir held unreadable=0
+  local -a wt_rec_paths=() wt_rec_heads=() wt_rec_branches=() wt_rec_locked=() wt_rec_prunable=()
+  holder_reason=""
+  if ! read_live_worktree_records; then
+    return 1
+  fi
+  for ((idx = 0; idx < ${#wt_rec_paths[@]}; idx++)); do
+    if [[ "${wt_rec_branches[idx]}" == "$branch" ]]; then
+      holder_reason="checked out in worktree ${wt_rec_paths[idx]}"
+      return 0
+    fi
+  done
+  for ((idx = 0; idx < ${#wt_rec_paths[@]}; idx++)); do
+    if [[ "${wt_rec_paths[idx]}" == "$primary_path" ]]; then
+      git_dir=$common_dir
+    elif find_worktree_git_dir "${wt_rec_paths[idx]}"; then
+      git_dir=$found_wt_git_dir
+    else
+      unreadable=1
+      continue
+    fi
+    held_unreadable=0
+    held_branches=()
+    add_held_branches "$git_dir"
+    for held in ${held_branches[@]+"${held_branches[@]}"}; do
+      if [[ "$held" == "$branch" ]]; then
+        holder_reason="held by an in-progress rebase or bisect in worktree ${wt_rec_paths[idx]}"
+        return 0
+      fi
+    done
+    if [[ "$held_unreadable" -eq 1 ]]; then
+      unreadable=1
+    fi
+  done
+  return "$unreadable"
 }
 
 # NUL-delimited porcelain keeps every byte of a path, including newlines.
 # Read from a file so a producer failure cannot be hidden by a pipeline.
-wt_paths=()
-wt_branches=()
-wt_locked=()
-wt_prunable=()
-rec_path=""
-rec_branch=""
-rec_locked=0
-rec_prunable=0
-while IFS= read -r -d '' field; do
-  case "$field" in
-    "worktree "*) rec_path=${field#worktree } ;;
-    "branch "*)
-      rec_branch=${field#branch }
-      rec_branch=${rec_branch#refs/heads/}
-      ;;
-    "locked" | "locked "*) rec_locked=1 ;;
-    "prunable" | "prunable "*) rec_prunable=1 ;;
-    "")
-      if [[ -n "$rec_path" ]]; then
-        wt_paths+=("$rec_path")
-        wt_branches+=("$rec_branch")
-        wt_locked+=("$rec_locked")
-        wt_prunable+=("$rec_prunable")
-      fi
-      rec_path=""
-      rec_branch=""
-      rec_locked=0
-      rec_prunable=0
-      ;;
-  esac
-done <"$inventory_dir/before"
-if [[ -n "$rec_path" ]]; then
-  wt_paths+=("$rec_path")
-  wt_branches+=("$rec_branch")
-  wt_locked+=("$rec_locked")
-  wt_prunable+=("$rec_prunable")
-fi
+read_worktree_records "" <"$inventory_dir/before"
+wt_paths=(${wt_rec_paths[@]+"${wt_rec_paths[@]}"})
+wt_branches=(${wt_rec_branches[@]+"${wt_rec_branches[@]}"})
+wt_locked=(${wt_rec_locked[@]+"${wt_rec_locked[@]}"})
+wt_prunable=(${wt_rec_prunable[@]+"${wt_rec_prunable[@]}"})
 
 # Branches checked out in the trees that are kept; git refuses to delete them.
 kept_branches=()
@@ -1614,10 +2254,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   locked=${wt_locked[wt_idx]}
   prunable=${wt_prunable[wt_idx]}
   # Skip the invoking tree and the primary worktree, and keep their branches
-  resolved_path=$wt_path
-  if resolved_path=$(cd "$wt_path" 2>/dev/null && pwd -P && printf '\001'); then
-    resolved_path=${resolved_path%$'\001'}
-    resolved_path=${resolved_path%$'\n'}
+  if resolve_canonical_dir "$wt_path"; then
+    resolved_path=$canonical_dir_path
   else
     resolved_path=$wt_path
   fi
@@ -1626,7 +2264,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
       kept_branches+=("$branch")
     fi
     if [[ "$wt_path" != "$primary_path" && "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
+        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -1635,7 +2274,8 @@ for ((wt_idx = 0; wt_idx < ${#wt_paths[@]}; wt_idx++)); do
   # Skip if branch is main or agent-main (detached worktrees have no branch)
   if [[ "$branch" == "main" || "$branch" == "agent-main" ]]; then
     if [[ "$locked" -eq 0 ]] &&
-      [[ "$prunable" -eq 1 || ! -e "$wt_path" || (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
+      [[ "$prunable" -eq 1 || ! -e "$wt_path" ||
+        (! -e "$wt_path/.git" && ! -L "$wt_path/.git") ]]; then
       has_unselected_missing=1
     fi
     continue
@@ -1658,6 +2298,8 @@ while IFS= read -r branch; do
     selected_branches+=("$branch")
   fi
 done <<<"$branch_inventory"
+
+simulated_removed_paths=()
 
 if [[ "$confirm" -eq 0 ]]; then
   echo "Dry run (no changes made; pass --confirm to proceed):"
@@ -1791,9 +2433,10 @@ if [[ "$confirm" -eq 0 ]]; then
         esac
       fi
 
+      wt_unmerged=0
       if wt_head=$(git -C "$wt_path" rev-parse --verify -q HEAD </dev/null 2>/dev/null); then
         if ! is_merged_commit "$wt_head"; then
-          marks+=("UNMERGED")
+          wt_unmerged=1
         fi
       elif [[ "$status_rc" -eq 0 ]] &&
         ! git -C "$wt_path" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
@@ -1801,6 +2444,20 @@ if [[ "$confirm" -eq 0 ]]; then
         if [[ " ${marks[*]-} " != *" UNREADABLE "* ]]; then
           marks+=("UNREADABLE")
         fi
+      fi
+
+      # Run the same backup checks --confirm makes before removing a dirty or
+      # ignored worktree, so a worktree --confirm keeps for an unsavable backup
+      # is marked UNSAVABLE and never treated as removed by an outer worktree.
+      if [[ "$will_keep" -eq 0 ]] && [[ -n "$status_out" || "${#ignored_paths[@]}" -gt 0 ]]; then
+        if ! can_backup_worktree "$wt_path" "$status_out"; then
+          marks+=("UNSAVABLE")
+          will_keep=1
+        fi
+      fi
+
+      if [[ "$wt_unmerged" -eq 1 ]]; then
+        marks+=("UNMERGED")
       fi
 
       if [[ "$branch" == orbit/* ]]; then
@@ -1822,6 +2479,17 @@ if [[ "$confirm" -eq 0 ]]; then
     done
   fi
 
+  # A rebase or bisect holds its branch only while its worktree stays.
+  held_branches=()
+  for wt_path in "${wt_paths[@]}"; do
+    is_simulated_removed "$wt_path" && continue
+    if [[ "$wt_path" == "$primary_path" ]]; then
+      add_held_branches "$common_dir"
+    elif find_worktree_git_dir "$wt_path"; then
+      add_held_branches "$found_wt_git_dir"
+    fi
+  done
+
   echo "Branches to remove:"
   if [[ "${#selected_branches[@]}" -eq 0 ]]; then
     echo "  (none)"
@@ -1837,6 +2505,19 @@ if [[ "$confirm" -eq 0 ]]; then
       if [[ "${#marks[@]}" -eq 0 ]]; then
         marks+=("merged")
       fi
+      # Every worktree --confirm removes is in simulated_removed_paths. Git
+      # refuses to delete a branch still checked out, or held, in one that stays.
+      in_kept=0
+      for held in ${held_branches[@]+"${held_branches[@]}"}; do
+        [[ "$held" != "$branch" ]] || in_kept=1
+      done
+      for wt_idx in ${selected_wt_indices[@]+"${selected_wt_indices[@]}"}; do
+        if [[ "${wt_branches[wt_idx]}" == "$branch" ]] &&
+          ! is_simulated_removed "${wt_paths[wt_idx]}"; then
+          in_kept=1
+        fi
+      done
+      [[ "$in_kept" -eq 0 ]] || marks+=("IN_KEPT_WORKTREE")
       marks_str=$(format_marks "${marks[@]}")
       echo "  $branch  [$marks_str]"
     done
@@ -1844,7 +2525,6 @@ if [[ "$confirm" -eq 0 ]]; then
   exit 0
 fi
 
-failures=0
 failed_items=()
 recovery_ns="refs/cleanup-backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 pinned_refs=()
@@ -1898,9 +2578,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   # The selection was made before `git worktree prune`. Recheck the target
   # itself: a checkout that became protected or was re-registered is kept.
   if ! changed=$(selection_unchanged "$wt_path" "$branch"); then
-    warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "selected worktree changed since discovery ($changed); keeping: $wt_path"
     continue
   fi
 
@@ -1910,42 +2589,33 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   fi
 
   if ! contained_reason=$(check_contained_worktree "$wt_path"); then
-    warn "worktree $contained_reason; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "worktree $contained_reason; keeping: $wt_path"
     continue
   fi
 
   if worktree_is_locked "$wt_path" "$locked"; then
-    warn "worktree is locked; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "worktree is locked; keeping: $wt_path"
     continue
   fi
 
   status_rc=0
   status_out=$(worktree_status "$wt_path" 2>/dev/null) || status_rc=$?
   if [[ "$status_rc" -ne 0 ]]; then
-    warn "failed to read worktree status; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to read worktree status; keeping: $wt_path"
     continue
   fi
 
   # Checked before anything is saved: a patch holds only a submodule's commit ID.
   held_submodules=()
   if ! add_held_submodules "$wt_path" ""; then
-    warn "failed to read submodules; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to read submodules; keeping: $wt_path"
     continue
   fi
   if [[ "${#held_submodules[@]}" -gt 0 ]]; then
     for held in "${held_submodules[@]}"; do
       warn "keeping worktree for unsaved work in submodule: $wt_path/$held"
     done
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path"
     continue
   fi
 
@@ -1953,24 +2623,21 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   # assume-unchanged edits, so patches cannot capture them.
   hidden_edits=()
   if ! list_hidden_edits "$wt_path"; then
-    warn "failed to check hidden edits (skip-worktree/assume-unchanged); keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "failed to check hidden edits (skip-worktree/assume-unchanged); keeping: $wt_path"
     continue
   fi
   if [[ "${#hidden_edits[@]}" -gt 0 ]]; then
     for hidden_path in "${hidden_edits[@]}"; do
-      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged): $wt_path/$hidden_path"
+      warn "keeping worktree for hidden edit (skip-worktree/assume-unchanged):" \
+        "$wt_path/$hidden_path"
     done
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path"
     continue
   fi
 
   if ! list_saveable_ignored "$wt_path"; then
-    warn "failed to list ignored files; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to list ignored files; keeping: $wt_path"
     continue
   fi
   for build_dir in ${build_dirs[@]+"${build_dirs[@]}"}; do
@@ -1990,16 +2657,13 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
       pin_what="detached HEAD, worktree: $wt_path"
     fi
     if ! preserve_unmerged_tip "$pin_name" "$wt_base" "$pin_what"; then
-      failed_items+=("worktree: $wt_path")
-      failures=$((failures + 1))
+      record_kept_item worktree "$wt_path"
       continue
     fi
   elif git -C "$wt_path" symbolic-ref -q HEAD </dev/null >/dev/null 2>&1; then
     wt_base="" # unborn branch: no commit to lose
   else
-    warn "failed to read worktree HEAD; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to read worktree HEAD; keeping: $wt_path"
     continue
   fi
 
@@ -2007,9 +2671,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     if [[ -z "$patch_dir" ]]; then
       if ! patch_dir=$(make_surviving_patch_dir); then
         patch_dir=""
-        warn "no backup location outside the selected worktrees; keeping worktree: $wt_path"
-        failed_items+=("worktree: $wt_path")
-        failures=$((failures + 1))
+        record_kept_item worktree "$wt_path" \
+          "no backup location outside the selected worktrees; keeping worktree: $wt_path"
         continue
       fi
       scratch_dir="$patch_dir/.scratch"
@@ -2017,9 +2680,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
         scratch_dir=""
         rmdir "$patch_dir" 2>/dev/null || true
         patch_dir=""
-        warn "failed to create patch directory; keeping worktree: $wt_path"
-        failed_items+=("worktree: $wt_path")
-        failures=$((failures + 1))
+        record_kept_item worktree "$wt_path" \
+          "failed to create patch directory; keeping worktree: $wt_path"
         continue
       fi
     fi
@@ -2033,9 +2695,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     if [[ -n "$status_out" ]]; then
       if ! save_worktree_patch "$wt_path" "$patch_file" "$staged_patch_file"; then
         rm -f "$patch_file" "$staged_patch_file"
-        warn "failed to save uncommitted changes; keeping dirty worktree: $wt_path"
-        failed_items+=("worktree: $wt_path")
-        failures=$((failures + 1))
+        record_kept_item worktree "$wt_path" \
+          "failed to save uncommitted changes; keeping dirty worktree: $wt_path"
         continue
       fi
       if [[ -s "$staged_patch_file" ]]; then
@@ -2056,9 +2717,8 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
     if [[ "${#ignored_paths[@]}" -gt 0 ]]; then
       if ! save_worktree_ignored "$wt_path" "$ignored_archive"; then
         rm -f "$ignored_archive"
-        warn "failed to save ignored files; keeping worktree: $wt_path"
-        failed_items+=("worktree: $wt_path")
-        failures=$((failures + 1))
+        record_kept_item worktree "$wt_path" \
+          "failed to save ignored files; keeping worktree: $wt_path"
         continue
       fi
       saved_files=$((saved_files + 1))
@@ -2070,31 +2730,24 @@ for wt_idx in ${remaining_wt_indices[@]+"${remaining_wt_indices[@]}"}; do
   # Pinning and saving patches take time: recheck the target right before
   # the removal that cannot be undone.
   if ! changed=$(selection_unchanged "$wt_path" "$branch" "$wt_base"); then
-    warn "selected worktree changed since discovery ($changed); keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" \
+      "selected worktree changed since discovery ($changed); keeping: $wt_path"
     continue
   fi
 
   if ! contained_reason=$(check_contained_worktree "$wt_path"); then
-    warn "worktree $contained_reason; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "worktree $contained_reason; keeping: $wt_path"
     continue
   fi
 
   if worktree_is_locked "$wt_path" "$locked"; then
-    warn "worktree is locked; keeping: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "worktree is locked; keeping: $wt_path"
     continue
   fi
 
   echo "Removing worktree: $wt_path (branch: ${branch:-detached})"
   if ! git worktree remove --force "$wt_path" </dev/null; then
-    warn "failed to remove worktree: $wt_path"
-    failed_items+=("worktree: $wt_path")
-    failures=$((failures + 1))
+    record_kept_item worktree "$wt_path" "failed to remove worktree: $wt_path"
   fi
 done
 
@@ -2103,21 +2756,31 @@ for branch in ${selected_branches[@]+"${selected_branches[@]}"}; do
   if ! branch_tip=$(
     git rev-parse --verify -q "refs/heads/$branch^{commit}" </dev/null 2>/dev/null
   ); then
-    warn "failed to read branch tip; keeping: $branch"
-    failed_items+=("branch: $branch")
-    failures=$((failures + 1))
+    record_kept_item branch "$branch" "failed to read branch tip; keeping: $branch"
+    continue
+  fi
+  # Decided from the state now, not from the list made at the start: a worktree
+  # meant to go may have been kept. A branch a kept holder has is left in place
+  # with no branch-step pin (a worktree-step pin from a late-kept worktree
+  # stays): it is not removed, so its commits stay reachable from it.
+  if ! branch_holder "$branch"; then
+    warn "keeping branch $branch: cannot establish whether a worktree holds it"
+    # Pin an unmerged tip in case it is the only copy; a failed pin is reported.
+    preserve_unmerged_tip "heads/$branch" "$branch_tip" "branch: $branch" || true
+    record_kept_item branch "$branch"
+    continue
+  fi
+  if [[ -n "$holder_reason" ]]; then
+    record_kept_item branch "$branch" "keeping branch $branch: $holder_reason"
     continue
   fi
   if ! preserve_unmerged_tip "heads/$branch" "$branch_tip" "branch: $branch"; then
-    failed_items+=("branch: $branch")
-    failures=$((failures + 1))
+    record_kept_item branch "$branch"
     continue
   fi
   echo "Deleting branch: $branch"
   if ! git branch -D "$branch" </dev/null; then
-    warn "failed to delete branch: $branch"
-    failed_items+=("branch: $branch")
-    failures=$((failures + 1))
+    record_kept_item branch "$branch" "failed to delete branch: $branch"
   fi
 done
 
@@ -2134,8 +2797,8 @@ elif [[ -n "$patch_dir" ]]; then
   rmdir "$patch_dir" 2>/dev/null || true
 fi
 
-if [[ "$failures" -ne 0 ]]; then
-  warn "$failures removal(s) failed:"
+if [[ "${#failed_items[@]}" -ne 0 ]]; then
+  warn "${#failed_items[@]} removal(s) failed:"
   for item in "${failed_items[@]}"; do
     echo "  $item" >&2
   done
