@@ -1480,3 +1480,69 @@ fn inapplicable_answers_are_expected_but_landing_faults_and_quoted_codes_stay_un
         );
     }
 }
+
+#[test]
+fn attention_wire_refusals_are_denied_but_other_remote_errors_and_quotes_stay_unexpected() {
+    let refusals = [
+        "remote tool failed (candidate_read_not_permitted): Omit candidate_read; \
+         it is reserved for the federated aggregator",
+        "remote tool failed (scope_not_permitted): A bound MCP session may read only \
+         its workspace and cannot select all or host",
+        "remote tool failed (wait_grant_not_permitted): A wait grant can be minted \
+         only by a session holding a capability grant, for a read that names no host \
+         and is not the federated aggregator's",
+    ];
+    for refusal in refusals {
+        for message in [
+            refusal.to_string(),
+            format!("execution failed: {refusal}"),
+            format!("v2 job dispatch: {refusal}"),
+            format!("deterministic action `attention_read` failed: {refusal}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `attention_read` \
+                 failed: execution failed: {refusal}"
+            ),
+            format!(
+                "Remote tool failed{}",
+                &refusal["remote tool failed".len()..]
+            ),
+        ] {
+            assert_eq!(
+                classify_failure("orbit.attention", AuditEventStatus::Failure, Some(&message)),
+                FailureClass::Denied,
+                "a primary attention wire refusal is denied: {message}"
+            );
+        }
+
+        // Quoted mid-message, wrapped inside another `remote tool failed (...)`
+        // error, or appearing only in a CLI stderr tail stays unexpected.
+        for quoted in [
+            format!(
+                "execution failed: plugin tool 'guard.run' exited with 1: retry after {refusal}"
+            ),
+            format!("execution failed: remote tool failed (execution_failed): {refusal}"),
+            format!("cli subprocess exited with code 1\nstderr tail:\n{refusal}"),
+        ] {
+            assert_eq!(
+                classify_failure("orbit.attention", AuditEventStatus::Failure, Some(&quoted)),
+                FailureClass::Unexpected,
+                "a quoted or stderr-tail attention refusal stays unexpected: {quoted}"
+            );
+        }
+    }
+
+    // Other `remote tool failed (<code>): ...` errors and missing-colon forms
+    // stay unexpected.
+    for other in [
+        "remote tool failed (execution_failed): store busy",
+        "remote tool failed (lock_busy): task write lock is held",
+        "remote tool failed (other_not_permitted): not allowed",
+        "remote tool failed (candidate_read_not_permitted) without colon",
+    ] {
+        assert_eq!(
+            classify_failure("orbit.attention", AuditEventStatus::Failure, Some(other)),
+            FailureClass::Unexpected,
+            "an unrelated remote tool error stays unexpected: {other}"
+        );
+    }
+}
