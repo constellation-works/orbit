@@ -2017,8 +2017,9 @@ input.field-editor-input {
   .task-action-footer { margin: auto calc(-1 * var(--space-16)) calc(-1 * var(--space-16)); padding-inline: var(--space-16); }
 }
 /* A failed read on a phone (task-pane.js): floated out of flow over the foot
-   of the pane (above any visible action footer) so it moves no line at the top
-   or while scrolled. The active tab ends with room to scroll clear of it. */
+   of the pane (above an action footer that sits there) so it moves no line at
+   the top or while scrolled. Where it covers the thread or tab, that ends with
+   room to scroll clear of it. */
 .task-detail-pane > .task-read-note {
   position: absolute;
   left: var(--space-12);
@@ -2035,6 +2036,8 @@ input.field-editor-input {
 .task-detail-pane:has(> .task-read-note) .detail-tabpanel:not([hidden]) {
   padding-bottom: var(--task-read-room, 0);
 }
+/* On a short thread that room must not carry the Comments footer down. */
+.task-detail-pane .task-action-footer[data-footer-tab="comments"] { bottom: var(--task-read-footer-bottom, 0px); }
 
 @media (max-width: 760px) {
   /* Tabs without a sticky action footer still clear the bottom safe-area inset

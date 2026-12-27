@@ -534,8 +534,9 @@ status chips on a wide screen), the area floats over the foot of the view. Above
 where the floating area overlaps an open task, the message stands above the task's
 action row and the task ends with as much room as the area is tall. At 760px and below,
 an open task covers the whole viewport over the message area, so the task adds no room
-for it, and says a failed read itself, floated above its foot (and above any visible
-action row or composer): the common sentence with the time of the last answer, when
+for it, and says a failed read itself, floated at its foot (above an action row or
+composer that sits there; a short comment thread's, resting higher, keeps its place
+with the message below it): the common sentence with the time of the last answer, when
 the list read or the task's own re-read failed. It stays on screen while the task
 scrolls, on the Comments tab too, without offsetting expanded comment headers, and
 goes when a read succeeds; adding or dropping it moves no line the reader is on
