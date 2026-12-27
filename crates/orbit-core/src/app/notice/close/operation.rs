@@ -220,10 +220,17 @@ fn close_notice_unaudited(
         }
     };
     let row = row.ok_or_else(|| {
-        refuse(
-            NoticeRefusalCode::NotFound,
-            "no such notice in this workspace",
-        )
+        let message = match &selector {
+            NoticeSelector::Id(id) => format!(
+                "no such notice '{id}' in this workspace{}",
+                orbit_common::not_found_guidance::NOTICE_LIST
+            ),
+            NoticeSelector::DedupeKey(key) => format!(
+                "no open notice with dedupe key '{key}' in this workspace{}",
+                orbit_common::not_found_guidance::NOTICE_LIST_OPEN
+            ),
+        };
+        refuse(NoticeRefusalCode::NotFound, message)
     })?;
     audit.target = Some(row.id.clone());
     let mut notice = parse_notice_row(&row)?;

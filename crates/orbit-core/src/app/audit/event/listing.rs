@@ -465,7 +465,11 @@ pub fn show_audit_event(rt: &Stored, id: i64) -> Result<AuditEvent, OrbitError> 
         .read()?
         .audit_event()
         .get(id)?
-        .ok_or_else(|| OrbitError::InvalidInput(format!("audit event not found: {id}")))
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "audit event not found: {id}; see `orbit audit list` for valid event IDs"
+            ))
+        })
 }
 
 /// The reports a run's caller made, newest first.

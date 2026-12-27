@@ -331,6 +331,176 @@ fn missing_values_name_their_listing_commands() {
 }
 
 #[test]
+fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
+    let fixture = Fixture::workspace();
+    for (args, expected_name, expected_code, expected_listing) in [
+        (
+            vec!["auto-task", "show", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+        (
+            vec!["auto-task", "toggle", "nope", "on"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+        (
+            vec!["auto-task", "toggle", "nope", "on", "--dry-run"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+        (
+            vec!["auto-task", "update", "nope", "--every-minutes", "5"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+        (
+            vec!["auto-task", "delete", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+        (
+            vec!["notice", "show", "ntc_x"],
+            "ntc_x",
+            "notice_not_found",
+            "orbit notice list --status all",
+        ),
+        (
+            vec!["notice", "close", "ntc_x", "--reason", "done"],
+            "ntc_x",
+            "notice_not_found",
+            "orbit notice list",
+        ),
+        (
+            vec!["experiment", "show", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit experiment list",
+        ),
+        (
+            vec!["experiment", "readout", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit experiment list",
+        ),
+        (
+            vec!["plugin", "show", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit plugin list",
+        ),
+        (
+            vec!["friction", "show", MISSING_FRICTION],
+            MISSING_FRICTION,
+            "friction_not_found",
+            "orbit friction list",
+        ),
+        (
+            vec!["audit", "show", "999999"],
+            "999999",
+            "invalid_input",
+            "orbit audit list",
+        ),
+        (
+            vec!["run", "readiness", "UXS-99999"],
+            "UXS-99999",
+            "invalid_input",
+            "orbit task list",
+        ),
+        (
+            vec!["automation", "explain", "nope"],
+            "nope",
+            "invalid_input",
+            "orbit routine list",
+        ),
+        (
+            vec!["automation", "explain", "routine:nope"],
+            "nope",
+            "invalid_input",
+            "orbit routine list",
+        ),
+        (
+            vec!["automation", "explain", "auto-task:nope"],
+            "nope",
+            "invalid_input",
+            "orbit auto-task list",
+        ),
+    ] {
+        let env: &[(&str, &str)] = match args.as_slice() {
+            ["auto-task", "delete", ..] | ["notice", "close", ..] => &[("ORBIT_OPERATOR", "1")],
+            _ => &[],
+        };
+        let plain = fixture.run(&args, env);
+        plain_failure(&args, &plain, 1);
+        let stderr = String::from_utf8_lossy(&plain.stderr);
+        assert!(
+            stderr.contains(expected_name) && stderr.contains(expected_listing),
+            "{}",
+            describe(&args, &plain)
+        );
+        if args.as_slice() == ["automation", "explain", "nope"] {
+            assert!(
+                stderr.contains("orbit auto-task list"),
+                "{}",
+                describe(&args, &plain)
+            );
+        }
+
+        let mut json_args = args.clone();
+        json_args.push("--json");
+        let error = json_failure(&json_args, &fixture.run(&json_args, env), 1);
+        assert_eq!(error["code"], expected_code, "{json_args:?}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(expected_name) && message.contains(expected_listing),
+            "{json_args:?}: {error}"
+        );
+    }
+
+    // `auto-task toggle` and `auto-task update` give the same not-found guidance as
+    // `auto-task show`.
+    let show = json_failure(
+        &["auto-task", "show", "nope", "--json"],
+        &fixture.run(&["auto-task", "show", "nope", "--json"], &[]),
+        1,
+    );
+    let toggle = json_failure(
+        &["auto-task", "toggle", "nope", "on", "--json"],
+        &fixture.run(&["auto-task", "toggle", "nope", "on", "--json"], &[]),
+        1,
+    );
+    let update = json_failure(
+        &[
+            "auto-task",
+            "update",
+            "nope",
+            "--every-minutes",
+            "5",
+            "--json",
+        ],
+        &fixture.run(
+            &[
+                "auto-task",
+                "update",
+                "nope",
+                "--every-minutes",
+                "5",
+                "--json",
+            ],
+            &[],
+        ),
+        1,
+    );
+    assert_eq!(toggle["error"], show["error"]);
+    assert_eq!(update["error"], show["error"]);
+}
+
+#[test]
 fn implicit_run_on_an_empty_store_explains_that_no_runs_exist() {
     let fixture = Fixture::workspace();
     for args in [vec!["run", "show"], vec!["run", "logs"]] {

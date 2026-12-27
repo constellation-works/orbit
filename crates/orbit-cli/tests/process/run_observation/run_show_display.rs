@@ -391,25 +391,34 @@ fn run_show_numeric_step_selectors_follow_displayed_audit_steps() {
             assert_eq!(by_index["step"]["target_id"], step_id, "{by_index}");
         }
 
-        let invalid = fixture
-            .orbit()
-            .args([
-                "run",
-                "show",
-                run_id,
-                "--no-reconcile",
-                "--step",
-                "99",
-                "--json",
-            ])
-            .output()
-            .expect("show nonexistent audit index");
-        assert!(!invalid.status.success(), "{invalid:?}");
-        let stderr = String::from_utf8_lossy(&invalid.stderr);
-        assert!(
-            stderr.contains("step '99' does not match any step"),
-            "{stderr}"
-        );
+        for subcommand in ["show", "logs", "events"] {
+            let invalid = fixture
+                .orbit()
+                .args([
+                    "run",
+                    subcommand,
+                    run_id,
+                    "--no-reconcile",
+                    "--step",
+                    "99",
+                    "--json",
+                ])
+                .output()
+                .expect("unknown step lookup");
+            assert_eq!(invalid.status.code(), Some(1), "{subcommand}: {invalid:?}");
+            let stderr = String::from_utf8_lossy(&invalid.stderr);
+            let error: serde_json::Value =
+                serde_json::from_str(stderr.trim()).expect("json error payload");
+            assert_eq!(error["code"], "invalid_input", "{subcommand}: {error}");
+            let message = error["error"].as_str().expect("error text");
+            assert!(
+                message.contains("step '99' does not match any step")
+                    && message.contains("worktree")
+                    && message.contains("implement_one")
+                    && message.contains(&format!("orbit run show {run_id}")),
+                "{subcommand}: {message}"
+            );
+        }
     }
 
     seed_run_with_state(&fixture, STORED, "success");

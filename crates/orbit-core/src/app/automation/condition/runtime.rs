@@ -17,9 +17,10 @@ pub(crate) fn auto_task_enable_preview(
     rt: &Run,
     name: &str,
 ) -> Result<ConditionEnablePreview, OrbitError> {
-    let definition = AutomationAutoTask(rt.host())
+    let auto_tasks = AutomationAutoTask(rt.host());
+    let definition = auto_tasks
         .validated_auto_task_definition(name)?
-        .ok_or_else(|| OrbitError::InvalidInput(format!("no such auto-task '{name}'")))?;
+        .ok_or_else(|| auto_tasks.auto_task_missing_error(name, true))?;
     let condition = ConditionDefinition::of_auto_task(&definition).ok_or_else(|| {
         OrbitError::InvalidInput(format!(
             "auto-task '{name}' has no condition; --dry-run previews condition definitions \

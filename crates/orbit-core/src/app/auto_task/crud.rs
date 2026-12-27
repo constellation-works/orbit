@@ -589,7 +589,7 @@ pub(super) fn require_validated_auto_task(
     name: &str,
 ) -> Result<AutoTaskDefinition, OrbitError> {
     find_validated_auto_task(rt, name)?
-        .ok_or_else(|| OrbitError::InvalidInput(format!("no such auto-task '{name}'")))
+        .ok_or_else(|| super::read::auto_task_missing(rt, name, false))
 }
 
 /// The validated definition of `name`, or `None` when no definition of
