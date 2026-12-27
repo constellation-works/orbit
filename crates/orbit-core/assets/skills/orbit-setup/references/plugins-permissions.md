@@ -71,6 +71,15 @@ On Linux, plugin tools also enforce every wildcard read exclusion from the calli
 agent's filesystem rules. This read restriction is separate from the wildcard refusal
 for `write` and `write_files` entries above.
 
+A `read` or `write` folder may be reached through a symbolic link that the operator made
+where the plugin cannot write. Every link on the way is judged, also one behind such a
+link. List the folder by the path that really holds it.
+
+A start is refused for any link below the workspace or the plugin's state in a `write`
+entry; for a link that lies in a folder the plugin may write (its state or a listed write
+folder; for a `write` entry also the workspace) and leads out of it or to nothing; and for
+a path through more than 40 links.
+
 A plugin requesting an ungranted grant registers its tools **inactive**: a call is
 refused with a diagnostic naming the grant and the fixing `orbit plugin enable --grant …`.
 Granting is per host, never synced.

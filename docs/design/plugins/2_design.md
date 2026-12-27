@@ -578,6 +578,14 @@ The rule runs at `orbit plugin validate`, registration (against a synthetic work
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,
 `plugins/.grants`, another plugin's tree, workspace control files or Git hooks.
 
+*Links.* A `read` or `write` root may be reached through a symbolic link made where the
+plugin cannot write. The broker follows the path one link at a time, continuing with each
+link's target, and asks at every link whether the folder holding it is plugin-writable (the
+plugin's state or a granted write root; for a `write` root also the workspace). Such a link
+must resolve, and both it and the root it grants must stay inside that folder. A path
+through more than 40 links, the Linux lookup bound, is refused, and so a loop is. A `write`
+root below the workspace or the plugin's state may pass through no link at all.
+
 **Exact-file write admission.** `permissions.fs.write_files` requests writes to
 existing regular files, separately from directory roots in `fs.write`. It uses the
 same templates, `fs` consent (including scoped `fs=<root>` grants), digest binding,
