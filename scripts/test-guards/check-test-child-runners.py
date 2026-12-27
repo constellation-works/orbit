@@ -122,8 +122,16 @@ def tokenize(source):
             tokens.append(Token("ident", source[i:j], line))
             i = j
             continue
+        three = source[i:i + 3]
+        if three in ("<<=", ">>="):
+            tokens.append(Token("punct", three, line))
+            i += 3
+            continue
         two = source[i:i + 2]
-        if two in ("::", "->", "=>", "==", "!=", "&&", "||", "..", ">=", "<="):
+        if two in (
+            "::", "->", "=>", "==", "!=", "&&", "||", "..", ">=", "<=",
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+        ):
             tokens.append(Token("punct", two, line))
             i += 2
             continue
@@ -647,6 +655,39 @@ def simple_binding(tokens, let_index, end):
     return name, expr_start, expr_end, next_index
 
 
+def assignment_end(tokens, start, end):
+    """Return the index ending an assignment RHS expression."""
+    depth = 0
+    cursor = start
+    while cursor < end:
+        text = tokens[cursor].text
+        if text in OPENERS:
+            depth += 1
+        elif text in CLOSERS:
+            if depth == 0:
+                return cursor
+            depth -= 1
+        elif text in (";", ",") and depth == 0:
+            return cursor
+        cursor += 1
+    return end
+
+
+def simple_assignment(tokens, name_index, scan_start, end):
+    """Return (name, expr_start, expr_end, next_index) for `name = expr`."""
+    token = tokens[name_index]
+    if token.kind != "ident" or name_index + 1 >= end:
+        return None
+    if tokens[name_index + 1].text != "=":
+        return None
+    if name_index > scan_start and tokens[name_index - 1].text not in (";", "{", "}", "=>", "]"):
+        return None
+    expr_start = name_index + 2
+    expr_end = assignment_end(tokens, expr_start, end)
+    next_index = expr_end + 1 if expr_end < end and tokens[expr_end].text in (";", ",") else expr_end
+    return token.text, expr_start, expr_end, next_index
+
+
 class Scanner:
     def __init__(self, tokens, command_names, base_bindings):
         self.tokens = tokens
@@ -659,6 +700,13 @@ class Scanner:
             if name in scope:
                 return scope[name]
         return None
+
+    def assign(self, name, kind):
+        for scope in reversed(self.scopes):
+            if name in scope:
+                scope[name] = kind
+                return
+        self.scopes[-1][name] = kind
 
     def visible_exe(self):
         names = set()
@@ -701,6 +749,17 @@ class Scanner:
                     self.scopes[-1][name] = kind
                     index = nxt
                     continue
+            assigned = simple_assignment(self.tokens, index, start, end)
+            if assigned is not None:
+                name, expr_start, expr_end, nxt = assigned
+                self.scan(expr_start, expr_end, nested)
+                kind = binding_expr(
+                    self.tokens, expr_start, expr_end,
+                    self.command_names, self.visible_exe(),
+                )
+                self.assign(name, kind)
+                index = nxt
+                continue
             advanced = self.command_chain(index, end, nested)
             if advanced is not None:
                 index = advanced
