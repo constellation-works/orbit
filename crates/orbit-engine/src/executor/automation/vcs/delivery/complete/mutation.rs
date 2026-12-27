@@ -57,8 +57,9 @@ enum CompletionHistory {
 /// its unchanged message.
 ///
 /// [ORB-19430] The same transport failure past the budget, or after repair or
-/// completion-rebase provenance that rules out the authenticated retry, holds
-/// the run as [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
+/// completion-rebase or local base-refresh-merge provenance that rules out the
+/// authenticated retry, holds the run as
+/// [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
 /// requested on the forge, so the held run can read again once the forge
 /// answers. A merge or auto-merge mutation in this invocation or recorded
 /// write-ahead merge-mutation provenance keeps the failure, as does every other
