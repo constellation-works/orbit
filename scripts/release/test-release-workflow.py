@@ -1203,13 +1203,14 @@ class SmokeNpmPublisherPinTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_version_change_alone_fails(self):
-        # Derive the mutation from the active pin so a reviewed bump of the
-        # workflow and smoke-publisher-step.sh needs no edit here.
-        matches = re.findall(r'publisher_version="v(\d+)\.(\d+)\.(\d+)"', self.text)
+        # Derive the mutation from the active pin, stable or prerelease, so a reviewed
+        # bump of the workflow and smoke-publisher-step.sh needs no edit here.
+        matches = re.findall(
+            r'publisher_version="v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?"', self.text)
         self.assertEqual(len(matches), 1, "publisher_version assignment")
-        major, minor, patch = (int(part) for part in matches[0])
-        changed = f"v{major}.{minor}.{patch + 1}"
-        original = f'publisher_version="v{major}.{minor}.{patch}"'
+        major, minor, patch, prerelease = matches[0]
+        changed = f"v{major}.{minor}.{int(patch) + 1}{prerelease}"
+        original = f'publisher_version="v{major}.{minor}.{patch}{prerelease}"'
         self.assertEqual(self.text.count(original), 1)
         result = self.run_guard(self.text.replace(original, f'publisher_version="{changed}"'))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
