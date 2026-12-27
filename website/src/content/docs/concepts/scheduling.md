@@ -162,8 +162,11 @@ Scheduling changes when work starts, not what it may do.
 - **It doesn't authorize completion.** A shipped task waits in `review` unless
   you allow more:
   [`--complete`](/getting-started/workflows/#completing-work-with---complete)
-  on a run you start, `workflow.standing_drain.complete`, or the owner's
-  `workflow.distributed_completion = "done"` policy for distributed handoffs.
+  on a run you start, `workflow.standing_drain.complete`, the owner's
+  `workflow.distributed_completion = "done"` policy for distributed handoffs,
+  or a resident you granted the
+  [`merge`](/reference/resident-authority/#rights) or
+  [`accept_shortfall`](/reference/resident-authority/#rights) right.
   A tick does record a merge you make yourself: it marks a task `done` once its
   delivery pull request is merged and nothing else holds it. A pull request you
   opened by hand counts only after you
