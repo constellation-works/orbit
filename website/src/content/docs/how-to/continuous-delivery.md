@@ -217,10 +217,15 @@ While the window is open, the drain pilots and approves `proposed` tasks,
 including tasks filed after it starts. A task qualifies when it has
 `context_files` and an assessed complexity (or carries `no-diff-expected`), and
 its pilot reports no duplicate, already-landed, conflict, or warning finding.
-Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`.
+Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`, as do
+tasks with a tag listed in
+[`workflow.approval_hold_tags`](/reference/config/) (default `security` and
+`security-review`).
 
-- Tasks tagged `no-auto-approve` or `no-drain` stay `proposed` until a human
-  approves them.
+- Tasks tagged `no-auto-approve` or `no-drain`, or with a listed tag, stay
+  `proposed` until a human approves them.
+- Approving a task releases it. You do not need to remove the tag: a window
+  then starts it like any other `backlog` task, unless the tag is `no-drain`.
 - `orbit run show` and `orbit run readiness` report approval counts and hold
   reasons, including each warning finding. The dashboard shows the same on the
   live window.

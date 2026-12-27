@@ -48,6 +48,11 @@ Each gate can also pass without you, but only when you opt in:
 owner approves work. The `no-auto-approve` and `no-drain` tags each keep a
 task proposed through such a drain. Completion never approves `proposed` work.
 
+A tag listed in [`workflow.approval_hold_tags`](/reference/config/) (default
+`security` and `security-review`) also keeps a proposal from these drains, the
+CI failure sweep and a resident. Your approval releases it, and the tag can
+stay.
+
 A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 `proposed` by default.
 

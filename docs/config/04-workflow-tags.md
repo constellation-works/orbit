@@ -447,7 +447,7 @@ Any approval that does not come from a drain, a CI sweep, a resident or an act c
 
 ### What the hold does
 
-- **Reported by name.** `orbit run readiness` and the drain's report hold the task as `approval_hold_tag`, with the tag and what releases it.
+- **Reported by name.** `orbit run readiness` and the drain's report hold the task as `approval_hold_tag`, with the tag and what releases it. Another hold can be reported instead: an open plugin decision (`decision_pending`), a human crew (`human_crew`), or the `no-drain` or `no-auto-approve` opt-out (the tag's name).
 - **Still assessed.** A drain sends no pilot for a held proposal. The task-pilot routine and an explicit pilot assess it as usual.
 - **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
 - **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
