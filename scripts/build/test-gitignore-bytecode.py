@@ -2,7 +2,8 @@
 """Guard key rules in the checkout's real .gitignore against regressions.
 
 Each fixture repository copies the checkout's real .gitignore and runs Git with
-global excludes disabled (`core.excludesFile=/dev/null`). It checks that:
+global/system config and global excludes disabled (`core.excludesFile=/dev/null`).
+The dotenv fixture also initializes with `--template=`. It checks that:
 - Python bytecode beside scripts/build helpers stays ignored while helper
   source stays visible;
 - `.env`, `.env.local`, and `.env.production` are ignored at the repository
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from guard_scratch import SCRATCH_ROOT
@@ -43,11 +45,13 @@ def child_env():
 
 
 def git(repo, *args, check=True):
-    # An empty global excludes file keeps the verdict to the checkout's own .gitignore.
+    # Disable global/system config and global excludes so the verdict depends only on the checkout.
+    env = child_env()
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(
         ["git", "-c", "core.excludesFile=/dev/null", *args],
         cwd=repo,
-        env=child_env(),
+        env=env,
         check=check,
         text=True,
         capture_output=True,
@@ -118,8 +122,18 @@ class GitignoreDotenvTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-dotenv-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name)
-        git(self.repo, "init", "-q")
+        git(self.repo, "init", "-q", "--template=")
         shutil.copyfile(REAL_GITIGNORE, self.repo / ".gitignore")
+
+    def _run_dotenv_case(self, gitignore_path, env):
+        result = unittest.TestResult()
+        case = GitignoreDotenvTest("test_dotenv_files_are_ignored_and_example_stays_trackable")
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(sys.modules[__name__], "REAL_GITIGNORE", gitignore_path),
+        ):
+            case.run(result)
+        return result
 
     def test_dotenv_files_are_ignored_and_example_stays_trackable(self):
         (self.repo / "nested").mkdir()
@@ -145,6 +159,58 @@ class GitignoreDotenvTest(unittest.TestCase):
         for path in trackable:
             result = git(self.repo, "check-ignore", "-q", "--", path, check=False)
             self.assertEqual(result.returncode, 1, f"{path} should stay trackable by Git")
+
+    def test_dotenv_check_ignores_host_git_template(self):
+        with tempfile.TemporaryDirectory(prefix="gitignore-dotenv-template-", dir=SCRATCH_ROOT) as d:
+            base = Path(d)
+            empty_home = base / "empty-home"
+            empty_home.mkdir()
+            template_dir = base / "template"
+            (template_dir / "info").mkdir(parents=True)
+            (template_dir / "info" / "exclude").write_text(".env\n.env.local\n.env.production\n")
+            excludes_file = base / "host-excludes"
+            excludes_file.write_text(".env\n.env.local\n.env.production\n")
+            planted_home = base / "planted-home"
+            (planted_home / ".config" / "git").mkdir(parents=True)
+            git_config = (
+                f"[init]\n\ttemplateDir = {template_dir}\n"
+                f"[core]\n\texcludesFile = {excludes_file}\n"
+            )
+            (planted_home / ".gitconfig").write_text(git_config)
+            (planted_home / ".config" / "git" / "config").write_text(git_config)
+
+            real_lines = REAL_GITIGNORE.read_text().splitlines(keepends=True)
+            stripped_lines = [line for line in real_lines if line.strip() not in {".env", ".env.*"}]
+            self.assertLess(len(stripped_lines), len(real_lines))
+            stripped_gitignore = base / "stripped.gitignore"
+            stripped_gitignore.write_text("".join(stripped_lines))
+
+            clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            default_env = dict(
+                clean_env,
+                HOME=str(empty_home),
+                XDG_CONFIG_HOME=str(empty_home / ".config"),
+            )
+            planted_env = dict(
+                clean_env,
+                HOME=str(planted_home),
+                XDG_CONFIG_HOME=str(planted_home / ".config"),
+                GIT_TEMPLATE_DIR=str(template_dir),
+            )
+
+            default_real = self._run_dotenv_case(REAL_GITIGNORE, default_env)
+            planted_real = self._run_dotenv_case(REAL_GITIGNORE, planted_env)
+            self.assertTrue(default_real.wasSuccessful(), default_real.failures + default_real.errors)
+            self.assertTrue(planted_real.wasSuccessful(), planted_real.failures + planted_real.errors)
+
+            default_stripped = self._run_dotenv_case(stripped_gitignore, default_env)
+            planted_stripped = self._run_dotenv_case(stripped_gitignore, planted_env)
+            self.assertEqual(default_stripped.errors, [])
+            self.assertEqual(planted_stripped.errors, [])
+            self.assertEqual(len(default_stripped.failures), 1)
+            self.assertEqual(len(planted_stripped.failures), 1)
+            self.assertIn(".env", default_stripped.failures[0][1])
+            self.assertIn(".env", planted_stripped.failures[0][1])
 
 
 if __name__ == "__main__":
