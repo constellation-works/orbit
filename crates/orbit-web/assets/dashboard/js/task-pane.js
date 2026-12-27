@@ -249,66 +249,86 @@ function openDraftNodes(body) {
 // The task the pane shows, for a failed read that arrives between renders.
 let openTask = null;
 
-// Keep the phone failed-read notice floated above any visible footer and
-// reserve matching end-of-tab clearance without shifting visible lines.
+// Keep the phone failed-read notice clear of any visible footer and reserve
+// matching end-of-tab clearance, without shifting the footer or visible lines.
 let taskReadResizeObserver = null;
-let taskReadObservedFooter = null;
-let taskReadObservedNote = null;
+let taskReadObserved = [];
 
-function syncTaskReadObservers(note, footer) {
+function syncTaskReadObservers(...nodes) {
   if (typeof ResizeObserver !== "function") return;
-  if (note === taskReadObservedNote && footer === taskReadObservedFooter) return;
+  const next = nodes.filter(Boolean);
+  if (next.length === taskReadObserved.length && next.every((node, i) => node === taskReadObserved[i])) return;
   if (!taskReadResizeObserver) {
     taskReadResizeObserver = new ResizeObserver(() => positionTaskReadNote());
   }
-  if (taskReadObservedNote && taskReadObservedNote !== note) {
-    taskReadResizeObserver.unobserve(taskReadObservedNote);
-  }
-  if (taskReadObservedFooter && taskReadObservedFooter !== footer) {
-    taskReadResizeObserver.unobserve(taskReadObservedFooter);
-  }
-  if (note && note !== taskReadObservedNote) {
-    taskReadResizeObserver.observe(note);
-  }
-  if (footer && footer !== taskReadObservedFooter) {
-    taskReadResizeObserver.observe(footer);
-  }
-  taskReadObservedNote = note;
-  taskReadObservedFooter = footer;
+  taskReadResizeObserver.disconnect();
+  for (const node of next) taskReadResizeObserver.observe(node);
+  taskReadObserved = next;
+}
+
+// A short Comments thread leaves its footer resting above the foot of the
+// scroll view. Returns how far above, as laid out without the notice's room and
+// independent of the scroll position: 0 once the footer sticks to the foot.
+function taskReadFooterSlack(body, panel, footer) {
+  const room = parseFloat(window.getComputedStyle(panel).paddingBottom) || 0;
+  const contentEnd = panel.getBoundingClientRect().bottom - room + footer.getBoundingClientRect().height
+    - body.getBoundingClientRect().top - body.clientTop + body.scrollTop;
+  return Math.max(0, body.clientHeight - contentEnd);
 }
 
 function positionTaskReadNote() {
   const pane = $("task-detail-pane");
-  const note = pane?.querySelector?.(":scope > .task-read-note");
-  if (!pane || !note) {
-    if (pane) {
-      pane.style.removeProperty("--task-read-bottom");
-      pane.style.removeProperty("--task-read-room");
-    }
-    syncTaskReadObservers(null, null);
+  if (!pane) return;
+  const note = pane.querySelector?.(":scope > .task-read-note");
+  // Back to the notice's place at the foot of the pane, to measure it there.
+  pane.style.removeProperty("--task-read-bottom");
+  if (!note) {
+    pane.style.removeProperty("--task-read-room");
+    pane.style.removeProperty("--task-read-footer-bottom");
+    syncTaskReadObservers();
     return;
   }
+  const body = $("task-detail-body");
   const footer = Array.from(pane.querySelectorAll(".task-action-footer"))
     .find((node) => !node.hidden && node.getClientRects().length > 0) || null;
-  syncTaskReadObservers(note, footer);
-  const paneRect = pane.getBoundingClientRect();
+  const panel = footer?.parentElement?.querySelector(":scope > .detail-tabpanel:not([hidden])") || null;
+  syncTaskReadObservers(note, footer, panel, body);
+  const noteRect = note.getBoundingClientRect();
+  const noteHeight = Math.ceil(noteRect.height || note.offsetHeight || 0);
+  let room = noteHeight > 0 ? noteHeight + 16 : 0;
+  let slack = 0;
   const footerRect = footer?.getBoundingClientRect();
-  const aboveFooter = footerRect && footerRect.height > 0 ? paneRect.bottom - footerRect.top : 0;
-  if (aboveFooter > 0) {
-    pane.style.setProperty("--task-read-bottom", `${Math.ceil(aboveFooter) + 8}px`);
-  } else {
-    pane.style.removeProperty("--task-read-bottom");
+  if (footerRect && footerRect.height > 0) {
+    let footerTop = footerRect.top;
+    let footerAboveNote = false;
+    // Only the Comments footer follows its content; the others already sit at
+    // the foot of the view.
+    if (footer.dataset.footerTab === "comments" && body && panel) {
+      slack = taskReadFooterSlack(body, panel, footer);
+      const footerBottom = body.getBoundingClientRect().top + body.clientTop + body.clientHeight - slack;
+      footerTop = footerBottom - footerRect.height;
+      footerAboveNote = slack > 0 && footerBottom + 8 <= noteRect.top;
+    }
+    if (footerAboveNote) {
+      // The notice fits under the footer: nothing needs to move or clear it.
+      room = 0;
+      slack = 0;
+    } else {
+      const aboveFooter = pane.getBoundingClientRect().bottom - footerTop;
+      if (aboveFooter > 0) pane.style.setProperty("--task-read-bottom", `${Math.ceil(aboveFooter) + 8}px`);
+      // The room lengthens the tab above the footer; holding the footer where
+      // it rests lets the thread scroll clear without carrying it down.
+      if (room > 0) room += Math.ceil(slack);
+    }
   }
-  const noteHeight = Math.ceil(note.getBoundingClientRect().height || note.offsetHeight || 0);
-  if (noteHeight > 0) {
-    pane.style.setProperty("--task-read-room", `${noteHeight + 16}px`);
-  } else {
-    pane.style.removeProperty("--task-read-room");
-  }
+  if (room > 0) pane.style.setProperty("--task-read-room", `${room}px`);
+  else pane.style.removeProperty("--task-read-room");
+  if (slack > 0) pane.style.setProperty("--task-read-footer-bottom", `${slack}px`);
+  else pane.style.removeProperty("--task-read-footer-bottom");
 }
 
 // On a phone the open task covers the Tasks page's message, so it floats a
-// failed-read notice over the foot of the pane (above any visible action
+// failed-read notice over the foot of the pane (clear of any visible action
 // footer) without shifting the task content or taking focus or drafts.
 function syncTaskReadNote() {
   const pane = $("task-detail-pane");
