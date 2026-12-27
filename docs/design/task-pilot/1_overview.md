@@ -3,10 +3,10 @@ title: Task Pilot — Overview
 id: DS-62
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 status: Draft
-stage: shipped
-next: "Build the instruction-core design, starting with its fixture suite and runner [ORB-33786]"
+stage: building
+next: "Run the pilot fixture baseline, then file instruction-core steps 2–5 [ORB-33786]"
 feature: task-pilot
 doc_role: overview
 type: design
@@ -40,11 +40,12 @@ Persist each complete pilot assessment as a sealed task artifact (`pilot/assessm
 
 | Concern | File | Task |
 |---------|------|------|
+| Stable-tier breaking-change admission hold | [2_design.md](./2_design.md#stable-tier-breaking-changes-hold-promotion) | [ORB-39475] |
 | Assessment artifacts and receipt comments | [2_design.md](./2_design.md#assessment-persistence) | [ORB-23677] |
 | Degraded reads for missing or unreadable evidence | [2_design.md](./2_design.md#assessment-persistence) | [ORB-23707], [ORB-23750], [ORB-23760] |
 | A no-diff verdict tags the task | [2_design.md](./2_design.md#a-no-diff-verdict-tags-the-task) | [ORB-26836] |
 | Compatibility with inline audits | [2_design.md](./2_design.md#compatibility) | [ORB-23677] |
-| The instruction reduced to its core (approved, not built) | [specs/instruction-core.md](./specs/instruction-core.md) | [ORB-33786] |
+| The instruction reduced to its core (approved; step 1 fixture suite and runner landed, baseline and steps 2–6 pending) | [specs/instruction-core.md](./specs/instruction-core.md) | [ORB-33786], [ORB-33848] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | [ORB-33786] |
 
 ## Task References
@@ -55,5 +56,7 @@ Persist each complete pilot assessment as a sealed task artifact (`pilot/assessm
 - [ORB-23750] — degrades task show when pilot evidence is unreadable or invalid.
 - [ORB-23760] — degrades task show for dangling or corrupt pilot blobs.
 - [ORB-33786] — design: reduce the pilot instruction to its core.
+- [ORB-33848] — implemented step 1 of instruction-core: the origin-case fixture suite and its runner.
+- [ORB-39475] — enforced a deterministic admission hold on tasks tagged `stable-tier-breaking`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

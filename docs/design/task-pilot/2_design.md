@@ -2,7 +2,7 @@
 title: Task Pilot — Design
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-25
+updated_date: 2026-12-27
 status: Draft
 feature: task-pilot
 doc_role: design
@@ -24,7 +24,7 @@ stable-tier crates; Orbit's `ARCHITECTURE.md` ("Stability tiers") does. Where
 the target workspace's guide defines such a rule, enforcement splits by whether
 the task carries the machine-readable `stable-tier-breaking` tag:
 
-- **Tagged (`stable-tier-breaking`) — deterministic hold at admission.** A
+- **Tagged (`stable-tier-breaking`) — deterministic hold at admission ([ORB-39475]).** A
   `proposed` task tagged `stable-tier-breaking` receives a typed
   `PilotAdmissionHold::StableTierBreaking` hold in code, independent of the
   pilot's assessment. The pilot can neither add nor remove this hold, and model
@@ -42,7 +42,7 @@ the task carries the machine-readable `stable-tier-breaking` tag:
   writers and the `orbit.task.update` tool surface). Editing the task text does
   not release the hold. Tasks already in `backlog` or later states are not
   retroactively held.
-- **Untagged prose-only declaration — pilot judgement.** For untagged tasks in
+- **Untagged prose-only declaration — pilot judgement ([ORB-31403], made workspace-neutral in [ORB-38920]).** For untagged tasks in
   a workspace whose guide defines the rule, the pilot enforces it before
   implementation by returning a `utility_warnings` finding with
   `holds_promotion: true` when the description explicitly declares a breaking
@@ -103,7 +103,7 @@ summary while retaining the raw receipt.
 Historical malformed inline records retain each reader's existing failure policy.
 
 The dashboard list, warning filter and detail (including triage eligibility)
-read the assessment and the local prerequisite closure from settled bundles.
+read the assessment and the local prerequisite closure from settled bundles ([ORB-29598]).
 The same transitive dependency and completion exemptions apply as in promotion.
 Warning projections report unreadable prerequisite evidence on the affected
 task. Promotion and explicit triage submission use coordinated reads.
@@ -157,8 +157,7 @@ once its covering commits prove the work landed (otherwise apply refuses it), an
 A drain judges the task as the tagged task it becomes, so the pass that applies an eligible
 deliverable verdict also approves it when no other hold applies. Tagging is never removed by a
 later pilot. Adding `no-auto-approve` stops drain approval and keeps the `no-diff-expected`
-tag in place. A person can remove the tag to opt out of the no-diff disposition. A separate
-resident grant can approve eligible held proposals with a current clean pilot.
+tag in place. A person can remove the tag to opt out of the no-diff disposition. A separate resident grant can approve eligible held proposals with a current clean pilot ([ORB-27598]).
 [Mandate and authority](../resident-orchestrator/specs/mandate-and-authority.md#rights--tools)
 
 ## Compatibility
@@ -185,5 +184,10 @@ the release, consumer and remaining-record retirement checks in
 - [ORB-25120] — projects a readable summary while preserving the raw receipt.
 - [ORB-23750] — degrades task show when pilot evidence is unreadable or invalid.
 - [ORB-23760] — degrades task show for dangling or corrupt pilot blobs.
+- [ORB-27598] — added the resident grant to promote eligible held proposals with a current clean pilot.
+- [ORB-29598] — kept pilot dependency traversal observational in dashboard task displays.
+- [ORB-31403] — added the pilot hold for prose-declared stable-tier breaking changes.
+- [ORB-38920] — made the pilot's stable-tier rule workspace-neutral.
+- [ORB-39475] — added the deterministic `PilotAdmissionHold::StableTierBreaking` admission hold for tagged tasks.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

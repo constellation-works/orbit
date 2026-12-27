@@ -2,8 +2,8 @@
 title: Process Supervision — Design
 owner: claude
 created_date: 2026-10-12
-updated_date: 2026-12-21
-last_validated: 2026-11-22
+updated_date: 2026-12-24
+last_validated: 2026-12-24
 status: Draft
 feature: process-supervision
 doc_role: design
@@ -19,7 +19,8 @@ related_artifacts: [ORB-15722]
 
 This doc covers every place Orbit waits on a child process it spawned:
 the bounded runner, the shared supervisor and its exec, engine, build and
-source adapters, plus long-lived MCP session ownership, verified
+source adapters, plus long-lived MCP session ownership, originally designed
+in [ORB-15722] and verified
 at the current integration HEAD, with the changes of steps 1–7 reflected below [ORB-15917]. §1–§3
 describe the current code. §4 specifies the
 supervisor that survives, §5 orders the migration, and §6 lists what the
@@ -204,6 +205,11 @@ is no profile temp file to retain. Non-Unix stdin is refused.
   a long-lived stdio JSON-RPC session, not a run to completion. It uses the
   shared `OwnedChild` handle for startup failures and session cleanup. Only its ownership
   is in scope (§5 step 2); its request loop is not a supervisor wait loop.
+- **Federated SSH owner-readiness sessions** —
+  [`crates/orbit-mcp/src/federated/probe/session/mod.rs`](../../../crates/orbit-mcp/src/federated/probe/session/mod.rs)
+  and [`child.rs`](../../../crates/orbit-mcp/src/federated/probe/session/child.rs). Dedicated
+  owner-readiness probes hold their process-group leader through `SessionChild::Group(OwnedChild)`,
+  while shared SSH connections keep a direct child handle ([ORB-31731], [ORB-31864]).
 
 ## 2. Caller inventory
 
@@ -235,16 +241,16 @@ Tests that call a supervisor directly are left out.
 
 | Caller | Entry point | What it needs |
 |--------|-------------|---------------|
-| `orbit-runtime/src/task/pr_forge.rs` | `run_process` | Deadline, fail-at-limit capture, signal fan-out |
+| `orbit-runtime/src/host/forge/gh.rs` (via `orbit-tools/src/github_quota/request.rs`) | `run_process` | Deadline, fail-at-limit capture, signal fan-out |
 | `orbit-core/src/app/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
 | `orbit-tools/src/external.rs`, `builtin/proc/spawn.rs` (`proc.spawn`) | `run_process` | Stdin payload, deadline, capture, debug echo |
-| `orbit-tools/src/builtin/github/{common,auth,logs}.rs` | `run_process` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view: `run_process_kill_at_once`); `run_process_streaming_stdout` (logs) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
+| `orbit-tools/src/builtin/github/{common,auth}.rs` (via `orbit-tools/src/github_quota/request.rs`), `orbit-tools/src/builtin/github/logs/{stream,fallback}.rs` | `run_process` (via `run_gh_request`); `run_process_kill_at_once` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view); `run_process_streaming_stdout` (`logs/stream.rs`) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |
 | `orbit-tools/src/plugin/tool.rs` (exec backend) | `spawn_owned_supervised_cancellable` | Owned transfer, signal guard over spawn and `bind_pid`, stdin payload, cancellation flag |
-| `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` | `run_process` | Deadline, capture |
-| `orbit-exec/src/git/command.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory |
+| `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` (via `github_host.rs` and `orbit-tools/src/github_quota/request.rs`) | `run_process` | Deadline, capture |
+| `orbit-exec/src/git/command.rs` | `run_process`, `run_process_streaming_stdout`, `run_process_supervised_bytes` | Deadline, text capture, exact path bytes and bounded worktree inventory with typed capture-limit classification ([ORB-38764], [ORB-38797]) |
 | `orbit-core/src/adapter/engine_host/automation/version_control/git/mod.rs`, `orbit-engine/src/executor/automation/vcs/operations/push_retry.rs` | `run_process` | Branch publication and legacy push attempts |
-| `orbit-engine/src/executor/automation/vcs/commit/git_ops.rs`, `vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture |
+| `orbit-engine/src/executor/automation/vcs/worktree/cleanup.rs`, `vcs/operations/process.rs` | `run_process` | Deadline and capture (`vcs/commit/git_ops.rs` delegates through `orbit-exec/src/git/`) |
 | `orbit-engine/src/context/validation_command.rs` | `run_process_supervised` | Required checks retain the typed stop cause. Host sandbox tests consume the process result as before. |
 | `orbit-engine/src/executor/automation/shell.rs`, `vcs/deferral_probe.rs` | `spawn_owned_supervised_cancellable` (sandbox-spawned child) | Adopt an owned child, empty stdin, deadline, `timed_out` |
 | `orbit-exec/src/validation_env.rs` | `run_probe_process` | Kill at once on deadline (an interactive shell ignores SIGTERM) |
@@ -263,6 +269,7 @@ Tests that call a supervisor directly are left out.
 | Caller | Lifetime | What it needs |
 |--------|------|---------------|
 | `orbit-tools/src/plugin/mcp.rs` (`McpBackend::spawn`) | session lifetime | Owned group killed when the session ends (no wait loop) |
+| `orbit-mcp/src/federated/probe/session/{mod,child}.rs` (`DestinationSession`) | session lifetime | Dedicated owner-readiness sessions hold `OwnedChild`; shared SSH connections keep a direct child handle ([ORB-31731], [ORB-31864]) |
 
 ## 3. Capability matrix
 
@@ -468,8 +475,8 @@ it moves the most callers with the least new API.
   `test-support` feature). The engine's clock stays behind its
   `test-support` feature and only moves the deadline it hands over. The
   unused live-reader counter was dropped.
-- **Line numbers.** File references in §1–§2 were verified at `99f2b2e55`;
-  the migration tasks re-verify before editing.
+- **File anchors.** File references in §1–§2 carry no line numbers and were
+  re-verified against the current integration branch.
 
 ## Task References
 
@@ -488,5 +495,9 @@ it moves the most callers with the least new API.
 - [ORB-15830] — step 5: runs the engine CLI provider runner on it.
 - [ORB-15831] — step 6: runs plugin build phases on it.
 - [ORB-15832] — step 7: runs automation source commands on it.
+- [ORB-31731] — migrated `DestinationSession` onto `OwnedChild` and retired transitional child helpers.
+- [ORB-31864] — separated direct shared SSH children from `OwnedChild` group ownership in `DestinationSession`.
+- [ORB-38764] — bounded captured Git worktree output via `run_process_supervised_bytes`.
+- [ORB-38797] — classified Git worktree capture stops from supervisor metadata.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
