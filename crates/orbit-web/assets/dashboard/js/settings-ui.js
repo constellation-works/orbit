@@ -74,6 +74,101 @@ export function settingsSearchField({ cls, placeholder, label, value, onInput })
   return el('label', { class: 'settings-search' }, [settingsIcon('search'), input]);
 }
 
+// Phone section headers keep one line by truncating long titles and state pills
+// with an ellipsis (settings.css). Reveal only the actually truncated text on
+// hover and keyboard focus (STD-07 R30, R32, R41), never a tooltip when the
+// text already fits.
+let sectionHeadObserver = null;
+let sectionRevealWired = false;
+
+function isTruncated(node) {
+  if (!node || !node.clientWidth) return false;
+  const style = getComputedStyle(node);
+  return style.overflowX === 'hidden' && style.textOverflow === 'ellipsis' && node.scrollWidth > node.clientWidth + 1;
+}
+
+function placeSectionReveal(head) {
+  const pane = head.closest('.tab-pane');
+  const paneRect = pane?.getBoundingClientRect();
+  const bottomLimit = paneRect ? Math.min(paneRect.bottom, window.innerHeight) : window.innerHeight;
+  const topLimit = paneRect ? Math.max(paneRect.top, 0) : 0;
+  const rect = head.getBoundingClientRect();
+  if (bottomLimit - rect.bottom < 56 && rect.top - topLimit >= 56) head.dataset.revealSide = 'above';
+  else delete head.dataset.revealSide;
+}
+
+function syncSectionReveal(head) {
+  if (!head || !head.isConnected) return;
+  const title = head.querySelector(':scope > .settings-section-title');
+  const state = head.querySelector(':scope > .settings-section-state');
+  const titleCut = isTruncated(title);
+  const stateCut = isTruncated(state);
+  const parts = [];
+  if (titleCut && title.textContent) parts.push(title.textContent);
+  if (stateCut && state.textContent) parts.push(state.textContent);
+  if (parts.length) {
+    head.dataset.reveal = parts.join(' · ');
+    if (stateCut && !titleCut) head.dataset.revealAlign = 'end';
+    else delete head.dataset.revealAlign;
+    placeSectionReveal(head);
+  } else {
+    delete head.dataset.reveal;
+    delete head.dataset.revealAlign;
+    delete head.dataset.revealSide;
+    delete head.dataset.revealDismissed;
+  }
+}
+
+function wireSectionRevealGlobal() {
+  if (sectionRevealWired) return;
+  sectionRevealWired = true;
+  const resyncAll = () => {
+    for (const head of document.querySelectorAll('.settings-section-head')) syncSectionReveal(head);
+  };
+  document.fonts?.addEventListener?.('loadingdone', resyncAll);
+  document.fonts?.ready?.then(resyncAll);
+  // Escape dismisses a visible section header reveal without moving focus
+  // until the pointer or keyboard focus leaves the header.
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+    if (event.target?.closest?.('dialog, [role="dialog"]')) return;
+    let dismissed = false;
+    for (const head of document.querySelectorAll('.settings-section-head[data-reveal]:not([data-reveal-dismissed])')) {
+      if (!head.getClientRects().length) continue;
+      if (!head.matches(':hover') && !head.querySelector(':scope > .settings-section-toggle:focus-visible')) continue;
+      head.dataset.revealDismissed = 'true';
+      dismissed = true;
+    }
+    if (!dismissed) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+}
+
+function observeSectionReveal(head) {
+  wireSectionRevealGlobal();
+  const refresh = () => syncSectionReveal(head);
+  head.addEventListener('mouseenter', refresh);
+  head.addEventListener('focusin', refresh);
+  head.addEventListener('mouseleave', () => {
+    if (!head.querySelector(':scope > .settings-section-toggle:focus-visible')) {
+      delete head.dataset.revealDismissed;
+    }
+  });
+  head.addEventListener('focusout', (event) => {
+    if ((!event.relatedTarget || !head.contains(event.relatedTarget)) && !head.matches(':hover')) {
+      delete head.dataset.revealDismissed;
+    }
+  });
+  if (typeof ResizeObserver === 'function') {
+    sectionHeadObserver ||= new ResizeObserver((entries) => {
+      for (const entry of entries) syncSectionReveal(entry.target);
+    });
+    sectionHeadObserver.observe(head);
+    head.teardown = () => sectionHeadObserver.unobserve(head);
+  }
+}
+
 /// A section panel: title, count, an optional state pill and, where the
 /// section collapses, a chevron toggle. Returns the section and its body.
 export function settingsSection(title, { id = null, count = null, state = null, collapsible = false, collapsed = false, onToggle = null } = {}) {
@@ -92,9 +187,11 @@ export function settingsSection(title, { id = null, count = null, state = null, 
     toggle.setAttribute('aria-expanded', String(!shut));
     if (bodyId) toggle.setAttribute('aria-controls', bodyId);
     toggle.setAttribute('aria-label', `${shut ? 'Expand' : 'Collapse'} ${title}`);
+    if (state?.text) toggle.setAttribute('aria-description', state.text);
     toggle.addEventListener('click', () => onToggle?.());
     head.appendChild(toggle);
   }
+  observeSectionReveal(head);
   const body = el('div', { class: 'settings-section-body' });
   if (bodyId) body.id = bodyId;
   if (shut) body.hidden = true;
@@ -108,8 +205,10 @@ export function foldSection(section, { shut, onToggle }) {
   const head = section.querySelector(':scope > .settings-section-head');
   const body = section.querySelector(':scope > .settings-section-body');
   const title = head.querySelector('.settings-section-title').textContent;
+  const stateText = head.querySelector(':scope > .settings-section-state')?.textContent || '';
   const toggle = el('button', { class: 'settings-section-toggle' });
   toggle.type = 'button';
+  if (stateText) toggle.setAttribute('aria-description', stateText);
   const paint = (closed) => {
     body.hidden = closed;
     head.classList.toggle('open', !closed);
@@ -125,6 +224,7 @@ export function foldSection(section, { shut, onToggle }) {
   });
   head.appendChild(toggle);
   paint(shut);
+  syncSectionReveal(head);
 }
 
 /// One row: name, value, source and action in the same four columns on every
