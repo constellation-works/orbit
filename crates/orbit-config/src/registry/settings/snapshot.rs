@@ -528,6 +528,11 @@ impl ConfigSnapshot {
                 .as_deref()
                 .and_then(|raw| ConventionTemplate::parse_branch("branch.name_template", raw).ok())
                 .unwrap_or(defaults.branch_name),
+            withheld_text_tags: if self.pr_publish_held_task_text {
+                Vec::new()
+            } else {
+                self.workflow_approval_hold_tags.clone()
+            },
         }
     }
 }

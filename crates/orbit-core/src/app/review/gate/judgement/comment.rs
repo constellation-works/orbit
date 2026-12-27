@@ -376,13 +376,16 @@ fn finding_change(finding: &orbit_types::workflow::ReviewFinding) -> Option<Stri
 /// The PR body's review sections: "Review fixes" when the reviewer committed
 /// fixes, listing each fixed finding and what changed, and "Review validation
 /// limits" when a diagnostic failed, so the PR never reads as a claim that
-/// the whole workspace passed. `None` when neither applies.
+/// the whole workspace passed. `None` when neither applies. `withhold_text`
+/// leaves out what the reviewer wrote on each finding and check, which stays
+/// on the task.
 pub(in crate::app::review::gate) fn review_fixes_section(
     certificate: &ReviewCertificate,
+    withhold_text: bool,
 ) -> Option<String> {
     let sections = [
-        fixes_section(certificate),
-        validation_section(certificate),
+        fixes_section(certificate, withhold_text),
+        validation_section(certificate, withhold_text),
         limits_section(&certificate.validation),
     ]
     .into_iter()
@@ -391,7 +394,7 @@ pub(in crate::app::review::gate) fn review_fixes_section(
     (!sections.is_empty()).then(|| sections.join("\n"))
 }
 
-fn validation_section(certificate: &ReviewCertificate) -> Option<String> {
+fn validation_section(certificate: &ReviewCertificate, withhold_text: bool) -> Option<String> {
     if certificate.validation.is_empty() && certificate.required_validation_commands.is_none() {
         return None;
     }
@@ -413,7 +416,7 @@ fn validation_section(certificate: &ReviewCertificate) -> Option<String> {
             record
                 .note
                 .as_deref()
-                .filter(|note| !note.trim().is_empty())
+                .filter(|note| !withhold_text && !note.trim().is_empty())
                 .map(|note| format!("; rationale: {}", one_line(note)))
                 .unwrap_or_default(),
             if record.sources.is_empty() {
@@ -454,7 +457,7 @@ fn limits_section(records: &[ReviewValidation]) -> Option<String> {
     Some(section)
 }
 
-fn fixes_section(certificate: &ReviewCertificate) -> Option<String> {
+fn fixes_section(certificate: &ReviewCertificate, withhold_text: bool) -> Option<String> {
     let commit = certificate.repair_commits.first()?;
     let mut section = format!(
         "## Review fixes\n\nThe before-PR reviewer (crew `{}`) fixed its findings in `{}` \
@@ -464,6 +467,15 @@ fn fixes_section(certificate: &ReviewCertificate) -> Option<String> {
         commit.commit,
         one_line(&commit.subject),
     );
+    if withhold_text {
+        let fixed = certificate
+            .findings
+            .iter()
+            .filter(|finding| finding.disposition == FindingDisposition::Repaired)
+            .count();
+        section.push_str(&format!("\nFindings fixed: {fixed}. They are on the task."));
+        return Some(section);
+    }
     for finding in &certificate.findings {
         if let Some(change) = finding_change(finding) {
             section.push_str(&format!(

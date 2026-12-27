@@ -734,6 +734,57 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
     );
 }
 
+/// A task held for a person is published by its title and execution summary;
+/// its description and criteria stay on the task, whatever the layout.
+#[test]
+fn pr_open_leaves_out_the_text_of_a_task_with_a_withheld_tag() {
+    const DESCRIPTION: &str = "The description stays on the task.";
+    const CRITERION: &str = "The criterion stays on the task.";
+    const SUMMARY: &str = "Tightened the check.";
+    isolated(
+        "conventions::pr_open_leaves_out_the_text_of_a_task_with_a_withheld_tag",
+        |sandbox| {
+            for repository_template in [false, true] {
+                for tag in ["Security", "ui-copy"] {
+                    let mut fx = Fixture::new(sandbox);
+                    if repository_template {
+                        fx.commit_on_base(
+                            TEMPLATE_PATH,
+                            "{{title}}\n\n{{description}}\n\n{{acceptance_criteria}}\n\n\
+                             {{execution_summary}}\n",
+                        );
+                        fx.rebase_candidate();
+                    }
+                    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+                    host.set_conventions(DeliveryConventions {
+                        pr_body: repository_template.then_some(PrBodyTemplateSource::Repository),
+                        withheld_text_tags: vec!["security".into()],
+                        ..DeliveryConventions::default()
+                    });
+                    host.set_delivery_identity(&["orbit"], true);
+                    {
+                        let mut tasks = locked(&host.tasks);
+                        let task = tasks.get_mut(TASK_ID).unwrap();
+                        task.tags = vec![tag.into()];
+                        task.description = DESCRIPTION.into();
+                        task.acceptance_criteria = vec![CRITERION.into()];
+                        task.execution_summary = SUMMARY.into();
+                    }
+                    open_ok(&fx, &host);
+                    let body = fx.forge_state("pr-body").unwrap();
+                    let withheld = tag == "Security";
+                    for text in [DESCRIPTION, CRITERION] {
+                        assert_eq!(body.contains(text), !withheld, "{tag}: {body}");
+                    }
+                    for text in ["Land the reviewed candidate", SUMMARY] {
+                        assert!(body.contains(text), "{tag}: {body}");
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// Historical external references are preserved but do not supply the PR's
 /// task link, which uses the configured stable URL or the plain task ID.
 #[test]
