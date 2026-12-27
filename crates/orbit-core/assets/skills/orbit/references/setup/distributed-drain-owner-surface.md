@@ -87,6 +87,10 @@ reason:
   - `provider_limit_hold` (a `release` with `failure_class: provider`,
     `evidence: provider_unavailable` and recorded
     `run_evidence.root_cause.code: provider_limit`),
+  - `git_object_link_hold` (a `transient` release whose leaf recorded
+    `run_evidence.root_cause.code: git_object_link_escape`: the executor's Git
+    object store has an external hard link; the claim is released without a
+    failure and the pull drain stops claiming on that host for its window),
   - `policy_decision_hold` (a failed `candidate` whose recorded
     `run_evidence.root_cause` has code `task_blocked_by_agent` and a message
     parsing as blocker kind `unresolved_policy_decision` with nonempty
