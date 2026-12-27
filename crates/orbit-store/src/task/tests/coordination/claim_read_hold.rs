@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::claim_section::Owner;
 use crate::TaskCoordination;
+use crate::boundary::{slow_apply, unowned_checkpoint};
 use crate::claim::claim_read_checkpoint;
 use crate::contract::*;
 
@@ -106,5 +107,48 @@ fn a_claim_mutation_commits_while_overlapping_claim_reads_are_still_reading() {
                 states[0]
             );
         }
+    });
+}
+
+/// A commit that finishes while a claim read is checking for an interrupted
+/// one is not interrupted: the check has its unsettled row, and by the time it
+/// probes the lease, the committer has settled the row and dropped the lease.
+/// The read answers instead of refusing for a recovery nobody owes.
+#[test]
+fn a_commit_that_finishes_during_the_interrupted_commit_check_is_not_refused() {
+    let owner = Owner::open(1);
+    let admitted = owner.admit("finishing");
+    let task = admitted.claim.task_id.clone();
+    let writer = owner.boundary_with(FileLockOptions::default());
+
+    std::thread::scope(|scope| {
+        let (applying_tx, applying) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel::<()>();
+        let (finished_tx, finished) = mpsc::channel();
+        scope.spawn(move || {
+            slow_apply::set(move || {
+                applying_tx.send(()).expect("signal the held apply");
+                let _ = release.recv_timeout(HANDSHAKE_TIMEOUT);
+            });
+            admitted.bind(&writer);
+            finished_tx.send(()).expect("signal the finished commit");
+        });
+        applying
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("the commit reaches its apply");
+
+        let checked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let reached = std::rc::Rc::clone(&checked);
+        unowned_checkpoint::set(move || {
+            reached.set(true);
+            drop(release_tx);
+            finished
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("the commit finishes under the check");
+        });
+        let states = owner.boundary.inspect_task_execution_claims(&task);
+
+        assert!(checked.get(), "the check saw the unsettled commit");
+        assert_eq!(states.expect("claim read").len(), 1);
     });
 }
