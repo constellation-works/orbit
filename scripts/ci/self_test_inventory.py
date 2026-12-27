@@ -61,7 +61,7 @@ SELF_TEST_INPUTS = {
     "build/test-compiler-cache-namespaces.sh": (*SCRIPTS, *TOOLCHAIN),
     "build/test-compiler-cache.sh": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
     "build/test-cpu-utilisation.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
-    "build/test-gitignore-bytecode.py": SCRIPTS,
+    "build/test-gitignore-bytecode.py": (*SCRIPTS, ".gitignore"),
     "ci/test-check-nextest-partitions.py": (*SCRIPTS, *TOOLCHAIN),
     "ci/test-check-self-test-scratch.py": SCRIPTS,
     "ci/test-ci-await-jobs.py": (*SCRIPTS, *TOOLCHAIN),

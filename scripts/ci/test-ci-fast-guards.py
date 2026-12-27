@@ -643,6 +643,31 @@ done
                                  .read_text().splitlines(), ["call"])
                 self.assert_self_tests(True, mode=mode, changed=["docs/runbooks/RB-15-release.md"])
 
+    def test_root_gitignore_change_runs_gitignore_fixture_in_hosted_and_local_routes(self):
+        """A root .gitignore-only change selects and runs the dotenv/bytecode fixture."""
+        self.prepare_ci()
+        self.init_ci_git()
+
+        # Compare only the .gitignore edit; the fixture's committed crates-only
+        # candidate is the selected delivery base for both invocations.
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        gitignore = self.root / ".gitignore"
+        gitignore.write_text(gitignore.read_text() + ".env\n")
+
+        for mode, overrides in (("--guards-core", {"CI_SELF_TESTS": "changed"}),
+                                ("--fast", {})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode,
+                                        env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                gitignore_fixture = self.guard_calls / "test-gitignore-bytecode.py"
+                self.assertTrue(gitignore_fixture.exists(),
+                                f"{mode} did not invoke the selected .gitignore fixture")
+                self.assertEqual(gitignore_fixture.read_text(), "\n")
+                self.assertEqual((self.guard_counts / "test-gitignore-bytecode.py.count")
+                                 .read_text().splitlines(), ["call"])
+                self.assert_self_tests(True, mode=mode, changed=[".gitignore"])
+
     def test_only_a_promotion_pull_request_moves_the_release_diff_guards_off_main(self):
         """A promoted release tag already passed on agent-main, so against main the two
         diff guards would judge the whole release again. Every other pull request into
@@ -3361,6 +3386,8 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("Makefile",
          {"build/test-build-budget.sh", "release/test-make-install.py", "ci/test-ci-fast-guards.py"},
          ()),
+        (".gitignore", {"build/test-gitignore-bytecode.py"},
+         {"ci/test-pr-state-workflows.py", "architecture/test-check-dependency-direction.py"}),
         ("install.sh", {"release/test-installer-security.sh"}, ()),
         ("RELEASING.md",
          {"release/test-release-promotion.py", "release/test-release-readiness-adapter.py"}, ()),
