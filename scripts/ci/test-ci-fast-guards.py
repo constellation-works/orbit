@@ -4007,6 +4007,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
         self.workflows = self.root / ".github/workflows"
         self.workflows.mkdir(parents=True)
         shutil.copy2(SCRIPTS_ROOT / "ci/check-workflow-yaml.py", self.root / "scripts/ci")
+        shutil.copy2(SCRIPTS_ROOT / "ci/smoke-publisher-step.sh", self.root / "scripts/ci")
 
     def write_workflow(self, name, run):
         (self.workflows / name).write_text(
@@ -4041,6 +4042,44 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("empty.yml: a workflow must be a mapping with a `jobs` mapping",
                       result.stderr)
+
+    def test_bad_npm_smoke_steps_report_errors_and_scan_later_workflows(self):
+        (self.workflows / "smoke-npm-install.yml").write_text(
+            "name: npm smoke\non: push\npermissions:\n  contents: read\n"
+            "jobs:\n  smoke:\n    steps: 7\n")
+        (self.workflows / "z-empty.yml").write_text("on: push\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("smoke-npm-install.yml: job smoke steps must be a sequence", result.stderr)
+        self.assertIn("z-empty.yml: a workflow must be a mapping with a `jobs` mapping",
+                      result.stderr)
+
+    def test_well_formed_npm_smoke_workflow_keeps_reviewed_publisher_pin(self):
+        import yaml
+
+        reviewed = (self.root / "scripts/ci/smoke-publisher-step.sh").read_text(encoding="utf-8")
+        workflow = {
+            "name": "npm smoke",
+            True: ["push"],
+            "permissions": {"contents": "read"},
+            "jobs": {
+                "smoke": {
+                    "name": "smoke",
+                    "runs-on": "ubuntu-latest",
+                    "strategy": {},
+                    "steps": [{
+                        "name": "Download and verify the pinned MCP publisher",
+                        "shell": "bash",
+                        "run": reviewed,
+                    }],
+                },
+            },
+        }
+        (self.workflows / "smoke-npm-install.yml").write_text(yaml.safe_dump(workflow))
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 workflow files parsed", result.stdout)
 
     def test_bad_homebrew_shapes_report_errors_and_scan_later_workflows(self):
         for name, body in (
