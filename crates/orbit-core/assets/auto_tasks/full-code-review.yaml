@@ -35,9 +35,13 @@ template:
 
     ## Pin the commit
 
-    Fetch the workspace's integration branch and record the full 40-character
-    SHA of its tip. Every area task names this SHA; reviewers read the tree as it
-    stands there, so later merges cannot shift an area under them.
+    Do not fetch (a managed worktree's `FETCH_HEAD` is read-only). Use the
+    base revision this worktree was made from (`git merge-base HEAD` with the
+    workspace's integration branch ref as it already is in this checkout —
+    `origin/<integration branch>` if present, else `<integration branch>`) and
+    record the full 40-character SHA. Every area task names this SHA;
+    reviewers read the tree as it stands there, so later merges cannot shift an
+    area under them.
 
     ## Partition the tree
 
@@ -200,10 +204,12 @@ template:
     >   nothing validates, redacts, bounds or reaches a path needs a search of
     >   every layer that could (callers, the storage or write boundary,
     >   policy and deny lists); name what you searched in the description.
-    > - The pinned SHA ages while area reviews wait. Fetch the integration
-    >   branch and read the cited lines at its current tip
-    >   (`git show origin/<integration branch>:<path>`); skip a finding
-    >   already fixed there, and cite the tip SHA you checked.
+    > - The pinned SHA ages while area reviews wait. Do not fetch (a managed
+    >   worktree's `FETCH_HEAD` is read-only). Read the cited lines at the
+    >   integration branch ref already present in this checkout
+    >   (`git show origin/<integration branch>:<path>` if present, else
+    >   `git show <integration branch>:<path>`); skip a finding already fixed
+    >   there, and cite the SHA you checked.
     > - Search for existing coverage with
     >   `orbit tool run orbit.search --input '{"query":"<distinctive symptom, symbol, or file terms>","kind":"task","all":true,"model":"<agent-family>"}'`
     >   and skip anything any task already tracks, whatever its tags: an open

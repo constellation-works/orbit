@@ -1348,3 +1348,188 @@ fn implementer_cost_coverage_distinguishes_missing_and_unpriced_telemetry() {
     assert_eq!(value("cost_missing_run_attempts"), 1);
     assert!(value("cost_per_weighted_landed").is_null());
 }
+
+fn escape_scorecard(cohorts: &[(&str, TaskComplexity, usize, usize)]) -> (AgentFacts, Value) {
+    let now = Utc::now();
+    let start = now - chrono::Duration::hours(1);
+    let mut tasks = Vec::new();
+    let mut regressions = Vec::new();
+    for &(crew, complexity, units, escapes) in cohorts {
+        let model = format!("{crew}-model");
+        for index in 0..units {
+            let id = format!("{crew}-{index}");
+            let attempt = implementer_attempt(start, now, crew, &model, None);
+            tasks.push(TaskFacts {
+                status: TaskStatus::Done,
+                complexity: Some(complexity),
+                landed: true,
+                attempts: vec![attempt],
+                final_attempt: Some(0),
+                landed_at: Some(now),
+                ..minimal_task(&id, start)
+            });
+        }
+        for escape_idx in 0..escapes {
+            let culprit = format!("{crew}-{}", escape_idx % units);
+            regressions.push(RegressionLink {
+                culprit,
+                regressing: format!("reg-{crew}-{escape_idx}"),
+                at: now - chrono::Duration::minutes(5),
+                classification: RegressionClassification {
+                    nature: RegressionNature::DefectInNew,
+                    escape: RegressionEscape::NoTest,
+                    severity: DefectSeverity::Low,
+                    severity_source: SeveritySource::Filer,
+                    sites: Vec::new(),
+                },
+            });
+        }
+    }
+    let (charges, credits) = attribution::attribute(&tasks, &regressions, &[]);
+    let facts = AgentFacts {
+        invocations: Vec::new().into(),
+        launches: Vec::new().into(),
+        computed_at: now,
+        tasks_scanned: tasks.len(),
+        tasks,
+        charges,
+        run_costs: BTreeMap::new(),
+        pilot_run_costs: BTreeMap::new(),
+        credits,
+        regressions,
+        landed_lines: BTreeMap::new(),
+        performance_types: Vec::new(),
+        pilots: Vec::new(),
+    };
+    let payload = agent_scorecard(
+        &facts,
+        AgentRole::Implementers,
+        &week_query(10),
+        Duration::ZERO,
+    );
+    (facts, payload)
+}
+
+fn interval_width(row: &Value) -> f64 {
+    let p10 = row["interval"]["p10"].as_f64().unwrap();
+    let p90 = row["interval"]["p90"].as_f64().unwrap();
+    ((p90 - p10) * 100.0).round() / 100.0
+}
+
+#[test]
+fn implementer_zero_escape_row_interval_reflects_peer_rate_spread() {
+    use TaskComplexity::XHard;
+
+    // A ranked row with zero escaped regressions against 40 peer tasks (overall
+    // peer rate 0.20, expected 2.0): narrow peer spread [3, 2, 2, 1] produces a
+    // positive width, and wider spread [8, 0, 0, 0] with the same overall rate
+    // widens the interval further while keeping score, rank and expected count
+    // identical.
+    let (narrow_facts, narrow_payload) = escape_scorecard(&[
+        ("clean", XHard, 10, 0),
+        ("peer-a", XHard, 10, 3),
+        ("peer-b", XHard, 10, 2),
+        ("peer-c", XHard, 10, 2),
+        ("peer-d", XHard, 10, 1),
+    ]);
+    let (wide_facts, wide_payload) = escape_scorecard(&[
+        ("clean", XHard, 10, 0),
+        ("peer-a", XHard, 10, 8),
+        ("peer-b", XHard, 10, 0),
+        ("peer-c", XHard, 10, 0),
+        ("peer-d", XHard, 10, 0),
+    ]);
+
+    let narrow = row(&narrow_payload, "clean");
+    let wide = row(&wide_payload, "clean");
+
+    assert_eq!(narrow["counts"]["escaped_regressions"], json!(0));
+    assert_eq!(narrow["expected"]["escaped_regressions"], json!(2));
+    assert_eq!(wide["expected"]["escaped_regressions"], json!(2));
+    assert_eq!(narrow["raw"], json!(110));
+    assert_eq!(wide["raw"], json!(110));
+    assert_eq!(narrow["score"], wide["score"]);
+    assert_eq!(narrow["rank"], json!(1));
+    assert_eq!(wide["rank"], json!(1));
+
+    let narrow_width = interval_width(narrow);
+    let wide_width = interval_width(wide);
+    assert!(
+        narrow_width > 0.0,
+        "zero-escape row must have positive interval width when peer rates vary: {narrow}"
+    );
+    assert!(
+        wide_width > narrow_width,
+        "wider peer-rate spread must widen interval: narrow={narrow_width}, wide={wide_width}"
+    );
+    assert_eq!(narrow_width, 1.25, "narrow peer spread width: {narrow}");
+    assert_eq!(wide_width, 5.0, "wide peer spread width: {wide}");
+
+    // Repeated requests over the same facts return the exact same interval.
+    let repeated_narrow = agent_scorecard(
+        &narrow_facts,
+        AgentRole::Implementers,
+        &week_query(10),
+        Duration::ZERO,
+    );
+    let repeated_wide = agent_scorecard(
+        &wide_facts,
+        AgentRole::Implementers,
+        &week_query(10),
+        Duration::ZERO,
+    );
+    assert_eq!(
+        row(&repeated_narrow, "clean")["interval"],
+        narrow["interval"]
+    );
+    assert_eq!(row(&repeated_wide, "clean")["interval"], wide["interval"]);
+}
+
+#[test]
+fn implementer_interval_is_wider_when_one_peer_row_supplies_most_escapes() {
+    use TaskComplexity::XHard;
+
+    // Same subject row (12 xhard tasks, 1 escape) and same overall peer rate
+    // (12 escapes across 40 peer tasks = 0.30/task, expected 3.6):
+    // - even: escapes spread evenly [3, 3, 3, 3] across the four peer rows.
+    // - concentrated: one peer row supplies 9 of the 12 escapes [9, 1, 1, 1].
+    let (_, even_payload) = escape_scorecard(&[
+        ("subject", XHard, 12, 1),
+        ("peer-a", XHard, 10, 3),
+        ("peer-b", XHard, 10, 3),
+        ("peer-c", XHard, 10, 3),
+        ("peer-d", XHard, 10, 3),
+    ]);
+    let (_, concentrated_payload) = escape_scorecard(&[
+        ("subject", XHard, 12, 1),
+        ("peer-a", XHard, 10, 9),
+        ("peer-b", XHard, 10, 1),
+        ("peer-c", XHard, 10, 1),
+        ("peer-d", XHard, 10, 1),
+    ]);
+
+    let even = row(&even_payload, "subject");
+    let concentrated = row(&concentrated_payload, "subject");
+
+    assert_eq!(even["expected"]["escaped_regressions"], json!(3.6));
+    assert_eq!(concentrated["expected"]["escaped_regressions"], json!(3.6));
+    assert_eq!(even["raw"], concentrated["raw"]);
+    assert_eq!(even["score"], concentrated["score"]);
+    assert_eq!(even["rank"], json!(1));
+    assert_eq!(concentrated["rank"], json!(1));
+
+    // Evenly spread peer escapes give width 2.38 (101.99 to 104.37, from the
+    // subject row's own tasks); concentrating 9 of 12 escapes in one peer row
+    // widens the interval to 6.91 (100.32 to 107.23).
+    let even_width = interval_width(even);
+    let concentrated_width = interval_width(concentrated);
+    assert_eq!(even_width, 2.38, "even peer escapes width: {even}");
+    assert_eq!(
+        concentrated_width, 6.91,
+        "concentrated peer escapes width: {concentrated}"
+    );
+    assert!(
+        concentrated_width > even_width,
+        "concentrated peer escapes must widen interval (even width {even_width}, concentrated width {concentrated_width})"
+    );
+}

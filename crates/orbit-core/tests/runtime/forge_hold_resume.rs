@@ -355,6 +355,50 @@ fn the_clock_resumes_a_forge_held_run_once_per_hold_inside_the_window() {
     );
 }
 
+/// One held run whose stored state does not parse is left for a later tick;
+/// the pass still resumes and expires the runs around it.
+#[test]
+fn an_unreadable_held_run_does_not_stop_the_forge_hold_pass() {
+    if run_isolated_test(
+        "forge_hold_resume::an_unreadable_held_run_does_not_stop_the_forge_hold_pass",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let recent = Some(Utc::now() - Duration::minutes(30));
+    // Unreadable runs on both sides, so either listing order reaches one first.
+    let (_, first) = fx.held_delivery(recent);
+    let (_, retried) = fx.held_delivery(recent);
+    let (expired_task, expired) = fx.held_delivery(Some(Utc::now() - Duration::hours(3)));
+    let (_, last) = fx.held_delivery(recent);
+    for run in [&first, &last] {
+        let changed = fx
+            .runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .connection()
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE job_run_states SET pipeline_state_json = '{' \
+                 WHERE workspace_id = ?1 AND run_id = ?2",
+                rusqlite::params![fx.runtime.base().workspace_id().unwrap(), run],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    fx.tick();
+
+    assert_eq!(fx.retries(&retried), 1, "the readable hold is resumed");
+    assert_eq!(fx.retries(&expired), 0);
+    assert_eq!(fx.status(&expired_task), TaskStatus::Blocked);
+    for run in [&first, &last] {
+        assert_eq!(fx.retries(run), 0, "an unreadable hold is not resumed");
+    }
+}
+
 #[test]
 fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
     if run_isolated_test(

@@ -3,8 +3,8 @@
 # baseline) and owns Git discovery and fallback.
 
 # server.json feeds the QA npm fixture, RB-15 feeds the release-promotion
-# fixture, and the release-readiness manifest feeds the adapter self-test.
-# A change to any of them runs the corresponding self-test.
+# fixture, and the release-readiness manifest and release-prep example feed the
+# adapter self-test. A change to any of them runs the corresponding self-test.
 is_self_test_input() {
   case "$1" in
     scripts/* | .github/* | Makefile | .cargo/* | Cargo.toml | Cargo.lock | \
@@ -16,7 +16,9 @@ is_self_test_input() {
       plugin/* | npm/* | .agents/* | .claude-plugin/* | scripts/pilot-fixtures/* | \
       crates/orbit-core/assets/activities/task_pilot.yaml | \
       docs/design/task-pilot/specs/instruction-core.md | \
-      server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
+      server.json | \
+      docs/development/examples/release-readiness/scripts/release-readiness.yaml | \
+      docs/development/examples/release-readiness/auto_tasks/release-prep.yaml)
       return 0
       ;;
     *) return 1 ;;

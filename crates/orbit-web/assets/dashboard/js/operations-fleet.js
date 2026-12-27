@@ -37,8 +37,10 @@ function railDrainWords({ phase, used, ceiling, held, liveCount }) {
   const words = phase === "pulling" ? { text: "pull", spoken: "pull drain" }
     : phase === "winding_down" ? { text: "winding down", spoken: "winding down" }
     : { text: slots.text, spoken: ["draining", slots.spoken].filter(Boolean).join(", ") };
-  if (!held) return { ...words, figure: words.text };
-  return { text: `${words.text} · held`, figure: words.text, spoken: `${words.spoken}, new tasks held` };
+  // The phone bar has no room for "winding down": it shows the count or nothing.
+  const figure = phase !== "winding_down" ? words.text : used != null && ceiling > 0 ? `${used}/${ceiling}` : "";
+  if (!held) return { ...words, figure };
+  return { text: `${words.text} · held`, figure, spoken: `${words.spoken}, new tasks held` };
 }
 
 let railDrainFitWired = false;
@@ -66,7 +68,7 @@ export function fitRailDrainReading() {
   }
   const full = state.querySelector(".rail-count-full");
   const compact = state.querySelector(".rail-count-compact");
-  if (!full || !compact || full.textContent === compact.textContent || !link.clientWidth || !state.getClientRects().length) {
+  if (!full || !compact || full.textContent === compact.textContent || state.dataset.drainState === "winding_down" || !link.clientWidth || !state.getClientRects().length) {
     state.classList.remove("rail-drain-full");
     return;
   }

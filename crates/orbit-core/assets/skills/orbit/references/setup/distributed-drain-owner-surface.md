@@ -74,7 +74,8 @@ count it separately. Older records without the flag read as false.
 
 Each settlement's `accounting` (`{outcome, counts_as_failure, reason}`) says how
 a failure scan counts it, derived from its typed kind, class, pending-decision
-flag and the leaf's recorded step code, never its reason:
+flag, the leaf's recorded step code and owner-recorded task history, never its
+reason:
 
 - `outcome` is one of:
   - `failure`, `review_decision_hold` (the pending decision above),
@@ -92,15 +93,21 @@ flag and the leaf's recorded step code, never its reason:
     evidence),
   - `baseline_red` (a `release` with `failure_class: baseline_red` and
     `evidence: baseline_red`: the base is red and the owner holds the task),
+  - `complete_no_diff` (a failed `candidate` settlement with
+    `evidence: final_recovery` whose owning task history recorded an
+    owner-verified `final_recovery_completed` transition for the claim's bound
+    leaf run id; unapplied, refused, escalated, or non-`complete_no_diff`
+    `final_recovery` settlements stay `failure`),
     or `unrecorded`,
-- with `counts_as_failure`
+- with `counts_as_failure` as the typed failure test
   (true for `failure` and `unrecorded`; false for every other outcome, including
-  `baseline_red`) and
+  `baseline_red` and `complete_no_diff`) and
 - a `reason` token
   naming the deciding evidence, such as
   `provider_limit` for `provider_limit_hold`,
   `unresolved_policy_decision` for `policy_decision_hold`,
-  `baseline_red` for `baseline_red`, or
+  `baseline_red` for `baseline_red`,
+  `final_recovery_completed` for `complete_no_diff`, or
   `review_decision_pending_without_candidate_failure` for a flag on a settlement
   that cannot be that hold.
 - Malformed baseline-red evidence stays a `failure`: evidence `baseline_red` on a

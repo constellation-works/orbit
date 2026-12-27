@@ -13,7 +13,7 @@ Options:
       --follower                  Grant for a pull follower host instead of the workspace owner
       --output-max-files <COUNT>  Most output files one step may keep, up to 64 (default 8)
       --output-max-file-bytes <BYTES>  Largest output file, in bytes (max 64 MiB, default 1 MiB)
-      --memory-max <SIZE>  Memory ceiling (default: `machine.worker_memory_max`); bytes or K/M/G/T
+      --memory-max <SIZE>         Cap in bytes or K/M/G/T (default: `machine.worker_memory_max`)
       --tasks-max <COUNT>         Process and thread ceiling (default: `machine.worker_tasks_max`)
       --cpu-quota <PERCENT>       CPU ceiling, % of one core (default: `machine.worker_cpu_quota`)
   -h, --help                      Print help

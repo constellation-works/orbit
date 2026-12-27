@@ -581,6 +581,7 @@ function renderReliability(payload) {
     count.textContent = `${total} runs / ${(payload.window || {}).label || ""}`;
   }
   lastReliabilityPayload = payload;
+  showReliabilityReport(true);
   renderSummary(payload);
   renderOverTime(payload);
   renderBreakdown(payload);
@@ -601,8 +602,20 @@ const RELIABILITY_TEXT = [
   "reliability-over-time-axis",
 ];
 
+// Where there is no report, only the load state stands: an empty chart and two
+// empty panels would say nothing under it (STD-07 R13).
+function showReliabilityReport(shown) {
+  for (const id of ["reliability-breakdown-panel", "reliability-activities-panel"]) {
+    const node = $(id);
+    if (node) node.hidden = !shown;
+  }
+  const chart = $("reliability-over-time")?.parentElement;
+  if (chart) chart.hidden = !shown;
+}
+
 function retireReliabilityReport() {
   lastReliabilityPayload = null;
+  showReliabilityReport(false);
   for (const id of RELIABILITY_REPORT) {
     const node = $(id);
     if (node) syncNodes(node, []);

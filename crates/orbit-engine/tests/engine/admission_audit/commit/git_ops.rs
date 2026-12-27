@@ -96,6 +96,9 @@ fn commit_child_environment_excludes_parent_secrets() {
     };
     let before = snapshot();
     for common_only in [false, true] {
+        if observed_path.exists() {
+            fs::remove_file(&observed_path).expect("clear previous observed environment");
+        }
         let mut child = Command::new(std::env::current_exe().expect("test executable"));
         orbit_common::test_env::clear_inherited_authority(|name| {
             child.env_remove(name);
@@ -127,33 +130,47 @@ fn commit_child_environment_excludes_parent_secrets() {
             &output.stdout,
             &output.stderr,
         );
-    }
 
-    let observed = fs::read(observed_path).expect("production commit ran the observer");
-    let observed = String::from_utf8(observed).expect("environment UTF-8");
-    assert!(!observed.contains("ORBIT_TEST_SECRET="));
-    assert!(observed.contains("GIT_AUTHOR_NAME="));
-    assert!(observed.contains("GIT_COMMITTER_NAME="));
-    assert!(observed.contains("GIT_OPTIONAL_LOCKS=0"));
-    for entry in observed.split('\0').filter(|entry| !entry.is_empty()) {
-        let name = entry.split_once('=').expect("environment entry").0;
-        // The observer shell adds PWD, SHLVL and _ after process creation.
-        let git_context = matches!(
-            name,
-            "SSH_AUTH_SOCK"
-                | "GIT_OPTIONAL_LOCKS"
-                | "GIT_AUTHOR_NAME"
-                | "GIT_AUTHOR_EMAIL"
-                | "GIT_COMMITTER_NAME"
-                | "GIT_COMMITTER_EMAIL"
-                | "PWD"
-                | "SHLVL"
-                | "_"
+        let observed = fs::read(&observed_path).unwrap_or_else(|err| {
+            panic!("production commit ran the observer (common_only={common_only}): {err}")
+        });
+        let observed = String::from_utf8(observed).expect("environment UTF-8");
+        assert!(
+            !observed.contains("ORBIT_TEST_SECRET="),
+            "parent secret leaked (common_only={common_only})"
         );
         assert!(
-            AGENT_SUBPROCESS_BASELINE_VARS.contains(&name) || git_context,
-            "unexpected commit child variable: {name}"
+            observed.contains("GIT_AUTHOR_NAME="),
+            "missing GIT_AUTHOR_NAME (common_only={common_only})"
         );
+        assert!(
+            observed.contains("GIT_COMMITTER_NAME="),
+            "missing GIT_COMMITTER_NAME (common_only={common_only})"
+        );
+        assert!(
+            observed.contains("GIT_OPTIONAL_LOCKS=0"),
+            "missing GIT_OPTIONAL_LOCKS=0 (common_only={common_only})"
+        );
+        for entry in observed.split('\0').filter(|entry| !entry.is_empty()) {
+            let name = entry.split_once('=').expect("environment entry").0;
+            // The observer shell adds PWD, SHLVL and _ after process creation.
+            let git_context = matches!(
+                name,
+                "SSH_AUTH_SOCK"
+                    | "GIT_OPTIONAL_LOCKS"
+                    | "GIT_AUTHOR_NAME"
+                    | "GIT_AUTHOR_EMAIL"
+                    | "GIT_COMMITTER_NAME"
+                    | "GIT_COMMITTER_EMAIL"
+                    | "PWD"
+                    | "SHLVL"
+                    | "_"
+            );
+            assert!(
+                AGENT_SUBPROCESS_BASELINE_VARS.contains(&name) || git_context,
+                "unexpected commit child variable (common_only={common_only}): {name}"
+            );
+        }
     }
 }
 
@@ -644,6 +661,52 @@ fn regression_fixes_resolve_external_merge_settlement_suffixes() {
         assert!(
             message.contains(&format!("Regression-From: {target}")),
             "{message}"
+        );
+    }
+
+    // Typed PullRequestDelivered resolves without a note; empty or abbreviated
+    // merge commits still resolve nothing.
+    let (pr_delivered_sha, pr_delivered_subject) = land("pr-delivered-no-note");
+    let message = fix_message_with_entry(
+        "T-FIX-PR-DELIVERED",
+        "T-PR-DELIVERED",
+        "status_changed",
+        None,
+        Some(TaskStatus::Done),
+        Some(TaskDecision::PullRequestDelivered(
+            orbit_types::task::PullRequestDeliveryEvidence {
+                pr_number: 51,
+                merge_commit: pr_delivered_sha.clone(),
+            },
+        )),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{pr_delivered_subject}\")",
+            &pr_delivered_sha[..12]
+        )),
+        "typed PullRequestDelivered without note must resolve: {message}"
+    );
+    for (id, target, merge_commit) in [
+        ("T-FIX-PR-EMPTY", "T-PR-EMPTY", ""),
+        ("T-FIX-PR-ABBREV", "T-PR-ABBREV", &pr_delivered_sha[..12]),
+    ] {
+        let message = fix_message_with_entry(
+            id,
+            target,
+            "status_changed",
+            None,
+            Some(TaskStatus::Done),
+            Some(TaskDecision::PullRequestDelivered(
+                orbit_types::task::PullRequestDeliveryEvidence {
+                    pr_number: 52,
+                    merge_commit: merge_commit.into(),
+                },
+            )),
+        );
+        assert!(
+            !message.contains("Fixes:"),
+            "empty/abbreviated PullRequestDelivered must not resolve ({target}): {message}"
         );
     }
 }

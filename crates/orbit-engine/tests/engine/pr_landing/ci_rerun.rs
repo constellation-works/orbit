@@ -364,7 +364,12 @@ fn first_dependency_failure_repairs_without_owner_rerun() {
                     .iter()
                     .any(|entry| entry.event == CI_RERUN_RESERVED_EVENT)
             );
-            assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+            assert_eq!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }
@@ -506,7 +511,11 @@ fn assert_dependency_adapter_refusals(test: &str, cases: &[&str]) {
                         "{case}"
                     );
                     assert!(fx.forge_lines("retry-sends").is_empty(), "{case}");
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                 });
             }
         }
@@ -554,7 +563,11 @@ fn reserved_owner_retry_never_resends_an_unknown_reply() {
                     .iter()
                     .any(|entry| entry.event == "ci_check_rerun")
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -644,7 +657,11 @@ fn first_dependency_failure_reruns_before_claimed_landing_repair() {
                     .iter()
                     .any(|entry| entry.event == CI_RERUN_RESERVED_EVENT)
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -1066,7 +1083,7 @@ fn owner_retry_preserves_read_only_and_independent_candidate_routes() {
                     input["completion"] = json!("review");
                     input["max_wait_seconds"] = json!(10);
                     let result = complete_with_logical_clock(&host, &input);
-                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), "42");
+                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), "42").unwrap();
                     if case == "read_only" {
                         assert!(result.is_err(), "{case}: {result:?}");
                         assert!(attempts.is_empty(), "read-only completion admits no repair");

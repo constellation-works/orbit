@@ -70,6 +70,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts/rust-style/check-source-style.py"
@@ -79,7 +82,7 @@ BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 WHOLE_TREE_RULES = frozenset({"R12", "R16", "R21", "R26", "R27"})
 # rust-cli-template at 7539c089; the checker adds STD-12@11 R12, R21's cfg variants and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "606a4f8d1809b4e3a88593d66cacd9580e69fc929dd3e3a1b7eb59e604001b1e",
+    "scripts/rust-style/check-source-style.py": "f1a784ccfaff25fc6600ff823d4736c844dbec5f3af351549e9cb4f23d736dc3",
     "scripts/rust-style/source_style/__init__.py": "2bc624b8d3262a97126125910b36e42b3b7abb420dceac5fb63c52583010de83",
     "scripts/rust-style/source_style/fix.py": "849917d8bf560e55c6d411f15c012d28cffd43eeedd28b1f0b9f29d881debbb2",
     "scripts/rust-style/source_style/lex.py": "bb1c4b5e0b7d6b4571793384fe3bff69431374c64f8f47daa336832a3fd58a73",
@@ -155,9 +158,7 @@ def renamed_from(fork):
     """Maps each path renamed since the merge base to its path at the merge base."""
     # Stage the delivery tree in isolated Git storage. This includes untracked,
     # non-ignored paths without touching the worktree's index or object store.
-    scratch = ROOT / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="source-style-index.", dir=scratch) as temp:
+    with tempfile.TemporaryDirectory(prefix="source-style-index.", dir=SCRATCH_ROOT) as temp:
         index_path = Path(temp) / "index"
         real_index = Path(git("rev-parse", "--git-path", "index").strip())
         if not real_index.is_absolute():
@@ -276,9 +277,7 @@ def sources_at(fork):
 @contextlib.contextmanager
 def snapshot(rust, manifests, text):
     """A scratch repository holding every path; only the paths in `text` carry content."""
-    scratch = ROOT / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    tree = Path(tempfile.mkdtemp(prefix="source-style.", dir=scratch))
+    tree = Path(tempfile.mkdtemp(prefix="source-style.", dir=SCRATCH_ROOT))
     try:
         git("init", "-q", cwd=tree)
         for path in rust:

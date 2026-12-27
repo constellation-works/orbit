@@ -40,3 +40,4 @@ pub(crate) mod task_reservation;
 pub(crate) mod tool;
 
 pub(crate) use executor_census_record::upsert_executor_census_in;
+pub(crate) use task_coordination::PartitionRows;

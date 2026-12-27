@@ -2,7 +2,7 @@ use orbit_common::env_vars;
 use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_env};
 
 use super::model::wildcard_spelling;
-use super::write_folder::{WriteFolder, moved};
+use super::write_folder::{WriteFolder, moved, refuse_writable_tree_symlink_escape};
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
@@ -141,35 +141,17 @@ impl PluginBackendSpec {
             .collect();
         let mut dropped = Vec::new();
         let mut read = vec![self.plugin_root.clone()];
-        if self.granted(PluginGrant::Fs) {
-            for root in scope_fs_roots(
+        let scoped_read = if self.granted(PluginGrant::Fs) {
+            scope_fs_roots(
                 &roots.read,
                 &self.permissions.fs.read,
                 granted_roots.as_deref(),
                 "spec.permissions.fs.read",
                 &mut dropped,
-            ) {
-                // Both platforms grant a read root that sits *inside* a
-                // denied tree — that is how the host hands a child its own
-                // record — so a manifest root there would buy back another
-                // plugin's state, session or witness. Only the host names
-                // those re-allows; a manifest root inside a denied tree is
-                // dropped unless it is within this plugin's own state.
-                if self.inside_foreign_denied_tree(&root.path, &read_denies) {
-                    tracing::warn!(
-                        target: "orbit.tools.plugin",
-                        plugin = %self.provenance.name,
-                        field = %root.field,
-                        requested = %root.declared,
-                        "plugin requests a read root inside host-owned Orbit state (another \
-                         plugin's state, the callback sessions or the grant witnesses); it is \
-                         not on the sandbox profile and no grant can add it",
-                    );
-                    continue;
-                }
-                read.push(root.path);
-            }
-        }
+            )
+        } else {
+            Vec::new()
+        };
         let scoped_write = if self.granted(PluginGrant::Fs) {
             scope_fs_roots(
                 &roots.write,
@@ -238,6 +220,63 @@ impl PluginBackendSpec {
         for root in &scoped_write {
             refuse_wildcard_write_folder(&root.field, &root.declared, &root.path, &root.physical)
                 .map_err(plugin_refusal)?;
+        }
+        // A plugin that can write a tree (its own state, a granted write
+        // folder, or the workspace) could plant a symbolic link there on one
+        // run and have the next start resolve a child entry onto an arbitrary
+        // existing host folder. Refuse any entry that leaves such a tree
+        // through a symbolic link found inside it, while leaving operator-made
+        // links outside those trees intact.
+        let mut writable_trees = vec![physical_with_missing_tail(&self.state_dir)];
+        for root in &scoped_write {
+            if !writable_trees.contains(&root.physical) {
+                writable_trees.push(root.physical.clone());
+            }
+        }
+        let mut write_check_trees = writable_trees.clone();
+        if let Some(workspace) = workspace_root.map(physical_with_missing_tail)
+            && !write_check_trees.contains(&workspace)
+        {
+            write_check_trees.push(workspace);
+        }
+        for root in &scoped_write {
+            refuse_writable_tree_symlink_escape(
+                &root.field,
+                &root.declared,
+                &root.path,
+                &root.physical,
+                &write_check_trees,
+            )
+            .map_err(plugin_refusal)?;
+        }
+        for root in scoped_read {
+            // Both platforms grant a read root that sits *inside* a
+            // denied tree — that is how the host hands a child its own
+            // record — so a manifest root there would buy back another
+            // plugin's state, session or witness. Only the host names
+            // those re-allows; a manifest root inside a denied tree is
+            // dropped unless it is within this plugin's own state.
+            if self.inside_foreign_denied_tree(&root.path, &read_denies) {
+                tracing::warn!(
+                    target: "orbit.tools.plugin",
+                    plugin = %self.provenance.name,
+                    field = %root.field,
+                    requested = %root.declared,
+                    "plugin requests a read root inside host-owned Orbit state (another \
+                     plugin's state, the callback sessions or the grant witnesses); it is \
+                     not on the sandbox profile and no grant can add it",
+                );
+                continue;
+            }
+            refuse_writable_tree_symlink_escape(
+                &root.field,
+                &root.declared,
+                &root.path,
+                &root.physical,
+                &writable_trees,
+            )
+            .map_err(plugin_refusal)?;
+            read.push(root.path);
         }
         let write_folders = scoped_write
             .into_iter()

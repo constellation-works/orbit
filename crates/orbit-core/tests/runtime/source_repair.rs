@@ -88,7 +88,7 @@ use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::execute_deterministic_action;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{DecisionRequest, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1244,3 +1244,14 @@ crate::scenario_table!(
     system_crew_assignment_outside_this_admission_refuses_task_meaning,
     unreadable_system_link_refuses_task_meaning,
 );
+
+/// A final-recovery question is read where there are buttons and no shell, so
+/// it names no command, run, code or internal check.
+pub(crate) fn assert_card_is_plain(request: &DecisionRequest) {
+    let words = request.summary.iter().chain(&request.human_action);
+    for text in words.chain(request.answers.iter().map(|answer| &answer.label)) {
+        for technical in ["`", "orbit ", "--", "jrun-", "_"] {
+            assert!(!text.contains(technical), "`{technical}` in: {text}");
+        }
+    }
+}

@@ -593,3 +593,39 @@ fn genuine_skip_notice_child() {
     let _ = writeln!(std::io::stderr(), "SKIP: deliberate negative-control skip");
     let _ = writeln!(std::io::stderr(), "SKIP: genuine host coverage gap");
 }
+
+#[test]
+fn git_feature_deferral_notice_uses_test_note_prefix_and_names_context() {
+    let notice = orbit_common::test_env::git_feature_deferral_notice(
+        "git version 2.43.0",
+        "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available",
+        "config get",
+        "exit status and output of [\"config\", \"get\", \"remote.origin.url\"]",
+    );
+    assert!(
+        notice.starts_with(orbit_types::workflow::GIT_FEATURE_NOTE_PREFIX),
+        "{notice}"
+    );
+    assert!(orbit_types::workflow::is_git_feature_note(&notice));
+    assert!(!orbit_types::workflow::is_git_feature_note(
+        "test-note: unrelated diagnostic"
+    ));
+    assert!(
+        !notice.starts_with(orbit_types::workflow::HOST_TEST_DEFERRED_PREFIX)
+            && !notice.starts_with("SKIP:")
+            && !notice.starts_with("skipping:")
+            && !notice.starts_with("skipping "),
+        "git-feature diagnostic must not collide with sandbox deferral prefixes: {notice}"
+    );
+    for expected in [
+        "git version 2.43.0",
+        "lacks config get",
+        "proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available",
+        "exit status and output of [\"config\", \"get\", \"remote.origin.url\"] skipped",
+    ] {
+        assert!(
+            notice.contains(expected),
+            "missing `{expected}` in {notice}"
+        );
+    }
+}

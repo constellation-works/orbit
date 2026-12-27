@@ -184,6 +184,9 @@
 .resident-card-goal {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
 }
+@media (max-width: 760px) {
+  .resident-card-goal { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 .resident-card-meta,
 .resident-ended-meta {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); min-width: 0;

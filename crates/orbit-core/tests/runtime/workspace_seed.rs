@@ -1,5 +1,3 @@
-#![allow(missing_docs, clippy::expect_used)]
-
 //! Workspace-local defaults: create-only seeding preserves existing definitions,
 //! and reconciliation serializes migrations and manifests with runtime edits.
 

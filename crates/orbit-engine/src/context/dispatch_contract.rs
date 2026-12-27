@@ -566,6 +566,8 @@ impl DispatchError {
             DispatchError::ReviewGateRefused { refusal, .. } => refusal.error_code(),
             DispatchError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             DispatchError::FootprintUnavailable(_) => wf::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            DispatchError::ForgeUnavailableHold(_) => wf::FORGE_UNAVAILABLE_ERROR_CODE,
+            DispatchError::GitObjectLinkEscape(_) => wf::GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
             DispatchError::SourceInspectionFetchTimeout(_) => {
                 wf::SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE
             }

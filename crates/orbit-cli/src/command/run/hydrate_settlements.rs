@@ -59,8 +59,7 @@ pub struct RunHydrateSettlementsArgs {
     #[arg(long)]
     pub since: Option<String>,
 
-    /// Also observe claims that already hold evidence, to confirm it or
-    /// report a conflict
+    /// Also observe claims with evidence, to confirm it or report a conflict
     #[arg(long)]
     pub recheck: bool,
 

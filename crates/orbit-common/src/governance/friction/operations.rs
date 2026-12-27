@@ -184,7 +184,7 @@ const LIST: FrictionOperation = FrictionOperation {
             ),
             text_param(
                 "q",
-                "Optional case-insensitive query over id, model, tags, status, task, and body",
+                "Optional case-insensitive query over id, model, tags, status, task, body",
             ),
             text_param("from", "Optional RFC3339 lower bound for created_at"),
             text_param("to", "Optional RFC3339 upper bound for created_at"),

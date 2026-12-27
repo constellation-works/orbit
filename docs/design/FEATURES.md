@@ -13,7 +13,7 @@ entry doc. Stages run idea, designing, building, shipped, with parked for work o
 Live task progress is in Orbit; this board records what the feature lead last set.
 The last table lists every design by its permanent id.
 
-### Building (16)
+### Building (17)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -33,8 +33,15 @@ The last table lists every design by its permanent id.
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Task Pilot](./task-pilot/1_overview.md) | Run the pilot fixture baseline, then file instruction-core steps 2–5 [ORB-33786] | orbit |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
+| [User Interface](./user-interface/1_overview.md) | Phone journeys, slice 1: say on each attention item who it waits for (no task yet) | gemini |
 
-### Shipped (45)
+### Designing (1)
+
+| Feature | Next | Lead |
+| --- | --- | --- |
+| [Task Closure](./task-closure/1_overview.md) | ORB-41497 builds step 1; ORB-37981 and ORB-41498 build step 2. | claude |
+
+### Shipped (44)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -80,7 +87,6 @@ The last table lists every design by its permanent id.
 | [Task Publication](./task-publication/1_overview.md) | Shim retirement waits on a fleet inventory [ORB-31851] | codex |
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
-| [User Interface](./user-interface/1_overview.md) | File compact viewports phase 4, scope selects in the header at wide (no task yet) | gemini |
 | [VCS domains](./vcs-domain/1_overview.md) | — | codex |
 | [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
@@ -124,7 +130,7 @@ The last table lists every design by its permanent id.
 | DS-01 | [Activity / Job](./activity-job/1_overview.md) | Shipped |
 | DS-02 | [Auditability](./auditability/1_overview.md) | Shipped |
 | DS-03 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | Shipped |
-| DS-04 | [User Interface](./user-interface/1_overview.md) | Shipped |
+| DS-04 | [User Interface](./user-interface/1_overview.md) | Building |
 | DS-05 | [Task Search](./orbit-search/1_overview.md) | Shipped |
 | DS-06 | [Project Learnings](./_archived/project-learnings/1_overview.md) | Archived |
 | DS-07 | [Task Artifacts](./task-artifacts/1_overview.md) | Shipped |
@@ -208,3 +214,4 @@ The last table lists every design by its permanent id.
 | DS-85 | [Host Job Identity](./_archived/host-job-identity/1_overview.md) | Archived |
 | DS-86 | [VCS domains](./vcs-domain/1_overview.md) | Shipped |
 | DS-87 | [Run execution boundaries](./run-execution/1_overview.md) | Shipped |
+| DS-88 | [Task Closure](./task-closure/1_overview.md) | Designing |

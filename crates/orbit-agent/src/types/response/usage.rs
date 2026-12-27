@@ -75,6 +75,12 @@ const EPHEMERAL_5M_INPUT_TOKENS_KEY: &str = "ephemeral_5m_input_tokens";
 
 const EPHEMERAL_1H_INPUT_TOKENS_KEY: &str = "ephemeral_1h_input_tokens";
 
+const MODEL_USAGE_EPHEMERAL_5M_INPUT_TOKENS_KEY: &str = "cacheCreationEphemeral5mInputTokens";
+
+const MODEL_USAGE_EPHEMERAL_1H_INPUT_TOKENS_KEY: &str = "cacheCreationEphemeral1hInputTokens";
+
+const MODEL_USAGE_SINCE_LAST_RESULT_KEY: &str = "model_usage_since_last_result";
+
 const STANDARD_OUTPUT_KEYS: &[&str] = &[
     "output_tokens",
     "outputTokens",
@@ -109,17 +115,76 @@ const TOKEN_BLOCK_TOOL_KEYS: &[&str] = &["tool", "toolTokenCount", "tool_token_c
 enum UsageKeyMode {
     Standard,
     TokenBlock,
+    ModelUsage,
+}
+
+struct ModelUsageRollup {
+    usage: TokenUsage,
+    any_split: bool,
+    has_unsplit_cache_create: bool,
 }
 
 // Visible through the `response` module to sibling-layout tests.
 pub(in crate::types) fn sum_usage(documents: &[Value]) -> TokenUsage {
+    // Claude's `model_usage_since_last_result` reports only the calls this
+    // process counted since its previous `result` (excluding spend restored by
+    // `--resume`). When any document carries it, sum only those delta maps
+    // across results so resumed calls never double-count earlier processes and
+    // a trailing error result without the field cannot fall back to cumulative
+    // `modelUsage`. An empty `{}` explicitly means zero tokens counted.
+    let mut since_last_usage = TokenUsage::default();
+    let mut saw_since_last = false;
+    for document in documents {
+        if let Some(since_last) = top_level_model_usage_since_last_result(document)
+            && let Some(result) = document.as_object()
+        {
+            saw_since_last = true;
+            add_usage(
+                &mut since_last_usage,
+                since_last_result_usage(result, since_last),
+            );
+        }
+    }
+    if saw_since_last {
+        return since_last_usage;
+    }
+
+    // Within one Claude process without `model_usage_since_last_result`,
+    // `modelUsage` is cumulative across `result` lines; keep only the last
+    // `result` document so earlier results are not summed on top of it.
+    let last_claude_result = documents
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, document)| is_claude_result_document(document).then_some(index));
     let mut usage = TokenUsage::default();
     let mut declared = TokenUsage::default();
     let mut has_provider_usage = false;
-    for document in documents {
+    for (index, document) in documents.iter().enumerate() {
+        if is_claude_result_document(document) && Some(index) != last_claude_result {
+            continue;
+        }
         has_provider_usage |= collect_usage(document, &mut usage, &mut declared);
     }
     if has_provider_usage { usage } else { declared }
+}
+
+pub(super) fn is_non_telemetry_document(map: &JsonMap) -> bool {
+    is_payload(map) || is_response_envelope(map)
+}
+
+pub(super) fn top_level_model_usage_since_last_result(document: &Value) -> Option<&JsonMap> {
+    let map = document.as_object()?;
+    if is_non_telemetry_document(map) {
+        return None;
+    }
+    map.get(MODEL_USAGE_SINCE_LAST_RESULT_KEY)?.as_object()
+}
+
+fn is_claude_result_document(document: &Value) -> bool {
+    document.as_object().is_some_and(|map| {
+        !is_non_telemetry_document(map) && map.get("type").and_then(Value::as_str) == Some("result")
+    })
 }
 
 // Provider metadata and assistant-declared usage have separate boundaries.
@@ -220,27 +285,107 @@ fn collect_local_usage(map: &JsonMap, usage: &mut TokenUsage) -> bool {
         add_usage(usage, found);
         return true;
     }
-    let mut found_usage = false;
+
+    // Claude's `model_usage_since_last_result` is per-result and excludes
+    // restored spend from earlier `--resume`d processes. Prefer it over both
+    // cumulative `modelUsage` and sibling `usage` (which omits subagents); `{}`
+    // explicitly means nothing was counted in this result.
+    if let Some(since_last) = map
+        .get(MODEL_USAGE_SINCE_LAST_RESULT_KEY)
+        .and_then(Value::as_object)
+    {
+        add_usage(usage, since_last_result_usage(map, since_last));
+        return true;
+    }
+
+    let mut sibling_usage = TokenUsage::default();
+    let mut found_sibling = false;
+    let mut sibling_has_split = false;
+    let mut sibling_has_nonzero_split = false;
     for &key in USAGE_CHILD_KEYS {
         if let Some(mode) = usage_key_mode(key)
             && let Some(child) = map.get(key).and_then(Value::as_object)
-            && let Some(found) = usage_from_map(child, mode)
+            && let Some((found, has_split)) = usage_from_map_with_split(child, mode)
         {
-            add_usage(usage, found);
-            found_usage = true;
+            sibling_has_split |= has_split;
+            sibling_has_nonzero_split |=
+                has_split && (found.cache_create > 0 || found.cache_create_1h > 0);
+            add_usage(&mut sibling_usage, found);
+            found_sibling = true;
         }
     }
-    // Claude's usage and modelUsage describe the same billed totals. Keep
-    // the rollup, including its cache TTL split (ORB-10906 / F2026-08-031).
-    if !found_usage && let Some(models) = map.get("modelUsage").and_then(Value::as_object) {
-        for model in models.values().filter_map(Value::as_object) {
-            if let Some(found) = usage_from_map(model, UsageKeyMode::Standard) {
-                add_usage(usage, found);
-                found_usage = true;
+
+    // Claude's terminal `result` carries both `usage` and `modelUsage`. `usage`
+    // can cover only part of the run (for example when subagents run), whereas
+    // `modelUsage` sums every model billed under `total_cost_usd` and carries
+    // `cacheCreationEphemeral5mInputTokens` / `cacheCreationEphemeral1hInputTokens`.
+    // Prefer `modelUsage` (summing all model entries) whenever it is present and
+    // does not lose a 5m/1h cache-creation split that `usage` provides; fall
+    // back to `usage` when `modelUsage` is absent or omits the split on an older
+    // CLI. Never add the two sources together (ORB-10906 / F2026-08-031).
+    if let Some(models) = map
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(collect_model_usage)
+    {
+        let loses_sibling_split = found_sibling
+            && sibling_has_split
+            && (models.has_unsplit_cache_create
+                || (sibling_has_nonzero_split && !models.any_split));
+        if !loses_sibling_split {
+            add_usage(usage, models.usage);
+            return true;
+        }
+    }
+
+    if found_sibling {
+        add_usage(usage, sibling_usage);
+        return true;
+    }
+    false
+}
+
+// Claude CLI 2.1.310 writes `model_usage_since_last_result` without the 5m/1h
+// split that the sibling `usage` carries. The map stays the source of every
+// total: `usage` omits subagents, so its 1-hour count is only the part of the
+// map's cache writes known to be 1-hour. The rest stays at the 5-minute rate.
+fn since_last_result_usage(result: &JsonMap, since_last: &JsonMap) -> TokenUsage {
+    let Some(models) = collect_model_usage(since_last) else {
+        return TokenUsage::default();
+    };
+    let mut usage = models.usage;
+    if !models.any_split {
+        let one_hour = result
+            .get("usage")
+            .and_then(Value::as_object)
+            .and_then(request_usage)
+            .map_or(0, |sibling| sibling.cache_create_1h)
+            .min(usage.cache_create);
+        usage.cache_create -= one_hour;
+        usage.cache_create_1h = one_hour;
+    }
+    usage
+}
+
+fn collect_model_usage(models: &JsonMap) -> Option<ModelUsageRollup> {
+    let mut rollup = ModelUsageRollup {
+        usage: TokenUsage::default(),
+        any_split: false,
+        has_unsplit_cache_create: false,
+    };
+    let mut found_any = false;
+    for model in models.values().filter_map(Value::as_object) {
+        if let Some((found, has_split)) = usage_from_map_with_split(model, UsageKeyMode::ModelUsage)
+        {
+            if !has_split && found.cache_create > 0 {
+                rollup.has_unsplit_cache_create = true;
             }
+            rollup.any_split |= has_split;
+            add_usage(&mut rollup.usage, found);
+            found_any = true;
         }
     }
-    found_usage
+    found_any.then_some(rollup)
 }
 
 fn is_response_envelope(map: &JsonMap) -> bool {
@@ -310,23 +455,29 @@ pub(crate) fn request_usage(map: &JsonMap) -> Option<TokenUsage> {
 }
 
 fn usage_from_map(map: &JsonMap, key_mode: UsageKeyMode) -> Option<TokenUsage> {
+    usage_from_map_with_split(map, key_mode).map(|(usage, _)| usage)
+}
+
+fn usage_from_map_with_split(map: &JsonMap, key_mode: UsageKeyMode) -> Option<(TokenUsage, bool)> {
     let input = match key_mode {
-        UsageKeyMode::Standard => first_u64(map, STANDARD_INPUT_KEYS),
+        UsageKeyMode::Standard | UsageKeyMode::ModelUsage => first_u64(map, STANDARD_INPUT_KEYS),
         UsageKeyMode::TokenBlock => first_u64(map, TOKEN_BLOCK_INPUT_KEYS),
     };
     let cache_read = match key_mode {
-        UsageKeyMode::Standard => first_u64(map, STANDARD_CACHE_READ_KEYS),
+        UsageKeyMode::Standard | UsageKeyMode::ModelUsage => {
+            first_u64(map, STANDARD_CACHE_READ_KEYS)
+        }
         UsageKeyMode::TokenBlock => first_u64(map, TOKEN_BLOCK_CACHE_READ_KEYS),
     };
-    let cache_create = match key_mode {
-        UsageKeyMode::Standard => first_u64(map, STANDARD_CACHE_CREATE_KEYS),
-        UsageKeyMode::TokenBlock => first_u64(map, STANDARD_CACHE_CREATE_KEYS),
-    };
+    let cache_create = first_u64(map, STANDARD_CACHE_CREATE_KEYS);
     // Gemini reports visible output and reasoning ("thoughts") as separate
     // counters, in the CLI token block and in `usageMetadata` alike
     // (`totalTokenCount` is prompt + thoughts + candidates); both consume the
     // output budget, so sum them rather than first-wins. `tool` is the small
     // tool-call channel of the token block and is also part of the output side.
+    // Claude's `modelUsage` entries report `thinkingTokens` as a subset already
+    // included in `outputTokens` (like `usage.output_tokens_details.thinking_tokens`),
+    // so `ModelUsage` reads `outputTokens` without adding `THOUGHT_KEYS`.
     let output = match key_mode {
         UsageKeyMode::Standard => sum_present(&[
             first_u64(map, STANDARD_OUTPUT_KEYS),
@@ -337,10 +488,14 @@ fn usage_from_map(map: &JsonMap, key_mode: UsageKeyMode) -> Option<TokenUsage> {
             first_u64(map, THOUGHT_KEYS),
             first_u64(map, TOKEN_BLOCK_TOOL_KEYS),
         ]),
+        UsageKeyMode::ModelUsage => first_u64(map, STANDARD_OUTPUT_KEYS),
     };
 
     let cache_creation_split = match key_mode {
         UsageKeyMode::Standard => cache_creation_split(map),
+        UsageKeyMode::ModelUsage => {
+            model_usage_cache_creation_split(map).or_else(|| cache_creation_split(map))
+        }
         UsageKeyMode::TokenBlock => None,
     };
 
@@ -354,6 +509,17 @@ fn usage_from_map(map: &JsonMap, key_mode: UsageKeyMode) -> Option<TokenUsage> {
     }
 
     let (cache_create, cache_create_1h) = match cache_creation_split {
+        // Claude's `ModelUsage` contract defines `cacheCreationInputTokens` as
+        // including the 5m and 1h counts and allows it to exceed their sum
+        // (for example when a response reports no lifetime or a session partly
+        // ran on an older CLI). Keep any unattributed remainder at the
+        // 5-minute rate so no cache-write tokens are dropped.
+        Some((five_minutes, one_hour)) if matches!(key_mode, UsageKeyMode::ModelUsage) => {
+            let unattributed = cache_create
+                .unwrap_or(0)
+                .saturating_sub(five_minutes.saturating_add(one_hour));
+            (five_minutes.saturating_add(unattributed), one_hour)
+        }
         // Claude CLI reports the aggregate cache-creation count as well as a
         // TTL split. Prefer the split whenever it is present so 1h writes can
         // be priced at their premium rate rather than being folded into 5m.
@@ -363,13 +529,16 @@ fn usage_from_map(map: &JsonMap, key_mode: UsageKeyMode) -> Option<TokenUsage> {
         None => (cache_create.unwrap_or(0), 0),
     };
 
-    Some(TokenUsage {
-        input: input.unwrap_or(0),
-        cache_read: cache_read.unwrap_or(0),
-        cache_create,
-        cache_create_1h,
-        output: output.unwrap_or(0),
-    })
+    Some((
+        TokenUsage {
+            input: input.unwrap_or(0),
+            cache_read: cache_read.unwrap_or(0),
+            cache_create,
+            cache_create_1h,
+            output: output.unwrap_or(0),
+        },
+        cache_creation_split.is_some(),
+    ))
 }
 
 /// `None` when no counter was present; otherwise the saturating sum of the
@@ -393,6 +562,21 @@ fn cache_creation_split(map: &JsonMap) -> Option<(u64, u64)> {
         .and_then(value_as_u64);
     let one_hour = cache_creation
         .get(EPHEMERAL_1H_INPUT_TOKENS_KEY)
+        .and_then(value_as_u64);
+
+    five_minutes
+        .or(one_hour)
+        .map(|_| (five_minutes.unwrap_or(0), one_hour.unwrap_or(0)))
+}
+
+/// Returns Claude CLI's per-model cache-creation TTL split from a `modelUsage`
+/// entry when either camelCase split field is present.
+fn model_usage_cache_creation_split(map: &JsonMap) -> Option<(u64, u64)> {
+    let five_minutes = map
+        .get(MODEL_USAGE_EPHEMERAL_5M_INPUT_TOKENS_KEY)
+        .and_then(value_as_u64);
+    let one_hour = map
+        .get(MODEL_USAGE_EPHEMERAL_1H_INPUT_TOKENS_KEY)
         .and_then(value_as_u64);
 
     five_minutes

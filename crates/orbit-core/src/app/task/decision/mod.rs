@@ -58,20 +58,22 @@ pub(crate) use council::{
 };
 pub(crate) use listing::DecisionHistoryMatches;
 pub use listing::{DecisionListProfile, DecisionListQuery};
+pub(crate) use listing::{TaskDecisionRecheck, recheck_task_decision_requests};
 pub(crate) use listing::{decision_request_json, find_decision_request};
 pub use listing::{
     decision_request_shown, get_decision_request, list_decision_requests,
     list_decision_requests_projected, open_decisions_json,
 };
 pub(crate) use listing::{
-    list_decision_requests_with_warnings, open_decision_summaries_json,
-    open_decisions_compact_json, search_decision_history,
+    insert_projected_open_decisions, list_decision_requests_with_warnings,
+    listed_open_decisions_json, open_decision_summaries_json, open_decisions_compact_json,
+    search_decision_history,
 };
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
 pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
-    task_decision_requests_in,
+    show_task_decision_requests_in, task_decision_requests_in,
 };
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{

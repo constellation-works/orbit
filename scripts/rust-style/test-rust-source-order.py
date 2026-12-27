@@ -6,9 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -168,9 +172,7 @@ class RustSourceOrderTests(unittest.TestCase):
         self.assertEqual(environment["GIT_CONFIG_SYSTEM"], os.devnull)
 
     def test_pr_can_shrink_the_baseline_but_cannot_grow_it(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rust-source-order-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="rust-source-order-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             scripts = repo / "scripts/rust-style"
             scripts.mkdir(parents=True)
@@ -227,9 +229,7 @@ class RustSourceOrderTests(unittest.TestCase):
                 "    Pair { first, second }", "    let unused = 1;\n    Pair { first, second }"),
              "unused_variables", "unused variable: `unused`"),
         ]
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rust-source-order-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="rust-source-order-", dir=SCRATCH_ROOT) as directory:
             package = Path(directory)
             (package / "src").mkdir()
             manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
@@ -289,9 +289,7 @@ class RustSourceOrderTests(unittest.TestCase):
              "pub fn build() -> Local { Local { second: 2, first: 1 } }\n",
              None, {LITERAL}, None),
         )
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             package = create_order_fixture(repo)
             source = package / "src/lib.rs"
@@ -356,9 +354,7 @@ class RustSourceOrderTests(unittest.TestCase):
                  "commit", "-qm", "fixture")
 
     def test_module_guard_keeps_scoped_expectations_and_strict_module_import_order(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             guard = self.prepare_module_guard(repo)
             source = repo / "desktop/src/lib.rs"
@@ -414,9 +410,7 @@ pub fn earlier() -> &'static str {
             self.assertIn("desktop/src/lib.rs:5: STD-12 R20: `mod later`", result.stderr)
 
     def test_module_guard_compares_existing_debt_to_merge_base_across_renames(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="rust-module-order-", dir=SCRATCH_ROOT) as directory:
             repo = Path(directory)
             original = repo / "desktop/src/old.rs"
             original.parent.mkdir(parents=True)

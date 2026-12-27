@@ -597,18 +597,12 @@ fn build_profile_available(test: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) -> bool {
-    // Only a failed capability probe reached namespace setup. Selection and
-    // spawn failures must not acquire a deferral even if their text happens
-    // to contain a namespace-refusal phrase. The host root refusal stops the
-    // probe before it spawns, so it is matched as the whole probe result.
-    let capability_failure = reason.split_once("Bubblewrap capability probe failed: ");
-    let nested_refusal = capability_failure
-        .is_some_and(|(_, detail)| orbit_types::workflow::is_bubblewrap_namespace_refusal(detail));
-    let root_refusal = reason
+    // The probe's detail follows the build profile's own wrapping text.
+    let refusal = reason
         .split_once(": ")
-        .is_some_and(|(_, detail)| detail == HOST_ROOT_REFUSAL);
+        .is_some_and(|(_, detail)| orbit_exec::is_nested_sandbox_refusal(detail));
     assert!(
-        !required && (nested_refusal || root_refusal),
+        !required && refusal,
         "plugin build sandbox is unavailable ({test}): {reason}"
     );
     orbit_exec::report_bwrap_deferral(test, reason);

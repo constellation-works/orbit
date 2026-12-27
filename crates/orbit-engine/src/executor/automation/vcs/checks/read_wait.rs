@@ -46,6 +46,19 @@ pub(in crate::executor::automation::vcs) enum ReadWait {
     Hold(String),
 }
 
+/// How a held landing ends while failed-job logs stay unavailable. The owner
+/// sweep re-reads the logs only while an automatic attempt remains. Once they
+/// are spent, the recorded stop names the retry an operator must use, so the
+/// hold must not also promise a sweep resume.
+pub(in crate::executor::automation::vcs) fn log_hold_outcome(retries_spent: bool) -> &'static str {
+    if retries_spent {
+        "the candidate stays in review"
+    } else {
+        "the owner will re-read the logs and resume the landing when evidence is \
+         available; the candidate stays in review"
+    }
+}
+
 /// Retry missing log evidence on this pass before handing it to the owner sweep.
 /// These waits never authorize a CI rerun or consume a candidate repair.
 pub(in crate::executor::automation::vcs) fn landing_log_read_wait(
@@ -54,6 +67,7 @@ pub(in crate::executor::automation::vcs) fn landing_log_read_wait(
     head: Option<&str>,
     now_ms: u64,
     deadline_ms: u64,
+    retries_spent: bool,
 ) -> ReadWait {
     const BACKOFF_MS: [u64; 3] = [5_000, 10_000, 20_000];
     let delay_ms = usize::try_from(*waits)
@@ -61,11 +75,10 @@ pub(in crate::executor::automation::vcs) fn landing_log_read_wait(
         .and_then(|index| BACKOFF_MS.get(index).copied());
     let Some(delay_ms) = delay_ms.filter(|delay| now_ms.saturating_add(*delay) < deadline_ms)
     else {
+        let outcome = log_hold_outcome(retries_spent);
         return ReadWait::Hold(format!(
             "the failure was not classified ({reason}); failed-job logs remain unavailable \
-             after {waits} bounded waits or the landing deadline; the owner will re-read \
-             the logs and resume the landing when evidence is available; the candidate \
-             stays in review"
+             after {waits} bounded waits or the landing deadline; {outcome}"
         ));
     };
     *waits = waits.saturating_add(1);

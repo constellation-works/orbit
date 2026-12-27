@@ -145,13 +145,14 @@ If Claude authentication fails on one run, check the run’s missing names, the 
 
 ### Where the warning shows
 
-A drain or ship start reports each unset or empty name you added in its `warning`, a `Warning:` line in CLI text. That covers:
+A drain, ship or direct job start reports each unset or empty name you added in its `warning`, a `Warning:` line in CLI text. That covers:
 
 - `orbit run auto`, `--pull` included, and `orbit run ship`.
 - MCP `orbit.workflow` action `auto` start, and action `ship`.
 - The dashboard.
+- Direct job starts through the dashboard, `POST /api/jobs/{id}/run`, `orbit.pipeline.invoke` (explicit `input` and `default_input: true`) and the MCP Control Center.
 
-`orbit run job` warns once on stderr. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
+`orbit run job` / `orbit job run` prints those warnings on stderr instead. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
 
 All of them record the names on the run: `Unset env:` in `orbit run show`, `run.env_pass_unset` in JSON, and the dashboard run detail. Built-in defaults are not reported, because `CODEX_HOME` and macOS's `__CF_USER_TEXT_ENCODING` can legitimately be absent.
 

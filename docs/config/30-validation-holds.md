@@ -51,7 +51,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | Code | Decision |
 | --- | --- |
 | `delivery_head_changed` | The PR reports a head different from the one this run published. |
-| `delivery_evidence_stale` | Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. An owner landing of an already-landed or no-diff delivery also holds here when the task's scope changed after the evidence was captured. |
+| `delivery_evidence_stale` | [Details](#delivery_evidence_stale) |
 | `delivery_repair_dispatched` | [Details](#delivery_repair_dispatched) |
 | `delivery_pr_draft` | The PR is still a draft. |
 | `delivery_pr_closed` | The PR closed without merging. |
@@ -77,6 +77,14 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `delivery_stale_branch` | [Details](#delivery_stale_branch) |
 | `no_diff_expected_changed` | [Details](#no_diff_expected_changed) |
 | `review_budget_exhausted` | [Details](#review_budget_exhausted) |
+
+### `delivery_evidence_stale`
+
+Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. An owner landing of an already-landed or no-diff delivery also holds here when the task's scope changed after the evidence was captured.
+
+Immediately before requesting a merge, completion (`pr_complete`) and owner landing reread the pull request's base branch, its tip and its required-check policy. In `pr_complete`'s poll loop, when only the base tip advances (same base branch name and same required-check policy), completion sends no merge on the old evidence, waits one poll, rereads the pull request and its required checks against the new tip, and confirms again—at most three pre-merge base confirmations (two rereads) within the completion deadline. If that attempt ceiling is reached or a base-tip advance leaves no budget for another poll, completion sends no merge, leaves the task in `review`, and holds with `delivery_evidence_stale`; let an `--auto-fix` drain pass (or dashboard **Fix PR**) hand the task back to completion once the base settles, or start a new delivery attempt.
+
+A retargeted base, a changed required-check policy, an unreported base tip, or a reread refused by a permission or not-found answer still refuses immediately with `delivery_evidence_stale` and sends no merge. A reread lost to a transport error or exhausted GitHub quota is not a change: completion and the batch pull-request merge (`git_merge` with `strategy: pr_merge`) send no merge and report the [unavailable observation](#delivery_forge_observation_unavailable) instead. A deadline that expires during the reread itself is not a change either: completion and owner landing (`handoff_land`) send no merge and hold as [`delivery_completion_budget_expired`](#delivery_completion_budget_expired) instead (the batch pull-request merge passes no deadline). Owner landing (`handoff_land`, the owner sweep, `orbit.workflow.land`, and **Approve and land**) is otherwise unchanged: any base move stops with `delivery_evidence_stale` and sends no merge ([last base read before a merge](../runbooks/RB-39-owner-landing.md#last-base-read-before-a-merge)).
 
 ### `delivery_repair_dispatched`
 
@@ -132,7 +140,7 @@ The completion budget (deadline) expired before completion could be confirmed; t
 
 An auto-fix stop whose check evidence could not be read conclusively; no repair agent runs. In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge or unclassified completion-mutation provenance in task history, a transient required-checks read failure is held as `delivery_check_evidence_inconclusive`; the next auto-fix pass rereads PR status and reconciles any earlier mutation.
 
-After a completion rebase without a merge request, primary PR status, required-checks and merge-capability transport failures instead hold as `delivery_forge_observation_unavailable`. The auto-fix base-tip comparison and repair-admission recheck of required checks are a separate route: a required-checks or log read there that persists through the provider's bounded retries holds as this code with or without mutation provenance; no in-run observation retry follows, and the next auto-fix pass hands it back to completion, which rereads PR status.
+After a completion rebase or local base-refresh merge without a merge request, primary PR status, required-checks and merge-capability transport failures instead hold as `delivery_forge_observation_unavailable`. The auto-fix base-tip comparison and repair-admission recheck of required checks are a separate route: a required-checks or log read there that persists through the provider's bounded retries holds as this code with or without mutation provenance; no in-run observation retry follows, and the next auto-fix pass hands it back to completion, which rereads PR status.
 
 The required-checks read itself retries an empty, truncated or `unexpected end of JSON input` response a bounded number of times (never past the completion deadline) before holding.
 
@@ -152,11 +160,13 @@ The next auto-fix pass hands the task back to completion, which rereads the job.
 
 Completion's primary read-only forge observation (PR status, required checks, merge policy, prerequisite evidence; not the auto-fix base-tip and repair-admission rechecks, which hold as `delivery_check_evidence_inconclusive`) kept failing with a transport error before any completion mutation: after the one authenticated completion retry, when the run has no final recovery, past the completion budget, or after repair provenance that rules the retry out.
 
-Read-only PR status, required-checks or merge-capability transport failures after a completion rebase without a merge request also hold this way. The same hold follows when final recovery successfully applies a current-policy requeue of the unchanged publication, or the host parks the requeue for a human instead. When final recovery requeued the task, it returned to `backlog`; when parked, it is `blocked` for a human; otherwise, completion has not sent a merge request and the task stays in `review`.
+Read-only PR status, required-checks or merge-capability transport failures after a completion rebase or local base-refresh merge without a merge request also hold this way. The same hold follows when final recovery successfully applies a current-policy requeue of the unchanged publication, or the host parks the requeue for a human instead. When final recovery requeued the task, it returned to `backlog`; when parked, it is `blocked` for a human; otherwise, completion has not sent a merge request and the task stays in `review`.
 
 In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
 
 For a parked task in `blocked`, a requeue is refused while the run is held: its block decision offers no requeue and names `orbit job resume <run>`, which reads the forge again and readmits the task on the same candidate; discarding stays an explicit `--discard-candidate` choice.
+
+The last base read before a merge follows the same rules in completion when a transport error loses it. Exhausted quota there holds at once, without the short retry. The batch pull-request merge (`git_merge` with `strategy: pr_merge`) holds this way for both. After a recorded merge or auto-merge request, a quota failure stays a failure.
 
 The owner's landing also holds this way when GitHub rate-limits its failed-check job or log reads past its bounded waits or its deadline (the reason names the reset), when a pre-write transient forge-observation failure exhausts its three landing passes, or when a verdict read (pull request status, pending check runs, required-check evidence, required-check policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the [last base read before a merge](../runbooks/RB-39-owner-landing.md#last-base-read-before-a-merge)) is lost to transport after an answered check rerun or branch update with no open merge intent (holding at once without another in-run pass; a rerun or branch update whose own request failed with an unknown outcome keeps its stop without a waiting gate, except for a lost last base read, which holds this way too). Pull-request holds whose attempt stop and typed `waiting_gate` (`job_logs_unavailable` or `forge_observation_unavailable`) are recorded are retried automatically by the owner sweep within its retry budget, or an operator can use **Retry landing** / `orbit task retry-handoff` ([landing a handoff](../runbooks/RB-39-owner-landing.md#let-the-owner-land-follower-deliveries)).
 
@@ -246,7 +256,7 @@ A candidate-caused required-check failure holds as `delivery_landing_repair_requ
 
 Transport failures at other observation boundaries after a merge request in that run, or after a recorded merge, auto-merge or unclassified completion-mutation request in the task's history, also remain failures. The exceptions are a transient required-checks read in completion's primary observation during auto-fix, after a merge mutation in this invocation or with recorded merge, auto-merge or unclassified completion-mutation provenance in task history, which holds as `delivery_check_evidence_inconclusive` and admits no repair or new merge — the next auto-fix pass rereads PR status and reconciles any earlier mutation — and the separate auto-fix base-tip comparison and repair-admission recheck, whose persistent required-checks read failures hold as `delivery_check_evidence_inconclusive` with or without merge provenance.
 
-A transient failure in the primary PR status, required-checks and merge-capability observations — a read-only transport failure after a completion rebase, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance — holds as `delivery_forge_observation_unavailable` (still refusing the unchanged-publication retry).
+A transient failure in the primary PR status, required-checks and merge-capability observations — a read-only transport failure after a completion rebase or local base-refresh merge, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance — holds as `delivery_forge_observation_unavailable` (still refusing the unchanged-publication retry).
 
 Persistent required-check transport failures in the later auto-fix base-tip comparison and repair-admission reads are a separate route: they hold as `delivery_check_evidence_inconclusive` regardless of rebase history.
 

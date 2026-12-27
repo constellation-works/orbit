@@ -224,14 +224,6 @@ pub(super) fn read_run_state(
     runtime.stores().jobs().read_run_state(run_id)
 }
 
-pub(super) fn write_run_state(
-    runtime: &Stored,
-    run_id: &str,
-    state: &orbit_types::workflow::PipelineState,
-) -> Result<(), OrbitError> {
-    runtime.stores().jobs().write_run_state(run_id, state)
-}
-
 pub(super) fn record_direct_landing(
     runtime: &Run,
     request: &orbit_types::workflow::automation::DirectLandingRequest,

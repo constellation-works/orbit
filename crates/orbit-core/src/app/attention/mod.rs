@@ -19,6 +19,7 @@
 //!
 //! Tier: composing. Names: task, run, notice, resident, routine.
 
+mod awaited_party;
 mod drain_keeper_source;
 mod host;
 mod next_run;

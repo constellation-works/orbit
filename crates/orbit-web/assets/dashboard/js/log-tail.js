@@ -8,7 +8,7 @@
 // the two call sites that remain in app.js (`refreshDashboard` and `setActiveTab`),
 // and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
-import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, withHost } from './common.js';
+import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, sayReadFailuresOnce, withHost } from './common.js';
 import { dropResidentDetailSelection } from './operations-residents.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
 
@@ -152,6 +152,7 @@ function applyDockMode() {
   // chrome. Reassert alignment without anchoring it to drain-only notices.
   alignTasksDock();
   fitDockTabs();
+  sayReadFailuresOnce();
 }
 
 // The tab strip keeps its full size wherever it fits (STD-07 R39): shrink
@@ -250,6 +251,83 @@ function wireDockTabDismiss(group) {
     event.preventDefault();
     event.stopPropagation();
   }, true);
+}
+
+// The floating message lies over the foot of the view. The page under it ends
+// with that much room, so a phone can scroll every row and control clear.
+function wireMessageRoom() {
+  const main = $("tasks-main");
+  const messages = $("tasks-messages");
+  if (!main || !messages || typeof ResizeObserver !== "function") return;
+  new ResizeObserver(() => {
+    const height = messages.offsetHeight;
+    main.classList.toggle("message-room", height > 0);
+    main.style.setProperty("--tasks-message-room", `${height + 12}px`);
+    liftMessages(main, messages);
+  }).observe(messages);
+  // The task's action row comes and changes with the task and tab that are open.
+  const pane = main.querySelector(".task-detail-pane");
+  if (pane) new MutationObserver(() => liftMessages(main, messages)).observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  window.addEventListener("resize", () => liftMessages(main, messages));
+}
+
+// The message floats at the foot of the view, which an open task may fill.
+// Where it sits in front of the task, it stands above the task's action row,
+// and the task ends with that much room so its last lines still scroll clear.
+// At 760px and below the open task covers the message area (tasks.css), so the
+// task adds no room for it.
+let messageRoomBefore = null;
+
+function setMessageRoom(node, room) {
+  if (messageRoomBefore && messageRoomBefore !== node) {
+    messageRoomBefore.style.marginBottom = "";
+  }
+  messageRoomBefore = node || null;
+  if (messageRoomBefore && messageRoomBefore.style.marginBottom !== room) {
+    messageRoomBefore.style.marginBottom = room;
+  }
+}
+
+function clearMessageLift(messages) {
+  if (messages.style.bottom) messages.style.bottom = "";
+  setMessageRoom(null, "");
+}
+
+function taskCoversMessages(pane, messages) {
+  const paneZ = Number(getComputedStyle(pane).zIndex);
+  if (!Number.isFinite(paneZ)) return false;
+  const messagesZ = Number(getComputedStyle(messages).zIndex);
+  return !Number.isFinite(messagesZ) || paneZ >= messagesZ;
+}
+
+function liftMessages(main, messages) {
+  const pane = main.querySelector(".task-detail-pane");
+  const task = pane?.querySelector(".task-detail");
+  if (!pane || pane.hidden || !task || !messages.offsetHeight || taskCoversMessages(pane, messages)) {
+    clearMessageLift(messages);
+    return;
+  }
+  // Measure from the resting bottom without clearing the task's existing room:
+  // removing marginBottom before reading layout shrinks #task-detail-body and
+  // clamps a reader at its end upward.
+  if (messages.style.bottom) messages.style.bottom = "";
+  const area = messages.getBoundingClientRect();
+  const page = task.getBoundingClientRect();
+  if (!page.height || area.right <= page.left || area.left >= page.right) {
+    setMessageRoom(null, "");
+    return;
+  }
+  // A task keeps a panel and a row for each of its tabs and states; what is on
+  // screen has boxes.
+  const shown = [...task.children].filter((node) => node.getClientRects().length);
+  const footer = shown.find((node) => node.classList.contains("task-action-footer"));
+  const row = footer?.getBoundingClientRect();
+  if (row && area.bottom > row.top) {
+    const own = Number.parseFloat(getComputedStyle(messages).bottom) || 0;
+    messages.style.bottom = `${Math.ceil(own + area.bottom - row.top) + 8}px`;
+  }
+  const target = footer ? shown[shown.indexOf(footer) - 1] : shown.at(-1);
+  setMessageRoom(target, target ? `${Math.ceil(area.height) + 16}px` : "");
 }
 
 function wireDockTabFit() {
@@ -383,6 +461,9 @@ export function setDockRouteShown(shown) {
 /// first task block. The bar heads the list column, or spans the list and
 /// dock columns to make room for full labels (`placeTaskFilterBar`); either
 /// way the measurement below is relative to the dock's own top.
+// A two-line message card and the space under it.
+const MESSAGE_ROOM_MIN = 60;
+
 /// `--tasks-dock-lead` on #tasks-dock is the room above #side-dock that
 /// takes, and tasks.css gives it to the fixed message area; the tab bar sits
 /// inside that room, above the line. It is measured from the dock's own top
@@ -414,6 +495,8 @@ export function alignTasksDock() {
   const room = Math.round((body.getBoundingClientRect().top - listLead - dock.getBoundingClientRect().top - firstDockCardOffset(side)) * 100) / 100;
   setLead(dock, "--tasks-dock-lead", Math.max(0, room));
   setLead(panel, "--tasks-list-lead", Math.max(0, -room));
+  // Too little room to show a message in: the area floats instead (tasks.css).
+  $("tasks-main")?.classList.toggle("messages-float", room < MESSAGE_ROOM_MIN);
 }
 
 // Measure the full-label row even when the compact row is currently visible.
@@ -847,6 +930,7 @@ export function initLogTail() {
   wireLogWrapToggle();
   wireDockAlignment();
   wireDockTabFit();
+  wireMessageRoom();
   fitLogPanelToViewport();
   syncLogFilterPills();
   loadLogSnapshot();

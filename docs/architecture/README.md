@@ -30,7 +30,7 @@ unit coverage, path existence, first-line `//!` doc comments, and, for each orbi
    dispatch may admit; `crates/orbit-core/src/unit/workspace_auto/` runs the auto-drain
    (classify, approval, window, readiness); `crates/orbit-core/src/unit/pull_drain/` runs a
    follower's pull drain. Jobs are validated and reserved by
-   `crates/orbit-core/src/app/run/pipeline_action/`.
+   `crates/orbit-core/src/app/run/pipeline/pipeline_action/`.
 4. **Activity-job runs.** `orbit-engine` (`crates/orbit-engine/src/activity_job/dispatcher.rs`)
    renders templates, dispatches through `RuntimeHost`
    (`crates/orbit-engine/src/lib.rs`), prepares provider invocations through

@@ -1,5 +1,6 @@
 pub(in crate::types) mod envelope;
 mod limit;
+mod malformed;
 pub(in crate::types) mod protocol_schema;
 mod tool_calls;
 mod trace;
@@ -29,6 +30,7 @@ const PROVIDER_AUTH_FAILURE_PHRASES: &[&str] = &[
     "not authenticated",
     "unauthenticated",
     "not logged in",
+    "not signed in",
     "please log in",
     "please login",
     "login required",

@@ -408,26 +408,6 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
         assert!(stderr.contains("upgrade admission refused"), "{stderr}");
         assert!(stderr.contains("cannot read store schema"), "{stderr}");
         assert!(stderr.contains("may still hold the store lock"), "{stderr}");
-
-        // The probe refuses before the installed binary reports: with a
-        // non-reporting stand-in the same held lock still refuses with the
-        // probe error instead of warning and allowing the open.
-        install_non_reporting_stand_in(&install_dir);
-        let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
-            &env,
-            &global_root,
-            &workspace_root,
-        ) else {
-            panic!("probe must refuse before the installed binary reports compatibility");
-        };
-        let message = error.to_string();
-        assert!(message.contains("upgrade admission refused"), "{message}");
-        assert!(message.contains("cannot read store schema"), "{message}");
-        assert!(
-            message.contains("may still hold the store lock"),
-            "{message}"
-        );
-        install_stand_in(&install_dir, &installed_identity);
     }
 
     // Once unlocked, probing succeeds (the store is already at the compiled schema).
@@ -459,6 +439,24 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
     assert!(stderr.contains("upgrade admission refused"), "{stderr}");
     assert!(stderr.contains("cannot read store schema"), "{stderr}");
     assert!(stderr.contains("orbit doctor --deep"), "{stderr}");
+
+    // The probe refuses before the installed binary reports: with a
+    // non-reporting stand-in the corrupt store still refuses with the probe
+    // error instead of warning and allowing the open. Checking on the corrupt
+    // arm exercises the same pre-report refusal path without another busy wait.
+    install_non_reporting_stand_in(&install_dir);
+    let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
+        &env,
+        &global_root,
+        &workspace_root,
+    ) else {
+        panic!("probe must refuse before the installed binary reports compatibility");
+    };
+    let message = error.to_string();
+    assert!(message.contains("upgrade admission refused"), "{message}");
+    assert!(message.contains("cannot read store schema"), "{message}");
+    assert!(message.contains("orbit doctor --deep"), "{message}");
+    install_stand_in(&install_dir, &installed_identity);
 }
 
 /// Install an `orbit` stand-in that reports `identity` through

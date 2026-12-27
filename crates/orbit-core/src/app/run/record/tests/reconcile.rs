@@ -871,3 +871,86 @@ fn orphan_clause_uses_only_own_scope_and_detects_reboot() {
         }
     }
 }
+
+/// A receipt line crossing the 16 KiB head boundary in a log of at most
+/// 32 KiB is contiguous, so no separator may split it; in a longer log the
+/// skipped gap must still separate two partial records. Both shapes reach
+/// reconciliation through `show_job_run`, which quotes log receipts only
+/// when they parse and validate.
+#[test]
+fn worker_log_receipt_crossing_the_head_boundary_is_read() {
+    if run_isolated_test(std::any::type_name_of_val(
+        &worker_log_receipt_crossing_the_head_boundary_is_read,
+    )) {
+        return;
+    }
+    use crate::app::run::pipeline_worker_file_name;
+
+    const WINDOW: usize = 16 * 1024;
+    for crossing in [true, false] {
+        let label = if crossing { "crossing" } else { "separated" };
+        let (_root, runtime) = test_runtime();
+        let run = insert_pending_run(&runtime, "task_pr_pipeline");
+        let mut owner = spawn_process();
+        let running = mark_running(&runtime, &run, &owner);
+        let entered_at = Utc::now() - chrono::Duration::seconds(2);
+        let receipt = json!({
+            "run_id": run.run_id, "worker_pid": owner.id(),
+            "pid_start_time": running.pid_start_time, "parent_pid": null,
+            "parent_start_time": null, "entered_at": entered_at, "scope": null,
+            "returned_at": entered_at + chrono::Duration::seconds(1),
+            "error": null, "unwound": false
+        });
+        let receipt_line = format!("orbit pipeline worker lifetime: {receipt}\n");
+        let log = if crossing {
+            // The receipt starts 20 bytes before the boundary and ends
+            // after it; head and tail are contiguous, so it survives whole.
+            let mut log = "a".repeat(WINDOW - 21);
+            log.push('\n');
+            log.push_str(&receipt_line);
+            assert!(
+                log.len() > WINDOW && log.len() <= 2 * WINDOW,
+                "{label} log is {} bytes",
+                log.len()
+            );
+            log
+        } else {
+            // The receipt is split across the skipped gap; joining the
+            // halves would form a valid record, so they must stay apart.
+            let split = receipt_line.len() / 2;
+            let (first_half, second_half) = receipt_line.split_at(split);
+            let mut log = "a".repeat(WINDOW - 1 - first_half.len());
+            log.push('\n');
+            log.push_str(first_half);
+            assert_eq!(log.len(), WINDOW, "{label}");
+            log.push_str(&"b".repeat(200));
+            let tail_start = log.len();
+            log.push_str(second_half);
+            log.push_str(&"c".repeat(WINDOW - second_half.len() - 1));
+            log.push('\n');
+            assert_eq!(log.len(), tail_start + WINDOW, "{label}");
+            assert!(log.len() > 2 * WINDOW, "{label} log is {} bytes", log.len());
+            log
+        };
+        let logs = &runtime.base().paths().logs_dir;
+        std::fs::create_dir_all(logs).expect("logs");
+        let name = pipeline_worker_file_name(&run.run_id, ".worker.log").expect("log name");
+        std::fs::write(logs.join(name), log).expect("worker log");
+        owner.kill().expect("kill owner");
+        owner.wait().expect("reap owner");
+
+        let reconciled = app::run::show_job_run(&runtime, &run.run_id).expect("show run");
+        assert_eq!(reconciled.state, JobRunState::Interrupted, "{label}");
+        let clause = reconciled
+            .steps
+            .iter()
+            .filter_map(|step| step.error_message.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(
+            clause.contains("worker returned at"),
+            crossing,
+            "{label}: {clause}"
+        );
+    }
+}

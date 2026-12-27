@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::discover::explicit_root_source;
 use super::resolved::Resolved;
-use crate::command::operation::{BesideRunBroker, CommandMeta};
+use crate::command::operation::BesideRunBroker;
 
 /// How the root a command is aimed at stands to the run's roots.
 enum RootStanding {
@@ -36,7 +36,7 @@ pub(super) fn present(env: &Env) -> bool {
 /// Refuse a state-changing plain command beside a run's broker.
 pub(super) fn refuse_beside_run_broker(
     beside: &BesideRunBroker,
-    audit_meta: Option<&CommandMeta>,
+    command_path: &str,
     resolved: &Resolved,
     root_override: Option<&Path>,
     env: &Env,
@@ -44,9 +44,9 @@ pub(super) fn refuse_beside_run_broker(
     if !present(env) {
         return Ok(());
     }
-    let (tool, overlap) = match beside {
+    let (tool, reason, overlap) = match beside {
         BesideRunBroker::Reads | BesideRunBroker::Forwards => return Ok(()),
-        BesideRunBroker::Refused { tool } => {
+        BesideRunBroker::Refused { tool, reason } => {
             let overlap = match root_standing(resolved, root_override, env)? {
                 RootStanding::Apart => return Ok(()),
                 RootStanding::NotExplicit => String::new(),
@@ -60,17 +60,21 @@ pub(super) fn refuse_beside_run_broker(
                     run_root.display()
                 ),
             };
-            (tool.as_deref(), overlap)
+            (
+                tool.as_deref()
+                    .filter(|tool| orbit_core::app::tool::is_active_builtin_tool(tool)),
+                *reason,
+                overlap,
+            )
         }
-        BesideRunBroker::RefusedOnHost => (None, String::new()),
+        BesideRunBroker::RefusedOnHost => (None, None, String::new()),
     };
-    let command = audit_meta.map_or_else(
-        || "this command".to_string(),
-        |meta| match meta.subcommand.as_deref() {
-            Some(subcommand) => format!("`orbit {} {subcommand}`", meta.command),
-            None => format!("`orbit {}`", meta.command),
-        },
-    );
+    let command = if command_path.is_empty() {
+        "this command".to_string()
+    } else {
+        format!("`{command_path}`")
+    };
+    let reason = reason.map_or(String::new(), |reason| format!(" ({reason})"));
     let remedy = match (beside, tool) {
         (_, Some(tool)) => {
             let call = match orbit_types::tool::tool_family_of_operation(tool) {
@@ -91,8 +95,8 @@ pub(super) fn refuse_beside_run_broker(
             .to_string(),
     };
     Err(OrbitError::PolicyDenied(format!(
-        "{command} changes state, and this process runs inside an agent's run, whose host owns \
-         the stores: {remedy}{overlap}"
+        "{command} changes state{reason}, and this process runs inside an agent's run, whose \
+         host owns the stores: {remedy}{overlap}"
     )))
 }
 

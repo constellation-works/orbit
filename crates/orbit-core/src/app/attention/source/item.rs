@@ -1,13 +1,14 @@
 use orbit_common::governance::attention::cursor;
 use orbit_types::task::{DecisionGate, DecisionRequest, Task};
 use orbit_types::tool::{
-    AttentionDegraded, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-    AttentionTask, AttentionWorkspace,
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionDegraded, AttentionItem,
+    AttentionKind, AttentionNext, AttentionSeverity, AttentionTask, AttentionWorkspace,
 };
 use serde_json::{Value, json};
 
 use super::subject::{self, Subject};
 use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
+use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
 
 /// The task projection every attention item carries.
@@ -29,6 +30,7 @@ pub(in crate::app::attention) fn workspace_degraded(
     message: impl Into<String>,
 ) -> AttentionDegraded {
     AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("workspace:{}", workspace.id),
         kind: kind.into(),
         code: code.into(),
@@ -37,12 +39,44 @@ pub(in crate::app::attention) fn workspace_degraded(
     }
 }
 
-pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
-    let line = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= 240 {
-        line
+fn normalize_reason_line(source: &str) -> String {
+    source.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_reason_chars(line: &str, max_chars: usize) -> String {
+    if line.chars().count() <= max_chars {
+        line.to_string()
     } else {
-        line.chars().take(239).chain(['…']).collect()
+        line.chars()
+            .take(max_chars.saturating_sub(1))
+            .chain(['…'])
+            .collect()
+    }
+}
+
+pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
+    truncate_reason_chars(&normalize_reason_line(source), ATTENTION_REASON_MAX_CHARS)
+}
+
+pub(in crate::app::attention) fn attention_reason_full(source: &str) -> String {
+    truncate_reason_chars(
+        &normalize_reason_line(source),
+        ATTENTION_REASON_FULL_MAX_CHARS,
+    )
+}
+
+pub(in crate::app::attention) fn attention_reason_parts(source: &str) -> (String, Option<String>) {
+    let line = normalize_reason_line(source);
+    if line.chars().count() <= ATTENTION_REASON_MAX_CHARS {
+        (line, None)
+    } else {
+        (
+            truncate_reason_chars(&line, ATTENTION_REASON_MAX_CHARS),
+            Some(truncate_reason_chars(
+                &line,
+                ATTENTION_REASON_FULL_MAX_CHARS,
+            )),
+        )
     }
 }
 
@@ -92,6 +126,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
     };
     if let Some(request) = request {
         item.refs["decision_id"] = json!(request.id);
+        if request.awaits_operator() {
+            item.detail[DECISION_AWAITS_OPERATOR] = json!(true);
+        }
         if !request.wait_history.is_empty() {
             item.detail["wait_history"] = json!(request.wait_history);
         }
@@ -100,6 +137,9 @@ pub(in crate::app::attention) fn finalize_attention_item(
             state["act"] = json!(act);
         }
         state["decision_id"] = json!(request.id);
+        if matches!(item.kind, AttentionKind::Blocked | AttentionKind::PilotHold) {
+            item.cause.get_or_insert_default().decision_id = Some(request.id.clone());
+        }
         if item.kind == AttentionKind::ActFailed {
             // Answered: nothing expires and nothing is left to answer.
             let mut next =
@@ -110,6 +150,7 @@ pub(in crate::app::attention) fn finalize_attention_item(
             return item;
         }
         item.expires_at = Some(request.expires_at);
+        item.answers = subject::answer_records(request);
         let mut answers = subject::decision_answers(subject, request);
         if let Some(apply) = &request.plugin_apply {
             item.detail["plugin"] = json!(apply.plugin);

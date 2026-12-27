@@ -240,6 +240,68 @@ fn github_pr_state_refusal_suggests_number_for_pr_fields() {
     }
 }
 
+/// `github.run.logs` takes `job`, and `github.run.view` reports each job's
+/// numeric ID as `job_id`. A caller who passes `job_id` is pointed at `job`,
+/// and the refusal stays strict: `job_id` is not accepted in place of `job`.
+/// An unrelated field gets no `job` suggestion.
+#[test]
+fn github_run_logs_refusal_suggests_job_for_job_id() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "run-logs-job-hints"])
+        .assert()
+        .success();
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "github.run.logs",
+            "--input",
+            &json!({"run": "123", "job_id": "456"}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert_eq!(error["did_you_mean"], json!(["job"]), "{error}");
+    assert_eq!(
+        error["error"], "invalid input: unknown field 'job_id' (did you mean 'job'?)",
+        "{error}"
+    );
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "github.run.logs",
+            "--input",
+            &json!({"run": "123", "failed_only": true}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("invalid input: unknown field 'failed_only'. Valid values: run, job,"),
+        "{error}"
+    );
+}
+
 /// `orbit.task.list` refuses `all` by name and names the two routes that list
 /// every status. The CLI `--all` flag stays a deprecated no-op: the CLI strips
 /// it before the operation parses its input.

@@ -19,6 +19,12 @@ mod empty_as_null {
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Maximum character length of [`AttentionItem::reason`].
+pub const ATTENTION_REASON_MAX_CHARS: usize = 240;
+
+/// Maximum character length of [`AttentionItem::reason_full`].
+pub const ATTENTION_REASON_FULL_MAX_CHARS: usize = 2000;
+
 /// Closed vocabulary of attention source conditions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +204,21 @@ impl AttentionKind {
     }
 }
 
+/// Who the act that settles an item is waited from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionAwaits {
+    /// Settling it needs operator authority, a decision for the operator is
+    /// open on it, or a person must act outside Orbit. Also an item Orbit
+    /// cannot classify, and one from a host that does not say.
+    #[default]
+    Operator,
+    /// An agent or Orbit itself settles it.
+    Agent,
+    /// Someone holds it on purpose.
+    Held,
+}
+
 /// Severity in increasing order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,6 +359,64 @@ pub struct AttentionTask {
     pub title: String,
 }
 
+/// A task named as part of what an item waits for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionCauseTask {
+    /// The task's id.
+    pub task_id: String,
+    /// Its title, when the task is still open and its record can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The workspace that holds it, when that is another workspace of the
+    /// item's host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+}
+
+/// What a stopped task waits for, as its records say. A part with no record is
+/// absent, and no part comes from the words of a reason.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AttentionCause {
+    /// The kind of the blocker the implementer declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker_kind: Option<String>,
+    /// The task's unfinished dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<AttentionCauseTask>,
+    /// The task the pilot found this one to duplicate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<AttentionCauseTask>,
+    /// The open decision request on the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
+}
+
+impl AttentionCause {
+    /// `None` when no part is recorded.
+    pub fn recorded(self) -> Option<Self> {
+        let Self {
+            blocker_kind,
+            dependencies,
+            duplicate_of,
+            decision_id,
+        } = &self;
+        (blocker_kind.is_some()
+            || !dependencies.is_empty()
+            || duplicate_of.is_some()
+            || decision_id.is_some())
+        .then_some(self)
+    }
+}
+
+/// One answer of the decision request an item carries.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttentionAnswer {
+    /// The answer's id, as `orbit.decision.answer` takes it.
+    pub option_id: String,
+    /// Whether choosing it changes anything beyond recording the answer.
+    pub changes: bool,
+}
+
 /// One currently actionable source condition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionItem {
@@ -345,6 +424,9 @@ pub struct AttentionItem {
     pub id: String,
     /// Source condition.
     pub kind: AttentionKind,
+    /// Who it waits for.
+    #[serde(default)]
+    pub awaits: AttentionAwaits,
     /// Derived urgency.
     pub severity: AttentionSeverity,
     /// Authoritative workspace.
@@ -364,10 +446,23 @@ pub struct AttentionItem {
     /// Attached decision expiration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// Bounded one-line quotation of the source.
+    /// Bounded one-line quotation of the source (at most
+    /// [`ATTENTION_REASON_MAX_CHARS`] characters).
     pub reason: String,
+    /// Full bounded quotation of the source (at most
+    /// [`ATTENTION_REASON_FULL_MAX_CHARS`] characters) when the source exceeds
+    /// [`Self::reason`]'s limit; omitted when [`Self::reason`] already holds
+    /// the complete text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_full: Option<String>,
     /// Bounded kind-specific context.
     pub detail: Value,
+    /// What a `blocked` or `pilot_hold` task waits for, where recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<AttentionCause>,
+    /// The answers of the item's open request, recommended first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AttentionAnswer>,
     /// Suggested resolution.
     pub next: AttentionNext,
     /// Material-state digest, excluding elapsed time.
@@ -383,6 +478,9 @@ pub struct AttentionDegraded {
     pub kind: String,
     /// Stable degradation code.
     pub code: String,
+    /// Whose items could be missing from the read.
+    #[serde(default)]
+    pub awaits: AttentionAwaits,
     /// Source error or capability explanation.
     pub message: String,
     /// Stable subject identity within `(scope, kind, code)` when a source

@@ -111,8 +111,7 @@ pub(super) fn resumed_recovery(
                 | JobRunState::Failed
                 | JobRunState::Timeout
                 | JobRunState::Cancelled
-        ) || parent.finished_at.is_none()
-            || run_owner_liveness(&parent) != RunOwnerLiveness::Stopped
+        ) || !run_finished_and_owner_stopped(&parent)
         {
             return Err(refuse("resume lineage contains an active or unsettled run"));
         }

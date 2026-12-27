@@ -9,15 +9,16 @@ import textwrap
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 SCRIPTS = Path(__file__).resolve().parent
 CHECKER = SCRIPTS / "check-too-many-arguments.py"
 
 
 class TooManyArgumentsRatchetTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="too-many-args-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="too-many-args-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.baseline = self.root / "scripts" / "architecture/too-many-arguments-baseline.json"

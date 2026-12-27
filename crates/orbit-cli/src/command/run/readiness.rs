@@ -35,7 +35,7 @@ pub struct ReadinessCommand {
     /// Leaf concurrency to evaluate (default: the live drain's ceiling, else 5)
     #[arg(long, value_name = "N")]
     pub concurrency: Option<u32>,
-    /// Maximum tasks to explain, including an explicit selection (1-500).
+    /// Most tasks to explain, selected ones included (1-500).
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_name = "N")]
     pub limit: usize,
     /// Evaluate as if the drain were restricted to these configured crews

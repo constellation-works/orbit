@@ -10,13 +10,14 @@ use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Map, Value, json};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::preflight::{Preflight, tool_call};
 use super::render::{Render, render};
-use crate::command::task::TaskInvocation;
-use crate::command::task::TaskSubcommand;
+use crate::command::task::operation::{
+    declared_write_model, prepare_artifact_put_input, remote_update_input, trimmed_identity,
+};
+use crate::command::task::{TaskInvocation, TaskSubcommand};
 use crate::command::{Cli, Commands};
 
 /// One tool call a command reduces to, and how its answer renders.
@@ -39,40 +40,14 @@ pub(crate) fn caller_authority(env: &Env) -> McpSessionAuthority {
     }
 }
 
-/// A non-empty identity value, trimmed.
-fn trimmed_identity(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
 /// The `model` a tool input already declares, if any.
 pub(super) fn input_declared_model(input: &Value) -> Option<String> {
     trimmed_identity(input.get("model").and_then(Value::as_str))
 }
 
-/// The model a routed `orbit tool run` declares, in the local path's order:
-/// the tool input's own `model` first, then `--model`, then the deprecated
-/// `--agent`, then `ORBIT_AGENT_MODEL`, then `ORBIT_AGENT_NAME`. Only one
-/// value is ever forwarded, so an input `model` is never duplicated by a
-/// conflicting flag value.
-fn declared_tool_run_model(
-    agent: Option<&str>,
-    model: Option<&str>,
-    input: &Value,
-    env: &Env,
-) -> Option<String> {
-    input_declared_model(input)
-        .or_else(|| trimmed_identity(model))
-        .or_else(|| trimmed_identity(agent))
-        .or_else(|| trimmed_identity(env.orbit_agent_model().and_then(OsStr::to_str)))
-        .or_else(|| trimmed_identity(env.orbit_agent_name().and_then(OsStr::to_str)))
-}
-
-/// Carry a routed `orbit tool run`'s declared model in its forwarded input,
-/// as the tool boundary's one identity key. An input that already declares
-/// a model is forwarded unchanged.
+/// Carry a routed call's declared model in its forwarded input, as the tool
+/// boundary's one identity key. An input that already declares a model is
+/// forwarded unchanged.
 pub(super) fn carry_declared_model(
     agent: Option<&str>,
     model: Option<&str>,
@@ -82,7 +57,7 @@ pub(super) fn carry_declared_model(
     if input_declared_model(input).is_some() {
         return;
     }
-    let Some(declared) = declared_tool_run_model(agent, model, input, env) else {
+    let Some(declared) = declared_write_model(agent, model, env) else {
         return;
     };
     if let Some(object) = input.as_object_mut() {
@@ -122,11 +97,7 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
         }
         Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
             let mut input = Value::Object(decision.command.input.clone());
-            let model = input
-                .get("model")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            carry_declared_model(None, model.as_deref(), &mut input, env);
+            carry_declared_model(None, None, &mut input, env);
             Ok(RoutedCall {
                 name: decision.command.spec.tool_name.into(),
                 input,
@@ -195,23 +166,12 @@ fn task_call(
                 }
                 TaskVerb::Update => RoutedCall {
                     name: invocation.spec.tool_name.into(),
-                    input: crate::command::task::operation::remote_update_input(
-                        &invocation.input,
-                        &holder.ssh,
-                        env,
-                    )?,
+                    input: remote_update_input(&invocation.input, &holder.ssh, env)?,
                     render: Render::TaskWrite { verb: "Updated" },
                 },
                 TaskVerb::ArtifactPut => {
                     let mut input = invocation.input.clone();
-                    input.shift_remove("host");
-                    let model = input
-                        .get("model")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned);
-                    if let (_, Some(model)) = crate::command::task::mutation_identity(model, env) {
-                        input.insert("model".into(), json!(model));
-                    }
+                    prepare_artifact_put_input(&mut input, env);
                     let cwd = std::env::current_dir()?;
                     RoutedCall {
                         name: invocation.spec.tool_name.into(),

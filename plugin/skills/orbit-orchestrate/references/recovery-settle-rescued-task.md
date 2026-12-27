@@ -195,7 +195,8 @@ Revoked authority observes no evidence: any unmet or partial criterion
 
 If the landing only stopped, settlement reads the owed `merged`,
 `required_checks` and `bubblewrap_tests` fresh, and an operator's approval of
-the handoff accepts its shortfall. A refusal names what still holds.
+the handoff accepts its readable shortfall. A refusal names what still
+holds.
 
 When the hold cannot clear, recover the claim instead: `orbit task recover-claim <claim-id> --phase
 handed_off --status done --reason <reason> --request <key>` accepts the

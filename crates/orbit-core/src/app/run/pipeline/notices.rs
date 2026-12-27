@@ -1,4 +1,5 @@
-//! What a drain start or a ship submission reports while it still proceeds.
+//! What a drain start, a ship submission or a job start reports while it still
+//! proceeds.
 //!
 //! None of these refuses the submission. Each one names a condition the run
 //! would otherwise hit without a sign: a host throttle holding its waves
@@ -35,6 +36,9 @@ pub enum SubmissionKind {
     /// A ship run. `explicit` when it names its tasks: discovery is refused
     /// while the host is throttled, so only an explicit selection warns.
     Ship { explicit: bool },
+    /// A catalog or direct-path job start. Carries only missing-environment
+    /// warnings (`execution.env.pass` and `[crews.<name>] env`).
+    Job,
 }
 
 impl SubmissionKind {
@@ -102,25 +106,34 @@ impl SubmissionNotices {
             .collect()
     }
 
+    /// Add the notices to a JSON object map: `warning` and `note` (one per
+    /// line), plus the structured `validation_env_warning` and, for a drain,
+    /// `resource_throttle`. Absent notices add no key.
+    pub fn insert_into_map(&self, receipt: &mut serde_json::Map<String, Value>) {
+        if self.kind.is_drain()
+            && let Some(throttle) = &self.resource_throttle
+        {
+            receipt.insert("resource_throttle".into(), json!(throttle));
+        }
+        if let Some(warning) = &self.validation_env_warning {
+            receipt.insert("validation_env_warning".into(), json!(warning));
+        }
+        let warnings = self.warnings();
+        if !warnings.is_empty() {
+            receipt.insert("warning".into(), json!(warnings.join("\n")));
+        }
+        let notes = self.notes();
+        if !notes.is_empty() {
+            receipt.insert("note".into(), json!(notes.join("\n")));
+        }
+    }
+
     /// Add the notices to a JSON submission receipt: `warning` and `note`
     /// (one per line), plus the structured `validation_env_warning` and, for
     /// a drain, `resource_throttle`. Absent notices add no key.
     pub fn insert_into(&self, receipt: &mut Value) {
-        if self.kind.is_drain()
-            && let Some(throttle) = &self.resource_throttle
-        {
-            receipt["resource_throttle"] = json!(throttle);
-        }
-        if let Some(warning) = &self.validation_env_warning {
-            receipt["validation_env_warning"] = json!(warning);
-        }
-        let warnings = self.warnings();
-        if !warnings.is_empty() {
-            receipt["warning"] = json!(warnings.join("\n"));
-        }
-        let notes = self.notes();
-        if !notes.is_empty() {
-            receipt["note"] = json!(notes.join("\n"));
+        if let Some(map) = receipt.as_object_mut() {
+            self.insert_into_map(map);
         }
     }
 
@@ -139,9 +152,10 @@ pub fn submission_notices(rt: &Run, kind: SubmissionKind) -> SubmissionNotices {
     let throttled = match kind {
         SubmissionKind::Ship { explicit } => explicit,
         SubmissionKind::Drain | SubmissionKind::PullDrain => true,
+        SubmissionKind::Job => false,
     };
     let on_macos = crate::runtime::host_os(rt.base()) == Some(orbit_types::task::HostOs::Macos);
-    let worker_containment_note = on_macos.then(|| {
+    let worker_containment_note = (kind != SubmissionKind::Job && on_macos).then(|| {
         if rt.base().settings().worker_containment().is_enabled() {
             "Worker containment: watchdog (1s polling), without kernel enforcement; strict requires kernel containment."
                 .to_string()
@@ -154,7 +168,9 @@ pub fn submission_notices(rt: &Run, kind: SubmissionKind) -> SubmissionNotices {
         resource_throttle: throttled
             .then(|| JobDrain(rt).admission_throttle())
             .flatten(),
-        validation_env_warning: rt.base().validation_env_preflight_warning(),
+        validation_env_warning: (kind != SubmissionKind::Job)
+            .then(|| rt.base().validation_env_preflight_warning())
+            .flatten(),
         host_os_backlog_warning: (kind == SubmissionKind::Drain)
             .then(|| task::host_os_backlog_warning(rt))
             .flatten(),

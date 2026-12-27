@@ -314,6 +314,8 @@ fn knowledge_summary_counts_runs_without_metrics() {
         "figure_coverage::knowledge_summary_counts_runs_without_metrics",
         || {
             let fixture = Fixture::new();
+            let server = fixture.server(false);
+            let read = || json_ok(server.get(&format!("/api/metrics/knowledge?{WS}")));
             let metrics = |pack: bool, ratio: Option<f64>| KnowledgeRunMetrics {
                 raw_read_token_baseline: 0,
                 knowledge_pack_tokens: None,
@@ -325,17 +327,21 @@ fn knowledge_summary_counts_runs_without_metrics() {
                 total_llm_input_tokens: 10,
             };
             for (id, recorded) in [
-                ("pack", Some(metrics(true, Some(0.5)))),
                 ("fallback", Some(metrics(false, None))),
                 ("unmeasured", None),
+                ("pack", Some(metrics(true, Some(0.5)))),
             ] {
+                if id == "pack" {
+                    let savings = &read()["total_llm_input_tokens"]["estimated_savings"];
+                    assert!(savings.is_null(), "no pack run to compare: {savings}");
+                }
                 let mut run = fixture.seed_run(id, "knowledge", JobRunState::Success);
                 run.finished_at = Some(Utc::now());
                 run.knowledge_metrics = recorded;
                 fixture.save_run(&run);
             }
-            let server = fixture.server(false);
-            let summary = json_ok(server.get(&format!("/api/metrics/knowledge?{WS}")));
+            let summary = read();
+            assert_eq!(summary["total_llm_input_tokens"]["estimated_savings"], 0.0);
             let coverage = &summary["coverage"];
             assert_reconciles(&coverage["runs"], 2);
             assert_eq!(coverage["runs"]["population"], 3);

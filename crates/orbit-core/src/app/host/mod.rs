@@ -69,8 +69,8 @@ pub use orbit_runtime::enable_github_quota_guard;
 /// The live probe of a remote host, implemented above this crate.
 pub trait Probe: Send + Sync {
     /// `target`'s row: its stored fields, joined with what a live probe from
-    /// `caller_machine_id` reports when `probe` is set.
-    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str, probe: bool) -> HostRow;
+    /// `caller_machine_id` reports.
+    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow;
 
     /// Probe a peer within Doctor's shorter reporting budget.
     fn doctor_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow;

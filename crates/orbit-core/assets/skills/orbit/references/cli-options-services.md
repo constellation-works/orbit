@@ -24,6 +24,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
   values as `orbit mcp serve --toolset`, such as `experiments`, `analytics`, `decision-channel`, `notice`, or `all`.
   Replaces the `machine.mcp.toolsets` host config for this listener.
 - `serve --mode <MODE>`: Run as a client to other Orbit servers instead of serving this machine.
+- `serve --operator`: Serve the operator profile with operator authority for governed operations.
 
 ## `orbit plugin`
 

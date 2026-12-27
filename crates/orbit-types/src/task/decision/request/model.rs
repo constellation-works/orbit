@@ -572,12 +572,17 @@ pub struct DecisionRequest {
     /// Id of the answer the raiser recommends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<String>,
-    /// The exact act that unblocks the task, when no option
-    /// can: the request then carries one "Done — requeue" answer, or only a
-    /// `dismiss` answer when a requeue cannot apply (a run held on a forge
-    /// observation, which the action resumes).
+    /// The act that unblocks the task, when no option can, in words a person
+    /// without a shell can follow: the request then carries one "Done —
+    /// requeue" answer, or only a `dismiss` answer when a requeue cannot
+    /// apply (a run held on a forge observation, which the action resumes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_action: Option<String>,
+    /// The exact finding and route behind `summary` and `human_action`, with
+    /// run ids, internal checks and commands, for an operator at a shell.
+    /// Surfaces keep it behind the request's details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_detail: Option<String>,
     /// The authority needed for the act named by final recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<crate::workflow::FinalRecoveryAct>,
@@ -713,6 +718,7 @@ impl DecisionRequest {
             summary: None,
             recommended: None,
             human_action: None,
+            operator_detail: None,
             act: None,
             wait_history: Vec::new(),
             topic: None,
@@ -792,6 +798,12 @@ impl DecisionRequest {
     /// This request carrying the exact action only a human outside Orbit can take.
     pub fn with_human_action(mut self, human_action: String) -> Self {
         self.human_action = Some(human_action);
+        self
+    }
+
+    /// This request carrying the technical text its plain words stand for.
+    pub fn with_operator_detail(mut self, operator_detail: String) -> Self {
+        self.operator_detail = Some(operator_detail);
         self
     }
 

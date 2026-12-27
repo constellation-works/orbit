@@ -646,8 +646,17 @@ tool.** Every migrated verb executes by `run_tool`, including the CLI-only ones,
 which are tools with `mcp_scope: None` (`orbit.task.lint` is one). For nouns
 whose CLI called core services directly (auto-task, task, and later routine and
 workflow run) this is a behaviour change, not a refactor: capability
-resolution, audit rows, attribution (`mutation_identity` versus the `model`
-parameter) and write screening move to the tool path. The measured differences
+resolution, audit rows, attribution (the tool path reads the `model` parameter)
+and write screening move to the tool path. For CLI writes whose input omits a
+non-empty `model`, `declared_write_model` in
+[command/task/operation.rs](../../../crates/orbit-cli/src/command/task/operation.rs)
+resolves the declared identity (explicit `model`, then `agent`, then
+`ORBIT_AGENT_MODEL`, then `ORBIT_AGENT_NAME`): `insert_declared_model` writes
+it as `model` for task writes (from the environment), and
+`carry_declared_model` in
+[host_route/request.rs](../../../crates/orbit-cli/src/command/host_route/request.rs)
+does the same for other routed calls (passing explicit flags when present).
+The measured differences
 for auto-task and the task reads are in
 [Migrated CLI verbs execute through the tool path](./4_decisions.md#migrated-cli-verbs-execute-through-the-tool-path).
 

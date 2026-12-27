@@ -26,7 +26,7 @@ use crate::executor::automation::vcs::delivery::unmet_criteria::{
     require_bubblewrap_before_merge,
 };
 use crate::executor::automation::vcs::delivery::{
-    MergeBaseRefusal, confirm_merge_base, draft_recovery, resolve_permitted_merge,
+    LostBaseRead, MergeBaseRefusal, confirm_merge_base, draft_recovery, resolve_permitted_merge,
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::PR_MERGE_ATTRIBUTION_FIELD;
@@ -206,24 +206,17 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     /// sweep reads. After a rerun or branch update of unknown outcome the pass is
     /// not retried and a transport failure holds here.
     ///
-    /// Every other refusal, including a permanent read refusal, stops as
-    /// `delivery_evidence_stale`; a moved base needs a fresh landing, not a
-    /// repair of the candidate.
+    /// A reread stopped by the expired landing deadline holds as
+    /// `delivery_completion_budget_expired`. Every other refusal, including a
+    /// permanent read refusal, stops as `delivery_evidence_stale`; a moved base
+    /// needs a fresh landing, not a repair of the candidate.
     fn refuse_merge_base(&self, refusal: MergeBaseRefusal) -> Result<OrbitError, OrbitError> {
-        let (detail, error) = match refusal {
-            MergeBaseRefusal::Unread { detail, error }
-                if transport_failure(&error) || quota_failure(&error).is_some() =>
-            {
-                (detail, error)
-            }
-            refusal => {
-                return match OrbitError::from(refusal) {
-                    OrbitError::DeliveryRefused {
-                        refusal, message, ..
-                    } => self.hold(false, refusal, &message),
-                    other => Ok(other),
-                };
-            }
+        let LostBaseRead { detail, error } = match refusal.into_lost_read() {
+            Ok(lost) => lost,
+            Err(OrbitError::DeliveryRefused {
+                refusal, message, ..
+            }) => return self.hold(false, refusal, &message),
+            Err(other) => return Ok(other),
         };
         let unread = operations::carry_class(&error, OrbitError::Execution(detail.clone()));
         // Settlement does not hold a transport failure that follows a rerun or

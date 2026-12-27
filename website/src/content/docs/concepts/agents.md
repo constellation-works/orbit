@@ -218,7 +218,8 @@ two modes:
 
 - **Allowlist** (`tools`): only the listed tools are callable.
 - **Deny** (`tool_disallow_list`): every registered agent-facing tool is
-  callable except the listed ones. The shipped agent activities use this mode.
+  callable except the listed ones. Most shipped agent activities use this
+  mode; the read-only act council member uses an allowlist.
 
 ```yaml
 spec:
@@ -246,6 +247,18 @@ the shipped executors.
 | macOS | `sandbox-exec` | Applies the profile. If `sandbox-exec` is missing, dispatch fails unless the executor sets `allow_fallback: true`. If it exists but cannot apply the profile (exit 71, `sandbox_apply: Operation not permitted`), the run fails and no fallback applies. |
 | Linux | Bubblewrap (`bwrap`) | Confines writes to the profile and hides well-known credential locations such as `~/.ssh` and `~/.aws`. Other host reads and network access stay open. If `bwrap` is missing or its probe fails, dispatch fails unless the executor sets `allow_fallback: true`. |
 | Other | None | Release binaries ship for macOS and Linux only (x64 and arm64). A source build elsewhere seeds its executors with no OS sandbox; process supervision and tool policy still apply. |
+
+Two host layouts also make Orbit refuse a sandboxed run:
+
+- The canonical (symlink-resolved) path of Orbit's global data folder
+  (`~/.orbit` by default) is longer than 54 bytes on macOS or 58 bytes on
+  Linux. Each run's plugin broker socket lives under that folder, and a
+  symlink to a shorter path does not help because the resolved path is
+  measured. Shorten the canonical `$HOME` path, or pin a single-root layout
+  with `--root <short-path>`, whose canonical path must also be short.
+  Setting `ORBIT_ROOT` does not avoid the limit.
+- On Linux, a hidden file or folder, or a mount inside it, can also be reached
+  through another mount.
 
 The `local-shell` executor declares no sandbox on any platform. For the Linux
 prerequisites, see

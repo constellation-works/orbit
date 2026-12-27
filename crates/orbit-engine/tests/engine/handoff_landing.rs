@@ -433,6 +433,13 @@ struct ForgeState {
     gates: VecDeque<Value>,
     /// Scripted transient `pr.required_checks` read failures remaining [ORB-29163].
     required_check_transients: u32,
+    /// The 1-based GraphQL `pr.required_checks` read that answers as a
+    /// completion-budget expiry, as the production deadline produces it.
+    budget_expired_graphql_read: Option<u32>,
+    /// The 1-based policy-only `pr.required_checks` read answering likewise.
+    budget_expired_policy_read: Option<u32>,
+    required_graphql_reads: u32,
+    required_policy_reads: u32,
     /// Scripted transient `pr.merge_capabilities` read failures remaining.
     merge_capabilities_transients: u32,
     bubblewrap: VecDeque<Result<Option<orbit_types::workflow::ObservedEvidence>, String>>,
@@ -721,8 +728,18 @@ impl_test_host! {
                     };
                     Ok(json!({"pull_request": pr}))
                 }
-                "pr.required_checks" if input["policy_rest_only"] == true => Ok(no_branch_policy()),
+                "pr.required_checks" if input["policy_rest_only"] == true => {
+                    s.required_policy_reads += 1;
+                    if s.budget_expired_policy_read == Some(s.required_policy_reads) {
+                        return Err(budget_expired());
+                    }
+                    Ok(no_branch_policy())
+                }
                 "pr.required_checks" => {
+                    s.required_graphql_reads += 1;
+                    if s.budget_expired_graphql_read == Some(s.required_graphql_reads) {
+                        return Err(budget_expired());
+                    }
                     if s.required_check_transients > 0 {
                         s.required_check_transients -= 1;
                         return Err(OrbitError::PrivateVcs(Box::new(
@@ -1140,6 +1157,17 @@ impl_test_host! {
 /// protection gate: both sources read, and GitHub answered protection 404.
 fn no_branch_policy() -> Value {
     json!({"effective_rules": [], "classic_protection": {"absent": true}})
+}
+
+/// The typed error a deadline-bounded read answers when the landing budget
+/// expires before or during it, as `Deadline::execute_accepting` produces.
+fn budget_expired() -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::CompletionBudgetExpired,
+        message: "workflow prerequisite evidence is unavailable (completion deadline expired)"
+            .into(),
+    }
 }
 
 /// A head-bound read reports the pull request's base and its tip, as GitHub
@@ -3862,6 +3890,7 @@ scenario_family! {
         bubblewrap_partial_lands_when_second_artifact_read_fails,
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
         a_base_that_moves_before_the_owner_merge_refuses_it,
+        a_final_base_read_deadline_expiry_holds_budget_expired_not_stale,
 }
 
 /// The owner's merge rereads the base the verdict judged. A retarget or a
@@ -3898,6 +3927,62 @@ fn a_base_that_moves_before_the_owner_merge_refuses_it() {
                 .any(|step| matches!(step, PublishIntent { .. })),
             "{moved}: no merge intent"
         );
+    }
+}
+
+/// The owner's final base rereads carry the landing deadline: expiry during
+/// either one holds as `delivery_completion_budget_expired`, with no merge
+/// intent and no merge request, never as stale evidence. The verdict reads
+/// are the first GraphQL and policy reads; the rereads are the second each.
+fn a_final_base_read_deadline_expiry_holds_budget_expired_not_stale() {
+    for (case, needle) in [
+        ("base reread", "base could not be read again"),
+        ("policy reread", "base policy could not be read again"),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        forge.with_state(|s| {
+            if case == "base reread" {
+                s.budget_expired_graphql_read = Some(2);
+            } else {
+                s.budget_expired_policy_read = Some(2);
+            }
+        });
+        let (result, waits) = land_poll(&forge, 30, 5);
+        let error = result.expect_err(case);
+        assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::CompletionBudgetExpired,
+                    ..
+                }
+            ),
+            "{case}: expected CompletionBudgetExpired hold, got {error:?}"
+        );
+        assert_contains(
+            &error.to_string(),
+            &[
+                "delivery_completion_budget_expired",
+                needle,
+                "no merge was sent",
+            ],
+            case,
+        );
+        assert!(
+            !error.to_string().contains("delivery_evidence_stale"),
+            "{case}: {error}"
+        );
+        assert!(waits.is_empty(), "{case}: expiry refuses without repolling");
+        forge.assert_sent("pr.merge", 0, case);
+        assert!(
+            !forge
+                .steps()
+                .iter()
+                .any(|step| matches!(step, PublishIntent { .. })),
+            "{case}: no merge intent"
+        );
+        forge.assert_step(STOP, case);
     }
 }
 

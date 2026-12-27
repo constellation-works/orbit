@@ -18,6 +18,7 @@ import {
   postJson,
   pushScopedHash,
   statusPill,
+  refusalText,
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 import {
@@ -25,6 +26,7 @@ import {
   actOutcomeNotice,
   buildActAccount,
   buildActRows,
+  buildDecisionDetails,
   requestHasActs,
 } from './decision-act.js';
 
@@ -45,6 +47,8 @@ const decisionLoads = new Map();
 const decisionAnswering = new Set();
 // Last decision answer outcome or refusal keyed by `<item.id>:<decision_id>`.
 const decisionOutcomes = new Map();
+// Typed notes, so a redrawn card still holds one until its answer is accepted.
+const decisionNotes = new Map();
 
 export function resetAttentionActionState() {
   activePresses.clear();
@@ -52,6 +56,12 @@ export function resetAttentionActionState() {
   decisionLoads.clear();
   decisionAnswering.clear();
   decisionOutcomes.clear();
+  decisionNotes.clear();
+}
+
+/// Whether a press of the item's next step is under way.
+export function isNextPressActive(item) {
+  return activePresses.has(pressKey(item, null));
 }
 
 export function clearDecisionCardCache() {
@@ -157,7 +167,8 @@ function itemEndpoint(item, route, extraParams = {}) {
   return { url: qs ? `${path}?${qs}` : path, refusal: target.refusal };
 }
 
-function linkHostFor(item) {
+/// The host to name in a link to the item's records; null is the serving host.
+export function linkHostFor(item) {
   const hostId = item?.host?.machine_id || "";
   const hostName = item?.host?.name || "";
   const registered = findRegisteredHost(hostId) || findRegisteredHost(hostName);
@@ -169,7 +180,8 @@ function linkHostFor(item) {
   return getHost();
 }
 
-function bindScopedNavLink(link, hash, item) {
+/// Point `link` at `hash` in the item's own host and workspace.
+export function bindItemNavLink(link, hash, item) {
   const host = linkHostFor(item);
   const workspace = item?.workspace?.id || null;
   const params = new URLSearchParams();
@@ -192,11 +204,6 @@ function pressKey(item, alsoIndex) {
 
 function decisionKey(item, decisionId) {
   return `${item.id}:${decisionId}`;
-}
-
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
 }
 
 /// Read the §3.1 card for `item`'s next step (or `also` alternative), open the
@@ -222,7 +229,7 @@ async function pressNext(item, alsoIndex, hooks) {
   const settle = (outcome) => {
     activePresses.delete(key);
     if (outcome) pressOutcomes.set(key, outcome);
-    hooks.keepSelected(item.id);
+    hooks.keepSelected(item.id, Boolean(outcome));
     hooks.redrawDetail();
   };
   let shown;
@@ -234,7 +241,8 @@ async function pressNext(item, alsoIndex, hooks) {
   }
   if (!visit.isCurrent()) return;
   const ref = primaryRef(item);
-  const title = ref ? `Run ${item.kind} action for ${ref.value}?` : `Run ${item.kind} action?`;
+  const title = hooks.pressTitle?.(item, alsoIndex)
+    || (ref ? `Run ${item.kind} action for ${ref.value}?` : `Run ${item.kind} action?`);
   const confirmed = await confirmActPress({ title, shown });
   if (!visit.isCurrent()) return;
   if (!confirmed) {
@@ -313,11 +321,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
     if (!visit.isCurrent()) return;
     const answered = response?.request || null;
     decisionAnswering.delete(key);
+    decisionNotes.delete(key);
     decisionLoads.set(key, answered ? { state: "loaded", request: answered } : { state: "answered" });
+    const label = (request.answers || []).find((option) => option.id === answerId)?.label;
     decisionOutcomes.set(key, {
       state: "applied",
       request: answered,
-      text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with option ${answerId}`,
+      text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with ${label ? `“${label}”` : `option ${answerId}`}`,
     });
     hooks.redrawDetail();
     hooks.refresh();
@@ -346,6 +356,13 @@ function decisionOutcomeNode(key, outcome, hooks) {
   const wrap = el("div", { class: "attention-decision-outcome" }, children);
   wrap.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
   return wrap;
+}
+
+/// Whether the only answer of a request over a stopped task changes nothing: it
+/// carries neither an option nor a call, which Orbit applies as "keep it stopped".
+function keepsTaskStopped(request) {
+  const answers = Array.isArray(request.answers) ? request.answers : [];
+  return request.gate === "block_triage" && answers.length === 1 && !answers[0].option && !answers[0].acts?.length;
 }
 
 function decisionCardSection(item, decisionId, hooks) {
@@ -387,6 +404,12 @@ function decisionCardSection(item, decisionId, hooks) {
   }
 
   const card = el("div", { class: "decision-fields" });
+  const details = buildDecisionDetails(request);
+  const finish = () => {
+    if (details) card.appendChild(details);
+    section.appendChild(card);
+    return section;
+  };
   const hasActs = requestHasActs(request);
   if (!hasActs && request.summary) {
     card.appendChild(el("p", { class: "decision-summary", text: request.summary }));
@@ -423,9 +446,10 @@ function decisionCardSection(item, decisionId, hooks) {
     if (!request.human_action) {
       card.appendChild(el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
     }
-    section.appendChild(card);
-    return section;
+    return finish();
   }
+
+  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) return finish();
 
   const target = resolveItemTarget(item);
   const disabled = Boolean(target.refusal) || target.prefix === null || decisionAnswering.has(key);
@@ -435,6 +459,8 @@ function decisionCardSection(item, decisionId, hooks) {
     "aria-label": "Note recorded with the answer",
   });
   note.placeholder = "note / evidence (optional)";
+  note.value = decisionNotes.get(key) || "";
+  note.addEventListener("input", () => decisionNotes.set(key, note.value));
   card.appendChild(note);
 
   const list = el("div", { class: hasActs ? "decision-answers decision-act-answers" : "decision-answers" });
@@ -482,8 +508,7 @@ function decisionCardSection(item, decisionId, hooks) {
     }
   }
   card.appendChild(list);
-  section.appendChild(card);
-  return section;
+  return finish();
 }
 
 function outcomeNode(key, outcome, hooks) {
@@ -500,29 +525,33 @@ function outcomeNode(key, outcome, hooks) {
   return node;
 }
 
+/// The button that makes the item's next step (or its `also` alternative):
+/// reads the card, asks, and on Run makes the call once as the operator.
+export function buildNextPressButton(item, next, alsoIndex, hooks, { label = "Run", className = "" } = {}) {
+  const target = resolveItemTarget(item);
+  const busy = activePresses.has(pressKey(item, alsoIndex));
+  const run = el("button", {
+    class: className || (alsoIndex == null ? "action ship attention-run" : "doctor-run"),
+    type: "button",
+    text: busy ? "Running…" : label,
+    "aria-description": target.refusal
+      ? `Run — ${target.refusal}`
+      : `Show the ${next.tool} call this step makes, then make it as the operator`,
+  });
+  run.disabled = busy || Boolean(target.refusal) || target.prefix === null;
+  run.addEventListener("click", () => { void pressNext(item, alsoIndex, hooks); });
+  return run;
+}
+
 function nextActionBlock(item, next, alsoIndex, hooks) {
   const key = pressKey(item, alsoIndex);
-  const write = isWriteNext(next);
-  const target = resolveItemTarget(item);
-  const busy = activePresses.has(key);
   const controls = [];
 
   if (next.command) {
     controls.push(el("code", { text: next.command }));
   }
-  if (write) {
-    const disabled = busy || Boolean(target.refusal) || target.prefix === null;
-    const run = el("button", {
-      class: alsoIndex == null ? "action ship attention-run" : "doctor-run",
-      type: "button",
-      text: busy ? "Running…" : "Run",
-      "aria-description": target.refusal
-        ? `Run — ${target.refusal}`
-        : `Show the ${next.tool} call this step makes, then make it as the operator`,
-    });
-    run.disabled = disabled;
-    run.addEventListener("click", () => { void pressNext(item, alsoIndex, hooks); });
-    controls.push(run);
+  if (isWriteNext(next)) {
+    controls.push(buildNextPressButton(item, next, alsoIndex, hooks, { label: hooks.pressLabel?.(next) }));
   } else if (next.command) {
     const copy = el("button", {
       class: "doctor-copy",
@@ -558,7 +587,7 @@ function subjectLinks(item) {
   if (typeof refs.task_id === "string" && refs.task_id.trim()) {
     const id = refs.task_id.trim();
     const a = el("a", { class: "attention-link mono", text: id });
-    bindScopedNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
+    bindItemNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
     links.push(a);
   }
   if (typeof refs.run_id === "string" && refs.run_id.trim()) {
@@ -571,7 +600,7 @@ function subjectLinks(item) {
     const id = refs.decision_id.trim();
     if (typeof refs.task_id === "string" && refs.task_id.trim()) {
       const a = el("a", { class: "attention-link mono", text: id });
-      bindScopedNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
+      bindItemNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
       links.push(a);
     } else {
       links.push(el("span", { class: "mono attention-ref-plain", text: id }));
@@ -580,28 +609,28 @@ function subjectLinks(item) {
   if (typeof refs.notice_id === "string" && refs.notice_id.trim()) {
     const id = refs.notice_id.trim();
     const a = el("a", { class: "attention-link mono", text: id });
-    bindScopedNavLink(a, "#tasks?dock=notices", item);
+    bindItemNavLink(a, "#tasks?dock=notices", item);
     links.push(a);
   }
   if (typeof refs.friction_id === "string" && refs.friction_id.trim()) {
     const id = refs.friction_id.trim();
     const a = el("a", { class: "attention-link mono", text: id });
-    bindScopedNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
+    bindItemNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
     links.push(a);
   }
   if (typeof refs.routine === "string" && refs.routine.trim()) {
     const a = el("a", { class: "attention-link mono", text: refs.routine.trim() });
-    bindScopedNavLink(a, "#operations/routines", item);
+    bindItemNavLink(a, "#operations/routines", item);
     links.push(a);
   }
   if (typeof refs.seat === "string" && refs.seat.trim()) {
     const a = el("a", { class: "attention-link mono", text: refs.seat.trim() });
-    bindScopedNavLink(a, "#tasks/residents", item);
+    bindItemNavLink(a, "#tasks/residents", item);
     links.push(a);
   }
   if (item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && workspace) {
     const a = el("a", { class: "attention-link", text: "Open Doctor" });
-    bindScopedNavLink(a, "#diagnostics/doctor", item);
+    bindItemNavLink(a, "#diagnostics/doctor", item);
     links.push(a);
   }
   return links;
@@ -617,7 +646,10 @@ function factRow(label, value, { mono = false } = {}) {
   ]);
 }
 
-export function buildAttentionDetail(item, hooks) {
+/// The parts of an item's detail, for a view to place: `head` (severity, kind,
+/// age), `facts`, `reason` (null when the card holds it), `decision` (the live
+/// card, or null) and `next`.
+export function buildAttentionDetailParts(item, hooks) {
   const age = itemAgeText(item);
   const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
     ? `${item.workspace.name} (${item.workspace.id})`
@@ -661,15 +693,16 @@ export function buildAttentionDetail(item, hooks) {
     facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
   }
 
-  const children = [
+  const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
+  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const parts = {
     head,
-    el("dl", { class: "attention-facts" }, facts),
-    el("p", { class: "attention-reason", text: item.reason || "" }),
-  ];
-
-  if (hasDecision) {
-    children.push(decisionCardSection(item, item.refs.decision_id, hooks));
-  }
+    facts: el("dl", { class: "attention-facts" }, facts),
+    // A card that says the exact finding under its Details needs no copy above it.
+    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
+    decision,
+    next: null,
+  };
 
   if (item.next) {
     const also = Array.isArray(item.next.also) ? item.next.also : [];
@@ -680,15 +713,19 @@ export function buildAttentionDetail(item, hooks) {
         .map((entry, index) => ({ entry, index }))
         .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
       : also.map((entry, index) => ({ entry, index }));
-    const nextSection = el("div", { class: "attention-next" }, [
+    parts.next = el("div", { class: "attention-next" }, [
       el("span", { class: "attention-next-label", text: "Next step" }),
       el("div", { class: "attention-next-body" }, [
         nextActionBlock(item, item.next, null, hooks),
         ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
       ]),
     ]);
-    children.push(nextSection);
   }
 
-  return children;
+  return parts;
+}
+
+export function buildAttentionDetail(item, hooks) {
+  const { head, facts, reason, decision, next } = buildAttentionDetailParts(item, hooks);
+  return [head, facts, reason, decision, next].filter(Boolean);
 }

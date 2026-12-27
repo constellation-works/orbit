@@ -58,6 +58,11 @@ fn mask_fixture() -> MaskFixture {
 #[cfg(target_os = "linux")]
 #[test]
 fn mask_refuses_a_tree_the_plan_aliases_elsewhere() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_masks::mask_refuses_a_tree_the_plan_aliases_elsewhere",
+    ) {
+        return;
+    }
     if super::audit_support::run_isolated(
         "linux_masks::mask_refuses_a_tree_the_plan_aliases_elsewhere",
     ) {

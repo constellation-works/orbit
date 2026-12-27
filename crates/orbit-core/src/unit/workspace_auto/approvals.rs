@@ -43,7 +43,7 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
-use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskStatus};
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{
     DrainHoldFinding, DrainWaitingTask, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
 };
@@ -60,11 +60,11 @@ use super::pilot_coordination::{
 use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::pilot::{
-    DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
-    PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, UNRESOLVED_PILOT_EVENT,
-    approval_disqualification, classify_explicit_assessment_reuse, held_classification,
-    live_execution_claim_tasks, promote_reusable_assessment, stable_tier_breaking_hold,
-    unresolved_pilot_run_id,
+    APPROVAL_HOLD_TAG, DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED,
+    NoDiffClosure, PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, UNRESOLVED_PILOT_EVENT,
+    approval_readiness_gap, auto_approval_hold, classify_explicit_assessment_reuse,
+    held_classification, live_execution_claim_tasks, promote_reusable_assessment,
+    stable_tier_breaking_hold, unresolved_pilot_run_id,
 };
 use crate::app::task::pilot::{
     close_verified_no_diff, get_task_pilot_comments, skips_pilot, task_pilot_warning_findings,
@@ -160,6 +160,7 @@ pub(super) fn approval_snapshot(
     // executing against the meaning the claim froze. Everywhere else a stale
     // assessment is a repilot candidate below, not an operator hold.
     let claimed_tasks = live_execution_claim_tasks(runtime.stored())?;
+    let hold_tags = runtime.base().approval_hold_tags();
     for task in proposed {
         let held = |reason: &str, detail: Option<String>, findings: Vec<DrainHoldFinding>| {
             DrainWaitingTask {
@@ -188,15 +189,16 @@ pub(super) fn approval_snapshot(
             ));
             continue;
         }
-        let disqualified =
-            approval_disqualification(&task.tags, &task.context_files, task.complexity);
-        let operator_opt_out =
-            disqualified == Some(NO_AUTO_APPROVE_TAG) || disqualified == Some(NO_DRAIN_TAG);
-        if !operator_opt_out
-            && let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
-                task::get_task_history(runtime.stored(), &task.id)
-            })?
-        {
+        // A tag that keeps the task for a person costs no pilot work here.
+        if let Some(hold) = auto_approval_hold(hold_tags, &task.tags) {
+            snapshot
+                .held
+                .push(held(hold.classification, hold.detail(), Vec::new()));
+            continue;
+        }
+        if let Some(hold) = stable_tier_breaking_hold(runtime.host(), &task, &|| {
+            task::get_task_history(runtime.stored(), &task.id)
+        })? {
             snapshot.held.push(held(
                 STABLE_TIER_BREAKING_HOLD,
                 Some(hold.detail()),
@@ -204,9 +206,8 @@ pub(super) fn approval_snapshot(
             ));
             continue;
         }
-        if !operator_opt_out
-            && let Some((_, finding)) =
-                verified_no_diff(runtime.stored(), &task.id, task.status, &task.tags)?
+        if let Some((_, finding)) =
+            verified_no_diff(runtime.stored(), &task.id, task.status, &task.tags)?
         {
             // The close re-reads the finding under the task lock. A failed
             // close leaves the task held rather than failing the pass.
@@ -234,7 +235,9 @@ pub(super) fn approval_snapshot(
                 .push(held(PILOT_VERIFIED_NO_DIFF, Some(detail), Vec::new()));
             continue;
         }
-        if let Some(reason) = disqualified {
+        if let Some(reason) =
+            approval_readiness_gap(&task.tags, &task.context_files, task.complexity)
+        {
             snapshot.held.push(held(reason, None, Vec::new()));
             continue;
         }
@@ -254,6 +257,9 @@ pub(super) fn approval_snapshot(
         if let Some(entry) = latest.filter(|entry| entry.event == "task_pilot_applied")
             && let Some(classification) = held_classification(entry)
             && !(classification == "changed_since_pilot" && !claimed_tasks.contains(&task.id))
+            // The live tags and setting were judged above, so a recorded tag
+            // hold no longer stands here.
+            && classification != APPROVAL_HOLD_TAG
         {
             let findings = if matches!(classification, "warnings" | FOOTPRINT_UNRESOLVED) {
                 task_pilot_warning_findings(

@@ -9,6 +9,8 @@ use super::{
 };
 use crate::workflow::ReviewReportError;
 
+const OWNER_DECISION_MARKER: &str = "Owner decision:";
+
 /// How a finding was closed, if at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -65,8 +67,9 @@ pub struct ReviewReport {
 
 impl ReviewReport {
     /// Validate a live reviewer's attachment before storing it: the contract
-    /// version, the attempt id, and an `expected_failure` record that did not
-    /// fail, a contradiction settlement would decide from that record alone.
+    /// version, the attempt id, an owner question outside its set place, and
+    /// an `expected_failure` record that did not fail, a contradiction
+    /// settlement would decide from that record alone.
     /// Persisted reports still use [`Self::parse`] so settlement can diagnose
     /// legacy or incomplete evidence without discarding it.
     pub fn parse_attachment(content: &[u8]) -> Result<Self, ReviewReportError> {
@@ -82,6 +85,21 @@ impl ReviewReport {
         if report.attempt_id.trim().is_empty() {
             return Err(ReviewReportError::Contract {
                 detail: "must name the admitted attempt_id".to_string(),
+            });
+        }
+        if report
+            .escalation
+            .as_deref()
+            .is_some_and(misplaced_owner_question)
+        {
+            return Err(ReviewReportError::Contract {
+                detail: format!(
+                    "escalation: this looks like a question to the owner outside its place. \
+                     Start its own line with `{OWNER_DECISION_MARKER}`, for example \
+                     `{OWNER_DECISION_MARKER} keep the old flag?`, and attach the report again. \
+                     If you are not asking the owner anything, reword the mention and attach \
+                     the report again"
+                ),
             });
         }
         if let Some((index, record)) = report.validation.iter().enumerate().find(|(_, record)| {
@@ -117,6 +135,29 @@ impl ReviewReport {
             detail: locate_report_error(&value, error),
         })
     }
+}
+
+/// Whether an escalation asks the owner something. A question to the owner
+/// starts its own line of a report's `escalation` with `Owner decision:`;
+/// evidence alone never answers it.
+///
+/// This reads the whole text on purpose; do not narrow it to the start of a
+/// line. The attach check holds a new report to that place, but the text read
+/// here is also escalations joined with `; `, where a question in a second
+/// report starts mid-line, and reports stored before the place was set, which
+/// wrote it mid-sentence.
+pub fn asks_owner_question(escalation: Option<&str>) -> bool {
+    escalation.is_some_and(|text| text.contains(OWNER_DECISION_MARKER))
+}
+
+/// Whether `escalation` looks like an owner question outside its set place:
+/// the marker's words in any case, and no line that starts with the marker.
+fn misplaced_owner_question(escalation: &str) -> bool {
+    let marker = OWNER_DECISION_MARKER.to_ascii_lowercase();
+    escalation.to_ascii_lowercase().contains(&marker)
+        && !escalation
+            .lines()
+            .any(|line| line.trim_start().starts_with(OWNER_DECISION_MARKER))
 }
 
 /// Name the first field of a normalized report that fails its type, so a

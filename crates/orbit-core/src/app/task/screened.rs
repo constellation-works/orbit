@@ -123,7 +123,7 @@ pub enum TaskUpdateAuthority {
 
 /// Who an update names as its writer: the agent and model, when known.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TaskUpdateIdentity {
+pub(crate) struct TaskUpdateIdentity {
     /// The writing agent.
     pub agent: Option<String>,
     /// The writing model.
@@ -237,7 +237,7 @@ pub fn update_task_screened(
 }
 
 /// Update a task for an operator surface with an optional status-change note.
-pub fn update_task_screened_with_note(
+pub(crate) fn update_task_screened_with_note(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
@@ -339,7 +339,7 @@ pub fn approve_task_screened(
 }
 
 /// Dashboard approval preserves an open revision-bound decision.
-pub fn approve_task_dashboard_screened(
+pub(crate) fn approve_task_dashboard_screened(
     rt: &Run,
     id: &str,
     note: Option<String>,

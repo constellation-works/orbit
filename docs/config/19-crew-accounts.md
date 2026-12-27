@@ -117,9 +117,12 @@ login's.
 
 ### When a source is unset
 
-A drain or ship start reports each crew whose source is unset or empty in its `warning`.
-That covers `orbit run auto` (`--pull` included), `orbit run ship`, MCP and the
-dashboard. `orbit run job` warns on stderr instead.
+A drain, ship or direct job start reports each crew whose source is unset or empty in its
+`warning`. That covers `orbit run auto` (`--pull` included), `orbit run ship`, MCP and
+the dashboard, including direct job starts through the dashboard,
+`POST /api/jobs/{id}/run`, `orbit.pipeline.invoke` (explicit `input` and
+`default_input: true`) and the MCP Control Center. `orbit run job` / `orbit job run`
+prints those warnings on stderr instead.
 
 - Each warning names the crew, the source and the variable.
 - The run records them: `Unset crew env:` in `orbit run show`, `run.crew_env_unset` in

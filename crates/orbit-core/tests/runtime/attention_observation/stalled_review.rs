@@ -9,9 +9,11 @@ use orbit_types::task::{ExternalRef, TaskHistoryEntry};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration as StdDuration, Instant};
 
 use super::*;
 
@@ -32,6 +34,123 @@ impl TaskPrForge for ReviewForge {
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         assert_eq!(number, PR);
         Ok(Some(self.0.lock().unwrap().clone()))
+    }
+
+    fn open_pull_requests(&self, _repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn authenticated_login(&self, _repo_root: &Path) -> Result<String, OrbitError> {
+        Ok("orbit-fixture".into())
+    }
+
+    fn close_pull_request(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _comment: &str,
+    ) -> Result<(), OrbitError> {
+        panic!("attention must never write to the forge");
+    }
+}
+
+/// How the fake forge paces its answers. The test decides which reads finish
+/// within a round, not the clock: the first `answers_per_round` reads of each
+/// round answer after `latency`, and the reads after them run out the budget.
+#[derive(Clone, Copy)]
+struct Pace {
+    /// Delay before each read answers, as if its worker started late.
+    start_delay: StdDuration,
+    answers_per_round: usize,
+}
+
+impl Pace {
+    /// Every read answers and no round is limited.
+    const UNLIMITED: Self = Self {
+        start_delay: StdDuration::ZERO,
+        answers_per_round: usize::MAX,
+    };
+}
+
+struct SlowReviewForge {
+    latency: StdDuration,
+    pace: Pace,
+    head: ReviewDeliveryHead,
+    /// Pull requests that never answer before the read's deadline.
+    stuck: BTreeSet<u64>,
+    /// Reads made in the current round, see [`SlowReviewForge::begin_round`].
+    round_reads: AtomicUsize,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    max_budget_seen: Mutex<StdDuration>,
+}
+
+impl SlowReviewForge {
+    fn new(latency: StdDuration, head: ReviewDeliveryHead) -> Self {
+        Self {
+            latency,
+            pace: Pace::UNLIMITED,
+            head,
+            stuck: BTreeSet::new(),
+            round_reads: AtomicUsize::new(0),
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            max_budget_seen: Mutex::new(StdDuration::ZERO),
+        }
+    }
+
+    fn with_stuck(mut self, numbers: &[u64]) -> Self {
+        self.stuck = numbers.iter().copied().collect();
+        self
+    }
+
+    fn with_pace(mut self, pace: Pace) -> Self {
+        self.pace = pace;
+        self
+    }
+
+    /// Start a new round, so the next `answers_per_round` reads answer. Call
+    /// it between reads, never while one is running.
+    fn begin_round(&self) {
+        self.round_reads.store(0, Ordering::SeqCst);
+    }
+}
+
+impl TaskPrForge for SlowReviewForge {
+    fn review_delivery(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        deadline: Instant,
+    ) -> Result<Option<ReviewDelivery>, OrbitError> {
+        struct ActiveGuard<'a>(&'a AtomicUsize);
+        impl Drop for ActiveGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+
+        let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(active, Ordering::SeqCst);
+        let _guard = ActiveGuard(&self.in_flight);
+
+        std::thread::sleep(self.pace.start_delay);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let mut max_budget = self.max_budget_seen.lock().unwrap();
+        if remaining > *max_budget {
+            *max_budget = remaining;
+        }
+        drop(max_budget);
+
+        let slot = self.round_reads.fetch_add(1, Ordering::SeqCst);
+        if self.stuck.contains(&number) || slot >= self.pace.answers_per_round {
+            std::thread::sleep(remaining);
+            return Err(OrbitError::Execution(
+                "Review delivery read budget exhausted".into(),
+            ));
+        }
+        std::thread::sleep(self.latency);
+        Ok(Some(ReviewDelivery::Open(self.head.clone())))
     }
 
     fn open_pull_requests(&self, _repo_root: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
@@ -386,10 +505,256 @@ fn failed_delivery_clears_on_repaired_open_head() {
     assert_eq!(projection(&runtime, &id).unwrap()["run_id"], run_id);
 }
 
+fn slow_review_fixture(
+    count: usize,
+    first_pr: u64,
+    latency: StdDuration,
+    stuck: &[u64],
+    pace: Pace,
+) -> (tempfile::TempDir, Run, Vec<String>, Arc<SlowReviewForge>) {
+    crate::scenarios::require_isolated_mutable_fixture("slow review delivery fixture");
+    let (root, runtime) = attention_runtime();
+    let repo = git2::Repository::init(root.path().join("repo")).unwrap();
+    repo.remote("origin", "https://github.com/example/review-fixture.git")
+        .unwrap();
+    let forge = Arc::new(
+        SlowReviewForge::new(latency, open_head(Utc::now(), 45))
+            .with_stuck(stuck)
+            .with_pace(pace),
+    );
+    let runtime = orbit_core::runtime::with_task_pr_forge(runtime, forge.clone());
+    let mut ids = Vec::with_capacity(count);
+    for idx in 0..count {
+        let pr = first_pr + idx as u64;
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: format!("Waiting review PR #{pr}"),
+                description: "Observe a waiting review pull request.".into(),
+                acceptance_criteria: vec!["Report a stalled review delivery.".into()],
+                status: Some(TaskStatus::Review),
+                external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ids.push(task.id);
+    }
+    (root, runtime, ids, forge)
+}
+
+fn twelve_slow_pull_requests_are_read_completely_within_the_existing_budget() {
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(12, 1, StdDuration::from_millis(800), &[], Pace::UNLIMITED);
+    let started = Instant::now();
+    let response = call(
+        &runtime,
+        json!({"kind": "review_delivery_stalled"}),
+        &session(McpCapability::Operator),
+    );
+    let elapsed = started.elapsed();
+
+    assert_eq!(response["degraded"], json!([]), "{response}");
+    let items = response["items"].as_array().unwrap();
+    let seen: BTreeSet<String> = items
+        .iter()
+        .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: BTreeSet<String> = ids.into_iter().collect();
+    assert_eq!(seen, expected, "{response}");
+    assert!(
+        elapsed < StdDuration::from_secs(8),
+        "12 reads at 0.8s each should fit inside the 8s budget; took {elapsed:?}"
+    );
+    let max_in_flight = forge.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&max_in_flight),
+        "expected bounded concurrency in 2..=4, observed {max_in_flight}"
+    );
+    let max_budget = *forge.max_budget_seen.lock().unwrap();
+    assert!(
+        max_budget <= StdDuration::from_secs(8),
+        "review read budget must not grow past 8s; observed {max_budget:?}"
+    );
+}
+
+fn repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read() {
+    // Each round answers four reads, as four workers do, and every read starts
+    // answering 300 ms late. The test sets the rounds; the clock does not decide
+    // which reads answer.
+    let pace = Pace {
+        start_delay: StdDuration::from_millis(300),
+        answers_per_round: 4,
+    };
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(10, 101, StdDuration::from_millis(500), &[], pace);
+    let expected: BTreeSet<String> = ids.iter().cloned().collect();
+    let repo_root = runtime.base().paths().repo_root.clone();
+
+    let mut observed_across_reads = BTreeSet::new();
+    let mut reads_taken = 0usize;
+    orbit_core::app::run::with_review_read_budget_for_test(
+        &repo_root,
+        StdDuration::from_millis(800),
+        || {
+            for attempt in 1..=6 {
+                reads_taken = attempt;
+                forge.begin_round();
+                let response = call(
+                    &runtime,
+                    json!({"kind": "review_delivery_stalled"}),
+                    &session(McpCapability::Operator),
+                );
+                let items = response["items"].as_array().unwrap();
+                let degraded = response["degraded"].as_array().unwrap();
+                let read_now: BTreeSet<String> = items
+                    .iter()
+                    .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+                    .collect();
+                if attempt == 1 {
+                    assert!(
+                        !read_now.is_empty() && read_now.len() < expected.len(),
+                        "fixture must overflow a single read: {response}"
+                    );
+                }
+                for entry in degraded {
+                    assert_eq!(entry["kind"], "review_delivery_stalled", "{response}");
+                    assert_eq!(entry["code"], "source_unavailable", "{response}");
+                }
+                for task_id in expected.difference(&read_now) {
+                    assert!(
+                        degraded.iter().any(|entry| {
+                            entry["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains(task_id))
+                        }),
+                        "unread task {task_id} must be reported as unavailable, never as fine: {response}"
+                    );
+                }
+                assert_eq!(
+                    read_now.len() + degraded.len(),
+                    expected.len(),
+                    "every pull request must be either observed or reported unreadable: {response}"
+                );
+                observed_across_reads.extend(read_now);
+                if observed_across_reads == expected {
+                    break;
+                }
+            }
+        },
+    );
+
+    assert_eq!(
+        observed_across_reads, expected,
+        "repeated reads must reach every waiting pull request"
+    );
+    // Four answers per round cover ten pull requests in three rounds, so
+    // rotating through them may take one more round at most.
+    assert!(
+        reads_taken <= 4,
+        "10 pull requests with 4 answers per round should be covered within 4 reads, took {reads_taken}"
+    );
+    let max_in_flight = forge.max_in_flight.load(Ordering::SeqCst);
+    assert!(
+        (2..=4).contains(&max_in_flight),
+        "expected bounded concurrency in 2..=4, observed {max_in_flight}"
+    );
+}
+
+fn stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads() {
+    // Four pull requests never answer before the deadline, one for each read
+    // worker; the other four answer whenever they are tried, with no per-round
+    // slot limit, so a healthy read is never refused merely for starting after
+    // the first wave. Every read starts answering 300 ms late inside the
+    // 400 ms budget, so a read may manage only one wave of four answers:
+    // stuck and healthy pull requests can alternate across reads instead of
+    // every healthy one appearing on each read.
+    let pace = Pace {
+        start_delay: StdDuration::from_millis(300),
+        answers_per_round: usize::MAX,
+    };
+    let (_root, runtime, ids, forge) =
+        slow_review_fixture(8, 1, StdDuration::ZERO, &[1, 2, 3, 4], pace);
+    let expected: BTreeSet<String> = ids.iter().cloned().collect();
+    let healthy: BTreeSet<String> = ids[4..].iter().cloned().collect();
+    let repo_root = runtime.base().paths().repo_root.clone();
+
+    let mut healthy_observations: BTreeMap<String, usize> = BTreeMap::new();
+    let mut observed_in_reads_3_to_5 = BTreeSet::new();
+    orbit_core::app::run::with_review_read_budget_for_test(
+        &repo_root,
+        StdDuration::from_millis(400),
+        || {
+            for attempt in 1..=5 {
+                forge.begin_round();
+                let response = call(
+                    &runtime,
+                    json!({"kind": "review_delivery_stalled"}),
+                    &session(McpCapability::Operator),
+                );
+                let items = response["items"].as_array().unwrap();
+                let degraded = response["degraded"].as_array().unwrap();
+                let read_now: BTreeSet<String> = items
+                    .iter()
+                    .map(|item| item["refs"]["task_id"].as_str().unwrap().to_owned())
+                    .collect();
+                for task_id in healthy.intersection(&read_now) {
+                    *healthy_observations.entry(task_id.clone()).or_insert(0) += 1;
+                }
+                if attempt >= 3 {
+                    observed_in_reads_3_to_5.extend(read_now.intersection(&healthy).cloned());
+                }
+                for entry in degraded {
+                    assert_eq!(entry["kind"], "review_delivery_stalled", "{response}");
+                    assert_eq!(entry["code"], "source_unavailable", "{response}");
+                }
+                for task_id in expected.difference(&read_now) {
+                    assert!(
+                        degraded.iter().any(|entry| {
+                            entry["message"]
+                                .as_str()
+                                .is_some_and(|message| message.contains(task_id))
+                        }),
+                        "unread task {task_id} must be reported as unavailable, never as fine: {response}"
+                    );
+                }
+                assert_eq!(
+                    read_now.len() + degraded.len(),
+                    expected.len(),
+                    "every pull request must be either observed or reported unreadable: {response}"
+                );
+            }
+        },
+    );
+
+    // Slow pacing can alternate stuck and healthy waves, so a healthy pull
+    // request need not appear on every read. It must still be read again
+    // after its first observation: at least twice across the five reads, and
+    // again within reads 3..=5. An ordering that keeps never-observed stuck
+    // pull requests ahead of observed healthy ones reaches each healthy pull
+    // request only once, then starves it for the remaining reads.
+    for task_id in &healthy {
+        let observations = healthy_observations.get(task_id).copied().unwrap_or(0);
+        assert!(
+            observations >= 2,
+            "healthy pull request {task_id} must be observed again after its first \
+             observation across repeated reads, observed {observations} time(s): \
+             {healthy_observations:?}"
+        );
+    }
+    assert_eq!(
+        observed_in_reads_3_to_5, healthy,
+        "every healthy pull request must be observed again within reads 3..=5"
+    );
+}
+
 crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
     failed_delivery_clears_on_repaired_open_head,
+    twelve_slow_pull_requests_are_read_completely_within_the_existing_budget,
+    repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read,
+    stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads,
 );

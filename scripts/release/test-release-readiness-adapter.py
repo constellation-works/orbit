@@ -16,6 +16,9 @@ import unittest
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = "b" * 40
@@ -30,6 +33,7 @@ IDENTITY_PATHS = (
     "scripts/qa/full_sweep/contract_self_tests.py",
     "scripts/qa/full_sweep/darwin_observation.py",
     "scripts/qa/full_sweep/evidence.py",
+    "scripts/qa/full_sweep/group_cleanup_self_tests.py",
     "scripts/qa/full_sweep/inventory.py",
     "scripts/qa/full_sweep/native_evidence.py",
     "scripts/qa/full_sweep/process.py",
@@ -39,6 +43,19 @@ IDENTITY_PATHS = (
 RELEASING = ROOT / "RELEASING.md"
 RELEASE_PREP_EXAMPLE = ROOT / "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
 ADAPTER = ROOT / "scripts/release/release-readiness-adapter.py"
+
+
+# The adapter accepts a host-run Linux row only when it runs on Linux itself.
+# The QA report cases name that host, so they judge alike on every platform.
+ADAPTER_ON_HOST = """\
+import importlib.util, os, sys
+sys.path[0] = os.path.dirname(sys.argv[1])
+spec = importlib.util.spec_from_file_location("adapter", sys.argv[1])
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+adapter.HOST_OS = sys.argv[2]
+adapter.main()
+"""
 
 
 def runbook_selectors():
@@ -85,12 +102,11 @@ class SecurityReadinessRegression(unittest.TestCase):
     )
 
     def run_adapter(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout), result.stdout, result.stderr
 
@@ -888,9 +904,7 @@ class SecurityReadinessRegression(unittest.TestCase):
 class NativeReadinessRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        cls.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="readiness-native-")
+        cls.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-native-")
         cls.addClassCleanup(cls.temp.cleanup)
         cls.inputs = Path(cls.temp.name)
         # Mirror the sandbox's flat input mounts, without the checkout cwd.
@@ -1004,14 +1018,18 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = native
                 row["native_certificate_sha256"] = row_digest or hashlib.sha256(
                     json.dumps(native, sort_keys=True).encode()).hexdigest()
+        return self.judge_on_host(request)
+
+    def judge_on_host(self, request, host="Linux"):
+        """The adapter's verdict on `request` when it runs on a `host` machine."""
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+            [sys.executable, "-B", "-c", ADAPTER_ON_HOST, str(ADAPTER), host],
             input=json.dumps(request), text=True, capture_output=True, timeout=30,
             cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def judged(self, mutate):
+    def judged(self, mutate, host="Linux"):
         """Judge the positive QA request after `mutate(request, report)` breaks it."""
         request = copy.deepcopy(self.request)
         digest = hashlib.sha256(json.dumps(self.native, sort_keys=True).encode()).hexdigest()
@@ -1023,12 +1041,7 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = self.native
                 row["native_certificate_sha256"] = digest
         mutate(request, report)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        verdict = json.loads(result.stdout)
+        verdict = self.judge_on_host(request, host)
         return verdict["status"], verdict["reasons"][0]["code"] if verdict["reasons"] else None
 
     def test_required_linux_rows_need_trusted_host_or_authenticated_import(self):
@@ -1107,6 +1120,11 @@ class NativeReadinessRegression(unittest.TestCase):
         # when the owner authenticated an exact-digest Linux QA report for this candidate.
         self.assertEqual(self.judged(imported()), ("passed", None))
         self.assertEqual(self.judged(imported("Linux")), ("passed", None))
+        # On a host that is not Linux, a Linux row counts only when imported: the
+        # report's own claim to have run on Linux does not replace the host.
+        self.assertEqual(self.judged(lambda request, report: None, host="Darwin"),
+                         ("unavailable", "platform-evidence-missing"))
+        self.assertEqual(self.judged(imported(), host="Darwin"), ("passed", None))
         # Truthy but unauthenticated strings (the ORB-20165 bypass) are refused.
         cases = {
             "truthy-strings": (lambda request, report: (
@@ -1357,7 +1375,7 @@ class NativeReadinessRegression(unittest.TestCase):
         self.assertTrue(any(item["scenario"] == "browser-x" for item in failures), failures)
 
         # Adapter verdict on the same inventory/report shapes.
-        inputs = Path(tempfile.mkdtemp(dir=ROOT / ".orbit/tmp", prefix="readiness-parity-"))
+        inputs = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT, prefix="readiness-parity-"))
         self.addCleanup(shutil.rmtree, inputs, True)
         inventory_bytes = json.dumps(inventory).encode()
         (inputs / "qa-full-sweep-inventory.json").write_bytes(inventory_bytes)
@@ -1463,12 +1481,11 @@ class PrepReadinessRegression(unittest.TestCase):
         }
 
     def verdict(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 

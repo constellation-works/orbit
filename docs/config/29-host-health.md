@@ -45,9 +45,19 @@ Preparation pins the owner pass with `required_machine`. Collection never repair
 
 ### When a finding qualifies
 
-- Doctor errors and doctor warnings qualify on first sight, except a `provider-limits:*` warning that names a gate deadline: the pass records it in the report and cursor without filing it, and files it only if a later pass still sees the warning after that deadline (or if it carries no deadline).
+- Doctor errors and doctor warnings qualify on first sight, except two kinds the pass holds back:
+  - A `provider-limits:*` warning that names a gate deadline: the pass records it in the report and cursor without filing it, and files it only if a later pass still sees the warning after that deadline (or if it carries no deadline).
+  - A doctor finding that depends on what a [worker sandbox](09-sandbox.md) can mask or deny, held back as [described below](#doctor-findings-a-worker-sandbox-can-mask).
 - Log signatures need three distinct events across two completed collection windows on the same host within fourteen days.
 - Signatures remove volatile IDs, SHAs, home paths, ports and times. An update or source-lag signature keeps its target version or commit.
+
+### Doctor findings a worker sandbox can mask
+
+These are the things a worker sandbox can mask or deny: credentials, keyrings, the user bus, network, write access, and paths outside the workspace. A doctor finding that depends on one of them is held back as follows.
+
+When only the sandboxed run observed such a finding, and no outside evidence, such as a host service log, agrees, the pass leaves it `unconfirmed` in the report and cursor with that reason and files no task. `unconfirmed` marks a finding the pass has seen but not yet confirmed.
+
+Once outside evidence agrees, the finding qualifies like any other doctor finding.
 
 ### How the owner files tasks
 

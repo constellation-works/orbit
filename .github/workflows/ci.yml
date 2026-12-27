@@ -156,6 +156,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Classify the change
         id: scope
@@ -188,6 +189,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           # The removed-dashboard-label and removed-code-identifier guards compare against the event base.
           fetch-depth: 0
+          persist-credentials: false
 
       # Orchestration follows the workflow revision; candidate checks stay at the PR head.
       - &workflow-ci
@@ -364,6 +366,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -631,6 +634,7 @@ jobs:
           # Pull request self-test selection diffs against the base. The body
           # history check uses saved fixtures for revisions missing in a shallow clone.
           fetch-depth: 0
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -836,6 +840,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           # Use the same base and complete history as the core guardrails job.
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
         with:
@@ -908,6 +913,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -1247,6 +1253,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean

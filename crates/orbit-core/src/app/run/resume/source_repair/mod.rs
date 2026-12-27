@@ -26,14 +26,14 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    ActivityV2Spec, CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody,
-    PipelineState, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission,
-    SourceRepairBinding, SourceRepairLink,
+    CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState,
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission, SourceRepairBinding,
+    SourceRepairLink,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 use admission::source_repair_definition;
 use admission::{

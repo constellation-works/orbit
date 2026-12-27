@@ -457,6 +457,9 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
             let _ = writeln!(out, "  {line}");
         }
     }
+    if let Some(open_decisions) = open_decisions_error_text(task) {
+        let _ = writeln!(out, "{} {open_decisions}", bold("Open Decisions:"));
+    }
     if pr.is_none()
         && let Some(pr_status) = field("pr_status")
     {
@@ -909,6 +912,25 @@ pub(crate) fn owed_criteria_lines(owed: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// The words after `Open Decisions:` on a task show when unreadable pilot
+/// evidence prevented determining whether a pending pilot-admission decision
+/// is open. Local and routed text both use this.
+pub(crate) fn open_decisions_error_text(task: &Map<String, Value>) -> Option<String> {
+    let error = task.get("open_decisions_error").and_then(Value::as_str)?;
+    let has_open = task
+        .get("open_decisions")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    let safe = terminal_safe_text(error);
+    if has_open {
+        Some(format!(
+            "incomplete — pilot-backed decisions could not be determined ({safe})"
+        ))
+    } else {
+        Some(format!("unknown — could not be determined ({safe})"))
+    }
 }
 
 /// A sidecar the tool serialized from its typed records.

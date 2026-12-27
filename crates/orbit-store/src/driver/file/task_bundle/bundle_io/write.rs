@@ -105,9 +105,10 @@ pub(crate) fn replace_bundle_at(
 }
 
 /// Creation refuses to write into a bundle directory that already exists;
-/// superseding one is [`replace_bundle_at`]'s job.
+/// superseding one is [`replace_bundle_at`]'s job. A directory that cannot be
+/// checked is an error, not an absent one.
 fn refuse_existing_bundle(bundle_dir: &Path) -> Result<(), OrbitError> {
-    if bundle_dir.exists() {
+    if bundle_dir.try_exists()? {
         return Err(OrbitError::Store(format!(
             "task bundle already exists at {}",
             bundle_dir.display()
@@ -263,9 +264,25 @@ fn sync_path_parent(path: &Path) -> Result<(), OrbitError> {
     sync_parent_dir(&directory).map_err(|err| OrbitError::from_write_io(path, err))
 }
 
+/// Publish a staged bundle at a free `bundle_dir`. The rename is this call's own
+/// publication, so when the directory sync after it fails, the bundle just
+/// published is removed and the sync error returned. A refused rename published
+/// nothing and removes nothing.
 fn publish_staged_bundle(staging_dir: &Path, bundle_dir: &Path) -> std::io::Result<()> {
     fs::rename(staging_dir, bundle_dir)?;
-    sync_bundle_parent(bundle_dir)
+    if let Err(sync_error) = sync_bundle_parent(bundle_dir) {
+        return Err(match fs::remove_dir_all(bundle_dir) {
+            Ok(()) => sync_error,
+            Err(remove_error) => std::io::Error::new(
+                sync_error.kind(),
+                format!(
+                    "{sync_error}; removing the published bundle {} also failed: {remove_error}",
+                    bundle_dir.display()
+                ),
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Publish a staged bundle over an existing one, or recreate a missing one.

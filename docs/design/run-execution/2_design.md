@@ -57,9 +57,9 @@ The first draft's `job`, `activity` and `automation` trees in the engine, and it
 
 | Concern | Path |
 | --- | --- |
-| Start and execute a run | [`app/run/exec/`](../../../crates/orbit-core/src/app/run/exec/mod.rs) and [`app/run/execution/`](../../../crates/orbit-core/src/app/run/execution/mod.rs) |
+| Start and execute a run | [`app/run/pipeline/exec/`](../../../crates/orbit-core/src/app/run/pipeline/exec/mod.rs) and [`app/run/pipeline/execution/`](../../../crates/orbit-core/src/app/run/pipeline/execution/mod.rs) |
 | Resume planning | [`app/run/resume/`](../../../crates/orbit-core/src/app/run/resume/mod.rs) |
-| Final recovery | [`app/run/final_recovery.rs`](../../../crates/orbit-core/src/app/run/final_recovery.rs) |
+| Final recovery | [`app/run/resume/final_recovery.rs`](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs) |
 | Run state writes | [`stored/job_runs/state.rs`](../../../crates/orbit-runtime/src/stored/job_runs/state.rs) in `orbit-runtime` |
 | Composition | [`composition/execution.rs`](../../../crates/orbit-core/src/composition/execution.rs) |
 | Host adapter | [`adapter/engine_host/`](../../../crates/orbit-core/src/adapter/engine_host/mod.rs) |
@@ -68,7 +68,7 @@ The first draft's `job`, `activity` and `automation` trees in the engine, and it
 
 ## Binding the target run
 
-Foreground runs and detached workers enter the engine through one function, [`execute_started_job`](../../../crates/orbit-core/src/app/run/exec/entry.rs). It reads the run's current state, refuses a missing, finished or unstarted run, and loads that run's own checkpoint. It then passes an [admitted invocation](../../../crates/orbit-core/src/app/run/execution/port.rs) to [Core composition](../../../crates/orbit-core/src/composition/execution.rs) ([ORB-39845], [ORB-39846]):
+Foreground runs and detached workers enter the engine through one function, [`execute_started_job`](../../../crates/orbit-core/src/app/run/pipeline/exec/entry.rs). It reads the run's current state, refuses a missing, finished or unstarted run, and loads that run's own checkpoint. It then passes an [admitted invocation](../../../crates/orbit-core/src/app/run/pipeline/execution/port.rs) to [Core composition](../../../crates/orbit-core/src/composition/execution.rs) ([ORB-39845], [ORB-39846]):
 
 ```rust
 let request = invocation.into_request();
@@ -79,7 +79,7 @@ One host is bound to the target for each invocation. The invocation refuses a jo
 
 A replacement worker takes the same path. It reloads B's own progress, so finished steps are not repeated and the source plan is never applied again.
 
-The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/engine_host_port.rs).
+The engine entry takes `&dyn RuntimeHost`. Preflight and repair callers use the [host access port](../../../crates/orbit-core/src/app/task/port/engine_host_port.rs).
 
 ## From a checkpoint to a PR observation
 
@@ -99,7 +99,7 @@ Only Core can name the concrete host. The adapter implements traits that the eng
 
 Local integration is the model for a write. [`git::Integration::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/git/integration.rs) asks the host for the executing run's integration port before any landing intent is recorded. Core requires an owner, checks any supplied run ID against the live bound run, and rechecks both before every write. The binding carries the calling action, so a refusal names the right operation. A resumed batch can still name its original run for attribution. Test fixtures and custom hosts must grant integration explicitly.
 
-[`Command::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/validation/command/mod.rs) takes a command port from the host and resolves the child environment for each attempt. The [evidence adapter](../../../crates/orbit-engine/src/executor/automation/vcs/validation/adapter.rs) narrows the existing claim and task artifact methods to `EvidencePort`, so the [owner checks](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/validation.rs) stay in Core.
+[`Command::bind`](../../../crates/orbit-engine/src/executor/automation/vcs/validation/command/run.rs) takes a command port from the host and resolves the child environment for each attempt. The [evidence adapter](../../../crates/orbit-engine/src/executor/automation/vcs/validation/adapter.rs) narrows the existing claim and task artifact methods to `EvidencePort`, so the [owner checks](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/validation.rs) stay in Core.
 
 The adapter returns a typed refusal or uncertain effect without retrying it. It checks the bound run before a write and refuses writes to finished runs.
 
@@ -121,7 +121,7 @@ A reader cannot return a writer. Only an admitted owner gets a landing operation
 
 The last row is a known gap. Narrowing those two consumers was dropped. [ORB-39858] checked instead whether an unbound, cancelled or finished run can still act through agent, shell, script or tool calls. It found one gap: a cancelled run's shell child that ignores SIGTERM keeps running ([ORB-40292], open). The shell and tool cases were run on macOS. The agent and script cases, and Linux as a whole, were only read in the code.
 
-A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) refuses an import in the callback files that would start a run ([ORB-39856]). That guard cannot see a run started through the shared applier, so the refusal has its own test.
+A host callback for recovery may record or settle a recovery. It must not start a run, resume one or re-enter a command. The one decision that starts a run is `resume_run`. When a live run applies it, Core [refuses it](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs) and the task escalates with the reason ([ORB-40548]). The blocked-task backstop and the owner of a settled claim apply decisions outside a live run and may still use it. The [dependency guard](../../../scripts/architecture/check-dependency-direction.sh) refuses an import in the callback files that would start a run ([ORB-39856]). That guard cannot see a run started through the shared applier, so the refusal has its own test.
 
 ## Selecting a resume route
 
@@ -146,7 +146,7 @@ Run state is one stored document with many writers. While a run is going, the en
 
 **Ordinary step progress carries no expected version.** If a step had to match the version it last saw, an operator's stop or a steering note would make the next normal step fail as stale. A version check is allowed only when seeding a new run or settling a recovery, and it compares only the fields that decision used.
 
-The three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/exec/finalize.rs) that once read first and wrote later are single transactions ([ORB-39868]):
+The three writes in [`finalize.rs`](../../../crates/orbit-core/src/app/run/pipeline/exec/finalize.rs) that once read first and wrote later are single transactions ([ORB-39868]):
 
 | Write | What it preserves |
 | --- | --- |
@@ -166,7 +166,7 @@ A seed copies the source state and changes the run ID. It keeps the original bat
 
 ### Applying an in-run recovery
 
-The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/final_recovery.rs). The decision and the rewind are saved in one transaction. The checks for the task, the admitted key and a different recorded decision run inside it ([ORB-39865]), so two different decisions cannot both pass.
+The engine asks for admission before the recovery activity starts, so a restart cannot spend the same recovery twice. [Core records it](../../../crates/orbit-core/src/app/run/resume/final_recovery.rs). The decision and the rewind are saved in one transaction. The checks for the task, the admitted key and a different recorded decision run inside it ([ORB-39865]), so two different decisions cannot both pass.
 
 Two operations discard finished steps, and they discard different things on purpose:
 
@@ -175,7 +175,7 @@ Two operations discard finished steps, and they discard different things on purp
 | Final recovery | The earlier steps and any the engine asks to keep, in `step_states`, `step_outputs` and `skipped_steps`. Only the earlier steps in `compound_outputs` and `script_output_sets` |
 | [Completion repair](../../../crates/orbit-core/src/app/run/resume/completion_repair.rs) | Only the earlier steps in all five. It also removes the replayed steps from `step_output_pointers`, `pipeline_patches` and `pipeline`, then resets the next step and the completion deadlines |
 
-[`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline.rs) has one method for each: `rewind_for_final_recovery` and `rewind_for_completion_repair`. The stored format did not change, and the fields stay public because many readers use them.
+[`PipelineState`](../../../crates/orbit-types/src/workflow/run/state/pipeline/step.rs) has one method for each: `rewind_for_final_recovery` and `rewind_for_completion_repair`. The stored format did not change, and the fields stay public because many readers use them.
 
 For a decision that changes a task, record the intent first, then apply the effect, then record the outcome. Use the admitting run's key, even after a restart. A claimed worker leaves the task to its owner. Repeating a recorded outcome on a finished run is a read.
 

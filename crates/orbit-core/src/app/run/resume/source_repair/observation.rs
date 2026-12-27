@@ -257,8 +257,7 @@ pub(super) fn held_completion_retry_lineage(
         if parent.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
             || parent.created_at >= child.created_at
             || !parent.state.is_terminal()
-            || parent.finished_at.is_none()
-            || run_owner_liveness(&parent) != RunOwnerLiveness::Stopped
+            || !run_finished_and_owner_stopped(&parent)
             || parent
                 .executed_on
                 .as_ref()
@@ -611,25 +610,26 @@ pub(super) fn resolves_to_commit(repo: &std::path::Path, sha: &str) -> Result<bo
 /// The head `published` reaches through the repaired heads any run in `lineage`
 /// recorded as `pr_auto_fix_pushed` on pull request `number`, each one taken
 /// only from the head before it. A push another run or actor recorded, or one
-/// that does not continue the chain, is not followed.
+/// that does not continue the chain, is not followed. An unreadable system
+/// record is an error: the chain may continue through it.
 pub(super) fn auto_fix_advanced_head(
     history: &[TaskHistoryEntry],
     lineage: &[String],
     number: &str,
     published: &str,
-) -> String {
+) -> Result<String, OrbitError> {
     let recorded = history
         .iter()
         .filter(|entry| entry.by == "system")
         .cloned()
         .collect::<Vec<_>>();
     let mut head = published.to_string();
-    for push in pr_auto_fix_pushes(&recorded, number) {
+    for push in pr_auto_fix_pushes(&recorded, number)? {
         if lineage.iter().any(|run_id| run_id == &push.run_id) && push.from_head_sha == head {
             head = push.to_head_sha;
         }
     }
-    head
+    Ok(head)
 }
 
 pub(super) fn authenticated_checkpoint<'a>(
@@ -645,7 +645,7 @@ pub(super) fn authenticated_checkpoint<'a>(
         .ok_or_else(|| refuse(format!("source definition lacks {id}")))? as u32;
     if !matches!(&job.steps[index as usize].body, JobV2StepBody::Target(target)
         if target.activity_name.as_deref() == Some(action)
-        && matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
+            && target.spec.deterministic_action() == Some(action))
     {
         return Err(refuse(format!(
             "{id} is not the authenticated host {action} action"

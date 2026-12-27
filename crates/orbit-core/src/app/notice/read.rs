@@ -259,11 +259,18 @@ pub(super) fn show_notice(
     let (row, events) = {
         let snapshot = store.read()?;
         let notices = snapshot.notice();
-        let row = notices
-            .get(id)?
-            .ok_or_else(|| refuse(NoticeRefusalCode::NotFound, "no such notice"))?;
+        let not_found = || {
+            refuse(
+                NoticeRefusalCode::NotFound,
+                format!(
+                    "no such notice '{id}'{}",
+                    orbit_common::not_found_guidance::NOTICE_LIST_ALL
+                ),
+            )
+        };
+        let row = notices.get(id)?.ok_or_else(not_found)?;
         if row.workspace_id != workspace_id && row.scope != "global" {
-            return Err(refuse(NoticeRefusalCode::NotFound, "no such notice"));
+            return Err(not_found());
         }
         let events = if with_history {
             Some(notices.events(&row.id)?)

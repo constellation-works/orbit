@@ -9,6 +9,7 @@ mod completion;
 mod delivery_refresh;
 mod failure_handoff;
 mod infrastructure;
+mod ledger;
 mod pull_request_association;
 
 pub use auto_fix::{
@@ -20,7 +21,7 @@ pub use auto_fix::{
     PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError, PrAutoFixPush,
     PrAutoFixReadDeferral, PrAutoFixReadReset, decide_pr_auto_fix, decide_pr_auto_fix_settled,
     is_pr_auto_fix_check_repair, pr_auto_fix_attempts, pr_auto_fix_no_edit_reruns,
-    pr_auto_fix_pushes,
+    pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 pub use base_suspect_reclassified::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification,
@@ -63,4 +64,5 @@ pub use infrastructure::{
     PrInfrastructureEvidence, PrInfrastructureFailure, PrInfrastructureReservation, RequiredGate,
     decide_pr_infrastructure, pr_infrastructure_reservations,
 };
+pub use ledger::read_pr_ledger_note;
 pub use pull_request_association::PullRequestAssociation;

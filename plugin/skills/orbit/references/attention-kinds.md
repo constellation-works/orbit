@@ -24,6 +24,10 @@ A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `de
 
 While an open `handed_off` claim blocks approval (for `completion_hold`, `unmet_criteria_held`, or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.recover` `recover_claim` (`--phase handed_off --status done`) in `also`, or names `recover_claim` directly for a non-PR/local candidate.
 
+For `unmet_criteria_held` whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`), `settle-merged` would be refused, so `next` names that `recover_claim` directly: its `summary` names the unmet criteria, and `orbit.task.show` is in `also`.
+
+`settle-merged` stays first when completion authority is not revoked and every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged`. A revoked `handed_off` claim observes no post-handoff evidence, so any `unmet_criteria_held` item on it names `recover_claim` directly.
+
 A readable unmet-criteria report names `detail.run_id`, the `partial_only`/`landed`/`excluded` flags, and `detail.criteria`; `next` inspects the hold and approves, or accepts a partial shortfall only when `partial_only && landed && !excluded` (excluded tasks keep inspect-and-approve).
 
 When the unmet-criteria report is unreadable, the item still reports `detail.waiting_on` `unmet_criteria_held` with `partial_only`, `landed`, and `excluded` all false, omits `detail.run_id` and `detail.criteria`, and `next` inspects the task (`orbit.task.show`).
@@ -50,7 +54,7 @@ For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbi
 
 ## Runtime kinds
 
-Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed/timed-out/interrupted runs, suppressing attempts superseded by a newer submission of the same job/task and runs named by a blocked item; on the owner, terminal-task runs are omitted.
+Runtime kinds read stored runs without reconciliation. `run_failed` reports recent failed/timed-out/interrupted runs, suppressing attempts superseded by a newer submission of the same job/task and runs named by a blocked item; on the owner, terminal-task runs are omitted. `detail.error_sentence` says in plain words what stopped the run, or is null when its code is absent or not one Orbit defines.
 
 A replica cannot read owner task status, so a failed run naming a task is still listed and `run_failed` degrades as `source_unavailable` (replica task records are not authoritative; read the owner). A failed run naming no task is not degraded for that reason.
 

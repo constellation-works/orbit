@@ -38,7 +38,8 @@ import {
   renderPanelPlaceholder,
   syncNodes,
   setBadgeDescription,
-  setRailCountText,
+  setRailCountText, readFailureWords,
+  refusalText,
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 
@@ -122,6 +123,9 @@ async function requestDoctor(visit, mode) {
     if (controller.signal.aborted) {
       throw new Error(`doctor did not answer within ${DOCTOR_TIMEOUT_MS / 1000} seconds`);
     }
+    // Fetch and response-body transport failures are TypeErrors; HTTP and JSON
+    // errors describe an available server and stay local to the panel.
+    error.networkFailure = error instanceof TypeError;
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -171,7 +175,7 @@ async function load(mode) {
       }
     } catch (error) {
       if (!settles()) return;
-      failure = { visit, message: error.message || String(error) };
+      failure = { visit, message: error.message || String(error), networkFailure: Boolean(error.networkFailure) };
     } finally {
       if (running === entry) running = null;
       if (visit.isCurrent()) renderDoctor();
@@ -384,11 +388,6 @@ function redrawDetail() {
   applySelection(triage);
 }
 
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
-}
-
 /// Read the check's remediation card as the check reads now, show it, and on
 /// Run make the call the card showed. The server runs the check again and
 /// refuses a call that moved, so a stale card runs nothing; the tool's own
@@ -583,8 +582,11 @@ function renderBody() {
   }
   const nodes = [];
   if (failure && failure.visit.isCurrent()) {
-    const prefix = visitIsCurrent(current) ? "Doctor failed; showing the previous result" : "Doctor failed";
-    nodes.push(stateNode("doctor-error", `${prefix}: ${failure.message}. Use the Doctor panel's Refresh button to run doctor again.`, "panel-placeholder action-error"));
+    const words = readFailureWords(failure, {
+      readAt: visitIsCurrent(current) ? current.receivedAt : 0,
+      next: "Use Refresh to run doctor again.",
+    });
+    nodes.push(stateNode("doctor-error", words, "panel-placeholder action-error"));
   }
   if (!visitIsCurrent(current)) {
     if (!nodes.length) {

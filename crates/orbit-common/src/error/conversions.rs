@@ -6,9 +6,9 @@ use orbit_types::resource::ResourceError;
 use orbit_types::task::TaskError;
 use orbit_types::tool::WorkerBindingError;
 use orbit_types::workflow::{
-    FinalRecoveryError, JobRunStateError, ResidentCheckpointRefusalCode, ResidentCommentError,
-    RetiredBackendError, ReviewAdmissionError, ReviewHistoryError, ReviewReportError,
-    WorkflowError,
+    FinalRecoveryError, JobRunStateError, PrLedgerError, ResidentCheckpointRefusalCode,
+    ResidentCommentError, RetiredBackendError, ReviewAdmissionError, ReviewHistoryError,
+    ReviewReportError, WorkflowError,
 };
 
 use super::OrbitError;
@@ -167,6 +167,13 @@ impl From<ReviewHistoryError> for OrbitError {
             | ReviewHistoryError::RecordIdReused { .. }
             | ReviewHistoryError::RecordDropped { .. } => Self::InvalidInput(error.to_string()),
         }
+    }
+}
+
+/// A stored ledger entry that cannot be read is a store fault.
+impl From<PrLedgerError> for OrbitError {
+    fn from(error: PrLedgerError) -> Self {
+        Self::Store(error.to_string())
     }
 }
 

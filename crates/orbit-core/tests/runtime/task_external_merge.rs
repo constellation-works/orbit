@@ -101,6 +101,8 @@ crate::scenario_table!(
     an_unreadable_unmet_criteria_report_on_an_unclaimed_blocked_task_holds_fail_closed,
     a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared,
     a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command,
+    a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path,
+    a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first,
     approving_a_task_held_for_unmet_criteria_reaches_done
 );
 
@@ -1985,6 +1987,112 @@ fn a_revoked_handoff_with_an_unmet_criteria_report_settles_only_once_cleared() {
             }
         }
     }
+}
+
+/// For a claimed shortfall that no merge can discharge, settlement refuses the
+/// merge and names the claim recovery, and that recovery accepts the shortfall.
+fn a_claimed_shortfall_is_accepted_by_its_claim_recovery_not_refused_by_the_merge_path() {
+    // A partial with no `owed_to` cannot be discharged by a merge: settlement
+    // refuses it and names the claim recovery, which must accept it.
+    let fx = Fixture::new();
+    *fx.handoff_unmet_criteria.borrow_mut() = Some(partial_criterion());
+    let handoff = fx.handed_off(4971, Authority::Revoked);
+    let task = handoff.task.as_str();
+    fx.merge(4971, task, "alice", LANDING);
+    let msg = fx.settle_err(task, "a merge cannot discharge the held partial");
+    has_all(
+        &msg,
+        &["held for review", "criterion 2 partial", "recover-claim"],
+        "non-dischargeable hold",
+    );
+    // The refusal names the claim recovery that accepts the shortfall; the
+    // attention item's first step for this claimed hold is that command
+    // (`attention_observation` seeds this state and asserts it, since a live
+    // claim refuses the history writes that would record the hold here).
+    assert!(
+        msg.contains(&handoff.claim_id),
+        "refusal names the claim: {msg}"
+    );
+    let out = recover_claim_as_operator(
+        &fx.runtime,
+        &handoff.claim_id,
+        "handed_off",
+        Done,
+        "operator",
+        "accept the criterion 2 shortfall",
+        ("operator-recover", "accept-shortfall"),
+    )
+    .expect("the named recover-claim accepts the shortfall");
+    assert_eq!(out["task_status"], "done", "{out}");
+    fx.assert_done(task, "the named step accepted the shortfall");
+}
+
+/// A merge could discharge a `partial` owed to it, but revoked authority
+/// observes no post-handoff evidence: settlement refuses the merge, so
+/// attention must not send the operator there first.
+fn a_revoked_handoff_owing_a_partial_to_the_merge_names_claim_recovery_first() {
+    let fx = Fixture::new();
+    let mut report = partial_criterion_report();
+    report["criteria"][0]["owed_to"] = json!("merged");
+    *fx.report_before_claim.borrow_mut() = Some(report.to_string());
+    fx.hold_report_before_claim.set(true);
+    // The handoff carries no report of its own, so the held one stays current.
+    *fx.handoff_unmet_criteria.borrow_mut() = None;
+    let handoff = fx.handed_off(4972, Authority::Revoked);
+    let task = handoff.task.as_str();
+    fx.merge(4972, task, "alice", LANDING);
+    let refusal = fx.settle_err(task, "revoked authority discharges nothing");
+    has_all(
+        &refusal,
+        &["held for review", "criterion 2 partial", "recover-claim"],
+        "revoked merged-owed hold",
+    );
+
+    let resp = dispatch_tool(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "review_waiting", "task": task}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .value;
+    let item = &resp["items"][0];
+    assert_eq!(
+        item["detail"]["waiting_on"], "unmet_criteria_held",
+        "{resp}"
+    );
+    let next = &item["next"];
+    let ws = fx.runtime.base().workspace_id().unwrap();
+    assert_eq!(
+        next["command"],
+        format!(
+            "orbit --workspace '{ws}' task recover-claim {} --phase handed_off --status done --reason '<reason>' --request '<key>'",
+            handoff.claim_id
+        ),
+        "{resp}"
+    );
+    assert_eq!(next["tool"], "orbit.task.recover", "{resp}");
+    assert_eq!(next["input"]["action"], "recover_claim", "{resp}");
+    assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{resp}");
+    assert!(!next.to_string().contains("settle-merged"), "{resp}");
+
+    recover_claim_as_operator(
+        &fx.runtime,
+        &handoff.claim_id,
+        "handed_off",
+        Done,
+        "operator",
+        "accept the shortfall on the merged pull request",
+        ("operator-recover", "accept-merged-owed"),
+    )
+    .expect("the named recover-claim accepts the shortfall");
+    fx.assert_done(task, "the named step accepted the shortfall");
 }
 
 fn a_revoked_handoff_held_for_unmet_criteria_recovers_through_the_suggested_claim_command() {

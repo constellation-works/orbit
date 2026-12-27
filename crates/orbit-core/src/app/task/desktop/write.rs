@@ -47,7 +47,17 @@ pub fn desktop_task_write(
     if matches!(&request.operation, DesktopTaskOperation::Create { .. }) {
         let (task_id, replayed) =
             task::create_desktop_proposed_task(rt, request, agent, model, session)?;
-        return desktop_write_result(rt, &task_id, replayed, None, session);
+        let mut result = desktop_write_result(rt, &task_id, replayed, None, session)?;
+        let created = task::get_task(rt.stored(), &task_id).map_err(|error| {
+            OrbitError::DesktopWriteAccepted {
+                task_id: task_id.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        result
+            .warnings
+            .extend(task::unlinked_friction_warning(&created));
+        return Ok(result);
     }
     rt.stored().ensure_coordination_task_write_permitted()?;
     task::validate_request_id(&request.request_id)?;
@@ -337,6 +347,7 @@ pub(in crate::app::task) fn desktop_write_result(
         Ok(DesktopTaskWriteResult {
             snapshot: desktop_task_snapshot(rt, id, session)?,
             replayed,
+            warnings: Vec::new(),
         })
     };
     refresh().map_err(|error: OrbitError| OrbitError::DesktopWriteAccepted {

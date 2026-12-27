@@ -2,7 +2,7 @@
 title: Terminal Interface — Design
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-12-23
+updated_date: 2026-12-25
 last_validated: 2026-12-19
 status: Accepted
 feature: terminal-interface
@@ -77,7 +77,7 @@ A closed stdout is not an error. During rendering, `output/common/pipe.rs` suppr
 
 ## 8. Test Coverage of Output
 
-Each argument is one line of help: the flag, what it does, its default and its values, at most 100 columns. `help::install_option_rows` renders the `Arguments:` and `Options:` sections and has each command's template print them, because Clap's `--help` puts the text below the flag; `-h` and `--help` therefore print the same rows. The sections are stored as the command's `author` rather than as template text, so braces in help print as written; on the root command, `help::root_help_template` returns the `Plugins:` grouped rows separately and `help::install_option_rows` stores them in that same `command.author` channel ahead of `Options:` so literal braces in plugin manifest descriptions are not parsed as template tags. Texts share the column where most rows fit, and a row that would pass 100 columns there starts right after its flag. Values that do not fit the line, or that have help of their own, stand once under a `--flag values:` heading the line names. `help_row::every_option_shares_one_line_with_its_text` checks every page. The detail behind a line is in the orbit skill's `references/cli-options-*.md`. On a terminal narrower than the line, the text wraps under itself, or goes below the flag when fewer than 24 columns are left.
+Each argument is one line of help: the flag, what it does, its default and its values, at most 100 columns. `help::install_option_rows` renders the `Arguments:` and `Options:` sections and has each command's template print them, because Clap's `--help` puts the text below the flag; `-h` and `--help` therefore print the same rows. The sections are stored as the command's `author` rather than as template text, so braces in help print as written; on the root command, `help::root_help_template` returns the `Plugins:` grouped rows separately and `help::install_option_rows` stores them in that same `command.author` channel ahead of `Options:` so literal braces in plugin manifest descriptions are not parsed as template tags. Texts share the column where most rows fit, and a row that would pass 100 columns there starts right after its flag. Values that do not fit the line, or that have help of their own, stand once under a `--flag values:` heading the line names. `help_row::every_option_shares_one_line_with_its_text` checks every page. The detail behind a line is in the orbit skill's `references/cli-options-*.md`. On a terminal narrower than the line, the text wraps under itself, or goes below the flag when fewer than 16 columns are left [ORB-41690].
 
 Clap-rendered help (about text, command lists, footers) wraps to the sink width with a hanging indent: the workspace enables Clap's `wrap_help`, `cli_command` hands Clap the sink width, and `help::hang_wrap_footers` wraps footer lines first so a continuation stays under its example. A block of contiguous indented lines whose rows all fit the sink width keeps its original layout, aligned columns included [ORB-24289]. Once any row in the block overflows, a footer's aligned example column holds while it leaves at least 24 columns for the explanation; below that, every aligned explanation in the block stacks under its command, so no explanation wraps a word per line [ORB-24274]. The built-in hand-built grouped rows remain template text Clap never re-wraps, while the root `Plugins:` grouped rows travel through `{author}` (which Clap's `write_author` passes through `textwrap::wrap(author, self.term_w)` rather than emitting as raw template text). Piped help has width 0, which keeps source formatting and so stays unwrapped; the goldens pin that form. The PTY test `clap_help_wraps_to_the_terminal_width_with_a_hanging_indent` covers the terminal layout at 60, 80 and 120 columns [ORB-20753].
 
@@ -130,6 +130,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 - [ORB-24274] — Stack narrow help-footer explanations under their command when the shared column leaves fewer than 24 columns.
 - [ORB-24289] — Qualify the help-footer stacking rule with its all-rows-fit exception.
 - [ORB-40002] — Correct §1's output-module file list (`config/` directory, `inventory.rs`, `common/record_actor.rs`, `common/timestamp.rs`).
+- [ORB-41690] — Switch narrow-terminal option-row stacking from `MIN_EXPLANATION_WIDTH` (24) to `MIN_OPTION_HELP_WIDTH` (16 columns).
 - [T20260427-43] — Extend the earlier duplicated color vocabulary for friction status.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

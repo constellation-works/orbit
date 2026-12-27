@@ -163,6 +163,94 @@ fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success()
 }
 
 #[test]
+fn fleet_drains_names_the_machine_for_each_auth_failure() {
+    isolated(
+        "provider_auth::fleet_drains_names_the_machine_for_each_auth_failure",
+        || {
+            let fixture = claude_fixture();
+            let now = Utc::now();
+            save_failed(
+                &fixture,
+                "jrun-fleet-auth-1",
+                "dk-server-1",
+                now - Duration::minutes(10),
+                "provider_unavailable",
+                "[provider_unavailable] provider=claude token expired",
+            );
+            save_failed(
+                &fixture,
+                "jrun-fleet-auth-2",
+                "dk-server-2",
+                now - Duration::minutes(9),
+                "provider_unavailable",
+                "[provider_unavailable] provider=claude token expired",
+            );
+            orbit_core::runtime::record_provider_limit(
+                fixture.runtime.stored(),
+                &ProviderLimitObservation {
+                    provider: "codex".into(),
+                    account: None,
+                    model: None,
+                    window: Some("five_hour".into()),
+                    exhausted: true,
+                    source: ProviderLimitSource::Event,
+                    resets_at: Some(now + Duration::hours(2)),
+                    used_percent: Some(100.0),
+                    window_minutes: Some(300),
+                    gating: true,
+                    partial: false,
+                    observed_at: now,
+                    run_id: None,
+                    crew: None,
+                    detail: String::new(),
+                },
+            )
+            .unwrap();
+
+            let server = fixture.server(false);
+            let payload = json_ok(server.get("/api/fleet/drains"));
+            let row = payload["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["workspace_id"] == WS)
+                .unwrap_or_else(|| panic!("fleet row for {WS} in {payload}"));
+            let holds: Vec<&str> = row["holds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap())
+                .collect();
+            assert!(
+                holds.contains(&"claude authentication failed on dk-server-1"),
+                "first machine's login hold names its machine: {holds:?}"
+            );
+            assert!(
+                holds.contains(&"claude authentication failed on dk-server-2"),
+                "second machine's login hold names its machine: {holds:?}"
+            );
+            assert_eq!(
+                holds
+                    .iter()
+                    .filter(|hold| hold.contains("authentication failed"))
+                    .count(),
+                2,
+                "one authentication hold per machine: {holds:?}"
+            );
+            let mut seen = std::collections::HashSet::new();
+            assert!(
+                holds.iter().all(|hold| seen.insert(*hold)),
+                "no two identical hold labels: {holds:?}"
+            );
+            assert!(
+                holds.contains(&"codex usage limit"),
+                "usage-limit holds are unchanged: {holds:?}"
+            );
+        },
+    );
+}
+
+#[test]
 fn host_resources_carry_the_hosts_provider_readings_for_the_top_bar() {
     isolated(
         "provider_auth::host_resources_carry_the_hosts_provider_readings_for_the_top_bar",

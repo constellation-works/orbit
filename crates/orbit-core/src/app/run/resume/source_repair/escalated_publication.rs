@@ -85,7 +85,7 @@ impl TaskPort<'_> {
         &self,
         task: &Task,
         run_id: &str,
-    ) -> Result<Option<String>, OrbitError> {
+    ) -> Result<Option<task::PublicationAct>, OrbitError> {
         let rt = self.0;
         if !rt.stored().task_run_is_local(task) {
             return Ok(None);
@@ -116,33 +116,47 @@ impl TaskPort<'_> {
                     if c == DeliveryRefusal::CheckEvidenceInconclusive.error_code()
                         || c == DeliveryRefusal::ForgeObservationUnavailable.error_code()
             );
-            let action = if in_lineage && resumable_hold {
-                format!(
-                    "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
+            let (act, route) = if in_lineage && resumable_hold {
+                (
+                    "The run is held with its change. To start over, press \"Discard and \
+                     re-implement\" on this task. It can also be resumed with the change it has; \
+                     the details say how.",
+                    format!(
+                        "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
                      Resume it with `orbit job resume {run_id}`, or discard the candidate with \
                      `orbit task requeue {} --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
+                        task.id
+                    ),
                 )
             } else if in_lineage {
-                format!(
-                    "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
+                (
+                    "The run is held with a change that a new run cannot take over. To start \
+                     over, press \"Discard and re-implement\" on this task. The change can also \
+                     be repaired; the details say how.",
+                    format!(
+                        "Run `{run_id}` is held{local_repair} and cannot be requeued directly ({error}). \
                      Run explicit source repair on `{run_id}` (`orbit.run` action `resume` with \
                      `source_repair`), or discard the candidate with `orbit task requeue {} \
                      --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
+                        task.id
+                    ),
                 )
             } else {
-                format!(
-                    "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
+                (
+                    "The held run is not the one that opened this task's pull request. To start \
+                     over, press \"Discard and re-implement\" on this task.",
+                    format!(
+                        "Run `{run_id}` is held outside the task's bound publication `{bound_id}` \
                      ({error}). Discard the candidate with `orbit task requeue {} \
                      --discard-candidate --reason '<why the candidate should be discarded>'` \
                      so a fresh delivery can start.",
-                    task.id
+                        task.id
+                    ),
                 )
             };
-            return Ok(Some(action));
+            return Ok(Some(task::PublicationAct { act, route }));
         }
         if run.state == JobRunState::Running && bound_id != run_id {
             let same_owner = run.retry_source_run_id.is_some()
@@ -155,14 +169,18 @@ impl TaskPort<'_> {
                         == Some(bound_id)
                 });
             if !same_owner {
-                return Ok(Some(format!(
-                    "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
+                return Ok(Some(task::PublicationAct {
+                    act: "Another run still works on this task. Once it has stopped, press \
+                          \"Discard and re-implement\" on this task to start over.",
+                    route: format!(
+                        "Run `{run_id}` does not descend from bound publication owner `{bound_id}`, so \
                      a requeue cannot adopt its candidate. Wait for `{run_id}` to stop (or cancel \
                      it with `orbit run cancel {run_id} --confirm`), then discard with `orbit task \
                      requeue {} --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
-                    task.id
-                )));
+                        task.id
+                    ),
+                }));
             }
         }
         Ok(None)
@@ -214,21 +232,14 @@ pub(crate) fn escalated_publication_local_gate_with(
             }
         };
     super::published_owner::require_stopped_published_requeue_source(&source)?;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
-            &loaded_entries
-        }
-    };
+    let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
     if entries
         .iter()
         .any(|e| e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= discard_since)
     {
         return Err(refuse("an operator discarded this run's candidate"));
     }
-    require_current_requeue_source(rt.stored(), task, &source, &source_id, entries)?;
+    require_current_requeue_source(rt.stored(), task, &source, &source_id, &entries)?;
     let state = read_run_state(rt.stored(), &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     // A failed run's failure handoff keeps its pull request with a receipt.
@@ -238,7 +249,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     // specification is checked below as for any run without one.
     let preserved_by_final_recovery = source.state == JobRunState::Failed
         && state.failure_activity_checkpoint.is_none()
-        && super::published_owner::final_recovery_preserved_publication(&source_id, entries)
+        && super::published_owner::final_recovery_preserved_publication(&source_id, &entries)
         && task::recorded_final_recovery(rt.stored(), &task.id, &source_id)?
             == Some(FinalRecoveryOutcome::Requeued);
     if source.state == JobRunState::Failed && !preserved_by_final_recovery {

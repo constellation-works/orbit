@@ -72,7 +72,8 @@ pub use host::{
 };
 pub use registry::{
     INVOCATION_REPORT_TOOL, PIPELINE_WAIT_TOOL, ToolRegistration, ToolRegistry, builtin_mcp_rules,
-    canonical_builtin_mcp_tool_definitions, refuse_another_plugins_tool, runs_in_caller,
+    canonical_builtin_mcp_tool_definitions, is_active_builtin_tool, refuse_another_plugins_tool,
+    runs_in_caller,
 };
 pub(crate) use timeouts::{TIMEOUT_DEFAULT_MS, TIMEOUT_LONG_MS, TIMEOUT_SLOW_MS};
 pub use tool::{Tool, ToolExecutionKind, check_exec_result, require_str};

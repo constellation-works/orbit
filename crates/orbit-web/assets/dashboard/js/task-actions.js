@@ -1,11 +1,11 @@
 // Orbit dashboard task actions row: Ship, the comment and reject forms, Approve and the shared action runner.
 
-import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, openModalDialog } from './common.js';
+import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, openModalDialog, writeFailureText } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedConsole } from './distributed.js';
 import { $, taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, actionErrorNode } from './task-shared.js';
 import * as taskShared from './task-shared.js';
-import { approvalDecision } from './task-decision.js';
+import { approvalDecision, decisionsByUrgency, showFirstDecision } from './task-decision.js';
 import { humanCrewFor } from './task-crew.js';
 import { collapseTask } from './task-nav.js';
 import { appendFixPrControls, appendPilotControls, appendRecoveryControls, appendTriageControls, escalationTriage, refreshFixPrControls, taskPullRequestNumber } from './task-agent-actions.js';
@@ -56,7 +56,7 @@ export function buildActionsRow(task, detail, context, { includeLifecycle = true
   }
   const decision = approvalDecision(task);
   if (includeLifecycle && decision) {
-    actions.appendChild(el("span", { class: "muted", text: `Answer decision ${decision.id} above before approving.` }));
+    actions.appendChild(el("span", { class: "muted answer-first-note", text: `Answer decision ${decision.id} above before approving.` }));
   }
   if (includeLifecycle && APPROVE_STATUSES.has(task.status) && !decision) {
     const reviewNeedsWorkspace = task.status === "review" && isAggregateView();
@@ -96,11 +96,48 @@ export function buildActionsRow(task, detail, context, { includeLifecycle = true
     });
     actions.appendChild(btn);
   }
+  if (includeLifecycle && decisionsByUrgency(task).length) prependAnswer(actions, task, detail, mutable);
   if (includeLifecycle || includeComment) {
     const refusal = hostWriteRefusal();
     if (refusal) actions.appendChild(el("span", { class: "host-read-only-note", text: refusal }));
   }
   return actions.children.length ? actions : null;
+}
+
+// Tasks whose phone bar shows the actions behind More.
+const unfoldedActions = new Set();
+
+// On a phone the bar of a task with an open decision is Answer, with the
+// task's other actions behind More. Wider bars hide both controls and show
+// every action.
+function prependAnswer(actions, task, detail, mutable) {
+  const answer = el("button", {
+    class: "action answer-first",
+    type: "button",
+    text: mutable ? "Answer" : "Decision",
+    "aria-description": "Go to the open decision and its choices",
+  });
+  answer.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showFirstDecision(detail);
+  });
+  const lead = [answer];
+  if (actions.children.length) {
+    const key = taskShared.taskDispatchIdentity(task);
+    const more = el("button", { class: "action answer-more", type: "button", text: "More", "aria-description": "Show the task's other actions" });
+    const show = (open) => {
+      actions.classList.toggle("answer-folded", !open);
+      more.setAttribute("aria-expanded", String(open));
+    };
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!unfoldedActions.delete(key)) unfoldedActions.add(key);
+      show(unfoldedActions.has(key));
+    });
+    show(unfoldedActions.has(key));
+    lead.push(more);
+  }
+  actions.prepend(...lead);
 }
 
 // Closing a form swaps the actions row back in, which drops focus to the page.
@@ -200,9 +237,9 @@ async function shipTask(task, detail, btnNode, context) {
     if (detail) {
       btnNode = detail.querySelector(".action.ship") || btnNode;
       btnNode.textContent = oldText;
-      detail.prepend(actionErrorNode(`ship failed: ${error.message || String(error)}`));
+      detail.prepend(actionErrorNode(writeFailureText(error, `ship failed: ${error.message || String(error)}`)));
     } else {
-      taskState.taskActionNotice = `ship failed: ${error.message || String(error)}`;
+      taskState.taskActionNotice = writeFailureText(error, `ship failed: ${error.message || String(error)}`);
       rerender(context);
     }
   }
@@ -279,7 +316,7 @@ function showCommentForm(task, detail, actions, context) {
       cancel.disabled = false;
       const text = posted
         ? `Comment was posted, but the view could not refresh: ${error.message || String(error)}. Reload the page to update it.`
-        : `comment failed: ${error.message || String(error)}`;
+        : writeFailureText(error, `comment failed: ${error.message || String(error)}`);
       const live = liveTaskDetail(task);
       if (live) live.prepend(actionErrorNode(text));
       else { taskState.taskActionNotice = text; rerender(context); }
@@ -432,7 +469,7 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
     } catch (error) {
       // A typed refusal (the handoff approval's stale or uncertain-merge
       // conflicts) names what to do next; keep its remedy with the message.
-      throw Object.assign(new Error(`${kind} failed: ${error.message || String(error)}`), error && error.remedy ? { remedy: error.remedy } : {});
+      throw Object.assign(new Error(writeFailureText(error, `${kind} failed: ${error.message || String(error)}`)), error && error.remedy ? { remedy: error.remedy } : {});
     }
     accepted = true;
     if (!visit.isCurrent()) return;

@@ -16,6 +16,7 @@ use orbit_common::OrbitError;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_core::app::task::{self, Command, Input, Outcome};
 use serde_json::{Map, Value, json};
+use std::ffi::OsStr;
 
 use crate::command::operation::DispatchContext;
 use crate::command::operation_args::Invocation;
@@ -35,8 +36,9 @@ const ADD_CLI_OPTIONS: [(&str, &str); 5] = [
 const UPDATE_CLI_SWITCHES: [&str; 3] = ["approve", "force", "discard_candidate"];
 
 /// Update input that changes nothing on its own.
-const UPDATE_MODIFIERS: [&str; 4] = [
+const UPDATE_MODIFIERS: [&str; 5] = [
     "id",
+    "host",
     "model",
     "allow_missing_context",
     "allow_drop_system_tags",
@@ -105,7 +107,7 @@ fn prepare(
             super::support::shape_not_before_flags(input)?;
             shape_hold_flags(input)?;
             input.insert(TASK_CLI_OPTIONS_PARAM.to_string(), Value::Object(options));
-            insert_env_model(input, env);
+            insert_declared_model(input, env);
             Ok(ListView::default())
         }
         TaskVerb::Update => {
@@ -120,20 +122,8 @@ fn prepare(
             if let Some(artifacts) = input.shift_remove("artifacts") {
                 options.insert("artifacts".to_string(), artifact_entries(&artifacts)?);
             }
-            super::support::shape_not_before_flags(input)?;
-            shape_hold_flags(input)?;
-            if options.is_empty()
-                && input
-                    .keys()
-                    .all(|field| UPDATE_MODIFIERS.contains(&field.as_str()))
-            {
-                return Err(OrbitError::InvalidInput(
-                    "nothing to update: pass at least one field flag, e.g. `--status` or `--title` (see `orbit task update --help`)"
-                        .to_string(),
-                ));
-            }
+            prepare_update_write(input, !options.is_empty(), env)?;
             input.insert(TASK_CLI_OPTIONS_PARAM.to_string(), Value::Object(options));
-            insert_env_model(input, env);
             Ok(ListView::default())
         }
         TaskVerb::List => {
@@ -151,8 +141,7 @@ fn prepare(
             Ok(ListView::default())
         }
         TaskVerb::ArtifactPut => {
-            input.shift_remove("host");
-            insert_env_model(input, env);
+            prepare_artifact_put_input(input, env);
             Ok(ListView::default())
         }
         TaskVerb::ArtifactGet => {
@@ -248,16 +237,75 @@ fn shape_hold_flags(input: &mut Map<String, Value>) -> Result<(), OrbitError> {
     Ok(())
 }
 
-/// Attribute a write without `--model` to the agent the environment names,
-/// as every other CLI write does.
-fn insert_env_model(input: &mut Map<String, Value>, env: &Env) {
-    if input.contains_key("model") {
+/// A non-empty identity value, trimmed.
+pub(crate) fn trimmed_identity(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// The declared agent identity for a CLI write, in local precedence order:
+/// an explicit `model`, then `agent`, then `ORBIT_AGENT_MODEL`, then
+/// `ORBIT_AGENT_NAME`.
+pub(crate) fn declared_write_model(
+    agent: Option<&str>,
+    model: Option<&str>,
+    env: &Env,
+) -> Option<String> {
+    trimmed_identity(model)
+        .or_else(|| trimmed_identity(agent))
+        .or_else(|| trimmed_identity(env.orbit_agent_model().and_then(OsStr::to_str)))
+        .or_else(|| trimmed_identity(env.orbit_agent_name().and_then(OsStr::to_str)))
+}
+
+/// Attribute a write without a declared `model` to the agent the environment
+/// names, as every CLI write does. An input that already declares a non-empty
+/// `model` is left unchanged.
+pub(crate) fn insert_declared_model(input: &mut Map<String, Value>, env: &Env) {
+    if trimmed_identity(input.get("model").and_then(Value::as_str)).is_some() {
         return;
     }
-    let (agent, model) = super::mutation_identity(None, env);
-    if let Some(model) = model.or(agent) {
+    if let Some(model) = declared_write_model(None, None, env) {
         input.insert("model".to_string(), Value::String(model));
     }
+}
+
+/// Refuse an `orbit task update` that carries no field change.
+pub(crate) fn require_update_fields(input: &Map<String, Value>) -> Result<(), OrbitError> {
+    if input
+        .keys()
+        .all(|field| UPDATE_MODIFIERS.contains(&field.as_str()))
+    {
+        return Err(OrbitError::InvalidInput(
+            "nothing to update: pass at least one field flag, e.g. `--status` or `--title` (see `orbit task update --help`)"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Shape schedule/hold flags, refuse an update that changes nothing, and apply
+/// the caller's declared identity. Shared by local and routed `orbit task update`.
+fn prepare_update_write(
+    input: &mut Map<String, Value>,
+    has_cli_options: bool,
+    env: &Env,
+) -> Result<(), OrbitError> {
+    super::support::shape_not_before_flags(input)?;
+    shape_hold_flags(input)?;
+    if !has_cli_options {
+        require_update_fields(input)?;
+    }
+    insert_declared_model(input, env);
+    Ok(())
+}
+
+/// Prepare an `orbit task artifact put` write's input: strip CLI-only `--host`
+/// and apply the caller's declared identity.
+pub(crate) fn prepare_artifact_put_input(input: &mut Map<String, Value>, env: &Env) {
+    input.shift_remove("host");
+    insert_declared_model(input, env);
 }
 
 /// `--artifact path=content` values as the handler's artifact entries.
@@ -302,26 +350,9 @@ pub(crate) fn remote_update_input(
     if !refusals.is_empty() {
         return Err(OrbitError::InvalidInput(refusals.join("; ")));
     }
-    let mut remote = input
-        .iter()
-        .filter(|(field, _)| !matches!(field.as_str(), "host" | "model"))
-        .map(|(field, value)| (field.clone(), value.clone()))
-        .collect::<Map<_, _>>();
-    super::support::shape_not_before_flags(&mut remote)?;
-    shape_hold_flags(&mut remote)?;
-    if remote.len() == 1 {
-        return Err(OrbitError::InvalidInput(
-            "nothing to update: pass at least one field flag, e.g. `--status` or `--title` (see `orbit task update --help`)"
-                .to_string(),
-        ));
-    }
-    let explicit = input
-        .get("model")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    if let (_, Some(model)) = super::mutation_identity(explicit, env) {
-        remote.insert("model".to_string(), Value::String(model));
-    }
+    let mut remote = input.clone();
+    remote.shift_remove("host");
+    prepare_update_write(&mut remote, false, env)?;
     Ok(Value::Object(remote))
 }
 

@@ -319,8 +319,8 @@ fn foreign_worker_scope_is_ignored_for_sampling_and_limit_attribution() {
     }
     use crate::app::run::WorkerScopeCgroup;
     use crate::app::run::pipeline::worker::audit::record_worker_resource_limit_in;
-    use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
     use crate::app::run::pipeline::worker::usage::sampler::start_resource_sampler_in;
+    use crate::app::run::record::WORKER_RESOURCE_LIMIT_ERROR_CODE;
     use orbit_common::OrbitError;
 
     let (root, runtime) = runtime();

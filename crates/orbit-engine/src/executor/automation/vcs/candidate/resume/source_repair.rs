@@ -475,7 +475,7 @@ pub(in crate::executor::automation::vcs) fn published_head_in_run<H: RunLifecycl
     };
     let ledger_runs = repair_ledger_runs(host, run_id)?;
     let pushes =
-        orbit_types::workflow::pr_auto_fix_pushes(&host.get_task_history(&task_id)?, pr_number);
+        orbit_types::workflow::pr_auto_fix_pushes(&host.get_task_history(&task_id)?, pr_number)?;
     let mut current = head.to_string();
     // Each recorded push is crossed at most once, so a looped record ends.
     for _ in 0..pushes.len() {

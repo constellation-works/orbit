@@ -200,7 +200,7 @@
       },
       {
         "name": "job",
-        "description": "Numeric job ID to narrow the log to one job",
+        "description": "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
         "param_type": "string",
         "required": false
       },
@@ -606,6 +606,17 @@
           "parked_lock",
           "act_open",
           "act_failed"
+        ]
+      },
+      {
+        "name": "awaits",
+        "description": "Who settles: operator, agent or held.",
+        "param_type": "string_list",
+        "required": false,
+        "enum": [
+          "operator",
+          "agent",
+          "held"
         ]
       },
       {

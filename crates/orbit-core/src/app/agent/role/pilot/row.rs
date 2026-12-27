@@ -384,6 +384,7 @@ fn row_input<'a>(
         denominators,
         sample_units,
         exposure_units,
+        peer_resample: None,
         reviewed_units: None,
         unjudged,
     }

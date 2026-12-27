@@ -17,11 +17,12 @@ use std::time::Instant;
 
 use super::run_memory::MEMORY_PRESSURE_CAUSE;
 use super::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason_parts,
+    attention_task, workspace_degraded,
 };
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::run_stop_sentence;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
 use crate::runtime::Host;
@@ -61,6 +62,7 @@ impl RuntimeAttention<'_> {
             refs.clone()
         };
         let task = refs["task_id"].as_str().and_then(|id| self.tasks.get(id));
+        let (reason, reason_full) = attention_reason_parts(reason);
         AttentionItem {
             id: cursor::attention_item_id(
                 kind,
@@ -69,6 +71,7 @@ impl RuntimeAttention<'_> {
                 &subject,
             ),
             kind,
+            awaits: Default::default(),
             severity: AttentionSeverity::Medium,
             workspace: self.workspace.clone(),
             host: self.host.clone(),
@@ -77,9 +80,12 @@ impl RuntimeAttention<'_> {
             since: Some(since),
             age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: attention_reason(reason),
+            reason,
+            reason_full,
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         }
     }
@@ -533,6 +539,7 @@ impl RuntimeAttention<'_> {
                 let mut detail = json!({"job_id": run.job_id, "state": run.state, "cause": cause, "held_claim": held});
                 if kind == AttentionKind::RunFailed {
                     detail["claimed_leaf"] = json!(claimed_leaf);
+                    detail["error_sentence"] = json!(recorded.as_ref().and_then(run_stop_sentence));
                     if superseded {
                         detail["superseded"] = json!(true);
                     }
@@ -731,9 +738,14 @@ pub(super) fn read_runtime_attention(
     let host = context.host;
     let filter = context.filter;
     let now = context.now;
+    let owner = runtime.stored().task().reads_visible();
+    // Only the owner can inspect claims, and the aggregator's candidate read
+    // asks the owner, so a replica stays silent about them there.
+    let owner_answers = filter.candidate_read && !owner;
     let kinds = RUNTIME_KINDS
         .into_iter()
         .filter(|kind| filter.selected(*kind))
+        .filter(|kind| !(owner_answers && *kind == AttentionKind::ClaimStale))
         .collect::<Vec<_>>();
     if kinds.is_empty() {
         return;
@@ -749,7 +761,6 @@ pub(super) fn read_runtime_attention(
         }));
         return;
     }
-    let owner = runtime.stored().task().reads_visible();
     let started = Instant::now();
     let sources = (|| {
         let tasks = if owner {

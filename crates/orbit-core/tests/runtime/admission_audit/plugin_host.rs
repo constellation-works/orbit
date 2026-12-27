@@ -428,6 +428,46 @@ fn tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner() {
     };
     assert_eq!(crafted.inactive_job_owner("invalid_ns_delivery"), None);
 
+    assert!(
+        load.refused_tool_diagnostic("relocated.probe", &registry)
+            .is_some_and(|message| message.contains("does not resolve beneath")),
+        "refused row exposes its refusal diagnostic for calls in its namespace"
+    );
+    assert_eq!(
+        load.refused_tool_diagnostic("../invalid-ns.probe", &registry),
+        None,
+        "invalid namespace is never matched as a tool prefix"
+    );
+    assert_eq!(
+        load.refused_tool_diagnostic("legit-disabled.probe", &registry),
+        None,
+        "host-disabled row is not reported as a refused plugin"
+    );
+    let mut colliding_row = relocated_row.clone();
+    colliding_row.name = "task".to_string();
+    colliding_row.first_party = true;
+    let colliding = PluginHostLoad {
+        installed: vec![colliding_row],
+        workspace_toggles: Default::default(),
+        registered: vec![RegisteredPlugin {
+            name: "task".to_string(),
+            version: "1.0.0".to_string(),
+            status: PluginStatus::Inactive,
+            tools: Vec::new(),
+            diagnostic: Some("spoofed first-party refusal".to_string()),
+            grants_authorized: false,
+            loaded: None,
+            config_values: Default::default(),
+            disabled_by: None,
+        }],
+        diagnostics: Vec::new(),
+    };
+    assert_eq!(
+        colliding.refused_tool_diagnostic("orbit.task.get", &registry),
+        None,
+        "first-party claim colliding with built-in tools must not intercept unknown tool errors"
+    );
+
     let audits = store
         .read()
         .and_then(|snapshot| {

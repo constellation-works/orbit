@@ -13,7 +13,7 @@ Use the **Tasks** view and its detail pane to find work across workspaces, filte
 
 Human-crew tasks have no **Ship** action in the list or detail; other eligible backlog tasks can ship from either place. On a proposed or review row, an open revision-bound decision replaces the row action with **Decision**. Otherwise, a review row links to its pull request or falls back to **Approve**.
 
-A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**.
+A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**. On a screen 760px or narrower, the hold stands directly under the status steps.
 
 To find work, search from the top bar on any page across every active owned workspace, or press `/` to jump to the box. Press Enter on an exact task ID or `jrun-…` run ID to jump straight to it, switching workspace if needed.
 
@@ -21,7 +21,7 @@ Task ID-prefix matches rank ahead of title or text matches, preferring the selec
 
 Above 760px, status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. At 760px and below there are no chips and no **More**: one filter button, labelled **Open** by default, opens a menu whose status rows pick which tasks load (**Done** included) and whose extra-filters group holds **My work** and the other extra filters. Double-Shift filters only loaded rows. **New task** proposes a task.
 
-A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason.
+A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason; a screen 760px or narrower draws that chip only where there is an estimate.
 
 Open a task to inspect its detail and status actions:
 
@@ -177,9 +177,13 @@ Above 760px, the **My work** filter sits under **More**. At 760px and below ther
 
 A decision whose options carry commands for Orbit to run shows each one whole before you press. A command line appears in a fixed-width face, followed by its host, user, directory with workspace, branch and head commit, environment names, timeout and what it runs with, then the raiser's reason. After the press, the row shows the exit code and links the run.
 
-An open decision on a task is a card with a note field and one button per option, listing the recommended option first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
+An open decision comes first in the task's detail, right under its title: the question, one option per choice with what it does, a note field, then who asked and when it expires. The recommended option is listed first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
 
-Open revision-bound decisions on `proposed` or `review` tasks appear as their own card in task detail. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) sits in its block callout, and a pilot-warning decision sits in the pilot-hold callout unless a revision-bound card is present. Every other open decision lists under **Decision needed**; see [Decision channels](/how-to/decision-channels/#decisions-and-acts-an-agent-raises).
+Several open decisions stand in the order they expire, and the first one says how many follow. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) carries the links to its escalation and run, and a pilot-warning decision carries the pilot's findings.
+
+At 760px and below, the bar of such a task shows **Answer**, which returns to the first decision, and **More**, which opens the task's other actions.
+
+For decisions that agents raise, see [Decision channels](/how-to/decision-channels/#decisions-and-acts-an-agent-raises).
 
 ### If a task action is refused
 

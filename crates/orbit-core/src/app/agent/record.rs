@@ -7,14 +7,14 @@
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
-    FINAL_RECOVERY_DECIDED_EVENT, TaskDecision, TaskDocumentKind, TaskHistoryEntry, TaskStatus,
+    PullRequestDeliveryEvidence, TaskDecision, TaskDocumentKind, TaskHistoryEntry, TaskStatus,
+    paired_final_recovery_entry,
 };
 use orbit_types::workflow::handoff::LandingCompletedNote;
 use orbit_types::workflow::{RecoveryFault, TASK_BLOCKED_BY_AGENT_EVENT};
 use serde::{Deserialize, Serialize};
 
 use crate::app::codebase::{BlockCause, SettledFailure, actor_kind, classify_block};
-use crate::app::task::pull_request_delivery;
 
 /// Status events that start an implementation run: worktree setup, a claim's
 /// pull, or a resumed run's readmission.
@@ -207,21 +207,10 @@ pub(in crate::app::agent) fn block_cause(
 /// (the applier stamps its decision beside the transition it writes).
 fn recovery_fault(entry: &TaskHistoryEntry, history: &[TaskHistoryEntry]) -> Option<RecoveryFault> {
     let run_id = entry.transition_run_id()?;
-    history
-        .iter()
-        .filter(|decided| decided.event == FINAL_RECOVERY_DECIDED_EVENT)
-        .filter_map(|decided| match &decided.decision {
-            Some(TaskDecision::FinalRecovery {
-                run_id: decided_run,
-                fault,
-                ..
-            }) if decided_run == run_id => {
-                Some(((decided.at - entry.at).num_milliseconds().abs(), *fault))
-            }
-            _ => None,
-        })
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, fault)| fault)
+    match &paired_final_recovery_entry(entry, history, run_id)?.decision {
+        Some(TaskDecision::FinalRecovery { fault, .. }) => Some(*fault),
+        _ => None,
+    }
 }
 
 /// The cause a final-recovery fault names. Only an implementer fault is the
@@ -301,14 +290,15 @@ pub(in crate::app::agent) fn landing_pr(history: &[TaskHistoryEntry]) -> Option<
                 Some(TaskDecision::ExternalMergeSettled(evidence)) => {
                     return evidence.is_valid().then(|| evidence.pr_number.to_string());
                 }
-                Some(TaskDecision::PullRequestDelivered(evidence)) => {
-                    return (evidence.pr_number > 0).then(|| evidence.pr_number.to_string());
+                Some(TaskDecision::PullRequestDelivered(_)) => {
+                    return PullRequestDeliveryEvidence::from_history_entry(entry)
+                        .map(|evidence| evidence.pr_number.to_string());
                 }
                 Some(_) => return None,
                 None => {}
             }
             LandingCompletedNote::pr_number_from_entry(entry)
-                .or_else(|| untyped_completion_pr(entry.note.as_deref()?))
+                .or_else(|| untyped_completion_pr(entry))
         })
 }
 
@@ -318,7 +308,8 @@ pub(in crate::app::agent) fn landing_pr(history: &[TaskHistoryEntry]) -> Option<
 /// #<n> merged as <sha>`. The whole note must have that shape, so the same
 /// words quoted in another note give nothing.
 // compat-until: 2027-01-23 (ORB-40898)
-fn untyped_completion_pr(note: &str) -> Option<String> {
+fn untyped_completion_pr(entry: &TaskHistoryEntry) -> Option<String> {
+    let note = entry.note.as_deref()?;
     let authorized = note
         .rsplit_once("; delivered by pull request #")?
         .0
@@ -330,7 +321,8 @@ fn untyped_completion_pr(note: &str) -> Option<String> {
     if run.is_empty() || run.contains(char::is_whitespace) {
         return None;
     }
-    pull_request_delivery(note).map(|(number, _)| number.to_string())
+    PullRequestDeliveryEvidence::from_history_entry(entry)
+        .map(|evidence| evidence.pr_number.to_string())
 }
 
 pub(in crate::app::agent) fn leading_digits(text: &str) -> &str {

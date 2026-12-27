@@ -298,7 +298,7 @@ fn job_run_order_sql(order_by: JobRunOrder) -> &'static str {
 }
 
 /// Bounded run-and-step `SELECT` for [`JobRunStepTargetQuery`], selecting only
-/// the matching `step_target_id` rows without `agent_response_json` and
+/// the matching step rows without `agent_response_json` and
 /// skipping `input_json` when `input_keys == Some(&[])`.
 pub(super) fn job_run_step_target_sql(
     workspace_id: &str,
@@ -347,8 +347,10 @@ pub(super) fn job_run_step_target_sql(
         conditions.push(format!("s.target_type = ?{}", params.len() + 1));
         params.push(Box::new(target_type.to_string()));
     }
-    conditions.push(format!("s.target_id = ?{}", params.len() + 1));
-    params.push(Box::new(query.step_target_id.clone()));
+    if let Some(target_id) = &query.step_target_id {
+        conditions.push(format!("s.target_id = ?{}", params.len() + 1));
+        params.push(Box::new(target_id.clone()));
+    }
     if let Some(step_state) = query.step_state {
         conditions.push(format!("s.state = ?{}", params.len() + 1));
         params.push(Box::new(step_state.to_string()));
@@ -357,8 +359,9 @@ pub(super) fn job_run_step_target_sql(
         conditions.push(format!("s.state <> ?{}", params.len() + 1));
         params.push(Box::new(exclude_state.to_string()));
     }
-    if query.step_require_error_message {
-        conditions.push("s.error_message IS NOT NULL".to_string());
+    if let Some(text) = query.step_error_message_contains {
+        conditions.push(format!("instr(s.error_message, ?{}) > 0", params.len() + 1));
+        params.push(Box::new(text));
     }
     for filter in &query.input_text_filters {
         if filter.key.is_empty()

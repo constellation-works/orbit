@@ -7,6 +7,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+#[cfg(feature = "test-support")]
+use super::root::HOST_ROOT_REFUSAL;
 use super::root::base_namespace_args;
 use super::types::BwrapProbeOutcome;
 use super::wrapper::{
@@ -28,6 +30,12 @@ static SETTLED: OnceLock<BwrapProbeOutcome> = OnceLock::new();
 /// Fixed wording `orbit init` keys on to install a capable wrapper.
 const MISSING_BIND_FD: &str =
     "does not support the required --bind-fd and --ro-bind-fd object-authority mounts";
+
+/// How a probe whose capability command ran and was refused reports it.
+const CAPABILITY_FAILED: &str = "Bubblewrap capability probe failed";
+
+/// How a probe that never started its capability command reports why.
+const COULD_NOT_EXECUTE: &str = "Bubblewrap capability probe could not execute: ";
 
 /// One probe attempt classified for the process-level memo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +105,47 @@ pub fn bwrap_deferral_notice(test: &str, detail: &str) -> String {
 pub fn report_bwrap_deferral(test: &str, detail: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "{}", bwrap_deferral_notice(test, detail));
+}
+
+/// Whether a probe's `detail` says the sandbox this process already runs in
+/// cannot hold another: a nested-namespace refusal from a capability command
+/// that ran, or the host-root refusal that stops the probe before it starts.
+/// A selection or spawn failure that quotes either text is neither.
+#[cfg(feature = "test-support")]
+pub fn is_nested_sandbox_refusal(detail: &str) -> bool {
+    let namespace_refusal = detail
+        .strip_prefix(CAPABILITY_FAILED)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .is_some_and(orbit_types::workflow::is_bubblewrap_namespace_refusal);
+    namespace_refusal || detail.strip_prefix(COULD_NOT_EXECUTE) == Some(HOST_ROOT_REFUSAL)
+}
+
+/// Whether `test`, which needs a sandbox, returns early because this process
+/// is in a managed run whose own sandbox prevents one, after reporting the
+/// deferral. Anywhere else, and for any other probe result, the test runs and
+/// the refusal fails it.
+#[cfg(feature = "test-support")]
+pub fn defer_in_worker_sandbox(test: &str) -> bool {
+    defer_in_worker_sandbox_on(test, probe_bwrap)
+}
+
+/// [`defer_in_worker_sandbox`] for a probe the caller supplies, so a test can
+/// present a refusal its host cannot be made to produce.
+#[cfg(feature = "test-support")]
+pub fn defer_in_worker_sandbox_on(test: &str, probe: impl FnOnce() -> BwrapProbeOutcome) -> bool {
+    let managed_run = orbit_common::Env::capture()
+        .orbit_managed_run_context()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "TRUE"));
+    if !managed_run {
+        return false;
+    }
+    let probe = probe();
+    let defers = !probe.available && is_nested_sandbox_refusal(&probe.detail);
+    if defers {
+        report_bwrap_deferral(test, &probe.detail);
+    }
+    defers
 }
 
 /// Recheck the host after onboarding changes without consulting dispatch's
@@ -194,7 +243,7 @@ fn probe_bwrap_now_for(identity: Option<(u32, u32)>) -> BwrapProbeMemo {
         available: false,
         trusted_path,
         detail: format!(
-            "Bubblewrap capability probe failed{}{}",
+            "{CAPABILITY_FAILED}{}{}",
             if detail.is_empty() { "" } else { ": " },
             detail
         ),
@@ -304,7 +353,7 @@ fn could_not_execute(source: BwrapSource, error: std::io::Error) -> BwrapProbeOu
     BwrapProbeOutcome {
         available: false,
         trusted_path: source.path().to_string(),
-        detail: format!("Bubblewrap capability probe could not execute: {error}"),
+        detail: format!("{COULD_NOT_EXECUTE}{error}"),
         source: Some(source),
         version: None,
     }

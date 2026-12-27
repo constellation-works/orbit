@@ -23,17 +23,22 @@ use orbit_store::contract::{
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionItem, McpCapability,
+    ToolSessionContext,
+};
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState, JobTargetType,
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    AgentBlocker, COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState,
+    JobTargetType, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
+
+use crate::external_merge_fixture::{Authority, Fixture, partial_criterion_report};
 
 const ATTENTION_HOST: &str = "attention-host";
 
@@ -150,6 +155,31 @@ impl StaleBaseFx {
         self.local_run(branch, secs, None)
     }
 
+    /// Production live shape of a later delivery whose setup was admitted:
+    /// the checkpoint records the worktree step in pipeline state, and no
+    /// Activity step row exists while the run is live.
+    fn admitted_later_run(&self, secs: i64) -> String {
+        let inp = sync_in("agent-main", "local");
+        let run_id = seed_job_run(
+            &self.runtime,
+            "task_local_pipeline",
+            self.at(secs),
+            Some(inp.clone()),
+            None,
+        );
+        let mut st = PipelineState::new(run_id.clone(), "task_local_pipeline".into(), inp);
+        let out = json!({"workspace_path": self.repo.to_str().unwrap()});
+        st.record_step(0, JobRunState::Success, Some(out.clone()), None);
+        st.record_pipeline_output("worktree", out);
+        self.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .write_run_state(&run_id, &st)
+            .unwrap();
+        run_id
+    }
+
     fn hold(&self, branch: &str, secs: i64) -> String {
         let msg = self.msg(&self.repo, branch, &self.local);
         self.local_run(branch, secs, Some(msg))
@@ -218,7 +248,7 @@ impl StaleBaseFx {
                 &tx,
                 &ws,
                 &id,
-                (0, "worktree_setup", "held"),
+                (0, "job", "task_local_pipeline", "held"),
                 &ts,
                 Some(("delivery_stale_branch", &msg)),
             );
@@ -471,11 +501,23 @@ fn record_step(
     err: Option<(&str, String)>,
     resp: Option<Value>,
 ) {
+    record_typed_step(rt, run_id, JobTargetType::Activity, step, times, err, resp);
+}
+
+fn record_typed_step(
+    rt: &Run,
+    run_id: &str,
+    target_type: JobTargetType,
+    step: (usize, &str, JobRunState),
+    times: (DateTime<Utc>, DateTime<Utc>),
+    err: Option<(&str, String)>,
+    resp: Option<Value>,
+) {
     let (error_code, error_message) = err.map_or((None, None), |(c, m)| (Some(c.into()), Some(m)));
     let params = JobRunStepParams {
         lock_wait_ms: None,
         step_index: step.0,
-        target_type: JobTargetType::Activity,
+        target_type,
         target_id: step.1.into(),
         started_at: times.0,
         finished_at: times.1,
@@ -678,20 +720,281 @@ fn pilot_warning_distinguishes_operator_held_proposals() {
     let (_root, runtime) = attention_runtime();
     let msg =
         json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
-    let ids: Vec<String> = [vec!["no-auto-approve"], vec!["no-drain"], vec![]]
-        .into_iter()
-        .map(|tags| add_proposed_warning(&runtime, "Proposed warning", &tags, &[], msg.clone()))
-        .collect();
+    let ids: Vec<String> = [
+        vec!["no-auto-approve"],
+        vec!["no-drain"],
+        vec!["security"],
+        vec![],
+    ]
+    .into_iter()
+    .map(|tags| add_proposed_warning(&runtime, "Proposed warning", &tags, &[], msg.clone()))
+    .collect();
 
     let r = op_kind(&runtime, "pilot_warning");
     let items = r["items"].as_array().unwrap();
-    assert_eq!(items.len(), 3, "{r}");
+    assert_eq!(items.len(), 4, "{r}");
     for (idx, id) in ids.iter().enumerate() {
         let item = items.iter().find(|i| i["refs"]["task_id"] == *id).unwrap();
         assert_eq!(item["kind"], "pilot_warning");
-        assert_eq!(item["detail"]["held"], idx < 2);
-        assert_eq!(item["severity"], if idx < 2 { "low" } else { "high" });
+        assert_eq!(item["detail"]["held"], idx < 3);
+        assert_eq!(item["severity"], if idx < 3 { "low" } else { "high" });
     }
+}
+
+fn attention_reads_say_and_filter_who_each_item_waits_for() {
+    let (_root, runtime) = attention_runtime();
+    let msg =
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": "Conflicting requirement"}]});
+    let warned = add_proposed_warning(&runtime, "Proposed warning", &[], &[], msg.clone());
+    let held = add_proposed_warning(&runtime, "Held proposal", &["no-drain"], &[], msg);
+    let blocked = add_task_with(&runtime, "Blocked work", TaskStatus::InProgress, &[], &[]);
+    let block = TaskUpdateParams {
+        status: Some(TaskStatus::Blocked),
+        ..Default::default()
+    };
+    task::update_task_with_identity(&runtime, &blocked, block, Some("codex".into()), None).unwrap();
+    let escalated = TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_escalated");
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &blocked,
+            TaskAutomationUpdate {
+                append_history: vec![escalated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let operator = session(McpCapability::Operator);
+    let read = |awaits: Value| {
+        let input = json!({"kind": ["pilot_warning", "blocked"], "awaits": awaits});
+        call(&runtime, input, &operator)
+    };
+
+    for (awaits, id) in [("operator", &blocked), ("agent", &warned), ("held", &held)] {
+        let response = read(json!([awaits]));
+        let item = one_item(&response, awaits);
+        assert_eq!(item["refs"]["task_id"], id.as_str(), "{response}");
+        assert_eq!(item["awaits"], awaits, "{response}");
+    }
+    let either = read(json!(["operator", "held"]));
+    assert_eq!(either["items"].as_array().unwrap().len(), 2, "{either}");
+}
+
+/// A stopped task's cause comes from its records, and is no part of the
+/// fingerprint.
+fn attention_names_what_a_stopped_task_waits_for() {
+    let (root, runtime) = attention_runtime();
+    let dependency = add_named_task(&runtime, "Ship the parser", TaskStatus::Backlog);
+    let host = orbit_core::test_support::EngineHost::new(&runtime);
+    let stop = |title: &str, deps: &[&str], blocker: Option<&str>| {
+        let id = add_task_with(&runtime, title, TaskStatus::InProgress, &[], deps);
+        let block = TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        };
+        task::update_task_with_identity(&runtime, &id, block, Some("codex".into()), None).unwrap();
+        let mut history = Vec::new();
+        if let Some(kind) = blocker {
+            let mut entry = TaskHistoryEntry::new(Utc::now(), "system", "task_blocked_by_agent");
+            entry.to_status = Some(TaskStatus::Blocked);
+            entry.decision = Some(TaskDecision::AgentBlocked {
+                blocker: AgentBlocker {
+                    kind: kind.into(),
+                    evidence: "The fixture is missing.".into(),
+                    requires_os: None,
+                },
+            });
+            history.push(entry);
+        }
+        history.push(TaskHistoryEntry::new(
+            Utc::now(),
+            "system",
+            "final_recovery_escalated",
+        ));
+        host.apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: history,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        id
+    };
+    let waiting = stop("Use the parser", &[&dependency], Some("missing_fixture"));
+    let unrecorded = stop("Nothing recorded", &[], None);
+    // A dependency may name a task of another workspace on this host.
+    let other = root.path().join("other/.orbit");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("config.toml"), CONFIG).unwrap();
+    let elsewhere =
+        orbit_core::composition::from_roots(&runtime.base().global_root(), &other).unwrap();
+    let foreign = add_named_task(&elsewhere, "Ship the schema", TaskStatus::Backlog);
+    assert!(task::get_task(runtime.stored(), &foreign).is_err());
+    let abroad = stop("Use the schema", &[&foreign], None);
+    let copy = add_proposed_warning(
+        &runtime,
+        "Ship the parser again",
+        &[],
+        &[],
+        json!({"duplicate_of": {"task_id": dependency, "evidence": "Same change"}}),
+    );
+
+    let read = || op_kind(&runtime, "blocked");
+    let item = |response: &Value, id: &str| {
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["refs"]["task_id"] == id)
+            .unwrap_or_else(|| panic!("no item for {id}: {response}"))
+            .clone()
+    };
+    let first = read();
+    let named = json!([{"task_id": dependency, "title": "Ship the parser"}]);
+    assert_eq!(
+        item(&first, &waiting)["cause"],
+        json!({"blocker_kind": "missing_fixture", "dependencies": named}),
+        "{first}"
+    );
+    assert!(item(&first, &unrecorded).get("cause").is_none(), "{first}");
+    assert_eq!(
+        item(&first, &abroad)["cause"]["dependencies"],
+        json!([{
+            "task_id": foreign,
+            "title": "Ship the schema",
+            "workspace_id": elsewhere.base().workspace_id().unwrap(),
+        }]),
+        "{first}"
+    );
+
+    let held = op_kind(&runtime, "pilot_hold");
+    assert_eq!(
+        item(&held, &copy)["cause"]["duplicate_of"]["task_id"],
+        dependency.as_str(),
+        "{held}"
+    );
+
+    let retitled = TaskUpdateParams {
+        title: Some("Ship the reader".into()),
+        ..Default::default()
+    };
+    task::update_task_as_human(&runtime, &dependency, retitled, "operator".into()).unwrap();
+    let second = read();
+    assert_eq!(
+        item(&second, &waiting)["cause"]["dependencies"][0]["title"],
+        "Ship the reader"
+    );
+    assert_eq!(
+        item(&second, &waiting)["fingerprint"],
+        item(&first, &waiting)["fingerprint"]
+    );
+}
+
+/// When the dependency status index cannot be read, a blocked item is
+/// still returned but its cause is incomplete, and the response must say
+/// so — for a blocked-only read and for an all-kinds read alike.
+fn blocked_attention_reports_incomplete_causes_when_dependencies_unreadable() {
+    let (_root, runtime) = attention_runtime();
+    let dependency = add_named_task(&runtime, "Ship the parser", TaskStatus::Backlog);
+    let done = add_named_task(&runtime, "Finished work", TaskStatus::InProgress);
+    task::update_task_with_identity(
+        &runtime,
+        &done,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    settle_task(&runtime, &done);
+    let blocked = add_task_with(
+        &runtime,
+        "Use the parser",
+        TaskStatus::InProgress,
+        &[],
+        &[&dependency],
+    );
+    task::update_task_with_identity(
+        &runtime,
+        &blocked,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &blocked,
+            TaskAutomationUpdate {
+                append_history: vec![TaskHistoryEntry::new(
+                    Utc::now(),
+                    "system",
+                    "final_recovery_escalated",
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let before = op_kind(&runtime, "blocked");
+    let named = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["refs"]["task_id"] == blocked)
+        .unwrap_or_else(|| panic!("no blocked item before corrupting the index: {before}"))
+        .clone();
+    assert_eq!(
+        named["cause"]["dependencies"],
+        json!([{"task_id": dependency, "title": "Ship the parser"}]),
+        "{before}"
+    );
+
+    // Break only the global status projection: an invalid indexed status
+    // on a terminal row, which the open-task listing never selects.
+    let db = runtime
+        .base()
+        .global_root()
+        .join("tasks")
+        .join("index.sqlite");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE task_bundle_index SET status = 'not-a-status' WHERE task_id = ?1",
+            rusqlite::params![done],
+        )
+        .unwrap();
+
+    let assert_report = |response: &Value, ctx: &str| {
+        let item = response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["kind"] == "blocked" && item["refs"]["task_id"] == blocked)
+            .unwrap_or_else(|| panic!("{ctx}: blocked item missing: {response}"));
+        assert!(
+            item["cause"]["dependencies"].is_null(),
+            "{ctx}: an unreadable index must not name dependencies: {response}"
+        );
+        let entry = response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == "blocked")
+            .unwrap_or_else(|| panic!("{ctx}: no blocked degraded entry: {response}"));
+        assert_eq!(entry["code"], "source_unavailable", "{ctx}: {response}");
+        has(&entry["message"], "causes are incomplete");
+    };
+    assert_report(&op_kind(&runtime, "blocked"), "blocked-only");
+    assert_report(
+        &call(&runtime, json!({}), &session(McpCapability::Operator)),
+        "all-kinds",
+    );
 }
 
 fn pilot_warning_attention_disappears_after_reassignment_to_human_crew() {
@@ -944,9 +1247,36 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
     }
 
     // Both completion_hold (ReviewHold::next_command) and unmet_criteria_held
-    // (Subject::approve_next) keep --approve when no handed-off claim is open,
-    // and switch to settle-merged + recover-claim in `also` while one is open.
-    for waiting_on in ["completion_hold", "unmet_criteria_held"] {
+    // (Subject::approve_next) keep --approve when no handed-off claim is open.
+    // While an open claim blocks approval, a hold that settle-merged clears
+    // (completion_hold, or a partial criterion owed to merged evidence) names
+    // settle-merged with recover-claim in `also`. An unmet or non-dischargeable
+    // partial criterion names recover-claim first: settle-merged refuses it.
+    // (waiting_on, held criterion, whether settle-merged clears the hold)
+    let holds = [
+        ("completion_hold", json!(null), true),
+        (
+            "unmet_criteria_held",
+            json!({"criterion": 1, "status": "unmet", "reason": "not started"}),
+            false,
+        ),
+        (
+            "unmet_criteria_held",
+            json!({"criterion": 1, "status": "partial", "reason": "needs manual check"}),
+            false,
+        ),
+        (
+            "unmet_criteria_held",
+            json!({
+                "criterion": 1,
+                "status": "partial",
+                "reason": "needs manual check",
+                "owed_to": "merged",
+            }),
+            true,
+        ),
+    ];
+    for (waiting_on, criterion, merge_clears) in holds {
         for with_claim in [false, true] {
             let (_root, rt) = base_runtime();
             let (ws, now) = (rt.base().workspace_id().unwrap(), Utc::now());
@@ -970,17 +1300,17 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                         Some(
                             json!({
                                 "run_id": "jrun-shortfall",
-                                "criteria": [{
-                                    "criterion": 1,
-                                    "status": "partial",
-                                    "reason": "needs manual check",
-                                }],
+                                "criteria": [criterion],
                             })
                             .to_string(),
                         ),
                     ),
-                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_HELD_EVENT)
-                        .with_note(Some("held for review: criterion 1 partial".into())),
+                    TaskHistoryEntry::new(now, "system", UNMET_CRITERIA_HELD_EVENT).with_note(
+                        Some(format!(
+                            "held for review: criterion 1 {}",
+                            criterion["status"].as_str().unwrap_or_default()
+                        )),
+                    ),
                 ]
             };
             orbit_core::test_support::EngineHost::new(&rt)
@@ -1003,12 +1333,52 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
                 );
             }
 
-            let case = format!("{waiting_on}/with_claim={with_claim}");
+            let status = criterion["status"].as_str().unwrap_or("none");
+            let case = format!("{waiting_on}/status={status}/with_claim={with_claim}");
             let r = op_kind(&rt, "review_waiting");
             let item = one_item(&r, &case);
             let next = &item["next"];
             assert_eq!(item["detail"]["waiting_on"], waiting_on, "{case}: {r}");
-            if with_claim {
+            if with_claim && !merge_clears {
+                assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
+                assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
+                assert_eq!(
+                    next["command"],
+                    format!(
+                        "orbit --workspace '{ws}' task recover-claim {claim_id} --phase handed_off --status done --reason '<reason>' --request '<key>'"
+                    ),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    next["input"],
+                    json!({
+                        "action": "recover_claim",
+                        "claim_id": claim_id,
+                        "workspace": ws,
+                        "expected_phase": "handed_off",
+                        "status": "done",
+                    }),
+                    "{case}: {r}"
+                );
+                assert_eq!(
+                    next["needs"],
+                    json!(["reason", "request_key"]),
+                    "{case}: {r}"
+                );
+                let summary = next["summary"].as_str().unwrap_or_default();
+                assert!(summary.contains("unmet criteria"), "{case}: {r}");
+                assert!(summary.contains("criterion 1"), "{case}: {r}");
+                assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{case}: {r}");
+                assert!(
+                    next["also"].as_array().unwrap().iter().all(|alt| {
+                        !alt["command"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .contains("settle-merged")
+                    }),
+                    "{case}: {r}"
+                );
+            } else if with_claim {
                 assert_eq!(item["refs"]["claim_id"], claim_id, "{case}: {r}");
                 assert_eq!(
                     next["command"],
@@ -1228,9 +1598,9 @@ fn run_stuck_names_the_current_step() {
     let [first, second, parallel] = [(); 3].map(|()| seed(std::process::id(), true));
     let resp = json!({"log": "never copied into attention"});
     for (id, idx, target, st) in [
-        (&slow, 0, "worktree_setup", JobRunState::Success),
+        (&slow, 0, "worktree", JobRunState::Success),
         (&slow, 1, "implement", JobRunState::Success),
-        (&dead, 0, "worktree_setup", JobRunState::Failed),
+        (&dead, 0, "worktree", JobRunState::Failed),
     ] {
         record_step(
             &runtime,
@@ -1301,12 +1671,7 @@ fn run_stuck_names_the_current_step() {
     assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
 
     step_eq(slow_item, "step_row", Some("implement"), Some("success"));
-    step_eq(
-        dead_item,
-        "step_row",
-        Some("worktree_setup"),
-        Some("failed"),
-    );
+    step_eq(dead_item, "step_row", Some("worktree"), Some("failed"));
     step_eq(fresh_item, "none", None, None);
     for (id, exp) in [
         (&first, "execute"),
@@ -1336,6 +1701,16 @@ fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
     let (done, done_run) = fail_task_run(&runtime, "Settled owner task", TaskStatus::Review);
     settle_task(&runtime, &done);
     let (open, open_run) = fail_task_run(&runtime, "Open owner task", TaskStatus::Backlog);
+    let raw = "recorded worker process is no longer alive";
+    let now = Utc::now();
+    record_step(
+        &runtime,
+        &open_run,
+        (0, "implement_one", JobRunState::Interrupted),
+        (now, now),
+        Some(("worker_terminated", raw.into())),
+        None,
+    );
 
     let r = op_kind(&runtime, "run_failed");
     assert!(
@@ -1349,6 +1724,11 @@ fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
     let item = one_item(&r, "owner run_failed");
     assert_eq!(item["refs"]["run_id"], open_run, "{r}");
     assert_eq!(item["refs"]["task_id"], open, "{r}");
+    assert_eq!(item["reason"], raw, "{r}");
+    assert_eq!(
+        item["detail"]["error_sentence"], "The run's process ended before the run was finished",
+        "the item says what its run page says: {r}"
+    );
     assert_run_failed_claim(item, false, false, "medium");
     assert!(
         run_failed_degraded(&r).is_empty(),
@@ -1701,6 +2081,40 @@ fn run_failed_settled_claims_are_not_held_and_a_live_claim_is() {
     );
 }
 
+fn a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss() {
+    let (_root, rt) = attention_runtime();
+    fail_task_run(&rt, "Failed on a follower", TaskStatus::Backlog);
+    let replica = replica_rt(rt);
+    let mut aggregator = session(McpCapability::Operator);
+    aggregator.mcp_client_name = Some("orbit-federated-mux".into());
+    let gaps = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["kind"].to_string(), entry["awaits"].to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let run_failed = (r#""run_failed""#.to_string(), r#""agent""#.to_string());
+    let claim_stale = (r#""claim_stale""#.to_string(), r#""operator""#.to_string());
+    let input = json!({"kind": ["run_failed", "claim_stale"]});
+
+    let direct = call(&replica, input.clone(), &session(McpCapability::Operator));
+    assert_eq!(
+        gaps(&direct),
+        BTreeMap::from([run_failed.clone(), claim_stale]),
+        "{direct}"
+    );
+    let mut candidate = input;
+    candidate["candidate_read"] = json!(true);
+    let candidate = call(&replica, candidate, &aggregator);
+    assert_eq!(
+        gaps(&candidate),
+        BTreeMap::from([run_failed]),
+        "{candidate}"
+    );
+}
+
 fn follower_run_failed_settled_local_pull_is_not_a_held_claim() {
     use LocalPullPhase::{Launched, Settled};
     let (_root, rt) = attention_runtime();
@@ -1771,17 +2185,20 @@ fn record_setup(
     t: [DateTime<Utc>; 4],
     err: Option<String>,
 ) -> String {
-    let st = if err.is_some() {
-        JobRunState::Held
+    // A held run records its refusal on a diagnostic step for the job; only a
+    // successful run records its setup, under the shipped step id.
+    let (target_type, target, st) = if err.is_some() {
+        (JobTargetType::Job, job, JobRunState::Held)
     } else {
-        JobRunState::Success
+        (JobTargetType::Activity, "worktree", JobRunState::Success)
     };
     let run_id = seed_job_run(rt, job, t[0], Some(inp), None);
     let err = err.map(|m| ("delivery_stale_branch", m));
-    record_step(
+    record_typed_step(
         rt,
         &run_id,
-        (0, "worktree_setup", st),
+        target_type,
+        (0, target, st),
         (t[1], t[2]),
         err,
         None,
@@ -1802,15 +2219,15 @@ fn raw_step(
     conn: &rusqlite::Connection,
     ws: &str,
     run_id: &str,
-    step: (usize, &str, &str),
+    step: (usize, &str, &str, &str),
     ts: &str,
     err: Option<(&str, &str)>,
 ) {
     let (ec, em) = (err.map(|e| e.0), err.map(|e| e.1));
     conn.execute(
         "INSERT INTO job_run_steps(workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at, duration_ms, error_code, error_message, agent_response_json) \
-         VALUES (?1, ?2, ?3, 'activity', ?4, ?5, ?6, ?6, 1, ?7, ?8, '{malformed')",
-        rusqlite::params![ws, run_id, step.0, step.1, step.2, ts, ec, em],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1, ?8, ?9, '{malformed')",
+        rusqlite::params![ws, run_id, step.0, step.1, step.2, step.3, ts, ec, em],
     ).unwrap();
 }
 
@@ -1851,15 +2268,14 @@ fn insert_historical_setup_runs(rt: &Run, at: DateTime<Utc>, count: usize) {
         })
         .to_string();
         raw_run(&tx, &ws, (&id, jobs[i % 4], st), &ts, &input);
-        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
-        raw_step(
-            &tx,
-            &ws,
-            &id,
-            (1, "implement", st),
-            &ts,
-            (st == "held").then_some(("baseline_red", "baseline is red")),
-        );
+        if st == "success" {
+            for (idx, step) in ["worktree", "implement"].into_iter().enumerate() {
+                raw_step(&tx, &ws, &id, (idx, "activity", step, st), &ts, None);
+            }
+        } else {
+            let err = Some(("baseline_red", "baseline is red"));
+            raw_step(&tx, &ws, &id, (0, "job", jobs[i % 4], st), &ts, err);
+        }
     }
     tx.commit().unwrap();
 }
@@ -2013,6 +2429,64 @@ fn stale_owner_base_attention_ignores_earlier_admitted_overlapping_run_finishing
     fx.assert_cleared("cleared by newer local-base admission");
 }
 
+/// Only a successful later delivery clears the hold. A still-running later
+/// delivery records its admitted setup only in its pipeline checkpoint, and
+/// a failed or held one keeps that checkpoint beside a single diagnostic
+/// job step; neither writes the Activity row a successful run records.
+#[test]
+fn stale_owner_base_attention_clears_only_after_a_later_delivery_succeeds() {
+    let fx = StaleBaseFx::new();
+    fx.hold("agent-main", 0);
+
+    let running = fx.admitted_later_run(10);
+    fx.assert_hold("agent-main", "running later delivery does not clear");
+
+    for (secs, state, label) in [
+        (
+            20,
+            JobRunState::Failed,
+            "failed later delivery does not clear",
+        ),
+        (30, JobRunState::Held, "held later delivery does not clear"),
+    ] {
+        let run_id = if state == JobRunState::Failed {
+            let id = running.clone();
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs), fx.at(secs + 1)),
+                Some(("step_failed", "a later step failed".into())),
+                None,
+            );
+            id
+        } else {
+            let id = fx.admitted_later_run(secs);
+            record_typed_step(
+                &fx.runtime,
+                &id,
+                JobTargetType::Job,
+                (0, "task_local_pipeline", state),
+                (fx.at(secs + 5), fx.at(secs + 6)),
+                Some(("held", "a later step held the run".into())),
+                None,
+            );
+            id
+        };
+        fx.runtime
+            .stored()
+            .stores()
+            .jobs()
+            .finalize_job_run(&run_id, state, fx.at(secs + 6), None)
+            .unwrap();
+        fx.assert_hold("agent-main", label);
+    }
+
+    fx.ok("agent-main", 40);
+    fx.assert_cleared("successful later delivery clears");
+}
+
 #[test]
 fn stale_owner_base_attention_ignores_later_remote_sync_runs() {
     let fx = StaleBaseFx::new();
@@ -2070,7 +2544,14 @@ fn stale_owner_base_attention_clears_same_host_beyond_other_host_page() {
             &ts,
             &sync_in("agent-main", "local").to_string(),
         );
-        raw_step(&tx, &ws, &id, (0, "worktree_setup", "success"), &ts, None);
+        raw_step(
+            &tx,
+            &ws,
+            &id,
+            (0, "activity", "worktree", "success"),
+            &ts,
+            None,
+        );
         tx.execute(
             "UPDATE job_runs SET executed_on_json = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
             rusqlite::params![remote, ws, id],
@@ -2112,7 +2593,7 @@ fn stale_owner_base_attention_bounds_queries_across_historical_runs() {
             &db,
             &ws,
             &id,
-            (1, "implement", step_st),
+            (1, "activity", "implement", step_st),
             &fx.at(secs).to_rfc3339(),
             None,
         );
@@ -2181,11 +2662,180 @@ fn stale_owner_base_attention_reports_incomplete_coverage_when_scan_budget_exhau
     );
 }
 
+/// On a real handoff, completion authority decides the first step for a hold a
+/// merge could discharge: revoked authority observes no post-handoff evidence,
+/// so only the claim recovery is offered, while standing authority still
+/// settles the merge.
+fn revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery() {
+    let rows = [
+        (Authority::Revoked, "merged"),
+        (Authority::Revoked, "required_checks"),
+        (Authority::Revoked, "bubblewrap_tests"),
+        (Authority::Stopped, "merged"),
+    ];
+    for (authority, owed_to) in rows {
+        let case = format!("{authority:?}/owed_to={owed_to}");
+        let fx = Fixture::new();
+        let mut report = partial_criterion_report();
+        report["criteria"][0]["owed_to"] = json!(owed_to);
+        if owed_to == "bubblewrap_tests" {
+            report["criteria"][0]["bubblewrap_tests"] = json!(["orbit-exec::sandbox masks"]);
+        }
+        *fx.report_before_claim.borrow_mut() = Some(report.to_string());
+        fx.hold_report_before_claim.set(true);
+        *fx.handoff_unmet_criteria.borrow_mut() = None;
+        let handoff = fx.handed_off(4973, authority);
+        let (task_id, claim_id) = (handoff.task.as_str(), handoff.claim_id.as_str());
+        let ws = fx.runtime.base().workspace_id().unwrap();
+        let recover = format!(
+            "orbit --workspace '{ws}' task recover-claim {claim_id} --phase handed_off --status done --reason '<reason>' --request '<key>'"
+        );
+        let settle = format!("orbit --workspace '{ws}' task settle-merged {task_id}");
+
+        let r = op_kind(&fx.runtime, "review_waiting");
+        let item = one_item(&r, &case);
+        assert_eq!(
+            item["detail"]["waiting_on"], "unmet_criteria_held",
+            "{case}: {r}"
+        );
+        let next = &item["next"];
+        if authority == Authority::Revoked {
+            assert_eq!(next["command"], recover, "{case}: {r}");
+            assert_eq!(next["tool"], "orbit.task.recover", "{case}: {r}");
+            assert_eq!(next["also"][0]["tool"], "orbit.task.show", "{case}: {r}");
+            assert!(!next.to_string().contains("settle-merged"), "{case}: {r}");
+            fx.merge(4973, task_id, "alice", "agent-main");
+            let refusal = fx.settle_err(task_id, &case);
+            assert!(refusal.contains("held for review"), "{case}: {refusal}");
+        } else {
+            assert_eq!(next["command"], settle, "{case}: {r}");
+            assert_eq!(next["also"][0]["command"], recover, "{case}: {r}");
+        }
+    }
+}
+
+/// The short `reason` field keeps its 240-character limit and meaning for
+/// CLI/agent readers while `reason_full` carries the bounded full text (up to
+/// 2000 characters) only when the source exceeds that limit. Older wire
+/// payloads without `reason_full` still deserialize cleanly.
+fn attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason() {
+    let (_root, runtime) = attention_runtime();
+    let short_text = "Short conflict warning within limit.";
+    let trailing_cmd = "`orbit task update ORB-1 --tag ui,no-pilot`";
+    let medium_text = format!(
+        "{} Run {trailing_cmd} on the owner.",
+        "This pilot warning carries enough context to cross the 240 character short reason limit. "
+            .repeat(3)
+            .trim()
+    );
+    assert!(medium_text.chars().count() > ATTENTION_REASON_MAX_CHARS);
+    assert!(medium_text.chars().count() < ATTENTION_REASON_FULL_MAX_CHARS);
+    let very_long_text = format!(
+        "{} END_MARKER",
+        "word ".repeat(ATTENTION_REASON_FULL_MAX_CHARS / 4)
+    );
+    assert!(very_long_text.chars().count() > ATTENTION_REASON_FULL_MAX_CHARS);
+
+    let short_id = add_proposed_warning(
+        &runtime,
+        "Short reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": short_text}]}),
+    );
+    let medium_id = add_proposed_warning(
+        &runtime,
+        "Medium reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": medium_text}]}),
+    );
+    let long_id = add_proposed_warning(
+        &runtime,
+        "Very long reason",
+        &[],
+        &[],
+        json!({"contract_conflicts": [{"criterion": 1, "evidence": very_long_text}]}),
+    );
+
+    let response = op_kind(&runtime, "pilot_warning");
+    let find_item = |id: &str| {
+        response["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["refs"]["task_id"] == id)
+            .unwrap_or_else(|| panic!("no pilot_warning item for {id}: {response}"))
+            .clone()
+    };
+
+    let short_item = find_item(&short_id);
+    let short_reason = short_item["reason"].as_str().unwrap();
+    assert!(short_reason.contains(short_text), "{short_item}");
+    assert!(short_reason.chars().count() <= ATTENTION_REASON_MAX_CHARS);
+    assert!(
+        short_item.get("reason_full").is_none(),
+        "short reason must omit reason_full: {short_item}"
+    );
+
+    let medium_item = find_item(&medium_id);
+    let medium_reason = medium_item["reason"].as_str().unwrap();
+    assert_eq!(
+        medium_reason.chars().count(),
+        ATTENTION_REASON_MAX_CHARS,
+        "{medium_item}"
+    );
+    assert!(medium_reason.ends_with('…'), "{medium_item}");
+    let medium_full = medium_item["reason_full"]
+        .as_str()
+        .expect("medium reason must populate reason_full");
+    assert!(medium_full.contains(trailing_cmd), "{medium_item}");
+    assert!(!medium_full.ends_with('…'), "{medium_item}");
+    assert!(
+        medium_full.starts_with(medium_reason.trim_end_matches('…')),
+        "short reason prefix must match reason_full: {medium_item}"
+    );
+
+    let long_item = find_item(&long_id);
+    let long_reason = long_item["reason"].as_str().unwrap();
+    assert_eq!(
+        long_reason.chars().count(),
+        ATTENTION_REASON_MAX_CHARS,
+        "{long_item}"
+    );
+    assert!(long_reason.ends_with('…'), "{long_item}");
+    let long_full = long_item["reason_full"]
+        .as_str()
+        .expect("very long reason must populate bounded reason_full");
+    assert_eq!(
+        long_full.chars().count(),
+        ATTENTION_REASON_FULL_MAX_CHARS,
+        "{long_item}"
+    );
+    assert!(long_full.ends_with('…'), "{long_item}");
+    assert!(
+        long_full.starts_with(long_reason.trim_end_matches('…')),
+        "short reason prefix must match bounded reason_full: {long_item}"
+    );
+
+    // Older federated hosts omit `reason_full`; deserializing stays compatible.
+    let mut legacy = medium_item.clone();
+    legacy.as_object_mut().unwrap().remove("reason_full");
+    let decoded: AttentionItem = serde_json::from_value(legacy).unwrap();
+    assert_eq!(decoded.reason, medium_reason);
+    assert_eq!(decoded.reason_full, None);
+}
+
 crate::scenario_table!(
     attention_observation,
+    revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery,
+    attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason,
     attention_does_not_recover_a_pending_task_commit,
     pilot_warning_attention_preserves_a_commit_interrupted_during_traversal,
     pilot_warning_distinguishes_operator_held_proposals,
+    attention_reads_say_and_filter_who_each_item_waits_for,
+    attention_names_what_a_stopped_task_waits_for,
+    blocked_attention_reports_incomplete_causes_when_dependencies_unreadable,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
@@ -2200,4 +2850,5 @@ crate::scenario_table!(
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
+    a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss,
 );

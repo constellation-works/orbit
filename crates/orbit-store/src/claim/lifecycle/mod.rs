@@ -19,6 +19,8 @@ use crate::repository::task_bundle::TaskBundleV2;
 
 pub(super) use codec::{CLAIM, STATE, decode, decode_state, encode, invalid, row};
 pub(crate) use evidence::{coverage_witness, reject_reserved_artifact, review_report_history};
+#[cfg(test)]
+pub(crate) use inspect::claim_read_checkpoint;
 pub(super) use releases::{DrainReleases, fresh_offer_history};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

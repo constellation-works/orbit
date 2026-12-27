@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-23
+updated_date: 2026-12-26
 last_validated: 2026-12-20
 status: Accepted
 feature: human-decision-channel
@@ -334,6 +334,12 @@ per request:
   `human_action:` the readout carries,
   `crates/orbit-core/src/app/task/blocked_recovery/readout.rs`, has been
   performed; requeue through the normal final-recovery path) and `dismiss`.
+  Final recovery's `summary` and `human_action` say in plain words what
+  happened and what the reader can press. They name no command, run id or
+  internal check. The exact finding and route, with the commands, are in the
+  request's `operator_detail`; the recovery comment repeats the route after its
+  `decision:` line, as `route:`. An escalation the recovery agent wrote keeps
+  its full diagnosis there.
 - **Pilot admission:** the `PilotAdmissionVerdict` spellings
   (`approve_anyway`, `clear`, `evaluated`; `rescope` is excluded — it edits
   criteria, which is a free-form edit). A duplicate or already-landed hold
@@ -457,14 +463,60 @@ cache as recorded in [ORB-35477].
   dashboard's Knowledge › Decisions view on top of it, read-only. Built ([ORB-30030]):
   `orbit.search` kind `decision`, a read-only scan of those projections.
 
-Workspace decision listings and digests omit corrupt task bundles and return
-per-task `warnings` when the results are partial. The CLI displays those warnings;
-`GET /api/decisions` includes them beside `items` and `total`. A task listing that
-projects `open_decisions` retains a damaged task's row with that field set to
-`null` (unknown), plus a warning; `[]` still means no open decisions. Task-list
-CLI warnings go to stderr, preserving its JSON record array. Explicit single-task
-reads, request lookup and answering stay strict. I/O and authorization failures
-still fail the operation.
+Unreadable pilot evidence and corrupt bundles are reported explicitly per surface
+so "unknown" never reads as "no open decisions":
+
+- **Full task show** (`orbit task show`, `orbit.task.show`) and **the dashboard**
+  (task list rows via `GET /api/tasks` and task details via `GET /api/tasks/:id`)
+  degrade unreadable pilot evidence per task (undecodable receipt body, missing
+  assessment artifact, digest mismatch, or a payload-corrupt pilot artifact blob),
+  keeping the task served, neighboring rows unaffected, and open requests that do
+  not depend on pilot evidence visible in `open_decisions`. When unreadable pilot
+  evidence prevents checking an otherwise-pending `pilot_admission` request, the
+  record carries `open_decisions_error` with the cause, sets `open_decisions` to
+  `null` (unknown) when no other open requests remain, and leaves `open_decisions`
+  as the remaining array when non-pilot open requests exist. A task whose pilot
+  evidence is readable, or that has no pending pilot-backed decision request,
+  carries no `open_decisions_error` (and omits `open_decisions` when none are
+  open). Full `orbit task show` text prints `Open Decisions: unknown — could not
+  be determined (<cause>)` (or `incomplete` when non-pilot open decisions remain);
+  the dashboard renders a `decisions unavailable` pill on the task row and an
+  `Open decisions unavailable` (or `Some open decisions unavailable`) callout in
+  the task detail. Unrelated structural bundle corruption still propagates.
+- **The `open_decisions` field projection** (`orbit.task.show` / `orbit task show
+  --fields open_decisions`) stays strict (`open_decisions_json`) and refuses with
+  the underlying pilot-evidence or bundle error.
+- **Workspace listings and digests** (`orbit decision list`, `orbit.decision`
+  action `list`, `GET /api/decisions`, digests, `orbit.search` kind `decision`,
+  the `decision_requested` observation page and `orbit task list --fields
+  open_decisions`) isolate a task with a corrupt bundle (`TaskBundleCorrupt`,
+  including dangling or tampered artifact blobs) or with unreadable pilot
+  evidence on a `backlog` task (undecodable receipt body, missing assessment
+  artifact, digest mismatch, or an invalid artifact path or size), whether or
+  not it carries a decision request. Listings and digests read none of that
+  task's requests and add one warning per task naming it and the cause (CLI
+  displays them; `GET /api/decisions` includes them beside `items` and `total`;
+  `orbit.search` repeats them in its partial-result note; the observation logs
+  them). A task listing that projects `open_decisions` retains the damaged
+  task's row with `open_decisions: null` (unknown) plus the warning (`[]` still
+  means no open decisions; task-list CLI warnings go to stderr, preserving its
+  JSON record array). I/O, authorization and every other failure still fail the
+  scan.
+- **The `decision_requested` recheck of retained members** (pending, assessed,
+  withheld, failed and in flight) isolates the same damage. A member whose indexed
+  owner cannot be read logs a warning naming the task and cause and keeps its
+  state. A member with no indexed owner (none recorded, more than one, a stale
+  entry, or task records held by a remote owner) is looked up in a workspace scan
+  of requests in every state, which logs its warnings: a listed request is judged
+  from that record, and an unlisted one retires only if the scan skipped no task.
+  A due member of an unreadable task is withheld as `task_unreadable` while its
+  siblings dispatch. A notification run that completed for it is recorded as sent;
+  one that did not retries under the routine's budget, held the same way. I/O,
+  authorization and every other failure still fail the evaluation.
+- **Strict single-task decision reads and writes:** `task_id`-scoped decision
+  listings, request lookup (`get_decision_request`), the strict
+  `list_decision_requests`, admission, approval and decision answering refuse
+  with the underlying error.
 
 The persisted freshness proof uses the stamps of the bundle directory, its
 `task.yaml` envelope, its `artifacts` and `artifacts/files` directories, and its
@@ -1753,7 +1805,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 [ORB-32134] specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
-Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers`, `options` or `operator_detail`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
 
 ## Task References
 

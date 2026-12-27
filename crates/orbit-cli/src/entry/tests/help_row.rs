@@ -6,8 +6,9 @@
 use clap::Command;
 use orbit_core::adapter::command::{PluginCliGroup, PluginCliVerb};
 use serde_json::{Value, json};
+use unicode_width::UnicodeWidthStr;
 
-use crate::entry::discover::cli_command;
+use crate::entry::discover::{cli_command_for_test, cli_command_with_width};
 use crate::help::LINE_COLUMNS;
 
 /// Longest summary, in chars, a subcommand's `-h` row may carry.
@@ -140,7 +141,7 @@ fn collect_command_help(command: &Command, path: &str, offenders: &mut Vec<Strin
 
 #[test]
 fn every_short_help_row_fits_one_short_line() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_long_rows(&tree, "orbit", &mut offenders);
@@ -174,7 +175,7 @@ fn record(path: &str, row: &str, text: &str, offenders: &mut Vec<String>) {
 
 #[test]
 fn every_command_help_paragraph_is_bounded() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_command_help(&tree, "orbit", &mut offenders);
@@ -211,7 +212,7 @@ fn every_command_help_paragraph_is_bounded() {
 
 #[test]
 fn command_prose_has_no_hand_placed_line_breaks() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
     collect_hand_wrapped(&tree, "orbit", &mut offenders);
@@ -258,16 +259,66 @@ fn hand_wrapped_line(text: &str) -> Option<&str> {
         .map(|pair| pair[0])
 }
 
-/// Every option-row problem in the rendered help of `command` and below it.
-fn collect_option_problems(command: &Command, path: &str, offenders: &mut Vec<String>) {
+/// What `check` finds in the rendered help of `command` and below it.
+fn collect_page_problems(
+    command: &Command,
+    path: &str,
+    check: fn(&str) -> Vec<String>,
+    offenders: &mut Vec<String>,
+) {
     let mut page = command.clone();
     let help = page.render_long_help().to_string();
-    for problem in option_problems(&help) {
+    for problem in check(&help) {
         offenders.push(format!("{path}: {problem}"));
     }
     for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-        collect_option_problems(sub, &format!("{path} {}", sub.get_name()), offenders);
+        let path = format!("{path} {}", sub.get_name());
+        collect_page_problems(sub, &path, check, offenders);
     }
+}
+
+/// Rows whose text leaves the description column although the flag fits it,
+/// and wrapped lines that do not hang under their row's text. A section's
+/// column is where most of its texts start; the rightmost of a tie. A flag
+/// too long for the column may have its text below it on a narrow terminal.
+fn column_problems(help: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    // Rows of the open section: the flag's end, the text's start and the row.
+    let mut rows: Vec<(usize, Option<usize>, &str)> = Vec::new();
+    let mut in_rows = false;
+    for line in help.lines().chain(["End:"]) {
+        let row = line.trim_start();
+        let indent = line.len() - row.len();
+        if indent == 0 {
+            if !line.is_empty() {
+                let starts = || rows.iter().filter_map(|(_, start, _)| *start);
+                let column = starts()
+                    .max_by_key(|column| {
+                        (starts().filter(|start| start == column).count(), *column)
+                    })
+                    .unwrap_or(0);
+                problems.extend(rows.drain(..).filter_map(|(flag_end, start, row)| {
+                    let at = start.map_or_else(|| "below".into(), |start| format!("at {start}"));
+                    (flag_end + 2 <= column && start != Some(column))
+                        .then(|| format!("text {at}, not column {column}: {row}"))
+                }));
+                in_rows = matches!(line, "Arguments:" | "Options:");
+            }
+        } else if !in_rows {
+            continue;
+        } else if indent <= 6 {
+            let (flag, start) = match row.split_once("  ") {
+                Some((flag, text)) => (flag, Some(line.width() - text.trim_start().width())),
+                None => (row, None),
+            };
+            rows.push((indent + flag.width(), start, row));
+        } else if let Some((_, start, _)) = rows.last()
+            && indent != start.unwrap_or(10)
+        {
+            problems.push(format!("wrapped text not under its start: {row}"));
+        }
+    }
+    problems
 }
 
 /// What is wrong with the `Arguments:` and `Options:` rows of one help page:
@@ -351,10 +402,10 @@ fn repeated_facts(text: &str, help: &str) -> Option<String> {
 
 #[test]
 fn every_option_shares_one_line_with_its_text() {
-    let mut tree = cli_command(&[], &orbit_common::Env::default());
+    let mut tree = cli_command_for_test(&[]);
     tree.build();
     let mut offenders = Vec::new();
-    collect_option_problems(&tree, "orbit", &mut offenders);
+    collect_page_problems(&tree, "orbit", option_problems, &mut offenders);
     assert!(
         offenders.is_empty(),
         "option rows must be one line of at most {LINE_COLUMNS} columns that gives values and \
@@ -362,6 +413,8 @@ fn every_option_shares_one_line_with_its_text() {
          references/cli-options-*.md:\n{}",
         offenders.join("\n")
     );
+
+    assert_columns_hold();
 
     // Each rule must still catch the row that breaks it.
     let page = |rows: &str| format!("Usage: demo\n\nOptions:\n{rows}\n\nExamples:\n  demo --x\n");
@@ -408,6 +461,67 @@ fn every_option_shares_one_line_with_its_text() {
     }
 }
 
+/// A flag that fits its page's description column starts its text there, piped
+/// and on a terminal, where wrapped text also hangs under that start.
+fn assert_columns_hold() {
+    // A plugin verb's page carries the built-in `--input` rows.
+    let plugin = PluginCliGroup {
+        namespace: "fixture".into(),
+        version: "1.0.0".into(),
+        description: "Column fixture".into(),
+        verbs: vec![PluginCliVerb {
+            verb: "show".into(),
+            tool_name: "fixture.show".into(),
+            description: String::new(),
+            input_schema: json!({"type": "object", "properties": {}}),
+            positional: Vec::new(),
+            mutating: true,
+        }],
+    };
+    // Terminals, then piped.
+    for width in [60, 80, 120, 0] {
+        let mut tree = cli_command_with_width(std::slice::from_ref(&plugin), width);
+        tree.build();
+        let mut offenders = Vec::new();
+        collect_page_problems(&tree, "orbit", column_problems, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "at width {width}, a flag that fits the description column must start its text \
+             there; shorten the text and move the detail to the orbit skill's \
+             references/cli-options-*.md:\n{}",
+            offenders.join("\n")
+        );
+    }
+
+    // The check must still catch each row that breaks it.
+    let page = |rows: &str| format!("Usage: demo\n\nOptions:\n{rows}\n\nExamples:\n  demo --x\n");
+    let good = "      --kind <KIND>  Only this kind\n\
+                \x20     --all          Every kind, including the ones that are\n\
+                \x20                    hidden\n\
+                \x20     --a-flag-longer-than-the-column <V>  Text";
+    assert_eq!(column_problems(&page(good)), Vec::<String>::new());
+    for (rows, problem) in [
+        (
+            "      --kind <KIND>  Only this kind\n      --force  Apply it",
+            "text at 15, not column 21",
+        ),
+        (
+            "      --kind <KIND>  Only this kind\n      --force\n          Apply it",
+            "text below, not column 21",
+        ),
+        (
+            "      --kind <KIND>  Only this kind,\n           wrapped",
+            "wrapped text not under",
+        ),
+    ] {
+        let problems = column_problems(&page(rows));
+        assert!(
+            problems.iter().any(|found| found.starts_with(problem)),
+            "{rows}: {problems:?}"
+        );
+    }
+}
+
 #[test]
 fn option_help_prints_braces_as_written() {
     // Regression: rows were baked into clap's help template, which reads braces
@@ -438,7 +552,7 @@ fn option_help_prints_braces_as_written() {
             mutating: false,
         }],
     };
-    let help = cli_command(&[plugin], &orbit_common::Env::default())
+    let help = cli_command_for_test(&[plugin])
         .try_get_matches_from(["orbit", "fixture", "show", "--help"])
         .expect_err("--help stops parsing")
         .to_string();
@@ -479,7 +593,7 @@ fn plugin_description_prints_braces_as_written_on_root_help() {
             }],
         })
         .collect();
-    let help = cli_command(&plugins, &orbit_common::Env::default())
+    let help = cli_command_for_test(&plugins)
         .try_get_matches_from(["orbit", "--help"])
         .expect_err("--help stops parsing")
         .to_string();

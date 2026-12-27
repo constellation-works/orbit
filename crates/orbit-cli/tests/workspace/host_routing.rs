@@ -2318,3 +2318,233 @@ fn decision_raise_rejects_mixed_owners_before_delivery() {
         assert_eq!(count(&routed.remote_runtime), remote_before);
     }
 }
+
+#[test]
+fn routed_task_writes_match_local_identity_and_empty_update_checks() {
+    if crate::isolated_test::run_in_child(
+        "host_routing::routed_task_writes_match_local_identity_and_empty_update_checks",
+    ) {
+        return;
+    }
+    let routed = Routed::new();
+    let local = routed.local_task.as_str();
+    let remote = routed.remote_task.as_str();
+    let agent_name_only: &[(&str, &str)] = &[("ORBIT_AGENT_NAME", "codex")];
+    let agent_model_and_name: &[(&str, &str)] = &[
+        ("ORBIT_AGENT_MODEL", "claude-opus-5-5"),
+        ("ORBIT_AGENT_NAME", "codex"),
+    ];
+
+    use orbit_types::identity::RecordActorKind;
+
+    let comment_actor = |runtime: &Run, id: &str, body: &str| {
+        let comment = task::get_task_comments(runtime.stored(), id)
+            .expect("task comments")
+            .into_iter()
+            .find(|comment| comment.message == body)
+            .unwrap_or_else(|| panic!("missing comment {body:?} on {id}"));
+        let actor = comment.actor.as_deref();
+        (
+            comment.by,
+            actor.map(|a| a.actor_kind),
+            actor.and_then(|a| a.provider.clone()),
+            actor.and_then(|a| a.model.clone()),
+        )
+    };
+    let artifact_created_by = |id: &str, path: &str| {
+        let artifacts = routed.json(&cmd!("task show {id} --fields artifacts --json"));
+        artifacts
+            .as_array()
+            .expect("artifacts array")
+            .iter()
+            .find(|entry| entry["path"] == path)
+            .unwrap_or_else(|| panic!("missing artifact {path} on {id}: {artifacts}"))["created_by"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+
+    // Row 1: `task update` with only `ORBIT_AGENT_NAME` set records the same
+    // agent on the owning host whether run locally or routed (prefix, selector
+    // or `--host`), without the destination inheriting caller env vars.
+    let local_body = "local update with agent name";
+    routed.json_with(
+        &cmd!("task update {local} --json --comment", local_body),
+        agent_name_only,
+    );
+    let expected_agent = (
+        "codex".to_string(),
+        Some(RecordActorKind::AgentSession),
+        Some("openai".to_string()),
+        None,
+    );
+    assert_eq!(
+        comment_actor(&routed.local_runtime, local, local_body),
+        expected_agent
+    );
+    for (index, route) in routed.routes().iter().enumerate() {
+        let body = format!("routed update with agent name {index}");
+        routed.json_with(
+            &cmd!("task update {remote} {route} --json --comment", &body),
+            agent_name_only,
+        );
+        assert_eq!(
+            comment_actor(&routed.remote_runtime, remote, &body),
+            expected_agent,
+            "route {route:?}"
+        );
+    }
+
+    // Row 2: `task artifact put` with only `ORBIT_AGENT_NAME` set records the
+    // same `created_by` locally and across every routed spelling.
+    let source = routed.fleet.local_repo.join(".orbit/tmp/agent-note.txt");
+    fs::create_dir_all(source.parent().expect("tmp dir")).expect("create tmp dir");
+    fs::write(&source, "artifact body\n").expect("write artifact source");
+    routed.json_with(
+        &cmd!("task artifact put {local} .orbit/tmp/agent-note.txt --path local-agent.txt --json"),
+        agent_name_only,
+    );
+    assert_eq!(artifact_created_by(local, "local-agent.txt"), "codex");
+    for (index, route) in routed.routes().iter().enumerate() {
+        let path = format!("routed-agent-{index}.txt");
+        routed.json_with(
+            &cmd!(
+                "task artifact put {remote} .orbit/tmp/agent-note.txt --path {path} {route} --json"
+            ),
+            agent_name_only,
+        );
+        assert_eq!(
+            artifact_created_by(remote, &path),
+            "codex",
+            "route {route:?}"
+        );
+    }
+
+    // Row 3: `task update` with only modifier flags (or no fields) is refused
+    // locally and on every routed spelling with the same message, before any
+    // host is dialed and without mutating history.
+    let local_history_before = history_len(&routed.local_runtime, local);
+    let remote_history_before = history_len(&routed.remote_runtime, remote);
+    let modifier_cases = [
+        "",
+        "--model codex",
+        "--allow-missing-context",
+        "--allow-drop-system-tags",
+        "--model codex --allow-missing-context --allow-drop-system-tags",
+    ];
+    for flags in modifier_cases {
+        let local_msg =
+            routed.refused_as(&cmd!("task update {local} {flags} --json"), "invalid_input");
+        has(&local_msg, "nothing to update", flags);
+        for route in &routed.routes() {
+            routed.take_remote_argv();
+            let routed_msg = routed.refused_as(
+                &cmd!("task update {remote} {flags} {route} --json"),
+                "invalid_input",
+            );
+            assert_eq!(
+                routed_msg, local_msg,
+                "flags {flags:?} route {route:?} must share one refusal message"
+            );
+            routed.assert_nothing_dialed(&format!(
+                "empty update ({flags:?} via {route:?}) must not dial a host"
+            ));
+        }
+    }
+    assert_eq!(
+        history_len(&routed.local_runtime, local),
+        local_history_before,
+        "refused local updates must not add history"
+    );
+    assert_eq!(
+        history_len(&routed.remote_runtime, remote),
+        remote_history_before,
+        "refused routed updates must not add history"
+    );
+
+    // Row 5: explicit `--model` and `ORBIT_AGENT_MODEL` keep precedence over
+    // `ORBIT_AGENT_NAME` on both local and routed update and artifact put.
+    let expected_claude = (
+        "claude-opus-5-5".to_string(),
+        Some(RecordActorKind::AgentSession),
+        Some("anthropic".to_string()),
+        Some("claude-opus-5-5".to_string()),
+    );
+    for (label, extra, env) in [
+        ("flag", "--model claude-opus-5-5", agent_name_only),
+        ("env", "", agent_model_and_name),
+    ] {
+        let local_body = format!("local model {label}");
+        routed.json_with(
+            &cmd!("task update {local} {extra} --json --comment", &local_body),
+            env,
+        );
+        assert_eq!(
+            comment_actor(&routed.local_runtime, local, &local_body),
+            expected_claude,
+            "local {label}"
+        );
+        let remote_body = format!("routed model {label}");
+        routed.json_with(
+            &cmd!(
+                "task update {remote} {extra} --json --comment",
+                &remote_body
+            ),
+            env,
+        );
+        assert_eq!(
+            comment_actor(&routed.remote_runtime, remote, &remote_body),
+            expected_claude,
+            "routed {label}"
+        );
+        let artifact = format!("model-{label}.txt");
+        routed.json_with(
+            &cmd!(
+                "task artifact put {local} .orbit/tmp/agent-note.txt {extra} --path {artifact} --json"
+            ),
+            env,
+        );
+        let local_created_by = artifact_created_by(local, &artifact);
+        assert_eq!(local_created_by, "claude", "local {label}");
+        routed.json_with(
+            &cmd!(
+                "task artifact put {remote} .orbit/tmp/agent-note.txt {extra} --path {artifact} --json"
+            ),
+            env,
+        );
+        assert_eq!(
+            artifact_created_by(remote, &artifact),
+            local_created_by,
+            "routed {label}"
+        );
+    }
+
+    // Row 6: without a declared identity, a routed operator write keeps
+    // operator authority and is not stamped as an agent.
+    routed.take_remote_argv();
+    let op_body = "routed operator update";
+    routed.json_with(
+        &cmd!("task update {remote} --json --comment", op_body),
+        OPERATOR,
+    );
+    let dialed = routed.take_remote_argv();
+    assert!(
+        dialed.iter().any(|line| line.contains("--operator")),
+        "no declared identity keeps operator authority: {dialed:?}"
+    );
+    let (op_by, _, _, op_model) = comment_actor(&routed.remote_runtime, remote, op_body);
+    assert_ne!(op_by, "codex");
+    assert_ne!(op_by, "claude");
+    assert_eq!(op_model, None);
+
+    routed.take_remote_argv();
+    routed.json_with(
+        &cmd!("task artifact put {remote} .orbit/tmp/agent-note.txt --path op-note.txt --json"),
+        OPERATOR,
+    );
+    let dialed = routed.take_remote_argv();
+    assert!(
+        dialed.iter().any(|line| line.contains("--operator")),
+        "routed artifact put without declared identity keeps operator authority: {dialed:?}"
+    );
+}

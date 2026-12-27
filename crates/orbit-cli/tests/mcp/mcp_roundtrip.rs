@@ -3740,15 +3740,41 @@ fn mcp_task_list_fields_projects_each_task_to_an_object_of_just_those_fields() {
         );
     }
     let cli = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
+    let expected_keys = BTreeSet::from([
+        "id".to_string(),
+        "title".to_string(),
+        "status".to_string(),
+        "priority".to_string(),
+        "type".to_string(),
+        "dependencies".to_string(),
+        "resolved_dependencies".to_string(),
+        "implemented_by".to_string(),
+        "not_before".to_string(),
+        "created_at".to_string(),
+        "updated_at".to_string(),
+    ]);
+    let declared_keys = orbit_common::governance::task::MINIMAL_TASK_FIELDS
+        .iter()
+        .map(|field| (*field).to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        declared_keys, expected_keys,
+        "MINIMAL_TASK_FIELDS must name exactly the shipped default row keys"
+    );
     let keys = |listed: &Value| {
         listed["tasks"][0]
             .as_object()
-            .map(|row| row.keys().cloned().collect::<Vec<_>>())
+            .map(|row| row.keys().cloned().collect::<BTreeSet<_>>())
     };
     assert_eq!(
         keys(&compact),
+        Some(expected_keys.clone()),
+        "MCP default row keys must match MINIMAL_TASK_FIELDS: {compact}"
+    );
+    assert_eq!(
         keys(&cli),
-        "MCP and CLI default rows must match: {compact} vs {cli}"
+        Some(expected_keys),
+        "CLI default row keys must match MINIMAL_TASK_FIELDS: {cli}"
     );
     // Long-text fields stay available on request.
     let requested = client.call_tool_ok(
@@ -5267,10 +5293,30 @@ fn absent_unwritable_partition_keeps_cli_tool_reads_observational() -> bool {
     let workspace = McpWorkspace::init();
     let canonical_root = workspace.home.join(".orbit");
     let partitions = canonical_root.join("tasks/workspaces");
-    let partition = partitions.join("ws_unbound-data-dir");
+    let unbound_partition = partitions.join("ws_unbound-data-dir");
     assert!(
-        !partition.exists(),
+        !unbound_partition.exists(),
         "fixture must leave the unbound partition absent"
+    );
+    // Record writes require a registered workspace; remove the registered
+    // workspace's empty partition directory so both reads and the denied
+    // mutation target an absent partition under the unwritable parent.
+    let workspace_config = std::fs::read_to_string(workspace.work.join(".orbit/config.yaml"))
+        .expect("read workspace config");
+    let partition_id = workspace_config
+        .lines()
+        .find_map(|line| line.strip_prefix("workspace_id:").map(str::trim))
+        .filter(|id| !id.is_empty())
+        .expect("workspace_id in checkout config.yaml")
+        .to_string();
+    let registered_partition = partitions.join(&partition_id);
+    if registered_partition.exists() {
+        std::fs::remove_dir_all(&registered_partition)
+            .expect("clear empty registered partition before denying writes");
+    }
+    assert!(
+        !registered_partition.exists(),
+        "fixture must leave the registered partition absent"
     );
     // A writable probe cannot exercise the creation-denial path.
     let Some(original) = deny_dir_writes(&partitions, || {
@@ -5279,25 +5325,47 @@ fn absent_unwritable_partition_keeps_cli_tool_reads_observational() -> bool {
         return false;
     };
     let before = snapshot_fixture_state(&[&partitions]);
-    let rooted = |tool: &str, input: Value| {
-        let args = rooted_tool_run(tool, &canonical_root, input);
+    let rooted = |tool: &str, workspace_selector: Option<&str>, input: Value| {
+        let mut args = rooted_tool_run(tool, &canonical_root, input);
+        if let Some(selector) = workspace_selector {
+            args.push("--workspace".to_string());
+            args.push(selector.to_string());
+        }
         workspace
             .cmd()
             .args(args)
             .output()
             .expect("run fixture orbit CLI")
     };
-    let read = rooted("orbit.task.list", json!({ "model": "codex" }));
+    let unbound_read = rooted("orbit.task.list", None, json!({ "model": "codex" }));
+    let registered_read = rooted(
+        "orbit.task.list",
+        Some("mcp-roundtrip"),
+        json!({ "model": "codex" }),
+    );
     let title = "Must not persist";
     let add = json!({ "title": title, "description": title, "complexity": "low" });
-    let mutation = rooted("orbit.task.add", merged(add, json!({ "model": "codex" })));
+    let mutation = rooted(
+        "orbit.task.add",
+        Some("mcp-roundtrip"),
+        merged(add, json!({ "model": "codex" })),
+    );
     let after = snapshot_fixture_state(&[&partitions]);
     std::fs::set_permissions(&partitions, original).expect("restore partition permissions");
 
-    assert_command_succeeded("read through an absent denied partition", &read);
-    let read: Value = stdout_json(&read);
-    assert_eq!(read["tasks"], json!([]));
-    assert_readonly_mutation_failed("CLI add", &canonical_root, &mutation);
+    assert_command_succeeded(
+        "read through an absent unbound denied partition",
+        &unbound_read,
+    );
+    let unbound_read: Value = stdout_json(&unbound_read);
+    assert_eq!(unbound_read["tasks"], json!([]));
+    assert_command_succeeded(
+        "read through an absent registered denied partition",
+        &registered_read,
+    );
+    let registered_read: Value = stdout_json(&registered_read);
+    assert_eq!(registered_read["tasks"], json!([]));
+    assert_readonly_mutation_failed("CLI add", &canonical_root, &partition_id, &mutation);
     assert_eq!(
         after, before,
         "reads and refused writes must create no partition files or directories"
@@ -5671,21 +5739,21 @@ fn assert_command_succeeded(label: &str, output: &std::process::Output) {
 fn assert_readonly_mutation_failed(
     label: &str,
     canonical_root: &Path,
+    partition_id: &str,
     output: &std::process::Output,
 ) {
     assert!(
         !output.status.success(),
         "{label} mutation unexpectedly succeeded"
     );
-    // A CLI mutation routes through `--root canonical_root` with no workspace
-    // selector, so it lands in the unbound canonical partition
-    // (`UNBOUND_DATA_DIR_PARTITION_ID` in `orbit-core`'s runtime builder).
-    assert_readonly_diagnostic(
-        label,
-        canonical_root,
-        "ws_unbound-data-dir",
-        &stderr(output),
-    );
+    let raw_stderr = stderr(output);
+    let parsed: Value = serde_json::from_str(raw_stderr.trim()).unwrap_or_else(|err| {
+        panic!("{label} refusal must be one JSON object ({err}): {raw_stderr}")
+    });
+    let message = parsed["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{label} refusal JSON missing error string: {parsed}"));
+    assert_readonly_diagnostic(label, canonical_root, partition_id, message);
 }
 
 /// A mutation on a read-only state mount is refused at its audit reservation,

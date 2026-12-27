@@ -3,7 +3,7 @@ use orbit_core::app::InvocationAuditScope;
 use orbit_core::app::host::pin_executable_generation_as;
 
 use super::classify::report_refused_clock_tick;
-use super::discover::{explicit_root_source, parse_cli};
+use super::discover::{ParsedCli, explicit_root_source, parse_cli};
 use super::finish::{finish_command, print_error, refuse_plugin_child_cli, report_error};
 use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
@@ -21,34 +21,52 @@ pub(crate) fn run(env: orbit_common::Env) {
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. The last-resort actor fallback is expected in a
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
-    // feed, and a machine-mode error must remain one JSON object on stderr
-    // (STD-01 R19). An explicit RUST_LOG still overrides both defaults.
+    // feed when one is installed. Committed friction projections
+    // (`orbit.friction.reported`) are live JSONL feed events, not terminal
+    // warnings, so they stay out of stderr by default too. Stderr diagnostics
+    // start held until the command and output mode settle so a warning never
+    // precedes a machine-mode JSON error on stderr (STD-01 R19), while any
+    // installed JSONL feed receives every event immediately. Human modes and
+    // long-lived server commands release the hold right after mode resolution;
+    // machine-mode commands release it when output is ready and discard it
+    // before printing a JSON error. An explicit valid RUST_LOG overrides both
+    // defaults and bypasses the hold.
     //
-    // A confined plugin backend's child keeps stderr only: the host that
-    // spawned the backend owns the feed, and nothing here opens it. This is
-    // decided from the environment's root, before the command line is read,
-    // so the first event already has its subscriber.
+    // Two routes install no local JSONL layer because the host owns the feed
+    // and this process must not open a log file: below a confined plugin
+    // backend (`host_owns_feed`, decided from the environment's root before CLI
+    // parsing so the first event already has its subscriber) and beside a run's
+    // broker (`ORBIT_PLUGIN_BROKER` set without an explicit root diverting the
+    // feed, decided in `init_subscriber_with_stderr_mode`). Because stderr is
+    // their only layer and must remain one JSON object on refusal (STD-01 R19),
+    // their held warnings are dropped with no local log copy when a
+    // machine-mode command ends in a JSON error — and likewise on a panic while
+    // held, an early exit on closed stdout, or held output past the 256 KiB
+    // cap. Setting an explicit valid RUST_LOG bypasses the hold.
     let host_owns_feed = below_confined_plugin_backend(
         &env,
         orbit_core::app::workspace::resolve_generation_root(&env, None)
             .as_deref()
             .ok(),
     );
-    if host_owns_feed {
-        orbit_common::observability::logging::init_stderr_subscriber(
-            &env,
-            "warn,orbit.core.actor=off",
-        );
-    } else {
-        orbit_common::observability::logging::init_subscriber_with_file_filter(
-            &env,
-            "warn,orbit.core.actor=off",
-            "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
-        );
-    }
+    let file_filter = (!host_owns_feed).then_some(
+        "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
+    );
+    orbit_common::observability::logging::init_subscriber_with_stderr_mode(
+        &env,
+        "warn,orbit.core.actor=off,orbit.friction.reported=off",
+        file_filter,
+        orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
+    );
     output::common::pipe::install_handler();
 
-    let (mut cli, requested_format, legacy_json, header) = parse_cli(&env);
+    let ParsedCli {
+        mut cli,
+        command_path,
+        requested_format,
+        legacy_json,
+        header,
+    } = parse_cli(&env);
     if run_broker::present(&env)
         && let command::Commands::Run(run) = &mut cli.command
     {
@@ -63,6 +81,21 @@ pub(crate) fn run(env: orbit_common::Env) {
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
     sink.apply_color_policy();
+    // Human modes and long-lived server/worker processes emit diagnostics live
+    // on stderr; machine modes hold stderr logs until the command succeeds (or
+    // a stream opens) so a refusal stays one JSON object (STD-01 R19).
+    let long_lived = matches!(
+        operation.participant_role,
+        orbit_common::fs::generation::ParticipantRole::McpServe
+            | orbit_common::fs::generation::ParticipantRole::McpListen
+            | orbit_common::fs::generation::ParticipantRole::Dashboard
+            | orbit_common::fs::generation::ParticipantRole::Drain
+    );
+    let machine_errors = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson)
+        || operation.json_error_preference.is_some();
+    if long_lived || !machine_errors {
+        orbit_common::observability::logging::release_stderr_logs();
+    }
     tracing::debug!(
         mode = ?sink.mode(),
         is_tty = sink.is_tty(),
@@ -87,7 +120,14 @@ pub(crate) fn run(env: orbit_common::Env) {
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
     operation = operation.attribute_to(actor);
-    guard_invocation(&operation, &resolved, cli.root.as_deref(), &env, &sink);
+    guard_invocation(
+        &operation,
+        &command_path,
+        &resolved,
+        cli.root.as_deref(),
+        &env,
+        &sink,
+    );
     let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
     // A task id another host's prefix names, a selector another host lists,
     // or `--host` naming one: deliver there and open nothing here. `--host`
@@ -226,11 +266,12 @@ pub(crate) fn run(env: orbit_common::Env) {
         // stderr through `finish_command`, so a JSON error stays one object.
         let audit_failure = if audit_without_runtime
             && let Some(meta) = &audit_meta
-            && let Ok(global_root) = resolved.global_root()
+            && let Ok(global_root) =
+                runtime_free_audit_root(&env, root_override.as_deref(), &resolved)
         {
             orbit_core::app::record_runtime_free_audit(
                 &env,
-                global_root,
+                &global_root,
                 meta,
                 result.as_ref().err(),
             )
@@ -376,6 +417,24 @@ fn succeeded(result: &command::CommandOut) -> bool {
     result.as_ref().is_ok_and(|output| output.exit_code() == 0)
 }
 
+/// The root a runtime-free audit row is written under. With `--root` or
+/// `ORBIT_ROOT` that is the store the command changed, resolved as the command
+/// resolves it; without either it stays the host-global root it has always
+/// been.
+fn runtime_free_audit_root(
+    env: &orbit_common::Env,
+    root_override: Option<&std::path::Path>,
+    resolved: &Resolved,
+) -> Result<std::path::PathBuf, orbit_common::OrbitError> {
+    if explicit_root_source(root_override, env).is_none() {
+        return resolved.global_root().map(std::path::Path::to_path_buf);
+    }
+    let cwd =
+        std::env::current_dir().map_err(|error| orbit_common::OrbitError::Io(error.to_string()))?;
+    RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
+        .map(|roots| roots.global_root)
+}
+
 fn pin_generation(
     operation: &CommandOperation,
     resolved: &Resolved,
@@ -484,6 +543,7 @@ fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::Env) {
 
 fn guard_invocation(
     operation: &CommandOperation,
+    command_path: &str,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
     env: &orbit_common::Env,
@@ -497,7 +557,7 @@ fn guard_invocation(
     .and_then(|()| {
         refuse_beside_run_broker(
             &operation.beside_run_broker,
-            operation.audit_meta.as_ref(),
+            command_path,
             resolved,
             root_override,
             env,

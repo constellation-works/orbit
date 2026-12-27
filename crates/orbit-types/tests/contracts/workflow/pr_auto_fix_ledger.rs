@@ -1,9 +1,11 @@
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixAttempt,
-    PrAutoFixBlocker, PrAutoFixClaim, PrAutoFixDecision, PrAutoFixOutOfRunStart,
-    PrAutoFixOutOfRunStartError, decide_pr_auto_fix, decide_pr_auto_fix_settled,
-    pr_auto_fix_attempts,
+    MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_AUTO_FIX_ADMITTED_EVENT,
+    PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixClaim,
+    PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError, PrLedgerError,
+    decide_pr_auto_fix, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
+    pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 
@@ -261,7 +263,7 @@ fn pr_auto_fix_ledger_reads_an_attempt_from_its_decision_or_a_legacy_note() {
             Some(second.clone()),
             "decision beside {beside:?}"
         );
-        let read = pr_auto_fix_attempts(&[typed], "7");
+        let read = pr_auto_fix_attempts(&[typed], "7").unwrap();
         assert_eq!(read, std::slice::from_ref(&second));
     }
 }
@@ -278,12 +280,78 @@ fn pr_auto_fix_ledger_finds_no_attempt_in_an_unreadable_note_or_another_decision
         admitted_entry(None, None),
         admitted_entry(Some("{"), None),
         admitted_entry(Some(r#"{"pr_number":"7","head_sha":"h1"}"#), None),
+    ] {
+        assert_eq!(PrAutoFixAttempt::from_entry(&entry), None, "{entry:?}");
+        // The budget reader refuses what a reporting reader leaves out.
+        pr_auto_fix_attempts(&[entry], "7").unwrap_err();
+    }
+    for entry in [
         admitted_entry(Some(ADMITTED_NOTE), Some(foreign)),
         admitted_entry(Some(ADMITTED_NOTE), Some(unknown)),
         other_event,
     ] {
         assert_eq!(PrAutoFixAttempt::from_entry(&entry), None, "{entry:?}");
-        assert_eq!(pr_auto_fix_attempts(&[entry], "7"), []);
+        assert_eq!(pr_auto_fix_attempts(&[entry], "7").unwrap(), []);
+    }
+}
+
+/// A missing or malformed note is an error naming its event and time from
+/// every ledger reader, whichever pull request is asked about, and beside
+/// readable entries written before the typed decisions.
+#[test]
+fn pr_auto_fix_ledger_refuses_an_unreadable_note_by_event_and_time() {
+    type Reader = fn(&[TaskHistoryEntry], &str) -> Result<usize, PrLedgerError>;
+    let readers: [(&str, &str, Reader); 5] = [
+        (PR_AUTO_FIX_ADMITTED_EVENT, ADMITTED_NOTE, |history, pr| {
+            pr_auto_fix_attempts(history, pr).map(|read| read.len())
+        }),
+        (
+            PR_AUTO_FIX_PUSHED_EVENT,
+            r#"{"pr_number":"7","from_head_sha":"h1","to_head_sha":"h2","blocker":"conflict","run_id":"run-a"}"#,
+            |history, pr| pr_auto_fix_pushes(history, pr).map(|read| read.len()),
+        ),
+        (
+            PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+            r#"{"pr_number":"7","head_sha":"h1","run_id":"run-a","attempt":1}"#,
+            |history, pr| pr_auto_fix_no_edit_reruns(history, pr).map(|read| read.len()),
+        ),
+        (
+            PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+            r#"{"pr_number":"7","head_sha":"h1","source_run_id":"run-a","resumed_run_id":"run-b"}"#,
+            |history, pr| pr_auto_fix_out_of_run_starts(history, pr).map(|read| read.len()),
+        ),
+        (
+            MERGE_QUOTA_RECOVERY_EVENT,
+            r#"{"pr_number":"7","source_run_id":"run-a","resumed_run_id":"run-b","reset_epoch_seconds":1,"reset_at":"1970-01-01T00:00:01Z","attempt":1,"drain_run_id":"run-c"}"#,
+            |history, _| {
+                let mut read = 0;
+                for entry in history {
+                    read += MergeQuotaRecoveryRecord::from_ledger_entry(entry)?
+                        .iter()
+                        .count();
+                }
+                Ok(read)
+            },
+        ),
+    ];
+    for (event, legacy, read) in readers {
+        let entry = |note: Option<&str>| TaskHistoryEntry {
+            event: event.into(),
+            ..out_of_run_entry(note, None)
+        };
+        assert_eq!(read(&[entry(Some(legacy))], "7"), Ok(1), "{event}");
+        for note in [None, Some("{"), Some("{}"), Some("one line")] {
+            let unreadable = entry(note);
+            let at = unreadable.at.to_rfc3339();
+            for pr in ["7", "8"] {
+                let history = [entry(Some(legacy)), unreadable.clone()];
+                let error = read(&history, pr).unwrap_err().to_string();
+                assert!(
+                    error.contains(event) && error.contains(&at),
+                    "{event} {note:?} #{pr}: {error}"
+                );
+            }
+        }
     }
 }
 
@@ -302,7 +370,7 @@ fn pr_auto_fix_ledger_spends_one_budget_across_legacy_and_typed_attempts() {
             .collect();
         let decide = |history: &[TaskHistoryEntry]| {
             decide_pr_auto_fix(
-                &pr_auto_fix_attempts(history, "7"),
+                &pr_auto_fix_attempts(history, "7").unwrap(),
                 &claim("h4", "run-d"),
                 PR_AUTO_FIX_BUDGET,
                 "c",

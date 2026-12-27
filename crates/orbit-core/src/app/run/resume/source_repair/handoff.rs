@@ -28,10 +28,7 @@ pub(super) fn routes_failure_handoff(job: &JobV2, receipt: &FailureActivityCheck
             .resolved_failure_activity
             .as_ref()
             .is_some_and(|activity| {
-                matches!(
-                    &activity.spec,
-                    ActivityV2Spec::Deterministic(spec) if spec.action == "pr_failure_handoff"
-                )
+                activity.spec.deterministic_action() == Some("pr_failure_handoff")
             })
         && receipt.activity_name == "pr_failure_handoff"
 }

@@ -17,8 +17,8 @@ use super::request::{
     input_declared_model,
 };
 use crate::command::run::RunSubcommand;
-use crate::command::task::TaskInvocation;
-use crate::command::task::TaskSubcommand;
+use crate::command::task::operation::require_update_fields;
+use crate::command::task::{TaskInvocation, TaskSubcommand};
 use crate::command::tool::{self, ToolSubcommand};
 use crate::command::{Cli, CommandOut, Commands};
 use crate::entry::forward_warning::ForwardWarning;
@@ -146,6 +146,12 @@ pub(crate) fn preflight(
                     .into(),
             )
         })?;
+        if let Commands::Task(task) = &cli.command
+            && let TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) = &task.command
+            && invocation.spec.verb == TaskVerb::Update
+        {
+            require_update_fields(&invocation.input)?;
+        }
         let route = hosts::resolve_host_workspace(env, global_root, &host, &value)?;
         raise_forward_warning(&route, forward_warning);
         let resolved = match route {

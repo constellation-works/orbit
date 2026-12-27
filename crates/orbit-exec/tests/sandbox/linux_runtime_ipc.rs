@@ -14,6 +14,11 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn runtime_sockets_are_hidden_from_workers_and_descendants() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_runtime_ipc::runtime_sockets_are_hidden_from_workers_and_descendants",
+    ) {
+        return;
+    }
     const TEST: &str = "linux_runtime_ipc::runtime_sockets_are_hidden_from_workers_and_descendants";
     const ROOT_ENV: &str = "ORBIT_RUNTIME_IPC_FIXTURE";
     let Some(root) = std::env::var_os(ROOT_ENV) else {

@@ -476,6 +476,103 @@ fn session_metadata_exclusion_keeps_credential_and_unlisted_session_names_sensit
     }
 }
 
+/// [ORB-12508] An `AUTH` segment at the start or end of a name marks a
+/// credential, so `AUTHORIZATION`, `AUTHZ`, `AUTHKEY` and `OAUTH` names stay
+/// sensitive. Each sensitive name below relies only on its AUTH segment (no
+/// `TOKEN`/`SECRET`/… substring), so narrowing the segment test fails here.
+/// `AUTHOR` identity segments are not credentials and stay readable.
+#[test]
+fn auth_family_names_are_sensitive_and_author_identity_is_not() {
+    for name in [
+        // AUTH-prefixed segments.
+        "AUTHORIZATION",
+        "AUTHZ",
+        "AUTHKEY",
+        "AUTHN",
+        "BASIC_AUTHORIZATION",
+        // AUTH-suffixed segments.
+        "OAUTH",
+        "GOOGLE_OAUTH",
+        "GITHUB_OAUTH",
+        "OAUTH_ACCESS",
+        "XAUTH",
+    ] {
+        assert!(is_sensitive_env_name(name), "must stay sensitive: {name}");
+    }
+    for name in [
+        "AUTHOR",
+        "AUTHORS",
+        "AUTHORED_BY",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+    ] {
+        assert!(
+            !is_sensitive_env_name(name),
+            "must stay a non-credential author identity var: {name}"
+        );
+    }
+}
+
+#[test]
+fn auth_family_env_values_are_redacted_while_author_names_survive() {
+    crate::run_isolated_test(
+        "security::auth_family_env_values_are_redacted_while_author_names_survive_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn auth_family_env_values_are_redacted_while_author_names_survive_child() {
+    let authorization = "sec-authorization-42195-aaa";
+    let authz = "sec-authz-42195-bbb";
+    let authkey = "sec-authkey-42195-ccc";
+    let oauth = "sec-oauth-42195-ddd";
+    let google_oauth = "sec-google-oauth-42195-eee";
+    let basic_authorization = "sec-basic-authorization-42195-fff";
+    let author_name = "OrbitAuthorFixture42195";
+    let author_email = "orbit-author-42195@example.test";
+    let _env = scoped([
+        ("AUTHORIZATION", Some(authorization)),
+        ("AUTHZ", Some(authz)),
+        ("AUTHKEY", Some(authkey)),
+        ("OAUTH", Some(oauth)),
+        ("GOOGLE_OAUTH", Some(google_oauth)),
+        ("BASIC_AUTHORIZATION", Some(basic_authorization)),
+        ("GIT_AUTHOR_NAME", Some(author_name)),
+        ("GIT_AUTHOR_EMAIL", Some(author_email)),
+    ]);
+    let raw = format!(
+        "1={authorization} 2={authz} 3={authkey} 4={oauth} \
+         5={google_oauth} 6={basic_authorization} \
+         author={author_name} email={author_email}"
+    );
+
+    let redacted = redact_sensitive_env_text(&raw);
+    for secret in [
+        authorization,
+        authz,
+        authkey,
+        oauth,
+        google_oauth,
+        basic_authorization,
+    ] {
+        assert!(
+            !redacted.contains(secret),
+            "credential value must be redacted: {redacted}"
+        );
+    }
+    assert_eq!(redacted.matches("[REDACTED_ENV]").count(), 6);
+    assert!(
+        redacted.contains(author_name),
+        "GIT_AUTHOR_NAME must survive: {redacted}"
+    );
+    assert!(
+        redacted.contains(author_email),
+        "GIT_AUTHOR_EMAIL must survive: {redacted}"
+    );
+}
+
 #[test]
 fn explicit_values_cover_overlapping_original_spans() {
     for values in [vec!["abcd", "cdef"], vec!["cdef", "abcd", "abcd"]] {

@@ -105,6 +105,11 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     let breaking = proposal("Breaking proposal", &["no-auto-approve", "breaking-change"]);
     let no_drain = proposal("No-drain proposal", &["no-auto-approve", "no-drain"]);
     let no_drain_only = proposal("No-drain-only proposal", &["no-drain"]);
+    let security = proposal("Security proposal", &["security"]);
+    let both = proposal(
+        "Opted-out security proposal",
+        &["no-auto-approve", "security"],
+    );
     let ordinary = proposal("Ordinary proposal", &[]);
     let promote =
         |id: &str| fx.agent_call("orbit.task.update", json!({"id": id, "status": "backlog"}));
@@ -115,7 +120,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     let ordinary_run = fx.cycle_run(&ordinary_mandate, "ordinary-promotion");
     fx.begin_cycle(&ordinary_run, Utc::now());
     fx.as_cycle_agent(&ordinary_run, || {
-        for held_id in [&clean, &no_drain_only] {
+        for held_id in [&clean, &no_drain_only, &security] {
             let error = promote(held_id).unwrap_err();
             assert!(
                 error.contains("needs the `promote_held` right"),
@@ -152,6 +157,8 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
         assert_eq!(promote(&ordinary).unwrap()["status"], "backlog");
     });
 
+    assess(&fx, &security, json!([]));
+    assess(&fx, &both, json!([]));
     assess(&fx, &warned, json!([]));
     assess(
         &fx,
@@ -182,6 +189,8 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
             (&breaking, "breaking-change"),
             (&no_drain, "no-drain"),
             (&no_drain_only, "no-drain"),
+            (&security, "a person approves the proposal"),
+            (&both, "a person approves the proposal"),
         ] {
             let error = promote(id).unwrap_err();
             assert!(

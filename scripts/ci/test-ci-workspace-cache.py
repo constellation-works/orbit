@@ -11,15 +11,15 @@ import tempfile
 import time
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class WorkspaceCacheTests(unittest.TestCase):
     def test_unchanged_inputs_reuse_outputs_but_older_changed_bytes_rebuild(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch, prefix="workspace-cache-") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="workspace-cache-") as directory:
             workspace = Path(directory)
             source = workspace / "src"
             source.mkdir()
@@ -49,7 +49,7 @@ os.execv(sys.argv[1], sys.argv[1:])
                 RUSTUP_HOME=os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
                 HOME=str(workspace / "home"), CARGO_HOME=str(workspace / "cargo-home"),
                 CARGO_TARGET_DIR=str(workspace / "target"), RUSTC_WRAPPER=str(wrapper),
-                GIT_CEILING_DIRECTORIES=str(scratch))
+                GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT))
 
             def command(*arguments):
                 result = subprocess.run(arguments, cwd=workspace, env=environment,
@@ -98,9 +98,7 @@ os.execv(sys.argv[1], sys.argv[1:])
     def test_pack_omits_third_party_timings_and_excluded_packages_while_reusing_kept_members(self):
         if shutil.which("zstd") is None:
             self.skipTest("zstd is required to test pack")
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch, prefix="workspace-cache-pack-") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="workspace-cache-pack-") as directory:
             workspace = Path(directory)
             (workspace / ".gitignore").write_text("/target/\n/compile.log\n/rustc-wrapper\n/cache.tar.zst\n")
             (workspace / "Cargo.toml").write_text(
@@ -134,7 +132,7 @@ os.execv(sys.argv[1], sys.argv[1:])
                 RUSTUP_HOME=os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
                 HOME=str(workspace / "home"), CARGO_HOME=str(workspace / "cargo-home"),
                 CARGO_TARGET_DIR=str(workspace / "target"), RUSTC_WRAPPER=str(wrapper),
-                GIT_CEILING_DIRECTORIES=str(scratch),
+                GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT),
             )
 
             def command(*arguments):

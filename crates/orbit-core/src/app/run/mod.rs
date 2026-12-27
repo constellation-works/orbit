@@ -4,78 +4,35 @@
 //!
 //! Tier: core. Names: task.
 
-mod activity_tool_requirements;
-mod admission_port;
 mod agent;
-mod auto;
-mod auto_concurrency_port;
-mod auto_task_port;
-mod automation_port;
 mod binding;
-mod cancel_request;
 mod catalog;
 mod catalog_command;
 mod claimed;
-mod claimed_leaf;
 mod dashboard;
 mod dashboard_drain;
-mod delivery;
-mod delivery_attention;
 mod detail;
-mod drain_entry;
-mod drain_leaf_port;
-mod drain_port;
-mod exec;
-mod execution;
-mod experiment_port;
 mod failure;
-mod fields;
-mod final_recovery;
-mod fleet;
-mod forecast_delivery;
-mod forge_hold_resume;
-mod gc_port;
 mod history;
 mod inspection;
-mod job;
 mod leaves;
 mod lineage;
 mod locate;
 mod lock_holders;
 mod logs;
 mod metrics;
-mod orphan_adoption;
-mod pilot_submit;
 mod pipeline;
-mod pipeline_action;
-mod pipeline_command;
-mod pr_repair;
-mod published_delivery;
-mod pull_run_detail;
-mod pull_settlement;
+mod port;
 mod read;
 mod record;
 mod reliability;
 mod resume;
 mod review_hold;
-mod review_hook;
-mod review_layer;
-mod run_stage;
-mod run_worktree;
-mod script;
-mod script_step;
 mod show;
-mod stale_base;
-mod standing_drain_keeper;
-mod submission;
+mod submit;
 mod summary;
 mod task_labels;
 mod task_port;
-mod triage_submit;
-mod upgrade_resume;
-mod why_stuck;
-mod workflow;
-mod workflow_rule;
 
 use std::marker::PhantomData;
 
@@ -85,33 +42,27 @@ use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
     normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout, resolve_ship_mode,
-    ship_submission_receipt, unset_crew_env_warning, worker_resource_limit_evidence,
+    ship_submission_receipt, worker_resource_limit_evidence,
 };
-use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
+use resume::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids};
 
 pub use crate::app::task::pilot::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
-#[cfg(test)]
-pub(crate) use activity_tool_requirements::set_grant_classification_override;
-pub(crate) use activity_tool_requirements::{
-    DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
-    drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
-    unliftable_required_tool_error,
-};
-pub(crate) use admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
 pub use agent::{AgentInvokeResult, agent_invoke_result};
-pub(crate) use auto_concurrency_port::JobAutoConcurrencyPort;
-pub(crate) use auto_task_port::JobAutoTaskPort;
-pub(crate) use automation_port::JobAutomationPort;
 pub use binding::{RunBindingView, run_binding_view};
 pub(crate) use binding::{
     admit_submission_binding, plugin_call_binding, recheck_plugin_call_binding,
     require_operator_dispatch,
 };
-pub use cancel_request::{JobRunCancelOptions, JobRunCancelRequest};
+#[cfg(test)]
+pub(crate) use catalog::set_grant_classification_override;
+pub(crate) use catalog::{
+    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
+    drain_window_input_error, find_workflow, validate_drain_window,
+};
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
     job_catalog_to_json_with_last_run,
@@ -122,6 +73,15 @@ pub(crate) use catalog::{
     load_v2_job_execution_membership, resolved_job_spec, seed_default_jobs, shipped_job_spec,
     v2_job_by_name_cached,
 };
+pub(crate) use catalog::{
+    DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
+    drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
+    unliftable_required_tool_error,
+};
+pub(crate) use catalog::{
+    PrForgeCheck, pr_forge_refusal, resolve_admitted_delivery_route, resolve_delivery_route,
+    task_delivery_job_ids,
+};
 pub use catalog::{list_job_catalog_with_last_run, show_job_catalog_entry};
 pub use catalog_command::{JobCatalog, JobRunsPage};
 pub(crate) use claimed::{
@@ -129,36 +89,11 @@ pub(crate) use claimed::{
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
     current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
 };
-pub(crate) use delivery::{
-    PrForgeCheck, pr_forge_refusal, resolve_admitted_delivery_route, resolve_delivery_route,
-    task_delivery_job_ids,
-};
-pub(crate) use delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
-    landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
-    newest_single_task_delivery_run, stalled_review_deliveries,
-};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
-pub use drain_entry::DrainEntryPoint;
-pub(crate) use drain_leaf_port::JobDrainLeafPort;
-pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
-pub use exec::V2JobRunResult;
-pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
-pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
-pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
-pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
-pub(crate) use forecast_delivery::is_forecast_delivery_run;
-pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
-pub(crate) use gc_port::JobGcPort;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
 };
-pub use job::{JobEntry, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
 pub use leaves::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 pub use locate::{LookupError, RunLookup, admit_dashboard_replay};
 pub use logs::{LogFollower, LogSnapshot};
@@ -170,14 +105,13 @@ pub use metrics::{
     OrchestrationSummary, OutcomeCounts, Rate, RatioSummary, RecoveryReliability,
     ReliabilityWindow, RuntimeReliability, TaskTokenSpend, TaskTokenTotals, TokenInputSummary,
 };
-pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use pilot_submit::submit_explicit_task_pilot;
-pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
+pub use pipeline::ScriptGrantOverview;
+pub use pipeline::V2JobRunResult;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pipeline::auto_drain_submission_receipt;
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
+pub(crate) use pipeline::{AdmittedInvocation, ExecutionPort};
 pub use pipeline::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
     AutoDrainSubmissionSource, PipelineInvokeResult, PipelineSubmissionProfile,
@@ -203,29 +137,48 @@ pub(crate) use pipeline::{
     PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
     wait_pipeline_runs_readout,
 };
-pub use pipeline::{
-    execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
-    submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
+pub(crate) use pipeline::{
+    V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run,
 };
-pub(crate) use pipeline_action::{
+pub(crate) use pipeline::{
+    apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
+    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
+    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
+    run_script_line, run_script_step, script_act_card, script_sandbox_report,
+    verify_script_output_set,
+};
+pub(crate) use pipeline::{
     context_conflict_check, gate_admission_stop, gate_starvation_step, pipeline_success_guard,
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
-pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
-pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
-pub(crate) use pr_repair::{
-    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
-    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
-    recover_merge_quota_holds, repair_out_of_run_pull_requests,
+pub use pipeline::{
+    execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
+    submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
 };
-pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 #[cfg(not(feature = "test-support"))]
-pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
-pub(crate) use published_delivery::PublishedDelivery;
-pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
-pub(crate) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
+pub(crate) use pipeline::{grant_script_from_dashboard, script_grant_overview};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pipeline::{replay_job_run_with_claim, submit_replay_run};
+pub(crate) use port::admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
+pub(crate) use port::auto_concurrency_port::JobAutoConcurrencyPort;
+pub(crate) use port::auto_task_port::JobAutoTaskPort;
+pub(crate) use port::automation_port::JobAutomationPort;
+pub use port::drain_entry::DrainEntryPoint;
+pub(crate) use port::drain_leaf_port::JobDrainLeafPort;
+pub(crate) use port::drain_port::{JobDrainPort, JobPullSettlementPort};
+pub(crate) use port::experiment_port::JobExperimentPort;
+pub(crate) use port::forecast_delivery::is_forecast_delivery_run;
+pub(crate) use port::gc_port::JobGcPort;
+pub(crate) use port::published_delivery::PublishedDelivery;
+pub use port::pull_run_detail::{
+    OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement,
+};
+pub(crate) use port::pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
+pub(crate) use port::review_hook::ReviewAdmissionHook;
+pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
 pub use read::RunRead;
+pub(crate) use record::run_stop_sentence;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use record::watchdog_diagnostic_step;
 pub use record::{
@@ -238,10 +191,11 @@ pub use record::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun, RemainingDrainChild,
     RunDisplayStep, RunDisplaySteps, RunFailureCause, RunIncident, RunPullDrainEvidence,
     RunPullDrainWarning, RunStepSource, StreakErrorAgreement, UnstoppedChild, UnstoppedLeaf,
-    activity_invocation_evidence, archive_job_run, cancel_job_run, cancel_job_run_with_options,
-    cancel_job_run_with_options_and_policy, cancel_job_run_with_reason, cancel_queued_job_run,
-    count_job_runs_observed, delete_job_run, display_steps_with_agent_execution_to_json,
-    extend_drain_window, finalize_job_run_with_reservation_cleanup,
+    activity_invocation_evidence, archive_job_run, audit_step_error_sentence, cancel_job_run,
+    cancel_job_run_with_options, cancel_job_run_with_options_and_policy,
+    cancel_job_run_with_reason, cancel_queued_job_run, count_job_runs_observed, delete_job_run,
+    display_steps_with_agent_execution_to_json, extend_drain_window,
+    finalize_job_run_with_reservation_cleanup,
     finalize_job_run_with_reservation_cleanup_and_diagnostic, fold_run_incidents,
     get_job_runs_by_id, job_failure_streaks, job_history, job_run_holder,
     job_run_recording_workspaces, job_run_task_ids, job_run_to_json, list_job_runs,
@@ -277,27 +231,24 @@ pub(crate) use record::{
     record_pipeline_diagnostic_step, record_run_deferral, record_run_root_cause,
     record_worker_reap, record_workspace_pipeline_audit, recovery_run_descends_from,
     resolve_run_definition, run_definition_snapshot_path, run_execution_progress_to_json,
-    run_failure_cause, run_failure_context, run_outcome_reason, run_owner_liveness, run_root_cause,
-    running_run_has_verified_owner, running_run_owner_is_stale,
+    run_failure_cause, run_failure_context, run_finished_and_owner_stopped, run_outcome_reason,
+    run_owner_liveness, run_root_cause, running_run_has_verified_owner, running_run_owner_is_stale,
     show_job_run_without_drain_leaf_settlement, stale_job_run_candidates, stat_value,
     terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
-// Linux sender capture only; unix tests read these at `record::worker_exit`.
 #[cfg(target_os = "linux")]
+// Linux sender capture only; unix tests read these at `record::worker_exit`.
 pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
-pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
-pub(crate) use workflow_rule::{
-    AUTO_WORKFLOW_ALIAS, MAX_DRAIN_WINDOW_SECONDS, SHIP_WORKFLOW_ALIAS, build_ship_input,
-    drain_window_input_error, find_workflow, validate_drain_window,
-};
-// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
 #[cfg(any(target_os = "linux", all(unix, test)))]
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
+pub(crate) use resume::auto_resume_forge_held_runs;
 pub(crate) use resume::submit_drain_resume;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
+pub(crate) use resume::{AdoptionAuthority, adopt_orphaned_deliveries};
 pub(crate) use resume::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
@@ -312,50 +263,62 @@ pub(crate) use resume::{
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
+pub(crate) use resume::{
+    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
+    stale_base_hold, stale_owner_base_cleared,
+};
+pub use resume::{TaskAutoFixError, TaskAutoFixRefusal};
+pub(crate) use resume::{
+    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
+    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
+    recover_merge_quota_holds, repair_out_of_run_pull_requests,
+};
+pub(crate) use resume::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use resume::{
+    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
+    yield_run_at_step_boundary,
+};
+pub(crate) use resume::{handed_back_hold, held_refusal};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use review_hold::{HandedOffReviewClaim, ReviewHold, ReviewHoldKind};
 pub(crate) use review_hold::{
     current_review_hold, open_handed_off_claim, recover_handed_off_claim_command,
     settle_merged_command,
 };
-pub(crate) use review_hook::ReviewAdmissionHook;
-pub(crate) use run_stage::job_run_stage;
-pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
-pub use script::DashboardScriptGrant;
-pub use script_step::ScriptGrantOverview;
-pub(crate) use script_step::{
-    apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
-    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
-    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
-    run_script_line, run_script_step, script_act_card, script_sandbox_report,
-    verify_script_output_set,
-};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
-pub(crate) use stale_base::{
-    has_admitted_local_setup_after_hold, retain_local_host_runs, stale_base_hold,
-    stale_owner_base_cleared,
-};
+pub use submit::DashboardScriptGrant;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
-pub(crate) use standing_drain_keeper::{
+pub(crate) use submit::standing_drain_keeper_view;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use submit::submit_explicit_task_pilot;
+pub use submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
+pub use submit::{
+    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
+};
+pub use submit::{JobRunCancelOptions, JobRunCancelRequest};
+pub(crate) use submit::{
     KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,
     standing_drain_work_waiting,
 };
-pub(crate) use task_port::TaskPort;
-pub use triage_submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
+pub(crate) use submit::{answer_pipeline_wait_check, validate_resident_job_call};
 #[cfg(not(feature = "test-support"))]
-pub(crate) use triage_submit::{
-    escalation_triage_eligibility_json, submit_explicit_escalation_triage,
+pub(crate) use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
+pub(crate) use submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
+pub(crate) use task_port::TaskPort;
+pub(crate) use task_port::job_run_stage;
+pub(crate) use task_port::{
+    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
+    landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
+    newest_single_task_delivery_run, stalled_review_deliveries,
 };
-pub(crate) use upgrade_resume::{
-    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
-    yield_run_at_step_boundary,
-};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use task_port::{delivery_attention, delivery_attention_map};
+pub(crate) use task_port::{job_run_worktree, local_run_branches, recorded_run_worktree};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::unit::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
+pub use catalog::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };
@@ -371,22 +334,11 @@ pub use orbit_runtime::host_resource::profile::{
 };
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
-pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
-pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
-pub use workflow_rule::{CompletionPolicy, ShipMode, resolved_ship_mode};
+pub use port::claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
+pub use port::pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
+pub use port::review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
 
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use exec::{
-    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
-};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pipeline::auto_drain_submission_receipt;
@@ -409,7 +361,14 @@ pub use pipeline::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
+pub use pipeline::{
+    grant_script_from_dashboard, open_script_grant_requests, script_grant_overview,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::{
+    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
+};
 #[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
 #[cfg(feature = "test-support")]
@@ -419,23 +378,27 @@ pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads
 pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use resume::record_upgrade_interruption_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use resume::submit_resume_run;
 #[cfg(feature = "test-support")]
 pub use resume::with_merge_quota_recovery_time;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use script_step::{
-    grant_script_from_dashboard, open_script_grant_requests, script_grant_overview,
-};
+pub use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use standing_drain_keeper::standing_drain_keeper_view;
+pub use submit::standing_drain_keeper_view;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
+pub use submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use upgrade_resume::record_upgrade_interruption_for_test;
+pub use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use task_port::{delivery_attention, delivery_attention_map, with_review_read_budget_for_test};
 
 /// The job a follower drain runs. Run records persist this string, so its
 /// value never changes.

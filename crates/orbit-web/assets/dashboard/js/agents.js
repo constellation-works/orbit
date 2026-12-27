@@ -13,6 +13,7 @@
 // terms. Pure vanilla JS, no build step; HTML uses `el()`, charts use inline SVG.
 
 import { el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors, wireWindowSelector, requestPanel, getWorkspaceRevision, onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, clockStamp, relativeTime, setBadgeDescription } from './common.js';
+import { createFilterFold } from './filter-fold.js';
 import * as common from './common.js';
 import { reviewersPanel } from './agents-reviewers.js';
 import { pilotsPanel } from './agents-pilots.js';
@@ -205,7 +206,6 @@ export function placeholdAgentsAggregate() {
   resetView();
   renderPanelPlaceholder(BODY_ID);
   syncRankChrome();
-  syncTierControl();
   const count = $(COUNT_ID);
   if (count) count.textContent = "—";
   for (const each of AGENT_ROLES) setRoleCount(each, null);
@@ -347,6 +347,24 @@ function wireAgentTablist(id, tabSelector, pick) {
   });
 }
 
+// A phone folds the page's choices behind one button, which names what is set.
+let choicesFold = null;
+function syncChoicesFold() {
+  const bar = $("agents-controls");
+  if (!bar) return;
+  const groups = [...bar.querySelectorAll(":scope > .scoreboard-control-group")];
+  if (!choicesFold) {
+    choicesFold = createFilterFold($("agents-panel"));
+    for (const group of groups) group.dataset.foldRegion = "";
+    bar.prepend(choicesFold.button(groups.map((group) => group.id)));
+  }
+  choicesFold.summarize(groups.filter((group) => !group.hidden).map((group) => {
+    const tier = group.querySelector("select");
+    if (tier) return tier.value ? `${tier.selectedOptions[0].textContent.trim()} tier` : "";
+    return group.querySelector(".on")?.textContent.trim();
+  }).filter(Boolean));
+}
+
 function syncRankChrome() {
   const ranking = role === "rank" && !isAggregateView();
   const scorecardWindow = $("agents-window-control");
@@ -373,6 +391,8 @@ function syncRankChrome() {
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
   syncReviewsSelector();
+  syncTierControl();
+  syncChoicesFold();
 }
 
 function syncReviewsSelector() {
@@ -405,10 +425,11 @@ function syncTierControl() {
     select.value = activeTier();
     select.disabled = !implementerMatrix;
   }
+  const tierUnavailable = role === "implementers" && !isAggregateView() && scorecard != null && !implementerMatrix;
   const unavailable = $("agents-tier-unavailable");
-  if (unavailable) unavailable.hidden = Boolean(implementerMatrix);
+  if (unavailable) unavailable.hidden = !tierUnavailable;
   if (tierHint) {
-    tierHint.firstChild.textContent = !implementerMatrix
+    tierHint.firstChild.textContent = tierUnavailable
       ? "Tier scores are unavailable. Reload the page to retry."
       : activeTier() ? "Ranks by tier crew score and support; the detail column's evidence covers all tiers."
         : "All tiers compares each row with the fleet on its own tier mix. A tier ranks by that tier's crew score.";
@@ -416,7 +437,6 @@ function syncTierControl() {
 }
 
 export function fetchAndRenderAgents() {
-  syncRankChrome();
   if (isAggregateView()) {
     placeholdAgentsAggregate();
     return Promise.resolve();
@@ -433,6 +453,7 @@ export function fetchAndRenderAgents() {
       requestScope = scope;
       resetView();
     }
+    syncRankChrome();
     refreshRoleCounts("rank", agentWindow(), revision);
     return fetchAndRenderRank({
       window: activeWindow,
@@ -455,6 +476,7 @@ export function fetchAndRenderAgents() {
     requestScope = scope;
     resetView();
   }
+  syncRankChrome();
   refreshRoleCounts(activeRole, selectedWindow, revision);
   const activeExecution = execution;
   const activeReviews = reviews;
@@ -854,7 +876,6 @@ function contributionLabel(value) {
 
 function render() {
   syncRankChrome();
-  syncTierControl();
   const body = $(BODY_ID);
   if (!body || !scorecard) return;
   const ranking = rows();
@@ -1061,7 +1082,9 @@ function scoreInterval(row) {
   return el("span", {
     class: "agents-score-interval",
     text: `${number(interval.p10)} to ${number(interval.p90)}`,
-    title: "Interval: the 10th to 90th percentile of a fixed-seed resample of this row's own units, with the fleet references held fixed.",
+    title: role === "implementers"
+      ? "Interval: the 10th to 90th percentile of a fixed-seed resample of this row's own units and whole peer rows (recomputing escaped-regression peer rates each draw); other tier expectations and the fleet average stay fixed."
+      : "Interval: the 10th to 90th percentile of a fixed-seed resample of this row's own units, with the fleet references held fixed.",
   });
 }
 
@@ -1609,7 +1632,7 @@ function howNode() {
     el("p", { text: role === "implementers"
       ? `The raw score starts at 100, then adds weight × (actual − expected) per 100 ${unit}, except first-pass accepts, review rejects and reviewer repairs, which use reviewed deliveries. Review expectations use only the row's reviewed tier mix, and no reviewed deliveries contributes nothing. A row with fewer than ${scorecard.review_min_support ?? 30} reviewed deliveries has those three terms provisional: counted, rated and shown, but left out of the raw score. Expected counts use the fleet's rates on the corresponding tier mix. Sparse tiers retain their own observations while conservatively exchanging evidence with the nearest supported assessed tier, or with the supported-tier pool when no neighbour is available; if no tier is supported, they use a borrowing-weighted fleet pool. Landings count one each at every complexity. Tasks tagged no-diff-expected when an attempt was admitted are not implementer work and count nowhere here.`
       : `Each term's count becomes a rate per 100 ${unit}. The raw score is the sum of weight × rate over the terms; positive weights are credit and negative weights are problems.` }),
-    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count is size-adjusted: the rate among the other rows for the same tier and expected-size bucket. With fewer than 30 peer tasks in a bucket, the shortfall is filled at the other rows' rate for the tier, itself filled from all tiers when the tier is also below 30; zero without peers. A row resting on such thin support is marked. The row's own escapes and observations are never in its expectation, and the score interval does not cover uncertainty in these peer rates. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
+    ...(role === "implementers" ? [el("p", { text: "Escaped regressions are scored: regression links with escape no_test, mostly delivery-review findings, at their severity weights (critical 8, high 4, medium 2, low 1, nit 0.25), weighted −0.5. Change size dominates regression risk, so their expected count is size-adjusted: the rate among the other rows for the same tier and expected-size bucket. With fewer than 30 peer tasks in a bucket, the shortfall is filled at the other rows' rate for the tier, itself filled from all tiers when the tier is also below 30; zero without peers. A row resting on such thin support is marked. The row's own escapes and observations are never in its expectation. The score interval resamples whole peer rows alongside the row's own units and recomputes these peer rates in each draw, so it covers uncertainty in the escaped-regression peer rates (including thin peer pools and escapes concentrated in one peer row); other tier expectations and the fleet average stay fixed. Expected size is the fleet median landed lines changed for the task's tier and type, never its own diff. Buckets double in size (under 2 lines, 2–4, 4–8, and so on); missing medians share an unknown-size bucket in their tier. A defect a pre-landing review already rejected or repaired counts once, as that verdict." }),
       el("p", { text: "Diff economy is the median landed-task ratio of lines changed to the fleet median for that tier and type. Above 1 means larger diffs for comparable work. Missing data or a zero reference median is unavailable. It is shown, not scored; normalizing regressions by a crew's own diff would reward bloat. All tiers keeps the tier-mix score. A selected tier ranks its crew scores from the cell matrix, pulled toward 100 with 30 tasks of reference evidence, and hides rows without work in that tier. Detail evidence remains for all tiers." })] : []),
     ...ownUnitText(),
     el("p", { class: "agents-formula", text: `score = min(raw, (${unit} × raw + ${SMOOTHING} × fleet average) ÷ (${unit} + ${SMOOTHING}))` }),

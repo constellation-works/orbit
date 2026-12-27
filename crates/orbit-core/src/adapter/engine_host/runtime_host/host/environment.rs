@@ -4,22 +4,17 @@
 use orbit_common::OrbitError;
 use orbit_engine::pr;
 use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings, git};
-use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
-use orbit_types::identity::AgentModelPair;
-use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::workflow::{EngineDeterministicAction, JobRun};
 use serde_json::Value;
 use std::sync::Arc;
 
 use super::{EngineHost, private_vcs};
-use crate::adapter::engine_host::runtime_host::{
-    agent, crew, host_metadata, invocation, validation,
-};
+use crate::adapter::engine_host::runtime_host::{crew, host_metadata, invocation, validation};
 use crate::adapter::tool_execution::run_tool_with_context;
 use crate::app::gc;
-use crate::app::run::{cancel_job_run, host_validation_gates};
+use crate::app::run::host_validation_gates;
 
 impl RuntimeHostRunSettings for EngineHost<'_> {
     fn run_settings(&self) -> Arc<RunSettings> {
@@ -84,10 +79,6 @@ impl HostEnvironment for EngineHost<'_> {
         validation::validated_tree(self.runtime.host(), run_id)
     }
 
-    fn agent_provider_config(&self) -> std::collections::HashMap<String, String> {
-        agent::agent_provider_config(self.runtime.base())
-    }
-
     fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {
         self.runtime
             .base()
@@ -114,10 +105,6 @@ impl HostEnvironment for EngineHost<'_> {
 
     fn refresh_persistence_after_cli_provider(&self) -> Result<(), OrbitError> {
         host_metadata::refresh_persistence_after_cli_provider(self.runtime.stored())
-    }
-
-    fn record_event(&self, event: OrbitEvent) -> Result<(), OrbitError> {
-        self.runtime.base().record_event(event)
     }
 
     fn list_job_runs_for_gc(&self) -> Result<Vec<JobRun>, OrbitError> {
@@ -149,21 +136,6 @@ impl HostEnvironment for EngineHost<'_> {
         retention_hours: u64,
     ) -> Result<Option<orbit_engine::ScratchGcReport>, OrbitError> {
         gc::gc_scratch_by_age(self.runtime.stored(), retention_hours).map(Some)
-    }
-
-    fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError> {
-        cancel_job_run(self.runtime, run_id).map(|_| ())
-    }
-
-    fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {
-        invocation::resolved_agent_model_pair(self.runtime.stored(), agent_cli)
-    }
-
-    fn invocation_records(
-        &self,
-        query: InvocationQuery,
-    ) -> Result<Vec<InvocationRecord>, OrbitError> {
-        invocation::invocation_records(self.runtime.stored(), query)
     }
 
     fn record_provider_limit(

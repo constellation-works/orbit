@@ -1,8 +1,8 @@
 // Orbit dashboard task list navigation: row selection, the task page, pins, the hash, filters.
 
-import { ALL_WORKSPACES_TOKEN, captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
+import { ALL_WORKSPACES_TOKEN, captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onBeforeScopeRestore, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
 import { $, GROUP_ORDER, PHONE_SHEET_QUERY, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskDetailPath, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, STATUS_LABELS } from './task-shared.js';
-import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, taskDetailSnapshot } from './task-data.js';
+import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, noteTaskRead, taskDetailSnapshot } from './task-data.js';
 import * as taskReadiness from './task-readiness.js';
 import { humanCrewFor, isOpenTask, isMyWorkTask, loadAggregateCrews, myWorkCrewNames } from './task-crew.js';
 import { recordRoutedHref } from './router.js';
@@ -461,8 +461,10 @@ async function pinOpenTask(taskId, context, tasks = []) {
     if (superseded()) return;
     if (!task || task.id !== taskId) throw new Error(`${taskId} not found`);
     if (ownerTask.workspace_id && task.workspace_id && task.workspace_id !== ownerTask.workspace_id) throw new Error(`${taskId} not found`);
-    taskState.pinnedExternalTask = { task: mergeTaskRecord(ownerTask, task), id: taskId };
-    if (isAggregateView()) await loadAggregateCrews([taskState.pinnedExternalTask.task]);
+    const pinnedTask = mergeTaskRecord(ownerTask, task);
+    taskState.pinnedExternalTask = { task: pinnedTask, id: taskId };
+    noteTaskRead(pinnedTask);
+    if (isAggregateView()) await loadAggregateCrews([pinnedTask]);
   } catch (error) {
     if (superseded()) return;
     taskState.taskActionNotice = error && error.status === 404
@@ -502,11 +504,13 @@ export function refreshPinnedTask(context) {
       if (taskState.pinnedExternalTask.task !== previous) return;
       if (!task || task.id !== taskId) return;
       const merged = mergeTaskRecord(previous, task);
+      noteTaskRead(merged);
       taskState.pinnedExternalTask = { task: merged, id: taskId };
       applyUpdatedTask(merged, context);
       if (isAggregateView()) await loadAggregateCrews([merged]);
-    } catch {
+    } catch (error) {
       // Keep the cached copy on a failed refresh; the next refresh retries.
+      if (!superseded()) noteTaskRead(previous, error);
     } finally {
       if (pinnedRefreshInFlight && pinnedRefreshInFlight.promise === promise) pinnedRefreshInFlight = null;
     }
@@ -922,7 +926,11 @@ function wireFilterMenuGlobalListeners() {
   window.addEventListener("resize", () => {
     if (activeFilterMenu) activeFilterMenu.reposition();
   });
-  window.addEventListener("popstate", () => {
+  // Run before common.js's restoreScopeFromUrl on popstate: reusing a
+  // leftover menu entry after a workspace, host or window switch leaves the
+  // old scope on the origin entry underneath, so closing the menu must
+  // rewrite the origin entry's URL before scope restoration reads it.
+  onBeforeScopeRestore(() => {
     if (activeFilterMenu?.handlePopstate()) return;
     if (pendingMenuBack) {
       const state = window.history.state && typeof window.history.state === "object" ? window.history.state : null;

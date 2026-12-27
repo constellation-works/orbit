@@ -333,7 +333,7 @@ impl SourceRepairSubmission<'_> {
                 let spent = pr_auto_fix_attempts(
                     &task::get_task_history(self.rt.stored(), &task.id)?,
                     &self.request.binding.pull_request,
-                )
+                )?
                 .len()
                     + existing
                         .iter()

@@ -3,7 +3,7 @@
 
 Exercises dead-path failures, untouched-doc overlap notices, modified-doc
 suppression, glob matching semantics, frontmatter validation, and base
-resolution in throwaway Git repositories under .orbit/tmp/.
+resolution in throwaway Git repositories outside the checkout.
 """
 
 import os
@@ -13,10 +13,12 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = ROOT / "scripts/docs/check-design-doc-paths.py"
-SCRATCH = ROOT / ".orbit/tmp"
 
 
 def git_env(**extra: str) -> dict[str, str]:
@@ -89,11 +91,8 @@ def design_doc(paths: list[str] | None = None) -> str:
 
 
 class CheckDesignDocPathsTests(unittest.TestCase):
-    def setUp(self) -> None:
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-
     def _temp_repo(self):
-        return tempfile.TemporaryDirectory(prefix="design-doc-paths-", dir=SCRATCH)
+        return tempfile.TemporaryDirectory(prefix="design-doc-paths-", dir=SCRATCH_ROOT)
 
     def test_dead_path_exact_and_glob_exit_nonzero(self) -> None:
         with self._temp_repo() as directory:

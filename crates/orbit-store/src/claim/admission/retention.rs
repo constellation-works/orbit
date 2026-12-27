@@ -6,19 +6,22 @@ use std::collections::BTreeSet;
 use super::{RECEIPT_KIND, StoredReceipt, TaskCoordination, digest};
 use crate::claim::lifecycle::codec;
 use crate::contract::{AdmissionReceiptMaintenance, AdmissionReceiptStorage, ExecutionClaimPhase};
+use crate::repository::PartitionRows;
 
 impl TaskCoordination {
     /// Read logical receipt counts and bytes without recovering interrupted
-    /// commits. Like claim inspection, this diagnostic never repairs state.
+    /// commits. Like claim inspection, this diagnostic never repairs state and
+    /// reads its rows from a snapshot with the locks released.
     pub fn inspect_admission_receipt_storage(&self) -> Result<AdmissionReceiptStorage, OrbitError> {
-        self.boundary.with_inspection("receipt inspection", || {
+        let snapshot = self.boundary.with_inspection("receipt inspection", || {
             if self.boundary.interrupted_commit()? {
                 return Err(OrbitError::Store(
                     "receipt inspection unavailable until pending commit is recovered".into(),
                 ));
             }
-            self.admission_receipt_storage_locked()
-        })
+            self.boundary.pinned_snapshot()
+        })?;
+        admission_receipt_storage(snapshot.partition_rows(self.boundary.workspace_id()))
     }
 
     /// Compact idle and settled receipts that no longer authorize a kept PR,
@@ -69,31 +72,31 @@ impl TaskCoordination {
                 .upsert_sql_task_coordination_rows(&compacted)?;
             Ok(AdmissionReceiptMaintenance {
                 compacted_receipts: compacted.len() as u64,
-                storage: self.admission_receipt_storage_locked()?,
+                storage: admission_receipt_storage(
+                    self.boundary
+                        .snapshot()?
+                        .partition_rows(self.boundary.workspace_id()),
+                )?,
             })
         })
     }
+}
 
-    fn admission_receipt_storage_locked(&self) -> Result<AdmissionReceiptStorage, OrbitError> {
-        let mut usage = AdmissionReceiptStorage::default();
-        for row in self
-            .boundary
-            .task_coordination_rows(self.boundary.workspace_id(), RECEIPT_KIND)?
-        {
-            let category = match codec::decode::<StoredReceipt>(&row.payload_json)? {
-                StoredReceipt::Full { .. } => &mut usage.full_receipts,
-                StoredReceipt::Tombstone { .. } => &mut usage.tombstones,
-            };
-            category.count += 1;
-            category.logical_payload_bytes += row.payload_json.len() as u64;
-        }
-        for row in self
-            .boundary
-            .task_coordination_rows(self.boundary.workspace_id(), codec::RECEIPT)?
-        {
-            usage.claim_mutation_receipts.count += 1;
-            usage.claim_mutation_receipts.logical_payload_bytes += row.payload_json.len() as u64;
-        }
-        Ok(usage)
+fn admission_receipt_storage(
+    rows: PartitionRows<'_>,
+) -> Result<AdmissionReceiptStorage, OrbitError> {
+    let mut usage = AdmissionReceiptStorage::default();
+    for row in rows.of_kind(RECEIPT_KIND)? {
+        let category = match codec::decode::<StoredReceipt>(&row.payload_json)? {
+            StoredReceipt::Full { .. } => &mut usage.full_receipts,
+            StoredReceipt::Tombstone { .. } => &mut usage.tombstones,
+        };
+        category.count += 1;
+        category.logical_payload_bytes += row.payload_json.len() as u64;
     }
+    for row in rows.of_kind(codec::RECEIPT)? {
+        usage.claim_mutation_receipts.count += 1;
+        usage.claim_mutation_receipts.logical_payload_bytes += row.payload_json.len() as u64;
+    }
+    Ok(usage)
 }

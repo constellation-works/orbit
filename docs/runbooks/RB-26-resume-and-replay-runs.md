@@ -113,7 +113,7 @@ A **claimed** leaf, a run bound to a claim, cannot use this path. That holds whe
 
 See [claimed-run resume refusal](./RB-38-claim-recovery.md#interrupted-claimed-run-resume-refusal).
 
-When final recovery of a claimed leaf escalated an exhausted review budget, the escalation's open decision request names two things in its `human_action`. They are the owner host and the exact `orbit task requeue` command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
+When final recovery of a claimed leaf escalated an exhausted review budget, the escalation's open decision request names two things in its `operator_detail`. They are the owner host and the exact `orbit task requeue` command. Read it with `orbit task show <task> --json` under `open_decisions[]`.
 
 The command has `--root` (the owner's Orbit data directory) and `--workspace` (the registered workspace), so it selects the checkout from any working directory. Run it on the owner.
 
@@ -257,7 +257,7 @@ A missing capture, deferred result, known-red result or damaged receipt grants n
 
 ### What limits the continuation
 
-This continuation is limited to a failed observation before any merge, automatic merge, post-publication rebase or repair mutation. Merge and local rebase attempts record write-ahead mutation provenance (as did earlier auto-merge attempts), and unknown replies keep it.
+This continuation is limited to a failed observation before any merge, automatic merge, post-publication rebase or repair mutation. Merge, local rebase and local base-refresh merge attempts record write-ahead mutation provenance (as did earlier auto-merge attempts), and unknown replies keep it.
 
 These do not exclude reuse:
 
@@ -306,7 +306,7 @@ In auto-fix, a failed forge read can hold the run under a different code, or fai
 | Situation | Outcome |
 |---|---|
 | A transient required-check read in completion's primary observation, after a merge mutation in this run, or with recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_check_evidence_inconclusive`. The next auto-fix pass rereads PR status and reconciles the mutation. |
-| A read-only PR status, required-check or merge-capability transport failure after a completion rebase, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
+| A read-only PR status, required-check or merge-capability transport failure after a completion rebase or local base-refresh merge, without a merge request in this run or recorded merge, auto-merge or unclassified completion-mutation provenance | Holds as `delivery_forge_observation_unavailable`. It still refuses the unchanged-publication retry. |
 | A transport failure at any other observation boundary after a merge request in this run or a recorded merge, auto-merge or unclassified completion-mutation provenance | Still fails. |
 | The auto-fix base-tip comparison and repair-admission recheck of required checks, when the read persists through the provider's bounded retries | Holds as `delivery_check_evidence_inconclusive`, with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion. |
 | A permanent required-check evidence read failure in auto-fix, including a credential or permission refusal | Holds as `delivery_check_evidence_inconclusive`, before or after mutation. It admits neither a repair agent nor a merge. |

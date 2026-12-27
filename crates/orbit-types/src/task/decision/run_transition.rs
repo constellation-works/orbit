@@ -49,7 +49,7 @@ fn legacy_note_run_id<'a>(event: &str, note: &'a str) -> Option<&'a str> {
             .split_once(") escalated:")
             .map(|(id, _)| id),
         "final_recovery_requeued"
-        | "final_recovery_completed"
+        | super::FINAL_RECOVERY_COMPLETED_EVENT
         | "final_recovery_rejected"
         | "final_recovery_archived" => note
             .strip_prefix(FINAL_RECOVERY_PREFIX)?

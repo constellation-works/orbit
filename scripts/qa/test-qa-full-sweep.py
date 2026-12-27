@@ -29,6 +29,7 @@ _MODULES = (
     "builtin_scenarios",
     "native_evidence",
     "process_self_tests",
+    "group_cleanup_self_tests",
     "contract_self_tests",
 )
 
@@ -82,6 +83,7 @@ from full_sweep.native_evidence import (
     expand_scenario_command, import_platform_evidence, record_native_execution,
 )
 from full_sweep.process_self_tests import process_self_test, signal_identity_self_test
+from full_sweep.group_cleanup_self_tests import group_cleanup_self_test
 from full_sweep.contract_self_tests import (
     browser_boundary_self_test, builtin_init_self_test, contract_self_test, hosted_evidence_self_test,
     npm_package_self_test, plugin_install_self_test, website_build_self_test,
@@ -108,6 +110,7 @@ def self_test_cases():
         *regression["self_test_cases"](),
         ("signal_identity_self_test", False, signal_identity_self_test),
         ("process_self_test", True, process_self_test),
+        ("group_cleanup_self_test", True, group_cleanup_self_test),
         ("builtin_init_self_test", False, builtin_init_self_test),
         ("npm_package_self_test", True, npm_package_self_test),
         ("plugin_install_self_test", True, plugin_install_self_test),

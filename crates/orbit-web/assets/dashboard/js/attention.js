@@ -3,7 +3,8 @@
 //
 // Renders `GET /api/attention`: the same items, kinds, severities, reasons and
 // order that `orbit attention` returns for the selected host and workspace
-// scope, including other registered hosts. Adds no rules of its own.
+// scope, including other registered hosts. Adds no rules of its own. A row says
+// what happened in the words of For you; the item's reason is in its detail.
 //
 // The attention read can take ~25 s against a 20 s federated budget, so this
 // page never polls on a short timer: it reads once on open for the current
@@ -23,7 +24,8 @@ import {
   pinnedInfoHint,
   setBadgeDescription,
   setRailCountText,
-  syncNodes,
+  syncNodes, readFailureWords,
+  workspaceDisplayName,
 } from './common.js';
 import {
   buildAttentionDetail,
@@ -35,6 +37,8 @@ import {
   resetAttentionActionState,
   severityPill,
 } from './attention-actions.js';
+import { attentionRowText } from './attention-words.js';
+import { phoneRows } from './list-row.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -54,6 +58,8 @@ let current = null;
 let failure = null;
 // In-flight read for the current visit.
 let running = null;
+// When the last read of the current visit ended, well or not.
+let settledAt = 0;
 // Monotonic sequence number for out-of-order response fencing.
 let issued = 0;
 // Currently selected item id, or null for default (first item on desktop,
@@ -61,6 +67,31 @@ let issued = 0;
 let selectedId = null;
 // Rendered items by id for the current response.
 let itemsById = new Map();
+
+// Views that show the same read (For you) repaint with this page.
+const readListeners = new Set();
+
+/// Run `listener` after each repaint of the shared attention read. `redraw` is
+/// true when a press, an answer or a decision load changed an item's detail.
+export function onAttentionRead(listener) {
+  readListeners.add(listener);
+}
+
+function tellReadListeners({ redraw = false } = {}) {
+  for (const listener of readListeners) listener({ redraw });
+}
+
+/// The shared read for the current visit: the last good envelope (or null),
+/// when it arrived, the last failure (or null), and whether a read runs.
+export function attentionRead() {
+  const good = visitIsCurrent(current) ? current : null;
+  return {
+    body: good ? good.body : null,
+    receivedAt: good ? good.receivedAt : null,
+    failure: failure && failure.visit.isCurrent() ? failure : null,
+    busy: Boolean(running && running.visit.isCurrent()),
+  };
+}
 
 onWorkspaceChange(() => {
   current = null;
@@ -70,6 +101,7 @@ onWorkspaceChange(() => {
   itemsById = new Map();
   resetAttentionActionState();
   setAttentionRailCount(null);
+  tellReadListeners();
 });
 
 function visitIsCurrent(entry) {
@@ -82,8 +114,9 @@ function attentionScopeQuery() {
   return ws ? `?workspace=${encodeURIComponent(ws)}` : "?workspace=all";
 }
 
-async function requestAttention(visit) {
-  const query = attentionScopeQuery();
+/// One attention read: `{ body }`, or `{ unavailable: true }` on a host
+/// without the route. Rejects with the server's message.
+export async function requestAttention(visit, query = attentionScopeQuery()) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ATTENTION_TIMEOUT_MS);
   try {
@@ -148,8 +181,10 @@ async function load(mode) {
       }
     } catch (error) {
       if (!settles()) return;
-      failure = { visit, message: error.message || String(error) };
+      // `fetch` rejects with a TypeError when no answer came at all.
+      failure = { visit, message: error.message || String(error), unanswered: error instanceof TypeError };
     } finally {
+      if (visit.isCurrent()) settledAt = Date.now();
       if (running === entry) running = null;
       if (visit.isCurrent()) renderAttention();
     }
@@ -161,9 +196,11 @@ async function load(mode) {
 
 /// Called when the Attention view opens or on a dashboard tick while it is
 /// open: reads once for this visit, and on subsequent ticks only repaints the
-/// age of the last good read so a 25 s attention read is never polled.
-export function openAttention() {
-  if (visitIsCurrent(current) || (failure && failure.visit.isCurrent())) {
+/// age of the last good read so a 25 s attention read is never polled. A view
+/// people leave open can pass `rereadAfterMs` to read again once that old.
+export function openAttention({ rereadAfterMs = Infinity } = {}) {
+  const settled = visitIsCurrent(current) || (failure && failure.visit.isCurrent());
+  if (settled && Date.now() - settledAt < rereadAfterMs) {
     renderMeta();
     return Promise.resolve();
   }
@@ -180,21 +217,21 @@ function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function hostsOf(body) {
+export function hostsOf(body) {
   return Array.isArray(body?.hosts) ? body.hosts : [];
 }
 
-function acknowledgedOf(body) {
+export function acknowledgedOf(body) {
   return Array.isArray(body?.acknowledged) ? body.acknowledged : [];
 }
 
-function unansweredHosts(body) {
+export function unansweredHosts(body) {
   return hostsOf(body).filter((host) => host && host.reachability !== "reachable");
 }
 
 /// Every degraded host or source reported by the read, combining `degraded[]`
 /// with any non-reachable entry in `hosts[]` that lacks its own degraded row.
-function degradedEntries(body) {
+export function degradedEntries(body) {
   const raw = Array.isArray(body?.degraded) ? body.degraded : [];
   const entries = raw.map((entry) => ({
     scope: String(entry?.scope || ""),
@@ -202,6 +239,7 @@ function degradedEntries(body) {
     code: String(entry?.code || "degraded"),
     message: String(entry?.message || "Source could not be read"),
     subject: entry?.subject ? String(entry.subject) : "",
+    awaits: entry?.awaits,
   }));
   for (const host of unansweredHosts(body)) {
     const scopeName = `host:${host.name || host.machine_id}`;
@@ -309,12 +347,16 @@ function triageNode() {
 function redrawDetail() {
   const triage = triageNode();
   const detail = triage && triage.querySelector(".attention-detail");
-  if (!detail) return;
-  detail.dataset.shown = "";
-  applySelection(triage);
+  if (detail) {
+    detail.dataset.shown = "";
+    applySelection(triage);
+  }
+  tellReadListeners({ redraw: true });
 }
 
-const actionHooks = {
+/// What a press or an answer calls back. A load one view started may end while
+/// another shows, so a redraw reaches every view of the read.
+export const attentionActionHooks = {
   redrawDetail,
   keepSelected: (id) => { selectedId = id; },
   refresh: () => { void load("refresh"); },
@@ -336,25 +378,44 @@ function queueRowNode(item) {
   const cue = actionCue(item);
   const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
   if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
+  // A phone's row names a task only; other ids are on the opened item.
+  const refNode = ref && (!phoneRows.matches || ref.key === "task_id") ? el("span", { class: "attention-ref mono", text: ref.value }) : null;
+  const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
+  const cueNode = cue ? el("span", { class: "attention-cue", text: cue }) : null;
+  const text = attentionRowText(item);
+  // The detail opens with the reason, so a row that says the same shows it once
+  // when open. Up to 760px the row keeps it, unclamped and in full, and the
+  // detail drops its copy; from 761px to 900px the row hides it; wider, the
+  // detail is a pane beside the list and both stay.
+  const isReason = text === String(item.reason || "").trim();
+  const words = el("span", {
+    class: isReason ? "attention-preview is-reason" : "attention-preview",
+    text: (isReason && phoneRows.matches && item.reason_full) || text,
+  });
 
-  const head = el("span", { class: "attention-row-head" }, [
-    severityPill(item.severity),
-    el("span", { class: "attention-kind mono", text: item.kind || "-" }),
-    ref ? el("span", { class: "attention-ref mono", text: ref.value }) : null,
-    ageNode,
-  ]);
-  const reason = el("span", { class: "attention-preview", text: item.reason || "" });
-  const sub = el("span", { class: "attention-row-meta" }, [
-    scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null,
-    item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
-    cue ? el("span", { class: "attention-cue", text: cue }) : null,
-  ]);
+  // A phone's row starts with what happened; the kind and the task's title are
+  // on the opened item.
+  const parts = phoneRows.matches
+    ? [
+      el("span", { class: "attention-row-lead" }, [words, ageNode]),
+      el("span", { class: "attention-row-meta" }, [severityPill(item.severity), refNode, scopeNode, cueNode]),
+    ]
+    : [
+      el("span", { class: "attention-row-head" }, [
+        severityPill(item.severity),
+        el("span", { class: "attention-kind mono", text: item.kind || "-" }),
+        refNode,
+        ageNode,
+      ]),
+      words,
+      el("span", { class: "attention-row-meta" }, [
+        scopeNode,
+        item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+        cueNode,
+      ]),
+    ];
 
-  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, [
-    head,
-    reason,
-    sub,
-  ]);
+  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, parts);
   button.dataset.item = item.id;
   button.setAttribute("aria-controls", "attention-detail");
   button.addEventListener("click", (event) => selectItem(item.id, event.detail === 0));
@@ -384,7 +445,7 @@ function applySelection(triage = triageNode()) {
   if (detail.dataset.shown !== chosen.dataset.item) {
     detail.dataset.shown = chosen.dataset.item;
     const item = itemsById.get(chosen.dataset.item);
-    detail.replaceChildren(...(item ? buildAttentionDetail(item, actionHooks).filter(Boolean) : []));
+    detail.replaceChildren(...(item ? buildAttentionDetail(item, attentionActionHooks) : []));
     detail.scrollTop = 0;
   }
   if (pane) {
@@ -432,14 +493,14 @@ function degradedScopeLabel(scope) {
   const at = text.indexOf(":");
   if (at <= 0) return humanizeToken(text);
   const type = text.slice(0, at);
-  const name = text.slice(at + 1);
+  const name = type === "workspace" ? workspaceDisplayName(text.slice(at + 1)) : text.slice(at + 1);
   return name ? `${humanizeToken(type)} ${name}` : humanizeToken(type);
 }
 
 // One readable sentence: no backticks, collapsed whitespace, closing stop.
 // A message the source itself cut off keeps its ellipsis rather than a
 // fabricated ending.
-function degradedMessageText(message) {
+export function degradedMessageText(message) {
   const text = String(message || "").replace(/`/g, "").replace(/\s+/g, " ").trim();
   if (!text) return "This source could not be read.";
   const sentence = text.charAt(0).toUpperCase() + text.slice(1);
@@ -455,23 +516,49 @@ function degradedTaskId(entry) {
   return TASK_SUBJECT_KINDS.has(entry.kind) && TASK_ID_PATTERN.test(entry.subject) ? entry.subject : "";
 }
 
-// Entries with the same scope, kind, code and wording collapse into one group.
+// One workspace's or host's reads that failed with the same code and wording are
+// one row, and rows that say the same of the same set of reads are one again,
+// so a sentence is said once without claiming a read failed where it did not.
 // Entries about a task list it as affected; any other subject stays part of the
-// group key so each distinct diagnostic remains its own row.
+// key, so each distinct diagnostic remains its own row.
 function groupDegraded(entries) {
-  const groups = new Map();
+  const byScope = new Map();
   for (const entry of entries) {
     const message = degradedMessageText(entry.message);
     const taskId = degradedTaskId(entry);
-    const key = [entry.scope, entry.kind, entry.code, message, taskId ? "" : entry.subject].join("\u0000");
-    let group = groups.get(key);
+    const said = [entry.code, message, taskId ? "" : entry.subject];
+    const key = JSON.stringify([entry.scope, ...said]);
+    let group = byScope.get(key);
     if (!group) {
-      group = { entry, message, tasks: new Set() };
-      groups.set(key, group);
+      group = { entry, message, said, scopes: new Set([entry.scope]), tasks: new Set(), kinds: new Set() };
+      byScope.set(key, group);
     }
+    if (entry.kind && entry.kind !== "host_unhealthy") group.kinds.add(DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind));
     if (taskId) group.tasks.add(taskId);
   }
+  const groups = new Map();
+  for (const group of byScope.values()) {
+    const key = JSON.stringify([...group.said, [...group.kinds].sort()]);
+    const held = groups.get(key);
+    if (!held) {
+      groups.set(key, group);
+      continue;
+    }
+    for (const scope of group.scopes) held.scopes.add(scope);
+    for (const task of group.tasks) held.tasks.add(task);
+  }
   return [...groups.values()];
+}
+
+// "Workspaces a, b" for several of one type; each type once.
+function degradedScopesLabel(scopes) {
+  const byType = new Map();
+  for (const label of [...scopes].map(degradedScopeLabel)) {
+    const [type, ...name] = label.split(" ");
+    if (!byType.has(type)) byType.set(type, []);
+    if (name.length) byType.get(type).push(name.join(" "));
+  }
+  return [...byType].map(([type, names]) => (names.length ? `${type}${names.length > 1 ? "s" : ""} ${names.join(", ")}` : type)).join(", ");
 }
 
 function degradedGroupNode(group) {
@@ -480,10 +567,10 @@ function degradedGroupNode(group) {
   badge.setAttribute("data-tone", "warning");
   return el("li", { class: "attention-degraded-row" }, [
     el("span", { class: "attention-degraded-head" }, [
-      el("span", { class: "attention-degraded-scope", text: degradedScopeLabel(entry.scope) }),
+      el("span", { class: "attention-degraded-scope", text: degradedScopesLabel(group.scopes) }),
       badge,
-      entry.kind && entry.kind !== "host_unhealthy"
-        ? el("span", { class: "attention-degraded-kind", text: DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind) })
+      group.kinds.size
+        ? el("span", { class: "attention-degraded-kind", text: [...group.kinds].join(", ") })
         : null,
     ]),
     el("span", { class: "attention-degraded-message", text: message }),
@@ -520,7 +607,7 @@ function degradedSectionNode(entries, expanded, touched, revision) {
   if (touched) section.dataset.touched = "1";
   section.dataset.key = "attention-degraded";
   section.dataset.visit = String(revision);
-  section.dataset.hash = JSON.stringify([revision, entries, touched ? "touched" : expanded]);
+  section.dataset.hash = JSON.stringify([revision, entries, groups.map((group) => degradedScopesLabel(group.scopes)), touched ? "touched" : expanded]);
   return section;
 }
 
@@ -559,10 +646,12 @@ function renderBody() {
 
   const nodes = [];
   if (failure && failure.visit.isCurrent()) {
-    const prefix = visitIsCurrent(current)
-      ? `Refresh failed; showing the previous list from ${formatAge(new Date(current.receivedAt))} ago`
-      : "Attention read failed";
-    nodes.push(stateNode("attention-error", `${prefix}: ${failure.message}. Use Refresh to try again.`, "panel-placeholder action-error"));
+    // This page is not read again by itself, so the way out is Refresh.
+    const words = readFailureWords({ message: failure.message, networkFailure: failure.unanswered }, {
+      readAt: visitIsCurrent(current) ? current.receivedAt : 0,
+      next: "Use Refresh to try again.",
+    });
+    nodes.push(stateNode("attention-error", words, "panel-placeholder action-error"));
   }
 
   if (!visitIsCurrent(current)) {
@@ -625,7 +714,7 @@ function renderBody() {
   });
   const triage = el("div", { class: "attention-triage" }, [queue, detail]);
   triage.dataset.key = "attention-triage";
-  triage.dataset.hash = JSON.stringify(items);
+  triage.dataset.hash = JSON.stringify([phoneRows.matches, items]);
   nodes.push(triage);
 
   applySelection(triage);
@@ -637,6 +726,7 @@ export function renderAttention() {
   renderMeta();
   renderBody();
   setAttentionRailCount(visitIsCurrent(current) ? current.body : null);
+  tellReadListeners();
 }
 
 export function wireAttentionPanel() {
@@ -645,4 +735,5 @@ export function wireAttentionPanel() {
   const meta = $("attention-meta");
   if (meta) meta.after(pinnedInfoHint(PANEL_HINT));
   NARROW_LAYOUT.addEventListener("change", () => applySelection());
+  phoneRows.addEventListener("change", () => renderAttention());
 }

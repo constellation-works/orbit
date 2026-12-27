@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Python bytecode beside scripts/build helpers stays ignored; helper source stays visible.
+"""Guard key rules in the checkout's real .gitignore against regressions.
 
-The fixture repository carries the checkout's real .gitignore. Importing a
-helper and a nested package writes bytecode beside them, and a compiled file
-written straight into scripts/build is generated too. Git must list only the
-source files as untracked.
+Each fixture repository copies the checkout's real .gitignore and runs Git with
+global excludes disabled (`core.excludesFile=/dev/null`). It checks that:
+- Python bytecode beside scripts/build helpers stays ignored while helper
+  source stays visible;
+- `.env`, `.env.local`, and `.env.production` are ignored at the repository
+  root and under a nested directory, while `.env.example` stays trackable.
 """
 
 import os
@@ -16,10 +18,12 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REAL_GITIGNORE = ROOT / ".gitignore"
-SCRATCH = ROOT / ".orbit" / "tmp"
 # Host bytecode settings and git environment must not change what the fixture writes or lists.
 DROPPED_ENV = ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")
 SOURCES = {
@@ -52,8 +56,7 @@ def git(repo, *args, check=True):
 
 class GitignoreBytecodeTest(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-bytecode-", dir=SCRATCH)
+        self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-bytecode-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name)
         git(self.repo, "init", "-q")
@@ -108,6 +111,40 @@ class GitignoreBytecodeTest(unittest.TestCase):
         self.assertTrue(legacy.is_file())
         self.assertEqual(self.untracked(), SOURCES)
         self.assert_ignored("scripts/build/legacy_fixture.pyc", "scripts/build/legacy_fixture.pyo")
+
+
+class GitignoreDotenvTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="gitignore-dotenv-", dir=SCRATCH_ROOT)
+        self.addCleanup(self.temporary.cleanup)
+        self.repo = Path(self.temporary.name)
+        git(self.repo, "init", "-q")
+        shutil.copyfile(REAL_GITIGNORE, self.repo / ".gitignore")
+
+    def test_dotenv_files_are_ignored_and_example_stays_trackable(self):
+        (self.repo / "nested").mkdir()
+        ignored = (
+            ".env",
+            ".env.local",
+            ".env.production",
+            "nested/.env",
+            "nested/.env.local",
+            "nested/.env.production",
+        )
+        trackable = (".env.example", "nested/.env.example")
+        for path in (*ignored, *trackable):
+            (self.repo / path).write_text("KEY=value\n")
+
+        listed = git(self.repo, "ls-files", "--others", "--exclude-standard", "-z").stdout
+        untracked = {path for path in listed.split("\0") if path}
+        self.assertEqual(untracked, {".gitignore", *trackable})
+
+        for path in ignored:
+            result = git(self.repo, "check-ignore", "-q", "--", path, check=False)
+            self.assertEqual(result.returncode, 0, f"{path} should be ignored by Git")
+        for path in trackable:
+            result = git(self.repo, "check-ignore", "-q", "--", path, check=False)
+            self.assertEqual(result.returncode, 1, f"{path} should stay trackable by Git")
 
 
 if __name__ == "__main__":

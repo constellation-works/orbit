@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import shutil
 import tarfile
 import tempfile
@@ -25,9 +26,7 @@ PAYLOAD = b"refreshed fixture asset\n"
 
 class RefreshTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="vendor-refresh-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="vendor-refresh-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.repo = self.root / "repo"

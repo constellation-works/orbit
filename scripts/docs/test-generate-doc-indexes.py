@@ -22,6 +22,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = ROOT / "scripts/docs/generate-doc-indexes.sh"
 
@@ -144,9 +147,7 @@ def commit_all(repo):
 
 class GenerateDocIndexesFixture(unittest.TestCase):
     def test_runbook_name_and_id_are_enforced(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="runbook-names-", dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(prefix="runbook-names-", dir=SCRATCH_ROOT) as directory:
             repo = make_repo(directory)
             runbooks = repo / "docs/runbooks"
             invalid = runbooks / "invalid.md"
@@ -176,10 +177,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("invalid runbook filename", result.stderr)
 
     def test_ignored_notes_change_nothing(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-ignored-", dir=scratch
+            prefix="doc-indexes-ignored-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             notes = repo / "docs/design/local-notes"
@@ -223,10 +222,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertEqual(index.read_bytes(), with_notes_index)
 
     def test_newline_in_other_path_ignores_local_notes(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-newline-notes-", dir=scratch
+            prefix="doc-indexes-newline-notes-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             notes = repo / "docs/design/local-notes"
@@ -282,10 +279,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                     )
 
     def test_newline_in_other_path_ignores_overview(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-newline-overview-", dir=scratch
+            prefix="doc-indexes-newline-overview-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             visible = repo / "docs/design/visible"
@@ -347,10 +342,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                     )
 
     def test_visible_missing_overview_fails(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-overview-", dir=scratch
+            prefix="doc-indexes-overview-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             broken = repo / "docs/design/broken"
@@ -364,10 +357,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("broken", result.stderr)
 
     def test_visible_missing_stage_fails(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-stage-", dir=scratch
+            prefix="doc-indexes-stage-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             (repo / "docs/design/valid-feature/1_overview.md").write_text(
@@ -379,10 +370,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("needs stage", result.stderr)
 
     def test_visible_invalid_stage_fails(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-bad-stage-", dir=scratch
+            prefix="doc-indexes-bad-stage-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             (repo / "docs/design/valid-feature/1_overview.md").write_text(
@@ -396,10 +385,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("someday", result.stderr)
 
     def test_committed_missing_overview_fails(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-committed-", dir=scratch
+            prefix="doc-indexes-committed-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             broken = repo / "docs/design/broken"
@@ -423,10 +410,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertFalse((repo / "docs/design/FEATURES.md").exists())
 
     def test_board_lists_every_design_in_id_order(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-id-view-", dir=scratch
+            prefix="doc-indexes-id-view-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             project = write_design(repo, "0-orbit", "DS-00")
@@ -452,8 +437,6 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             )
 
     def test_bad_design_ids_fail(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         archived = "_archived/old"
         cases = [
             ("missing", "other", None, "needs id: DS-nn"),
@@ -468,15 +451,13 @@ class GenerateDocIndexesFixture(unittest.TestCase):
         ]
         for name, folder, design_id, message in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory(
-                prefix="doc-indexes-bad-id-", dir=scratch
+                prefix="doc-indexes-bad-id-", dir=SCRATCH_ROOT
             ) as directory:
                 repo = make_repo(directory)
                 write_design(repo, folder, design_id)
                 self.assert_rejected(repo, message, folder)
 
     def test_project_design_folder_rules(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         cases = [
             ("misnamed", "0-other", "DS-00", True, "is not named 0-orbit"),
             ("0- prefix", "0-other", "DS-02", True, "is not named 0-orbit"),
@@ -486,7 +467,7 @@ class GenerateDocIndexesFixture(unittest.TestCase):
         ]
         for name, folder, design_id, has_vision, message in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory(
-                prefix="doc-indexes-project-", dir=scratch
+                prefix="doc-indexes-project-", dir=SCRATCH_ROOT
             ) as directory:
                 repo = make_repo(directory)
                 project = write_design(repo, folder, design_id)
@@ -497,10 +478,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                 self.assert_rejected(repo, message, folder)
 
     def test_git_visibility_failure_stops_both_modes(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-git-failure-", dir=scratch
+            prefix="doc-indexes-git-failure-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             broken = repo / "docs/design/broken"
@@ -531,10 +510,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                     )
 
     def test_non_ascii_feature_stays_listed(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-unicode-", dir=scratch
+            prefix="doc-indexes-unicode-", dir=SCRATCH_ROOT
         ) as directory:
             repo = make_repo(directory)
             cafe = repo / "docs/design/café"
@@ -553,10 +530,8 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("Café Feature", board)
 
     def test_inherited_hook_config_is_not_invoked(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
-            prefix="doc-indexes-hook-", dir=scratch
+            prefix="doc-indexes-hook-", dir=SCRATCH_ROOT
         ) as directory:
             host = Path(directory)
             hooks = host / "hooks"
@@ -592,15 +567,13 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertFalse(calls.exists(), "inherited hook must not run")
 
     def test_copy_failure_reports_error_and_omits_updated_for_both_destinations(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         real_cp = subprocess.run(
             ["which", "cp"], check=True, capture_output=True, text=True
         ).stdout.strip()
         for target_rel in ("docs/INDEX.md", "docs/design/FEATURES.md"):
             with self.subTest(target=target_rel):
                 with tempfile.TemporaryDirectory(
-                    prefix="doc-indexes-copy-fail-", dir=scratch
+                    prefix="doc-indexes-copy-fail-", dir=SCRATCH_ROOT
                 ) as directory:
                     host = Path(directory)
                     repo = make_repo(host / "repo")

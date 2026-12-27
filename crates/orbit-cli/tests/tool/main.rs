@@ -37,6 +37,7 @@ mod isolated_cli_fixture;
 mod isolated_test;
 mod plugin_broker_sandbox;
 mod plugin_child_cli_surface;
+mod plugin_cli_fixture;
 mod plugin_cli_group;
 mod plugin_friction_sandbox;
 mod plugin_hook_workspace_probe;

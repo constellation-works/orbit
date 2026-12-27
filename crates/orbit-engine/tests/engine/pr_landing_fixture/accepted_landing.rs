@@ -346,8 +346,10 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                 );
                 assert!(
                     message.contains("held for review")
-                        && message.contains("src/feature.txt")
-                        && message.contains("protected-feature"),
+                        && message.contains("stopped before merging")
+                        && message.contains("protected-feature")
+                        && !message.contains("src/feature.txt")
+                        && !message.contains("src/**"),
                     "{message}"
                 );
 
@@ -365,6 +367,16 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                 assert_eq!(hold.pattern, "src/**");
                 assert_eq!(hold.matched, "src/feature.txt");
                 assert_eq!(hold.run_id, RUN_ID);
+                assert_eq!(
+                    hold_entry.note.as_deref(),
+                    Some(hold.summary().as_str()),
+                    "the completion_held note keeps the full hold record"
+                );
+                assert_eq!(
+                    orbit_types::workflow::current_completion_hold(TaskStatus::Review, &history),
+                    Some(hold),
+                    "the task's completion_hold field keeps the full hold"
+                );
 
                 let comments = owner.host.comments(TASK_ID);
                 assert_eq!(
@@ -372,11 +384,16 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                     1,
                     "one system comment recorded: {comments:?}"
                 );
+                let comment = &comments[0].message;
                 assert!(
-                    comments[0].message.contains("held for review")
-                        && comments[0].message.contains(RUN_ID),
-                    "{}",
-                    comments[0].message
+                    comment.contains("held for review")
+                        && comment.contains("protected-feature")
+                        && !comment.contains('\n')
+                        && !comment.contains(RUN_ID)
+                        && !comment.contains("src/feature.txt")
+                        && !comment.contains("src/**")
+                        && !comment.contains("completion.hold"),
+                    "{comment}"
                 );
 
                 let updates = owner.updates.lock().unwrap();
@@ -386,10 +403,12 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                     HandoffLandingStep::Stop { repairable: false }
                 );
                 assert!(
-                    updates[0].evidence.contains("held for review"),
+                    updates[0].evidence.contains("held for review")
+                        && !updates[0].evidence.contains("src/feature.txt"),
                     "{}",
                     updates[0].evidence
                 );
+                drop(updates);
 
                 assert!(!fx.forge.join("merged").exists(), "no merge happened");
                 let mutations = fs::read_to_string(fx.forge.join("mutations")).unwrap_or_default();
@@ -399,6 +418,32 @@ fn completion_hold_rule_holds_owner_landing_and_non_matching_rule_lands() {
                     !calls.contains("pulls/42/merge"),
                     "no merge request sent: {calls}"
                 );
+
+                // A repeat of the landing for the same run and match adds no
+                // second comment or completion_held entry.
+                let repeat = run_land(&owner);
+                assert!(
+                    matches!(
+                        &repeat,
+                        Err(OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CompletionHeld,
+                            ..
+                        })
+                    ),
+                    "repeat stays held: {repeat:?}"
+                );
+                assert_eq!(
+                    owner.host.comments(TASK_ID).len(),
+                    1,
+                    "repeat adds no comment"
+                );
+                let held_entries = owner
+                    .host
+                    .history(TASK_ID)
+                    .iter()
+                    .filter(|entry| entry.event == COMPLETION_HELD_EVENT)
+                    .count();
+                assert_eq!(held_entries, 1, "repeat adds no completion_held entry");
             });
 
             // Non-matching rule on the same fixture lands as it does today.

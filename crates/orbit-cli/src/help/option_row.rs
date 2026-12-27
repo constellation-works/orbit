@@ -14,15 +14,16 @@ use clap::builder::{PossibleValue, Styles};
 use clap::{Arg, Command};
 use std::fmt::Write as _;
 
+use super::GROUP_GAP;
 use super::group::builtin_subcommand_group_help;
-use super::{GROUP_GAP, MIN_EXPLANATION_WIDTH};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
 
 /// Widest line an option and its text may take.
 pub(crate) const LINE_COLUMNS: usize = 100;
 
-/// Fewest columns reserved for a row's help text when a long flag label or
-/// value heading would otherwise crowd it out on a [`LINE_COLUMNS`] row.
+/// Fewest columns reserved for a row's help text: beside a long flag label or
+/// value heading on a [`LINE_COLUMNS`] row, and beside the flag on a terminal
+/// before the text moves below it.
 const MIN_OPTION_HELP_WIDTH: usize = 16;
 
 /// Indent of a text placed below its flag on a narrow terminal.
@@ -465,7 +466,7 @@ fn lay_out_rows(command: &Command, rows: &[Row], width: usize) -> String {
                 let gap = " ".repeat(start - label_width);
                 return format!("{label}{gap}{}", row.text);
             }
-            let hang = if width.saturating_sub(start) >= MIN_EXPLANATION_WIDTH {
+            let hang = if width.saturating_sub(start) >= MIN_OPTION_HELP_WIDTH {
                 start
             } else {
                 STACKED_INDENT.min(width.saturating_sub(1))

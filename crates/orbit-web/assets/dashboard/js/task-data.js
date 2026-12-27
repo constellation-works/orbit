@@ -27,10 +27,29 @@ let taskDetailLoads = new Map();
 const DRAIN_READINESS_STATUSES = new Set(["proposed", "backlog"]);
 let taskDrainLoads = new Map();
 
+// The last answer for each task's own read: when it came, and the failure since.
+const taskReads = new Map();
+
 export function clearTaskDataCaches() {
   taskDetails.clear();
   taskDetailLoads.clear();
   taskDrainLoads.clear();
+  taskReads.clear();
+}
+
+export function noteTaskRead(task, error = null) {
+  const key = taskDispatchIdentity(task);
+  taskReads.set(key, { at: error ? taskReads.get(key)?.at || 0 : Date.now(), error });
+}
+
+export function taskReadFailure(task) {
+  const read = taskReads.get(taskDispatchIdentity(task));
+  return { error: read?.error || null, readAt: read?.at || 0 };
+}
+
+/// Whether the task's facts are on screen, not a placeholder for a first read.
+export function hasTaskDetail(task) {
+  return !isTaskSummary(task) || taskDetails.has(taskDispatchIdentity(task));
 }
 
 function isTaskSummary(task) {
@@ -68,6 +87,7 @@ export function primeTaskDetail(summary, full, snapshot) {
   if (taskDetails.get(taskDispatchIdentity(summary)) !== snapshot) return;
   const merged = mergeTaskRecord(summary, full);
   taskDetails.set(taskDispatchIdentity(summary), merged);
+  noteTaskRead(summary);
   taskDetailLoads.set(taskDispatchIdentity(summary), {
     source: summary,
     pending: false,
@@ -125,6 +145,7 @@ export function loadTaskDetail(task, context) {
     (full) => {
       load.pending = false;
       if (taskDetailLoads.get(taskDispatchIdentity(task)) === load) {
+        noteTaskRead(task);
         applyUpdatedTask(full, context, task);
         rerender(context);
       }
@@ -133,7 +154,10 @@ export function loadTaskDetail(task, context) {
     (error) => {
       load.pending = false;
       load.error = error.message || String(error);
-      if (taskDetailLoads.get(taskDispatchIdentity(task)) === load) rerender(context);
+      if (taskDetailLoads.get(taskDispatchIdentity(task)) === load) {
+        noteTaskRead(task, error);
+        rerender(context);
+      }
       throw error;
     },
   );

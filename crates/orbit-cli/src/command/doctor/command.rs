@@ -22,7 +22,7 @@ pub struct DoctorCommand {
     #[command(subcommand)]
     pub command: Option<DoctorSubcommand>,
 
-    /// Scan every database page with SQLite quick_check, not only header and schema
+    /// Also scan every database page (SQLite quick_check)
     #[arg(long)]
     pub deep: bool,
 
@@ -30,7 +30,7 @@ pub struct DoctorCommand {
     #[arg(long)]
     pub problems: bool,
 
-    /// Print one check's full message and remediation, by its exact CHECK name
+    /// Print one check's full message and fix, by its exact CHECK name
     #[arg(long, value_name = "NAME", conflicts_with_all = ["problems", "doctor_repairs", "confirm"])]
     pub check: Option<String>,
 
@@ -75,7 +75,7 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub fix_state_directory_permissions: bool,
 
-    /// Remove retired graph state from this worktree and the shared workspace.
+    /// Remove retired graph state from this worktree and shared workspace.
     #[arg(long)]
     pub remove_graph: bool,
 

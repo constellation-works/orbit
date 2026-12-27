@@ -61,9 +61,8 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         .automation_machine_identity()
         .ok_or_else(|| refuse("local machine identity unavailable"))?;
     if !repairable_published_source(rt.host(), &source, task_id)?
-        || source.finished_at.is_none()
         || source.job_id != workflow::TASK_PR_PIPELINE_JOB
-        || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(&source)
     {
         return Err(refuse(
             "requires a conclusively stopped task PR pipeline in held, successful, cancelled or final-recovery-settled failed state",

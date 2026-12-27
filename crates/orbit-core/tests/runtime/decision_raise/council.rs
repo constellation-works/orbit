@@ -1334,6 +1334,86 @@ fn task_tool_grants_stay_with_the_operator() {
     }
 }
 
+/// A task update act that would release a proposal a tag holds for a person
+/// stays the operator's under `machine_approval = "on"`: moving it out of
+/// `proposed` as well as taking the tag off, judged when the act is raised
+/// and again when a council's ballots would approve it. The operator's own
+/// press still releases it.
+fn a_council_never_releases_a_proposal_held_for_a_person() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let proposal = |title: &str, tags: &[&str]| {
+        task::add_task(
+            &council.fx.runtime,
+            task::TaskAddParams {
+                title: title.into(),
+                description: "Fixture work".into(),
+                acceptance_criteria: vec!["Done".into()],
+                complexity: TaskComplexity::Low,
+                context_files: vec!["file:src/lib.rs".into()],
+                crew: Some("sol".into()),
+                status: Some(TaskStatus::Proposed),
+                tags: tags.iter().map(ToString::to_string).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
+    };
+    let update = |target: &str, fields: Value| {
+        let mut input = fields;
+        input["id"] = json!(target);
+        json!([{
+            "kind": "orbit",
+            "tool": "orbit.task.update",
+            "input": input,
+            "reason": "Move the proposal on.",
+        }])
+    };
+
+    for (tag, fields, approval) in [
+        ("security", json!({"status": "backlog"}), "operator"),
+        ("no-auto-approve", json!({"status": "rejected"}), "operator"),
+        ("no-drain", json!({"tags": ["docs"]}), "operator"),
+        ("security", json!({"tags": ["security", "docs"]}), "single"),
+    ] {
+        let target = proposal(&format!("Held {tag} {fields}"), &[tag]);
+        let holder = council.fx.task(&format!("Move {tag} {fields}"), "dk");
+        let request = council.raise(&holder, update(&target, fields.clone()));
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], approval, "{tag} {fields}: {card}");
+        let run = council.council_run(&holder, &format!("council-held-{target}"));
+        let seated = council.seat(&run, &holder);
+        let held = approval == "operator";
+        assert_eq!(seated["seated"], !held, "{tag} {fields}: {seated}");
+        let named = seated["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(&format!("a proposal tagged `{tag}`")));
+        assert_eq!(named, held, "{tag} {fields}: {seated}");
+    }
+
+    // The tag arrives after the council sat on an ordinary proposal.
+    let target = proposal("Tagged later", &[]);
+    let holder = council.fx.task("Move the later one", "dk");
+    let request = council.raise(&holder, update(&target, json!({"status": "backlog"})));
+    let run = council.council_run(&holder, "council-tagged-later");
+    assert_eq!(council.seat(&run, &holder)["seated"], true);
+    orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.operator(),
+        "orbit.task.update",
+        json!({"id": target, "tags": ["security"]}),
+    )
+    .unwrap();
+    let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
+    let why = refused["approval_refused"].as_str().unwrap();
+    assert!(why.contains("a proposal tagged `security`"), "{why}");
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+    assert_eq!(council.status(&target), TaskStatus::Proposed);
+
+    council.answer(&request, "1").unwrap();
+    assert_eq!(council.status(&target), TaskStatus::Backlog);
+}
+
 /// A council that does not settle within two hours hands the request up.
 fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
     let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
@@ -2118,6 +2198,7 @@ crate::scenario_table!(
     a_council_approved_act_on_a_floor_operation_is_refused,
     auto_task_tool_grants_and_expected_enabled_stay_with_the_operator,
     task_tool_grants_stay_with_the_operator,
+    a_council_never_releases_a_proposal_held_for_a_person,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
     a_council_approved_line_cannot_reach_another_registered_workspaces_state,

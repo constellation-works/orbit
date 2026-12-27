@@ -61,6 +61,19 @@ impl TaskCoordination {
             .transpose()
     }
 
+    /// One handoff's landing start request, read without entering the commit
+    /// boundary, so it never recovers a pending commit. `None` when completion
+    /// was never authorized. For reports that write nothing.
+    pub fn observe_landing_start_request(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Option<LandingStartRequest>, OrbitError> {
+        self.boundary
+            .task_coordination_row(START, handoff_id)?
+            .map(|r| decode(&r.payload_json))
+            .transpose()
+    }
+
     /// The certificate an accepted before-PR handoff carries, read back
     /// through the digest the handoff pinned, or `None` for a handoff that
     /// carries no before-PR review [ORB-13895].

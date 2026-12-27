@@ -182,7 +182,7 @@ copy of the job) and is audited as `review.evidence_fulfilment`.
 
 It never runs on a follower, inside a claimed worker, or on another platform.
 See
-[owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-04-codeql-local.md#owner-fulfilment).
+[owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-04-codeql-local.md#fulfil-codeql-evidence-as-the-owner).
 
 The next run queues a fresh review. It settles the held certificate without a
 reviewer only for an unchanged candidate and base tree, an evidence-only hold

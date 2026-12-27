@@ -225,26 +225,46 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
         || {
             let fixture = Fixture::new();
             fixture.job("resume_guard_fixture");
-            for completion in ["review", "done"] {
-                let mut source = fixture.seed_run(
-                    &format!("jrun-resume-{completion}"),
-                    "resume_guard_fixture",
-                    JobRunState::Failed,
-                );
-                source.input = Some(json!({"completion":completion}));
+            // Resume inherits its source's saved input, not the HTTP body, so
+            // each control that input carries needs its own authority.
+            let resumes = [
+                ("jrun-resume-review", json!({"completion":"review"}), None),
+                (
+                    "jrun-resume-done",
+                    json!({"completion":"done"}),
+                    Some("auto_drain.complete"),
+                ),
+                (
+                    "jrun-resume-approve",
+                    json!({"completion":"review","approve_proposed":true}),
+                    Some("auto_drain.approve_proposed"),
+                ),
+                (
+                    "jrun-resume-auto-fix",
+                    json!({"completion":"review","auto_fix":true}),
+                    Some("auto_drain.auto_fix"),
+                ),
+                (
+                    "jrun-resume-mode",
+                    json!({"auto_concurrency":"enforce","auto_concurrency_source":"explicit"}),
+                    Some("auto_drain.auto_concurrency"),
+                ),
+            ];
+            for (id, input, _) in &resumes {
+                let mut source = fixture.seed_run(id, "resume_guard_fixture", JobRunState::Failed);
+                source.input = Some(input.clone());
                 fixture.save_run(&source);
             }
             let operator = fixture.server(true);
             let agent = fixture.server(false);
             let mut mutations = BTreeSet::new();
             for (path, id) in registered_paths().into_iter().flat_map(|path| {
-                // Resume inherits completion from saved input, not the HTTP body.
-                let ids: &[&str] = if path == "/job-runs/{id}/resume" {
-                    &["jrun-resume-review", "jrun-resume-done"]
+                let ids: Vec<&str> = if path == "/job-runs/{id}/resume" {
+                    resumes.iter().map(|(id, ..)| *id).collect()
                 } else {
-                    &["missing"]
+                    vec!["missing"]
                 };
-                ids.iter().map(move |&id| (path, id))
+                ids.into_iter().map(move |id| (path, id))
             }) {
                 let concrete = path
                     .replace("{id}", id)
@@ -336,16 +356,20 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                         let response = agent.send(method, &uri, probe_body.clone());
                         let status = response.status().as_u16();
                         let payload: Value = response.json().unwrap();
-                        let completion_resume =
-                            path == "/job-runs/{id}/resume" && id == "jrun-resume-done";
+                        let resume_control = resumes
+                            .iter()
+                            .find(|(resume, ..)| *resume == id)
+                            .and_then(|(.., operation)| *operation);
                         let completion_auto =
                             path == "/workflows/auto" && probe_body["complete"] == true;
                         let approve_auto =
                             path == "/workflows/auto" && probe_body["approve_proposed"] == true;
                         let repair_auto =
                             path == "/workflows/auto" && probe_body["auto_fix"] == true;
-                        let operator_only =
-                            completion_resume || completion_auto || approve_auto || repair_auto;
+                        let operator_only = resume_control.is_some()
+                            || completion_auto
+                            || approve_auto
+                            || repair_auto;
                         if ORDINARY_WRITES.contains(&(method, path)) && !operator_only {
                             assert_ne!(
                                 payload["code"], "authorization_denied",
@@ -360,7 +384,10 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                                 payload["code"], "authorization_denied",
                                 "{method} {path}: {payload}"
                             );
-                            if completion_resume || completion_auto {
+                            if let Some(operation) = resume_control {
+                                assert_eq!(payload["operation"], operation);
+                            }
+                            if completion_auto {
                                 assert_eq!(payload["operation"], "auto_drain.complete");
                             }
                             if repair_auto {

@@ -14,6 +14,7 @@
 //! the previous shape, an `if self.json { … } else { … }` fork in every
 //! command, is what let them drift.
 
+use orbit_common::OrbitError;
 use serde_json::Value;
 
 use crate::output::common::sink::OutputSink;
@@ -46,6 +47,15 @@ impl CommandOutput {
             Self::Payload(payload) => payload.audit_message(),
         }
     }
+
+    /// What stopped the command after it produced this output, for the caller
+    /// to report on stderr once the output is rendered.
+    pub(crate) fn take_failure(&mut self) -> Option<Box<Failure>> {
+        match self {
+            Self::Silent => None,
+            Self::Payload(payload) => payload.failure.take(),
+        }
+    }
 }
 
 // Hand-written because a view holds a `comfy_table`-backed `Table` and a
@@ -67,6 +77,13 @@ impl From<Payload> for CommandOutput {
     }
 }
 
+/// The error of a command that still has records to show.
+pub(crate) struct Failure {
+    pub(crate) error: OrbitError,
+    /// A line for the human forms to print after the error.
+    pub(crate) tip: &'static str,
+}
+
 /// A document and its human rendering.
 pub struct Payload {
     /// The `json`-mode document: an array for a list, an object for a detail
@@ -82,6 +99,8 @@ pub struct Payload {
     /// Why a nonzero exit is recorded as it is in the audit row; `None` leaves
     /// the row without a message.
     audit_message: Option<String>,
+    /// Why the command failed after collecting these records.
+    failure: Option<Box<Failure>>,
 }
 
 impl Payload {
@@ -94,6 +113,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -107,6 +127,7 @@ impl Payload {
             records: Some(records),
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -130,6 +151,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -165,6 +187,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -179,7 +202,18 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
+    }
+
+    /// Fail the command with `error` while still rendering these records, as
+    /// when a request stops partway through. The error goes to stderr in every
+    /// mode (STD-01 R19), so neither the document nor the view carries it.
+    #[must_use]
+    pub(crate) fn with_failure(mut self, error: OrbitError, tip: &'static str) -> Self {
+        self.failure = Some(Box::new(Failure { error, tip }));
+        self.exit_code = 1;
+        self
     }
 
     /// The document and human rendering, for tests that inspect a payload.

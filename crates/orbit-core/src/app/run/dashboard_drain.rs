@@ -6,6 +6,7 @@ use orbit_common::governance::authorization::{
 use super::{Command, Operation};
 use crate::app::run::DrainAdmissionsStopResult;
 use crate::app::run::stop_workspace_auto_admissions;
+use crate::app::run::submit::submit_auto;
 use crate::app::run::{AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt};
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 
@@ -29,7 +30,7 @@ impl<'a> Command<'a, AutoDrainSubmissionReceipt> {
                 &DASHBOARD_AUTO_DRAIN_MODE,
             );
         Self::new(operation, move |core| {
-            super::submission::submit_auto(core.run()?, request, AutoDrainSubmissionProfile::Http)
+            submit_auto(core.run()?, request, AutoDrainSubmissionProfile::Http)
         })
     }
 }

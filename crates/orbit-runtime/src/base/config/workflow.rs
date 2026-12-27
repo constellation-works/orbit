@@ -121,6 +121,12 @@ impl Base {
         self.settings().footprint_lock_modes()
     }
 
+    /// `workflow.approval_hold_tags` as admitted: normalized tags whose
+    /// proposals no automatic promotion authority approves.
+    pub fn approval_hold_tags(&self) -> &[String] {
+        self.settings().approval_hold_tags()
+    }
+
     /// `workflow.light_delivery_paths`: the paths a candidate may change
     /// and keep its `skip-review` or `skip-validation` tag [ORB-16855].
     pub fn workflow_light_delivery_paths(&self) -> &[String] {

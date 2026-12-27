@@ -41,15 +41,8 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
     let admission: SourceRepairAdmission = serde_json::from_value(input[SOURCE_REPAIR_KEY].clone())
         .map_err(|error| refuse(format!("unreadable prior repair admission: {error}")))?;
     let binding = &admission.binding;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
-            &loaded_entries
-        }
-    };
-    let reservations = orbit_types::workflow::source_repair_authorizations(entries)
+    let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
+    let reservations = orbit_types::workflow::source_repair_authorizations(&entries)
         .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))?;
     let matching = reservations
         .iter()
@@ -96,7 +89,7 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
     if source.state != JobRunState::Success
         && !admitted_task_matches(
             task,
-            entries,
+            &entries,
             &source.run_id,
             admission.authorized_at,
             &binding.task_digest,

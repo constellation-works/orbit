@@ -2324,6 +2324,12 @@ analytics_test!(
                 merge_commit: merge_commit.into(),
             })
         }
+        fn delivered(pr_number: u64, merge_commit: &str) -> TaskDecision {
+            TaskDecision::PullRequestDelivered(orbit_types::task::PullRequestDeliveryEvidence {
+                pr_number,
+                merge_commit: merge_commit.into(),
+            })
+        }
         type Typed = Option<fn(&str) -> TaskDecision>;
         let verified = |pr: u64| {
             format!(
@@ -2337,61 +2343,90 @@ analytics_test!(
         };
         let mut resolved = Vec::new();
         let mut unresolved = Vec::new();
-        let landings: [(&str, &str, String, Typed, bool); 9] = [
+        let landings: [(&str, &str, Option<String>, Typed, bool); 12] = [
             (
                 "completed by its pull request",
                 "status_changed",
-                "completed by run jrun-1; delivered by pull request #41 merged as {c}".to_string(),
+                Some(
+                    "completed by run jrun-1; delivered by pull request #41 merged as {c}"
+                        .to_string(),
+                ),
                 None,
                 true,
             ),
             (
+                "typed pull request delivery without note",
+                "status_changed",
+                None,
+                Some(|c| delivered(50, c)),
+                true,
+            ),
+            (
+                "typed pull request delivery with empty commit",
+                "status_changed",
+                None,
+                Some(|_| delivered(51, "")),
+                false,
+            ),
+            (
+                "typed pull request delivery with abbreviated commit",
+                "status_changed",
+                None,
+                Some(|c| delivered(52, &c[..12])),
+                false,
+            ),
+            (
                 "settled from its pull request",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                "settled from pull request #42, merged into agent-main as {c} outside Orbit".into(),
+                Some(
+                    "settled from pull request #42, merged into agent-main as {c} outside Orbit"
+                        .into(),
+                ),
                 None,
                 true,
             ),
             (
                 "legacy verified-head settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                verified(44),
+                Some(verified(44)),
                 None,
                 true,
             ),
             (
                 "legacy owner-decision settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                "settled from pull request #45, merged into agent-main as {c} by owner decision"
-                    .into(),
+                Some(
+                    "settled from pull request #45, merged into agent-main as {c} by owner decision"
+                        .into(),
+                ),
                 None,
                 true,
             ),
             (
                 "typed external merge settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                verified(46),
+                Some(verified(46)),
                 Some(|c| external(46, c)),
                 true,
             ),
             (
                 "malformed settlement suffix",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                format!("{}; unexpected", plain(47)),
+                Some(format!("{}; unexpected", plain(47))),
                 None,
                 false,
             ),
             (
                 "malformed typed settlement decision",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                plain(48),
+                Some(plain(48)),
                 Some(|c| external(48, &c[..12])),
                 false,
             ),
             (
                 "unrelated typed decision on settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                plain(49),
+                Some(plain(49)),
                 Some(|_| TaskDecision::DrainApprovalHeld {
                     classification: "other".into(),
                 }),
@@ -2400,7 +2435,7 @@ analytics_test!(
             (
                 "abbreviated commit",
                 "status_changed",
-                "completed; delivered by pull request #43 merged as {s}".into(),
+                Some("completed; delivered by pull request #43 merged as {s}".into()),
                 None,
                 false,
             ),
@@ -2409,9 +2444,9 @@ analytics_test!(
             let task = done(title, &[]);
             let commit = commit_files(&repo, &task, &["CHANGELOG.md", "Cargo.toml"]);
             let decision = typed.map(|typed| typed(&commit));
-            let note = note.replace("{c}", &commit).replace("{s}", &commit[..12]);
+            let note = note.map(|note| note.replace("{c}", &commit).replace("{s}", &commit[..12]));
             let to_done = Some(TaskStatus::Done);
-            append_decided_event(&fixture, &task, now, event, Some(note), to_done, decision);
+            append_decided_event(&fixture, &task, now, event, note, to_done, decision);
             if resolves {
                 resolved.push((task, commit));
             } else {
@@ -2443,17 +2478,17 @@ analytics_test!(
         let related = |query: &str| related(&fixture.server(false), &format!("window=30d&{query}"));
 
         let payload = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(payload["path_support"], 6, "{payload}");
+        assert_eq!(payload["path_support"], 7, "{payload}");
         assert_eq!(payload["excluded_large"], 1, "{payload}");
         assert_eq!(payload["large_footprint_cap"], 20);
         assert_eq!(
-            payload["unavailable_landed_tasks"], 5,
+            payload["unavailable_landed_tasks"], 7,
             "the abbreviated commit, hand-finished task, malformed suffix, and malformed/unrelated typed decisions lack evidence; the no-diff survey misses nothing: {payload}"
         );
         assert!(payload["empty_reason"].is_null(), "{payload}");
         let partner =
             row(&payload, "Cargo.toml").unwrap_or_else(|| panic!("Cargo.toml partner: {payload}"));
-        assert_eq!(partner["support"]["both"], 6, "{partner}");
+        assert_eq!(partner["support"]["both"], 7, "{partner}");
         let commits: Vec<(&str, &str)> = items(&partner["tasks"])
             .iter()
             .map(|task| {
@@ -2484,7 +2519,7 @@ analytics_test!(
         for (query, expected) in [
             (
                 "path=CHANGELOG.md&min_support=15",
-                json!({"kind": "path_below_minimum", "path_support": 6, "min_support": 15}),
+                json!({"kind": "path_below_minimum", "path_support": 7, "min_support": 15}),
             ),
             (
                 "path=solo.rs&min_support=2",
@@ -2518,8 +2553,8 @@ analytics_test!(
         .unwrap();
         assert_eq!(stale, 1, "the scan stored the completed task's facts");
         let recomputed = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(recomputed["path_support"], 6, "{recomputed}");
-        assert_eq!(recomputed["unavailable_landed_tasks"], 5, "{recomputed}");
+        assert_eq!(recomputed["path_support"], 7, "{recomputed}");
+        assert_eq!(recomputed["unavailable_landed_tasks"], 7, "{recomputed}");
     }
 );
 

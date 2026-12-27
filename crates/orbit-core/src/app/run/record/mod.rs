@@ -29,6 +29,7 @@
 //!   audit the stop, worker-ceiling and extension controls share.
 //! - `worker_exit` — the persisted worker-exit record format and the reads reconciliation makes of it.
 //! - `worker_scope` — the read side of a worker's containment scope, which `worker_exit` reads.
+//! - `stop_sentence` — what stopped a run or step, in one sentence written from its typed code.
 //! - `definition` — the definition snapshot a run pinned, and the reads that resolve it.
 //! - `tests/*` — helpers and regression tests split by concern (actions, reconcile, owner, conflict).
 
@@ -62,6 +63,7 @@ mod state_write;
 #[cfg(unix)]
 mod step_child;
 mod step_recovery;
+mod stop_sentence;
 mod types;
 mod window_extension;
 mod worker_exit;
@@ -112,8 +114,8 @@ pub use drain_cancel::{cancel_job_run_with_options, cancel_job_run_with_options_
 pub(crate) use failure_streak::JOB_FAILURE_STREAK_WARN;
 pub use failure_streak::{JobFailureStreak, StreakErrorAgreement, job_failure_streaks};
 pub(crate) use owner::{
-    RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner,
-    running_run_owner_is_stale,
+    RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness,
+    running_run_has_verified_owner, running_run_owner_is_stale,
 };
 pub use projection::{
     ActivityInvocationEvidence, JobRunListStates, JobRunProjectionEvidence,
@@ -167,6 +169,8 @@ pub(crate) use standing_drain::{
 pub(in crate::app::run) use state_write::{RunStateCreation, update_or_create_run_state};
 pub(crate) use state_write::{ensure_run_not_terminal, terminal_run_error};
 pub(crate) use step_recovery::{recovery_run_descends_from, validate_step_recovery_mutation};
+pub use stop_sentence::audit_step_error_sentence;
+pub(crate) use stop_sentence::run_stop_sentence;
 pub use types::{
     JobRunCancelOutcome, JobRunCancelResult, JobRunCancelResultProfile, JobRunListParams,
     JobRunOrder, UnstoppedChild, UnstoppedLeaf,
@@ -206,6 +210,19 @@ pub use root_cause::with_run_root_cause_write_hook;
 /// The reconciler cannot reap its exit signal once the process is gone; it
 /// names the exit the worker's supervisor recorded, if any [ORB-17179].
 pub(crate) const WORKER_TERMINATED_ERROR_CODE: &str = "worker_terminated";
+
+/// Error code on the diagnostic step of a run that failed after its worker
+/// scope hit a memory or task limit.
+pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
+
+/// Diagnostic code for a strict launch refused before any worker process ran.
+pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
+
+/// [ORB-12038] `error_code` recorded on the diagnostic step for a routine-
+/// dispatch workspace mismatch, so `orbit run show` names the cause rather
+/// than an operator finding only a bare `cancelled` state.
+pub(crate) const ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE: &str =
+    "routine_dispatch_workspace_mismatch";
 
 #[cfg(test)]
 mod tests;

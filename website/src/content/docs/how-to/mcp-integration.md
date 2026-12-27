@@ -460,8 +460,9 @@ The first call may already have created a run.
 
 Returns `{ tasks, total, truncated }` with compact rows: `id`, `title`,
 `status`, `priority`, `type`, `dependencies`, `resolved_dependencies`,
-`implemented_by`, `not_before`, `created_at`, `updated_at`, `workspace`. Pass
-`fields` to choose fields, including long text such as `description` or `plan`.
+`implemented_by`, `not_before`, `created_at`, `updated_at`. Pass `fields` to
+choose fields, including `workspace` and long text such as `description` or
+`plan`.
 
 Schedule filters on `orbit_task_list`:
 

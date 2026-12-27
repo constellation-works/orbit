@@ -10,7 +10,7 @@ Options:
       --status <STATUS>  open, triaged, resolved (comma-separated) or all [default: open,triaged]
       --tag <TAG>        Optional tag filter
       --month <MONTH>    Optional YYYY-MM month filter for reported records
-      --q <Q>  Optional case-insensitive query over id, model, tags, status, task, and body
+      --q <Q>            Optional case-insensitive query over id, model, tags, status, task, body
       --from <FROM>      Optional RFC3339 lower bound for created_at
       --to <TO>          Optional RFC3339 upper bound for created_at
       --limit <LIMIT>    Optional maximum number of records to return

@@ -56,7 +56,7 @@ pub struct UpdateCommand {
         ]
     )]
     pub contract: bool,
-    /// Check whether running Orbit processes prevent an upgrade, without opening stores
+    /// Check whether live Orbit processes block an upgrade; opens no stores
     #[arg(long, conflicts_with_all = ["check", "version", "allow_downgrade", "local_candidate"])]
     pub preflight: bool,
     /// With --preflight: the executable an installer will rename over this one

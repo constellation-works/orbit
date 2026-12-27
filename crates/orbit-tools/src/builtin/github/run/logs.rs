@@ -56,7 +56,7 @@ impl Tool for GithubRunLogsTool {
                 ),
                 tool_param(
                     "job",
-                    "Numeric job ID to narrow the log to one job",
+                    "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
                     "string",
                     false,
                 ),

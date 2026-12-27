@@ -3,6 +3,8 @@
 mod brokered;
 mod confinement;
 #[cfg(unix)]
+mod masking;
+#[cfg(unix)]
 mod rotation;
 mod state_isolation;
 mod support;

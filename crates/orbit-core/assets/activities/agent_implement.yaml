@@ -533,13 +533,15 @@ spec:
     - REQUIRED when any acceptance criterion is not fully met, or the task
       should stay open: return `unmet_criteria` as `[{"criterion": N,
       "status": "unmet"|"partial", "reason": ...}]` (1-based). A partial
-      whose rest only the pipeline can prove may add `"owed_to":
+      whose rest only the pipeline can prove adds `"owed_to":
       "required_checks"|"bubblewrap_tests"|"merged"|"base_ci"`. For
       `bubblewrap_tests`, also give `bubblewrap_tests` as the exact nextest
       identities ("`binary-id test`") whose only gap is a verified
-      Bubblewrap deferral in `deferred_sandbox_validation`. Use
-      `required_checks` when the PR's CI will prove it, including a suite
-      also red on the unmodified base or a platform you lack. Use `base_ci`
+      Bubblewrap deferral in `deferred_sandbox_validation`. A criterion met
+      except for a check the PR's required checks run (such as a suite also
+      red on the unmodified base, or a platform you lack) is `partial` with
+      `owed_to: required_checks`, never a bare `partial`, which means work is
+      missing. Use `base_ci`
       only for a criterion about the merged commit itself, and add
       `"base_ci": {"scope": "all"}` or `{"scope": "tests", "platform":
       "linux", "tests": [...]}` with exact nextest identities the acceptance

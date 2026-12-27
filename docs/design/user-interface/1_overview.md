@@ -5,11 +5,11 @@ title: "User Interface — Overview"
 id: DS-04
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-12-23
+updated_date: 2026-12-24
 last_validated: 2026-12-05
 status: Draft
-stage: shipped
-next: "File compact viewports phase 4, scope selects in the header at wide (no task yet)"
+stage: building
+next: "Phone journeys, slice 1: say on each attention item who it waits for (no task yet)"
 feature: user-interface
 doc_role: overview
 tags: ["user-interface"]
@@ -140,6 +140,7 @@ writes are performed.
 | Theme rules | `./specs/theme.md` | Canon Refined tokens and visual invariants. |
 | Workspace navigation across hosts (proposed) | `./specs/workspace-navigation.md` | One entry per logical workspace, owner routing, follower capacity lanes and a multi-workspace scope. Not implemented. |
 | Compact viewports (phases 1–3 built) | `./specs/compact-viewports.md` | Layout below 1316px: icon rail and measured list and pane floors at medium; one header row and a bottom bar at small. [ORB-29230] approved the design; [ORB-29233] built the small shell, [ORB-29234] the small Tasks view and [ORB-29235] the medium tier. Phase 4 (scope selects in the header at wide) is not filed. |
+| Phone journeys (slices to build) | `./specs/phone-journeys.md` | What the five phone journeys show first, the **For you** view, who an attention item waits for, and the rules and order of the slices. [ORB-41307] |
 | Dashboard implementation | [crates/orbit-web/src/serve.rs](../../../crates/orbit-web/src/serve.rs), [assets.rs](../../../crates/orbit-web/src/assets.rs), [state/](../../../crates/orbit-web/src/state/), [api/](../../../crates/orbit-web/src/api/) | HTTP server, embedded dashboard assets, workspace state, and API routing. |
 
 ## Task References
@@ -150,5 +151,6 @@ writes are performed.
 - [ORB-29233] built compact viewports phase 1, the small shell.
 - [ORB-29234] built compact viewports phase 2, the small Tasks view.
 - [ORB-29235] built compact viewports phase 3, the medium tier.
+- [ORB-41307] designed the phone journeys.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

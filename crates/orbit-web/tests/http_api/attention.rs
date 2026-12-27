@@ -2,7 +2,14 @@
 //! §3.1 card, operator-only run, refusals that run nothing, and degraded-host
 //! coverage when a registered remote host does not answer.
 
+use chrono::Utc;
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::Run;
+use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workspace::WorkspaceCheckout;
 use serde_json::{Value, json};
 use std::fs;
 #[cfg(unix)]
@@ -266,6 +273,102 @@ fn attention_reports_unreachable_registered_host_as_degraded_not_empty() {
                 }),
                 "expected hm_downhost000001 non-reachable in hosts: {envelope}"
             );
+        },
+    );
+}
+
+/// Register another workspace whose task partition is not its id, as for a
+/// checkout bound before `workspace init` supplied one.
+fn add_partitioned_workspace(fixture: &Fixture, name: &str) -> Run {
+    let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+    let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
+    let mut workspace = registry.workspaces[0].clone();
+    workspace.id = format!("ws_http_{name}");
+    workspace.name = name.into();
+    let repo = fixture.path(name);
+    let work = repo.join(".orbit");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(
+        work.join("config.yaml"),
+        format!("schema_version: 1\nworkspace_id: ws_{name}_partition\n"),
+    )
+    .unwrap();
+    let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo, work);
+    registry.workspaces.push(workspace.clone());
+    registry.checkouts.push(checkout.clone());
+    orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
+    orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
+        .and_then(orbit_core::composition::Opening::into_run)
+        .unwrap()
+}
+
+fn add_task(runtime: &Run, title: &str, dependencies: Vec<String>) -> String {
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: "Attention cause HTTP fixture".into(),
+            status: Some(TaskStatus::Backlog),
+            dependencies,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// A task stopped on `dependency`, its recovery escalated so it is an item.
+fn add_stopped_task(runtime: &Run, dependency: &str) {
+    let id = add_task(runtime, "Use the schema", vec![dependency.to_string()]);
+    for status in [TaskStatus::InProgress, TaskStatus::Blocked] {
+        let update = TaskUpdateParams {
+            status: Some(status),
+            ..Default::default()
+        };
+        task::update_task_with_identity(runtime, &id, update, Some("codex".into()), None).unwrap();
+    }
+    let escalated = TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_escalated");
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![escalated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it() {
+    isolated(
+        "attention::attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it",
+        || {
+            let fixture = Fixture::new();
+            let owner = add_partitioned_workspace(&fixture, "awaited");
+            let awaited = add_task(&owner, "Ship the schema", Vec::new());
+            // One waits in the serving workspace, one in a sibling of it.
+            add_stopped_task(&fixture.runtime, &awaited);
+            add_stopped_task(&add_partitioned_workspace(&fixture, "waiting"), &awaited);
+            let server = fixture.server(true);
+
+            let envelope = json_ok(server.get("/api/attention?workspace=all&kind=blocked"));
+            let items = envelope["items"].as_array().unwrap();
+            assert_eq!(items.len(), 2, "{envelope}");
+            for item in items {
+                assert_eq!(
+                    item["cause"]["dependencies"],
+                    json!([{
+                        "task_id": awaited,
+                        "title": "Ship the schema",
+                        "workspace_id": "ws_http_awaited",
+                    }]),
+                    "{envelope}"
+                );
+            }
+            let page =
+                json_ok(server.get(&format!("/api/tasks/{awaited}?workspace=ws_http_awaited")));
+            assert_eq!(page["title"], "Ship the schema", "{page}");
         },
     );
 }
