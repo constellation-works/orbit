@@ -1175,5 +1175,65 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
 
+@unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
+class SmokeNpmPublisherPinTests(unittest.TestCase):
+    """The static guard holds the smoke step to the reviewed publisher pin and verify-first order."""
+
+    # (label, pattern, replacement, expected stderr fragment); each pattern must match once.
+    MUTATIONS = (
+        ("reviewed version replaced", r'(publisher_version=)"v1\.8\.1"', r'\1"v1.8.2"',
+         "`publisher_version` must be assigned once"),
+        ("linux digest replaced", r'(linux_amd64_sha256=)"[0-9a-f]{64}"', r'\1"' + "0" * 64 + '"',
+         "`linux_amd64_sha256` must be assigned once"),
+        ("darwin digest removed", r'\n *darwin_arm64_sha256="[0-9a-f]{64}"', "",
+         "`darwin_arm64_sha256` must be assigned once"),
+        ("download URL with a literal version", r'releases/download/\$\{publisher_version\}/',
+         "releases/download/v1.8.2/", "the download URL must be built from"),
+        ("publisher archive never verified", r'^ *verify_sha256 "\$archive" "\$publisher_sha256"\n',
+         "", "must be checked with"),
+        ("verification only in a comment", r'^( *)verify_sha256 "\$archive" "\$publisher_sha256"$',
+         r'\1# verify_sha256 "$archive" "$publisher_sha256"', "must be checked with"),
+        ("verification failure ignored", r'(verify_sha256 "\$archive" "\$publisher_sha256")$',
+         r"\1 || true", "must be checked with"),
+        ("extraction before verification",
+         r'(^ *verify_sha256 "\$archive" "\$publisher_sha256"\n)( *tar xzf "\$archive" mcp-publisher\n)',
+         r"\2\1", "must not be extracted before the digest check has passed"),
+        ("darwin arm checks the linux digest", r'publisher_sha256="\$darwin_arm64_sha256"',
+         'publisher_sha256="$linux_amd64_sha256"', "the `Darwin:arm64)` arm must select"),
+        ("pinned step renamed away", r"name: Download and verify the pinned MCP publisher",
+         "name: Download MCP publisher", "needs a step named"),
+    )
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-publisher-pin-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "scripts/ci").mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts/ci/check-workflow-yaml.py", self.root / "scripts/ci")
+        (self.root / ".github/workflows").mkdir(parents=True)
+        self.workflow = self.root / ".github/workflows" / SMOKE_WORKFLOW.name
+        self.text = SMOKE_WORKFLOW.read_text()
+
+    def run_guard(self, text):
+        self.workflow.write_text(text)
+        return self_test_hang.run(
+            ["python3", str(self.root / "scripts/ci/check-workflow-yaml.py")],
+            step="check-workflow-yaml", cwd=self.root, env=dict(os.environ),
+            text=True, capture_output=True)
+
+    def test_reviewed_pin_passes(self):
+        result = self.run_guard(self.text)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_each_unpinned_or_unverified_form_fails(self):
+        for label, pattern, replacement, expected in self.MUTATIONS:
+            with self.subTest(label):
+                mutated, count = re.subn(pattern, replacement, self.text, flags=re.M)
+                self.assertEqual(count, 1, f"mutation did not apply: {label}")
+                result = self.run_guard(mutated)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expected, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
