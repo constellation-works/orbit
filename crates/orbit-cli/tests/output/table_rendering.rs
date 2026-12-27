@@ -2493,6 +2493,58 @@ fn human_cli_views_escape_terminal_controls_and_preserve_json() {
     }
 }
 
+/// Distinct stored titles whose escaped display strings match must not cause
+/// automatic terminal mode to suppress the `TITLE` column, while genuinely
+/// uniform columns remain suppressed and displayed values stay escaped.
+#[cfg(unix)]
+#[test]
+fn task_list_auto_terminal_keeps_title_when_only_escaped_values_match() {
+    const NEWLINE_TITLE: &str = "alpha\nbeta";
+    const LITERAL_ESCAPE_TITLE: &str = r"alpha\nbeta";
+    let workspace = workspace();
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(NEWLINE_TITLE),
+        workspace.task_seed(LITERAL_ESCAPE_TITLE),
+    ]);
+    let first_id = seeded[0]["id"].as_str().expect("first task id");
+    let second_id = seeded[1]["id"].as_str().expect("second task id");
+
+    let (raw_stdout, stderr) = terminal(&workspace, "task list", "240");
+    assert_terminal_output_escapes_stored_controls("task list auto PTY", &raw_stdout);
+    let plain = strip_ansi_sgr(&raw_stdout.replace("\r\n", "\n"));
+    let lines = plain.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3, "header plus two one-line rows: {plain:?}");
+
+    let headers = lines[0].split_whitespace().collect::<Vec<_>>();
+    assert_eq!(
+        headers,
+        vec!["ID", "TITLE"],
+        "distinct titles keep TITLE while uniform columns stay suppressed: {plain:?}"
+    );
+    assert_eq!(
+        plain.matches(LITERAL_ESCAPE_TITLE).count(),
+        2,
+        "both rows display the terminal-safe escaped title: {plain:?}"
+    );
+    assert_has("task list auto PTY rows", &plain, &[first_id, second_id]);
+    assert!(
+        !stderr.contains(SHORTENING_HINT),
+        "wide terminal does not shorten this table: {stderr:?}"
+    );
+
+    let json = document(&workspace, "task list --json");
+    let titles = json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        titles.contains(&NEWLINE_TITLE) && titles.contains(&LITERAL_ESCAPE_TITLE),
+        "JSON retains both distinct stored titles: {titles:?}"
+    );
+}
+
 #[test]
 fn render_attention_control_escape_child() {
     let Ok(mode) = std::env::var("ORBIT_ATTENTION_ESCAPE_MODE") else {
