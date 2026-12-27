@@ -203,9 +203,11 @@ A reconcile pass probes the owner and any recorded provider child. It finalizes 
 
 | Run | Finalized when |
 | --- | --- |
-| `running` | The owner is dead and there is no live or unverifiable provider child. |
+| `running` | On Unix, after any two-second startup grace measured from a recorded `started_at`, the owner is dead and there is no live or unverifiable provider child. |
 | `pending`, claimed | The claimed worker died and there is no live or unverifiable provider child. |
 | `pending`, never claimed | It stayed unclaimed for a 30-minute grace window, such as queued children stranded when their parent run was interrupted by a reboot. |
+
+On Unix, orphan reconciliation defers a `running` run with a recorded `started_at` during its two-second startup grace, measured from `started_at`, before evaluating whether the vanished owner and cleared child evidence permit finalization. Even when the worker is already gone, a freshly started run can remain `running` until that window passes, including during reconciliation triggered on workspace open.
 
 ### What the worker observer does
 
