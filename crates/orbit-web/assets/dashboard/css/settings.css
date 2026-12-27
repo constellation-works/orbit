@@ -372,9 +372,10 @@
 .host-actions > .settings-btn { margin: calc(-1 * var(--space-4)) 0; }
 .host-dependents { margin: 0; padding-left: var(--space-20); color: var(--fg); font-size: var(--text-sm); }
 
-/* While the page says that its read failed, a panel does not say it again: the
-   times on the panel's rows are enough. */
-#config-body:has(> .action-error[data-panel-status]) .settings-section [data-panel-status] { display: none; }
+/* While the page says that its read failed (with its panel note or a readback
+   callout), a panel does not say it again: the times on the panel's rows are
+   enough. */
+#config-body:has(> .action-error[data-panel-status], > .settings-readback-status) .settings-section [data-panel-status] { display: none; }
 
 /* A phone's page is its section names. The whole head opens one, so the jump
    buttons would list the sections twice. A setting's value and where it comes
@@ -389,14 +390,16 @@
   .settings-row > .settings-val:not(.settings-wide) ~ .settings-src { grid-column: 2; grid-row: 2; align-self: first baseline; }
 }
 
-/* A long title or state wraps inside its own track, so the count and chevron
-   stay at the end of the head's one line. When a state pill shares the row,
-   the title stays on one line so the pill absorbs the wrap first. */
+/* A phone's header row stays on one line (STD-07 R39). A long title keeps its
+   full text where it fits and otherwise truncates with an ellipsis; the full
+   text stays in the heading for assistive technology. When a state pill shares
+   the row, the title stays whole and the pill truncates first. The count and
+   the chevron never shrink. */
 @media (max-width: 760px) {
   .settings-section-head { flex-wrap: nowrap; }
-  .settings-section-title { min-width: 0; }
-  .settings-section-head:has(> .settings-section-state) .settings-section-title { flex: none; white-space: nowrap; }
+  .settings-section-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-section-head:has(> .settings-section-state) .settings-section-title { flex: none; }
   .settings-section-count { flex: none; white-space: nowrap; }
-  .settings-section-state { min-width: 0; }
+  .settings-section-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .settings-section-toggle { flex: none; }
 }

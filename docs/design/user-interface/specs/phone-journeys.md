@@ -151,7 +151,8 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     line starts with a separator; waiting tasks and an opened Jobs row give each
     link a full row).
 18. An open task says when Orbit cannot be reached (built: it covers the floating
-    message, so the same sentence stands under its title).
+    message, so the same sentence floats above the pane's foot and any action row
+    without shifting the content).
 19. A send that loses its connection says it is not known whether it arrived (built: one
     wording for answers, approvals and other writes, the page reads again when Orbit is
     back, and For you names the chosen option).

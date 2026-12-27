@@ -249,43 +249,94 @@ function openDraftNodes(body) {
 // The task the pane shows, for a failed read that arrives between renders.
 let openTask = null;
 
-// On a phone the open task covers the Tasks page's message, so it says a failed
-// read itself, under its title. Adding or dropping the sentence leaves the
-// reader's lines where they are.
+// Keep the phone failed-read notice floated above any visible footer and
+// reserve matching end-of-tab clearance without shifting visible lines.
+let taskReadResizeObserver = null;
+let taskReadObservedFooter = null;
+let taskReadObservedNote = null;
+
+function syncTaskReadObservers(note, footer) {
+  if (typeof ResizeObserver !== "function") return;
+  if (note === taskReadObservedNote && footer === taskReadObservedFooter) return;
+  if (!taskReadResizeObserver) {
+    taskReadResizeObserver = new ResizeObserver(() => positionTaskReadNote());
+  }
+  if (taskReadObservedNote && taskReadObservedNote !== note) {
+    taskReadResizeObserver.unobserve(taskReadObservedNote);
+  }
+  if (taskReadObservedFooter && taskReadObservedFooter !== footer) {
+    taskReadResizeObserver.unobserve(taskReadObservedFooter);
+  }
+  if (note && note !== taskReadObservedNote) {
+    taskReadResizeObserver.observe(note);
+  }
+  if (footer && footer !== taskReadObservedFooter) {
+    taskReadResizeObserver.observe(footer);
+  }
+  taskReadObservedNote = note;
+  taskReadObservedFooter = footer;
+}
+
+function positionTaskReadNote() {
+  const pane = $("task-detail-pane");
+  const note = pane?.querySelector?.(":scope > .task-read-note");
+  if (!pane || !note) {
+    if (pane) {
+      pane.style.removeProperty("--task-read-bottom");
+      pane.style.removeProperty("--task-read-room");
+    }
+    syncTaskReadObservers(null, null);
+    return;
+  }
+  const footer = Array.from(pane.querySelectorAll(".task-action-footer"))
+    .find((node) => !node.hidden && node.getClientRects().length > 0) || null;
+  syncTaskReadObservers(note, footer);
+  const paneRect = pane.getBoundingClientRect();
+  const footerRect = footer?.getBoundingClientRect();
+  const aboveFooter = footerRect && footerRect.height > 0 ? paneRect.bottom - footerRect.top : 0;
+  if (aboveFooter > 0) {
+    pane.style.setProperty("--task-read-bottom", `${Math.ceil(aboveFooter) + 8}px`);
+  } else {
+    pane.style.removeProperty("--task-read-bottom");
+  }
+  const noteHeight = Math.ceil(note.getBoundingClientRect().height || note.offsetHeight || 0);
+  if (noteHeight > 0) {
+    pane.style.setProperty("--task-read-room", `${noteHeight + 16}px`);
+  } else {
+    pane.style.removeProperty("--task-read-room");
+  }
+}
+
+// On a phone the open task covers the Tasks page's message, so it floats a
+// failed-read notice over the foot of the pane (above any visible action
+// footer) without shifting the task content or taking focus or drafts.
 function syncTaskReadNote() {
+  const pane = $("task-detail-pane");
+  if (!pane) return;
   const body = $("task-detail-body");
   const head = body?.querySelector?.(":scope > .task-pane-head");
-  if (!head) return;
-  let note = body.querySelector(":scope > .task-read-note");
+  let note = pane.querySelector(":scope > .task-read-note");
   let failure = null;
-  if (openTask && isSmallViewport() && hasTaskDetail(openTask)) {
+  if (head && openTask && isSmallViewport() && hasTaskDetail(openTask)) {
     const list = panelFailure("tasks-body");
     const own = taskReadFailure(openTask);
     if (list) failure = { error: list.error, readAt: Math.max(list.readAt, own.readAt) };
     else if (own.error) failure = own;
   }
   if (!failure && !note) return;
-  const at = body.scrollTop;
-  const before = note?.offsetHeight || 0;
   if (!failure) {
     note.remove();
-    note = null;
   } else if (!note) {
     note = readFailureNote(failure.error, { readAt: failure.readAt });
     // Its own sentence here: not one of the page's notes that are said once.
     delete note.dataset.panelStatus;
     note.classList.add("task-read-note");
-    note.dataset.key = "task-read";
-    note.dataset.hash = "task-read";
-    head.after(note);
+    pane.appendChild(note);
   } else {
     const words = readFailureWords(failure.error, { readAt: failure.readAt });
     if (note.textContent !== words) note.firstElementChild.textContent = words;
   }
-  const height = note?.offsetHeight || 0;
-  body.style.setProperty("--task-head-height", `${head.offsetHeight}px`);
-  body.style.setProperty("--task-read-height", `${height}px`);
-  if (at > 0 && height !== before) body.scrollTop = at + height - before;
+  positionTaskReadNote();
 }
 
 // The pane beside the list: a head naming the task with its close and
@@ -318,8 +369,6 @@ export function renderTaskPane(filtered, context) {
     nodes.push(buildTaskPagePlaceholder(context));
   }
   openTask = shown;
-  const readNote = paneBody.querySelector(":scope > .task-read-note");
-  if (shown && readNote) nodes.splice(1, 0, readNote);
   syncNodes(paneBody, nodes);
   restoreDecisionNotes();
   // STD-07 R43: a task opened beside the list at a wider width hides when the
@@ -777,6 +826,14 @@ export function wireTaskPane(context) {
   } catch (_) {
     /* no media queries: the pane stays a side pane */
   }
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(() => {
+      if (pane.querySelector(":scope > .task-read-note")) positionTaskReadNote();
+    }).observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  }
+  window.addEventListener("resize", () => {
+    if (pane.querySelector(":scope > .task-read-note")) positionTaskReadNote();
+  });
   // After the router has switched destinations for the same navigation.
   const syncChromeAfterNav = () => setTimeout(() => {
     syncTaskPaneCovered();
