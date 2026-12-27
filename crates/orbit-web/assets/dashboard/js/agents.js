@@ -425,10 +425,11 @@ function syncTierControl() {
     select.value = activeTier();
     select.disabled = !implementerMatrix;
   }
+  const tierUnavailable = role === "implementers" && !isAggregateView() && scorecard != null && !implementerMatrix;
   const unavailable = $("agents-tier-unavailable");
-  if (unavailable) unavailable.hidden = Boolean(implementerMatrix);
+  if (unavailable) unavailable.hidden = !tierUnavailable;
   if (tierHint) {
-    tierHint.firstChild.textContent = !implementerMatrix
+    tierHint.firstChild.textContent = tierUnavailable
       ? "Tier scores are unavailable. Reload the page to retry."
       : activeTier() ? "Ranks by tier crew score and support; the detail column's evidence covers all tiers."
         : "All tiers compares each row with the fleet on its own tier mix. A tier ranks by that tier's crew score.";
@@ -436,7 +437,6 @@ function syncTierControl() {
 }
 
 export function fetchAndRenderAgents() {
-  syncRankChrome();
   if (isAggregateView()) {
     placeholdAgentsAggregate();
     return Promise.resolve();
@@ -453,6 +453,7 @@ export function fetchAndRenderAgents() {
       requestScope = scope;
       resetView();
     }
+    syncRankChrome();
     refreshRoleCounts("rank", agentWindow(), revision);
     return fetchAndRenderRank({
       window: activeWindow,
@@ -475,6 +476,7 @@ export function fetchAndRenderAgents() {
     requestScope = scope;
     resetView();
   }
+  syncRankChrome();
   refreshRoleCounts(activeRole, selectedWindow, revision);
   const activeExecution = execution;
   const activeReviews = reviews;
