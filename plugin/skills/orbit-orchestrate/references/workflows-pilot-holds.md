@@ -53,9 +53,13 @@ condition is gone from both. A standalone pilot does not promote a task.
 
 `no-auto-approve` and `no-drain` each block every automatic promotion authority:
 drain-window approval and CI-sweep admission. `no-drain` also keeps the task out
-of drains. A tag listed in `workflow.approval_hold_tags` (default `security`
-and `security-review`) blocks them too, reported as `approval_hold_tag`, until the task is approved.
+of drains.
 Neither a tag change nor a pilot request is evidence a condition is satisfied.
+
+A tag listed in `workflow.approval_hold_tags` (default `security` and
+`security-review`) blocks both too, until a person approves the task; the tag
+stays. It is reported as `approval_hold_tag` unless another hold is reported
+instead, such as `no-drain` or `no-auto-approve`.
 
 ### Owner/operator-only acceptance evidence
 

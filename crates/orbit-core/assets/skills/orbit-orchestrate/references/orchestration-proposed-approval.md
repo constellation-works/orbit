@@ -19,7 +19,7 @@ does not authorize an operator action; follow the user's instructions.
     complexity (`no-diff-needed` is treated as its alias for `task_pilot`
     routine exclusion only), and an `--approve-proposed` drain can still pilot
     and approve it via child runs unless it carries `no-pilot` (held as
-    `no_pilot`), `no-auto-approve`, or `no-drain`.
+    `no_pilot`), `no-auto-approve`, `no-drain`, or a `workflow.approval_hold_tags` tag.
 
   - An open plugin decision (`decision_pending`), assignment to a human crew
     (`human_crew`), the `no-auto-approve`/`no-drain` opt-outs, and a tag listed
@@ -47,7 +47,7 @@ does not authorize an operator action; follow the user's instructions.
   `no-auto-approve` to stop only automatic approval, `no-drain` to also keep
   work out of drains.
 - A tag listed in `workflow.approval_hold_tags` (default `security` and
-  `security-review`) holds the same way, as `approval_hold_tag`. A person approves the task; keep the tag.
+  `security-review`) holds the same way, as `approval_hold_tag` unless another hold is reported first (such as `decision_pending`, `human_crew` or `no-drain`). A person's approval moves the task to `backlog` and releases it; keep the tag.
 - An untagged task whose current pilot assessment is `verified_no_diff` is
   held as `pilot_verified_no_diff` with the pilot's evidence and cited
   commits. If Orbit automation filed it (`ci-failure-sweep`,
