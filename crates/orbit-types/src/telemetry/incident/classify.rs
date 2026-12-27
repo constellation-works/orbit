@@ -472,10 +472,40 @@ fn is_delivery_outcome(message: &str) -> bool {
             .iter()
             .any(|marker| tail.contains(marker))
         }
+        // [ORB-41750] A completion.hold rule stopped the owner landing
+        // (`delivery_completion_held`, ORB-40893): the task stays in review
+        // for a person instead of failing. The hold was first rendered as
+        // `handoff_land: held for review: <hold>; the owner's landing
+        // stopped before merging anything, so the candidate stays in
+        // review for a person`; ORB-41828 shortened the reason to
+        // `handoff_land: the owner's landing stopped before merging, held
+        // for review by rule <rule>`. Accept either complete rendering
+        // (past the anchored refusal only), so a suffixless held-for-review
+        // mention, or a copy quoted inside another failure, stays
+        // unexpected.
+        fn is_completion_held(reason: &str) -> bool {
+            const HELD_FOR_REVIEW_PREFIX: &str = "handoff_land: held for review: ";
+            const OWNER_LANDING_HOLD_SUFFIX: &str = "; the owner's landing stopped before \
+                 merging anything, so the candidate stays in review for a person";
+            const SHORTENED_HELD_PREFIX: &str = concat!(
+                "handoff_land: the owner's landing stopped before merging, held for review ",
+                "by rule ",
+            );
+            let reason = reason.trim_end();
+            if let Some(hold) = reason.strip_prefix(HELD_FOR_REVIEW_PREFIX) {
+                return hold
+                    .strip_suffix(OWNER_LANDING_HOLD_SUFFIX)
+                    .is_some_and(|detail| !detail.trim().is_empty());
+            }
+            reason
+                .strip_prefix(SHORTENED_HELD_PREFIX)
+                .is_some_and(|rule| !rule.trim().is_empty())
+        }
         let is_required_check = reason.starts_with("handoff_land: pull request #")
             && reason.contains("cannot be merged (status check")
             && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
-        return is_required_check
+        return is_completion_held(reason)
+            || is_required_check
             || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
     let Some(reason) = refusal(message, "pr_complete") else {

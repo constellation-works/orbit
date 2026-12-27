@@ -1396,6 +1396,124 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
 }
 
 #[test]
+fn completion_held_handoff_landings_are_expected_but_quoted_or_suffixless_text_stays_unexpected() {
+    // [ORB-41750] A completion.hold rule stopped the owner landing
+    // (`delivery_completion_held`): the audit row keeps the anchored
+    // `handoff_land` refusal text, not the typed code. The original
+    // rendering carries the full hold summary plus the owner-landing hold
+    // suffix, for both paths-rule and tags-rule matches.
+    let tags_hold = "handoff_land: held for review: tags security-review matched \
+                     security-review (bundled task ORB-1) (rule security-tag); the owner's \
+                     landing stopped before merging anything, so the candidate stays in \
+                     review for a person";
+    let paths_hold = "handoff_land: held for review: paths src/** matched src/feature.txt \
+                      (rule protected-feature); the owner's landing stopped before merging \
+                      anything, so the candidate stays in review for a person";
+    for hold in [tags_hold, paths_hold] {
+        for refusal in [
+            format!("deterministic action `handoff_land` refused: {hold}"),
+            format!("deterministic action handoff_land refused: {hold}"),
+            format!("execution failed: deterministic action `handoff_land` refused: {hold}"),
+            format!("execution failed: deterministic action handoff_land refused: {hold}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `handoff_land` \
+                 failed: execution failed: deterministic action `handoff_land` refused: {hold}"
+            ),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&refusal),
+                ),
+                FailureClass::Expected,
+                "a completion-held handoff_land refusal is a documented hold: {refusal}"
+            );
+        }
+    }
+
+    // ORB-41828 shortened the reason production renders now; the shortened
+    // complete rendering, naming its rule, is the same hold.
+    let shortened_hold = concat!(
+        "handoff_land: the owner's landing stopped before merging, held for review ",
+        "by rule protected-feature",
+    );
+    for refusal in [
+        format!("deterministic action `handoff_land` refused: {shortened_hold}"),
+        format!("deterministic action handoff_land refused: {shortened_hold}"),
+        format!("execution failed: deterministic action `handoff_land` refused: {shortened_hold}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&refusal),
+            ),
+            FailureClass::Expected,
+            "a shortened completion-held handoff_land refusal is a documented hold: {refusal}"
+        );
+    }
+
+    // The held-for-review text without the owner-landing hold suffix is not
+    // the completion hold, even behind the anchored refusal wrapper.
+    for suffixless in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: tags security-review matched security-review \
+         (rule security-tag)",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: tags security-review matched security-review \
+         (rule security-tag); retry landing",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: the owner's landing stopped before merging, held for review by rule ",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: ; the owner's landing stopped before merging \
+         anything, so the candidate stays in review for a person",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(suffixless),
+            ),
+            FailureClass::Unexpected,
+            "a suffixless completion-hold mention stays unexpected: {suffixless}"
+        );
+    }
+
+    // A complete refusal quoted after another failure's own prefix, or only
+    // in a generic CLI stderr tail, is not this row's refusal.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: {shortened_hold}"
+        ),
+        format!(
+            "cli subprocess exited with code 1\nstderr tail:\n\
+             execution failed: deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{tags_hold}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted completion-hold refusal stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
 fn inapplicable_answers_are_expected_but_landing_faults_and_quoted_codes_stay_unexpected() {
     let refusals = [
         "answer_not_applicable: Cannot approve this pilot warning (the reviewed assessment \
