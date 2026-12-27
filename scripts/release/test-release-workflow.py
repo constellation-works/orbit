@@ -1202,6 +1202,20 @@ class SmokeNpmPublisherPinTests(unittest.TestCase):
         result = self.run_guard(self.text)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_version_change_alone_fails(self):
+        # Derive the mutation from the active pin so a reviewed bump of the
+        # workflow and smoke-publisher-step.sh needs no edit here.
+        matches = re.findall(r'publisher_version="v(\d+)\.(\d+)\.(\d+)"', self.text)
+        self.assertEqual(len(matches), 1, "publisher_version assignment")
+        major, minor, patch = (int(part) for part in matches[0])
+        changed = f"v{major}.{minor}.{patch + 1}"
+        original = f'publisher_version="v{major}.{minor}.{patch}"'
+        self.assertEqual(self.text.count(original), 1)
+        result = self.run_guard(self.text.replace(original, f'publisher_version="{changed}"'))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("differs from scripts/ci/smoke-publisher-step.sh", result.stderr)
+        self.assertIn(f'publisher_version="{changed}"', result.stderr)
+
     def test_changed_line_or_added_key_fails(self):
         step = "pinned MCP publisher\n        shell: bash\n"
         for label, old, new, expected in (
