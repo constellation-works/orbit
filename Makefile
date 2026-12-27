@@ -277,8 +277,8 @@ build-budget-test:
 build-budget-bench:
 	./scripts/build/bench-build-budget.sh
 
-# Opt-in host compiler cache shared across worktrees (sccache). Falls back to
-# ordinary rustc when the cache is missing or unwritable. See
+# Opt-in compiler cache shared across worker sandboxes (sccache). Falls back to
+# ordinary rustc outside a sandbox and when the cache is missing or unwritable. See
 # docs/runbooks/RB-05-compiler-cache.md. [ORB-11259]
 compiler-cache-status:
 	./scripts/build/compiler-cache.sh status

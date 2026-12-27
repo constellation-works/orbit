@@ -170,7 +170,7 @@ impl Fixture {
             global.join("state/plugin-broker/masked"),
             global.join("plugins/.grants"),
             global.join("tasks"),
-            global.join("cache"),
+            global.join("cache/bin"),
             repo.join(".orbit/auto_tasks"),
             repo.join(".orbit/tmp"),
             repo.join("src"),
@@ -243,7 +243,8 @@ impl Fixture {
     }
 
     /// The one runtime root the resolver grants: the host cache, for an
-    /// implementer only. No profile gets an Orbit store.
+    /// implementer only, without its program folder. No profile gets an Orbit
+    /// store.
     fn host_cache(global: &Path) -> String {
         format!("{}/cache/**", global.display())
     }
@@ -361,6 +362,7 @@ impl Fixture {
         leaf_modify.extend(Self::dotenv_denies(&self.worktree));
         leaf_modify.push(Self::host_cache(&self.global));
         leaf_modify.push(auto_tasks_deny.clone());
+        leaf_modify.push(format!("!{}/cache/bin/**", self.global.display()));
 
         // A write deny two directories below what a re-allow makes writable
         // again, inside a subtree an earlier deny had closed.

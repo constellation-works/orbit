@@ -88,7 +88,7 @@ fn runtime_open_error(path: &Path, error: std::io::Error) -> DispatchError {
 /// The root is canonical, but nothing below it is. An intermediate or leaf
 /// symlink under the root — or a `..` in `relative` — would move both the
 /// directory creation in
-/// [`append_runtime_directory_grant`](super::runtime_grants::append_runtime_directory_grant)
+/// [`append_linux_runtime_write_roots`](super::runtime_grants::append_linux_runtime_write_roots)
 /// and the writable
 /// grant derived from it outside the root, so the path is resolved as far as it
 /// already exists *before* any caller creates anything, and the result must

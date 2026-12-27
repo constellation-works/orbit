@@ -1,5 +1,6 @@
-# Opt-in host compiler cache. The wrapper execs rustc unchanged when sccache
-# is missing or $HOME/.orbit/cache/compiler is not writable. [ORB-11259]
+# Opt-in compiler cache for worker sandboxes. The wrapper execs rustc unchanged
+# outside a sandbox, and when sccache is missing from $CARGO_HOME/bin or
+# $HOME/.orbit/cache/compiler is not writable. [ORB-11259]
 # Do not point workers at a shared CARGO_TARGET_DIR.
 # The wrapper is a bash script, so native Windows builds must set
 # CARGO_BUILD_RUSTC_WRAPPER="" (docs/runbooks/RB-05-compiler-cache.md#windows).

@@ -3,6 +3,8 @@
 //! anchored at the active worktree where one applies, with Orbit runtime
 //! stores and provider state roots granted around the policy's own rules.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod host_cache;
 #[cfg(target_os = "linux")]
 mod provider_state;
 mod resolve;

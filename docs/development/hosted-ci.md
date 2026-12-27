@@ -467,7 +467,7 @@ Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull
 Hosted CI keeps no shared compiler-object cache:
 
 - `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
-- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, using a fresh runner-local cache that nothing restores or saves.
+- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, which keeps its cache in a temporary folder.
 - `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
 
 ### Workspace output cache in Test build

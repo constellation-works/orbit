@@ -293,12 +293,8 @@ resolve_sccache() {
     printf '%s\n' "$WORKDIR/bin/sccache"
     return 0
   fi
-  if [[ -x "${HOME:-}/.orbit/cache/bin/sccache" ]]; then
-    printf '%s\n' "$HOME/.orbit/cache/bin/sccache"
-    return 0
-  fi
-  if command -v sccache >/dev/null 2>&1; then
-    command -v sccache
+  if [[ -x "${CARGO_HOME:-${HOME:-}/.cargo}/bin/sccache" ]]; then
+    printf '%s\n' "${CARGO_HOME:-${HOME:-}/.cargo}/bin/sccache"
     return 0
   fi
   return 1
