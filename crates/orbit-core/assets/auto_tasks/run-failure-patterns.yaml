@@ -94,7 +94,10 @@ template:
     kept a retained branch untouched for inspection), `provider_limit_hold` (a `release`
     with `failure_class: provider`, `evidence: provider_unavailable` and recorded
     `run_evidence.root_cause.code: provider_limit`; its `accounting.reason` is `provider_limit`
-    and `accounting.counts_as_failure` is false), `policy_decision_hold` (a failed
+    and `accounting.counts_as_failure` is false), `git_object_link_hold` (a `transient` release
+    whose leaf recorded `git_object_link_escape`, an external hard link in the executor's Git
+    object store; its `accounting.reason` is `git_object_link_escape` and
+    `accounting.counts_as_failure` is false), `policy_decision_hold` (a failed
     `candidate` whose recorded `run_evidence.root_cause` is a `task_blocked_by_agent` blocker of
     kind `unresolved_policy_decision` with nonempty evidence; its `accounting.reason` is
     `unresolved_policy_decision` and `accounting.counts_as_failure` is false), `baseline_red`
