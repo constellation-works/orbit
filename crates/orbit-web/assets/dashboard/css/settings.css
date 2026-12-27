@@ -372,11 +372,6 @@
 .host-actions > .settings-btn { margin: calc(-1 * var(--space-4)) 0; }
 .host-dependents { margin: 0; padding-left: var(--space-20); color: var(--fg); font-size: var(--text-sm); }
 
-/* While the page says that its read failed (with its panel note or a readback
-   callout), a panel does not say it again: the times on the panel's rows are
-   enough. */
-#config-body:has(> .action-error[data-panel-status], > .settings-readback-status) .settings-section [data-panel-status] { display: none; }
-
 /* A phone's page is its section names. The whole head opens one, so the jump
    buttons would list the sections twice. A setting's value and where it comes
    from share a line, with the rest of the value under them. */

@@ -895,8 +895,10 @@ export function setReadFailure(body, error, options) {
 }
 
 // A page says one failed read once: of the notes on screen that give the same
-// cause, the first keeps the words. Ask again whenever a note goes, and once
-// other notes come on screen.
+// cause, the first keeps the words. A callout that names a cause with
+// `data-cause` (such as Settings's readback callout with Retry) counts as
+// stating that cause without being hidden itself. Ask again whenever a note
+// goes, and once other notes come on screen.
 let sayingOnce = false;
 export function sayReadFailuresOnce() {
   if (sayingOnce) return;
@@ -904,11 +906,14 @@ export function sayReadFailuresOnce() {
   queueMicrotask(() => {
     sayingOnce = false;
     const said = new Set();
-    for (const note of document.querySelectorAll("[data-panel-status]")) {
+    for (const note of document.querySelectorAll("[data-panel-status], [data-cause]")) {
       note.classList.remove("said-elsewhere");
       if (!note.dataset.cause || !note.getClientRects().length) continue;
-      if (said.has(note.dataset.cause)) note.classList.add("said-elsewhere");
-      else said.add(note.dataset.cause);
+      if (said.has(note.dataset.cause)) {
+        if (note.dataset.panelStatus) note.classList.add("said-elsewhere");
+      } else {
+        said.add(note.dataset.cause);
+      }
     }
   });
 }
