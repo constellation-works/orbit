@@ -15,21 +15,29 @@ pub enum PsRun {
 /// A live process that is no part of this one: not this process, its parent,
 /// or its process group. Killed and reaped on drop.
 #[cfg(unix)]
-pub struct UnrelatedProcess(std::process::Child);
+pub struct UnrelatedProcess {
+    child: std::process::Child,
+    watchdog: Option<super::orphan_watchdog::OrphanWatchdog>,
+}
 
 #[cfg(unix)]
 impl UnrelatedProcess {
     /// The process id to bind or present as "some other process".
     pub fn pid(&self) -> u32 {
-        self.0.id()
+        self.child.id()
     }
 }
 
 #[cfg(unix)]
 impl Drop for UnrelatedProcess {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        // Keep the unreaped child reserving its process group until the
+        // watchdog has stood down, so it cannot signal a recycled group.
+        if let Some(watchdog) = self.watchdog.take() {
+            watchdog.disarm();
+        }
+        let _ = self.child.wait();
     }
 }
 
@@ -235,8 +243,16 @@ pub fn spawn_unrelated_process() -> UnrelatedProcess {
 
     let mut command = std::process::Command::new("sleep");
     command.arg("600").process_group(0);
-    let child = command
+    let mut child = command
         .spawn()
         .unwrap_or_else(|error| panic!("spawn an unrelated process: {error}"));
-    UnrelatedProcess(child)
+    let Some(watchdog) = super::orphan_watchdog::OrphanWatchdog::arm(child.id()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("spawn an unrelated process watchdog");
+    };
+    UnrelatedProcess {
+        child,
+        watchdog: Some(watchdog),
+    }
 }
