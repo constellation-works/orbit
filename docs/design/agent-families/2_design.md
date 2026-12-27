@@ -4,7 +4,7 @@ type: design
 title: "Agent Families — Design"
 owner: human
 created_date: 2026-05-15
-updated_date: 2026-12-19
+updated_date: 2026-12-27
 last_validated: 2026-10-29
 status: Draft
 feature: agent-families
@@ -27,7 +27,7 @@ Adding a family is still a cross-cutting change: executor assets, sandbox behavi
 
 ## 2. Crew Registry
 
-Workspace config defines one concrete agent assignment under each agent `[crews.<name>]`: flat `model` and `provider` fields, with optional `effort`. A table with `kind = "human"` instead names an operator and accepts only `description` and `tags` alongside `kind`; agent dispatch refuses a human crew. A rendered activity input may select a named agent `crew`; without one, dispatch uses the run's resolved crew. Activity and job schemas reject the retired `role` key.
+Workspace config defines one concrete agent assignment under each agent `[crews.<name>]`: flat `model` and `provider` fields, with optional `effort`. A table with `kind = "human"` instead names an operator and accepts only `description` and `tags` alongside `kind`; agent dispatch refuses a human crew. A rendered activity input may select a named agent `crew` or a configured pool through `crew_config_key` (a `workflow.purpose_crews.<purpose>`, `workflow.<tier>_complexity_crews`, or final-recovery pool); a named `crew` beats the pool key, and without either, dispatch uses the run's resolved crew. Activity and job schemas reject the retired `role` key.
 
 `crates/orbit-config/src/raw.rs` owns the TOML shape, and `crates/orbit-config/src/resolved/crew.rs` materializes it into `Crew` values from `orbit-types`. Runtime loading rejects incomplete crews, retired `planner`/`implementer`/`reviewer` role sub-tables ([ORB-10620]) with guidance to write flat `model` and `provider` fields, and `[workflow].default_crew` values that do not name a defined crew. A retired `backend` key is accepted only as inert `cli` or rejected with migration guidance.
 
@@ -36,7 +36,7 @@ The built-in crew registry includes model-named crews for Claude (`opus`, `sonne
 [ORB-23821] pinned the built-in `fable` model to `claude-fable-5-2` and seeded it
 in the xhard pool. Existing workspace crews and pools are not rewritten.
 
-There is no system crew lane [ORB-15663]. System work draws from `[workflow].purpose_crews.<purpose>` pools; `orbit init` writes the purpose pools as fixed lists filtered to the enabled crews, omitting a pool left empty (see [what `orbit init` seeds](../../config/03-workflow.md#what-orbit-init-seeds)), so editing complexity pools later does not move them. When an earlier or unseeded route applies without an explicit purpose pool, Orbit's own work draws from the four `[workflow].*_complexity_crews` pools: auto-task templates by their complexity, the task pilot from `low`, and step-failure and PR conflict recovery from `medium`, falling back to `default_crew` when the pool is empty. The registry defines no built-in `system` crew and aliases nothing onto that name; `workflow.system_crew` loads for one release as an ignored, deprecated key, and a template or job still naming `crew: system` resolves through the pools with a warning. A user-authored `[crews.system]` table is an ordinary crew. Init seeds those pools from the detected families (see [what `orbit init` seeds](../../config/03-workflow.md#what-orbit-init-seeds)); families with no pool rule leave them empty. It does not seed `qa`; the legacy `qa` name remains loadable for existing user-authored configuration. With no supported provider CLI, initialization writes every crew disabled and no default crew, so dispatch refuses until an operator enables one.
+There is no system crew lane [ORB-15663]. System work draws from `[workflow].purpose_crews.<purpose>` pools; `orbit init` writes the purpose pools as fixed lists filtered to the enabled crews, omitting a pool left empty — except `final_recovery`, which it writes as `[]` ([ORB-22802]), turning final recovery off so it never falls back to a crew this host does not run (see [what `orbit init` seeds](../../config/03-workflow.md#what-orbit-init-seeds)) — so editing complexity pools later does not move them. When an earlier or unseeded route applies without an explicit purpose pool, Orbit's own work draws from the four `[workflow].*_complexity_crews` pools: auto-task templates by their complexity, the task pilot from `low`, and step-failure and PR conflict recovery from `medium`, falling back to `default_crew` when the pool is empty. The registry defines no built-in `system` crew and aliases nothing onto that name; `workflow.system_crew` loads for one release as an ignored, deprecated key, and a template or job still naming `crew: system` resolves through the pools with a warning. A user-authored `[crews.system]` table is an ordinary crew. Init seeds those pools from the detected families (see [what `orbit init` seeds](../../config/03-workflow.md#what-orbit-init-seeds)); families with no pool rule leave them empty. It does not seed `qa`; the legacy `qa` name remains loadable for existing user-authored configuration. With no supported provider CLI, initialization writes every crew disabled and no default crew, so dispatch refuses until an operator enables one.
 
 A crew's `enabled` flag (default `true`, so configs without it resolve unchanged) keeps the crew listed but removes it from execution: complexity and purpose pools skip it, and a pool with no enabled member falls through to `default_crew` like an empty pool. A task whose stored crew was assigned from one of those pools, including a pool member later recorded as the task's `crew`, is drawn again from the pool's remaining enabled members. An explicit crew outside those pools, an explicit run or activity crew, or `default_crew` that resolves to a disabled crew refuses dispatch with an error naming the crew and `orbit config set crews.<name>.enabled true`; there is no substitution onto a crew the pool did not name. A drain skips only that task and continues. Config load still succeeds with a lane pointing at a disabled crew, and `orbit doctor` warns about it. Read-only surfaces (task show, the dashboard, preparation fingerprints) resolve disabled crews without refusing.
 
@@ -52,7 +52,7 @@ The precedence chain is:
 2. `Task.crew`
 3. `[workflow].default_crew`
 
-This chain resolves the run crew. At activity dispatch there is one additional, explicit authoring choice: a rendered `crew` input selects a different named crew for that activity. With no such input, the run crew is the fallback. No role-keyed lookup participates in either selection ([ORB-10622] removed activity roles).
+This chain resolves the run crew. At activity dispatch there are two additional, explicit authoring choices, in order: a rendered `crew` input selects a different named crew for that activity, and a `crew_config_key` input selects a crew from the purpose, complexity, or final-recovery pool it names. With neither input, the run crew is the fallback. No role-keyed lookup participates in either selection ([ORB-10622] removed activity roles; [ORB-13897] added pool-based activity selection).
 
 `orbit.task.show` surfaces the stored task crew and a crew projection when one is available. For a local task run, its persisted `resolved_crew` and `crew_model` pair takes precedence; otherwise the current registry resolves `task.crew` or the workspace default. If there is no persisted local run pair and the current registry cannot resolve that crew selection, the readout preserves any stored `crew`, omits `resolved_crew` and `crew_model`, and includes `crew_unresolved` as a non-fatal warning [ORB-10968]. Listing, the global id lookup and the dashboard's task detail follow the same contract, because `orbit task show --json`, `orbit.task.show` and `GET /api/tasks/:id` serve one shared show record (`task_show_json`: `task_record_json` plus `next_step` and `final_recovery` when they apply, over the base `task_base_json`); dashboard list rows are the one named exception, resolving crew from the registry alone (a crew the registry no longer configures shows the default there, and `crew_unresolved` is never reported); `orbit.task.update` transitions to `in_progress` and dispatch still resolve strictly and fail with the crew-validation error.
 
@@ -68,7 +68,9 @@ Legacy records without crew fields still deserialize because the run-record fiel
 
 Crew names are workspace-local strings. Renaming or deleting a crew leaves a task naming the old one unable to *run* here, though it stays readable and existing run records keep the resolved model strings.
 
-An activity-specific crew is carried in rendered input rather than persisted as separate per-step routing metadata. Authors must ensure that input is visible in the job asset when a step intentionally differs from its run.
+An activity-specific crew selection is authored in rendered input — a named `crew` or a `crew_config_key` pool — and that input is the routing decision made before dispatch. It is not, by itself, evidence of which crew ran. Authors must ensure that input is visible in the job asset when a step intentionally differs from its run.
+
+Run records keep the two facts separate. `orbit run show` projects each completed invocation's execution identity under `activity_provenance` (and `agent_executions`), including its crew [ORB-20307]; the CLI and MCP surfaces share that recorded crew. When no invocation evidence has been observed for an activity, `activity_provenance` lists it with empty `invocations` and `actual_status` `not_started` or `unavailable`, and its crew is not filled in from the authored input or the run's resolved crew — a requested route is never presented as recorded execution. A recorded invocation with no crew identity reports `crew: null`.
 
 ## Task References
 
@@ -82,8 +84,11 @@ An activity-specific crew is carried in rendered input rather than persisted as 
 - [ORB-10968] — Keep task.show readable when a stored crew is unavailable.
 - [ORB-11299] — Replace the default Gemini CLI executor with Antigravity CLI and migrate legacy configurations.
 - [ORB-13016] — Stop deterministic job runs from recording a resolved crew or model.
+- [ORB-13897] — Routed activity crew selection through configured pools (`crew_config_key`).
 - [ORB-15663] — Retire workflow.system_crew and route system work through the complexity pools.
 - [ORB-17620] — added Muse to the canonical family registry and provenance validators.
+- [ORB-20307] — Recorded the per-invocation crew in run projections (`activity_provenance`).
+- [ORB-22802] — Seeded an empty `final_recovery` purpose pool as `[]` to disable final recovery.
 - [ORB-23821] — pinned the built-in Fable crew and seeded it in the xhard pool.
 - [ORB-24589] — shared the model-prefix inference table without changing public behavior.
 - [ORB-24739] — corrected the current family API description after dead-helper removal.
