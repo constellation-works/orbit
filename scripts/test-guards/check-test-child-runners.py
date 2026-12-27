@@ -8,6 +8,9 @@ env!("CARGO_BIN_EXE_*") and waits with .output(), .status(), .spawn(),
 instead. Passing that command to run_child_test or run_child_test_within
 has no raw wait, so it is clean.
 
+A reassignment inside a branch or loop may not run, so a binding that any path
+leaves as a re-exec stays one after the paths meet.
+
 scripts/test-guards/test-child-runner-allowlist.json baselines sites that already do
 this. Each entry needs a reason. An entry that no longer matches a site
 fails, so exceptions are removed as sites migrate and are not left behind.
@@ -34,6 +37,10 @@ PATH_WRAPPERS = {("Path", "new"), ("PathBuf", "from"), ("OsStr", "new"), ("OsStr
 OPENERS = {"(", "[", "{"}
 CLOSERS = {")", "]", "}"}
 CLOSER_OF = {"(": ")", "[": "]", "{": "}"}
+# A block followed by one of these is an operand of a condition, not its body.
+CONDITION_OPERATORS = {".", "==", "!=", "<", ">", "<=", ">=", "&&", "||"}
+# Where paths meet, the higher rank wins; every other kind ranks zero.
+KIND_RANK = {"command": 2, "exe": 1}
 
 
 class Token:
@@ -688,6 +695,75 @@ def simple_assignment(tokens, name_index, scan_start, end):
     return token.text, expr_start, expr_end, next_index
 
 
+def top_level(tokens, start, end, text):
+    """Return the index of the first ungrouped text in the range, or end."""
+    cursor = start
+    while cursor < end and tokens[cursor].text != text:
+        if tokens[cursor].text in OPENERS:
+            cursor = skip_group(tokens, cursor, end) or end
+        else:
+            cursor += 1
+    return cursor
+
+
+def block_after(tokens, keyword_index, end):
+    """Return (open, after) for the block the keyword governs, or None without one."""
+    cursor = keyword_index + 1
+    in_pattern = False
+    while cursor < end:
+        text = tokens[cursor].text
+        if text == "let":
+            in_pattern = True
+        elif text == "match":
+            # A match scrutinee or operand owns the next block.
+            inner = block_after(tokens, cursor, end)
+            if inner is None:
+                return None
+            cursor = inner[1]
+            continue
+        elif text == "=":
+            in_pattern = False
+        elif text in OPENERS:
+            after = skip_group(tokens, cursor, end)
+            if after is None:
+                return None
+            if (
+                text == "{"
+                and not in_pattern
+                and tokens[cursor - 1].text != "unsafe"
+                and (after >= end or tokens[after].text not in CONDITION_OPERATORS)
+            ):
+                return cursor, after
+            cursor = after
+            continue
+        elif text in CLOSERS or text in (";", "=>"):
+            # A match guard or macro `if` has no block of its own.
+            return None
+        cursor += 1
+    return None
+
+
+def arm_body(tokens, start, end):
+    """Return (body end, next arm) for the match arm body at start."""
+    if start < end and tokens[start].text == "{":
+        after = skip_group(tokens, start, end)
+        if after is not None and (after >= end or tokens[after].text not in (".", "?")):
+            return after, after + (after < end and tokens[after].text == ",")
+    comma = top_level(tokens, start, end, ",")
+    return comma, comma + 1
+
+
+def join_paths(paths):
+    """Merge the scope stacks that reach one point from different paths."""
+    joined = [dict(scope) for scope in paths[0]]
+    for path in paths[1:]:
+        for scope, other in zip(joined, path):
+            for name, kind in other.items():
+                if KIND_RANK.get(kind, 0) >= KIND_RANK.get(scope.get(name), 0):
+                    scope[name] = kind
+    return joined
+
+
 class Scanner:
     def __init__(self, tokens, command_names, base_bindings):
         self.tokens = tokens
@@ -706,7 +782,8 @@ class Scanner:
             if name in scope:
                 scope[name] = kind
                 return
-        self.scopes[-1][name] = kind
+        # Parameters and `let name;` are untracked; keep them past the block.
+        self.scopes[0][name] = kind
 
     def visible_exe(self):
         names = set()
@@ -719,6 +796,88 @@ class Scanner:
                 if kind == "exe":
                     names.add(name)
         return names
+
+    def fork(self, start, end, nested):
+        """Scan a path that may not run: return its exit scopes, keep the entry ones."""
+        entry = [dict(scope) for scope in self.scopes]
+        self.scan(start, end, nested)
+        leaving, self.scopes = self.scopes, entry
+        return leaving
+
+    def branch(self, index, end, nested):
+        """Scan the control flow starting at index; return the index after it, or None."""
+        tokens = self.tokens
+        keyword = tokens[index].text
+        if keyword == "if":
+            return self.if_chain(index, end, nested)
+        if keyword == "match":
+            return self.match_arms(index, end, nested)
+        if keyword not in ("while", "for", "loop", "else"):
+            return None
+        # `for<'a>` is a bound, not a loop.
+        if keyword == "for" and index + 1 < end and tokens[index + 1].text == "<":
+            return None
+        body = block_after(tokens, index, end)
+        if body is None:
+            return None
+        opening, after = body
+        # Names bound by the header shadow only inside the body.
+        self.scopes.append({})
+        self.scan(index + 1, opening, nested)
+        ran = self.fork(opening, after, nested)
+        self.scopes = join_paths([self.scopes, ran])[:-1]
+        return after
+
+    def if_chain(self, index, end, nested):
+        tokens = self.tokens
+        cursor = index
+        body = block_after(tokens, cursor, end)
+        if body is None:
+            return None
+        exits = []
+        while body is not None:
+            opening, after = body
+            self.scopes.append({})
+            self.scan(cursor + 1, opening, nested)
+            exits.append(self.fork(opening, after, nested)[:-1])
+            self.scopes.pop()
+            cursor = after
+            body = None
+            if cursor + 1 >= end or tokens[cursor].text != "else":
+                break
+            if tokens[cursor + 1].text == "if":
+                cursor += 1
+                body = block_after(tokens, cursor, end)
+            elif tokens[cursor + 1].text == "{":
+                after = skip_group(tokens, cursor + 1, end)
+                if after is not None:
+                    # With a final else, one of the blocks always runs.
+                    exits.append(self.fork(cursor + 1, after, nested))
+                    self.scopes = join_paths(exits)
+                    return after
+        self.scopes = join_paths([self.scopes, *exits])
+        return cursor
+
+    def match_arms(self, index, end, nested):
+        tokens = self.tokens
+        body = block_after(tokens, index, end)
+        if body is None:
+            return None
+        opening, after = body
+        self.scan(index + 1, opening, nested)
+        exits = []
+        cursor = opening + 1
+        close = after - 1
+        while cursor < close:
+            arrow = top_level(tokens, cursor, close, "=>")
+            self.scan(cursor, arrow, nested)  # The pattern and any guard.
+            if arrow == close:
+                break
+            body_end, cursor = arm_body(tokens, arrow + 1, close)
+            exits.append(self.fork(arrow + 1, body_end, nested))
+        if exits:
+            self.scopes = join_paths(exits)
+        return after
 
     def scan(self, start, end, nested):
         index = start
@@ -736,6 +895,10 @@ class Scanner:
                 if len(self.scopes) > 1:
                     self.scopes.pop()
                 index += 1
+                continue
+            branched = self.branch(index, end, nested)
+            if branched is not None:
+                index = branched
                 continue
             if text in ("let", "const", "static"):
                 bound = simple_binding(self.tokens, index, end)
