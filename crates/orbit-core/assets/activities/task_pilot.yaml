@@ -1080,9 +1080,11 @@ spec:
       permitted edits and authority boundaries. Derive these rules from that
       workspace, never from Orbit-specific ownership assumptions. Selectors
       alone neither forbid a needed companion edit nor grant a reserved edit.
-      Walk direct and transitive `dependencies` and `blocked_by` predecessors,
-      visiting each task once with `orbit.task.show` and inspecting its
-      description, criteria, plan, selectors, status and own predecessors.
+      Walk direct and transitive predecessors, visiting each task once with
+      `orbit.task.show` and inspecting its description, criteria, plan,
+      selectors, status and own predecessors. Read `blocked_by` predecessors
+      through `dependencies`, `resolved_dependencies` or `relations`;
+      `blocked_by` is a relation type, never a `fields` selector.
       A title or a generic dependency edge is not evidence that its scope adds
       the exact missing contract. A completed dependency whose
       contract is still absent from the pinned source does not cover the gap.
@@ -1112,10 +1114,10 @@ spec:
     - **Contract contradiction.** When a criterion names a command, key,
       behaviour or contract that is absent or contrary at the pinned
       revision — the criterion cannot be met as written without weakening
-      it — first check the direct and transitive `dependencies` and
-      `blocked_by` predecessors described above. If an unfinished predecessor
-      explicitly supplies the missing target, let the dependency gate execution
-      and do not report its absence as a conflict or footprint evidence gap.
+      it — first check the direct and transitive predecessors described above.
+      If an unfinished predecessor explicitly supplies the missing target, let
+      the dependency gate execution and do not report its absence as a conflict
+      or footprint evidence gap.
       Otherwise add `{"criterion":N,"evidence":"..."}` to `contract_conflicts`,
       citing the pinned contract (`path:line` at the revision, the checked
       schema, or the governing guide rule) and what the criterion requires
