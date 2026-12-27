@@ -206,7 +206,6 @@ export function placeholdAgentsAggregate() {
   resetView();
   renderPanelPlaceholder(BODY_ID);
   syncRankChrome();
-  syncTierControl();
   const count = $(COUNT_ID);
   if (count) count.textContent = "—";
   for (const each of AGENT_ROLES) setRoleCount(each, null);
@@ -392,6 +391,7 @@ function syncRankChrome() {
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
   syncReviewsSelector();
+  syncTierControl();
   syncChoicesFold();
 }
 
@@ -874,7 +874,6 @@ function contributionLabel(value) {
 
 function render() {
   syncRankChrome();
-  syncTierControl();
   const body = $(BODY_ID);
   if (!body || !scorecard) return;
   const ranking = rows();
