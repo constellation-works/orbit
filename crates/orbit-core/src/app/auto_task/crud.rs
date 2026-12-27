@@ -190,7 +190,7 @@ pub(crate) fn write_new_auto_task(
         admit_schedule(&params.schedule)?;
         params.template.required_tools = normalize_required_tools(params.template.required_tools);
         let now = chrono::Utc::now().to_rfc3339();
-        let actor = write_actor(rt.base())?;
+        let actor = write_actor(rt.base());
         let definition = AutoTaskDefinition {
             schema_version: AUTO_TASK_SCHEMA_VERSION,
             name: params.name,
@@ -357,7 +357,7 @@ pub(super) fn auto_task_update_with_fork(
             ));
         }
         let consumer = consumer_key(rt.stored(), "auto-task", name)?;
-        let actor = write_actor(rt.base())?;
+        let actor = write_actor(rt.base());
         orbit_automation::delivery::waive(
             &rt.stored().sqlite_store()?,
             &consumer,
@@ -680,7 +680,7 @@ pub(super) fn try_edit_auto_task_with_fork(
         let mut definition = require_validated_auto_task(rt.base(), name)?;
         let before = definition.clone();
         edit(&mut definition)?;
-        definition.updated_by = Some(write_actor(rt.base())?);
+        definition.updated_by = Some(write_actor(rt.base()));
         definition.updated_at = chrono::Utc::now().to_rfc3339();
         validate_auto_task(rt, &definition)?;
         refuse_condition_enable_storm(rt, Some(&before), &definition)?;
@@ -773,8 +773,10 @@ pub(super) fn write_auto_task(
     })
 }
 
-fn write_actor(runtime: &Base) -> Result<String, OrbitError> {
-    runtime.actor().resolve_write_label(None, None)
+fn write_actor(runtime: &Base) -> String {
+    task::record_actor::write_provenance(runtime.actor_label())
+        .actor
+        .map_or_else(|| runtime.actor_label().to_owned(), |actor| actor.label)
 }
 
 /// A lookup may name only one definition stem. Absolute paths, `..`, and
