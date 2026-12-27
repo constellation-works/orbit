@@ -1045,7 +1045,10 @@ Any other write to a protected task is refused with `active execution claim requ
 claim-scoped mutation`, naming the task and the claiming run. The one exception is a human
 operator's comment: a write through `orbit task update <id> --comment` or the dashboard comment
 path whose only effect is appending one comment. Orbit-core classifies it as an operator write
-from the entry point's authority; the store re-checks that the write appends exactly one comment
+from the entry point's authority: the command's resolved caller, or the dashboard's operator
+session (`orbit web serve --operator`). The label a comment carries grants nothing, so a comment
+from a dashboard without that session, or from a command nothing identifies, is refused like any
+other write. The store re-checks that the write appends exactly one comment
 and changes nothing else, inside the same fence. The comment joins the owner's comment log, so the
 claimed leaf's steering gate sees it ([mid-run steering](../mid-run-steering/2_design.md)), and
 the write changes no status, field, relation, tag, crew, footprint, artifact, creation grant or

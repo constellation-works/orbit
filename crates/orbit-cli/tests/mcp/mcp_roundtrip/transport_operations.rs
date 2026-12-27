@@ -2024,7 +2024,11 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
         .expect("the workspace's delivery branch")
         .to_string();
-    workspace.run_ok(&["task", "update", &id, "--status", "review", "--force"]);
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["task", "update", &id, "--status", "review", "--force"]),
+    );
     let answer = workspace.home.join("gh-pr-895.json");
     let pull_request = |base: &str| {
         json!({

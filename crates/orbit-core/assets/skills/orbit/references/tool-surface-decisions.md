@@ -149,8 +149,8 @@ label across sessions, and 5 per MCP session (raises with no session skip it). P
 a cap, or on a task that is not a human crew's, the call is refused and no new
 request is created; answering a request frees its slot.
 
-Answering stays the operator's (`orbit decision answer`, the dashboard or a
-registered channel), except for a resident cycle granted `answer_triage` on a
+Answering stays the operator's (`orbit decision answer`, a dashboard with an
+operator session or a registered channel), except for a resident cycle granted `answer_triage` on a
 low-risk, reversible final-recovery triage request, and except when the
 request's `topic` names a `file/rule` or a rule id that is in exactly one
 decision file, a current corpus rule the operator marked `auto`, with an option

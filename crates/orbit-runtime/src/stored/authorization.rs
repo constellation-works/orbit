@@ -31,6 +31,7 @@ use orbit_types::workflow::RESIDENT_CYCLE_JOB;
 
 use crate::base::policy::{
     OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID,
+    caller_envelope,
 };
 use crate::stored::Stored;
 
@@ -48,7 +49,7 @@ impl Stored {
                 "'{operation_id}' is missing from the governed operation registry"
             ))
         })?;
-        let envelope = CallerEnvelope::from_process_env(self.base().env(), session_context);
+        let envelope = caller_envelope(self.base().env(), session_context);
         let caller = CallerCapabilities::resolve(&envelope);
         self.decide_with_envelope(operation, envelope)?;
 
@@ -324,7 +325,7 @@ impl Stored {
     ) -> Result<(), OrbitError> {
         self.decide_with_envelope(
             operation,
-            CallerEnvelope::from_process_env(self.base().env(), session_context),
+            caller_envelope(self.base().env(), session_context),
         )
     }
 }

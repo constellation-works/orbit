@@ -4,7 +4,7 @@
 //! their input and render the result.
 //!
 //! Internal callers keep the permissive writes ([`super::add::add_task`],
-//! [`crate::app::task::update_task_with_identity`]): task-pilot apply, automation
+//! `crate::app::task::update_task`): task-pilot apply, automation
 //! seeding and runtime host updates legitimately record targets a task is
 //! about to create, and they have no one to warn.
 
@@ -14,6 +14,7 @@ use orbit_types::task::{
     RegressionClassification, SeveritySource, Task, TaskRelation, TaskRelationType, TaskStatus,
     backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
 };
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
@@ -121,13 +122,34 @@ pub enum TaskUpdateAuthority {
     Forced,
 }
 
-/// Who an update names as its writer: the agent and model, when known.
+/// Who makes an update: the agent and model it names, when known, and
+/// whether its surface proved the caller to be the operator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct TaskUpdateIdentity {
+pub struct TaskUpdateIdentity {
     /// The writing agent.
     pub agent: Option<String>,
     /// The writing model.
     pub model: Option<String>,
+    /// The surface resolved its caller to an unconfined operator. An update
+    /// that names nobody is not an operator's for that reason alone.
+    pub operator: bool,
+}
+
+impl TaskUpdateIdentity {
+    /// The identity of a write this process makes for its own caller.
+    pub(crate) fn of_process(rt: &Run, agent: Option<String>, model: Option<String>) -> Self {
+        Self {
+            agent,
+            model,
+            operator: rt.base().is_operator_write(&ToolSessionContext::default()),
+        }
+    }
+
+    /// Whether the write is an operator's: a proven one that names no agent
+    /// and no model.
+    pub(crate) fn is_operator(&self) -> bool {
+        self.operator && self.agent.is_none() && self.model.is_none()
+    }
 }
 
 /// Create a task for an operator or agent surface.
@@ -215,7 +237,9 @@ pub(crate) fn add_task_screened_guarded(
     })
 }
 
-/// Update a task for an operator or agent surface, under `authority`.
+/// A fixture's screened update under `authority`: the operator's, unless it
+/// names an agent or a model.
+#[cfg(feature = "test-support")]
 pub fn update_task_screened(
     rt: &Run,
     id: &str,
@@ -231,7 +255,11 @@ pub fn update_task_screened(
         params,
         screen,
         authority,
-        TaskUpdateIdentity { agent, model },
+        TaskUpdateIdentity {
+            agent,
+            model,
+            operator: true,
+        },
         None,
     )
 }
@@ -246,15 +274,13 @@ pub(crate) fn update_task_screened_with_note(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
-    let TaskUpdateIdentity { agent, model } = identity;
     write_screened_update(rt, id, params, screen, false, |params| match authority {
         TaskUpdateAuthority::Lifecycle => {
             super::update::update_task_with_identity_and_note_applied(
                 rt,
                 id,
                 params,
-                agent,
-                model,
+                identity,
                 status_note,
             )
         }
@@ -263,8 +289,7 @@ pub(crate) fn update_task_screened_with_note(
                 rt,
                 id,
                 params,
-                agent,
-                model,
+                identity,
                 status_note,
             )
         }
@@ -278,13 +303,12 @@ pub(crate) fn update_task_screened_for_tool(
     id: &str,
     params: TaskUpdateParams,
     screen: &TaskWriteScreen,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
     note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
     write_screened_update(rt, id, params, screen, true, |params| {
-        task::update_task_with_owner(rt, id, params, agent, model, note, owner)
+        task::update_task_with_owner(rt, id, params, identity, note, owner)
     })
 }
 
@@ -296,10 +320,10 @@ pub(crate) fn start_task_screened(
     params: TaskUpdateParams,
     screen: &TaskWriteScreen,
     note: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
+    let operator = identity.is_operator();
     write_screened_update(rt, id, params, screen, true, |params| {
         task::start_task_with_identity_and_crew(
             rt,
@@ -307,8 +331,9 @@ pub(crate) fn start_task_screened(
             super::TaskStartRequest {
                 note,
                 comment: params.comment.clone(),
-                agent,
-                model,
+                agent: identity.agent,
+                model: identity.model,
+                operator,
                 crew_override: params.crew.clone().flatten(),
                 plan: params.plan.clone(),
                 field_edits: params,
@@ -330,11 +355,10 @@ pub fn approve_task_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, agent, model)?;
+    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
@@ -344,11 +368,10 @@ pub(crate) fn approve_task_dashboard_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_for_dashboard(rt, id, note, comment, agent, model)?;
+    let task = task::approve_task_for_dashboard(rt, id, note, comment, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 

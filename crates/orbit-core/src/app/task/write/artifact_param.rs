@@ -26,11 +26,12 @@ use crate::app::task::{
     AssembledTaskUpdate, TaskToolUpdateCaller, TaskUpdateCaller, TaskUpdateInput, TaskUpdateParams,
 };
 use crate::app::task::{
-    ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskWriteResponsePolicy,
-    screened_task_write_response_json,
+    ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
+    TaskWriteResponsePolicy, screened_task_write_response_json,
 };
 use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
 use crate::runtime::Run;
+use crate::runtime::context::ActorKind;
 
 #[cfg(feature = "test-support")]
 type ArtifactPutAfterWriteHook = Box<dyn FnOnce()>;
@@ -73,8 +74,10 @@ pub(in crate::app::task) fn artifact_put(
     // screened lifecycle write as `task update --artifact`. A transport or
     // worker call keeps the owner-aware tool path even on a human host.
     // The shared writer classifier still refuses agent identities/envelopes;
-    // labels, omitted models and operator overrides cannot erase them.
+    // labels, omitted models and operator overrides cannot erase them. The
+    // capability alone names nobody, so the process must be a person's too.
     let native_operator = operator
+        && runtime.base().actor().kind == ActorKind::Human
         && !runtime.base().environment().agent_context_declared
         && caller.session_context.transport.is_none()
         && caller.session_context.worker_invocation.is_none();
@@ -84,26 +87,23 @@ pub(in crate::app::task) fn artifact_put(
         false,
         caller.reservation_owner,
     );
+    let identity = TaskUpdateIdentity {
+        agent: caller.agent,
+        model: caller.model,
+        operator,
+    };
     let written = if native_operator {
-        task::update_task_screened(
+        task::update_task_screened_with_note(
             runtime,
             &id,
             params,
             &screen,
             TaskUpdateAuthority::Lifecycle,
-            caller.agent,
-            caller.model,
-        )?
-    } else {
-        task::update_task_screened_for_tool(
-            runtime,
-            &id,
-            params,
-            &screen,
-            caller.agent,
-            caller.model,
+            identity,
             None,
         )?
+    } else {
+        task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, None)?
     };
     #[cfg(feature = "test-support")]
     run_artifact_put_after_write_hook();

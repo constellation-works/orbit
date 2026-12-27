@@ -311,6 +311,13 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         orbit_common::OrbitError::AuthorizationDenied(denial) => {
             authorization_denied(*denial)
         }
+        // The caller is not allowed to ask for this; the server did not fail.
+        error @ (orbit_common::OrbitError::CapabilityDenied(_)
+        | orbit_common::OrbitError::PolicyDenied(_)) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": error.to_string(), "code": error.wire_code()})),
+        )
+            .into_response(),
         orbit_common::OrbitError::DecisionRefused { code, message } => {
             let status = if code == orbit_common::DecisionRefusalCode::RequestNotFound {
                 StatusCode::NOT_FOUND

@@ -1517,7 +1517,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         "an open action is not wedged"
     );
 
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
     ]);
 

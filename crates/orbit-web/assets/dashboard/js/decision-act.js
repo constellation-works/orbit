@@ -17,7 +17,7 @@
 // carries one, and a ballot is never shown. After the press, each act's row says how its call ended, with a
 // script act's run and output and a line's exit code, the run linked.
 
-import { bindRunLink, el } from './common.js';
+import { bindRunLink, el, pinnedInfoHint } from './common.js';
 
 function answers(request) {
   return Array.isArray(request?.answers) ? request.answers : [];
@@ -25,6 +25,19 @@ function answers(request) {
 
 function actsOf(answer) {
   return Array.isArray(answer?.acts) ? answer.acts : [];
+}
+
+// Why this session cannot answer `request`, or "" when it can. The request's
+// own read carries the owner's verdict.
+export function answerRefusal(request) {
+  const capability = request?.capabilities?.decision_answer;
+  if (!capability || capability.authorized === true) return "";
+  return capability.reason || "Answering requires the operator session.";
+}
+
+// Shown once above the disabled answers, its reason behind the info icon.
+export function answerReadOnlyNote(reason) {
+  return el("div", { class: "decision-read-only" }, ["Read-only", pinnedInfoHint(reason)]);
 }
 
 // Whether any option of `request` carries an act.

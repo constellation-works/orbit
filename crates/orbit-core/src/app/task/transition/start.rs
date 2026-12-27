@@ -20,6 +20,9 @@ pub struct TaskStartRequest {
     pub agent: Option<String>,
     /// The writing model.
     pub model: Option<String>,
+    /// The surface proved the caller to be an operator who names no agent
+    /// and no model. Any other caller is held to an agent's field rules.
+    pub operator: bool,
     /// The crew to start under in place of the resolved one.
     pub crew_override: Option<String>,
     /// The plan recorded with the start.
@@ -59,6 +62,7 @@ pub fn start_task_with_identity_and_crew(
         comment,
         agent,
         model,
+        operator,
         crew_override,
         plan,
         field_edits,
@@ -136,10 +140,11 @@ pub fn start_task_with_identity_and_crew(
                 admit_task_artifact(rt, &task, artifact)?;
             }
             // A start has no operator-decision grant. An attributed agent or
-            // model, or an agent envelope, still cannot add a light-delivery
-            // tag on the way into `in-progress` [ORB-16872].
+            // model, an agent envelope or an unproven caller still cannot add
+            // a light-delivery tag on the way into `in-progress` [ORB-16872].
             let writer = task_field_writer(
                 false,
+                !operator,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
                 effective_label.as_str(),

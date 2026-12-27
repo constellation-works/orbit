@@ -162,6 +162,6 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
         let mut argv = vec!["task", "update", cli_task.as_str()];
         argv.extend(args);
         argv.push("--json");
-        assert_eq!(fixture.json(&argv)["status"], expected);
+        assert_eq!(fixture.json_as_operator(&argv)["status"], expected);
     }
 }

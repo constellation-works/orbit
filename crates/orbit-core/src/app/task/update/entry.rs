@@ -7,9 +7,8 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::app::task::is_automation_actor;
-use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateIdentity, TaskUpdateParams};
 use crate::runtime::Run;
-use crate::runtime::context::ActorKind;
 
 /// Which lifecycle rules a status change on this write must satisfy
 /// [ORB-12245].
@@ -17,7 +16,7 @@ use crate::runtime::context::ActorKind;
 pub(super) enum StatusAuthority {
     /// In-process callers that own their own transition rules: the delivery
     /// pipeline's activities, which compare-and-set against the status they
-    /// observed, and Core use cases such as [`crate::app::task::archive_task_as_operator`].
+    /// observed, and Core use cases such as an archive.
     #[default]
     Internal,
     /// Attributed operator and agent surfaces — the CLI `task update`, the
@@ -44,6 +43,9 @@ pub(super) struct TaskUpdateContext {
     pub(super) calling_run_id: Option<String>,
     /// Trusted entrypoint authority; task/tool input cannot populate it.
     pub(super) operator_decision_authority: bool,
+    /// The write comes from a surface whose caller is not a proven operator.
+    /// It is held to an agent's rules whether or not it names one.
+    pub(super) unproven_caller: bool,
     /// Orbit's own deterministic writer: artifacts record
     /// [`ArtifactWriter::System`](orbit_types::task::ArtifactWriter::System).
     /// Only `update_task_as_system` sets it.
@@ -114,7 +116,8 @@ pub(crate) struct ValidatedTaskFieldEdits {
 pub(crate) enum TaskFieldWriter {
     /// May add `skip-review` and `skip-validation`.
     Operator,
-    /// Attributed agent or tool writer, or any writer inside an agent envelope.
+    /// Attributed agent or tool writer, any writer inside an agent envelope,
+    /// or a surface's caller that is not a proven operator.
     Agent,
     /// In-process machinery that is neither an operator nor an agent.
     Machinery,
@@ -185,6 +188,20 @@ pub(crate) fn update_task(
     super::locked::update_task_with_context(rt, id, params, TaskUpdateContext::default())
 }
 
+/// Update a task for this process's own caller, held to the lifecycle.
+pub(crate) fn update_task_for_process(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    agent: Option<String>,
+    model: Option<String>,
+) -> Result<Task, OrbitError> {
+    let identity = TaskUpdateIdentity::of_process(rt, agent, model);
+    Ok(update_task_with_identity_and_note_applied(rt, id, params, identity, None)?.task)
+}
+
+/// A fixture's update: the operator's, unless it names an agent or a model.
+#[cfg(feature = "test-support")]
 pub fn update_task_with_identity(
     rt: &Run,
     id: &str,
@@ -192,54 +209,76 @@ pub fn update_task_with_identity(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    Ok(update_task_with_identity_applied(rt, id, params, agent, model)?.task)
-}
-
-pub(in crate::app::task) fn update_task_with_identity_applied(
-    rt: &Run,
-    id: &str,
-    params: TaskUpdateParams,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<AppliedTaskUpdate, OrbitError> {
-    update_task_with_identity_and_note_applied(rt, id, params, agent, model, None)
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator: true,
+    };
+    Ok(update_task_with_identity_and_note_applied(rt, id, params, identity, None)?.task)
 }
 
 pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let operator_decision_authority =
-        agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
+    let operator = identity.is_operator();
     super::locked::update_task_applied(
         rt,
         id,
         params,
         TaskUpdateContext {
             status_note,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             status_authority: StatusAuthority::Lifecycle,
-            operator_decision_authority,
+            operator_decision_authority: operator,
+            unproven_caller: !operator,
             guard_work_start: true,
             ..Default::default()
         },
     )
 }
 
-/// Apply a dashboard-authored mutation under an explicit human label.
-/// Agent-facing callers use `update_task_with_identity`, whose provenance
+/// Apply a person's mutation under an explicit human label, as the operator:
+/// an answered decision, or a write its own governed entry point admitted.
+/// Agent-facing callers name themselves in a [`TaskUpdateIdentity`], whose provenance
 /// is validated as a canonical agent family.
 pub fn update_task_as_human(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     actor_label: String,
+) -> Result<Task, OrbitError> {
+    update_task_with_label(rt, id, params, actor_label, true)
+}
+
+/// Comment on a task from the dashboard. The comment keeps its author's label
+/// whoever sends it. The label proves nothing: what the comment decides
+/// follows `operator`, the session's own answer.
+pub(in crate::app::task) fn comment_from_dashboard(
+    rt: &Run,
+    id: &str,
+    message: String,
+    author: String,
+    operator: bool,
+) -> Result<Task, OrbitError> {
+    let params = TaskUpdateParams {
+        comment: Some(message),
+        ..Default::default()
+    };
+    update_task_with_label(rt, id, params, author, operator)
+}
+
+fn update_task_with_label(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    actor_label: String,
+    operator: bool,
 ) -> Result<Task, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     super::locked::update_task_with_context(
@@ -249,7 +288,8 @@ pub fn update_task_as_human(
         TaskUpdateContext {
             actor_override: Some(actor_label),
             status_authority: StatusAuthority::Lifecycle,
-            operator_decision_authority: true,
+            operator_decision_authority: operator,
+            unproven_caller: !operator,
             ..Default::default()
         },
     )
@@ -293,14 +333,8 @@ pub(crate) fn update_task_as_decision_automation(
     )
 }
 
-/// The human escape hatch behind `orbit task update --force`: apply the
-/// update even when the lifecycle table or local run ownership refuses
-/// the status change, and record the override in task history.
-///
-/// Only the two human surfaces reach this — the bare CLI and the
-/// dashboard's `PATCH /api/tasks/:id` with `force: true` (ORB-12445). The
-/// registered `orbit.task.update` tool refuses a `force` argument outright,
-/// so no agent can grant itself the override.
+/// [`update_task_with_identity`] past the lifecycle.
+#[cfg(feature = "test-support")]
 pub fn force_update_task_with_identity(
     rt: &Run,
     id: &str,
@@ -308,40 +342,42 @@ pub fn force_update_task_with_identity(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    Ok(force_update_task_with_identity_applied(rt, id, params, agent, model)?.task)
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator: true,
+    };
+    Ok(force_update_task_with_identity_and_note_applied(rt, id, params, identity, None)?.task)
 }
 
-pub(in crate::app::task) fn force_update_task_with_identity_applied(
-    rt: &Run,
-    id: &str,
-    params: TaskUpdateParams,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<AppliedTaskUpdate, OrbitError> {
-    force_update_task_with_identity_and_note_applied(rt, id, params, agent, model, None)
-}
-
+/// The human escape hatch behind `orbit task update --force`: apply the
+/// update even when the lifecycle table or local run ownership refuses
+/// the status change, and record the override in task history.
+///
+/// Only the two human surfaces reach this: the task command, and the
+/// dashboard's `PATCH /api/tasks/:id` with `force: true`. The registered
+/// `orbit.task.update` tool refuses a `force` argument outright, and the
+/// update refuses an `identity` that is not an operator's.
 pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let operator_decision_authority =
-        agent.is_none() && model.is_none() && rt.base().actor().kind == ActorKind::Human;
+    let operator = identity.is_operator();
     super::locked::update_task_applied(
         rt,
         id,
         params,
         TaskUpdateContext {
             status_note,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             status_authority: StatusAuthority::Forced,
-            operator_decision_authority,
+            operator_decision_authority: operator,
+            unproven_caller: !operator,
             ..Default::default()
         },
     )
@@ -375,22 +411,23 @@ pub(crate) fn update_task_with_owner(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
     status_note: Option<String>,
     owner: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
+    let unproven_caller = !identity.is_operator();
     super::locked::update_task_applied(
         rt,
         id,
         params,
         TaskUpdateContext {
             status_note,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             artifact_owner: owner,
             status_authority: StatusAuthority::Lifecycle,
+            unproven_caller,
             tool_surface: true,
             ..Default::default()
         },
@@ -440,17 +477,22 @@ pub fn update_task_from_activity(
 
 /// Classify `writer` for shared field admission.
 ///
+/// `unproven_caller` marks a surface's caller that is not a proven operator:
+/// it is held to an agent's rules, so leaving out a name gains nothing.
+///
 /// A non-empty canonical agent, or a model that names or infers an agent
 /// family, is an agent writer. A bare label such as `human` is not: trusted
 /// in-process callers store that label in the model slot without attributing
 /// an agent.
 pub(crate) fn task_field_writer(
     operator_decision_authority: bool,
+    unproven_caller: bool,
     canonical_agent: Option<&str>,
     canonical_model: Option<&str>,
     actor_label: &str,
 ) -> TaskFieldWriter {
-    if agent_context_declared(&orbit_common::Env::capture())
+    if unproven_caller
+        || agent_context_declared(&orbit_common::Env::capture())
         || attributed_agent_identity(canonical_agent, canonical_model)
     {
         TaskFieldWriter::Agent

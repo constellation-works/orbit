@@ -8,18 +8,22 @@
 //! reading `answered`. A stale answer is refused by core and changes
 //! nothing.
 
-use axum::extract::{Path, RawQuery};
+use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::task::{DashboardAction, DecisionListQuery, Outcome};
+use orbit_core::app::task::{
+    DashboardAction, DecisionListQuery, Outcome, dashboard_answer_operation,
+};
+use orbit_types::task::DecisionGate;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use super::routines::action_capability;
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
 use crate::state::run_read;
-use crate::state::{CachedWs, Ws};
+use crate::state::{CachedWs, DashboardState, Ws};
 
 /// Body of `POST /api/decisions/:id/answer`.
 #[derive(Debug, Default, Deserialize)]
@@ -146,7 +150,10 @@ pub(super) async fn list_decisions(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> 
 /// optional `task_id` names the task the caller's row showed it on; the
 /// owner verifies it and otherwise finds the request itself. This is the
 /// dashboard's explicit decision read: board rows carry only summaries.
+/// `capabilities.decision_answer` says whether this session may answer it,
+/// by the rule [`answer_decision`] enforces.
 pub(super) async fn show_decision(
+    State(state): State<DashboardState>,
     Ws(runtime): Ws,
     Path(id): Path<String>,
     RawQuery(raw): RawQuery,
@@ -163,9 +170,25 @@ pub(super) async fn show_decision(
     })
     .await
     {
-        Ok(value) => Json(value).into_response(),
+        Ok(value) => with_answer_capability(value, state.operator_session()),
         Err(response) => *response,
     }
+}
+
+/// The shown request with this session's right to answer its gate.
+fn with_answer_capability(mut request: Value, operator_session: bool) -> Response {
+    let gate = match serde_json::from_value::<DecisionGate>(request["gate"].clone()) {
+        Ok(gate) => gate,
+        Err(error) => {
+            return server_error(OrbitError::Execution(format!(
+                "read the decision request's gate: {error}"
+            )));
+        }
+    };
+    request["capabilities"] = json!({
+        "decision_answer": action_capability(dashboard_answer_operation(gate), operator_session),
+    });
+    Json(request).into_response()
 }
 
 /// The optional `task_id` of `GET /api/decisions/{id}`: once, not blank.
@@ -182,14 +205,9 @@ fn decision_task_hint(raw: Option<&str>) -> Result<Option<String>, String> {
 }
 
 /// `POST /api/decisions/:id/answer` — apply one allowed answer as the
-/// human operator. A `script_grant` answer writes a script grant and a
-/// `resident_authority` answer widens a resident, so each takes the same
-/// operator session as the Scripts or Residents view's own action. A
-/// `plugin_request` answer runs the plugin's apply tool at operator ceiling,
-/// so it takes the operator session a plugin page action does. An
-/// `act_request` answer makes the calls its option carries as the operator,
-/// so it takes the operator session too. Core checks the session before
-/// recording the approval.
+/// human operator. The answer is recorded and applied as that person's
+/// decision, so every gate takes the operator session; core judges it for the
+/// request's gate before anything is written.
 pub(super) async fn answer_decision(
     caller: super::write_caller::WebWriteCaller,
     ws: CachedWs,

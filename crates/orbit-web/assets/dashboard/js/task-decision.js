@@ -4,7 +4,7 @@
 import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson, writeFailureText } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
-import { actAnswerLabel, actOutcomeNotice, buildActAccount, buildActRows, buildDecisionDetails, decisionDetailText, requestHasActs } from './decision-act.js';
+import { actAnswerLabel, actOutcomeNotice, answerReadOnlyNote, answerRefusal, buildActAccount, buildActRows, buildDecisionDetails, decisionDetailText, requestHasActs } from './decision-act.js';
 
 // Long enough to read the recovery the refusal names, then gone on its own.
 // Quick-action errors use the same window. Dismiss clears it sooner.
@@ -310,6 +310,7 @@ export function buildDecisionCard(task, request, detail, context) {
   note.placeholder = "note / evidence (optional)";
   let listed = request.options;
   let actRequest = null;
+  let readOnly = "";
   if (readsDetail(request)) {
     const load = decisionDetailLoads.get(decisionDetailKey(task, request.id))
       || loadDecisionDetail(task, request.id, context);
@@ -323,6 +324,7 @@ export function buildDecisionCard(task, request, detail, context) {
       return finish(deferred.node, load.state === "loaded" ? null : note);
     }
     listed = deferred.options;
+    readOnly = answerRefusal(load.request);
     if (deferred.notice) card.appendChild(deferred.notice);
     if (requestHasActs(load.request)) {
       actRequest = load.request;
@@ -336,8 +338,8 @@ export function buildDecisionCard(task, request, detail, context) {
   if (!options.length) {
     return finish(humanAction ? null : el("div", { class: "decision-pending", role: "status", text: "Answer options are unavailable for this request." }));
   }
-  const mutable = taskShared.canMutateTask(task);
-  card.appendChild(note);
+  const mutable = taskShared.canMutateTask(task) && !readOnly;
+  card.appendChild(readOnly ? answerReadOnlyNote(readOnly) : note);
   card.dataset.decisionRefusalHost = request.id;
   const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
   if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
@@ -351,7 +353,7 @@ export function buildDecisionCard(task, request, detail, context) {
         class: "action decision-answer",
         type: "button",
         text: actAnswerLabel(actRequest, answer),
-        "aria-description": `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
+        "aria-description": readOnly || `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
       });
       btn.disabled = !mutable;
       btn.addEventListener("click", (e) => {
@@ -370,7 +372,7 @@ export function buildDecisionCard(task, request, detail, context) {
       class: answer.recommended ? "action decision-answer primary" : "action decision-answer",
       type: "button",
       text: answer.label,
-      "aria-description": `Answer ${request.id} with option ${answerId}`,
+      "aria-description": readOnly || `Answer ${request.id} with option ${answerId}`,
     });
     btn.disabled = !mutable;
     btn.addEventListener("click", (e) => {

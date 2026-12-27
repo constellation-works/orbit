@@ -262,6 +262,42 @@ pub(crate) fn ensure_seat_admitted(
     }
 }
 
+/// The refusal of a move to `done` of a human `crew`'s task by a caller that
+/// is not an operator.
+pub(in crate::app::task) fn human_crew_close_refusal(id: &str, crew: &str) -> OrbitError {
+    OrbitError::PolicyDenied(format!(
+        "task {id} is assigned to human crew '{crew}': only an operator may move it to done"
+    ))
+}
+
+/// Hold a forced status and a discarded candidate to an operator, whichever
+/// entry point asks for them.
+///
+/// Each is judged by the caller its entry point resolved, not by what this
+/// process's environment declares: a dashboard's operator session outranks the
+/// shell its server was started from. An answered decision may discard too, and
+/// Orbit may apply one it answered itself, so a discard needs its entry point's
+/// authority and no more.
+fn refuse_operator_only_write(
+    id: &str,
+    unproven_force: bool,
+    unproven_discard: bool,
+) -> Result<(), OrbitError> {
+    let act = if unproven_force {
+        "force a status change on"
+    } else if unproven_discard {
+        "discard the preserved candidate of"
+    } else {
+        return Ok(());
+    };
+    Err(OrbitError::CapabilityDenied(format!(
+        "only an operator can {act} task {id}, so nothing was written. Run `orbit task update` \
+         from the operator's own terminal without naming an agent or a model, set \
+         `ORBIT_OPERATOR=1` to act as the operator, or use a dashboard started with \
+         `orbit web serve --operator`. An agent asks the operator and does not set the override"
+    )))
+}
+
 pub(super) fn update_task_locked(
     rt: &Run,
     id: &str,
@@ -280,6 +316,7 @@ pub(super) fn update_task_locked(
         status_authority,
         calling_run_id,
         operator_decision_authority,
+        unproven_caller,
         system_writer,
         guard_work_start,
         tool_surface,
@@ -337,9 +374,9 @@ pub(super) fn update_task_locked(
             task.status
         )));
     }
-    // The label matches the one `operator_write` derives below. An agent
-    // identity does not consult it, and resolving it would repeat work
-    // the canonical pair already settled.
+    // `operator_write` below reads the same label. An agent identity does not
+    // consult it, and resolving it would repeat work the canonical pair
+    // already settled.
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
@@ -349,10 +386,20 @@ pub(super) fn update_task_locked(
     };
     let writer = task_field_writer(
         operator_decision_authority,
+        unproven_caller,
         canonical_agent.as_deref(),
         canonical_model.as_deref(),
         &classification_label,
     );
+    let operator_write = operator_decision_authority
+        && canonical_agent.is_none()
+        && canonical_model.is_none()
+        && !is_automation_actor(&classification_label);
+    refuse_operator_only_write(
+        id,
+        status_authority == StatusAuthority::Forced && !operator_write,
+        params.discard_candidate && !operator_decision_authority,
+    )?;
     let requested_status = params.status.filter(|status| *status != task.status);
     if requested_status.is_some() && calling_run_id.is_some() {
         if task.status.is_terminal() {
@@ -415,9 +462,7 @@ pub(super) fn update_task_locked(
             calling_run_id.as_deref(),
         )?;
         let human_force = gate_authority == StatusAuthority::Forced
-            && operator_decision_authority
-            && canonical_agent.is_none()
-            && canonical_model.is_none()
+            && operator_write
             && !agent_context_declared(&orbit_common::Env::capture());
         if !human_force {
             ensure_post_deploy_criteria_met(rt.stored(), &task)?;
@@ -491,10 +536,7 @@ pub(super) fn update_task_locked(
             .human_crew(task.crew.as_deref())
             .or_else(|| rt.host().human_crew(next_crew))
         {
-            return Err(OrbitError::PolicyDenied(format!(
-                "task {id} is assigned to human crew '{}': only an operator may move it to done",
-                human.name
-            )));
+            return Err(human_crew_close_refusal(id, &human.name));
         }
     }
     // A plain blocked/review-to-backlog move on an attributed surface applies
@@ -555,10 +597,6 @@ pub(super) fn update_task_locked(
         .map(|value| value.as_deref())
         .filter(|replacement| task.source_task_id() != *replacement);
 
-    let operator_write = operator_decision_authority
-        && canonical_agent.is_none()
-        && canonical_model.is_none()
-        && !is_automation_actor(&classification_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.

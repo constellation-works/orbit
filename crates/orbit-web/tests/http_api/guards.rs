@@ -14,9 +14,6 @@ const ORDINARY_WRITES: &[(&str, &str)] = &[
     ("POST", "/tasks/{id}/approve"),
     ("POST", "/tasks/{id}/reject"),
     ("POST", "/tasks/{id}/archive"),
-    // A decision answer is the dashboard's human write like approve and
-    // reject: it applies through the same human funnel in core.
-    ("POST", "/decisions/{id}/answer"),
     ("POST", "/frictions"),
     ("PATCH", "/frictions/{id}"),
     ("POST", "/frictions/{id}/resolve"),
@@ -169,6 +166,7 @@ fn body(path: &str) -> Value {
             json!({"expected_candidate_commit":"a","expected_base_commit":"b","expected_latest_attempt":1,"expected_latest_state":"stopped","reason":"HTTP guard check","request_key":"guard-fixture"})
         }
         "/runs/{id}/replay" => json!({}),
+        "/decisions/{id}/answer" => json!({"answer":"dismiss"}),
         "/config/keys/{key}" => json!({"value":"agent-main","init":"fresh"}),
         "/config/crews/{name}" => json!({"fields":{}}),
         "/routines/clock" => json!({
@@ -255,14 +253,18 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                 source.input = Some(input.clone());
                 fixture.save_run(&source);
             }
+            // An answer is judged for its request's gate, so the request exists.
+            let decision =
+                super::decisions::blocked_task_with_request(&fixture.runtime, "Guarded answer").id;
+            let decision = decision.as_str();
             let operator = fixture.server(true);
             let agent = fixture.server(false);
             let mut mutations = BTreeSet::new();
             for (path, id) in registered_paths().into_iter().flat_map(|path| {
-                let ids: Vec<&str> = if path == "/job-runs/{id}/resume" {
-                    resumes.iter().map(|(id, ..)| *id).collect()
-                } else {
-                    vec!["missing"]
+                let ids: Vec<&str> = match path {
+                    "/job-runs/{id}/resume" => resumes.iter().map(|(id, ..)| *id).collect(),
+                    "/decisions/{id}/answer" => vec![decision],
+                    _ => vec!["missing"],
                 };
                 ids.into_iter().map(move |id| (path, id))
             }) {

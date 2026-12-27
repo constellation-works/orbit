@@ -332,7 +332,7 @@ A move made while a run or claim is live closes nothing. Only a later move from 
 
 ### Discard a candidate to close its PRs
 
-`--discard-candidate` with the move drops every exception except a live run or claim. The dashboard's **Discard candidate** action also closes undelivered PRs when the task is already in `backlog` or another open status. It refuses while a run or claim is live.
+`--discard-candidate` with the move drops every exception except a live run or claim. Only an operator can use it: run the command from your own terminal, or set `ORBIT_OPERATOR=1`. The dashboard's **Discard candidate** action also closes undelivered PRs when the task is already in `backlog` or another open status. It refuses while a run or claim is live.
 
 Some moves close nothing:
 
@@ -350,7 +350,7 @@ For a manual close in the dashboard, choose **Archive**, **Reject**, or **Done**
 
 If the active runs changed, refresh and confirm the current list. If any stop fails, the closure reports which runs still need attention and leaves the requested status unapplied. Refresh the run list and retry. A drain can continue with its other tasks. A local execution claim is released once its worker stops and the task closes. A shared run or a claim held on another host must be resolved before closing the task.
 
-For other status moves, stop the run before moving the task, or override deliberately with the human CLI's `--force` or `force: true` in the task update API. The override records a `forced` status event. The tool has no force override. Same-status writes, field edits and pipeline-internal transitions remain available.
+For other status moves, stop the run before moving the task, or override deliberately with `orbit task update --force`, run from your own terminal or with `ORBIT_OPERATOR=1`, or with `force: true` in the task update API of a dashboard that has an operator session (`orbit web serve --operator`). Any other caller is refused and nothing is written. The override records a `forced` status event. The tool has no force override. Same-status writes, field edits and pipeline-internal transitions remain available.
 
 <a id="the-commit-message-standard"></a>
 

@@ -108,28 +108,36 @@ impl Fixture {
     }
 
     pub(crate) fn json(&self, args: &[&str]) -> Value {
-        let output = self
-            .command(args)
-            .assert()
-            .success()
-            .get_output()
-            .stdout
-            .clone();
-        if std::env::var_os("ORBIT_QA_TRACE_CLI").is_some() {
-            writeln!(
-                std::io::stderr(),
-                "QA_CLI {}",
-                serde_json::json!({
-                    "test": std::thread::current().name(), "argv": args, "exit_code": 0,
-                })
-            )
-            .expect("write optional CLI evidence");
-        }
-        serde_json::from_slice(&output).unwrap_or_else(|error| {
-            panic!(
-                "JSON for {args:?}: {error}; {}",
-                String::from_utf8_lossy(&output)
-            )
-        })
+        json_output(self.command(args), args)
     }
+
+    /// [`Self::json`] as an explicit operator: a test is no terminal, so a
+    /// person's command says who it is.
+    #[allow(dead_code)]
+    pub(crate) fn json_as_operator(&self, args: &[&str]) -> Value {
+        let mut command = self.command(args);
+        command.env("ORBIT_OPERATOR", "1");
+        json_output(command, args)
+    }
+}
+
+/// Run `command` and read its output as JSON; it must succeed.
+fn json_output(mut command: assert_cmd::Command, args: &[&str]) -> Value {
+    let output = command.assert().success().get_output().stdout.clone();
+    if std::env::var_os("ORBIT_QA_TRACE_CLI").is_some() {
+        writeln!(
+            std::io::stderr(),
+            "QA_CLI {}",
+            serde_json::json!({
+                "test": std::thread::current().name(), "argv": args, "exit_code": 0,
+            })
+        )
+        .expect("write optional CLI evidence");
+    }
+    serde_json::from_slice(&output).unwrap_or_else(|error| {
+        panic!(
+            "JSON for {args:?}: {error}; {}",
+            String::from_utf8_lossy(&output)
+        )
+    })
 }

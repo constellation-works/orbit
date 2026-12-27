@@ -7,7 +7,7 @@ use orbit_common::protocol::tool_input::{required_string, required_untrimmed_str
 use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope};
 use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
+use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -26,7 +26,6 @@ use crate::app::{
     agent, attention, auto_task, automation, codebase, drain, experiment, friction, notice,
     remote_command, run, search, workspace,
 };
-use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// The `task.mutation` row a call owes beyond its outcome.
 struct MutationAudit {
@@ -310,13 +309,11 @@ fn execute_admitted(
         )?;
         return Ok(result);
     }
-    // An operator is a caller holding operator capability and naming no
-    // agent identity; only such a caller can close out a rescued blocked
-    // task without starting work on it.
-    let operator = agent.is_none()
-        && model.is_none()
-        && resolved_caller_capabilities(runtime.base().env(), session_context)
-            .contains(&McpCapability::Operator);
+    // An operator is an unconfined caller holding operator capability and
+    // naming no agent identity. Task writes take their authority from this
+    // answer alone.
+    let operator =
+        agent.is_none() && model.is_none() && runtime.base().is_operator_write(session_context);
     let agent_for_audit = agent.clone();
     let model_for_audit = model.clone();
     let mut persisted_task_id = None;

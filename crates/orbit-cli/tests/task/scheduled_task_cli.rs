@@ -450,20 +450,14 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
 
     // `--force` with `--status` applies a forced transition; `--type` and
     // tool-only `source_task_id` work.
-    let forced = json(
-        &fixture,
-        &[
-            "task", "update", &id, "--status", "done", "--force", "--type", "bug", "--json",
-        ],
-    );
+    let forced = fixture.json_as_operator(&[
+        "task", "update", &id, "--status", "done", "--force", "--type", "bug", "--json",
+    ]);
     assert_eq!(forced["status"], "done", "{forced}");
     assert_eq!(forced["type"], "bug", "{forced}");
-    let reopened = json(
-        &fixture,
-        &[
-            "task", "update", &id, "--status", "backlog", "--force", "--json",
-        ],
-    );
+    let reopened = fixture.json_as_operator(&[
+        "task", "update", &id, "--status", "backlog", "--force", "--json",
+    ]);
     assert_eq!(reopened["status"], "backlog", "{reopened}");
     // This host's OS is its implicit label; a fixed `linux` label is
     // unservable on a macOS host, so require the label this host serves.

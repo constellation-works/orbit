@@ -880,7 +880,9 @@ normally fd 3. Both entry points authenticate the descriptor and enforce the rec
 install. `ORBIT_PLUGIN` and the retired `ORBIT_PLUGIN_CALLBACK` token are not the current gate.
 A confined backend's nested `orbit` runs no host-run tool itself: it hands the call to the
 host that spawned the backend, which decides, runs and audits it (**The host runs a confined
-backend's calls**, below).
+backend's calls**, below). The call stays the backend's: the host's own terminal,
+`ORBIT_OPERATOR` and session decide none of it, so a task write on this route never has an
+operator's authority, and its artifacts carry no operator stamp.
 
 **The session carries the caller's ceiling.** One plugin is reachable from callers with
 different allowlists, so a name-only gate would admit the whole manifest list [ORB-12801].

@@ -249,7 +249,10 @@ pub(super) fn operation_fields(
         runtime,
         verb.spec().tool_name,
         fields,
-        ToolContext::default(),
+        ToolContext {
+            from_task_command: command_line,
+            ..ToolContext::default()
+        },
     )?;
     match verb {
         TaskVerb::Add | TaskVerb::Update | TaskVerb::ArtifactPut if command_line => {
@@ -372,7 +375,10 @@ fn shown(runtime: &Run, answer: Value) -> Result<Outcome, OrbitError> {
 }
 
 pub(super) fn archive(runtime: &Run, archive: Archive) -> Result<Outcome, OrbitError> {
-    as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
+    let identity = task::TaskUpdateIdentity::of_process(runtime, None, None);
+    as_command_line_write(|| {
+        task::transition::archive_task_with_identity(runtime, &archive.id, archive.force, identity)
+    })?;
     let task = task::get_task(runtime.stored(), &archive.id)?;
     task_write_response_json(
         runtime,

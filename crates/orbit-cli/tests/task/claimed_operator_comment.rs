@@ -8,6 +8,9 @@
 //! run identity, and a write aimed at another workspace's task.
 
 use chrono::Utc;
+use orbit_core::app::task::{self, DashboardAction, DashboardWrite};
+use orbit_core::app::{DashboardOrigin, Session};
+use orbit_core::composition::core_for_session;
 use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -204,8 +207,8 @@ fn an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does() {
     // identity or the agent tool route, is refused by the fence unchanged.
     let refused: [Refusal; 5] = [
         (&["--tag", "late"], &[]),
-        (&["--title", "Renamed"], &[]),
-        (&["--status", "review"], &[]),
+        (&["--title", "Renamed"], &[("ORBIT_OPERATOR", "1")]),
+        (&["--status", "review"], &[("ORBIT_OPERATOR", "1")]),
         (&[], &[("ORBIT_AGENT_NAME", "claude")]),
         (&[], &[("ORBIT_TASK_ACTOR_KIND", "agent")]),
     ];
@@ -223,10 +226,34 @@ fn an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does() {
         &before,
     );
 
+    // A dashboard without an operator session is no exception, whatever label
+    // its comment carries.
+    let press = |operator, message: &str| {
+        let write = DashboardWrite {
+            verb: "comment",
+            target_id: None,
+            caller: None,
+            role: None,
+            model: None,
+            detail: json!({}),
+            origin: DashboardOrigin::default(),
+            action: DashboardAction::Comment {
+                id: id.clone(),
+                message: message.into(),
+                author: "human".into(),
+            },
+        };
+        let core = core_for_session(runtime.clone(), Session::new(operator));
+        task::exec(&core, task::Command::dashboard(write)).map(|_| ())
+    };
+    let refused = press(false, "must not persist").unwrap_err().to_string();
+    assert!(refused.contains(FENCE), "{refused}");
+    assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
+
     // The operator's comment alone lands: exactly one comment, nothing else
     // on the task or in the claim journal.
     let steer = "STEER: keep the flag name stable.";
-    fixture.json(&["task", "update", &id, "--comment", steer, "--json"]);
+    fixture.json_as_operator(&["task", "update", &id, "--comment", steer, "--json"]);
     let after = fixture.json(&["task", "show", &id, "--json"]);
     let comments = after["comments"].as_array().unwrap();
     assert_eq!(comments.len(), comments_before + 1, "{after}");
@@ -235,6 +262,13 @@ fn an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does() {
         without_comments(after.clone()),
         without_comments(before),
         "a comment changes no other task field, history or status"
+    );
+    press(true, "STEER: from the dashboard.").unwrap();
+    let after = fixture.json(&["task", "show", &id, "--json"]);
+    assert_eq!(
+        after["comments"].as_array().unwrap().len(),
+        comments_before + 2,
+        "{after}"
     );
     assert_eq!(
         coordination(&runtime),
@@ -306,18 +340,20 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
     let comments_before = before["comments"].as_array().unwrap().len();
     let history_before = before["history"].as_array().unwrap().len();
 
-    // Agent/run identities, the agent tool route, and compound mutations all
-    // stay refused by the claim fence and write nothing.
-    let fenced_cases: [Refusal; 9] = [
+    // A caller nothing identifies, agent/run identities, the agent tool route
+    // and compound mutations all stay refused by the claim fence and write
+    // nothing.
+    let fenced_cases: [Refusal; 10] = [
+        (&[], &[]),
         (&[], &[("ORBIT_AGENT_NAME", "claude")]),
         (&[], &[("ORBIT_TASK_ACTOR_KIND", "agent")]),
         (&[], &[("ORBIT_MANAGED_RUN_CONTEXT", "1")]),
-        (&["--status", "done"], &[]),
-        (&["--title", "Renamed"], &[]),
-        (&["--tag", "late"], &[]),
-        (&["--dependency", &dep], &[]),
-        (&["--crew", "sol"], &[]),
-        (&["--context", "file:README.md"], &[]),
+        (&["--status", "done"], &[("ORBIT_OPERATOR", "1")]),
+        (&["--title", "Renamed"], &[("ORBIT_OPERATOR", "1")]),
+        (&["--tag", "late"], &[("ORBIT_OPERATOR", "1")]),
+        (&["--dependency", &dep], &[("ORBIT_OPERATOR", "1")]),
+        (&["--crew", "sol"], &[("ORBIT_OPERATOR", "1")]),
+        (&["--context", "file:README.md"], &[("ORBIT_OPERATOR", "1")]),
     ];
     for (extra, env) in fenced_cases {
         let mut args = vec![
@@ -346,6 +382,7 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
     ] {
         let refused = fixture
             .command(&["task", "update", &id, "--comment", comment])
+            .env("ORBIT_OPERATOR", "1")
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&refused.stderr);
@@ -382,6 +419,7 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
             "--comment",
             "post-deploy: met 1\np95 was 110 ms",
         ])
+        .env("ORBIT_OPERATOR", "1")
         .current_dir(&other_repo)
         .output()
         .unwrap();
@@ -425,7 +463,7 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
                 "--comment",
                 "post-deploy: met 1\np95 was 110 ms",
             ],
-            &[],
+            &[("ORBIT_OPERATOR", "1")],
             &other_before,
         );
     }
@@ -434,7 +472,7 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
     // `post-deploy: met 1` each land as one comment + one typed
     // `post_deploy_recorded` entry, leaving status and claim untouched.
     let journal_after_phases = coordination(&runtime);
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task",
         "update",
         &id,
@@ -454,7 +492,7 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
     assert_eq!(after_failed["owed_criteria"][0]["state"], "failed");
     assert_eq!(after_failed["status"], "review");
 
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task",
         "update",
         &id,

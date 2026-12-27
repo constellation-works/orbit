@@ -167,7 +167,7 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
             }
             "deleted" => task::delete_task(runtime.stored(), &action_id).unwrap(),
             _ => {
-                fixture.json(&[
+                fixture.json_as_operator(&[
                     "task", "update", &action_id, "--status", status, "--force", "--json",
                 ]);
             }
@@ -474,7 +474,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
         retune(&fixture, 30);
         for status in ["proposed", "in-progress"] {
             if status == "in-progress" {
-                fixture.json(&[
+                fixture.json_as_operator(&[
                     "task", "update", &action_id, "--status", status, "--force", "--json",
                 ]);
             }

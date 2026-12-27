@@ -24,6 +24,8 @@ import { confirmActPress } from './act-press.js';
 import {
   actAnswerLabel,
   actOutcomeNotice,
+  answerReadOnlyNote,
+  answerRefusal,
   buildActAccount,
   buildActRows,
   buildDecisionDetails,
@@ -452,7 +454,9 @@ function decisionCardSection(item, decisionId, hooks) {
   if (hooks.omitEmptyChoice && keepsTaskStopped(request)) return finish();
 
   const target = resolveItemTarget(item);
-  const disabled = Boolean(target.refusal) || target.prefix === null || decisionAnswering.has(key);
+  const readOnly = answerRefusal(request);
+  const refusal = target.refusal || readOnly;
+  const disabled = Boolean(refusal) || target.prefix === null || decisionAnswering.has(key);
   const note = el("input", {
     class: "decision-note",
     type: "text",
@@ -461,7 +465,7 @@ function decisionCardSection(item, decisionId, hooks) {
   note.placeholder = "note / evidence (optional)";
   note.value = decisionNotes.get(key) || "";
   note.addEventListener("input", () => decisionNotes.set(key, note.value));
-  card.appendChild(note);
+  card.appendChild(readOnly ? answerReadOnlyNote(readOnly) : note);
 
   const list = el("div", { class: hasActs ? "decision-answers decision-act-answers" : "decision-answers" });
   if (hasActs) {
@@ -470,8 +474,8 @@ function decisionCardSection(item, decisionId, hooks) {
         class: "action decision-answer",
         type: "button",
         text: decisionAnswering.has(key) ? "Applying…" : actAnswerLabel(request, answer),
-        "aria-description": target.refusal
-          ? `Disabled — ${target.refusal}`
+        "aria-description": refusal
+          ? `Disabled — ${refusal}`
           : `Answer ${request.id} with option ${answer.id}; Orbit makes the option's calls at once`,
       });
       btn.disabled = disabled;
@@ -488,8 +492,8 @@ function decisionCardSection(item, decisionId, hooks) {
         class: answer.recommended ? "action decision-answer primary" : "action decision-answer",
         type: "button",
         text: answer.label || answerId,
-        "aria-description": target.refusal
-          ? `Disabled — ${target.refusal}`
+        "aria-description": refusal
+          ? `Disabled — ${refusal}`
           : `Answer ${request.id} with option ${answerId}`,
       });
       btn.disabled = disabled;
