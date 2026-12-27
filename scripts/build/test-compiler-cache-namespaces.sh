@@ -46,17 +46,13 @@ if [[ -n "${ORBIT_COMPILER_CACHE_BIN-}" && -f "${ORBIT_COMPILER_CACHE_BIN}" ]] \
   fail "ORBIT_COMPILER_CACHE_BIN is the unit-test fake sccache"
 fi
 
-# Resolve the cache as rustc-compiler-cache.sh does. Without an enabled cache,
-# sccache binary, and writable cache directory the wrapper runs plain rustc, so
-# there is no cached compile to verify. Say so; do not skip or probe namespaces.
-sccache_bin=""
-if [[ -n "${ORBIT_COMPILER_CACHE_BIN:-}" && -x "$ORBIT_COMPILER_CACHE_BIN" ]]; then
-  sccache_bin="$ORBIT_COMPILER_CACHE_BIN"
-elif [[ -n "${HOME:-}" && -x "$HOME/.orbit/cache/bin/sccache" ]]; then
-  sccache_bin="$HOME/.orbit/cache/bin/sccache"
-elif command -v sccache >/dev/null 2>&1; then
-  sccache_bin="$(command -v sccache)"
-fi
+# Resolve the program with the wrapper's own lookup, and the cache folder as a
+# worker sandbox sees it. Without an enabled cache, sccache binary, and writable
+# cache directory the wrapper runs plain rustc, so there is no cached compile to
+# verify. Say so; do not skip or probe namespaces.
+# shellcheck source=scripts/build/rustc-compiler-cache.sh
+source "$ROOT/scripts/build/rustc-compiler-cache.sh"
+sccache_bin="$(resolve_sccache)" || sccache_bin=""
 cache_dir_writable() {
   local dir="$1" parent
   [[ -n "$dir" ]] || return 1
@@ -77,7 +73,7 @@ cache_dir_writable() {
 }
 cache_dir="${SCCACHE_DIR:-}"
 if [[ -z "$cache_dir" && -n "${HOME:-}" ]]; then
-  cache_dir="$HOME/.orbit/cache/compiler"
+  cache_dir="$(worker_cache_root)/compiler"
 fi
 cache_disabled_reason=""
 if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then

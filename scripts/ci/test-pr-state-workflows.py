@@ -473,7 +473,7 @@ set -eu
 [ "$*" = 'setup --install' ]
 exit "${FIXTURE_INSTALL_EXIT:-0}"
 ''', executable=True)
-        self.write("home/.orbit/cache/bin/sccache", '''#!/bin/sh
+        self.write("home/.cargo/bin/sccache", '''#!/bin/sh
 set -eu
 [ "$1" = --version ] || exit 9
 exit "${FIXTURE_VERSION_EXIT:-0}"
@@ -486,7 +486,7 @@ exit "${FIXTURE_VERSION_EXIT:-0}"
                 self.assertEqual(outputs["ready"], expected)
                 self.assertEqual(exports.get("ORBIT_COMPILER_CACHE"), "0" if expected == "false" else None)
                 self.assertRegex(log, r"compiler_cache_setup_seconds=\d+")
-                self.assertEqual(exports["ORBIT_COMPILER_CACHE_BIN"], str(self.root / "home/.orbit/cache/bin/sccache"))
+                self.assertEqual(exports["ORBIT_COMPILER_CACHE_BIN"], str(self.root / "home/.cargo/bin/sccache"))
 
     def _run_bubblewrap_step(self, fake_bwrap):
         step = next(step for step in self.job["steps"]

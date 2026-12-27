@@ -868,6 +868,173 @@ fn assert_native_write(profile: &str, path: &std::path::Path, allowed: bool) {
     );
 }
 
+/// Workers share the host cache, so nothing in it may be a program that a
+/// build outside their sandbox starts: `cache/bin` stays the host's, whether
+/// or not it exists when the worker starts. A `bin` that is a link cannot be
+/// protected by its path, and then the cache is not granted at all.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_worker_writes_the_host_cache_but_not_its_program_folder() {
+    const TEST: &str = "a_worker_writes_the_host_cache_but_not_its_program_folder";
+    const ATTEMPTS: &str = r#"
+attempt() { name=$1; shift; if "$@" 2>/dev/null; then echo "$name:done"; else echo "$name:refused"; fi; }
+write() { printf 'changed' > "$1"; }
+cd "$1"
+attempt output write entry
+attempt program write bin/sccache
+attempt folder mkdir bin/more
+attempt rename mv bin aside
+if [ -f bin/sccache ]; then attempt run ./bin/sccache; fi
+"#;
+    let sandbox_kind = if cfg!(target_os = "linux") {
+        orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap
+    } else {
+        orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec
+    };
+    let resolve = |prepare: &dyn Fn(&std::path::Path)| {
+        let (root, runtime, repo_root) = runtime_with_workspace_layout();
+        let cache = runtime
+            .base()
+            .paths()
+            .global_dir
+            .canonicalize()
+            .expect("canonical global root")
+            .join("cache");
+        prepare(&cache);
+        let worktree = repo_root
+            .canonicalize()
+            .expect("canonical repo")
+            .join(".orbit/state/worktrees/orbit-jrun-host-cache");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        seed_executor(&runtime, "claude", Some(sandbox_kind));
+        let sandbox = EngineHost::new(&runtime)
+            .resolve_executor_sandbox("claude", Some("implementer"), Some(&worktree))
+            .expect("resolve sandbox")
+            .expect("the executor declares a sandbox");
+        (root, cache, worktree, sandbox)
+    };
+    let with_program = |cache: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt;
+        let program = cache.join("bin/sccache");
+        std::fs::create_dir_all(cache.join("bin")).expect("program folder");
+        std::fs::write(&program, "#!/bin/sh\nexit 0\n").expect("program");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("executable program");
+    };
+
+    let absent: &dyn Fn(&std::path::Path) = &|_| {};
+    for (prepare, ran) in [(absent, ""), (&with_program, "run:done\n")] {
+        let (_root, cache, worktree, sandbox) = resolve(prepare);
+        let before = std::fs::read(cache.join("bin/sccache")).ok();
+        let Some(stdout) = run_confined(TEST, &sandbox, &worktree, ATTEMPTS, &cache) else {
+            continue;
+        };
+        assert_eq!(
+            stdout,
+            format!("output:done\nprogram:refused\nfolder:refused\nrename:refused\n{ran}"),
+            "{:?}",
+            sandbox.fs_profile.modify
+        );
+        assert_eq!(std::fs::read(cache.join("bin/sccache")).ok(), before);
+    }
+
+    let (_root, cache, _worktree, sandbox) = resolve(&|cache| {
+        std::fs::create_dir_all(cache.join("elsewhere")).expect("link target");
+        std::os::unix::fs::symlink("elsewhere", cache.join("bin")).expect("linked bin");
+    });
+    let granted = cache.display().to_string();
+    assert!(
+        !sandbox
+            .fs_profile
+            .modify
+            .iter()
+            .any(|rule| rule.starts_with(&granted)),
+        "a cache whose program folder is a link is not granted: {:?}",
+        sandbox.fs_profile.modify
+    );
+}
+
+/// Run `script` with `argument` in the real sandbox `resolved` describes and
+/// return its output; `None` where this host cannot start that sandbox.
+#[cfg(target_os = "macos")]
+fn run_confined(
+    test: &str,
+    resolved: &orbit_engine::ResolvedSandbox,
+    cwd: &std::path::Path,
+    script: &str,
+    argument: &std::path::Path,
+) -> Option<String> {
+    let env = orbit_common::Env::capture();
+    if !orbit_exec::macos_sandbox_test_guard(&env, test) {
+        return None;
+    }
+    let profile = orbit_exec::compile_macos_sandbox_profile(&env, &resolved.fs_profile, "claude")
+        .expect("compile profile");
+    let output = orbit_common::process::run_bounded_capped(
+        std::process::Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", &profile, "/bin/sh", "-c", script, "attempts"])
+            .arg(argument)
+            .current_dir(cwd),
+        std::time::Duration::from_secs(20),
+        64 * 1024,
+    )
+    .expect("run sandbox-exec");
+    Some(String::from_utf8(output.stdout).expect("UTF-8 output"))
+}
+
+#[cfg(target_os = "linux")]
+fn run_confined(
+    test: &str,
+    resolved: &orbit_engine::ResolvedSandbox,
+    cwd: &std::path::Path,
+    script: &str,
+    argument: &std::path::Path,
+) -> Option<String> {
+    let probe = orbit_exec::probe_bwrap();
+    if !probe.available {
+        orbit_exec::report_bwrap_deferral(test, &probe.detail);
+        return None;
+    }
+    prepare_linux_bwrap_write_grants(&resolved.fs_profile, cwd).expect("prepare write anchors");
+    let authority = resolved
+        .runtime_write_authority
+        .iter()
+        .map(|grant| orbit_exec::LinuxBwrapMountAuthority {
+            destination: grant.path.clone(),
+            source: grant.handle.clone(),
+        })
+        .collect();
+    let plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
+        &orbit_common::Env::capture(),
+        &resolved.fs_profile,
+        &orbit_exec::LinuxBwrapCommand {
+            program: "/bin/sh",
+            args: &[
+                "-c".to_string(),
+                script.to_string(),
+                "attempts".to_string(),
+                argument.display().to_string(),
+            ],
+            cwd: Some(cwd),
+            managed_worktree: resolved.managed_worktree,
+        },
+        authority,
+        None,
+    )
+    .expect("compile bwrap plan");
+    let child = orbit_exec::spawn_under_linux_bwrap(orbit_exec::LinuxBwrapSpawnRequest {
+        plan: &plan,
+        env: &[("PATH".to_string(), "/usr/bin:/bin".to_string())],
+        cwd: Some(cwd),
+        stdin: std::process::Stdio::null(),
+        stdout: std::process::Stdio::piped(),
+        stderr: std::process::Stdio::piped(),
+    })
+    .expect("spawn confined shell");
+    let output = child.wait_with_output().expect("wait for confined shell");
+    Some(String::from_utf8(output.stdout).expect("UTF-8 output"))
+}
+
 /// The recovery authority is the one durable record a resume trusts, so it
 /// must sit outside every grant the leaf receives. The leaf receives no run
 /// store either: its `orbit.task.*` and audit tool calls reach the host
