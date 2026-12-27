@@ -87,6 +87,27 @@ VALUES (?1, ?2, 0, ?3, ?4, 'failed', ?5, ?6, ?7, ?8, ?9)";
 
 type ContractRow = (&'static str, fn(&Fixture));
 
+/// Conditional rows award execution credit only after their assertions run:
+/// `Passed` records `qa-scenario-pass`, while `Unavailable` emits a visible
+/// `SKIP:` notice naming the missing prerequisite and earns no credit.
+enum RowOutcome {
+    Passed,
+    Unavailable(String),
+}
+
+impl RowOutcome {
+    fn report(self, name: &str) {
+        match self {
+            Self::Passed => orbit_common::test_env::record_scenario_pass(name),
+            Self::Unavailable(reason) => {
+                writeln!(std::io::stderr(), "SKIP: {name}: {reason}").expect("unavailable row");
+            }
+        }
+    }
+}
+
+type OutcomeRow = (&'static str, fn(&Fixture) -> RowOutcome);
+
 struct CalmHost;
 
 impl HostResourceProbe for CalmHost {
@@ -653,6 +674,15 @@ fn run_rows(rows: &[ContractRow]) {
         tracing::info!(case = name, "CLI contract row");
         check(&Fixture::init());
         orbit_common::test_env::record_scenario_pass(name);
+    }
+}
+
+/// Like [`run_rows`], for rows that need a host prerequisite: a row reports
+/// `Unavailable` instead of returning silently, so it earns no pass marker.
+fn run_outcome_rows(rows: &[OutcomeRow]) {
+    for (name, check) in rows {
+        tracing::info!(case = name, "CLI contract row");
+        check(&Fixture::init()).report(name);
     }
 }
 
