@@ -93,9 +93,23 @@ A task parked in `someday` is the other case. Its worktree goes once the task ha
 
 ### How GC protects a failed candidate
 
-A failed leaf keeps its uncommitted candidate in its worktree. Once its task is settled, GC removes the worktree only after confirming the candidate is recoverable from the carry ref, the published branch, or a rescue patch. GC writes and verifies the patch first, pinning its base on a local ref so an unpublished HEAD survives branch deletion. Interrupted rebases use a separate recovery ref that preserves their working files, index stages and original branch tip. See [dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
+A failed leaf keeps its uncommitted candidate in its worktree. Once its task
+is settled, a full sweep removes an ordinary dirty worktree only after
+confirming the candidate is recoverable from the carry ref, the published
+branch or a rescue patch. GC writes and verifies the patch first, pinning its
+base on a local ref so an unpublished HEAD survives branch deletion. An
+interrupted rebase uses a separate `rebase_ref` under
+`refs/orbit/rebase-recovery/`, preserving working files, index stages and the
+original branch tip instead of using those ordinary recovery sources. See
+[dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
 
-Each kept worktree's declared build output is reclaimed on every sweep. `orbit run show <gc-run>` lists every kept worktree with its reason and `retained_bytes`.
+Full sweeps reclaim declared in-tree build output from each kept terminal
+worktree, except a kept interrupted rebase, whose output stays with its
+checkout. Output-only `orbit gc worktrees --reclaim` (`--target-only`) still
+reclaims eligible declared paths from interrupted-rebase worktrees while
+keeping the checkout; see [RB-24](RB-24-worktree-reclaim.md#interrupted-rebases).
+`orbit run show <gc-run>` lists every kept worktree with its reason and
+`retained_bytes`.
 
 ### How GC reclaims host validation output
 

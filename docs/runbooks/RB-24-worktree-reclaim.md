@@ -82,7 +82,14 @@ An explicit list replaces the earlier layer's list; `[]` disables reclamation. `
 
 ## How scheduled and admission reclamation work
 
-The scheduled `worktree_gc_pipeline` reclaims every retained terminal worktree on each sweep, including failed, blocked and review candidates. Its age floor applies only to whole-worktree removal; retained terminal output can be reclaimed immediately.
+The scheduled `worktree_gc_pipeline` reclaims declared output from every
+retained terminal worktree on each full sweep, including failed, blocked and
+review candidates, except a kept interrupted rebase. Its in-tree output stays
+with the checkout while that rebase worktree is retained. Explicit
+`orbit gc worktrees --reclaim` is output-only and still reclaims eligible
+declared paths from an interrupted-rebase worktree while keeping the checkout.
+The age floor applies only to whole-worktree removal; other retained terminal
+output can be reclaimed immediately.
 
 When `reclaim_below_free_mib` is set, actual admission checks free space beneath the state directory and visits oldest terminal worktrees with declared output first, stopping once the threshold is met.
 
@@ -217,7 +224,22 @@ For `rescue_patch`, GC verifies that the patch rebuilds the exact snapshot tree.
 
 ### Interrupted rebases
 
-A detached worktree in a rebase is eligible only when Git's rebase metadata names a local branch and the same settlement and worker gates pass. A detached checkout without that metadata stays `skipped:branch_unknown`. A kept interrupted rebase retains its ignored output as well, including while its task remains unsettled. With dirty rescue enabled, GC saves a `rebase_ref` under `refs/orbit/rebase-recovery/` before removal. The recovery commit's tree contains the working files, its first two parents retain the detached HEAD and original branch tip, and parents three through six contain index stages 0 through 3 as trees. This preserves unmerged versions and edits as well as the branch's unpublished commits. A dry run reports `would_remove` without creating the ref.
+A detached worktree in a rebase is eligible only when Git's rebase metadata
+names a local branch and the same settlement and worker gates pass. A detached
+checkout without that metadata stays `skipped:branch_unknown`. On a full
+sweep, a kept interrupted rebase retains its ignored output, including while
+its task remains unsettled. Explicit output-only
+`orbit gc worktrees --reclaim` (`--target-only`) still reclaims eligible
+declared paths while keeping the checkout and rebase state.
+
+With dirty rescue enabled, a full sweep that removes the worktree saves a
+separate `rebase_ref` under `refs/orbit/rebase-recovery/`, instead of using the
+ordinary dirty-worktree carry ref, published branch or rescue patch. The
+recovery commit's tree contains the working files, its first two parents
+retain the detached HEAD and original branch tip, and parents three through
+six contain index stages 0 through 3 as trees. This preserves unmerged
+versions and edits as well as the branch's unpublished commits. A dry run
+reports `would_remove` without creating the ref.
 
 Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
 
