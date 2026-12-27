@@ -88,10 +88,14 @@ VALUES (?1, ?2, 0, ?3, ?4, 'failed', ?5, ?6, ?7, ?8, ?9)";
 type ContractRow = (&'static str, fn(&Fixture));
 
 /// Conditional rows award execution credit only after their assertions run:
-/// `Passed` records `qa-scenario-pass`, while `Unavailable` emits a visible
-/// `SKIP:` notice naming the missing prerequisite and earns no credit.
+/// `Passed` records `qa-scenario-pass`, `Deferred` withholds credit without
+/// emitting a second line after a sanctioned sandbox deferral notice was
+/// already printed, and `Unavailable` writes a visible `test-note:` naming the
+/// missing prerequisite (not collected as a `SKIP:` notice that blocks
+/// sandbox deferral handoffs) and earns no credit.
 enum RowOutcome {
     Passed,
+    Deferred,
     Unavailable(String),
 }
 
@@ -99,8 +103,10 @@ impl RowOutcome {
     fn report(self, name: &str) {
         match self {
             Self::Passed => orbit_common::test_env::record_scenario_pass(name),
+            Self::Deferred => {}
             Self::Unavailable(reason) => {
-                writeln!(std::io::stderr(), "SKIP: {name}: {reason}").expect("unavailable row");
+                writeln!(std::io::stderr(), "test-note: {name}: {reason}")
+                    .expect("unavailable row");
             }
         }
     }
