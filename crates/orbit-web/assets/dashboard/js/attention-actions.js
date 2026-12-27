@@ -18,6 +18,7 @@ import {
   postJson,
   pushScopedHash,
   statusPill,
+  refusalText,
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 import {
@@ -46,6 +47,8 @@ const decisionLoads = new Map();
 const decisionAnswering = new Set();
 // Last decision answer outcome or refusal keyed by `<item.id>:<decision_id>`.
 const decisionOutcomes = new Map();
+// Typed notes, so a redrawn card still holds one until its answer is accepted.
+const decisionNotes = new Map();
 
 export function resetAttentionActionState() {
   activePresses.clear();
@@ -53,6 +56,7 @@ export function resetAttentionActionState() {
   decisionLoads.clear();
   decisionAnswering.clear();
   decisionOutcomes.clear();
+  decisionNotes.clear();
 }
 
 /// Whether a press of the item's next step is under way.
@@ -202,11 +206,6 @@ function decisionKey(item, decisionId) {
   return `${item.id}:${decisionId}`;
 }
 
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
-}
-
 /// Read the §3.1 card for `item`'s next step (or `also` alternative), open the
 /// shared confirmation dialog (`confirmActPress`), and on Run make the call
 /// once as the operator.
@@ -322,11 +321,13 @@ async function submitDecisionAnswer(item, request, answerId, noteText, hooks) {
     if (!visit.isCurrent()) return;
     const answered = response?.request || null;
     decisionAnswering.delete(key);
+    decisionNotes.delete(key);
     decisionLoads.set(key, answered ? { state: "loaded", request: answered } : { state: "answered" });
+    const label = (request.answers || []).find((option) => option.id === answerId)?.label;
     decisionOutcomes.set(key, {
       state: "applied",
       request: answered,
-      text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with option ${answerId}`,
+      text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with ${label ? `“${label}”` : `option ${answerId}`}`,
     });
     hooks.redrawDetail();
     hooks.refresh();
@@ -458,6 +459,8 @@ function decisionCardSection(item, decisionId, hooks) {
     "aria-label": "Note recorded with the answer",
   });
   note.placeholder = "note / evidence (optional)";
+  note.value = decisionNotes.get(key) || "";
+  note.addEventListener("input", () => decisionNotes.set(key, note.value));
   card.appendChild(note);
 
   const list = el("div", { class: hasActs ? "decision-answers decision-act-answers" : "decision-answers" });

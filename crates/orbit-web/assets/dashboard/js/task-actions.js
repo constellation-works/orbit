@@ -1,6 +1,6 @@
 // Orbit dashboard task actions row: Ship, the comment and reject forms, Approve and the shared action runner.
 
-import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, openModalDialog } from './common.js';
+import { captureWorkspaceVisit, el, postJson, hostWriteRefusal, isAggregateView, submissionNoticeLines, openModalDialog, writeFailureText } from './common.js';
 import { renderMarkdown } from './markdown.js';
 import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedConsole } from './distributed.js';
 import { $, taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, actionErrorNode } from './task-shared.js';
@@ -237,9 +237,9 @@ async function shipTask(task, detail, btnNode, context) {
     if (detail) {
       btnNode = detail.querySelector(".action.ship") || btnNode;
       btnNode.textContent = oldText;
-      detail.prepend(actionErrorNode(`ship failed: ${error.message || String(error)}`));
+      detail.prepend(actionErrorNode(writeFailureText(error, `ship failed: ${error.message || String(error)}`)));
     } else {
-      taskState.taskActionNotice = `ship failed: ${error.message || String(error)}`;
+      taskState.taskActionNotice = writeFailureText(error, `ship failed: ${error.message || String(error)}`);
       rerender(context);
     }
   }
@@ -316,7 +316,7 @@ function showCommentForm(task, detail, actions, context) {
       cancel.disabled = false;
       const text = posted
         ? `Comment was posted, but the view could not refresh: ${error.message || String(error)}. Reload the page to update it.`
-        : `comment failed: ${error.message || String(error)}`;
+        : writeFailureText(error, `comment failed: ${error.message || String(error)}`);
       const live = liveTaskDetail(task);
       if (live) live.prepend(actionErrorNode(text));
       else { taskState.taskActionNotice = text; rerender(context); }
@@ -469,7 +469,7 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
     } catch (error) {
       // A typed refusal (the handoff approval's stale or uncertain-merge
       // conflicts) names what to do next; keep its remedy with the message.
-      throw Object.assign(new Error(`${kind} failed: ${error.message || String(error)}`), error && error.remedy ? { remedy: error.remedy } : {});
+      throw Object.assign(new Error(writeFailureText(error, `${kind} failed: ${error.message || String(error)}`)), error && error.remedy ? { remedy: error.remedy } : {});
     }
     accepted = true;
     if (!visit.isCurrent()) return;

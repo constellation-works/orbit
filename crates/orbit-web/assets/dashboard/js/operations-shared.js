@@ -1,4 +1,4 @@
-import { bindRunLink, bindTaskLink, detailsPanel, el, formatClock, formatDateTime, getWorkspace, getWorkspaceRevision, hostWriteRefusal, infoHint, onWorkspaceChange, fmtDuration, normalizeTaskStatus, relativeTime } from './common.js';
+import { bindRunLink, bindTaskLink, detailsPanel, el, formatClock, formatDateTime, getWorkspace, getWorkspaceRevision, hostWriteRefusal, infoHint, onWorkspaceChange, fmtDuration, normalizeTaskStatus, relativeTime, writeFailureText } from './common.js';
 
 export const operationsState = {
   context: null,
@@ -333,7 +333,7 @@ export async function runOperation({ selection, key, feedbackId, pending, failur
       }
     }
   } catch (error) {
-    if (selection.current()) feedback(feedbackId, "error", `${failure}: ${error.message}`);
+    if (selection.current()) feedback(feedbackId, "error", writeFailureText(error, `${failure}: ${error.message}`));
   } finally {
     pendingOperations.delete(key);
     // Repaint current cached data only; host clock guards span workspaces.

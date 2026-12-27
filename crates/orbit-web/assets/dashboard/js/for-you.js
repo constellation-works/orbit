@@ -741,7 +741,7 @@ export async function openForYou() {
   if (old === Infinity || (!openItemId && !elsewhere.busy && old >= REREAD_ELSEWHERE_AFTER_MS)) void readElsewhere();
 }
 
-async function refreshForYou() {
+export async function refreshForYou() {
   await refreshAttention();
   clearDecisionCardCache();
   await readElsewhere();

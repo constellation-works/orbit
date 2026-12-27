@@ -1,4 +1,4 @@
-import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal } from './common.js';
+import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal, writeFailureText } from './common.js';
 import { drainCrewNote, drainPilotNote, drainTaskPilotOffNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
 import { autoDrainForecast, captureBacklogForecastFocus, placeBacklogForecast, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
@@ -732,7 +732,7 @@ function autoDrainQueuedCancel(payload, runId) {
       if (!visit.isCurrent()) return;
       feedback("auto-drain-operation-feedback", "error", error.status === 409
         ? `Queued window ${runId} has already started, so it was not cancelled. Stop it from the live window's controls if you mean to.`
-        : `Cancelling queued window ${runId} failed: ${error.message}`);
+        : writeFailureText(error, `Cancelling queued window ${runId} failed: ${error.message}`));
       if (error.status === 409) await refreshDrainAfterAction();
     } finally {
       pendingOperations.delete(key);

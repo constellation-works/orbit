@@ -468,7 +468,7 @@ async function submit(start) {
         body.reason ? { reason: body.reason } : {}, visit);
     } catch (error) {
       if (!current()) return;
-      showError(state, error, "Saved as a draft, but it did not start: ");
+      showError(state, error, error.unconfirmed ? "Saved as a draft. " : "Saved as a draft, but it did not start: ");
       refresh();
       return;
     }

@@ -1,6 +1,6 @@
 // Orbit dashboard task description and criteria toggles, why-stuck and the block callout.
 
-import { captureWorkspaceVisit, el, fetchJson, onWorkspaceChange, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, onWorkspaceChange, postJson, refusalText } from './common.js';
 import { taskState, absTimeNode, taskRunHref, aggregateRefusalTitle, canMutateTask, refreshTasks, rerender, taskDispatchIdentity, taskMutationPath } from './task-shared.js';
 import { confirmActPress } from './act-press.js';
 import * as taskComments from './task-comments.js';
@@ -179,11 +179,6 @@ function forgetStepOutcome(key, context) {
   clearTimeout(stepOutcomeTimers.get(key));
   stepOutcomeTimers.delete(key);
   if (stepOutcomes.delete(key)) rerender(context);
-}
-
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
 }
 
 // Read the step's card as it is now, show it, and on Run make the call the

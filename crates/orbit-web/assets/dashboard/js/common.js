@@ -866,6 +866,92 @@ export function readFailureWords(error, { readAt = 0, next = READ_RETRIES } = {}
   return `${cause}${age} ${error?.remedy || next}`;
 }
 
+/// A write that got no answer, said one way everywhere. It may have arrived,
+/// so it is neither refused nor failed; `advice` is what to do on this page.
+export function writeUnknownWords(advice = "Look before you press again.") {
+  return ["Orbit could not be reached. It is not known whether this arrived.", advice].filter(Boolean).join(" ");
+}
+
+/// On a phone a press's words can land outside the screen: above a scrolled
+/// task, or under the bar. Watch for them to be drawn and bring them in; nothing
+/// moves when they already show, or above 760px.
+export function revealWords(words) {
+  if (!words || !window.matchMedia("(max-width: 760px)").matches) return;
+  const drawn = new Set();
+  const observer = new MutationObserver((changes) => {
+    for (const change of changes) {
+      for (const node of change.type === "childList" ? change.addedNodes : [change.target]) drawn.add(node);
+    }
+    requestAnimationFrame(reveal);
+  });
+  const stop = () => { observer.disconnect(); clearTimeout(expiry); };
+  const reveal = () => {
+    for (const node of drawn) {
+      if (!node.isConnected || !node.textContent.includes(words)) continue;
+      // The deepest element that holds the words.
+      let target = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      for (let child = target; child; child = [...target.children].find((inner) => inner.textContent.includes(words))) target = child;
+      const box = target.getBoundingClientRect();
+      if (!box.height) continue;
+      stop();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (box.top < 0 || box.bottom > window.innerHeight || !target.contains(hit)) {
+        target.scrollIntoView({ block: "center", inline: "nearest" });
+      }
+      return;
+    }
+  };
+  const expiry = setTimeout(stop, 3000);
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+}
+
+/// The words of a write that did not go through, brought into view once drawn.
+function revealFailure(error) {
+  revealWords(error.unconfirmed ? "It is not known whether this arrived" : error.message);
+}
+
+/// A failed write as a view shows it: `words` is what the view says of an
+/// answer the server gave.
+export function writeFailureText(error, words) {
+  return error?.unconfirmed ? error.message : words;
+}
+
+/// A refused press, with the server's code where it gave one.
+export function refusalText(error) {
+  const message = error && error.message ? error.message : String(error);
+  return writeFailureText(error, error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`);
+}
+
+const reconnectListeners = [];
+let awaitingReconnect = false;
+
+/// Called once Orbit answers again after a write got no answer, so a view can
+/// read what did arrive. Nothing is sent again.
+export function onReconnect(listener) {
+  reconnectListeners.push(listener);
+}
+
+function awaitReconnect() {
+  if (awaitingReconnect) return;
+  awaitingReconnect = true;
+  const probe = () => fetch("/healthz", { cache: "no-store" }).then((response) => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    awaitingReconnect = false;
+    for (const listener of reconnectListeners) listener();
+  }).catch(() => setTimeout(probe, 3000));
+  setTimeout(probe, 1000);
+}
+
+/// Mark a write whose `fetch` got no answer (a `TypeError`): it takes the common
+/// words, and the views read again once Orbit is back.
+export function noteLostWrite(error) {
+  if (!(error instanceof TypeError)) return;
+  error.networkFailure = true;
+  error.unconfirmed = true;
+  error.message = writeUnknownWords();
+  awaitReconnect();
+}
+
 function writeReadFailure(note, error, options) {
   note.replaceChildren(el("span", { class: "read-failure-words", text: readFailureWords(error, options) }));
   note.dataset.cause = readFailureCause(error);
@@ -1920,6 +2006,12 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
       throw error;
     }
     return body;
+  }, (error) => {
+    if (method !== "GET") noteLostWrite(error);
+    throw error;
+  }).catch((error) => {
+    if (method !== "GET") revealFailure(error);
+    throw error;
   });
 }
 

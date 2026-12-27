@@ -1,6 +1,6 @@
 // Orbit dashboard task row quick actions: the Approve, Ship and remote-run controls a row shows, with their pending and failed state.
 
-import { bindRunLink, captureWorkspaceVisit, getWorkspace, hostScope, el, postJson, isAggregateView } from './common.js';
+import { bindRunLink, captureWorkspaceVisit, getWorkspace, hostScope, el, postJson, isAggregateView, writeFailureText } from './common.js';
 import { drainReadinessFor } from './drain-waits.js';
 import { registeredMachineHost } from './distributed.js';
 import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskMutationPath, pullRequestLink } from './task-shared.js';
@@ -274,7 +274,7 @@ async function runQuickAction(task, kind, context) {
     const remedy = error && typeof error.remedy === "string" && error.remedy ? ` ${error.remedy}` : "";
     quickActionState.set(dispatchKey, { kind: "error", text: dispatched
       ? `${kind === "ship" ? "Ship" : "Approval"} was accepted, but the view could not refresh: ${error.message || String(error)}. Reload the page to update it.`
-      : `${kind} failed: ${error.message || String(error)}${remedy}`, at: Date.now() });
+      : writeFailureText(error, `${kind} failed: ${error.message || String(error)}${remedy}`), at: Date.now() });
     rerender(context);
     scheduleFeedbackExpiry(quickActionState, dispatchKey, context, QUICK_ACTION_ERROR_MS);
   } finally {

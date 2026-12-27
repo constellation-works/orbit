@@ -855,7 +855,7 @@ export function renderOther(body, payload, context) {
       const ownsRemoval = () => bulkRemoval === operation && operation.visit.isCurrent();
       notice = null;
       context.rerender?.();
-      let ok = 0; const failures = [];
+      let ok = 0; let lost = null; const failures = [];
       try {
         for (const r of restates) {
           if (!ownsRemoval()) return;
@@ -867,11 +867,12 @@ export function renderOther(body, payload, context) {
             ok++;
           } catch (error) {
             if (!ownsRemoval()) return;
-            failures.push(`${r.key}: ${error.message}`);
+            if (error.unconfirmed) lost = error;
+            else failures.push(`${r.key}: ${error.message}`);
           }
         }
-        const summary = `Removed ${ok} workspace value(s).${failures.length ? ' Failed: ' + failures.join('; ') : ''}`;
-        showNotice({ text: summary, failed: failures.length > 0 }, context);
+        const summary = `Removed ${ok} workspace value(s).${failures.length ? ' Failed: ' + failures.join('; ') : ''}${lost ? ` ${lost.message}` : ''}`;
+        showNotice({ text: summary, failed: failures.length > 0 || Boolean(lost) }, context);
         try {
           await context.reload();
         } catch (error) {
