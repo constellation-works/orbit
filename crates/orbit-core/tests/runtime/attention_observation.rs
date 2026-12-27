@@ -30,8 +30,8 @@ use orbit_types::tool::{
 use orbit_types::workflow::PipelineState;
 use orbit_types::workflow::activity_job::{JobV2, ScriptOutputSet};
 use orbit_types::workflow::{
-    AgentBlocker, COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState,
-    JobTargetType, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    AgentBlocker, COMPLETION_HELD_EVENT, ChildDispatch, CompletionHold, CompletionHoldField,
+    JobRunState, JobTargetType, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1736,6 +1736,129 @@ fn owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one() {
     );
 }
 
+/// A failed child whose step recorded `child_code` and a failed parent whose
+/// own step recorded `parent_code`. The parent names no child until
+/// [`link_child`] records the dispatch.
+fn failed_parent_and_child(
+    rt: &Run,
+    child_code: Option<&str>,
+    parent_code: Option<&str>,
+) -> (String, String) {
+    let now = Utc::now();
+    let child = seed_job_run(rt, "task_pr_pipeline", now, None, Some(JobRunState::Failed));
+    record_step(
+        rt,
+        &child,
+        (0, "implement_one", JobRunState::Failed),
+        (now, now),
+        child_code.map(|code| (code, "raw child text".into())),
+        None,
+    );
+    let parent = seed_job_run(
+        rt,
+        "workspace_auto_pipeline",
+        now,
+        None,
+        Some(JobRunState::Failed),
+    );
+    if let Some(code) = parent_code {
+        record_step(
+            rt,
+            &parent,
+            (0, "fan_out", JobRunState::Failed),
+            (now, now),
+            Some((code, "raw parent text".into())),
+            None,
+        );
+    }
+    (parent, child)
+}
+
+fn link_child(rt: &Run, parent: &str, child: &str) {
+    // `update_run_state` skips a run with no checkpoint yet, and the parent
+    // has none, so start its state here.
+    let initial = PipelineState::new(
+        parent.to_string(),
+        "workspace_auto_pipeline".into(),
+        json!({}),
+    );
+    rt.stored()
+        .stores()
+        .jobs()
+        .update_or_initialize_run_state(parent, &initial, &mut |_, state| {
+            state.record_child_dispatch(ChildDispatch::submitted(
+                child.to_string(),
+                "task_pr_pipeline".into(),
+                "invoke_detached".into(),
+                false,
+                false,
+                Utc::now(),
+            ));
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn parent_run_failed_names_the_child_root_cause_sentence() {
+    let (_root, runtime) = attention_runtime();
+    let (parent, child) = failed_parent_and_child(&runtime, Some("worker_terminated"), None);
+    let sentence = "The run's process ended before the run was finished";
+
+    let before = op_kind(&runtime, "run_failed");
+    let parent_before = run_item(&before, &parent);
+    assert!(
+        parent_before["detail"]["error_sentence"].is_null(),
+        "no child is named yet, so no sentence: {before}"
+    );
+    let fingerprint = parent_before["fingerprint"].clone();
+
+    link_child(&runtime, &parent, &child);
+    let r = op_kind(&runtime, "run_failed");
+    let item = run_item(&r, &parent);
+    assert_eq!(
+        item["detail"]["error_sentence"], sentence,
+        "the parent carries its child's root-cause sentence: {r}"
+    );
+    assert_eq!(
+        run_item(&r, &child)["detail"]["error_sentence"],
+        sentence,
+        "the child's own item says the same sentence: {r}"
+    );
+    assert_eq!(
+        item["fingerprint"], fingerprint,
+        "the sentence is not part of the fingerprint: {r}"
+    );
+    assert_run_failed_claim(item, false, false, "medium");
+}
+
+fn parent_run_failed_keeps_its_own_or_a_null_sentence() {
+    // Each case gets its own runtime: `run_failed` keeps only the newest run
+    // per job and task, so two parents of one job would fold into one item.
+    for (child_code, parent_code, expected) in [
+        // A child code Orbit does not define names no sentence.
+        (Some("agent_made_up_code"), None, Value::Null),
+        // A child with no code at all names no sentence.
+        (None, None, Value::Null),
+        // The parent's own step code stands; the child's sentence does not replace it.
+        (
+            Some("worker_terminated"),
+            Some("worker_resource_limit"),
+            json!("The run used more of the machine than it may and was stopped"),
+        ),
+    ] {
+        let (_root, runtime) = attention_runtime();
+        let (parent, child) = failed_parent_and_child(&runtime, child_code, parent_code);
+        link_child(&runtime, &parent, &child);
+        let r = op_kind(&runtime, "run_failed");
+        let item = run_item(&r, &parent);
+        assert_eq!(
+            item["detail"]["error_sentence"], expected,
+            "child {child_code:?}, parent {parent_code:?}: {r}"
+        );
+        assert_run_failed_claim(item, false, false, "medium");
+    }
+}
+
 fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
     let (_root, runtime) = attention_runtime();
     let (done, done_run) = fail_task_run(&runtime, "Done on the shared store", TaskStatus::Review);
@@ -2842,6 +2965,8 @@ crate::scenario_table!(
     run_stuck_respects_declared_windows_and_progress,
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,
+    parent_run_failed_names_the_child_root_cause_sentence,
+    parent_run_failed_keeps_its_own_or_a_null_sentence,
     watcher_supersession_requires_a_newer_verified_delivery,
     claim_stale_attention_suggests_a_bounded_claims_listing,
     run_stuck_names_memory_for_a_run_its_worker_records_as_stalled,
