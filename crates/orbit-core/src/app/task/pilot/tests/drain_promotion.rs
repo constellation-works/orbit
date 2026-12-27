@@ -1662,6 +1662,7 @@ fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behav
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
     assert_stable_tier_breaking_tag_removal_requires_operator(runtime);
+    assert_stable_tier_breaking_status_moves_require_operator(runtime);
     task::update_task_as_human(
         runtime,
         &tagged.id,
@@ -2067,4 +2068,141 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
     )
     .expect("agent may remove tag when workspace has no stable-tier sign-off rule");
     assert!(no_rule_updated.tags.is_empty());
+}
+
+fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
+    use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionVerdict};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let held = stable_tier_tagged_proposal(runtime, &[]);
+    let to_status = |status| TaskUpdateParams {
+        status: Some(status),
+        ..Default::default()
+    };
+    let tool_update = |input: Value, agent: Option<String>| {
+        execute_tool_command_dispatch_with_session_context(
+            runtime,
+            "orbit.task.update",
+            input,
+            agent,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+        )
+    };
+    let assert_refused = |result: Result<(), orbit_common::OrbitError>, route: &str| {
+        let error = result.expect_err(route);
+        assert!(
+            matches!(error, orbit_common::OrbitError::CapabilityDenied(_)),
+            "{route}: {error}"
+        );
+    };
+
+    // No non-operator writer moves a held proposal toward work: ordinary
+    // updates, the tool surface (whose `in-progress` is the start body), system
+    // writers and approval.
+    for (status, name) in [
+        (TaskStatus::Backlog, "backlog"),
+        (TaskStatus::InProgress, "in-progress"),
+        (TaskStatus::Someday, "someday"),
+        (TaskStatus::Blocked, "blocked"),
+    ] {
+        assert_refused(
+            task::update_task_with_identity(
+                runtime,
+                &held.id,
+                to_status(status),
+                Some("codex".into()),
+                None,
+            )
+            .map(drop),
+            name,
+        );
+        for agent in [Some("codex".to_string()), None] {
+            assert_refused(
+                tool_update(json!({"id": held.id, "status": name}), agent).map(drop),
+                name,
+            );
+        }
+        assert_refused(
+            task::update_task_as_system(runtime, &held.id, to_status(status), None).map(drop),
+            name,
+        );
+    }
+    assert_refused(
+        task::approve_task_screened(runtime, &held.id, None, None, Some("codex".into()), None)
+            .map(drop),
+        "approve",
+    );
+    let stored = task::get_task(runtime.stored(), &held.id).expect("task");
+    assert_eq!(stored.status, TaskStatus::Proposed);
+
+    // Rejecting stays open, but reopening the rejected proposal, with or without
+    // its tag, is not a way around the hold.
+    task::update_task_with_identity(
+        runtime,
+        &held.id,
+        to_status(TaskStatus::Rejected),
+        Some("codex".into()),
+        None,
+    )
+    .expect("an agent may reject a held proposal");
+    for edit in [
+        to_status(TaskStatus::Backlog),
+        to_status(TaskStatus::InProgress),
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+    ] {
+        assert_refused(
+            task::update_task_with_identity(runtime, &held.id, edit, Some("codex".into()), None)
+                .map(drop),
+            "reopen rejected proposal",
+        );
+    }
+    let reopened = task::update_task_with_identity(
+        runtime,
+        &held.id,
+        to_status(TaskStatus::Backlog),
+        None,
+        None,
+    )
+    .expect("an operator may reopen it");
+    assert_eq!(reopened.status, TaskStatus::Backlog);
+
+    // Sign-off releases the hold, and an unheld proposal was never held.
+    let signed_off = stable_tier_tagged_proposal(runtime, &[]);
+    let sign_off = PilotAdmissionOperatorRecord::from_verdict(
+        PilotAdmissionVerdict::Clear,
+        "Owner sign-off granted.",
+    )
+    .expect("record");
+    record_pilot_admission_as_human(runtime, &signed_off.id, &sign_off, "human:daniel".into())
+        .expect("operator sign-off");
+    tool_update(
+        json!({"id": signed_off.id, "status": "backlog"}),
+        Some("codex".into()),
+    )
+    .expect("agent may approve after sign-off");
+    assert_eq!(
+        task::get_task(runtime.stored(), &signed_off.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+    let untagged = qualifying_task(runtime);
+    let approved = task::approve_task_screened(runtime, &untagged.id, None, None, None, None)
+        .expect("operator approves a task with no hold");
+    assert_eq!(
+        task::get_task(runtime.stored(), &untagged.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog,
+        "{:?}",
+        approved.warnings
+    );
 }

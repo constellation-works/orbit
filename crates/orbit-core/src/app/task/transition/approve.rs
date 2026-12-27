@@ -4,6 +4,7 @@ use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::ActorKind;
 use crate::runtime::stored::friction::store_for;
 
 /// What an approval or a decision-answered rejection runs on other records
@@ -324,6 +325,12 @@ fn approve_task_deferring_effects(
         canonical_model.as_deref(),
     )?;
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
+    let writer = task::task_field_writer(
+        agent.is_none() && model.is_none() && actor.kind == ActorKind::Human,
+        canonical_agent.as_deref(),
+        canonical_model.as_deref(),
+        &actor.label,
+    );
     let result = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
         #[cfg(test)]
@@ -345,6 +352,14 @@ fn approve_task_deferring_effects(
         if task.status == TaskStatus::Review {
             super::ensure_completion_gates(rt.stored(), &task)?;
             super::ensure_completion_run_stopped(rt, &task, None, None)?;
+        }
+        if task.status == TaskStatus::Proposed {
+            task::update::refuse_unauthorized_stable_tier_breaking_release(
+                rt.host(),
+                &task,
+                TaskStatus::Backlog,
+                writer,
+            )?;
         }
 
         match task.status {

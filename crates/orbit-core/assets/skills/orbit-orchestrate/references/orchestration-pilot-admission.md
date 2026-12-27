@@ -151,10 +151,17 @@ once and records no sign-off:
 `orbit task update <task-id> --tag <remaining tags>`. `--tag` replaces the whole
 list, so repeat every tag that stays.
 
-While the hold stands, any non-operator update (including an agent, system or
-`orbit.task.update` tool call) that removes the tag is refused, and a managed
-resident's update that removes the tag or moves the task to `backlog` or
-`in-progress` is refused.
+**What stays refused.** While the hold stands, only an operator can take the task
+toward work. Orbit refuses any other writer (an agent, the system or an
+`orbit.task.update` tool call) that:
+
+- removes the tag;
+- moves the task to `backlog`, `in-progress`, `someday` or `blocked`, by an update,
+  a start or an approval.
+
+Rejecting or archiving the task stays open to every writer. A task rejected from
+`proposed` without a sign-off keeps both refusals, so reopening it needs an
+operator. A managed resident is refused the same way.
 
 A sign-off given before the tag was removed does not carry over: re-adding the tag
 needs a fresh sign-off. Editing the title, description or acceptance criteria does
