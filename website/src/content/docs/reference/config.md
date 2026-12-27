@@ -231,7 +231,7 @@ The rules for these keys are in
 
 What the keeper does, and who may turn it on, is in
 [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md);
-see also [Standing drain](/how-to/continuous-delivery/#standing-drain).
+see also [Standing drain](/how-to/standing-drain/).
 
 | Key | Type, default and purpose |
 |---|---|
@@ -358,7 +358,9 @@ The rules for these keys are in
 `resident.default_rights` takes the rights a resident may hold: `dispatch`,
 `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`,
 `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and
-`archive_superseded`.
+`archive_superseded`. `config` and `auto_task` are retired: they still load,
+but grant nothing. What each right allows is in
+[Resident authority](/reference/resident-authority/#rights).
 
 Widening the list is a human's decision:
 
