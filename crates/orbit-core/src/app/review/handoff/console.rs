@@ -508,32 +508,14 @@ fn claim_recover_targets_json(
     ))
 }
 
-/// Resolve a handoff id to the claim that currently owns it.
-///
-/// Shares the landing consumer's rule: handoff identity is a digest of the
-/// accepted record, so this is an exact match over the few live claims
-/// rather than a search over task state. The repairing read is deliberate —
-/// an interrupted coordination commit is settled before an operator decides
-/// anything from what it shows.
+/// Resolve a handoff id to the claim that currently owns it, ahead of an
+/// operator mutation. The write check comes first because the lookup's read
+/// is deliberately repairing: an interrupted coordination commit is settled
+/// before an operator decides anything from what it shows.
 fn console_handoff(
     rt: &Stored,
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    for claim in task::resolve_execution_claims(rt)? {
-        let Some(accepted) = rt
-            .stores()
-            .tasks()
-            .find_accepted_handoff(&claim.claim.claim_id)?
-        else {
-            continue;
-        };
-        if accepted.handoff_id == handoff_id {
-            return Ok((claim, accepted));
-        }
-    }
-    Err(OrbitError::ClaimRefused {
-        kind: ClaimRefusalKind::NotCurrent,
-        message: format!("no accepted handoff '{handoff_id}' is current on this owner"),
-    })
+    task::landing_claim(rt, handoff_id)
 }
