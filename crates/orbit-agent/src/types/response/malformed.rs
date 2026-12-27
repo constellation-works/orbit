@@ -106,8 +106,12 @@ pub(super) fn matches_malformed_envelope_suffix(suffix: &str) -> bool {
 ///
 /// Requires the first JSON key after `{` to be an Orbit envelope top-level key
 /// so prose containing `{foo}` alongside a later mention of `"schemaVersion"`
-/// is never misclassified, while still recognizing envelopes serialized with
-/// any top-level key order (such as `BTreeMap`-sorted JSON).
+/// is never misclassified. The other identifying keys are searched only within
+/// the candidate's own text (see `object_body`), so an unrelated malformed
+/// object does not borrow keys from prose after its closing brace. The first
+/// key's colon is not required: a missing colon there is the syntax error the
+/// diagnostic reports. Envelopes serialized with any top-level key order (such
+/// as `BTreeMap`-sorted JSON) are still recognized.
 pub(super) fn starts_like_response_envelope(slice: &str) -> bool {
     let Some(rest) = slice.strip_prefix('{') else {
         return false;
@@ -116,13 +120,13 @@ pub(super) fn starts_like_response_envelope(slice: &str) -> bool {
     let Some((first_key, after_key)) = parse_envelope_key_literal(rest) else {
         return false;
     };
-    let after_ws = trim_json_whitespace(after_key);
-    let has_colon = after_ws.starts_with(':');
+    let body = object_body(slice);
+    let has_colon = trim_json_whitespace(after_key).starts_with(':');
     match first_key {
-        "schemaVersion" => has_colon || has_json_key(after_ws, "status"),
-        "status" => has_colon && has_json_key(after_ws, "schemaVersion"),
+        "schemaVersion" => has_colon || has_json_key(body, "status"),
+        "status" => has_json_key(body, "schemaVersion"),
         "result" | "error" | "durationMs" => {
-            has_colon && has_json_key(after_ws, "schemaVersion") && has_json_key(after_ws, "status")
+            has_json_key(body, "schemaVersion") && has_json_key(body, "status")
         }
         _ => false,
     }
@@ -138,6 +142,46 @@ fn parse_envelope_key_literal(text: &str) -> Option<(&'static str, &str)> {
         }
     }
     None
+}
+
+/// The text of the object that begins `slice`, through the bracket that closes
+/// it, or all of `slice` when the object never closes.
+///
+/// Brackets inside strings do not count. The scan stops at the closing bracket,
+/// so text after a malformed candidate is never evidence for it.
+fn object_body(slice: &str) -> &str {
+    let bytes = slice.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &slice[..=index];
+                }
+            }
+            b'"' => index = closing_quote(bytes, index + 1),
+            _ => {}
+        }
+        index += 1;
+    }
+    slice
+}
+
+/// Index of the quote that closes the string whose content begins at `start`,
+/// or `bytes.len()` when the string is unterminated.
+fn closing_quote(bytes: &[u8], start: usize) -> usize {
+    let mut index = start;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'"' => return index,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
 }
 
 fn has_json_key(haystack: &str, key: &str) -> bool {
