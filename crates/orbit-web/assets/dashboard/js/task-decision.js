@@ -1,7 +1,7 @@
 // Orbit dashboard decision cards: the open human decision request on a task as
 // a summary, one button per option beside its consequence, and a note field.
 
-import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson, writeFailureText } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
 import { actAnswerLabel, actOutcomeNotice, buildActAccount, buildActRows, buildDecisionDetails, decisionDetailText, requestHasActs } from './decision-act.js';
@@ -89,6 +89,11 @@ onWorkspaceChange(() => decisionDetailLoads.clear());
 
 function decisionDetailKey(task, requestId) {
   return `${taskShared.taskDispatchIdentity(task)}:${requestId}`;
+}
+
+/// Read every card's answers again, after a write that may have changed them.
+export function forgetDecisionDetails() {
+  decisionDetailLoads.clear();
 }
 
 function forgetDecisionDetail(task, requestId) {
@@ -685,15 +690,16 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
       ? error.body.detail.trim()
       : "";
     const code = error && error.code ? error.code : "decision_answer_refused";
-    const baseMessage = `[${code}] ${error.message || String(error)}`;
+    const baseMessage = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     const message = refusalDetail && refusalDetail !== baseMessage
       ? `${baseMessage}\n\n${refusalDetail}`
       : baseMessage;
     taskShared.taskState.decisionAnswerRefusals.set(flightKey, message);
     taskShared.taskState.decisionAnswerFocus = flightKey;
     // The owner judged the answer on fresh evidence; the answers this card
-    // listed may no longer hold, so the rebuilt card reads them again.
-    forgetDecisionDetail(task, requestId);
+    // listed may no longer hold, so the rebuilt card reads them again. A lost
+    // connection reads them when it returns.
+    if (!error.unconfirmed) forgetDecisionDetail(task, requestId);
     taskShared.rerender(context);
     scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
     return;

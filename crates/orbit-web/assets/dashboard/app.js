@@ -1,7 +1,7 @@
 // Orbit dashboard — terminal-dark, manually refreshed SPA.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText, setReadFailure } from './js/common.js';
+import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, onReconnect, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText, setReadFailure } from './js/common.js';
 import { taskPilotWarningsFilter, buildChips, buildTasksHash, buildTasksFilterHash, applyTasksHashQuery, cacheCrewPayload, copyTaskIdWithNotice, refreshChips, refreshPinnedTask, renderTasks, syncTaskControls, wireQuickFilter, wireTaskPane } from './js/tasks.js';
 import { dropAggregateCrewsForOtherHosts, loadAggregateCrews } from './js/task-crew.js';
 import * as globalSearch from './js/global-search.js';
@@ -14,8 +14,9 @@ import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/sco
 import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgentsRole, wireAgentControls } from './js/agents.js';
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
 import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
-import { openAttention, wireAttentionPanel } from './js/attention.js';
-import { openForYou, wireForYouPanel } from './js/for-you.js';
+import { openAttention, refreshAttention, wireAttentionPanel } from './js/attention.js';
+import { openForYou, refreshForYou, wireForYouPanel } from './js/for-you.js';
+import { forgetDecisionDetails } from './js/task-decision.js';
 import { initLogTail, fitLogPanelToViewport, noticesDockShown, residentsDockShown, setDockMode, setDockRouteShown } from './js/log-tail.js';
 import { initDockToggle, showDockBesideList } from './js/dock-toggle.js';
 import { initRailToggle } from './js/rail-toggle.js';
@@ -1719,6 +1720,12 @@ wireWindowSelector("tools-window-selector", { windows: TOOLS_WINDOWS });
 wireDoctorPanel();
 wireAttentionPanel();
 wireForYouPanel();
+// A write got no answer and Orbit answers again: read what did arrive.
+onReconnect(() => {
+  forgetDecisionDetails();
+  void (activeTab === "for-you" ? refreshForYou() : refreshAttention());
+  refreshDashboardNow();
+});
 setScopeChangeListener(() => {
   persistScopeToUrl();
   syncWindowSelectors();

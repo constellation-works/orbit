@@ -1,7 +1,7 @@
 // Observe › Fleet › Workspaces: the replica readiness report, the pull start and
 // the register form a membership drawer opens. Each keeps its state per machine
 // ID and workspace, so a re-render or a reopened drawer keeps its result.
-import { el, fetchJson, pinnedInfoHint, hostScope, requestJson, runHref, runsHref, submissionNoticeLines } from './common.js';
+import { el, fetchJson, pinnedInfoHint, hostScope, requestJson, runHref, runsHref, submissionNoticeLines, writeUnknownWords } from './common.js';
 import { fleetButton } from './fleet-view.js';
 
 // Quote each value as a shell argument, including names supplied by a remote host.
@@ -167,13 +167,13 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     // One submission at a time: a pending start cannot be repeated by a second click.
     if (state.phase === 'starting') return;
     const attempt = (state.attempt || 0) + 1;
-    Object.assign(state, { attempt, phase: 'starting', error: null, result: null, live: null, ended: null });
+    Object.assign(state, { attempt, phase: 'starting', error: null, unconfirmed: false, result: null, live: null, ended: null });
     state.show();
     requestJson(`/api/on-id/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
       .catch(error => {
         if (state.attempt !== attempt) return;
-        if (pullOutcomeUnknown(error)) Object.assign(state, { phase: 'unknown', error: error.message || 'No response was received' });
+        if (pullOutcomeUnknown(error)) Object.assign(state, { phase: 'unknown', error: error.message || 'No response was received', unconfirmed: Boolean(error.unconfirmed) });
         else Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' });
       })
       .finally(() => { if (state.attempt === attempt) state.show(); });
@@ -217,7 +217,9 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     if (state.phase === 'unknown') {
       const [history, button] = acknowledge();
       nodes.push(
-        el('p', { class: 'fleet-membership-conflict', role: 'alert', text: `Outcome unknown: ${state.error}. ${target.name} may have started the pull; this request was not retried.` }),
+        el('p', { class: 'fleet-membership-conflict', role: 'alert', text: state.unconfirmed
+          ? writeUnknownWords(`${target.name} may have started the pull.`)
+          : `Outcome unknown: ${state.error}. ${target.name} may have started the pull; this request was not retried.` }),
         el('p', {}, ['Check ', history, ' before starting again; a second start queues another window behind the first.']),
         button,
       );

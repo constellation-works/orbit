@@ -1,6 +1,6 @@
 import { AUTO_DRAIN_APPROVE_RULE, drainCheckout } from './drain-start.js';
 import { revealDockStart } from './log-tail.js';
-import { captureWorkspaceVisit, describePullSettlements, el, getHost, infoHint, pinnedInfoHint, postJson, requestJson, reviewLayerText, submissionNoticeLines } from './common.js';
+import { captureWorkspaceVisit, describePullSettlements, el, getHost, infoHint, pinnedInfoHint, postJson, requestJson, reviewLayerText, submissionNoticeLines, writeFailureText, writeUnknownWords } from './common.js';
 import { $, autoDrainNumber, feedback, operationsState, pendingOperations, selectedWorkspace } from './operations-shared.js';
 import { phoneRows } from './list-row.js';
 import { autoDrainAdmissionHold, autoDrainCounts, autoDrainLiveWindow, autoDrainPhase, autoDrainReasons } from './operations-drain-capacity.js';
@@ -499,9 +499,11 @@ function autoDrainStartButton(payload, form) {
       feedback("auto-drain-operation-feedback", "success", [`${receipt}${result?.approve_proposed === true ? " Approving qualifying proposed tasks." : ""}`, ...(result?.auto_fix === true ? ["Auto-fix PR blockers enabled."] : []), ...(result?.auto_concurrency?.mode ? [`Auto-concurrency: ${result.auto_concurrency.mode} (${result.auto_concurrency.source}).`] : []), ...(result?.review?.timing ? [`Review before landing: ${reviewLayerText(result.review)}.`] : []), ...submissionNoticeLines(result)].join("\n"));
       await refreshDrainAfterAction();
     } catch (error) {
-      if (visit.isCurrent()) feedback("auto-drain-operation-feedback", "error", error.status
-        ? `Auto-delivery window failed to start: ${error.message}`
-        : `Submission outcome unknown: ${error.message}. Check the window and run history before starting again; this request was not retried.`);
+      if (visit.isCurrent()) feedback("auto-drain-operation-feedback", "error", error.unconfirmed
+        ? writeUnknownWords("Check the window and run history before starting again.")
+        : error.status
+          ? `Auto-delivery window failed to start: ${error.message}`
+          : `Submission outcome unknown: ${error.message}. Check the window and run history before starting again; this request was not retried.`);
     } finally {
       pendingOperations.delete(key);
       if (operationsState.lastAutoDrain) drainControlCallbacks.render(operationsState.lastAutoDrain);
@@ -639,7 +641,7 @@ export function autoDrainStopButton(payload) {
       );
       await refreshDrainAfterAction();
     } catch (error) {
-      if (visit.isCurrent()) feedback("auto-drain-operation-feedback", "error", `${copy.label === "Stop" ? "Stopping admissions" : "Settling"} failed: ${error.message}`);
+      if (visit.isCurrent()) feedback("auto-drain-operation-feedback", "error", writeFailureText(error, `${copy.label === "Stop" ? "Stopping admissions" : "Settling"} failed: ${error.message}`));
     } finally {
       pendingOperations.delete(key);
       if (operationsState.lastAutoDrain) drainControlCallbacks.render(operationsState.lastAutoDrain);

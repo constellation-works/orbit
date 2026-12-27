@@ -38,7 +38,8 @@ import {
   renderPanelPlaceholder,
   syncNodes,
   setBadgeDescription,
-  setRailCountText, readFailureWords
+  setRailCountText, readFailureWords,
+  refusalText,
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 
@@ -385,11 +386,6 @@ function redrawDetail() {
   if (!detail) return;
   detail.dataset.shown = "";
   applySelection(triage);
-}
-
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
 }
 
 /// Read the check's remediation card as the check reads now, show it, and on

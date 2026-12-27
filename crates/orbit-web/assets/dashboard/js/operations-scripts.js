@@ -2,7 +2,7 @@
 // the last grant and its open grant request. Granting is an operator-session
 // action bound to the digest the operator reviewed here.
 
-import { captureWorkspaceVisit, el, fetchJson, requestJson, requestPanel } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, requestJson, requestPanel, writeFailureText } from './common.js';
 import { actionReason, explainUnavailable, feedback, registerOperationsReset, setRailSubtabCount } from './operations-shared.js';
 
 const STATE_LABELS = {
@@ -117,7 +117,7 @@ function grantButton(payload, script) {
       if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return;
       if (button.isConnected) button.disabled = false;
       else if (lastScriptsPayload) renderScripts(lastScriptsPayload);
-      feedback("script-operation-feedback", "error", `Grant refused: ${error.message || error}`);
+      feedback("script-operation-feedback", "error", writeFailureText(error, `Grant refused: ${error.message || error}`));
       return;
     }
     // A stale visit must not alter a matching grant in the current visit.

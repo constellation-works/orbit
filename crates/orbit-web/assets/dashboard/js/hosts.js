@@ -1,5 +1,5 @@
 // Observe › Fleet: serving-host registry, probes and guarded registry mutations.
-import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, pressEnrolled, pressHeaders, setRegisteredHosts, requestJson, requestPanel } from './common.js';
+import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, pressEnrolled, pressHeaders, setRegisteredHosts, requestJson, requestPanel, writeFailureText } from './common.js';
 import { readHealth, settledReading } from './fleet-health.js';
 import { holdFleetHost, releaseFleetHost } from './fleet-drains.js';
 import { fleetButton, fleetFacts, fleetHosts, fleetLiveDrains, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
@@ -237,7 +237,7 @@ async function mintTicket() {
   try {
     next = { host, payload: await requestJson("/api/session/ticket", "POST", {}), at: Date.now() };
   } catch (error) {
-    next = { host, error: error.routeMissing || error.status === 405 ? "This host's Orbit cannot add a browser yet. Upgrade it, or run orbit web open there." : `No ticket: ${error.message}` };
+    next = { host, error: error.routeMissing || error.status === 405 ? "This host's Orbit cannot add a browser yet. Upgrade it, or run orbit web open there." : writeFailureText(error, `No ticket: ${error.message}`) };
   }
   if (token !== addBrowserEpoch) return;
   addBrowser = next;

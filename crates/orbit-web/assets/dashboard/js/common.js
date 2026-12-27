@@ -866,6 +866,54 @@ export function readFailureWords(error, { readAt = 0, next = READ_RETRIES } = {}
   return `${cause}${age} ${error?.remedy || next}`;
 }
 
+/// A write that got no answer, said one way everywhere. It may have arrived,
+/// so it is neither refused nor failed; `advice` is what to do on this page.
+export function writeUnknownWords(advice = "Look before you press again.") {
+  return ["Orbit cannot be reached. It is not known whether this arrived.", advice].filter(Boolean).join(" ");
+}
+
+/// A failed write as a view shows it: `words` is what the view says of an
+/// answer the server gave.
+export function writeFailureText(error, words) {
+  return error?.unconfirmed ? error.message : words;
+}
+
+/// A refused press, with the server's code where it gave one.
+export function refusalText(error) {
+  const message = error && error.message ? error.message : String(error);
+  return writeFailureText(error, error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`);
+}
+
+const reconnectListeners = [];
+let awaitingReconnect = false;
+
+/// Called once Orbit answers again after a write got no answer, so a view can
+/// read what did arrive. Nothing is sent again.
+export function onReconnect(listener) {
+  reconnectListeners.push(listener);
+}
+
+function awaitReconnect() {
+  if (awaitingReconnect) return;
+  awaitingReconnect = true;
+  const probe = () => fetch("/healthz", { cache: "no-store" }).then((response) => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    awaitingReconnect = false;
+    for (const listener of reconnectListeners) listener();
+  }).catch(() => setTimeout(probe, 3000));
+  setTimeout(probe, 1000);
+}
+
+/// Mark a write whose `fetch` got no answer (a `TypeError`): it takes the common
+/// words, and the views read again once Orbit is back.
+export function noteLostWrite(error) {
+  if (!(error instanceof TypeError)) return;
+  error.networkFailure = true;
+  error.unconfirmed = true;
+  error.message = writeUnknownWords();
+  awaitReconnect();
+}
+
 function writeReadFailure(note, error, options) {
   note.replaceChildren(el("span", { class: "read-failure-words", text: readFailureWords(error, options) }));
   note.dataset.cause = readFailureCause(error);
@@ -1915,6 +1963,9 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
       throw error;
     }
     return body;
+  }, (error) => {
+    if (method !== "GET") noteLostWrite(error);
+    throw error;
   });
 }
 
