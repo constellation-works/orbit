@@ -101,16 +101,18 @@ impl RoutedPullPeer<'_> {
         })
     }
 
-    /// Send a settlement the owner refused as `stale_claim` once more, naming
-    /// no run, for a leaf that never started: its bind was refused, so the
-    /// claim has no run bound and a settlement naming this leaf can never be
-    /// accepted.
+    /// Send a settlement the owner refused as `stale_claim` or
+    /// `mutation_mismatch` once more, naming no run, for a leaf that never
+    /// started: its bind was refused, so the claim has no run bound and a
+    /// settlement naming this leaf can never be accepted, and if an earlier
+    /// unbound send committed with a lost reply its receipt also records no
+    /// run so retrying without one replays that receipt cleanly.
     ///
     /// A leaf is launched only after its bind, and the owner takes a
     /// settlement without a run only for a claim with no run bound, so the
     /// second send can end only a claim under which nothing ran; that the leaf
     /// never started is a second lock on it. When the owner refuses this one
-    /// too, its first answer stands.
+    /// too (including a genuine payload mismatch), its first answer stands.
     fn settle_without_run(
         &self,
         destination: &PullDestination,
@@ -243,7 +245,13 @@ impl PullPeer for RoutedPullPeer<'_> {
             input.clone(),
         ) {
             Ok(response) => response,
-            Err(error) if is_stale_claim(&error) && self.leaf_never_started(admission) => {
+            Err(error)
+                if matches!(
+                    settlement,
+                    ClaimMutation::Fail(_) | ClaimMutation::Release(_)
+                ) && (is_stale_claim(&error) || is_mutation_mismatch(&error))
+                    && self.leaf_never_started(admission) =>
+            {
                 self.settle_without_run(&admission.destination, input, error)?
             }
             Err(error)
@@ -497,6 +505,21 @@ fn is_stale_claim(error: &OrbitError) -> bool {
             payload.get("claim_refusal") == Some(&json!(ClaimRefusalKind::StaleClaim))
         }
         other => other.claim_refusal() == Some(ClaimRefusalKind::StaleClaim),
+    }
+}
+
+/// Whether the owner refused to replay a recorded settlement because the
+/// input differed from the stored receipt: here, or as a remote owner's
+/// invalid-input refusal carries the message.
+fn is_mutation_mismatch(error: &OrbitError) -> bool {
+    match error {
+        OrbitError::InvalidInput(message) => message == "mutation_mismatch",
+        OrbitError::RemoteTool {
+            code: RemoteToolCode::InvalidInput,
+            message,
+            ..
+        } => message == "mutation_mismatch" || message == "invalid input: mutation_mismatch",
+        _ => false,
     }
 }
 
