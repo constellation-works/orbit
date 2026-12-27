@@ -340,7 +340,9 @@ Authenticating the tail for a merge continuation still requires this process to 
 
 A requeue refuses a run held as `delivery_forge_observation_unavailable`, because the run did not stop as a failed delivery. So when final recovery parks such a run and blocks its task, the block-triage decision offers no **Done — requeue** answer.
 
-It offers a single **Keep blocked — resume the held run** answer (`dismiss`), which applies nothing. The decision's human action names the next step: once the forge answers, run `orbit job resume <run>`. That command reads the pull request again at its published head and readmits the task on the same candidate.
+It offers a single **Keep blocked — resume the held run** answer (`dismiss`), which applies nothing. The decision's human action names the next step in plain words: once GitHub answers again, press **Run** next to **Resume** on the task. The run then reads the pull request again and goes on with the same change.
+
+The exact `orbit job resume <run>` command lives in the decision request's `operator_detail` and in the recovery comment's `route:` line. That command reads the pull request again at its published head and readmits the task on the same candidate.
 
 The task readout's `resume_command` names the same command. It appears only while all of these hold:
 
