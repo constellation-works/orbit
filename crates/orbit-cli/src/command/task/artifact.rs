@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
+use crate::output::common::payload::Block;
 
 pub(super) fn render_get(value: Value, out: Option<&str>) -> CommandOut {
     let read = TaskArtifactRead::from_answer(&value);
@@ -30,5 +31,5 @@ pub(super) fn render_get(value: Value, out: Option<&str>) -> CommandOut {
             "artifact '{path}' on task '{id}' is {media_type} ({size} bytes) and is not printable; re-run with --out <FILE> to save it"
         )));
     };
-    Ok(Payload::detail(doc, text.to_string()).into())
+    Ok(Payload::blocks(doc, vec![Block::content(text)]).into())
 }

@@ -6,6 +6,8 @@ use orbit_core::app::plugin::{
 use orbit_types::plugin::{PluginDisabledLayer, PluginGrant, PluginStatus};
 use serde_json::{Value, json};
 
+use crate::output::common::render::detail_text;
+
 /// Which enable state `orbit plugin enable|disable` writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum PluginScope {
@@ -21,7 +23,7 @@ pub enum PluginScope {
 pub(super) fn show_build_plan(plan: &str) {
     use std::io::Write;
     let mut stderr = crate::output::common::sink::stderr();
-    let _ = writeln!(stderr, "{plan}");
+    let _ = writeln!(stderr, "{}", detail_text(plan));
     let _ = stderr.flush();
 }
 

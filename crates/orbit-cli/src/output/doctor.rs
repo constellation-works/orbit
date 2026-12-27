@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::output::common::color::{Domain, Role};
 use crate::output::common::payload::{Block, CommandOutput, Payload};
+use crate::output::common::render::detail_text;
 use crate::output::common::sink::OutputMode;
 use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_prose_lines};
@@ -53,7 +54,7 @@ pub fn findings_block(rows: Vec<WorkspaceDoctorResult>) -> Block {
         if sink.mode() == OutputMode::Table {
             let findings = doctor_findings(&rows, sink.width());
             if !findings.is_empty() {
-                println!("\n{findings}");
+                println!("\n{}", detail_text(&findings));
             }
         }
     })
@@ -187,7 +188,7 @@ pub(crate) fn report_output(
     } else {
         let summary_notice = summary.clone();
         Block::custom(move |sink| {
-            eprintln!("{}", sink.wrap_prose(&summary_notice));
+            eprintln!("{}", sink.wrap_prose(&detail_text(&summary_notice)));
         })
     };
     let mut blocks = vec![summary_block];
@@ -233,7 +234,7 @@ pub(crate) fn report_output(
         if failures == 0 && warnings == 0 {
             let healthy_notice = crate::output::common::color::text("Workspace healthy.", Role::Ok);
             blocks.push(Block::custom(move |sink| {
-                eprintln!("{}", sink.wrap_prose(&healthy_notice));
+                eprintln!("{}", sink.wrap_prose(&detail_text(&healthy_notice)));
             }));
         }
     }
