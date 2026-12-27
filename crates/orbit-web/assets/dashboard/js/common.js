@@ -959,6 +959,19 @@ function panelMessage(bodyId, state) {
     else note.textContent = state.settledText || "Updated.";
   }
   if (host !== body && !quiet && note.textContent !== previousText) raiseMessageSlot(note);
+  for (const listener of panelStatusListeners) listener(bodyId);
+}
+
+// Told after a panel's status changes, for a view that says its failure too.
+const panelStatusListeners = new Set();
+export function onPanelStatus(listener) {
+  panelStatusListeners.add(listener);
+}
+
+/// The failure of a panel's last settled read, with the time of what it shows.
+export function panelFailure(bodyId) {
+  const state = panelRequests.get(bodyId);
+  return state?.failure ? { error: state.failure, readAt: state.loaded ? state.readAt : 0 } : null;
 }
 
 export function panelCanRender(bodyId) {
@@ -1039,6 +1052,8 @@ export async function requestPanel(bodyId, scope, request, render, countId, sett
     state.loaded = true;
     state.pending = false;
     state.settledText = settledNote ? settledNote(payload) : null;
+    // Kept through a re-read in flight; only an answer clears it.
+    delete state.failure;
     try {
       render(payload);
     } catch (error) {
@@ -1050,6 +1065,7 @@ export async function requestPanel(bodyId, scope, request, render, countId, sett
   } catch (error) {
     if (!current()) return;
     state.error = error;
+    state.failure = error;
     throw error;
   } finally {
     if (current()) {

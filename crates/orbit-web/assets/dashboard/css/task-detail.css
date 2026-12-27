@@ -2016,6 +2016,12 @@ input.field-editor-input {
 @container task-pane (max-width: 440px) {
   .task-action-footer { margin: auto calc(-1 * var(--space-16)) calc(-1 * var(--space-16)); padding-inline: var(--space-16); }
 }
+/* A failed read, said under the open task's title on a phone (task-pane.js). It
+   stays with the head; where the head scrolls away, at the top by itself. */
+.task-detail-body > .task-read-note { flex: none; position: sticky; top: var(--task-head-height, 0); z-index: 4; margin: 0; padding: var(--space-8) var(--space-16); border-left: 3px solid var(--state-failed); background: var(--bg-elev); }
+.task-detail-body:has(.detail-tabpanel[data-tab-panel="comments"]:not([hidden])) > .task-read-note { top: 0; }
+.task-detail-body:has(.detail-tabpanel[data-tab-panel="comments"]:not([hidden])):has(> .task-read-note) .comment-card.expanded .comment-head { top: var(--task-read-height, 0); }
+
 @media (max-width: 760px) {
   /* Tabs without a sticky action footer still clear the bottom safe-area inset
      when the open task covers the viewport. */
