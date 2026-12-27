@@ -15,6 +15,14 @@ const WAIT: Duration = Duration::from_secs(30);
 /// Far enough ahead that the startup grace cannot expire before the cancel.
 const GRACE_HELD_PAST_CANCEL: &str = "2099-01-01T00:00:00+00:00";
 
+/// Force the foreign-leader prerequisite absent, so a control can observe
+/// the row's unavailable reporting on a host that has such a leader.
+const FOREIGN_PID_UNAVAILABLE_CONTROL: &str = "ORBIT_TEST_FOREIGN_PID_UNAVAILABLE";
+
+const FOREIGN_PID_ROW: &str = "a_number_another_user_has_now_is_not_the_child";
+
+const FOREIGN_PID_UNAVAILABLE: &str = "no other-user process-group leader available on this host";
+
 /// A child that ignores SIGTERM. It and the program it waits for hold the
 /// writing end of `alive` for as long as they run.
 const STUBBORN: &str = r#"trap '' TERM
@@ -203,10 +211,10 @@ fn cancel_stops_the_child_of_a_shell_step() {
     ) {
         return;
     }
-    run_rows(&[
+    run_outcome_rows(&[
         (
             "a_shell_child_that_ignores_sigterm_is_stopped",
-            a_shell_child_that_ignores_sigterm_is_stopped as fn(&Fixture),
+            a_shell_child_that_ignores_sigterm_is_stopped as fn(&Fixture) -> RowOutcome,
         ),
         (
             "a_program_that_outlives_its_shell_is_stopped",
@@ -239,10 +247,10 @@ fn cancel_stops_the_child_of_a_script_step() {
     ) {
         return;
     }
-    run_rows(&[
+    run_outcome_rows(&[
         (
             "a_script_that_ignores_sigterm_is_stopped",
-            a_script_that_ignores_sigterm_is_stopped as fn(&Fixture),
+            a_script_that_ignores_sigterm_is_stopped as fn(&Fixture) -> RowOutcome,
         ),
         (
             "a_program_that_outlives_its_script_is_stopped",
@@ -251,14 +259,65 @@ fn cancel_stops_the_child_of_a_script_step() {
     ]);
 }
 
-fn a_shell_child_that_ignores_sigterm_is_stopped(fx: &Fixture) {
-    let (run_id, marks) = start_shell_step(fx, "stubborn_shell", STUBBORN);
-    assert_cancel_stops_the_child(fx, &run_id, &marks);
+/// Control for the foreign-PID row: with its prerequisite forced absent, the
+/// table reports the missing coverage visibly and awards no pass marker for
+/// the row, while executed sibling rows still earn theirs.
+#[test]
+fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
+    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step";
+    let root = tempfile::tempdir().expect("foreign-PID control scratch");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    clear_std_authority(&mut command);
+    command
+        .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+        .env(FOREIGN_PID_UNAVAILABLE_CONTROL, "1")
+        .env_remove("ORBIT_TEST_SECURITY_SWEEP_CHILD")
+        .current_dir(root.path());
+    let output = orbit_common::test_env::run_child_test(&mut command, TEST, root.path());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    let lines: Vec<&str> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim_start)
+        .collect();
+    let skip = format!("SKIP: {FOREIGN_PID_ROW}: {FOREIGN_PID_UNAVAILABLE}");
+    assert!(
+        lines.contains(&skip.as_str()),
+        "missing {skip:?}: {context}"
+    );
+    let pass = format!("qa-scenario-pass: {FOREIGN_PID_ROW}");
+    assert!(
+        !lines.contains(&pass.as_str()),
+        "unexecuted foreign-PID cancellation must earn no pass marker: {context}"
+    );
+    let sibling = "qa-scenario-pass: a_shell_child_that_ignores_sigterm_is_stopped";
+    assert!(
+        lines.contains(&sibling),
+        "executed sibling row must keep its pass marker: {context}"
+    );
+    // Consume only the intentional skip checked above; forward any other
+    // notice through the normal child-test contract.
+    let remaining: Vec<&str> = stderr.lines().filter(|line| line.trim() != skip).collect();
+    orbit_common::test_env::assert_child_test_passed(
+        TEST,
+        output.status,
+        &output.stdout,
+        remaining.join("\n"),
+    );
 }
 
-fn a_program_that_outlives_its_shell_is_stopped(fx: &Fixture) {
+fn a_shell_child_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
+    let (run_id, marks) = start_shell_step(fx, "stubborn_shell", STUBBORN);
+    assert_cancel_stops_the_child(fx, &run_id, &marks);
+    RowOutcome::Passed
+}
+
+fn a_program_that_outlives_its_shell_is_stopped(fx: &Fixture) -> RowOutcome {
     let (run_id, marks) = start_shell_step(fx, "abandoning_shell", ABANDONING);
     assert_cancel_stops_the_child(fx, &run_id, &marks);
+    RowOutcome::Passed
 }
 
 /// Start a shell step and kill its worker and its shell, so that only the
@@ -318,21 +377,28 @@ fn hold_startup_grace_past_cancel(fx: &Fixture, run_id: &str) {
     assert_eq!(changed, 1, "one run recorded");
 }
 
-/// The number of the step's child may name another user's process by now. That
-/// process cannot be bound, but its start time tells that it is not the child.
-fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) {
-    let (run_id, marks) = start_headless_group(fx, "reused_number");
-    drop(marks);
+/// A process-group leader of another user: signaling it answers `EPERM`.
+/// Root may signal every process, so there is none like that there.
+fn foreign_leader() -> Option<libc::pid_t> {
+    if std::env::var(FOREIGN_PID_UNAVAILABLE_CONTROL).as_deref() == Ok("1") {
+        return None;
+    }
     // SAFETY: neither call takes a pointer, and signal 0 is only a check.
-    let foreign = (2..100_000).find(|&pid| unsafe {
+    (2..100_000).find(|&pid| unsafe {
         libc::getpgid(pid) == pid
             && libc::kill(pid, 0) == -1
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    });
-    // Root may signal every process, so there is none like that.
-    let Some(foreign) = foreign else {
-        return;
+    })
+}
+
+/// The number of the step's child may name another user's process by now. That
+/// process cannot be bound, but its start time tells that it is not the child.
+fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) -> RowOutcome {
+    let Some(foreign) = foreign_leader() else {
+        return RowOutcome::Unavailable(FOREIGN_PID_UNAVAILABLE.into());
     };
+    let (run_id, marks) = start_headless_group(fx, "reused_number");
+    drop(marks);
     rewrite_record(fx, &run_id, "$.pid", &foreign);
     hold_startup_grace_past_cancel(fx, &run_id);
     // macOS shows another user's process to `ps` only.
@@ -341,12 +407,13 @@ fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) {
 
     let result = fx.cancel(&run_id);
     assert_eq!(result["final_state"], "cancelled", "{result}");
+    RowOutcome::Passed
 }
 
 /// A record from before the host restarted: its group cannot be left, so one
 /// that has the number now is another one and does not hold the run open.
 #[cfg(target_os = "linux")]
-fn a_group_recorded_before_a_restart_is_gone(fx: &Fixture) {
+fn a_group_recorded_before_a_restart_is_gone(fx: &Fixture) -> RowOutcome {
     let (run_id, marks) = start_headless_group(fx, "earlier_boot");
     let token: String = fx
         .db()
@@ -366,11 +433,12 @@ fn a_group_recorded_before_a_restart_is_gone(fx: &Fixture) {
     let result = fx.cancel(&run_id);
     assert_eq!(result["final_state"], "cancelled", "{result}");
     assert!(marks.running(), "a program of another group was stopped");
+    RowOutcome::Passed
 }
 
 /// With the shell gone before the cancel, nothing proves whose program is
 /// left, so it gets no signal and the run is not reported as over.
-fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
+fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) -> RowOutcome {
     let (run_id, marks) = start_headless_group(fx, "headless_group");
 
     let failure = fx.failure(&["run", "cancel", &run_id, "--confirm", "--json"]);
@@ -389,22 +457,32 @@ fn a_program_without_its_shell_and_worker_keeps_the_run_open(fx: &Fixture) {
         fx.cmd_json("run history --json");
     }
     assert_eq!(fx.run_state(&run_id), "interrupted");
+    RowOutcome::Passed
 }
 
-fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) {
+fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) -> RowOutcome {
     let (run_id, marks) = start_shell_step(fx, "polite_shell", POLITE);
     assert_cancel_stops_the_child(fx, &run_id, &marks);
     assert!(marks.folder.join("cleaned").exists(), "no time to clean up");
+    RowOutcome::Passed
 }
 
-fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) {
-    if let Some((run_id, marks)) = start_script_step(fx, "stubborn_script", STUBBORN) {
-        assert_cancel_stops_the_child(fx, &run_id, &marks);
+fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
+    match start_script_step(fx, "stubborn_script", STUBBORN) {
+        Some((run_id, marks)) => {
+            assert_cancel_stops_the_child(fx, &run_id, &marks);
+            RowOutcome::Passed
+        }
+        None => RowOutcome::Unavailable("script sandbox unavailable on this host".into()),
     }
 }
 
-fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) {
-    if let Some((run_id, marks)) = start_script_step(fx, "abandoning_script", ABANDONING) {
-        assert_cancel_stops_the_child(fx, &run_id, &marks);
+fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) -> RowOutcome {
+    match start_script_step(fx, "abandoning_script", ABANDONING) {
+        Some((run_id, marks)) => {
+            assert_cancel_stops_the_child(fx, &run_id, &marks);
+            RowOutcome::Passed
+        }
+        None => RowOutcome::Unavailable("script sandbox unavailable on this host".into()),
     }
 }
