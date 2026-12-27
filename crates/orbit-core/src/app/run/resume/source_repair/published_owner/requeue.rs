@@ -15,6 +15,7 @@ use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws;
+use crate::app::run::resume::source_repair::newest_delivery;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
 use crate::app::run::resume::source_repair::*;
 use crate::app::task;
@@ -160,14 +161,7 @@ pub(crate) fn held_forge_observation_source(
     let Some(bound) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-        task_id: Some(task.id.clone()),
-        limit: Some(1),
-        include_steps: false,
-        ..Default::default()
-    })?;
-    let Some(newest) = newest.first() else {
+    let Some(newest) = newest_delivery(rt, task)? else {
         return Ok(None);
     };
     let Some(source) = get_job_run_backend(rt, &newest.run_id)? else {
@@ -585,17 +579,6 @@ pub(in crate::app::run::resume::source_repair) fn stopped_failed_requeue_source_
         get_job_run_backend(rt, source_id)?.ok_or_else(|| refuse("the task's run is missing"))?;
     owner_source_identity_with(rt, &source, task, observational)?;
     Ok((source_id.to_string(), source))
-}
-
-fn newest_delivery(rt: &Stored, task: &Task) -> Result<Option<JobRun>, OrbitError> {
-    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-        task_id: Some(task.id.clone()),
-        limit: Some(1),
-        include_steps: false,
-        ..Default::default()
-    })?;
-    Ok(newest.into_iter().next())
 }
 
 /// Refuse on a discard at/after `source` creation or a newer run.

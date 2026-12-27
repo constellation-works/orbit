@@ -45,18 +45,9 @@ impl TaskPort<'_> {
         task: &Task,
     ) -> Result<Option<JobRun>, OrbitError> {
         let rt = self.0;
-        let newest = rt
-            .stored()
-            .stores()
-            .jobs()
-            .list_job_runs_filtered(&JobRunQuery {
-                job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
-                task_id: Some(task.id.clone()),
-                limit: Some(1),
-                include_steps: false,
-                ..Default::default()
-            })?;
-        match newest.first().filter(|run| run.state == JobRunState::Held) {
+        match super::newest_delivery(rt.stored(), task)?
+            .filter(|run| run.state == JobRunState::Held)
+        {
             Some(listed) => get_job_run_backend(rt.stored(), &listed.run_id),
             None => Ok(None),
         }
