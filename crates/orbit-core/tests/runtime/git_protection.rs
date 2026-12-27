@@ -1,6 +1,5 @@
 //! Git protection at sandbox preparation, through the composed runtime.
 
-#![allow(missing_docs)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use orbit_engine::Dispatch;
