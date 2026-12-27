@@ -45,6 +45,7 @@ mod host_targets {
 mod leftovers;
 mod parked;
 mod paths;
+mod rebase;
 mod reclaim;
 mod rescue;
 mod sweep;

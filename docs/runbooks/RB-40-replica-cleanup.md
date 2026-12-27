@@ -93,7 +93,7 @@ A task parked in `someday` is the other case. Its worktree goes once the task ha
 
 ### How GC protects a failed candidate
 
-A failed leaf keeps its uncommitted candidate in its worktree. Once its task is settled, GC removes the worktree only after confirming the candidate is recoverable from the carry ref, the published branch, or a rescue patch. GC writes and verifies the patch first, pinning its base on a local ref so an unpublished HEAD survives branch deletion. See [dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
+A failed leaf keeps its uncommitted candidate in its worktree. Once its task is settled, GC removes the worktree only after confirming the candidate is recoverable from the carry ref, the published branch, or a rescue patch. GC writes and verifies the patch first, pinning its base on a local ref so an unpublished HEAD survives branch deletion. Interrupted rebases use a separate recovery ref that preserves their working files, index stages and original branch tip. See [dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
 
 Each kept worktree's declared build output is reclaimed on every sweep. `orbit run show <gc-run>` lists every kept worktree with its reason and `retained_bytes`.
 

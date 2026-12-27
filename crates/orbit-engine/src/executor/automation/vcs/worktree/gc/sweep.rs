@@ -18,7 +18,7 @@ use super::paths::{
 use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::git::git_success;
+use crate::executor::automation::vcs::git::{git_success, rebase_in_progress};
 use crate::executor::automation::vcs::worktree::{
     path_is_registered, registered_worktree_paths, rescue,
 };
@@ -460,6 +460,9 @@ fn classify_candidate<H: HostEnvironment + ?Sized>(
     if options.reclaim_kept
         && !options.target_only
         && report.action.starts_with("skipped:")
+        // Even ignored output may be part of an interrupted rebase's recovery.
+        // A kept rebase must remain untouched, including for unsettled tasks.
+        && !rebase_in_progress(process_env, path).unwrap_or(true)
         && matching_runs
             .iter()
             .all(|run| run.state.is_terminal() && !worker_may_be_alive(run))
