@@ -536,7 +536,8 @@ action row and the task ends with as much room as the area is tall. At 760px and
 an open task covers the whole viewport over the message area, so the task adds no room
 for it, and says a failed read itself, floated at its foot (above an action row or
 composer that sits there; a short comment thread's, resting higher, keeps its place
-with the message below it): the common sentence with the time of the last answer, when
+with the message below it): the common sentence with the time the displayed task was
+last read (a list read that did not supply it does not advance that time), when
 the list read or the task's own re-read failed. It stays on screen while the task
 scrolls, on the Comments tab too, without offsetting expanded comment headers, and
 goes when a read succeeds; adding or dropping it moves no line the reader is on
