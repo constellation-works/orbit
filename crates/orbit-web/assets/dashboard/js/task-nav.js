@@ -2,7 +2,7 @@
 
 import { ALL_WORKSPACES_TOKEN, captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onBeforeScopeRestore, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
 import { $, GROUP_ORDER, PHONE_SHEET_QUERY, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskDetailPath, taskDispatchIdentity, isSelectedTask, isSmallViewport, isTaskPaneCovered, isTaskPaneVisible, STATUS_LABELS } from './task-shared.js';
-import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, taskDetailSnapshot } from './task-data.js';
+import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, noteTaskRead, taskDetailSnapshot } from './task-data.js';
 import * as taskReadiness from './task-readiness.js';
 import { humanCrewFor, isOpenTask, isMyWorkTask, loadAggregateCrews, myWorkCrewNames } from './task-crew.js';
 import { recordRoutedHref } from './router.js';
@@ -501,12 +501,14 @@ export function refreshPinnedTask(context) {
       // the pinned record, but must still reach the repaint below.
       if (taskState.pinnedExternalTask.task !== previous) return;
       if (!task || task.id !== taskId) return;
+      noteTaskRead(previous);
       const merged = mergeTaskRecord(previous, task);
       taskState.pinnedExternalTask = { task: merged, id: taskId };
       applyUpdatedTask(merged, context);
       if (isAggregateView()) await loadAggregateCrews([merged]);
-    } catch {
+    } catch (error) {
       // Keep the cached copy on a failed refresh; the next refresh retries.
+      if (!superseded()) noteTaskRead(previous, error);
     } finally {
       if (pinnedRefreshInFlight && pinnedRefreshInFlight.promise === promise) pinnedRefreshInFlight = null;
     }

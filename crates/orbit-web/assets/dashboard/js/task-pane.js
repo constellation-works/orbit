@@ -1,11 +1,11 @@
 // Orbit dashboard task pane: the pane render, its head, the resizer and the
 // keyboard navigation around it.
 
-import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, syncNodes } from './common.js';
+import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, onPanelStatus, panelFailure, readFailureNote, readFailureWords, syncNodes } from './common.js';
 import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneCovered, taskPaneFloors, tasksContentWidth, taskState } from './task-shared.js';
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
-import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
+import { hasTaskDetail, taskDetailState, taskDrainSignature, taskDrainState, taskReadFailure } from './task-data.js';
 import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, placeTaskHold, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, buildWorkspaceRow, refreshDeliverySummary, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
@@ -246,6 +246,48 @@ function openDraftNodes(body) {
   }
   return drafts;
 }
+// The task the pane shows, for a failed read that arrives between renders.
+let openTask = null;
+
+// On a phone the open task covers the Tasks page's message, so it says a failed
+// read itself, under its title. Adding or dropping the sentence leaves the
+// reader's lines where they are.
+function syncTaskReadNote() {
+  const body = $("task-detail-body");
+  const head = body?.querySelector?.(":scope > .task-pane-head");
+  if (!head) return;
+  let note = body.querySelector(":scope > .task-read-note");
+  let failure = null;
+  if (openTask && isSmallViewport() && hasTaskDetail(openTask)) {
+    const list = panelFailure("tasks-body");
+    const own = taskReadFailure(openTask);
+    if (list) failure = { error: list.error, readAt: Math.max(list.readAt, own.readAt) };
+    else if (own.error) failure = own;
+  }
+  if (!failure && !note) return;
+  const at = body.scrollTop;
+  const before = note?.offsetHeight || 0;
+  if (!failure) {
+    note.remove();
+    note = null;
+  } else if (!note) {
+    note = readFailureNote(failure.error, { readAt: failure.readAt });
+    // Its own sentence here: not one of the page's notes that are said once.
+    delete note.dataset.panelStatus;
+    note.classList.add("task-read-note");
+    note.dataset.key = "task-read";
+    note.dataset.hash = "task-read";
+    head.after(note);
+  } else {
+    const words = readFailureWords(failure.error, { readAt: failure.readAt });
+    if (note.textContent !== words) note.firstElementChild.textContent = words;
+  }
+  const height = note?.offsetHeight || 0;
+  body.style.setProperty("--task-head-height", `${head.offsetHeight}px`);
+  body.style.setProperty("--task-read-height", `${height}px`);
+  if (at > 0 && height !== before) body.scrollTop = at + height - before;
+}
+
 // The pane beside the list: a head naming the task with its close and
 // full-page controls, then the task's detail. A pinned resolver result shows
 // here too, marked as outside the list.
@@ -275,6 +317,9 @@ export function renderTaskPane(filtered, context) {
   } else if (taskState.taskPageId) {
     nodes.push(buildTaskPagePlaceholder(context));
   }
+  openTask = shown;
+  const readNote = paneBody.querySelector(":scope > .task-read-note");
+  if (shown && readNote) nodes.splice(1, 0, readNote);
   syncNodes(paneBody, nodes);
   restoreDecisionNotes();
   // STD-07 R43: a task opened beside the list at a wider width hides when the
@@ -290,6 +335,7 @@ export function renderTaskPane(filtered, context) {
   }
   syncPaneChrome(open);
   syncResizerAria();
+  syncTaskReadNote();
   if (taskState.focusPaneTitle && open) {
     taskState.focusPaneTitle = false;
     focusPaneHeading();
@@ -671,6 +717,9 @@ export function wireTaskPane(context) {
   taskState.paneContext = taskState.paneContext || context;
   applyPaneWidth(loadPaneWidth());
   wirePaneResizer();
+  onPanelStatus((bodyId) => {
+    if (bodyId === "tasks-body") syncTaskReadNote();
+  });
   const body = $("tasks-body");
   const pane = $("task-detail-pane");
   if (!body || !pane) return;

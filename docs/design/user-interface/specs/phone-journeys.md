@@ -150,6 +150,8 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
     once; the friction filter button says which workspace is which; no wrapped
     line starts with a separator; waiting tasks and an opened Jobs row give each
     link a full row).
+18. An open task says when Orbit cannot be reached (built: it covers the floating
+    message, so the same sentence stands under its title).
 
 ## Task References
 
