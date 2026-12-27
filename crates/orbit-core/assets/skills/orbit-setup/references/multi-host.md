@@ -177,9 +177,17 @@ or identity files to get past them.
 
 Fleet sends a pull start once and never retries it. When the request gets no
 answer, or the target answers 408, 429 or a 5xx status, Fleet cannot tell
-whether the target took the start. It shows **Outcome unknown** and says the
-target may have started the pull. The **Start pulling (1h)** button is then
-replaced by **I checked, start again**.
+whether the target took the start. The two cases read differently:
+
+- No answer, such as a lost connection: Fleet says `Orbit could not be
+  reached. It is not known whether this arrived.` and that the target may have
+  started the pull.
+- A 408, 429 or 5xx status, or a 2xx reply whose body cannot be read: Fleet
+  shows **Outcome unknown** with the reason, and says the target may have
+  started the pull.
+
+In both cases the **Start pulling (1h)** button is then replaced by **I checked,
+start again**.
 
 Any other refusal, such as a 4xx response, means the start did not happen: Fleet
 shows `Not started:` with the reason and keeps **Start pulling (1h)** available
