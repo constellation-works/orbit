@@ -196,7 +196,7 @@ A correction starts when the rejection is the step's only failure and matches on
 | Rejection | Cause |
 |---|---|
 | `contradictory_reply` | The envelope says `status: "success"` and also carries an `error` object. |
-| `missing_envelope` | The turn ended in prose with no envelope, and the output was not truncated. |
+| `missing_envelope` | The turn ended in prose or a malformed response envelope with no valid envelope, and the output was not truncated. |
 | `structured_output_retry_exhausted` | Claude's structured-output retries ran out before a valid result. |
 
 A timeout, a provider failure, or an envelope that says `failed` is not corrected. The step succeeds only if the correction's own reply parses.
