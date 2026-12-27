@@ -106,7 +106,10 @@ Completion belongs to one run:
 
 - A drain's completion covers its whole window, including tasks that reach the
   backlog after it starts. It does not carry over to any other run, and
-  routines never complete tasks.
+  routines do not complete tasks, except the `resident-cycle` routine: once
+  you enable it, its cycles can complete tasks when the resident holds the
+  [`merge`](/reference/resident-authority/#rights) or
+  [`accept_shortfall`](/reference/resident-authority/#rights) right.
 - It never approves `proposed` work, and it does not stand in for a review
   verdict.
 
