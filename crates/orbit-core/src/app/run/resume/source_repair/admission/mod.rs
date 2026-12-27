@@ -12,7 +12,6 @@ use orbit_common::security::release::sha256_hex;
 use orbit_common::{OrbitError, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal};
 use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::{HostEnvironment, RunLifecycle};
-use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{

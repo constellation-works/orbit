@@ -4,6 +4,7 @@ use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
 use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::inline_publication;
+use crate::app::run::resume::source_repair::newest_delivery;
 
 pub(super) fn source_repair_decision_event(
     rt: &Run,
@@ -122,19 +123,7 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         // auto-fix hold) follows the bound publisher, that held successor owns
         // source repair; refuse the bound run with the same direction
         // `require_current_requeue_source` gives.
-        let newest = rt
-            .stored()
-            .stores()
-            .jobs()
-            .list_job_runs_filtered(&JobRunQuery {
-                job_id: Some(workflow::TASK_PR_PIPELINE_JOB.into()),
-                task_id: Some(task.id.clone()),
-                limit: Some(1),
-                include_steps: false,
-                ..Default::default()
-            })?;
-        if let Some(listed) = newest
-            .first()
+        if let Some(listed) = newest_delivery(rt.stored(), &task)?
             .filter(|run| run.run_id != source_id && run.state == JobRunState::Held)
             && let Some(held) = get_job_run_backend(rt.stored(), &listed.run_id)?
             && (held.retry_source_run_id.as_deref() == Some(source_id)
