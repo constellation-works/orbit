@@ -9,9 +9,14 @@ use orbit_common::governance::authorization::{
     operator_override_active,
 };
 use orbit_common::governance::consensus_policy::consensus_operation;
-use orbit_common::governance::floor::{act_call_floor_reason, act_floor_reason, floor_reason};
+use orbit_common::governance::floor::{
+    COUNCIL_RELEASES, act_call_floor_reason, act_floor_reason, floor_reason,
+};
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The act floor's reason for an operation the council's list does not name.
+const NOT_LISTED: &str = "an operation that is not on the council's list";
 
 /// `resident-mandates.md` says a headless CLI process with no agent declaration
 /// and no session grants gets no capability when `ORBIT_OPERATOR` is unset or
@@ -318,38 +323,93 @@ fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
     assert!(floor_reason("plugin.disable", &call(&[])).is_none());
 }
 
-/// An act that sets an acts, resident or credential key stays the
-/// operator's; other settings and tools are left to the table.
+/// An act that sets a key stays the operator's whatever the key; the reason
+/// names an acts, resident or credential key.
 #[test]
-fn an_act_on_a_setting_keeps_the_resident_and_credential_keys_on_the_floor() {
-    for key in [
-        "acts.machine_approval",
-        "acts.allow",
-        "resident.shift_start",
-        "resident.seats",
-        "execution.env.login_auth",
-        "github.api_key",
-        "workflow.approval_hold_tags",
+fn an_act_on_a_setting_is_on_the_floor_whatever_its_key() {
+    for (key, reason) in [
+        (
+            "acts.machine_approval",
+            "changing the operator act configuration",
+        ),
+        ("acts.allow", "changing the operator act configuration"),
+        (
+            "resident.shift_start",
+            "changing the resident configuration",
+        ),
+        ("resident.seats", "granting or widening resident rights"),
+        ("execution.env.login_auth", "changing credentials"),
+        ("github.api_key", "changing credentials"),
+        ("review.timing", NOT_LISTED),
+        ("no.such.key", NOT_LISTED),
+        (
+            "workflow.approval_hold_tags",
+            "changing which proposals wait for a person",
+        ),
     ] {
         for operation in ["orbit.config.set", "config.set"] {
-            assert!(
-                act_floor_reason(operation, &call(&[("key", key)])).is_some(),
-                "{operation} key={key} is on the act floor"
+            assert_eq!(
+                act_floor_reason(operation, &call(&[("key", key)])),
+                Some(reason),
+                "{operation} key={key}"
             );
         }
     }
-    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
-    assert!(act_floor_reason("orbit.config.set", &call(&[("key", "consensus.quorum")])).is_none());
-    assert!(act_floor_reason("config.set", &call(&[("key", "consensus.quorum")])).is_none());
-    assert!(act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])).is_none());
-    assert!(act_floor_reason("orbit.script.grant", &call(&[])).is_some());
+    assert_eq!(
+        act_floor_reason("orbit.config.set", &call(&[])),
+        Some(NOT_LISTED)
+    );
+    // The rule is the act's alone: the consensus floor reads its own keys.
+    assert!(floor_reason("orbit.config.set", &call(&[("key", "review.timing")])).is_none());
+    assert_eq!(
+        act_floor_reason("orbit.task.update", &call(&[("key", "resident.seats")])),
+        Some(NOT_LISTED)
+    );
+    assert_eq!(
+        act_floor_reason("orbit.script.grant", &call(&[])),
+        Some("granting a script")
+    );
+}
+
+/// A council releases the listed operations alone, whatever another call
+/// carries; a name nothing knows is not on the list.
+#[test]
+fn an_operation_outside_the_councils_list_is_on_the_act_floor() {
+    use serde_json::json;
+
+    assert_eq!(
+        COUNCIL_RELEASES,
+        ["orbit.auto_task.add", "orbit.auto_task.update"]
+    );
+    for listed in COUNCIL_RELEASES {
+        assert!(act_call_floor_reason(listed, &json!({ "name": "chore" })).is_none());
+    }
+    for (operation, input) in [
+        ("orbit.command.exec", json!({ "argv": ["true"] })),
+        ("proc.spawn", json!({ "program": "true" })),
+        ("orbit.pipeline.invoke", json!({})),
+        ("orbit.task.add", json!({ "title": "Work" })),
+        ("orbit.task.update", json!({ "id": "ORB-1" })),
+        ("orbit.auto_task", json!({ "action": "add" })),
+        ("example.tool", json!({})),
+        ("", json!(null)),
+    ] {
+        assert_eq!(
+            act_call_floor_reason(operation, &input),
+            Some(NOT_LISTED),
+            "{operation} {input}"
+        );
+        assert!(
+            floor_reason(operation, &call(&[])).is_none(),
+            "{operation}: the consensus floor does not read the list"
+        );
+    }
 }
 
 /// Tool grants on task and auto-task add/update and `expected_enabled` on
 /// auto-task add/update stay on the act floor by key presence, whatever the
-/// value shape (non-empty list, empty list, empty string, bool or null). Calls
-/// without those fields, and unrelated operations carrying them, are left to
-/// the table.
+/// value shape (non-empty list, empty list, empty string, bool or null). A
+/// listed operation without those fields is left to the table.
 #[test]
 fn tool_grants_and_expected_enabled_are_on_the_act_floor_by_presence() {
     use serde_json::json;
@@ -378,9 +438,11 @@ fn tool_grants_and_expected_enabled_are_on_the_act_floor_by_presence() {
             act_floor_reason(operation, &call(&[("granted_tools", "")])).is_some(),
             "{operation} scalar granted_tools must be on the act floor"
         );
-        assert!(
-            act_call_floor_reason(operation, &json!({ "enabled": true })).is_none(),
-            "{operation} without granted_tools or expected_enabled must stay off the act floor"
+        let plain = act_call_floor_reason(operation, &json!({ "enabled": true }));
+        assert_eq!(
+            plain.is_none(),
+            COUNCIL_RELEASES.contains(&operation),
+            "{operation} without those fields: {plain:?}"
         );
         assert!(
             floor_reason(operation, &call(&[("granted_tools", "")])).is_none(),
@@ -406,22 +468,6 @@ fn tool_grants_and_expected_enabled_are_on_the_act_floor_by_presence() {
             "{operation} consensus floor is unchanged by the act-only rule"
         );
     }
-
-    // Unrelated operations carrying the same field names stay off the act floor.
-    assert!(
-        act_call_floor_reason(
-            "orbit.config.set",
-            &json!({ "key": "review.timing", "granted_tools": ["orbit.decision:list"] }),
-        )
-        .is_none()
-    );
-    assert!(
-        act_call_floor_reason(
-            "orbit.task.update",
-            &json!({ "id": "ORB-1", "expected_enabled": true }),
-        )
-        .is_none()
-    );
 }
 
 #[test]

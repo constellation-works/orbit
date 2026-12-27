@@ -987,7 +987,7 @@
   },
   {
     "name": "orbit.config.set",
-    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act. `old_value` binds the call: it is refused as lapsed when the key changed. Act, resident and credential keys stay the operator's.",
+    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act, which only the operator approves. `old_value` binds the call: it is refused as lapsed when the key changed. A key on the resident settings floor is refused.",
     "enabled": true,
     "active": true,
     "status": "active",

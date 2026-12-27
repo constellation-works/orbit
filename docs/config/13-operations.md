@@ -166,7 +166,7 @@ env_pass = []
 | `acts.host_workspace` | unset | Owned workspace name or `ws_*` ID | Workspace this machine owns that holds act requests about the machine itself or raised from a replica checkout |
 | `acts.env_pass` | `[]` | Environment variable names, none starting `ORBIT_` | Names a `free_form` act may ask to have passed to its command line |
 | `acts.machine_approval` | `off` | `off`, `shadow`, `on` | Whether a council reads the approval table |
-| `acts.orbit` | `single` | `single`, `quorum`, `all` | Council approval an `orbit` act needs |
+| `acts.orbit` | `single` | `single`, `quorum`, `all` | Council approval an `orbit` act needs, when a council [may release it](#the-approval-table) |
 | `acts.script` | `single` | `single`, `quorum`, `all` | Council approval a `script` act needs |
 | `acts.free_form` | `all` | `single`, `quorum`, `all` | Council approval a `free_form` act needs |
 | `acts.council` | `[]` | Crew names the host-global crew registry admits (see [The act council](#the-act-council)) | The council: one member per crew |
@@ -196,13 +196,15 @@ The table says who may approve an act while the operator is away. With `machine_
 
 - `shadow` keeps every act yours. A council's ballots are only recorded beside your answer, so you can compare them before turning machine approval `on`.
 - `on` lets the council release an act at its kind's value.
+- An `orbit` act is a council's to release only when it calls `orbit.auto_task` with action `add` or `update`. Every other call waits for you.
 - `machine_approval` set to `shadow` or `on` with an empty `acts.council` fails the load, naming both keys. Each council entry is admitted against the host-global crew registry, at the definition the global config gives it (a workspace overlay of that crew does not change it); a crew only a workspace file defines, an unknown crew or one listed twice also fails the load, naming `acts.council` and the crew. The registry is the global config's `[crews.<name>]` agent tables when it defines any. With no `[crews]` table, or one holding only [human crews](18-human-crews.md) whose names do not collide with built-in crews, it is the shipped [built-in crews](06-crews.md#the-crews-orbit-ships), so `acts.council = ["sol"]` admits the built-in `sol` with no `[crews.sol]` table in the global file. A human crew name that collides with a built-in crew refuses configuration loading before council seating. A global agent table replaces the built-ins, so a built-in name that table does not define is refused. An entry may be `<crew>@<effort>`; seating resolves its effort against the crew's workspace settings before checking whether the crew is enabled. An unsupported-effort refusal names the qualified entry, the workspace model, and accepted efforts; a disabled-crew refusal names the base `[crews.<crew>]` table. A raiser on any effort of a crew sits out for every effort of it. Set `acts.council` before `acts.machine_approval`.
 - `orbit decision show <id>` prints each act's `approval` line: who may approve it now and why. A host whose `[acts]` table cannot be read shows `operator`.
 - A council sits only while the `act-council-<workspace>` routine is enabled in the workspace that holds the request. See [The act council](#the-act-council).
 
 **What no table lowers.** Whatever the table says, these acts stay `operator`:
 
-- An `orbit` act that grants or widens resident rights, answers a `resident_authority` decision request, grants a script, changes the plugin apply-tool allowlist, registers a decision channel, enables a plugin from the dashboard, or sets an `acts.*` or `resident.*` key or a credential key.
+- An `orbit` act that calls anything but `orbit.auto_task` `add` or `update`: another Orbit tool, a program or host command, an external tool or a plugin's tool. A tool added later stays yours too. Where the call grants rights or tools, or sets an `acts.*`, `resident.*` or credential key, the `approval` line names that reason.
+- An `orbit.auto_task` act that carries `granted_tools` or `expected_enabled`.
 - An `orbit.task.update` act that moves a proposal [held for a person](04-workflow-tags.md#hold-proposals-for-a-person) out of `proposed`, or takes off the tag that holds it. `no-drain` and `no-auto-approve` hold a proposal too. The task is read when the request is raised and again when the council's ballots would approve it, so a tag added in between counts.
 - A `script` act whose approval would first grant the script ("Grant and run").
 - A `free_form` act whose line names an `ORBIT_*` variable, such as the operator override. The name is checked after the shell removes quotes and backslashes, and a word containing `ORBIT_` anywhere counts: `ORB\IT_OPERATOR=1 true`, `'ORB''IT_OPERATOR=1' true` and `"ORB""IT_OPERATOR=1" true` all name it.

@@ -411,6 +411,6 @@ A resident cannot call `orbit.config.set` or `orbit.auto_task` actions `add` or 
 
 The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key no longer holds `old_value` when the act runs, the write is refused. Orbit files a holder task when `task_id` is omitted.
 
-Under `[acts] machine_approval = "on"`, the act council releases a config change or an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. Store GC always runs on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
+Under `[acts] machine_approval = "on"`, the act council releases an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. A config change and store GC always run on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
-The operator keeps config keys under `acts.*` and `resident.*`, credentials, resident grants, script grants, and any act carrying `granted_tools`, `expected_enabled`, `delivery_pr` or `delivery_head`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.
+The operator keeps every other `orbit` act, and an auto-task act carrying `granted_tools` or `expected_enabled`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.
