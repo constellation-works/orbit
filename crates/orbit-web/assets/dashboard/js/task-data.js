@@ -27,14 +27,16 @@ let taskDetailLoads = new Map();
 const DRAIN_READINESS_STATUSES = new Set(["proposed", "backlog"]);
 let taskDrainLoads = new Map();
 
+// The last answer for each task's own read: when it came, and the failure since.
+const taskReads = new Map();
+
 export function clearTaskDataCaches() {
   taskDetails.clear();
   taskDetailLoads.clear();
   taskDrainLoads.clear();
+  taskReads.clear();
 }
 
-// The last answer for each task's own read: when it came, and the failure since.
-const taskReads = new Map();
 export function noteTaskRead(task, error = null) {
   const key = taskDispatchIdentity(task);
   taskReads.set(key, { at: error ? taskReads.get(key)?.at || 0 : Date.now(), error });

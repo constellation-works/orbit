@@ -1,7 +1,7 @@
 // Orbit dashboard task pane: the pane render, its head, the resizer and the
 // keyboard navigation around it.
 
-import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, onPanelStatus, panelFailure, readFailureNote, readFailureWords, syncNodes } from './common.js';
+import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, onPanelStatus, onWorkspaceChange, panelFailure, readFailureNote, readFailureWords, syncNodes } from './common.js';
 import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneCovered, taskPaneFloors, tasksContentWidth, taskState } from './task-shared.js';
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
@@ -248,6 +248,7 @@ function openDraftNodes(body) {
 }
 // The task the pane shows, for a failed read that arrives between renders.
 let openTask = null;
+let openTaskPinned = false;
 
 // Keep the phone failed-read notice clear of any visible footer and reserve
 // matching end-of-tab clearance, without shifting the footer or visible lines.
@@ -340,7 +341,9 @@ function syncTaskReadNote() {
   if (head && openTask && isSmallViewport() && hasTaskDetail(openTask)) {
     const list = panelFailure("tasks-body");
     const own = taskReadFailure(openTask);
-    if (list) failure = { error: list.error, readAt: Math.max(list.readAt, own.readAt) };
+    // Use the task's own read time when recorded; only a board-supplied task
+    // with no separate detail read falls back to the list's read time.
+    if (list) failure = { error: list.error, readAt: own.readAt || (!openTaskPinned ? list.readAt : 0) };
     else if (own.error) failure = own;
   }
   if (!failure && !note) return;
@@ -389,6 +392,7 @@ export function renderTaskPane(filtered, context) {
     nodes.push(buildTaskPagePlaceholder(context));
   }
   openTask = shown;
+  openTaskPinned = Boolean(ptask);
   syncNodes(paneBody, nodes);
   restoreDecisionNotes();
   // STD-07 R43: a task opened beside the list at a wider width hides when the
@@ -788,6 +792,11 @@ export function wireTaskPane(context) {
   wirePaneResizer();
   onPanelStatus((bodyId) => {
     if (bodyId === "tasks-body") syncTaskReadNote();
+  });
+  onWorkspaceChange(() => {
+    openTask = null;
+    openTaskPinned = false;
+    syncTaskReadNote();
   });
   const body = $("tasks-body");
   const pane = $("task-detail-pane");

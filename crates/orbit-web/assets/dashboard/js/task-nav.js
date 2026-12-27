@@ -461,8 +461,10 @@ async function pinOpenTask(taskId, context, tasks = []) {
     if (superseded()) return;
     if (!task || task.id !== taskId) throw new Error(`${taskId} not found`);
     if (ownerTask.workspace_id && task.workspace_id && task.workspace_id !== ownerTask.workspace_id) throw new Error(`${taskId} not found`);
-    taskState.pinnedExternalTask = { task: mergeTaskRecord(ownerTask, task), id: taskId };
-    if (isAggregateView()) await loadAggregateCrews([taskState.pinnedExternalTask.task]);
+    const pinnedTask = mergeTaskRecord(ownerTask, task);
+    taskState.pinnedExternalTask = { task: pinnedTask, id: taskId };
+    noteTaskRead(pinnedTask);
+    if (isAggregateView()) await loadAggregateCrews([pinnedTask]);
   } catch (error) {
     if (superseded()) return;
     taskState.taskActionNotice = error && error.status === 404
@@ -501,8 +503,8 @@ export function refreshPinnedTask(context) {
       // the pinned record, but must still reach the repaint below.
       if (taskState.pinnedExternalTask.task !== previous) return;
       if (!task || task.id !== taskId) return;
-      noteTaskRead(previous);
       const merged = mergeTaskRecord(previous, task);
+      noteTaskRead(merged);
       taskState.pinnedExternalTask = { task: merged, id: taskId };
       applyUpdatedTask(merged, context);
       if (isAggregateView()) await loadAggregateCrews([merged]);
