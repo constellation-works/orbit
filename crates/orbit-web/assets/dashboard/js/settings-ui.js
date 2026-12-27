@@ -2,7 +2,7 @@
 // panels, and the name / value / source / action row. settings.css styles
 // them; config-topics.js (topic pages), config.js (Crews, the throttle panel)
 // and hosts.js (Hosts) compose them.
-import { el, pinnedInfoHint } from './common.js';
+import { el, pinnedInfoHint, sayReadFailuresOnce } from './common.js';
 import { svg } from './sparkline.js';
 
 const SETTINGS_ICONS = {
@@ -121,6 +121,7 @@ export function foldSection(section, { shut, onToggle }) {
     const closed = !body.hidden;
     paint(closed);
     onToggle(closed);
+    if (!closed) sayReadFailuresOnce();
   });
   head.appendChild(toggle);
   paint(shut);

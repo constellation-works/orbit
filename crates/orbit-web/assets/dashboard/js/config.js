@@ -15,7 +15,7 @@
 // this module owns the tab, Crews and the throttle panel.
 
 import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
-import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, readFailureNote, readTime, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
+import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, readFailureCause, readFailureNote, readTime, renderPanelPlaceholder, requestJson, requestPanel, sayReadFailuresOnce, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
 import { keySegments, renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
@@ -144,7 +144,7 @@ export async function fetchAndRenderConfig() {
     // Callers that first create the callout enter with none set, so their own
     // catch remains the redraw that drops the note.
     if (readbackStatus && lastPayload) {
-      readbackStatus = { saved: readbackStatus.saved || null, error: error?.message || String(error) };
+      readbackStatus = readbackFailure(readbackStatus.saved, error);
       render(lastPayload);
     }
     throw error;
@@ -169,9 +169,18 @@ function render(payload) {
   restoreControls();
 }
 
+function readbackFailure(saved, error) {
+  const detail = error?.routeMissing
+    ? "this host's Orbit does not offer this view yet"
+    : error?.networkFailure
+      ? "Orbit cannot be reached"
+      : String(error?.message || error).replace(/[.\s]+$/, "");
+  return { saved: saved || null, error: detail, cause: readFailureCause(error) };
+}
+
 function staleReadbackCallout() {
   if (!readbackStatus) return null;
-  const { saved, error } = readbackStatus;
+  const { saved, error, cause } = readbackStatus;
   const text = saved
     ? `${saved}, but refreshing Settings failed: ${error}. Showing earlier values.`
     : `Refreshing Settings failed: ${error}. Showing earlier values.`;
@@ -183,19 +192,18 @@ function staleReadbackCallout() {
       await fetchAndRenderConfig();
     } catch (retryError) {
       if (lastPayload) {
-        readbackStatus = {
-          saved: prior?.saved || null,
-          error: retryError?.message || String(retryError),
-        };
+        readbackStatus = readbackFailure(prior?.saved, retryError);
         render(lastPayload);
       }
     }
   });
-  return el("div", { class: "settings-callout warn settings-readback-status", role: "status", "aria-live": "polite" }, [
+  const callout = el("div", { class: "settings-callout warn settings-readback-status", role: "status", "aria-live": "polite" }, [
     el("span", { text }),
     " ",
     retry,
   ]);
+  if (cause) callout.dataset.cause = cause;
+  return callout;
 }
 
 function renderPanels(payload, body) {
@@ -230,13 +238,14 @@ function renderPanels(payload, body) {
         .catch((error) => {
           console.error("Failed to reload config", error);
           if (lastPayload) {
-            readbackStatus = { saved: readbackStatus?.saved || null, error: error?.message || String(error) };
+            readbackStatus = readbackFailure(readbackStatus?.saved, error);
             render(lastPayload);
           }
         })
         .finally(restoreReloadFocus);
     },
   });
+  sayReadFailuresOnce();
 }
 
 /// Reload rebuilds the tab. Where Reload sits in the body (no bar), the rebuild
@@ -258,7 +267,7 @@ function viewContext(payload) {
     rerender: () => { if (lastPayload) render(lastPayload); },
     reload: fetchAndRenderConfig,
     reportReadbackFailure: (saved, error) => {
-      readbackStatus = { saved: saved || null, error: error?.message || String(error) };
+      readbackStatus = readbackFailure(saved, error);
     },
   };
 }
@@ -471,10 +480,7 @@ async function submitConfigMutation(request, afterWrite, savedSummary = "Changes
   }
   if (!ownsSubmission()) return;
   if (readbackError) {
-    readbackStatus = {
-      saved: savedSummary,
-      error: readbackError?.message || String(readbackError),
-    };
+    readbackStatus = readbackFailure(savedSummary, readbackError);
   }
   editing = null;
   if (lastPayload) render(lastPayload);
