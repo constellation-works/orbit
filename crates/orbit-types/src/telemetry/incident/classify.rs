@@ -99,6 +99,19 @@ const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permiss
 /// diagnostic or another failure's text does not make that failure a denial.
 const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refused:";
 
+/// Wire prefixes of the documented `orbit.attention` authority and scope
+/// refusals in `orbit-common` (`attention_candidate_read_refusal`,
+/// `attention_scope_refusal`, and `attention_wait_grant_refusal`), which render
+/// via `OrbitError::RemoteTool` as `remote tool failed (<code>): {message}`.
+/// Match only at the start of the failure text (past dispatch wrappers): a
+/// refusal quoted inside another failure's message or `stderr tail:` does not
+/// make that failure a denial.
+const ATTENTION_WIRE_REFUSAL_PREFIXES: &[&str] = &[
+    "remote tool failed (candidate_read_not_permitted):",
+    "remote tool failed (scope_not_permitted):",
+    "remote tool failed (wait_grant_not_permitted):",
+];
+
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
 const COMPLETION_DEADLINE_REASON: &str =
@@ -185,6 +198,7 @@ pub fn classify_failure(
     }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
         || is_destination_capability_refusal(&message)
+        || is_attention_wire_refusal(&message)
     {
         return FailureClass::Denied;
     }
@@ -217,6 +231,28 @@ fn is_destination_capability_refusal(message: &str) -> bool {
         let Some(tail) =
             strip_dispatch_wrapper(rest).or_else(|| strip_action_refusal_wrapper(rest))
         else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when the failure is a documented `orbit.attention` authority or scope
+/// refusal as the primary error: it begins with
+/// `remote tool failed (<code>):` for one of the three `*_not_permitted` wire
+/// codes after stripping dispatch wrappers (`execution failed: `,
+/// `v2 job dispatch: `, and `deterministic action <name> failed: `), so a
+/// refusal quoted inside another failure's text does not match.
+fn is_attention_wire_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if ATTENTION_WIRE_REFUSAL_PREFIXES
+            .iter()
+            .any(|prefix| rest.starts_with(prefix))
+        {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
             return false;
         };
         rest = tail.trim_start();
