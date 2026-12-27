@@ -38,7 +38,10 @@ def check_publisher_step(relative, document):
     """Return how the smoke step that downloads the MCP publisher differs from its review."""
     smoke = document["jobs"].get("smoke")
     smoke = smoke if isinstance(smoke, dict) else {}
-    steps = [item for item in smoke.get("steps") or []
+    steps = smoke.get("steps", [])
+    if not isinstance(steps, list):
+        return [f"{relative}: job smoke steps must be a sequence"]
+    steps = [item for item in steps
              if isinstance(item, dict) and item.get("name") == PUBLISHER_STEP]
     if len(steps) != 1:
         return [f"{relative}: job smoke needs exactly one step named `{PUBLISHER_STEP}`; "
