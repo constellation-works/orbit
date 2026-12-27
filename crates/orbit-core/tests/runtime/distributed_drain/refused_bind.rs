@@ -7,20 +7,21 @@ use orbit_store::contract::{ClaimAttribution, ExecutionClaimPhase};
 use super::*;
 
 /// Wraps a fixture [`Wire`] so `mutation_mismatch` crosses the transport as
-/// the structured `RemoteTool` error a remote SSH MCP owner emits.
+/// the structured `RemoteTool` error the SSH owner route emits: the owner's
+/// refusal untouched in `payload`, its machine id before the display message.
 struct RemoteMismatchWire(Arc<Wire>);
 
 impl DrainOwnerTransport for RemoteMismatchWire {
     fn call(&self, selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
         match self.0.call(selector, name, input) {
             Err(OrbitError::InvalidInput(message)) if message == "mutation_mismatch" => {
-                let displayed = format!("invalid input: {message}");
+                let refusal = format!("invalid input: {message}");
                 Err(OrbitError::RemoteTool {
                     code: orbit_common::RemoteToolCode::InvalidInput,
-                    message: displayed.clone(),
+                    message: format!("{OWNER}: {refusal}"),
                     payload: json!({
                         "code": "invalid_input",
-                        "message": displayed,
+                        "message": refusal,
                     }),
                 })
             }
@@ -43,6 +44,17 @@ impl DrainOwnerTransport for RemoteMismatchWire {
     fn worker_coordinator(&self) -> Arc<dyn OwnerCoordinator> {
         self.0.worker_coordinator()
     }
+}
+
+/// A one-task pair whose follower reads the owner's refusals as it would over
+/// the SSH route.
+fn remote_pair() -> Pair {
+    let mut pair = Pair::new(1);
+    pair.follower = orbit_core::runtime::with_drain_owner_transport(
+        pair.follower,
+        Arc::new(RemoteMismatchWire(pair.wire.clone())),
+    );
+    pair
 }
 
 fn follower_session() -> ToolSessionContext {
@@ -108,11 +120,7 @@ fn a_refused_bind_retry_after_a_lost_bind_answer_still_ends_the_claim() {
 /// it: the recorded settlement is delivered again, replays the committed
 /// unbound receipt cleanly, and closes the record without refusal.
 fn a_lost_answer_to_an_unbound_settlement_still_closes_the_record() {
-    let mut pair = Pair::new(1);
-    pair.follower = orbit_core::runtime::with_drain_owner_transport(
-        pair.follower,
-        Arc::new(RemoteMismatchWire(pair.wire.clone())),
-    );
+    let pair = remote_pair();
     let drain = pair.start_drain();
 
     pair.wire.refuse_next_bind();
@@ -147,11 +155,7 @@ fn a_lost_answer_to_an_unbound_settlement_still_closes_the_record() {
 /// owner revoked the claim: redelivery replays the unbound release receipt
 /// cleanly and closes the record without refusal.
 fn a_lost_answer_to_an_unbound_release_still_closes_the_record() {
-    let mut pair = Pair::new(1);
-    pair.follower = orbit_core::runtime::with_drain_owner_transport(
-        pair.follower,
-        Arc::new(RemoteMismatchWire(pair.wire.clone())),
-    );
+    let pair = remote_pair();
     let drain = pair.run_drain();
     let task = pair.tasks[0].clone();
 
@@ -199,7 +203,7 @@ fn a_lost_answer_to_an_unbound_release_still_closes_the_record() {
 /// A genuine payload mismatch against an already-committed unbound receipt
 /// remains refused even after retrying without a run.
 fn a_payload_mismatch_after_an_unbound_settlement_remains_refused() {
-    let pair = Pair::new(1);
+    let pair = remote_pair();
     let drain = pair.start_drain();
 
     *pair.wire.fail_next_bind.lock().unwrap() = Some(OrbitError::UnreachableDestination(
@@ -328,7 +332,7 @@ fn a_started_leaf_refused_as_stale_is_not_sent_without_its_run() {
 /// A started leaf whose replay mismatches the committed owner receipt is sent
 /// once, as it names its run, and stays refused.
 fn a_started_leaf_mutation_mismatch_is_not_sent_without_its_run() {
-    let pair = Pair::new(1);
+    let pair = remote_pair();
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let claim_id = pair.owner_claim_for_leaf(&leaf)["claim"]["claim_id"]

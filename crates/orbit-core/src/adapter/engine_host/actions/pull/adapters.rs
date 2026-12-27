@@ -510,15 +510,16 @@ fn is_stale_claim(error: &OrbitError) -> bool {
 
 /// Whether the owner refused to replay a recorded settlement because the
 /// input differed from the stored receipt: here, or as a remote owner's
-/// invalid-input refusal carries the message.
+/// invalid-input refusal carries the message. A remote refusal is read from
+/// its payload: the route names the owner's machine in the display message.
 fn is_mutation_mismatch(error: &OrbitError) -> bool {
     match error {
         OrbitError::InvalidInput(message) => message == "mutation_mismatch",
         OrbitError::RemoteTool {
             code: RemoteToolCode::InvalidInput,
-            message,
+            payload,
             ..
-        } => message == "mutation_mismatch" || message == "invalid input: mutation_mismatch",
+        } => payload.get("message") == Some(&json!("invalid input: mutation_mismatch")),
         _ => false,
     }
 }
