@@ -12,6 +12,9 @@ use super::*;
 
 const WAIT: Duration = Duration::from_secs(30);
 
+/// Far enough ahead that the startup grace cannot expire before the cancel.
+const GRACE_HELD_PAST_CANCEL: &str = "2099-01-01T00:00:00+00:00";
+
 /// A child that ignores SIGTERM. It and the program it waits for hold the
 /// writing end of `alive` for as long as they run.
 const STUBBORN: &str = r#"trap '' TERM
@@ -301,6 +304,20 @@ fn rewrite_record(fx: &Fixture, run_id: &str, field: &str, value: &dyn rusqlite:
     assert_eq!(changed, 1, "one child recorded");
 }
 
+/// Once the record no longer names the child, only the startup grace keeps the
+/// run open. The grace counts from `started_at`, so a start in the future keeps
+/// the run inside it until the cancel, however long the fixture takes.
+fn hold_startup_grace_past_cancel(fx: &Fixture, run_id: &str) {
+    let changed = fx
+        .db()
+        .execute(
+            "UPDATE job_runs SET started_at = ?1 WHERE run_id = ?2",
+            params![GRACE_HELD_PAST_CANCEL, run_id],
+        )
+        .expect("move the run's start");
+    assert_eq!(changed, 1, "one run recorded");
+}
+
 /// The number of the step's child may name another user's process by now. That
 /// process cannot be bound, but its start time tells that it is not the child.
 fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) {
@@ -317,6 +334,7 @@ fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) {
         return;
     };
     rewrite_record(fx, &run_id, "$.pid", &foreign);
+    hold_startup_grace_past_cancel(fx, &run_id);
     // macOS shows another user's process to `ps` only.
     #[cfg(target_os = "macos")]
     std::os::unix::fs::symlink("/bin/ps", fx.home.join("empty-bin/ps")).expect("ps");
@@ -343,6 +361,7 @@ fn a_group_recorded_before_a_restart_is_gone(fx: &Fixture) {
     let earlier = token.replace(running.trim(), "00000000-0000-4000-8000-000000000000");
     assert_ne!(token, earlier, "the identity names its boot");
     rewrite_record(fx, &run_id, "$.pid_start_time", &earlier);
+    hold_startup_grace_past_cancel(fx, &run_id);
 
     let result = fx.cancel(&run_id);
     assert_eq!(result["final_state"], "cancelled", "{result}");
