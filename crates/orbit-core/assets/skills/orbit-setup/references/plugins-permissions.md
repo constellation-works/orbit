@@ -67,6 +67,9 @@ siblings.
 
 Admission refuses a `write` or `write_files` path with `*` or `?` in any component, as
 given or behind a link: macOS reads them as wildcards. An entry names one exact path.
+On Linux, plugin tools also enforce every wildcard read exclusion from the calling
+agent's filesystem rules. This read restriction is separate from the wildcard refusal
+for `write` and `write_files` entries above.
 
 A plugin requesting an ungranted grant registers its tools **inactive**: a call is
 refused with a diagnostic naming the grant and the fixing `orbit plugin enable --grant …`.
@@ -86,6 +89,10 @@ ceiling.
 The host runs a sandboxed backend's calls over file descriptor 4. A call with either
 descriptor closed is refused; changing environment variables or `setsid` cannot expand
 access.
+
+A sandboxed plugin backend cannot call `orbit.pipeline.wait` or a tool owned by another
+plugin through its host. The host refuses either callback as a policy denial. To verify,
+run the callback from the plugin and check the call result for that refusal.
 
 The retired environment token and process
 ancestry never authorize callbacks. Keep descriptors 3 and 4 open in the backend and in
