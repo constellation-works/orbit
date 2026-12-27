@@ -861,3 +861,78 @@ fn open_existing_store_read_only_returns_lock_busy_on_exclusive_lock() {
         "expected lock-busy error, got {error:?}"
     );
 }
+
+/// ORB-11032 guard, restored after ORB-13829 retired its unit-test copy: a
+/// database created through the public open path is owner-only under a
+/// permissive umask, and so are its WAL and SHM sidecars and the parent
+/// directories the open created. The umask is process-wide, so the test runs
+/// in a re-executed child that is the only test in its process.
+#[cfg(unix)]
+#[test]
+fn new_database_is_owner_only_under_permissive_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    const TEST: &str = "sqlite::new_database_is_owner_only_under_permissive_umask";
+    const CHILD_ENV: &str = "ORBIT_PRIVATE_SQLITE_UMASK_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let output_dir = tempfile::tempdir().expect("isolated test output");
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD_ENV, "1");
+        let output = orbit_common::test_env::run_child_test(&mut command, TEST, output_dir.path());
+        orbit_common::test_env::assert_child_test_passed(
+            TEST,
+            output.status,
+            output.stdout,
+            output.stderr,
+        );
+        return;
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o7777
+    }
+
+    // SAFETY: this re-executed test is the only test in its process, so the
+    // umask change cannot reach another test's files or directories.
+    unsafe { libc::umask(0o000) };
+    let root = tempfile::tempdir().expect("tempdir");
+    let state_dir = root.path().join("private").join("state");
+    let path = state_dir.join("orbit.db");
+    let opened = open_private(&path).expect("open a new database");
+    opened
+        .connection
+        .execute_batch(
+            "CREATE TABLE permission_fixture(value TEXT NOT NULL);
+             INSERT INTO permission_fixture VALUES ('secret');",
+        )
+        .expect("write a row so the WAL and SHM exist");
+
+    // Checked while the connection is open: SQLite removes the sidecars when
+    // the last connection closes.
+    for directory in [state_dir.parent().expect("private parent"), &state_dir] {
+        assert_eq!(
+            mode_of(directory),
+            0o700,
+            "private directory {}",
+            directory.display()
+        );
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let file = PathBuf::from(format!("{}{suffix}", path.display()));
+        assert!(file.exists(), "{} must exist while open", file.display());
+        assert_eq!(
+            mode_of(&file),
+            0o600,
+            "private SQLite file {}",
+            file.display()
+        );
+    }
+}
