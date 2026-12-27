@@ -562,6 +562,44 @@ exec {shlex.quote(sys.executable)} "$@"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_self_tests(False)
 
+    def test_fast_selects_from_the_fork_point_when_the_base_moved(self):
+        """The delivery base can advance past the fork point while a pull request
+        is open. Commits that landed on it after the fork are not this change's
+        inputs: a change that touches no self-test input runs none, and a
+        self-test input the change touches itself still runs every one."""
+        self.prepare_ci()
+        self.init_ci_git()
+        candidate = self.git("rev-parse", "HEAD").stdout.strip()
+        # A self-test input lands on the base after the fork point.
+        self.git("checkout", "-q", self.base)
+        (self.scripts / "new-guard.sh").write_text("# landed on the base after the fork\n")
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "landed on the base")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("checkout", "-q", candidate)
+        self.assertFalse((self.scripts / "new-guard.sh").exists())
+        for mode, overrides in (("--fast", {}), ("--guards", {"CI_SELF_TESTS": "changed"}),
+                                ("--guards-core", {"CI_SELF_TESTS": "changed"})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_self_tests(False, mode)
+        # The change's own self-test input is selected from the fork point.
+        (self.scripts / "own-guard.sh").write_text("# this change's own self-test input\n")
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+
+    def test_base_without_a_merge_base_runs_every_self_test(self):
+        self.prepare_ci()
+        self.init_ci_git()
+        empty_tree = self.git("hash-object", "-w", "-t", "tree", os.devnull).stdout.strip()
+        self.env["CI_TEST_BASE"] = self.git("commit-tree", empty_tree, "-m", "unrelated history").stdout.strip()
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+        self.assertIn("cannot resolve changed inputs; running all self-tests", result.stderr)
+
     def test_fast_changed_inputs_run_every_self_test(self):
         paths = (
             "scripts/new-guard.sh", ".github/new.yml", "Makefile",

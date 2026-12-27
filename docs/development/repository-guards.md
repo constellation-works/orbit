@@ -92,7 +92,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `server.json`, the QA npm fixture's input;
 - `docs/development/examples/release-readiness/scripts/release-readiness.yaml` and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, the adapter self-test's inputs.
 
-Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
+Selection compares from the merge base of `HEAD` and the delivery base (`CI_TEST_BASE`, else `origin/agent-main` or `agent-main`). Commits that landed on the base after the fork point do not select self-tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base, its merge base with `HEAD`, or the diff, every self-test runs.
 
 In `make ci-fast` and local `--guards`, any changed input runs every self-test. The hosted core guardrails (`--guards-core` on a pull request) narrow that per self-test, as below.
 
