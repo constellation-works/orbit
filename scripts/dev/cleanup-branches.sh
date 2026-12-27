@@ -22,8 +22,9 @@
 # worktrees --confirm removes first gets no CONTAINS_* mark. A branch checked
 # out in a selected worktree that --confirm keeps, or held by an in-progress
 # rebase or bisect in any worktree that stays (the primary and invoking
-# checkouts included), is marked IN_KEPT_WORKTREE: Git refuses to delete it, so
-# --confirm keeps it and counts a failed removal.
+# checkouts included), is marked IN_KEPT_WORKTREE. If it cannot be established
+# whether a worktree that stays holds a selected branch, that branch is also
+# marked IN_KEPT_WORKTREE: --confirm keeps it and counts a failed removal.
 #
 # With --confirm (DESTRUCTIVE): saves each dirty worktree's uncommitted
 # changes (staged and working-tree) as patch files in a reported directory
@@ -131,8 +132,10 @@ checkouts, main, agent-main and their checked-out branches.
               checked out in a selected worktree that --confirm keeps, or held
               by an in-progress rebase or bisect in any worktree that stays
               (the primary and invoking checkouts included), is marked
-              IN_KEPT_WORKTREE: Git refuses to delete it, so --confirm keeps it
-              and counts a failed removal.
+              IN_KEPT_WORKTREE. If it cannot be established whether a worktree
+              that stays holds a selected branch, that branch is also marked
+              IN_KEPT_WORKTREE: --confirm keeps it and counts a failed
+              removal.
   --confirm   Save each dirty worktree's uncommitted changes (staged and
               working-tree) as patch files in a reported directory, and the
               files Git ignores as a .ignored.tar beside them, pin the
@@ -2481,12 +2484,19 @@ if [[ "$confirm" -eq 0 ]]; then
 
   # A rebase or bisect holds its branch only while its worktree stays.
   held_branches=()
+  holder_unreadable=0
   for wt_path in "${wt_paths[@]}"; do
     is_simulated_removed "$wt_path" && continue
+    held_unreadable=0
     if [[ "$wt_path" == "$primary_path" ]]; then
       add_held_branches "$common_dir"
     elif find_worktree_git_dir "$wt_path"; then
       add_held_branches "$found_wt_git_dir"
+    else
+      holder_unreadable=1
+    fi
+    if [[ "$held_unreadable" -eq 1 ]]; then
+      holder_unreadable=1
     fi
   done
 
@@ -2507,7 +2517,7 @@ if [[ "$confirm" -eq 0 ]]; then
       fi
       # Every worktree --confirm removes is in simulated_removed_paths. Git
       # refuses to delete a branch still checked out, or held, in one that stays.
-      in_kept=0
+      in_kept=$holder_unreadable
       for held in ${held_branches[@]+"${held_branches[@]}"}; do
         [[ "$held" != "$branch" ]] || in_kept=1
       done
