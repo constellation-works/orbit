@@ -56,7 +56,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security` or `security-review`. Its PR carries the title, the execution summary, the validation results and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
 
-Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published, so they name the change to make and not the gap. So is a body supplied to the run. The machine that opens the PR applies its own setting, a follower included.
+Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. The machine that opens the PR applies its own setting, a follower included.
 
 ### Name the logins that author Orbit's PRs
 
