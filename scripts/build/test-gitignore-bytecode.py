@@ -179,11 +179,14 @@ class GitignoreDotenvTest(unittest.TestCase):
             (planted_home / ".gitconfig").write_text(git_config)
             (planted_home / ".config" / "git" / "config").write_text(git_config)
 
-            real_lines = REAL_GITIGNORE.read_text().splitlines(keepends=True)
-            stripped_lines = [line for line in real_lines if line.strip() not in {".env", ".env.*"}]
-            self.assertLess(len(stripped_lines), len(real_lines))
-            stripped_gitignore = base / "stripped.gitignore"
-            stripped_gitignore.write_text("".join(stripped_lines))
+            equivalent_gitignore = base / "equivalent.gitignore"
+            equivalent_gitignore.write_text(
+                ".en[v]\n.en[v].*\n!.en[v].example\n!.en[v].*.example\n"
+            )
+            incomplete_gitignore = base / "incomplete.gitignore"
+            incomplete_gitignore.write_text(
+                ".en[v].*\n!.en[v].example\n!.en[v].*.example\n"
+            )
 
             clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             default_env = dict(
@@ -203,14 +206,25 @@ class GitignoreDotenvTest(unittest.TestCase):
             self.assertTrue(default_real.wasSuccessful(), default_real.failures + default_real.errors)
             self.assertTrue(planted_real.wasSuccessful(), planted_real.failures + planted_real.errors)
 
-            default_stripped = self._run_dotenv_case(stripped_gitignore, default_env)
-            planted_stripped = self._run_dotenv_case(stripped_gitignore, planted_env)
-            self.assertEqual(default_stripped.errors, [])
-            self.assertEqual(planted_stripped.errors, [])
-            self.assertEqual(len(default_stripped.failures), 1)
-            self.assertEqual(len(planted_stripped.failures), 1)
-            self.assertIn(".env", default_stripped.failures[0][1])
-            self.assertIn(".env", planted_stripped.failures[0][1])
+            default_equivalent = self._run_dotenv_case(equivalent_gitignore, default_env)
+            planted_equivalent = self._run_dotenv_case(equivalent_gitignore, planted_env)
+            self.assertTrue(
+                default_equivalent.wasSuccessful(),
+                default_equivalent.failures + default_equivalent.errors,
+            )
+            self.assertTrue(
+                planted_equivalent.wasSuccessful(),
+                planted_equivalent.failures + planted_equivalent.errors,
+            )
+
+            default_incomplete = self._run_dotenv_case(incomplete_gitignore, default_env)
+            planted_incomplete = self._run_dotenv_case(incomplete_gitignore, planted_env)
+            self.assertEqual(default_incomplete.errors, [])
+            self.assertEqual(planted_incomplete.errors, [])
+            self.assertEqual(len(default_incomplete.failures), 1)
+            self.assertEqual(len(planted_incomplete.failures), 1)
+            self.assertIn(".env", default_incomplete.failures[0][1])
+            self.assertIn(".env", planted_incomplete.failures[0][1])
 
 
 if __name__ == "__main__":
