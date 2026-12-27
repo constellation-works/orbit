@@ -1,6 +1,7 @@
 //! Unsettled prerequisite observations through the public completion job.
 
 use orbit_engine::{HostEnvironment, RunLifecycle};
+use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -380,65 +381,72 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
     isolated(
         "completion_observation::post_rebase_transient_pr_status_and_capabilities_hold",
         |sandbox| {
-            // 1. Prior `operation: "rebase"` + transient PR_STATUS failure -> held.
-            in_fresh_row(sandbox, |row| {
-                let (fx, host) = fx_host(row);
-                open_for_completion(&fx, &host);
-                seed_completion_mutation(&host, "rebase", &fx.candidate);
-                fx.script_status_failures(10, TLS);
-                host.script(
-                    "test_final_decision",
-                    json!({"decision":"escalate",
+            // 1. Prior local `operation: "rebase"` or `operation: "base_refresh_merge"`
+            //    + transient PR_STATUS failure -> held.
+            for operation in ["rebase", "base_refresh_merge"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    open_for_completion(&fx, &host);
+                    seed_completion_mutation(&host, operation, &fx.candidate);
+                    fx.script_status_failures(10, TLS);
+                    host.script(
+                        "test_final_decision",
+                        json!({"decision":"escalate",
                     "diagnosis":"unexpected recovery", "human_action":"inspect"}),
-                );
-                host.script("test_failure_handoff", json!({"unexpected": true}));
-                let mut job = job_asset(json!([
-                    {"id":"complete_pr","target":"activity:pr_complete","default_input":fx.complete_input()}
-                ]));
-                job.failure_activity = Some("failure_handoff".into());
-                job.final_recovery_activity = Some("decide".into());
-                let mut catalog = V2ActivityCatalog::new();
-                for (name, action) in [
-                    ("pr_complete", "pr_complete"),
-                    ("failure_handoff", "test_failure_handoff"),
-                    ("decide", "test_final_decision"),
-                ] {
-                    catalog.insert(
-                        name,
-                        super::auto_fix::pr_landing_fixture_activity(name, action),
                     );
-                }
-                resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
-                let (writer, _, _) = build_writer_and_sinks(&row.join("audit"), RUN_ID);
-                let result = with_completion_clock(|| {
-                    execute_job_with_resume(
-                        &job,
-                        json!({"task_ids":[TASK_ID]}),
-                        RUN_ID,
-                        writer,
-                        &host,
-                        None,
-                    )
+                    host.script("test_failure_handoff", json!({"unexpected": true}));
+                    let mut job = job_asset(json!([
+                        {
+                            "id": "complete_pr",
+                            "target": "activity:pr_complete",
+                            "default_input": fx.complete_input()
+                        }
+                    ]));
+                    job.failure_activity = Some("failure_handoff".into());
+                    job.final_recovery_activity = Some("decide".into());
+                    let mut catalog = V2ActivityCatalog::new();
+                    for (name, action) in [
+                        ("pr_complete", "pr_complete"),
+                        ("failure_handoff", "test_failure_handoff"),
+                        ("decide", "test_final_decision"),
+                    ] {
+                        catalog.insert(
+                            name,
+                            super::auto_fix::pr_landing_fixture_activity(name, action),
+                        );
+                    }
+                    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(&row.join("audit"), RUN_ID);
+                    let result = with_completion_clock(|| {
+                        execute_job_with_resume(
+                            &job,
+                            json!({"task_ids":[TASK_ID]}),
+                            RUN_ID,
+                            writer,
+                            &host,
+                            None,
+                        )
+                    });
+                    let err = result.unwrap_err();
+                    assert!(
+                        matches!(
+                            &err,
+                            DispatchError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                message,
+                                ..
+                            } if message.contains("TLS handshake timeout")
+                                && message.contains("no merge or auto-merge request was sent")
+                        ),
+                        "post-rebase PR_STATUS TLS error must hold as ForgeObservationUnavailable: {err}"
+                    );
+                    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+                    assert_eq!(fx.head(), fx.candidate);
+                    assert!(fx.merge_requests().is_empty());
+                    assert!(host.landings().is_empty());
+                    assert!(host.failure_checkpoints().is_empty());
                 });
-                let err = result.unwrap_err();
-                assert!(
-                    matches!(
-                        &err,
-                        DispatchError::DeliveryRefused {
-                            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-                            message,
-                            ..
-                        } if message.contains("TLS handshake timeout")
-                            && message.contains("no merge or auto-merge request was sent")
-                    ),
-                    "post-rebase PR_STATUS TLS error must hold as ForgeObservationUnavailable: {err}"
-                );
-                assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-                assert_eq!(fx.head(), fx.candidate);
-                assert!(fx.merge_requests().is_empty());
-                assert!(host.landings().is_empty());
-                assert!(host.failure_checkpoints().is_empty());
-            });
+            }
 
             // 2. Post-recovery `pr_complete` after `git_rebase` conflict + transient PR_STATUS -> held.
             in_fresh_row(sandbox, |row| {
