@@ -109,6 +109,7 @@ pub(super) fn job_run_list_sql(
         && single_state
         && query.job_id.is_none()
         && query.task_id.is_none()
+        && !query.taskless_only
         && query.trigger_routine.is_none()
         && !query.terminal_only
         && !query.active_only
@@ -204,6 +205,13 @@ pub(super) fn job_run_filter_sql(
              WHERE workspace_id = ?1 AND task_id = ?{placeholder})"
         ));
         params.push(Box::new(task_id.clone()));
+    }
+    if query.taskless_only {
+        conditions.push(
+            "NOT EXISTS (SELECT 1 FROM job_run_tasks \
+             WHERE workspace_id = ?1 AND run_id = job_runs.run_id)"
+                .to_string(),
+        );
     }
     if let Some(routine) = &query.trigger_routine {
         // Pre-filter on the run's own input before probing `job_run_states`:

@@ -90,7 +90,8 @@ printed and the `wait` record carries the error, so exit `5` alone does not show
 that every poll failed.
 
 A timeout still lists `degraded`, and `wait.all_sources_readable` is false while
-any source is unreadable: not all-clear. Re-mint when the grant expires.
+any source is unreadable: not all-clear. No poll starts once the timeout passes,
+so a later change shows on the next wait. Re-mint when the grant expires.
 
 ## Fixed values
 

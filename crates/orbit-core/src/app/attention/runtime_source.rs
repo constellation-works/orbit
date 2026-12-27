@@ -376,6 +376,7 @@ impl RuntimeAttention<'_> {
                             .list_job_runs_filtered(&JobRunQuery {
                                 job_id: Some(run.job_id.clone()),
                                 task_id: task_id.clone(),
+                                taskless_only: task_id.is_none(),
                                 limit: Some(1),
                                 include_steps: false,
                                 ..Default::default()

@@ -313,7 +313,8 @@ pub struct AttentionNext {
     pub input: Option<Value>,
     /// Copyable CLI invocation, with placeholders for required operator input.
     pub command: String,
-    /// Arguments the operator must provide.
+    /// Arguments the operator must provide; `a.b` names field `b` of input
+    /// object `a`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
     /// Alternative actions or inspection.

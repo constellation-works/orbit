@@ -424,9 +424,9 @@ fn read_run_evidence(
             provider_timeout,
         ) {
             Ok(outcome) => {
-                // Only cache complete history passes so a history timeout
-                // recovers on the next healthy read instead of sticking
-                // for the full cache TTL.
+                // Only cache complete history passes so a history failure or
+                // timeout recovers on the next healthy read instead of
+                // sticking for the full cache TTL.
                 if !outcome.history.incomplete()
                     && let Ok(mut cache) = ci_cache().lock()
                 {

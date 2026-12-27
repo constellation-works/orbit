@@ -222,6 +222,151 @@ fn attention_lists_write_items_shows_card_and_runs_once_as_operator() {
     );
 }
 
+/// A backlog task held by `no-drain` alone for long enough to be a
+/// `held_ready` item; the later `ready_hours_ago`, the higher it ranks.
+fn add_held_task(runtime: &Run, title: &str, ready_hours_ago: i64) -> String {
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: "Attention held task HTTP fixture".into(),
+            status: Some(TaskStatus::Backlog),
+            tags: vec!["no-drain".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let mut entered = TaskHistoryEntry::new(
+        Utc::now() - chrono::Duration::hours(ready_hours_ago),
+        "system",
+        "status_changed",
+    );
+    entered.to_status = Some(TaskStatus::Backlog);
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![entered],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    id
+}
+
+fn operator_server(fixture: &Fixture) -> Server {
+    let blank = std::ffi::OsStr::new("");
+    fixture.server_with_envs(
+        true,
+        &[("ORBIT_AGENT_NAME", blank), ("ORBIT_AGENT_MODEL", blank)],
+    )
+}
+
+/// The card of `item_id`'s `held_ready` step, then its run with `values`.
+fn press_held(operator: &Server, item_id: &str, also: Option<usize>, values: Value) -> Value {
+    let also_query = also.map_or_else(String::new, |index| format!("&also={index}"));
+    let card = json_ok(operator.get(&format!(
+        "/api/attention/items/{item_id}/next{WS}&kind=held_ready{also_query}"
+    )));
+    json_ok(operator.send(
+        "POST",
+        &format!("/api/attention/items/{item_id}/next/run{WS}"),
+        json!({
+            "kind": "held_ready",
+            "also": also,
+            "tool": card["tool"],
+            "input": card["input"],
+            "values": values,
+        }),
+    ))
+}
+
+#[test]
+fn attention_records_a_hold_from_the_held_task_card() {
+    isolated(
+        "attention::attention_records_a_hold_from_the_held_task_card",
+        || {
+            let fixture = Fixture::new();
+            let id = add_held_task(&fixture.runtime, "Held by tag only", 3);
+            let operator = operator_server(&fixture);
+
+            let envelope = json_ok(operator.get(&format!("/api/attention{WS}&kind=held_ready")));
+            let item = &envelope["items"][0];
+            assert_eq!(item["refs"]["task_id"], id, "{envelope}");
+            let also = item["next"]["also"].as_array().unwrap();
+            let record = also
+                .iter()
+                .position(|step| step["needs"].is_array())
+                .unwrap_or_else(|| panic!("no record-hold step: {item}"));
+            let needs = &also[record]["needs"];
+            let values = json!({
+                needs[0].as_str().unwrap(): "waiting for the vendor",
+                needs[1].as_str().unwrap(): "the vendor ships",
+            });
+
+            press_held(
+                &operator,
+                item["id"].as_str().unwrap(),
+                Some(record),
+                values,
+            );
+
+            let task = json_ok(operator.get(&format!("/api/tasks/{id}{WS}")));
+            assert_eq!(task["hold"]["reason"], "waiting for the vendor", "{task}");
+            assert_eq!(task["hold"]["until"], "the vendor ships", "{task}");
+            assert!(
+                task["tags"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("no-drain")),
+                "{task}"
+            );
+        },
+    );
+}
+
+#[test]
+fn attention_runs_a_step_of_an_item_beyond_the_workspace_cap() {
+    isolated(
+        "attention::attention_runs_a_step_of_an_item_beyond_the_workspace_cap",
+        || {
+            let fixture = Fixture::new();
+            // The item that became ready last ranks last of its severity.
+            let shown = add_held_task(&fixture.runtime, "Shown, then displaced", 3);
+            let operator = operator_server(&fixture);
+            let list = format!("/api/attention{WS}&kind=held_ready");
+            let item_id = json_ok(operator.get(&list))["items"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            for index in 0..200 {
+                add_held_task(&fixture.runtime, &format!("Higher ranked {index}"), 4);
+            }
+            let envelope = json_ok(operator.get(&list));
+            assert!(
+                !envelope["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == item_id.as_str()),
+                "the fixture must displace the shown item: {envelope}"
+            );
+
+            // The displaced item's card and run still reach it: release it.
+            press_held(&operator, &item_id, None, json!({}));
+            let task = json_ok(operator.get(&format!("/api/tasks/{shown}{WS}")));
+            assert!(
+                !task["tags"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("no-drain")),
+                "{task}"
+            );
+        },
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn attention_reports_unreachable_registered_host_as_degraded_not_empty() {

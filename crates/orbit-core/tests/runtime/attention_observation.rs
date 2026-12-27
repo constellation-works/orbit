@@ -1859,6 +1859,34 @@ fn parent_run_failed_keeps_its_own_or_a_null_sentence() {
     }
 }
 
+fn a_taskless_run_failure_is_superseded_only_by_a_taskless_submission() {
+    let (_root, runtime) = attention_runtime();
+    let bare = fail_run(&runtime, None);
+    let task = add_named_task(&runtime, "Bound to the same job", TaskStatus::Backlog);
+    seed_job_run(
+        &runtime,
+        "task_pr_pipeline",
+        Utc::now(),
+        Some(json!({"task_id": task})),
+        Some(JobRunState::Success),
+    );
+    let r = op_kind(&runtime, "run_failed");
+    let item = one_item(&r, "a task-bound run is another subject");
+    assert_eq!(item["refs"]["run_id"], bare, "{r}");
+
+    // Still running since before the failure window, so only the store lookup
+    // can find it.
+    seed_job_run(
+        &runtime,
+        "task_pr_pipeline",
+        Utc::now() - Duration::hours(72),
+        None,
+        None,
+    );
+    let r = op_kind(&runtime, "run_failed");
+    empty(&r["items"], "a newer taskless submission supersedes");
+}
+
 fn follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read() {
     let (_root, runtime) = attention_runtime();
     let (done, done_run) = fail_task_run(&runtime, "Done on the shared store", TaskStatus::Review);
@@ -2973,6 +3001,7 @@ crate::scenario_table!(
     an_expired_claim_with_a_live_local_run_suggests_inspecting_the_run_first,
     the_run_inspection_command_survives_shell_parsing,
     follower_run_failed_degrades_when_the_owner_task_status_cannot_be_read,
+    a_taskless_run_failure_is_superseded_only_by_a_taskless_submission,
     run_failed_settled_claims_are_not_held_and_a_live_claim_is,
     follower_run_failed_settled_local_pull_is_not_a_held_claim,
     a_replica_leaves_claims_to_the_owner_and_says_who_a_gap_could_miss,

@@ -12,7 +12,7 @@ use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::attention_host_fleet::{Gate, HostFleet, StalledWorkspace, setup_flagged_home};
@@ -57,6 +57,7 @@ impl StalledGrant {
             }),
             stalled_doctor: None,
             fail_selector: None,
+            opens: AtomicU64::new(0),
         });
         let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
         let workspaces: Vec<String> = granted.iter().map(|name| format!("ws_{name}")).collect();
@@ -185,6 +186,23 @@ fn shell_without_a_session_grant_is_refused() {
     );
 }
 
+fn add_open_friction(runtime: &Run) {
+    orbit_core::runtime::stored::friction::store_for(runtime.stored())
+        .unwrap()
+        .add(orbit_store::contract::FrictionAddParams {
+            actor: None,
+            model: "test".into(),
+            title: Some("Wait delta".into()),
+            body: "Appears after the cursor.".into(),
+            tags: vec!["other".into()],
+            status: orbit_types::record::FrictionStatus::Open,
+            during_task: None,
+            applicable_workspace_ids: Vec::new(),
+            created_at: chrono::Utc::now(),
+        })
+        .unwrap();
+}
+
 fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     let (_root, runtime) = runtime();
     let minted = attention(
@@ -213,21 +231,7 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     let cursor = response["cursor"]["next"].as_str().unwrap().to_owned();
 
     // A new open friction record is a delta.
-    use orbit_store::contract::FrictionAddParams;
-    orbit_core::runtime::stored::friction::store_for(runtime.stored())
-        .unwrap()
-        .add(FrictionAddParams {
-            actor: None,
-            model: "test".into(),
-            title: Some("Wait delta".into()),
-            body: "Appears after the cursor.".into(),
-            tags: vec!["other".into()],
-            status: orbit_types::record::FrictionStatus::Open,
-            during_task: None,
-            applicable_workspace_ids: Vec::new(),
-            created_at: chrono::Utc::now(),
-        })
-        .unwrap();
+    add_open_friction(&runtime);
     let outcome = wait_with_grant(&runtime, &token, json!({"since": cursor}), "30s", None).unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::Changed);
     assert_eq!(
@@ -488,6 +492,7 @@ fn a_timed_out_workspace_read_is_retried_not_denied() {
         }),
         stalled_doctor: None,
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
     let minted = attention(
@@ -571,6 +576,58 @@ fn a_stalled_granted_workspace_beside_a_granted_answer_is_not_denied() {
     );
 }
 
+/// No poll starts at or after the deadline, and `waited_seconds` includes the
+/// read that ended the wait.
+fn a_wait_starts_no_poll_at_its_deadline_and_times_its_last_read() {
+    let (root, home) = setup_flagged_home();
+    let catalog = Arc::new(HostFleet {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: "ws_granted".into(),
+            name: "granted".into(),
+            repo_root: root.path().join("repo"),
+        }],
+        runtime: home.clone(),
+        cost_ms: AtomicU64::new(0),
+        stalled: None,
+        stalled_doctor: None,
+        fail_selector: None,
+        opens: AtomicU64::new(0),
+    });
+    let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
+    let minted = attention(
+        &runtime,
+        json!({"wait_grant": true, "workspace": ["ws_granted"]}),
+        session(&[McpCapability::Agent]),
+    )
+    .unwrap();
+    let token = minted["wait_grant"]["token"].as_str().unwrap().to_owned();
+    let cursor = minted["cursor"]["next"].as_str().unwrap().to_owned();
+    let input = |since: &str| json!({"since": since, "workspace": ["ws_granted"]});
+
+    let opened = catalog.opens.load(Ordering::Relaxed);
+    let outcome = wait_with_grant(&runtime, &token, input(&cursor), "1s", None).unwrap();
+    assert_eq!(outcome.status, AttentionWaitStatus::TimedOut, "{outcome:?}");
+    assert_eq!(
+        catalog.opens.load(Ordering::Relaxed) - opened,
+        1,
+        "the sleep to the deadline is followed by no poll"
+    );
+    assert!(outcome.waited_seconds >= 1, "{outcome:?}");
+    let cursor = outcome.response.unwrap()["cursor"]["next"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    add_open_friction(&runtime);
+    catalog.cost_ms.store(1_100, Ordering::Relaxed);
+    let outcome = wait_with_grant(&runtime, &token, input(&cursor), "30s", None).unwrap();
+    assert_eq!(outcome.status, AttentionWaitStatus::Changed, "{outcome:?}");
+    assert!(
+        outcome.waited_seconds >= 1,
+        "the read that found the change is timed: {outcome:?}"
+    );
+}
+
 crate::scenario_table!(
     attention_wait,
     shell_without_a_session_grant_is_refused,
@@ -582,4 +639,5 @@ crate::scenario_table!(
     a_timed_out_workspace_read_is_retried_not_denied,
     a_stalled_ungranted_workspace_beside_a_granted_answer_is_denied,
     a_stalled_granted_workspace_beside_a_granted_answer_is_not_denied,
+    a_wait_starts_no_poll_at_its_deadline_and_times_its_last_read,
 );
