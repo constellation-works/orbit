@@ -1,6 +1,7 @@
 use clap::ValueEnum;
 use colored::{ColoredString, Colorize};
 use orbit_cmd::log_format::{self, AGENT_OUTPUT_TARGET};
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use crate::output::common::timestamp::{parse_rfc3339, short_utc};
@@ -39,10 +40,12 @@ pub(crate) fn format_event_line(event: &Value, use_color: bool) -> String {
         .cloned()
         .unwrap_or_else(|| Value::Object(Default::default()));
 
-    let time_col = format_timestamp(timestamp);
-    let source_col = log_format::format_source(target, &fields);
-    let code_col = log_format::format_code(target, level, &fields);
-    let message_col = format_message(target, &fields);
+    // Every column can carry stored text, and one event is one line.
+    let shown = |column: String| escape_terminal_control(&column).into_owned();
+    let time_col = shown(format_timestamp(timestamp));
+    let source_col = shown(log_format::format_source(target, &fields));
+    let code_col = shown(log_format::format_code(target, level, &fields));
+    let message_col = shown(format_message(target, &fields));
 
     if use_color {
         format!(
