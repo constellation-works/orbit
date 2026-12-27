@@ -389,10 +389,14 @@
   .settings-row > .settings-val:not(.settings-wide) ~ .settings-src { grid-column: 2; grid-row: 2; align-self: first baseline; }
 }
 
-/* A long state wraps inside its own pill, so the chevron stays at the end of
-   the head's one line. */
+/* A long title or state wraps inside its own track, so the count and chevron
+   stay at the end of the head's one line. When a state pill shares the row,
+   the title stays on one line so the pill absorbs the wrap first. */
 @media (max-width: 760px) {
   .settings-section-head { flex-wrap: nowrap; }
-  .settings-section-title, .settings-section-count { white-space: nowrap; }
+  .settings-section-title { min-width: 0; }
+  .settings-section-head:has(> .settings-section-state) .settings-section-title { flex: none; white-space: nowrap; }
+  .settings-section-count { flex: none; white-space: nowrap; }
   .settings-section-state { min-width: 0; }
+  .settings-section-toggle { flex: none; }
 }
