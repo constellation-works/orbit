@@ -71,15 +71,26 @@ export function initConfig() {
     resetTopics();
   });
   // Live readings follow the topbar's poll. A rebuild would discard an open
-  // editor's focus, undo history and IME input, so it waits until nothing is
-  // being edited. The Machine key drawer lives in config-topics, separate
-  // from this module's crew editor.
+  // editor's focus, undo history and IME input, so it waits while an editor or
+  // key drawer is displayed in Settings.
   onHostResources((host, error) => {
     if (activeSubtab !== "machine" || !lastPayload) return;
     lastPayload = { ...lastPayload, ...hostState(host, error, lastPayload) };
-    if (editing || topicDrawerOpen()) return;
+    if (displayedEditor()) return;
     render(lastPayload);
   });
+}
+
+/// Whether a crew editor or topic key drawer is currently displayed in
+/// `#config-body`. Topic-drawer state stays alive across subtabs so its draft
+/// survives a visit to Crews, which does not mount it; checking the mounted
+/// node lets Crews redraw on resize while still protecting a visible editor.
+function displayedEditor() {
+  const body = $("config-body");
+  if (!body) return false;
+  const crewEditor = editing ? body.querySelector(".config-editor") : null;
+  if (crewEditor && !crewEditor.closest("[hidden]")) return true;
+  return topicDrawerOpen(body);
 }
 
 export function setConfigSubtab(name) {
@@ -923,11 +934,13 @@ function crewPhoneRow(crew, payload, classes) {
 
 // Crossing 760px changes every Settings page's layout: a phone folds sections
 // into section heads and takes the phone shape of crew rows. Redraw from the
-// held payload, which reads the width afresh. An open editor or key drawer
-// waits, as the host poll does: a rebuild would discard its focus, undo
+// held payload, which reads the width afresh. A displayed crew editor or key
+// drawer waits, as the host poll does: a rebuild would discard its focus, undo
 // history and IME input, and closing it redraws the page at the current width.
+// Retained topic-drawer state on a page that does not mount it (Crews) does
+// not defer the redraw.
 phoneRows.addEventListener("change", () => {
-  if (lastPayload && !editing && !topicDrawerOpen()) render(lastPayload);
+  if (lastPayload && !displayedEditor()) render(lastPayload);
 });
 
 function crewDetailToggle(node, name) {
