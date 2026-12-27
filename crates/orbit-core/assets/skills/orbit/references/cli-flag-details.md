@@ -38,7 +38,9 @@ envelope wrapper: each line is one complete JSON object. This covers lists such 
 `orbit task eligible`, and `orbit search`. Use `--json` when you need the envelope object itself, with its totals and
 other list-level fields.
 
-An empty list writes nothing to stdout under NDJSON. Truncation notices and other notices go to stderr in every mode,
+An empty list that emits only rows writes nothing to stdout under NDJSON. `orbit attention --format ndjson`
+is an exception: it always appends a summary record (counts, cursor and degradation metadata), so it can
+emit that summary even with zero items. Truncation notices and other notices go to stderr in every mode,
 so stdout stays one record per line.
 
 Verify the contrast on any list command, for example `orbit routine list --format ndjson` (one routine object per
