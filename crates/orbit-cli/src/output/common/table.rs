@@ -455,10 +455,10 @@ impl Table {
     }
 
     fn is_uniform(&self, index: usize) -> bool {
-        let mut values = self.rows.iter().map(|row| {
-            let content = row.get(index).map_or("", Cell::content);
-            escape_terminal_control(content)
-        });
+        let mut values = self
+            .rows
+            .iter()
+            .map(|row| row.get(index).map_or("", Cell::content));
         let Some(first) = values.next() else {
             return false;
         };
