@@ -109,7 +109,9 @@ Notes that bind implementations:
   that run is not `settled`, `idle` or `refused`. A settled claim (`failed`, `landed`,
   `revoked`) is not a held claim. `detail.claimed_leaf` is true when such a binding exists,
   including after it settled. `detail.error_sentence` says in one sentence what stopped the
-  run, written from its typed code; it is null when the run recorded no code Orbit defines.
+  run, written from its typed code. A run that recorded no code of its own, but whose failed
+  child names one, takes the sentence its run page shows as the root cause (`failure_root.sentence`),
+  from the same walk of its child dispatches; it is null when neither has a code Orbit defines.
   Severity is high when `held_claim` is true. `run_stuck` uses
   the same live-claim meaning for `detail.held_claim` and does not carry `claimed_leaf`.
 - **Network sources degrade, they do not fail.** `ci_red` needs provider authentication

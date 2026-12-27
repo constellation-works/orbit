@@ -49,6 +49,15 @@ fn failure_cause(rt: &Run, run: &JobRun) -> Option<RunFailureCause> {
     })
 }
 
+/// The sentence the run page shows as `failure_root` for `run`: what stopped
+/// the failed descendant behind it. `None` when no descendant failed or its
+/// code is not one Orbit defines. Attention reads it here, so both surfaces
+/// walk the same children from the same checkpoint.
+pub(crate) fn failure_root_sentence(runtime: &Run, run: &JobRun) -> Option<String> {
+    let state = read_state(runtime.stored(), &run.run_id);
+    failure_root(runtime, run, state.as_ref())?.sentence
+}
+
 /// The diagnostic cause line the dashboard's task detail shows for `run`.
 pub(crate) fn failure_root_line(runtime: &Run, run: &JobRun) -> Option<String> {
     let cause = failure_cause(runtime, run)?;

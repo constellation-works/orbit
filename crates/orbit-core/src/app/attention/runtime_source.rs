@@ -20,12 +20,13 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason_parts,
     attention_task, workspace_degraded,
 };
+use crate::app::run::failure_root_sentence;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
 use crate::app::run::run_stop_sentence;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
-use crate::runtime::Host;
+use crate::runtime::{Host, Run};
 
 pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::RunFailed,
@@ -35,6 +36,8 @@ pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
 
 pub(super) struct RuntimeAttention<'a> {
     pub(super) runtime: &'a Host,
+    /// The same runtime as `runtime`, for the run page's failure-root read.
+    run_rt: &'a Run,
     pub(super) workspace: &'a AttentionWorkspace,
     pub(super) host: &'a AttentionHost,
     pub(super) now: DateTime<Utc>,
@@ -539,7 +542,13 @@ impl RuntimeAttention<'_> {
                 let mut detail = json!({"job_id": run.job_id, "state": run.state, "cause": cause, "held_claim": held});
                 if kind == AttentionKind::RunFailed {
                     detail["claimed_leaf"] = json!(claimed_leaf);
-                    detail["error_sentence"] = json!(recorded.as_ref().and_then(run_stop_sentence));
+                    // The run's own step code first. A run that only passes
+                    // its child's failure on takes the sentence the run page
+                    // names as its root cause; the child walk runs only then.
+                    detail["error_sentence"] = json!(recorded.as_ref().and_then(|failed| {
+                        run_stop_sentence(failed)
+                            .or_else(|| failure_root_sentence(self.run_rt, failed))
+                    }));
                     if superseded {
                         detail["superseded"] = json!(true);
                     }
@@ -779,6 +788,7 @@ pub(super) fn read_runtime_attention(
         };
         Ok::<_, OrbitError>(RuntimeAttention {
             runtime: runtime.host(),
+            run_rt: runtime,
             workspace,
             host,
             now,

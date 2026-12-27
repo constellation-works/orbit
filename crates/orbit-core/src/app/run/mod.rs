@@ -89,7 +89,7 @@ pub(crate) use claimed::{
     claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
     current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
 };
-pub(crate) use failure::failure_root_line;
+pub(crate) use failure::{failure_root_line, failure_root_sentence};
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
