@@ -3,9 +3,6 @@
 //! The refusal is on the tool, where the activity deny policy is visible.
 //! The host update path does not receive that policy.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-#![allow(missing_docs)]
-
 use orbit_common::security::child_env::{
     ACTIVITY_NAME_ENV, ACTIVITY_TOOL_POLICY_ENV, ACTIVITY_TOOLS_DENY_ENV,
 };
