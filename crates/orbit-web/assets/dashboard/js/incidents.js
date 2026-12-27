@@ -624,7 +624,7 @@ function classTilesNode(payload, window) {
   if (payload.truncated) {
     children.push(el("p", {
       class: "incident-scan-note",
-      text: "Scan limit reached — older failed events in this window were not grouped. Narrow the window for a complete count.",
+      text: "Scan limit reached — older failed events in this window may be missing from these counts. Narrow the window to check.",
     }));
   }
   const section = el("section", { class: "incident-classes", "aria-label": "Incident classes" }, children);
