@@ -107,24 +107,14 @@ pub(crate) fn stopped_native_settlement_proof(
             .get("pr_open")
             .is_some_and(|pr| !pr.is_null())
     }) else {
-        // A completion rebase presupposes a publication. Losing its
-        // checkpoint must not downgrade settlement to a branch-name match.
+        // A completion rebase or base refresh presupposes a publication.
+        // Losing its checkpoint must not downgrade settlement to a branch-name match.
         if task::get_task_history(rt.stored(), &task.id)?
             .iter()
-            .any(|entry| {
-                entry.by == "system"
-                    && entry.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
-                    && entry
-                        .note
-                        .as_deref()
-                        .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                        .is_some_and(|note| {
-                            note["run_id"] == run_id && note["operation"] == "rebase"
-                        })
-            })
+            .any(|entry| completion_mutation_requires_publication_checkpoint(entry, run_id))
         {
             return Err(refuse(
-                "the completion rebase has no authenticated publication checkpoint. \
+                "the completion mutation has no authenticated publication checkpoint. \
                  Verify the exact head and its required checks before retrying settlement",
             ));
         }
@@ -605,6 +595,25 @@ pub(super) fn authenticate_publication_chain_with(
         completion_repair_tip,
         preserved_review_tip,
     })
+}
+
+fn completion_mutation_requires_publication_checkpoint(
+    entry: &TaskHistoryEntry,
+    run_id: &str,
+) -> bool {
+    entry.by == "system"
+        && entry.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
+        && entry
+            .note
+            .as_deref()
+            .and_then(|note| serde_json::from_str::<Value>(note).ok())
+            .is_some_and(|note| {
+                note["run_id"] == run_id
+                    && matches!(
+                        note["operation"].as_str(),
+                        Some("rebase" | "base_refresh_merge")
+                    )
+            })
 }
 
 /// Refuse unless a held completion retry's republication replaced exactly
