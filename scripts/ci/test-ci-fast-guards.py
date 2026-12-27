@@ -1900,6 +1900,33 @@ qa.main()
         result = self.run_guard("check-test-shell-waits.py")
         self.assertEqual(result.returncode, 1, result.stderr)
 
+    def test_shell_waits_ignore_nested_block_comment_tail(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-shell-waits.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-shell-waits-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        loop_stmt = 'let _ = "while [ ! -f ready ]; do sleep 0.1; done";'
+        for source in (
+            f"/* outer /* inner */ {loop_stmt} */\n",
+            f"/* outer /* a /* b */ c */ {loop_stmt} */\n",
+            f"/* outer /* inner */ // still commented\n{loop_stmt}\n*/\n",
+            f"/* unterminated /* inner */ {loop_stmt}\n",
+        ):
+            with self.subTest(clean=source):
+                fixture.write_text(source)
+                result = self.run_guard("check-test-shell-waits.py")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # An active string after the outer comment closes is still detected.
+        fixture.write_text(f"/* outer /* inner */ */\n{loop_stmt}\n")
+        result = self.run_guard("check-test-shell-waits.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:2:", result.stderr)
+        self.assertIn("shell sleep poll", result.stderr)
+        # A comment containing /*/ must not close before its matching */.
+        fixture.write_text(f"/*/*/ {loop_stmt} */\n")
+        result = self.run_guard("check-test-shell-waits.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_fast_allows_nonpolling_sleep_and_narrow_reasoned_exception(self):
         self.prepare_ci()
         shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-shell-waits.py", self.scripts / "test-guards")
@@ -2022,6 +2049,102 @@ qa.main()
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [7, 8, 13, 17])
+
+    def test_child_runner_replaces_binding_after_reassignment(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        reexec_exprs = (
+            "std::env::current_exe().unwrap()",
+            'env!("CARGO_BIN_EXE_orbit")',
+        )
+        for expr in reexec_exprs:
+            with self.subTest(case="reassigned_to_reexec", expr=expr):
+                fixture.write_text(
+                    "fn f() {\n"
+                    '    let mut command = std::process::Command::new("git");\n'
+                    f"    command = std::process::Command::new({expr});\n"
+                    "    command.output().unwrap();\n"
+                    "}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("fixture.rs:4:", result.stderr)
+                self.assertIn(".output()", result.stderr)
+            with self.subTest(case="reassigned_to_ordinary", expr=expr):
+                fixture.write_text(
+                    "fn f() {\n"
+                    f"    let mut command = std::process::Command::new({expr});\n"
+                    '    command = std::process::Command::new("git");\n'
+                    "    command.output().unwrap();\n"
+                    "}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Reassignment in an inner block (including without a trailing semicolon)
+        # updates the enclosing binding.
+        fixture.write_text(
+            "fn f(flag: bool) {\n"
+            '    let mut command = std::process::Command::new("git");\n'
+            "    if flag {\n"
+            "        command = std::process::Command::new(std::env::current_exe().unwrap())\n"
+            "    }\n"
+            "    command.output().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:6:", result.stderr)
+        # Shadowed inner reassignment, macro key-value arguments, and compound
+        # assignment do not overwrite the outer re-exec binding.
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            "    {\n"
+            "        let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            '        command = std::process::Command::new("git");\n'
+            "    }\n"
+            '    tracing::info!(command = "git");\n'
+            '    command += "ignored";\n'
+            "    command.output().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:9:", result.stderr)
+        # A wait inside the RHS still sees the previous binding before replacement.
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            "    let _ = command.output();\n"
+            '    command = std::process::Command::new("git");\n'
+            "    let _ = command.output();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [3])
+        # Executable-path locals also reflect reassignment.
+        fixture.write_text(
+            "fn f() {\n"
+            '    let mut exe = std::path::PathBuf::from("git");\n'
+            "    exe = std::env::current_exe().unwrap();\n"
+            "    std::process::Command::new(exe).status().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:4:", result.stderr)
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut exe = std::env::current_exe().unwrap();\n"
+            '    exe = std::path::PathBuf::from("git");\n'
+            "    std::process::Command::new(exe).status().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_durability_guard_checks_pragma_set_and_set_and_check(self):
         fixture = self.root / "crates/example/src/lib.rs"

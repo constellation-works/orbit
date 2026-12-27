@@ -14,11 +14,12 @@ ALLOWLIST = ROOT / "scripts/test-guards/test-shell-waits-allowlist.json"
 # Join strings in source order: script builders often split a loop across
 # push_str/format! calls, so scanning each literal independently misses it.
 RUST_TOKEN = re.compile(
-    r'//[^\n]*|/\*.*?\*/|\'(?:\\.|[^\'\\\n])\'|'
+    r'(?P<line_comment>//[^\n]*)|(?P<block_comment>/\*)|\'(?:\\.|[^\'\\\n])\'|'
     r'(?:br|cr|r)(?P<hashes>\#*)"(?P<raw>.*?)"(?P=hashes)|'
     r'(?:b|c)?"(?P<normal>(?:\\.|[^"\\])*)"',
     re.DOTALL,
 )
+BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
 SHELL_TOKEN = re.compile(
     r'\#[^\n]*|\'(?:[^\']*)\'|"(?:\\.|[^"\\])*"|'
     r'\$\(\([^\n]*?\)\)|\\\n|&&|\|\||[;\n|&()]|[^\s;|&()]+',
@@ -29,7 +30,19 @@ SHELL_TOKEN = re.compile(
 def strings(source):
     chunks = []
     lines = []
-    for match in RUST_TOKEN.finditer(source):
+    index = 0
+    while match := RUST_TOKEN.search(source, index):
+        index = match.end()
+        if match.group("block_comment") is not None:
+            depth = 1
+            for edge in BLOCK_COMMENT_EDGE.finditer(source, index):
+                depth += 1 if edge[0] == "/*" else -1
+                if depth == 0:
+                    index = edge.end()
+                    break
+            else:
+                break
+            continue
         value = match.group("raw")
         if value is None:
             value = match.group("normal")
