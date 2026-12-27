@@ -10,7 +10,9 @@ use std::path::Path;
 use std::path::PathBuf;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::host_cache::{deny_program_folder, protected_program_folder};
+use super::host_cache::deny_program_folder;
+#[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
+use super::host_cache::protected_program_folder;
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
 #[cfg(target_os = "linux")]
