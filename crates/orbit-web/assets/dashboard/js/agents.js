@@ -13,6 +13,7 @@
 // terms. Pure vanilla JS, no build step; HTML uses `el()`, charts use inline SVG.
 
 import { el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors, wireWindowSelector, requestPanel, getWorkspaceRevision, onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, clockStamp, relativeTime, setBadgeDescription } from './common.js';
+import { createFilterFold } from './filter-fold.js';
 import * as common from './common.js';
 import { reviewersPanel } from './agents-reviewers.js';
 import { pilotsPanel } from './agents-pilots.js';
@@ -205,7 +206,6 @@ export function placeholdAgentsAggregate() {
   resetView();
   renderPanelPlaceholder(BODY_ID);
   syncRankChrome();
-  syncTierControl();
   const count = $(COUNT_ID);
   if (count) count.textContent = "—";
   for (const each of AGENT_ROLES) setRoleCount(each, null);
@@ -347,6 +347,24 @@ function wireAgentTablist(id, tabSelector, pick) {
   });
 }
 
+// A phone folds the page's choices behind one button, which names what is set.
+let choicesFold = null;
+function syncChoicesFold() {
+  const bar = $("agents-controls");
+  if (!bar) return;
+  const groups = [...bar.querySelectorAll(":scope > .scoreboard-control-group")];
+  if (!choicesFold) {
+    choicesFold = createFilterFold($("agents-panel"));
+    for (const group of groups) group.dataset.foldRegion = "";
+    bar.prepend(choicesFold.button(groups.map((group) => group.id)));
+  }
+  choicesFold.summarize(groups.filter((group) => !group.hidden).map((group) => {
+    const tier = group.querySelector("select");
+    if (tier) return tier.value ? `${tier.selectedOptions[0].textContent.trim()} tier` : "";
+    return group.querySelector(".on")?.textContent.trim();
+  }).filter(Boolean));
+}
+
 function syncRankChrome() {
   const ranking = role === "rank" && !isAggregateView();
   const scorecardWindow = $("agents-window-control");
@@ -373,6 +391,8 @@ function syncRankChrome() {
   if (body && !ranking) body.classList.remove("agents-body-rank");
   syncExecutionSelector();
   syncReviewsSelector();
+  syncTierControl();
+  syncChoicesFold();
 }
 
 function syncReviewsSelector() {
@@ -405,10 +425,11 @@ function syncTierControl() {
     select.value = activeTier();
     select.disabled = !implementerMatrix;
   }
+  const tierUnavailable = role === "implementers" && !isAggregateView() && scorecard != null && !implementerMatrix;
   const unavailable = $("agents-tier-unavailable");
-  if (unavailable) unavailable.hidden = Boolean(implementerMatrix);
+  if (unavailable) unavailable.hidden = !tierUnavailable;
   if (tierHint) {
-    tierHint.firstChild.textContent = !implementerMatrix
+    tierHint.firstChild.textContent = tierUnavailable
       ? "Tier scores are unavailable. Reload the page to retry."
       : activeTier() ? "Ranks by tier crew score and support; the detail column's evidence covers all tiers."
         : "All tiers compares each row with the fleet on its own tier mix. A tier ranks by that tier's crew score.";
@@ -416,7 +437,6 @@ function syncTierControl() {
 }
 
 export function fetchAndRenderAgents() {
-  syncRankChrome();
   if (isAggregateView()) {
     placeholdAgentsAggregate();
     return Promise.resolve();
@@ -433,6 +453,7 @@ export function fetchAndRenderAgents() {
       requestScope = scope;
       resetView();
     }
+    syncRankChrome();
     refreshRoleCounts("rank", agentWindow(), revision);
     return fetchAndRenderRank({
       window: activeWindow,
@@ -455,6 +476,7 @@ export function fetchAndRenderAgents() {
     requestScope = scope;
     resetView();
   }
+  syncRankChrome();
   refreshRoleCounts(activeRole, selectedWindow, revision);
   const activeExecution = execution;
   const activeReviews = reviews;
@@ -854,7 +876,6 @@ function contributionLabel(value) {
 
 function render() {
   syncRankChrome();
-  syncTierControl();
   const body = $(BODY_ID);
   if (!body || !scorecard) return;
   const ranking = rows();

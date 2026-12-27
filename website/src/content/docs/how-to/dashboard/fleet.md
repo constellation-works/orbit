@@ -307,7 +307,10 @@ until you repair the file. For host setup and error codes, see
 
 Every page starts with one bar that holds its controls and **Reload**. On
 **Workflow** the bar jumps to a section, searches the settings, and expands
-or collapses every section. Each row shows the key and its description, the
+or collapses every section. On a screen 760px or narrower, every page but
+**Crews** opens as a list of its sections: tap a heading to open it, or use
+**Expand all**. A link that names a setting opens that setting's section.
+Each row shows the key and its description, the
 effective value with what the key accepts and the value underneath it, the
 source of the value (**Default**, **Unset**, **Workspace**, **Global**, or
 **Environment**), and **Edit**. A key you cannot change here shows

@@ -17,7 +17,7 @@
 // Hash routes, subtab clicks and back/forward navigation are owned here; the
 // router starts dashboard polling (polling.js) once the first route is shown.
 
-import { isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange } from './common.js';
+import { isAggregateView, renderPanelPlaceholder, getWindow, setWindow, getWorkspace, parseDashboardWindow, persistScopeToUrl, pushScopedHash, syncWindowSelectors, notifyScopeChange, sayReadFailuresOnce } from './common.js';
 import { renderIncidentWindowHeader } from './incidents.js';
 import { adoptRunFiltersFromAddress, renderRuns, selectRunningRunFilter } from './runs.js';
 import { AGENT_ROLES, adoptAgentsSpan, agentsSpan } from './agents.js';
@@ -1013,6 +1013,8 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
       : top === "jobs" ? `Jobs › ${ctx.getJobsSubtab()[0].toUpperCase()}${ctx.getJobsSubtab().slice(1)}`
       : destinationLabel(top), opts.fromAddress);
   }
+  // The route is painted: other notes are on screen now.
+  sayReadFailuresOnce();
   if (opts.refresh !== false && (!hashChanged || rewriteInPlace)) ctx.refreshDashboard();
 }
 

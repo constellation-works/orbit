@@ -1,5 +1,6 @@
 use orbit_common::process::exponential_backoff_u64;
 
+use super::recovery::handoff_error_code;
 use super::*;
 
 pub(super) fn run_step(step: &JobV2Step, ctx: &ExecCtx<'_>) -> Result<StepOutcome, DispatchError> {
@@ -97,6 +98,15 @@ pub(super) fn run_admitted_step(
     };
     let error_message =
         error_message.map(|message| orbit_common::security::redaction::redact_all(&message));
+    // The code the failure handoff is given, kept beside the step's message.
+    let error_code = error_message.as_ref().map(|message| match &result {
+        Ok(outcome) => handoff_error_code(
+            &DispatchError::JobExecution(message.clone()),
+            outcome.failure_code.as_ref(),
+        )
+        .to_string(),
+        Err(error) => handoff_error_code(error, error.step_failure_code().as_ref()).to_string(),
+    });
     emit_job_event_lossy(
         &ctx.audit,
         ctx.task_id(),
@@ -105,6 +115,7 @@ pub(super) fn run_admitted_step(
             step_id: step.id.clone(),
             outcome: outcome_str.to_string(),
             error_message,
+            error_code,
             error_diagnostic: result
                 .as_ref()
                 .err()

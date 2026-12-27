@@ -53,7 +53,7 @@ impl TaskBundleStoreV2 {
                     .register_task_bundle(id, &self.workspace_id, &path)?;
                 return Ok((existing, true));
             }
-            if path.exists() {
+            if path.try_exists()? {
                 return Err(OrbitError::Store(
                     "action task bundle is unreadable; repair the retained bundle before replay"
                         .into(),
@@ -196,21 +196,20 @@ impl TaskBundleStoreV2 {
                 "task deletion is pending; rerun deletion or reindex before creation".into(),
             ));
         }
-        if bundle_dir.exists() {
+        if bundle_dir.try_exists()? {
             return Err(OrbitError::Store(format!(
                 "task bundle already exists at {}",
                 bundle_dir.display()
             )));
         }
 
-        let write_result = if initial_blobs.is_empty() {
-            write_bundle_at(bundle_dir, bundle)
+        // Nothing is removed on a failed write: the staged write removes its own
+        // staging directory, and its publish removes a bundle it published whose
+        // directory sync then fails.
+        if initial_blobs.is_empty() {
+            write_bundle_at(bundle_dir, bundle)?;
         } else {
-            write_bundle_with_inline_artifacts_at(bundle_dir, bundle, initial_blobs)
-        };
-        if let Err(err) = write_result {
-            cleanup_partial_bundle_best_effort(bundle_dir, "bundle write", &err);
-            return Err(err);
+            write_bundle_with_inline_artifacts_at(bundle_dir, bundle, initial_blobs)?;
         }
 
         // `write_bundle_at` fsyncs each artifact into `bundle_dir`, but the

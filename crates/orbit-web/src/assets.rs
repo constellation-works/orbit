@@ -49,6 +49,7 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/fleet.css"),
     include_str!("../assets/dashboard/css/plugins.css"),
     include_str!("../assets/dashboard/css/notices.css"),
+    include_str!("../assets/dashboard/css/touch.css"),
 );
 
 /// Every embedded dashboard file as `(route, content type, body)`.
@@ -327,6 +328,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/audit.js"),
     ),
     (
+        "/static/js/filter-fold.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/filter-fold.js"),
+    ),
+    (
+        "/static/js/list-row.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/list-row.js"),
+    ),
+    (
         "/static/js/codebase.js",
         JS,
         include_bytes!("../assets/dashboard/js/codebase.js"),
@@ -497,6 +508,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/for-you.js"),
     ),
     (
+        "/static/js/for-you-closing.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/for-you-closing.js"),
+    ),
+    (
         "/static/js/log-tail.js",
         JS,
         include_bytes!("../assets/dashboard/js/log-tail.js"),
@@ -590,6 +606,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/operations-drain-capacity.js",
         JS,
         include_bytes!("../assets/dashboard/js/operations-drain-capacity.js"),
+    ),
+    (
+        "/static/js/operations-drain-phone.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/operations-drain-phone.js"),
     ),
     (
         "/static/js/operations-shared.js",

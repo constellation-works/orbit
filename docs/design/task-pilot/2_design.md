@@ -2,7 +2,7 @@
 title: Task Pilot — Design
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-12-19
+updated_date: 2026-12-25
 status: Draft
 feature: task-pilot
 doc_role: design
@@ -36,9 +36,12 @@ the task carries the machine-readable `stable-tier-breaking` tag:
   operator-attributed sign-off through the resolvable pilot-admission clear or
   decision path (`task-pilot-admission: clear` or `approve-anyway` with
   evidence, recorded with a human actor — agent, system, pilot actors and
-  free-text comments cannot satisfy it), or removing the `stable-tier-breaking`
-  tag. Editing the task text does not release the hold. Tasks already in
-  `backlog` or later states are not retroactively held.
+  free-text comments cannot satisfy it), or an operator removing the
+  `stable-tier-breaking` tag (while the hold stands, shared field validation
+  refuses tag removal from any non-operator writer — including agents, system
+  writers and the `orbit.task.update` tool surface). Editing the task text does
+  not release the hold. Tasks already in `backlog` or later states are not
+  retroactively held.
 - **Untagged prose-only declaration — pilot judgement.** For untagged tasks in
   a workspace whose guide defines the rule, the pilot enforces it before
   implementation by returning a `utility_warnings` finding with

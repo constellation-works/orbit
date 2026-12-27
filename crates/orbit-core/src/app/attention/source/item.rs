@@ -58,6 +58,13 @@ pub(in crate::app::attention) fn attention_reason(source: &str) -> String {
     truncate_reason_chars(&normalize_reason_line(source), ATTENTION_REASON_MAX_CHARS)
 }
 
+pub(in crate::app::attention) fn attention_reason_full(source: &str) -> String {
+    truncate_reason_chars(
+        &normalize_reason_line(source),
+        ATTENTION_REASON_FULL_MAX_CHARS,
+    )
+}
+
 pub(in crate::app::attention) fn attention_reason_parts(source: &str) -> (String, Option<String>) {
     let line = normalize_reason_line(source);
     if line.chars().count() <= ATTENTION_REASON_MAX_CHARS {

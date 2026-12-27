@@ -662,9 +662,10 @@ skipped() {
         # in --fast/full mode, outside the static lane.
         return 0
         ;;
-      test-pilot-fixtures.py)
-        # Offline and about a second. Run it on every handoff so a fixture
-        # that contradicts the pilot activity fails here, not only in CI.
+      test-pilot-fixtures.py | test-gitignore-bytecode.py)
+        # Offline and under a second. Run them on every handoff so a fixture
+        # that contradicts the pilot activity or a dropped .gitignore rule
+        # fails here, not only in CI.
         return 1
         ;;
       test-*)
@@ -846,8 +847,8 @@ guard_pool_started=$SECONDS
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
   export TMPDIR="$guard_tmpdir"
   open_done_fifo
-  # The pilot-fixture check runs below. Every other self-test stays in
-  # make ci-fast and full CI; one line says so, instead of one line each.
+  # The pilot-fixture and .gitignore checks run below. Every other self-test
+  # stays in make ci-fast and full CI; one line says so, instead of one line each.
   if [[ "$static" == true ]]; then
     echo "ci-guardrails: other self-tests were not run; they run in make ci-fast and full CI"
   fi

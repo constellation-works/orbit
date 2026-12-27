@@ -24,7 +24,8 @@ import {
   pinnedInfoHint,
   setBadgeDescription,
   setRailCountText,
-  syncNodes,
+  syncNodes, readFailureWords,
+  workspaceDisplayName,
 } from './common.js';
 import {
   buildAttentionDetail,
@@ -37,6 +38,7 @@ import {
   severityPill,
 } from './attention-actions.js';
 import { attentionRowText } from './attention-words.js';
+import { phoneRows } from './list-row.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -376,27 +378,44 @@ function queueRowNode(item) {
   const cue = actionCue(item);
   const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
   if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
-
-  const head = el("span", { class: "attention-row-head" }, [
-    severityPill(item.severity),
-    el("span", { class: "attention-kind mono", text: item.kind || "-" }),
-    ref ? el("span", { class: "attention-ref mono", text: ref.value }) : null,
-    ageNode,
-  ]);
+  // A phone's row names a task only; other ids are on the opened item.
+  const refNode = ref && (!phoneRows.matches || ref.key === "task_id") ? el("span", { class: "attention-ref mono", text: ref.value }) : null;
+  const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
+  const cueNode = cue ? el("span", { class: "attention-cue", text: cue }) : null;
   const text = attentionRowText(item);
-  // The detail opens with the reason: a row that says the same hides it then.
-  const words = el("span", { class: text === String(item.reason || "").trim() ? "attention-preview is-reason" : "attention-preview", text });
-  const sub = el("span", { class: "attention-row-meta" }, [
-    scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null,
-    item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
-    cue ? el("span", { class: "attention-cue", text: cue }) : null,
-  ]);
+  // The detail opens with the reason, so a row that says the same shows it once
+  // when open. Up to 760px the row keeps it, unclamped and in full, and the
+  // detail drops its copy; from 761px to 900px the row hides it; wider, the
+  // detail is a pane beside the list and both stay.
+  const isReason = text === String(item.reason || "").trim();
+  const words = el("span", {
+    class: isReason ? "attention-preview is-reason" : "attention-preview",
+    text: (isReason && phoneRows.matches && item.reason_full) || text,
+  });
 
-  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, [
-    head,
-    words,
-    sub,
-  ]);
+  // A phone's row starts with what happened; the kind and the task's title are
+  // on the opened item.
+  const parts = phoneRows.matches
+    ? [
+      el("span", { class: "attention-row-lead" }, [words, ageNode]),
+      el("span", { class: "attention-row-meta" }, [severityPill(item.severity), refNode, scopeNode, cueNode]),
+    ]
+    : [
+      el("span", { class: "attention-row-head" }, [
+        severityPill(item.severity),
+        el("span", { class: "attention-kind mono", text: item.kind || "-" }),
+        refNode,
+        ageNode,
+      ]),
+      words,
+      el("span", { class: "attention-row-meta" }, [
+        scopeNode,
+        item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+        cueNode,
+      ]),
+    ];
+
+  const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, parts);
   button.dataset.item = item.id;
   button.setAttribute("aria-controls", "attention-detail");
   button.addEventListener("click", (event) => selectItem(item.id, event.detail === 0));
@@ -474,7 +493,7 @@ function degradedScopeLabel(scope) {
   const at = text.indexOf(":");
   if (at <= 0) return humanizeToken(text);
   const type = text.slice(0, at);
-  const name = text.slice(at + 1);
+  const name = type === "workspace" ? workspaceDisplayName(text.slice(at + 1)) : text.slice(at + 1);
   return name ? `${humanizeToken(type)} ${name}` : humanizeToken(type);
 }
 
@@ -497,23 +516,49 @@ function degradedTaskId(entry) {
   return TASK_SUBJECT_KINDS.has(entry.kind) && TASK_ID_PATTERN.test(entry.subject) ? entry.subject : "";
 }
 
-// Entries with the same scope, kind, code and wording collapse into one group.
+// One workspace's or host's reads that failed with the same code and wording are
+// one row, and rows that say the same of the same set of reads are one again,
+// so a sentence is said once without claiming a read failed where it did not.
 // Entries about a task list it as affected; any other subject stays part of the
-// group key so each distinct diagnostic remains its own row.
+// key, so each distinct diagnostic remains its own row.
 function groupDegraded(entries) {
-  const groups = new Map();
+  const byScope = new Map();
   for (const entry of entries) {
     const message = degradedMessageText(entry.message);
     const taskId = degradedTaskId(entry);
-    const key = [entry.scope, entry.kind, entry.code, message, taskId ? "" : entry.subject].join("\u0000");
-    let group = groups.get(key);
+    const said = [entry.code, message, taskId ? "" : entry.subject];
+    const key = JSON.stringify([entry.scope, ...said]);
+    let group = byScope.get(key);
     if (!group) {
-      group = { entry, message, tasks: new Set() };
-      groups.set(key, group);
+      group = { entry, message, said, scopes: new Set([entry.scope]), tasks: new Set(), kinds: new Set() };
+      byScope.set(key, group);
     }
+    if (entry.kind && entry.kind !== "host_unhealthy") group.kinds.add(DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind));
     if (taskId) group.tasks.add(taskId);
   }
+  const groups = new Map();
+  for (const group of byScope.values()) {
+    const key = JSON.stringify([...group.said, [...group.kinds].sort()]);
+    const held = groups.get(key);
+    if (!held) {
+      groups.set(key, group);
+      continue;
+    }
+    for (const scope of group.scopes) held.scopes.add(scope);
+    for (const task of group.tasks) held.tasks.add(task);
+  }
   return [...groups.values()];
+}
+
+// "Workspaces a, b" for several of one type; each type once.
+function degradedScopesLabel(scopes) {
+  const byType = new Map();
+  for (const label of [...scopes].map(degradedScopeLabel)) {
+    const [type, ...name] = label.split(" ");
+    if (!byType.has(type)) byType.set(type, []);
+    if (name.length) byType.get(type).push(name.join(" "));
+  }
+  return [...byType].map(([type, names]) => (names.length ? `${type}${names.length > 1 ? "s" : ""} ${names.join(", ")}` : type)).join(", ");
 }
 
 function degradedGroupNode(group) {
@@ -522,10 +567,10 @@ function degradedGroupNode(group) {
   badge.setAttribute("data-tone", "warning");
   return el("li", { class: "attention-degraded-row" }, [
     el("span", { class: "attention-degraded-head" }, [
-      el("span", { class: "attention-degraded-scope", text: degradedScopeLabel(entry.scope) }),
+      el("span", { class: "attention-degraded-scope", text: degradedScopesLabel(group.scopes) }),
       badge,
-      entry.kind && entry.kind !== "host_unhealthy"
-        ? el("span", { class: "attention-degraded-kind", text: DEGRADED_KIND_LABELS[entry.kind] || humanizeToken(entry.kind) })
+      group.kinds.size
+        ? el("span", { class: "attention-degraded-kind", text: [...group.kinds].join(", ") })
         : null,
     ]),
     el("span", { class: "attention-degraded-message", text: message }),
@@ -562,7 +607,7 @@ function degradedSectionNode(entries, expanded, touched, revision) {
   if (touched) section.dataset.touched = "1";
   section.dataset.key = "attention-degraded";
   section.dataset.visit = String(revision);
-  section.dataset.hash = JSON.stringify([revision, entries, touched ? "touched" : expanded]);
+  section.dataset.hash = JSON.stringify([revision, entries, groups.map((group) => degradedScopesLabel(group.scopes)), touched ? "touched" : expanded]);
   return section;
 }
 
@@ -601,10 +646,12 @@ function renderBody() {
 
   const nodes = [];
   if (failure && failure.visit.isCurrent()) {
-    const prefix = visitIsCurrent(current)
-      ? `Refresh failed; showing the previous list from ${formatAge(new Date(current.receivedAt))} ago`
-      : "Attention read failed";
-    nodes.push(stateNode("attention-error", `${prefix}: ${failure.message}. Use Refresh to try again.`, "panel-placeholder action-error"));
+    // This page is not read again by itself, so the way out is Refresh.
+    const words = readFailureWords({ message: failure.message, networkFailure: failure.unanswered }, {
+      readAt: visitIsCurrent(current) ? current.receivedAt : 0,
+      next: "Use Refresh to try again.",
+    });
+    nodes.push(stateNode("attention-error", words, "panel-placeholder action-error"));
   }
 
   if (!visitIsCurrent(current)) {
@@ -667,7 +714,7 @@ function renderBody() {
   });
   const triage = el("div", { class: "attention-triage" }, [queue, detail]);
   triage.dataset.key = "attention-triage";
-  triage.dataset.hash = JSON.stringify(items);
+  triage.dataset.hash = JSON.stringify([phoneRows.matches, items]);
   nodes.push(triage);
 
   applySelection(triage);
@@ -688,4 +735,5 @@ export function wireAttentionPanel() {
   const meta = $("attention-meta");
   if (meta) meta.after(pinnedInfoHint(PANEL_HINT));
   NARROW_LAYOUT.addEventListener("change", () => applySelection());
+  phoneRows.addEventListener("change", () => renderAttention());
 }

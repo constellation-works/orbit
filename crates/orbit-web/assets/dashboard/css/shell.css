@@ -1059,6 +1059,10 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .topbar :is(#phone-search-open, #phone-search-close)::before {
     inset: calc(-1 * var(--phone-band) - 1px) -3px;
   }
+  /* Search and New task have 88px from the pickers to the screen's edge: each
+     takes half, so both targets are 44px wide as well. */
+  .topbar #phone-search-open::before { left: -7px; right: -5px; }
+  .topbar #task-create-open::before { left: -2px; right: -8px; }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }
 
@@ -1143,19 +1147,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .rail-count:empty { display: none; }
   .phone-nav .rail-count-full { position: absolute; clip-path: inset(50%); }
   .phone-nav .rail-count-compact { display: inline; }
+  /* An alert number stands beside its icon, at the icon's right edge and just
+     above its top, so the label and any volume count keep their slots. The
+     icon is centred in its grid area, so 50% is the icon's centre and the
+     10px offset clears its right edge (8.5px from the centre). */
   .phone-nav .rail-count.alert {
     position: absolute;
-    inset: var(--space-4) var(--space-4) auto auto;
+    grid-area: icon;
+    inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10));
     line-height: 14px;
     padding: 0 var(--space-4);
   }
-  /* The count of what waits sits at the icon, so the label keeps its slot. */
-  .phone-nav #rail-count-for-you { grid-area: icon; inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10)); }
   .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
-  /* An alert normally shares the count grid area, so pin it to the icon row
-     only while a volume count is also visible. This keeps both values clear
-     without moving badges on their own. */
-  .phone-nav .tab:has(> .rail-count.alert:not([hidden]):not(:empty)):has(> .rail-count:not(.alert):not(:empty)) > .rail-count.alert { grid-area: icon; }
   .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
   .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
   .phone-nav .rail-drain-state.rail-drain-full .rail-count-full { position: static; clip-path: none; }
@@ -1368,6 +1371,15 @@ main {
   .workspace-scope-note {
     white-space: normal;
   }
+}
+
+/* With the Events filters folded (filter-fold.js), the search and the fold
+   button take a row each, and the chips in the open fold are 44px high. */
+@media (max-width: 760px) {
+  #audit-events-controls > #audit-search { flex: 1 1 100%; height: 44px; }
+  #audit-scope-chips,
+  #audit-filter { flex-wrap: wrap; width: 100%; }
+  #audit-events-controls .chip:not(.filter-fold) { min-height: 44px; }
 }
 
 .tab-pane { display: none; animation: fadeIn 0.3s ease; }
@@ -1651,7 +1663,8 @@ a.exec-origin.remote-run-link { color: var(--accent); }
 
 /* The Tasks chip uses a custom listbox for multi-workspace filtering. The
    rail workspace picker stays a native select with its browser popup. */
-.workspace-options { position: fixed; z-index: 100; left: 12px; bottom: auto; max-width: calc(100vw - 24px); max-height: 50vh; overflow: auto; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-control); box-shadow: 0 8px 24px var(--shadow); }
+/* An open menu is over the floating messages (tasks.css, 150). */
+.workspace-options { position: fixed; z-index: 152; left: 12px; bottom: auto; max-width: calc(100vw - 24px); max-height: 50vh; overflow: auto; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-control); box-shadow: 0 8px 24px var(--shadow); }
 .workspace-options[hidden] { display: none; }
 .workspace-options [role="option"] { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8); cursor: pointer; }
 .workspace-options [role="option"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

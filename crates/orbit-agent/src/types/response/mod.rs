@@ -1,5 +1,6 @@
 pub(in crate::types) mod envelope;
 mod limit;
+mod malformed;
 pub(in crate::types) mod protocol_schema;
 mod tool_calls;
 mod trace;

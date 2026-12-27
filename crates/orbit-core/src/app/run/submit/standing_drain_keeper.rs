@@ -46,6 +46,7 @@ use serde_json::{Value, json};
 use crate::app::run::AutoDrainRequest;
 use crate::app::run::CompletionPolicy;
 use crate::app::run::PipelineAuditRow;
+use crate::app::run::log_best_effort;
 use crate::app::run::record_workspace_pipeline_audit;
 use crate::app::run::resume::upgrade_interrupted;
 use crate::app::run::submit_workspace_auto_run;
@@ -459,7 +460,7 @@ fn record_keeper_audit(
     arguments: Value,
     error: Option<String>,
 ) {
-    super::log_best_effort(
+    log_best_effort(
         "record standing drain keeper audit",
         run_id.unwrap_or(STANDING_DRAIN_KEEPER),
         record_workspace_pipeline_audit(

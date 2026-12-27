@@ -104,7 +104,7 @@ impl AutoTaskDeleteRefusal {
     /// The refusal as the untyped delete entry point reports it.
     pub fn message(&self) -> String {
         match self {
-            Self::NotFound { name } => format!("no such auto-task '{name}'"),
+            Self::NotFound { name } => super::read::auto_task_missing_without_roots_message(name),
             Self::OpenMintedTasks { name, open_tasks } => format!(
                 "auto-task '{name}' still has open minted tasks: {}; close them, or pass --force to delete anyway",
                 open_tasks.join(", ")

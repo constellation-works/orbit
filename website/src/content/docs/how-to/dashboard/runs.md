@@ -136,10 +136,38 @@ failures or **Doctor** to work through checks for the selected workspace.
 In **Incidents**, choose a time window in the header. It offers `1h`, `6h`,
 `24h`, and `7d`, plus the currently selected shared window when that is
 `30d` or **all**. The `6h` option applies only to Incidents; the other
-windows also set the dashboard's shared time scope. The class tiles filter
-the list to **Unexpected failures**, **Expected refusals**,
-**Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. Each
-tile shows incident, event, and affected-run counts for that class and window.
+windows also set the dashboard's shared time scope. Each class tile shows the
+incident, event, and affected-run counts for that class in the window. Select a
+tile to filter the list to **Unexpected failures**, **Expected refusals**,
+**Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. The
+tile counts cover every class; a selection changes only the list and its
+heading.
+
+The counts come from a scan of the failed and denied audit events in the
+window, read newest first. The scan reads at most a fixed number of rows, and
+the counts cover only the rows it read. Events beyond that limit are not read,
+so a class can show no incidents while its older events lie past the scan.
+When the scan reaches the limit, a **Scan limit reached** note appears under
+the class tiles: older events in the window may be missing from the counts. To
+check them, narrow the window. A narrower window has fewer rows, and when its
+scan does not reach the limit, its counts cover every failed or denied event in
+it. A wider window has more rows for the same limit, so it is more likely to
+reach it.
+
+**Load older**, in the list footer, adds grouped incident rows, up to a page
+limit, when more match than the list shows. It does not read more events: the
+scan limit and the note stay the same.
+
+On a screen 760px or narrower, the window and the grouping choice sit behind
+one **Filters** button in the header, which names what is set, such as
+`Filters: 24h, by cause`; open it to change either. A tile shows only its
+short name (**failures**, **refusals**, **denials**, **diagnostics**, or
+**deferred**) and its loaded incident count, the count from the rows the scan
+read. A class with no incident in those rows has no tile, and the tiles section
+hides when no class has one and the scan note is not showing. So on a phone, a
+missing tile does not prove the class is clear while the note shows: narrow the
+window to check. The event and run counts of the selected class move to the
+list heading, after the signature count.
 
 The default **By cause** view groups signatures that share a structured cause;
 choose **By signature** to see a flat list. Use the search box to filter by

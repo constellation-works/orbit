@@ -46,6 +46,7 @@ fn historical_and_audited_worktree_failures_keep_reachable_diagnostics() {
             finished_at: None,
             outcome: Some(AuditStepOutcome::Error),
             error_message: Some(readable.into()),
+            error_code: None,
             error_diagnostic: Some(diagnostic.clone()),
         }]
     });
@@ -104,5 +105,82 @@ fn a_stopped_run_says_in_words_only_what_its_code_says() {
             row["error_message"], message,
             "the raw text stays beside it"
         );
+    }
+}
+
+/// A step read from the run log says the same sentence a stored step does.
+#[test]
+fn a_step_read_from_the_run_log_says_its_code_in_words() {
+    let run: JobRun = serde_json::from_value(json!({
+        "run_id": "jrun-logged", "job_id": "task_pr_pipeline", "attempt": 1, "state": "failed",
+        "scheduled_at": "2026-12-20T20:21:00Z", "created_at": "2026-12-20T20:21:00Z",
+    }))
+    .unwrap();
+    for (code, sentence) in [
+        (
+            Some("image_not_seen"),
+            Some("The agent did not see the picture it was given"),
+        ),
+        (None, None),
+    ] {
+        let displayed = run_display_steps(&run, || {
+            vec![RunAuditStep {
+                lock_wait_ms: None,
+                step_index: 0,
+                step_id: "implement".into(),
+                started_at: None,
+                finished_at: None,
+                outcome: Some(AuditStepOutcome::Error),
+                error_message: Some("the picture was not read".into()),
+                error_code: code.map(str::to_string),
+                error_diagnostic: None,
+            }]
+        });
+        let step = displayed.records[0].to_json();
+        assert_eq!(step["error_code"], json!(code));
+        assert_eq!(step["error_sentence"], json!(sentence));
+    }
+}
+
+/// An audit-held step carries its typed hold code into the display
+/// projection, sentence included: the dashboard's held-step lookup reads
+/// this code first, so it must be the typed code the engine recorded, not
+/// the generic pipeline code.
+#[test]
+fn a_held_step_read_from_the_run_log_keeps_its_typed_hold_code_and_sentence() {
+    let run: JobRun = serde_json::from_value(json!({
+        "run_id": "jrun-held", "job_id": "task_pr_pipeline", "attempt": 1, "state": "held",
+        "scheduled_at": "2026-12-20T20:21:00Z", "created_at": "2026-12-20T20:21:00Z",
+    }))
+    .unwrap();
+    for (code, message, sentence) in [
+        (
+            "forge_unavailable",
+            "forge_unavailable: the forge refused the push of abc123 to refs/heads/agent-main 3 times",
+            "The push did not go through, because the remote repository did not take it",
+        ),
+        (
+            "git_object_link_escape",
+            "policy denied: Git protection refuses symlink entry <primary>/.git/objects/ab/cdef",
+            "Files of the repository's Git store are linked to another place, so the agent did not start",
+        ),
+    ] {
+        let displayed = run_display_steps(&run, || {
+            vec![RunAuditStep {
+                lock_wait_ms: None,
+                step_index: 0,
+                step_id: "push".into(),
+                started_at: None,
+                finished_at: None,
+                outcome: Some(AuditStepOutcome::Held),
+                error_message: Some(message.into()),
+                error_code: Some(code.into()),
+                error_diagnostic: None,
+            }]
+        });
+        let step = displayed.records[0].to_json();
+        assert_eq!(step["state"], "held", "{code}");
+        assert_eq!(step["error_code"], json!(code));
+        assert_eq!(step["error_sentence"], json!(sentence));
     }
 }

@@ -16,7 +16,10 @@ use orbit_core::runtime::workspace::catalog::{
 };
 use orbit_exec::browser_kit::KitLayout;
 use orbit_types::identity::CrewEnvVar;
-use orbit_types::tool::{AttentionHealthCheck, McpCapability, ToolSessionContext};
+use orbit_types::tool::{
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionHealthCheck,
+    McpCapability, ToolSessionContext,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -153,6 +156,35 @@ impl WorkspaceCatalog for DoctoredWorkspace {
     }
 }
 
+struct StubDoctorCatalog {
+    target: FederatedWorkspaceTarget,
+    runtime: Run,
+    checks: Vec<AttentionHealthCheck>,
+}
+
+impl WorkspaceCatalog for StubDoctorCatalog {
+    fn attention_doctor_checks(
+        &self,
+        _runtime: &orbit_runtime::Stored,
+    ) -> Result<Option<Vec<AttentionHealthCheck>>, OrbitError> {
+        Ok(Some(self.checks.clone()))
+    }
+
+    fn resolve_scope(
+        &self,
+        _scope: &WorkspaceScope,
+    ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+        Ok(vec![self.target.clone()])
+    }
+
+    fn open(
+        &self,
+        _target: &FederatedWorkspaceTarget,
+    ) -> Result<orbit_runtime::Stored, OrbitError> {
+        Ok(self.runtime.stored().clone())
+    }
+}
+
 /// Job runs filed under `count` other workspace partitions of the host
 /// store, as a long-lived host accumulates them.
 fn seed_partitions(runtime: &Run, from: usize, count: usize) {
@@ -254,5 +286,91 @@ fn attention_host_health_scans_no_store_history_however_many_partitions() {
         (attention_few, attention_many),
         (0, 0),
         "the attention read's host health makes no store-history scan"
+    );
+}
+
+#[test]
+fn doctor_host_unhealthy_next_summary_keeps_whole_hint_up_to_full_bound() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let orbit = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    let home = orbit_core::composition::from_roots(&global, &orbit).unwrap();
+    let target = FederatedWorkspaceTarget {
+        workspace_id: home.base().workspace_id().unwrap(),
+        name: home.base().workspace_label(),
+        repo_root: root.path().join("repo"),
+    };
+
+    let trailing_cmd = "orbit auto-task toggle delivery-review off";
+    let medium_hint = format!(
+        "`delivery-review` is refused because its resolved owner is another host; \
+         `orbit auto-task show delivery-review --preview` reports the coverage debt it is \
+         holding. For each named definition either make this host the resolved owner \
+         (set `schedule.deliveries_landed.owner_machine`, or register this workspace's \
+         owner machine when none resolves) or disable it here with `{trailing_cmd}`."
+    );
+    let medium_len = medium_hint.chars().count();
+    assert!(
+        medium_len > ATTENTION_REASON_MAX_CHARS && medium_len <= ATTENTION_REASON_FULL_MAX_CHARS,
+        "expected hint length in (240, 2000], got {medium_len}"
+    );
+
+    let read_next_summary = |remediation: String| -> String {
+        let catalog = Arc::new(StubDoctorCatalog {
+            target: target.clone(),
+            runtime: home.clone(),
+            checks: vec![AttentionHealthCheck {
+                check: "automation-consumers".into(),
+                status: "warning".into(),
+                message: "1 enabled delivery definition this host can never admit work for".into(),
+                remediation: Some(remediation),
+            }],
+        });
+        let runtime = orbit_core::runtime::with_workspace_catalog(home.clone(), catalog);
+        let (response, _) = attention_host_health(&runtime);
+        let items = response["items"].as_array().unwrap();
+        assert_eq!(
+            items.len(),
+            1,
+            "expected one host_unhealthy item: {response}"
+        );
+        assert_eq!(items[0]["detail"]["cause"], "doctor");
+        items[0]["next"]["summary"]
+            .as_str()
+            .expect("next.summary must be a string")
+            .to_string()
+    };
+
+    let medium_summary = read_next_summary(medium_hint.clone());
+    assert_eq!(medium_summary, medium_hint);
+    assert!(
+        medium_summary.contains(trailing_cmd),
+        "next.summary must preserve the trailing command: {medium_summary}"
+    );
+    assert!(
+        !medium_summary.ends_with('…'),
+        "next.summary must not truncate a hint within the full bound: {medium_summary}"
+    );
+
+    let over_limit_hint = format!(
+        "{} `{trailing_cmd}`.",
+        "word ".repeat(ATTENTION_REASON_FULL_MAX_CHARS / 4)
+    );
+    assert!(over_limit_hint.chars().count() > ATTENTION_REASON_FULL_MAX_CHARS);
+    let over_limit_summary = read_next_summary(over_limit_hint.clone());
+    assert_eq!(
+        over_limit_summary.chars().count(),
+        ATTENTION_REASON_FULL_MAX_CHARS
+    );
+    assert!(
+        over_limit_summary.ends_with('…'),
+        "over-limit next.summary must end with ellipsis: {over_limit_summary}"
+    );
+    assert!(
+        over_limit_hint.starts_with(over_limit_summary.trim_end_matches('…')),
+        "over-limit next.summary must be a prefix of the hint"
     );
 }

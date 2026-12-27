@@ -1,6 +1,6 @@
 // Orbit dashboard task readiness, pilot warnings and operator records.
 
-import { captureWorkspaceVisit, el, fetchJson, patchJson, postJson, runHref, bindTaskLink } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, patchJson, postJson, runHref, bindTaskLink, writeFailureText } from './common.js';
 import { drainReason, drainReadinessEntry, drainReadinessFor, drainReadinessView, replaceDrainReadinessEntry } from './drain-waits.js';
 import { applyUpdatedTask, currentTaskRecord, forgetTaskDetailLoad } from './task-data.js';
 import * as taskShared from './task-shared.js';
@@ -410,7 +410,7 @@ export async function runOperatorRecord(task, detail, btnNode, context, request)
     for (const b of held) b.disabled = false;
     if (!visit.isCurrent()) return;
     const code = error && error.code ? error.code : "operator_record_refused";
-    const message = `[${code}] ${error.message || String(error)}`;
+    const message = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     taskShared.taskState.operatorRecordRefusals.set(key, message);
     taskShared.rerender(context);
     scheduleOperatorRecordRefusalExpiry(key, message, context);
@@ -650,7 +650,7 @@ async function runTagWrite(task, button, context, request) {
     button.disabled = false;
     if (!visit.isCurrent()) return;
     const code = error && error.code ? error.code : request.refusalCode;
-    const message = `[${code}] ${error.message || String(error)}`;
+    const message = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     taskShared.taskState.operatorRecordRefusals.set(key, message);
     taskShared.rerender(context);
     scheduleOperatorRecordRefusalExpiry(key, message, context);

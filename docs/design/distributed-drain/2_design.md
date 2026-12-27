@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-13
+updated_date: 2026-12-26
 last_validated: 2026-12-13
 status: Draft
 feature: distributed-drain
@@ -745,6 +745,19 @@ alone: the claim's failure settlement is the one failure transition the owner ac
 generic blocked update carries no evidence (`failure settlement requires evidence`). Disconnected,
 the settlement is persisted locally and retried; the owner holds the claim until settlement or
 recovery. TTL is not settlement.
+
+**A refused bind** ([ORB-42153]). A leaf whose bind the owner refuses is never launched, and the
+follower cannot tell whether the owner recorded an earlier send of that bind. It sends the
+settlement naming the leaf, which ends a bound claim. An owner with no run bound refuses that as
+`stale_claim`; for a leaf with no recorded start, the same delivery then sends the settlement once
+more without a run, which the owner takes only for an unbound claim from the same machine. If that
+unbound `Fail` or `Release` commits on the owner and its reply is lost, redelivery still sends the
+leaf's run first and the owner refuses replay with `mutation_mismatch` (the stored receipt records
+no run); for a leaf with no recorded start, the delivery resends without a run to replay that
+receipt cleanly instead of closing the admission obsolete. The follower reads `stale_claim` from
+the error answer's `claim_refusal` field and `mutation_mismatch` from the invalid-input refusal, so
+against an owner that does not send `claim_refusal` a first refusal stays pending. When both sends
+are refused (including a genuine payload mismatch), the first answer stands.
 
 **Settlement ownership** ([ORB-13663]). The admission record is the outbox, and no single process
 owns delivery:

@@ -63,6 +63,34 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
     assert_eq!(pair.owner_claims(), claims_before);
     assert_eq!(pair.owner_task(&claim.task_id), task_before);
 
+    // The claim is bound: it is ended neither without a run nor by another
+    // one, from another machine or from its own.
+    let own_machine = ToolSessionContext {
+        caller_machine_id: Some(FOLLOWER.into()),
+        ..wrong_session.clone()
+    };
+    for (session, run) in [
+        (&wrong_session, None),
+        (&own_machine, None),
+        (&own_machine, Some("jrun-another-leaf")),
+    ] {
+        let error = orbit_core::unit::distributed::serve_claim_settle(
+            &pair.wire.owner,
+            session,
+            &claim.claim_id,
+            run,
+            ClaimMutation::Fail(evidence.clone()),
+            orbit_store::contract::ClaimAttribution::default(),
+        )
+        .expect_err("only the bound run of the claim's machine settles it");
+        assert_eq!(
+            error.claim_refusal(),
+            Some(orbit_common::ClaimRefusalKind::StaleClaim),
+            "run {run:?}: {error}"
+        );
+    }
+    assert_eq!(pair.owner_claims(), claims_before);
+
     let matching_session = ToolSessionContext {
         caller_machine_id: Some(FOLLOWER.into()),
         ..wrong_session

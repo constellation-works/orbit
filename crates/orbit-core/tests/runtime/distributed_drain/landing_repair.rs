@@ -1284,6 +1284,7 @@ fn to_itself(owner: &Run) -> Arc<Wire> {
         caller: OWNER.to_string(),
         calls: Mutex::default(),
         lose: Mutex::default(),
+        fail_next_bind: Mutex::default(),
         task_reads: Mutex::default(),
         task_reads_fail: Mutex::default(),
         task_reads_remote_error: Mutex::default(),

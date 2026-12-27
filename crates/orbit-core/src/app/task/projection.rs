@@ -147,6 +147,14 @@ impl TaskListProjection {
             "not_before".into(),
             json!(task.not_before.map(orbit_types::task::format_not_before)),
         );
+        // The recorded hold, so a list can say what a held task waits for.
+        // Who set it and when stay on the task itself.
+        if let Some(hold) = &task.hold {
+            object.insert(
+                "hold".into(),
+                json!({"reason": hold.reason, "until": hold.until}),
+            );
+        }
         if let Some(at) = task.not_before {
             object.insert(
                 "scheduled_hold".into(),

@@ -1,6 +1,6 @@
 // Orbit dashboard task agent actions: Run pilot, escalation triage, recovery and Fix PR, with their refusal maps and run watchers.
 
-import { captureWorkspaceVisit, el, fetchJson, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, postJson, writeFailureText } from './common.js';
 import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, GITHUB_PR_REF_SYSTEM, actionErrorNode } from './task-shared.js';
 import * as taskShared from './task-shared.js';
 import * as taskReadiness from './task-readiness.js';
@@ -197,7 +197,7 @@ async function runAgentAction(spec, task, detail, btnNode, context) {
     result = await submitTaskAgentAction(detail, btnNode, requestPath, {});
   } catch (error) {
     if (!visit.isCurrent()) return;
-    const message = `${spec.failure}: ${error.message || String(error)}`;
+    const message = writeFailureText(error, `${spec.failure}: ${error.message || String(error)}`);
     spec.refusals.set(key, message);
     rerender(context);
     expireRemembered(spec.refusals, key, message, spec.refusalMs, visit, context);
@@ -412,7 +412,7 @@ async function runRecovery(task, detail, btnNode, context, kind) {
   } catch (error) {
     if (!visit.isCurrent()) return;
     const code = error && error.code ? error.code : "recovery_refused";
-    const message = `[${code}] ${error.message || String(error)}`;
+    const message = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     const detail = error && error.body && typeof error.body.detail === "string" ? error.body.detail : "";
     rememberRecoveryRefusal(key, message, detail);
     rerender(context);
@@ -640,7 +640,7 @@ async function runFixPr(task, detail, btnNode, context, readiness) {
     if (!visit.isCurrent()) return;
     restoreControls();
     fixPrReadiness.delete(key);
-    showFixPrFeedback(key, { ok: false, text: `fix PR refused: ${error.message || String(error)}` }, visit, context);
+    showFixPrFeedback(key, { ok: false, text: writeFailureText(error, `fix PR refused: ${error.message || String(error)}`) }, visit, context);
     return;
   }
   if (!visit.isCurrent()) return;

@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Phone Journeys"
 tags: ["user-interface"]
-last_validated: 2026-12-24
+last_validated: 2026-12-26
 created_date: 2026-12-24
 ---
 
@@ -49,8 +49,8 @@ Wider screens reach the same view from the rail and keep Tasks as the start page
 
 - An item is a sentence that says what happened, a muted line with task, workspace and age,
   and its one action. Kind, host and run id are behind the item.
-- It lists only what waits for the operator. One last line counts the rest and links to
-  Attention, which stays the complete list.
+- It lists only what waits for the operator. It closes with one line each for the drain,
+  open incidents and the items agents hold; Attention stays the complete list.
 - Empty is the good case. It says that nothing waits and when that was read.
 - A host or source that did not answer is named above the list. "Nothing waits" is never
   shown over a partial read.
@@ -84,8 +84,10 @@ rule it follows, is in
 5. **One control for one choice.** Windows, modes and views each have one form on all pages
    (STD-07 R30).
 6. **Room to touch.** A control at 760px and below is at least 44px high, or has that much
-   space of its own.
-7. **One line for a notice.** It folds to its title. An open incident stays visible.
+   space of its own. A link inside a running sentence is the exception and keeps the line's
+   height, so the sentence has no holes in it.
+7. **One line for a notice.** It folds to its title. An open incident stays visible, with its
+   whole title (STD-07 R14).
 8. **Nothing lost.** What a phone moves behind a tap stays reachable there. The card of an
    act request shows all it shows on a wide screen.
 
@@ -102,10 +104,58 @@ Each is one pull request, checked by hand at 360, 390 and 430px, light and dark,
 3. The decision first on its task, with **Answer** in the bar.
 4. Attention and run failures in words, the raw text behind them.
 5. The run page as a story: outcome, steps, facts.
-6. Task rows with two-line titles, and what the list counts as awaiting approval.
-7. Filters folded on Analytics, Settings, Events and Codebase.
-8. One-row facts for auto-tasks, crews, jobs and errors.
-9. The folded notice.
+6. Task rows with two-line titles, and what the list counts as awaiting approval (built: the
+   badges read on the facts line, and a recorded hold is said on the row and counted in the
+   group's head).
+7. Filters folded on Codebase, Events and Metrics (built: one button names what is set).
+   Settings, Reliability and Tools keep their controls.
+8. One-row facts for auto-tasks, crews, jobs and errors (built: auto-tasks, the job catalogue,
+   routines, errors and crews are two-line rows that open on a tap).
+9. The folded notice (built: each banner row is one button that opens it in place).
+10. The drain page says first how the drain is, then what is in flight (built: the
+    third journey's sentence and run rows lead the Drain card).
+11. A failed read says so once and covers nothing (built: one wording with the age
+    of what is shown and the way out, and room at the end of a page for the
+    floating message).
+12. An Attention row starts with its sentence, and For you closes with one line
+    each for the drain, open incidents and what agents hold (built).
+13. Room to touch, and nothing cut at the edge (built: `css/touch.css` gives each
+    kind of control its 44px of height, links in running sentences excepted; titles
+    take two lines; held rows, the hot files and the Metrics trends are laid out
+    for the width). What is still cut is cut on
+    purpose: a two-line title or sentence, a one-line preview that opens on a tap
+    (health checks, log lines, the host on an Attention row), a figure's label,
+    and the wide tables and diffs of Reliability, Forecast, incident evidence
+    and scripts, which scroll in their own box.
+14. The last pages answer first, with one line of facts (built: Incidents and
+    Frictions open on their lists, with one line of the counts that are not zero and
+    the filters behind one button; an event is a sentence and one line; a script's
+    labels stand beside their values; a drain's warnings follow its steps; Fleet
+    says in one sentence that this dashboard cannot change hosts).
+15. A failed read says so where it was, and no control is narrow beside a neighbour
+    (built: Reliability shows only its note; Settings › Machine keeps the last host
+    readings with their time, and a redraw keeps the page's note; a Metrics read that failed is not headed
+    "unavailable"; Attention's note names workspaces and says a sentence once; the
+    narrow controls are 44px wide; an open task's action row stands clear of the
+    floating message; Decisions folds its filters as Frictions does).
+16. What a second walk could not read or reach (built: Settings opens as its
+    section heads, and a value stands on one line with its source; an open task's
+    chips wrap and say complexity and crew in words; a hold stands under the status
+    steps; a Forecast task reads downward; the step timeline's time labels stand
+    apart; Reliability wraps a tile's name and centres an empty chart; the drain's
+    steppers sit in the middle of their box).
+17. What a second walk found out of order or said twice (built: Routines lists the
+    routines before the next hour and the clock; Agents folds its choices; every
+    time window is one control; a failed read and an incident's title are said
+    once; the friction filter button says which workspace is which; no wrapped
+    line starts with a separator; waiting tasks and an opened Jobs row give each
+    link a full row).
+18. An open task says when Orbit cannot be reached (built: it covers the floating
+    message, so the same sentence floats at the pane's foot, clear of any action
+    row, without shifting the content or that row).
+19. A send that loses its connection says it is not known whether it arrived (built: one
+    wording for answers, approvals and other writes, the page reads again when Orbit is
+    back, and For you names the chosen option).
 
 ## Task References
 

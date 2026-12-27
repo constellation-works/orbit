@@ -20,11 +20,11 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::port::automation_port::JobAutomationPort;
 use crate::app::port::JobAutomation;
 use crate::app::run::JobRunListParams;
 use crate::app::run::in_flight_ship_run_for_tasks;
 use crate::app::run::list_job_runs;
+use crate::app::run::port::automation_port::JobAutomationPort;
 use crate::app::run::show_job_catalog_entry;
 use crate::app::run::submit_catalog_job_run;
 use crate::app::task;

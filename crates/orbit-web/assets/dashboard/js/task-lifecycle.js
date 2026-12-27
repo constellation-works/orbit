@@ -4,7 +4,7 @@
 import { el, infoHint, isAggregateView } from './common.js';
 import { elapsedLabel } from './task-runtime.js';
 import { buildExecutionProvenance, formatExecutionLocation } from './distributed.js';
-import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref, taskState } from './task-shared.js';
+import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, taskRunHref, taskState } from './task-shared.js';
 import { crewReferenceBase, explicitCrewValue, resolvedCrewName } from './task-crew.js';
 import { buildRiskChip } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
@@ -117,7 +117,8 @@ function fitTaskLevers(controls) {
     if (note.textContent !== text) note.textContent = text;
     help.setAttribute("aria-label", text);
     for (const stage of stages) {
-      if (controls.scrollWidth <= controls.clientWidth) break;
+      // A phone's row takes a second line instead, so every value stays a word.
+      if (isSmallViewport() || controls.scrollWidth <= controls.clientWidth) break;
       controls.dataset.fit = stage;
     }
   };

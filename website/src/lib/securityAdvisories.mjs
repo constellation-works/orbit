@@ -1,21 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { defineHastPlugin, markdownToHtml } from 'satteri';
 import { inlineCodeWrap } from '../../plugins/inline-code.mjs';
+// Imported, not read by path: the build bundles the module into a chunk elsewhere in dist/,
+// where a path relative to import.meta.url points at nothing.
+import defaultSnapshot from '../data/security-advisories.json' with { type: 'json' };
 
 export const GITHUB_ADVISORIES_API_URL =
   'https://api.github.com/repos/constellation-works/orbit/security-advisories?state=published&per_page=100';
 export const SECURITY_POLICY_REPORT_URL =
   'https://github.com/constellation-works/orbit/security/advisories/new';
 export const SITE_ORIGIN = 'https://orbit-cli.com';
-
-const DEFAULT_SNAPSHOT_PATH = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'data',
-  'security-advisories.json',
-);
 
 const GHSA_RE = /^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i;
 const SAFE_LINK_SCHEMES = new Set(['https:', 'http:', 'mailto:']);
@@ -524,7 +518,32 @@ export async function fetchPublishedAdvisoriesFromGitHub({
   return validateAndFilterRawAdvisories(allRecords);
 }
 
-async function readSnapshotFile(snapshotPath) {
+/**
+ * Validate a parsed snapshot document. Returns its advisories and the time it was fetched.
+ */
+function readSnapshotDocument(parsed, label) {
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : isPlainObject(parsed) && Array.isArray(parsed.advisories)
+      ? parsed.advisories
+      : null;
+  if (!rawList) {
+    throw new Error(`Advisory snapshot ${label} has an unexpected structure`);
+  }
+  return {
+    advisories: validateAndFilterRawAdvisories(rawList),
+    fetchedAt: isPlainObject(parsed) ? nonEmptyString(parsed.fetchedAt) : null,
+  };
+}
+
+/**
+ * Read the last-good snapshot. With no path it is the tracked list bundled into the module;
+ * a path reads that file instead, and null reads no snapshot at all.
+ */
+async function readSnapshot(snapshotPath) {
+  if (snapshotPath === undefined) {
+    return readSnapshotDocument(defaultSnapshot, 'src/data/security-advisories.json');
+  }
   if (!snapshotPath) return null;
   let text;
   try {
@@ -539,15 +558,7 @@ async function readSnapshotFile(snapshotPath) {
   } catch (error) {
     throw new Error(`Invalid JSON in advisory snapshot ${snapshotPath}: ${error.message}`);
   }
-  const rawList = Array.isArray(parsed)
-    ? parsed
-    : isPlainObject(parsed) && Array.isArray(parsed.advisories)
-      ? parsed.advisories
-      : null;
-  if (!rawList) {
-    throw new Error(`Advisory snapshot ${snapshotPath} has an unexpected structure`);
-  }
-  return validateAndFilterRawAdvisories(rawList);
+  return readSnapshotDocument(parsed, snapshotPath);
 }
 
 /**
@@ -556,8 +567,9 @@ async function readSnapshotFile(snapshotPath) {
  * Always attempts a live paginated fetch from GitHub first. If the live fetch
  * fails, is rate-limited, returns an unexpected shape, or returns zero
  * advisories when the last-good snapshot had advisories, falls back to the
- * generated last-good snapshot when available, or fails with a clear one-line
- * error if no valid snapshot exists.
+ * last-good snapshot (the tracked src/data/security-advisories.json unless
+ * snapshotPath is given) when it holds advisories, or fails with a clear
+ * one-line error if no valid snapshot exists.
  */
 export async function loadSecurityAdvisories(options = {}) {
   const useDefaultCache = Object.keys(options).length === 0;
@@ -569,38 +581,40 @@ export async function loadSecurityAdvisories(options = {}) {
     const {
       apiUrl = GITHUB_ADVISORIES_API_URL,
       fetchFn = globalThis.fetch,
-      snapshotPath = DEFAULT_SNAPSHOT_PATH,
+      snapshotPath,
       fallbackToSnapshot = true,
       logger = console,
     } = options;
 
-    let snapshotRaw = null;
+    let snapshot = null;
     let snapshotError = null;
     try {
-      snapshotRaw = await readSnapshotFile(snapshotPath);
+      snapshot = await readSnapshot(snapshotPath);
     } catch (error) {
       snapshotError = error;
     }
+    const snapshotCount = snapshot ? snapshot.advisories.length : 0;
 
     try {
       const liveRaw = await fetchPublishedAdvisoriesFromGitHub({ apiUrl, fetchFn });
-      if (liveRaw.length === 0 && snapshotRaw && snapshotRaw.length > 0) {
+      if (liveRaw.length === 0 && snapshotCount > 0) {
         throw new Error(
-          `GitHub advisories API returned 0 published advisories while previous snapshot held ${snapshotRaw.length}`,
+          `GitHub advisories API returned 0 published advisories while previous snapshot held ${snapshotCount}`,
         );
       }
-      if (liveRaw.length === 0 && (!snapshotRaw || snapshotRaw.length === 0)) {
+      if (liveRaw.length === 0 && snapshotCount === 0) {
         throw new Error(
           'GitHub advisories API returned 0 published advisories and no non-empty fallback snapshot exists',
         );
       }
       return await normalizeAndSortAdvisories(liveRaw);
     } catch (fetchError) {
-      if (fallbackToSnapshot && snapshotRaw && snapshotRaw.length > 0) {
+      if (fallbackToSnapshot && snapshotCount > 0) {
+        const fetchedOn = formatIsoDate(snapshot.fetchedAt);
         logger?.warn?.(
-          `[security-advisories] Live fetch failed (${fetchError.message}); using last-good generated snapshot.`,
+          `[security-advisories] Live fetch failed (${fetchError.message}); using last-good generated snapshot ${fetchedOn ? `fetched ${fetchedOn}` : 'with no fetch date'}.`,
         );
-        return await normalizeAndSortAdvisories(snapshotRaw);
+        return await normalizeAndSortAdvisories(snapshot.advisories);
       }
       const detail = snapshotError ? `${fetchError.message}; ${snapshotError.message}` : fetchError.message;
       throw new Error(`Failed to load Orbit security advisories: ${detail}`);

@@ -491,7 +491,11 @@ in-flight writers without waiting, and merge settled stale bundle reads.
 Coordinated reads may best-effort repair those stale rows individually;
 read-only observation does not repair. An incomplete snapshot or excess
 exclusions falls back to a bundle scan, with a gated best-effort rebuild only
-on coordinated paths. Completed task creation and update
+on coordinated paths. Before the bundle scan, the rebuild snapshots the
+workspace's index, tag and relation rows from SQLite; inside the registry write
+transaction, it leaves alone any task whose stored rows changed since that
+snapshot, so a concurrent writer's index row survives without per-task
+filesystem probes under the write lock. Completed task creation and update
 publish the generated row before returning, including history-only updates.
 A refused writable repair is recorded per process,
 registry and workspace against the envelope stamps of every registered task

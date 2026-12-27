@@ -185,7 +185,9 @@ therefore lose a lease whose decision survived, so opening a partition's boundar
 process does before it reads, replays any unsettled row whose lease nobody holds. Detection
 never rests on lease files alone: the interrupted check, the sidecar
 fast path's nothing-to-recover check and pending recovery all also consult the unsettled
-journal rows and probe each row's lease. A
+journal rows and probe each row's lease. A committer settles its row before it drops its lease,
+and may do both between the read of the rows and a probe, so a lease that is not held counts only
+while its row, read again, is still unsettled. A
 compensation or replay that fails leaves the lease dead and returns the error: the partition
 stays closed until recovery succeeds, rather than opening with unknown commit state.
 

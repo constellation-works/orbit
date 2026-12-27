@@ -37,6 +37,131 @@ fn mcp_missing_records_name_a_recovery_tool_or_field() {
 }
 
 #[test]
+fn mcp_domain_not_found_refusals_repeat_name_and_name_callable_list_tools() {
+    let workspace = McpWorkspace::init();
+    let mut operator = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
+
+    for (tool, input, code, repeated, expected_mcp, forbidden_cli) in [
+        (
+            "orbit_auto_task",
+            json!({"action": "update", "name": "nope", "enabled": false}),
+            "invalid_input",
+            "nope",
+            "`orbit_auto_task {\"action\":\"list\"}`",
+            "orbit auto-task list",
+        ),
+        (
+            "orbit_auto_task",
+            json!({"action": "mint", "name": "nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_auto_task {\"action\":\"list\"}`",
+            "orbit auto-task list",
+        ),
+        (
+            "orbit_notice_show",
+            json!({"id": "ntc_x"}),
+            "notice_not_found",
+            "ntc_x",
+            "`orbit_notice_list {\"status\":\"all\"}`",
+            "orbit notice list",
+        ),
+        (
+            "orbit_notice_close",
+            json!({"id": "ntc_x", "reason": "done"}),
+            "notice_not_found",
+            "ntc_x",
+            "`orbit_notice_list {}`",
+            "orbit notice list",
+        ),
+        (
+            "orbit_experiment_show",
+            json!({"id": "nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_experiment_list {}`",
+            "orbit experiment list",
+        ),
+        (
+            "orbit_experiment_readout",
+            json!({"id": "nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_experiment_list {}`",
+            "orbit experiment list",
+        ),
+        (
+            "orbit_friction",
+            json!({"action": "update", "id": "F2099-01-001", "status": "triaged"}),
+            "not_found",
+            "F2099-01-001",
+            "`orbit_search {\"kind\":\"friction\"}`",
+            "orbit friction list",
+        ),
+        (
+            "orbit_automation_explain",
+            json!({"definition": "nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_auto_task {\"action\":\"list\"}`",
+            "orbit auto-task list",
+        ),
+        (
+            "orbit_automation_explain",
+            json!({"definition": "routine:nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_routine_control {\"action\":\"list\",\"workspace\":\"<workspace>\"}`",
+            "orbit routine list",
+        ),
+        (
+            "orbit_automation_explain",
+            json!({"definition": "auto-task:nope"}),
+            "invalid_input",
+            "nope",
+            "`orbit_auto_task {\"action\":\"list\"}`",
+            "orbit auto-task list",
+        ),
+        (
+            "orbit_automation_explain",
+            json!({"definition": "job:nope"}),
+            "not_found",
+            "nope",
+            "`orbit_run {\"action\":\"list\",\"view\":\"bounded\",\"include_catalog\":true,\"workspace\":\"<workspace>\"}`",
+            "orbit job list",
+        ),
+    ] {
+        let error = operator.call_tool_err(tool, input);
+        assert_eq!(error["code"], code, "{tool}: {error}");
+        let message = error["message"].as_str().expect("error message");
+        assert!(
+            message.contains(repeated) && message.contains(expected_mcp),
+            "{tool}: {message}"
+        );
+        assert!(
+            !message.contains(forbidden_cli),
+            "{tool} must not suggest CLI-only listing over MCP: {message}"
+        );
+    }
+
+    // Without operator routine-control access, explain still names `orbit_auto_task`
+    // and falls back to operator guidance for routines.
+    let mut non_operator = workspace.serve_with_args(&["--toolset", "automation"]);
+    let explain =
+        non_operator.call_tool_err("orbit_automation_explain", json!({"definition": "nope"}));
+    assert_eq!(explain["code"], "invalid_input", "{explain}");
+    let message = explain["message"].as_str().expect("error message");
+    assert!(
+        message.contains("nope")
+            && message.contains("`orbit_auto_task {\"action\":\"list\"}`")
+            && message.contains("ask an operator to list routines")
+            && !message.contains("orbit_routine_control")
+            && !message.contains("orbit routine list"),
+        "{message}"
+    );
+}
+
+#[test]
 fn default_profile_refusals_use_advertised_remedies() {
     let workspace = McpWorkspace::init();
     let mut client = workspace.serve();

@@ -410,6 +410,7 @@
           </nav>
           <div class="body" id="run-steps-body" style="display: none;"></div>
           <div class="body scoreboard-table-wrap" id="run-events-body" style="display: none;"></div>
+          <div id="run-detail-warnings" tabindex="-1"></div>
           <div class="body" id="run-detail-facts"></div>
           <div class="knowledge-panel" id="run-knowledge-panel" style="display: none;"></div>
         </section>
@@ -477,8 +478,8 @@
           <header><span id="audit-title">Events</span><span class="count" id="audit-count">-</span></header>
           <div class="controls" id="audit-events-controls">
             <input type="search" id="audit-search" placeholder="Search command, tool, target..." autocomplete="off" spellcheck="false" aria-label="Search audit events by command, tool, or target" />
-            <div id="audit-scope-chips" class="scope-chips" aria-label="Active audit scope"></div>
-            <div id="audit-filter"></div>
+            <div id="audit-scope-chips" class="scope-chips" aria-label="Active audit scope" data-fold-region></div>
+            <div id="audit-filter" data-fold-region></div>
           </div>
           <div class="body scoreboard-table-wrap" id="audit-body" tabindex="0" role="region" aria-label="Audit events">
             <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
@@ -519,12 +520,12 @@
           <div class="scoreboard-controls" id="metrics-controls">
             <div class="scoreboard-control-group">
               <span class="scoreboard-control-label">window</span>
-              <div class="scoreboard-window-selector" id="metrics-window-selector" role="tablist" aria-label="Metrics time window">
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="all" aria-selected="false" tabindex="-1">all</button>
+              <div class="mx-seg window-control" id="metrics-window-selector" role="tablist" aria-label="Metrics time window">
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="all" aria-selected="false" tabindex="-1">all</button>
               </div>
             </div>
             <span class="scoreboard-controls-spacer"></span>
@@ -550,11 +551,11 @@
           <div class="scoreboard-controls" id="reliability-controls">
             <div class="scoreboard-control-group">
               <span class="scoreboard-control-label">window</span>
-              <div class="scoreboard-window-selector" id="reliability-window-selector" role="tablist" aria-label="Reliability time window">
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="24h" aria-selected="false" tabindex="-1">24h</button>
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-window="7d" aria-selected="true" tabindex="0">7d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
+              <div class="mx-seg window-control" id="reliability-window-selector" role="tablist" aria-label="Reliability time window">
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="24h" aria-selected="false" tabindex="-1">24h</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="7d" aria-selected="true" tabindex="0">7d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
               </div>
             </div>
             <span class="scoreboard-controls-spacer"></span>
@@ -588,10 +589,10 @@
           <div class="scoreboard-controls" id="tools-controls">
             <div class="scoreboard-control-group">
               <span class="scoreboard-control-label">window</span>
-              <div class="scoreboard-window-selector" id="tools-window-selector" role="tablist" aria-label="Tools time window">
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
+              <div class="mx-seg window-control" id="tools-window-selector" role="tablist" aria-label="Tools time window">
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
               </div>
             </div>
             <span class="scoreboard-controls-spacer"></span>
@@ -613,18 +614,18 @@
               <a href="#analytics/codebase/coupling" data-view="coupling" aria-current="false">Coupling &amp; locks</a>
             </nav>
             <div class="codebase-controls" id="codebase-toolbar">
-              <div class="mx-seg mx-seg-wrap" id="codebase-window" role="group" aria-label="Window">
+              <div class="mx-seg mx-seg-wrap" id="codebase-window" role="group" aria-label="Window" data-fold-region>
                 <button type="button" class="mx-seg-btn" data-value="7d" aria-pressed="false">7d</button>
                 <button type="button" class="mx-seg-btn" data-value="30d" aria-pressed="false">30d</button>
                 <button type="button" class="mx-seg-btn on" data-value="90d" aria-pressed="true">90d</button>
                 <button type="button" class="mx-seg-btn" data-value="all" aria-pressed="false">All</button>
               </div>
-              <div class="mx-seg mx-seg-wrap" id="codebase-rollup" role="group" aria-label="Group by">
+              <div class="mx-seg mx-seg-wrap" id="codebase-rollup" role="group" aria-label="Group by" data-fold-region>
                 <button type="button" class="mx-seg-btn on" data-value="file" aria-pressed="true">File</button>
                 <button type="button" class="mx-seg-btn" data-value="dir" aria-pressed="false">Directory</button>
                 <button type="button" class="mx-seg-btn" data-value="crate" aria-pressed="false">Crate</button>
               </div>
-              <label class="codebase-min">Min. tasks
+              <label class="codebase-min" id="codebase-min" data-fold-region>Min. tasks
                 <select class="codebase-select" id="codebase-min-support"><option value="15" selected>15</option></select>
               </label>
               <label class="codebase-search" id="codebase-search">
@@ -705,12 +706,12 @@
               </div>
               <div class="scoreboard-control-group">
                 <span class="scoreboard-control-label">window</span>
-                <div class="scoreboard-window-selector" id="scoreboard-window-selector" role="tablist" aria-label="Cost time window">
-                  <button type="button" role="tab" class="scoreboard-window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
-                  <button type="button" role="tab" class="scoreboard-window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
-                  <button type="button" role="tab" class="scoreboard-window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
-                  <button type="button" role="tab" class="scoreboard-window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
-                  <button type="button" role="tab" class="scoreboard-window-seg" data-window="all" aria-selected="false" tabindex="-1">all</button>
+                <div class="mx-seg window-control" id="scoreboard-window-selector" role="tablist" aria-label="Cost time window">
+                  <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="1h" aria-selected="false" tabindex="-1">1h</button>
+                  <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="24h" aria-selected="true" tabindex="0">24h</button>
+                  <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
+                  <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
+                  <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="all" aria-selected="false" tabindex="-1">all</button>
                 </div>
               </div>
             </div>
@@ -750,43 +751,43 @@
           <div class="scoreboard-controls agents-controls" id="agents-controls">
             <div class="scoreboard-control-group" id="agents-window-control" hidden>
               <span class="scoreboard-control-label">window</span>
-              <div class="scoreboard-window-selector" id="agents-window-selector" data-fallback-window="last500" role="tablist" aria-label="Agent scorecard window">
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-window="last500" aria-selected="true" tabindex="0" aria-description="The newest 500 delivery attempts, whatever their age">Last 500</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="last1000" aria-selected="false" tabindex="-1" aria-description="The newest 1000 delivery attempts, whatever their age">Last 1000</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
+              <div class="mx-seg window-control" id="agents-window-selector" data-fallback-window="last500" role="tablist" aria-label="Agent scorecard window">
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="last500" aria-selected="true" tabindex="0" aria-description="The newest 500 delivery attempts, whatever their age">Last 500</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="last1000" aria-selected="false" tabindex="-1" aria-description="The newest 1000 delivery attempts, whatever their age">Last 1000</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="30d" aria-selected="false" tabindex="-1">30d</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-rank-window-control">
               <span class="scoreboard-control-label">window</span>
-              <div class="scoreboard-window-selector" id="agents-rank-window-selector" data-fallback-window="30d" role="tablist" aria-label="Model ranking window">
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-window="30d" aria-selected="true" tabindex="0">30d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="90d" aria-selected="false" tabindex="-1">90d</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-window="all" aria-selected="false" tabindex="-1" aria-description="The longest window the ranking serves, 90 days">All</button>
+              <div class="mx-seg window-control" id="agents-rank-window-selector" data-fallback-window="30d" role="tablist" aria-label="Model ranking window">
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="7d" aria-selected="false" tabindex="-1">7d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-window="30d" aria-selected="true" tabindex="0">30d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="90d" aria-selected="false" tabindex="-1">90d</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-window="all" aria-selected="false" tabindex="-1" aria-description="The longest window the ranking serves, 90 days">all</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-settle-control">
               <span class="scoreboard-control-label">board</span>
-              <div class="scoreboard-window-selector" id="agents-settle-selector" role="tablist" aria-label="Settled or live ranking">
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-settle="settled" aria-selected="true" tabindex="0" aria-description="Ends the window at the settle lag so escaped regressions have had time to arrive">Settled</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-settle="live" aria-selected="false" tabindex="-1" aria-description="Ends the window now. Provisional: escaped regressions have not had time to arrive">Live</button>
+              <div class="mx-seg window-control" id="agents-settle-selector" role="tablist" aria-label="Settled or live ranking">
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-settle="settled" aria-selected="true" tabindex="0" aria-description="Ends the window at the settle lag so escaped regressions have had time to arrive">Settled</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-settle="live" aria-selected="false" tabindex="-1" aria-description="Ends the window now. Provisional: escaped regressions have not had time to arrive">Live</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-execution-control">
               <span class="scoreboard-control-label">execution</span>
-              <div class="scoreboard-window-selector" id="agents-execution-selector" role="tablist" aria-label="Implementer tasks counted by execution">
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-execution="managed" aria-selected="true" tabindex="0" aria-description="Tasks a job worked: the default, and the only ones with cost and run time">Managed</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-execution="all" aria-selected="false" tabindex="-1" aria-description="Managed and interactive tasks together; cost and run time still count managed tasks only">All</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-execution="interactive" aria-selected="false" tabindex="-1" aria-description="Tasks worked in an interactive session, without a job, as their own series">Interactive</button>
+              <div class="mx-seg window-control" id="agents-execution-selector" role="tablist" aria-label="Implementer tasks counted by execution">
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-execution="managed" aria-selected="true" tabindex="0" aria-description="Tasks a job worked: the default, and the only ones with cost and run time">Managed</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-execution="all" aria-selected="false" tabindex="-1" aria-description="Managed and interactive tasks together; cost and run time still count managed tasks only">All</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-execution="interactive" aria-selected="false" tabindex="-1" aria-description="Tasks worked in an interactive session, without a job, as their own series">Interactive</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-reviews-control" hidden>
               <span class="scoreboard-control-label">reviews</span>
-              <div class="scoreboard-window-selector" id="agents-reviews-selector" role="tablist" aria-label="Reviewer work counted">
-                <button type="button" role="tab" class="scoreboard-window-seg on" data-reviews="gate" aria-selected="true" tabindex="0" aria-description="PR review gate settlements only: gate reviewers ranked against gate reviewers">Gate</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="sweep" aria-selected="false" tabindex="-1" aria-description="Review jobs that filed findings only, ranked against each other">Sweep</button>
-                <button type="button" role="tab" class="scoreboard-window-seg" data-reviews="all" aria-selected="false" tabindex="-1" aria-description="Gate settlements and review jobs together; the two populations are not comparable">All</button>
+              <div class="mx-seg window-control" id="agents-reviews-selector" role="tablist" aria-label="Reviewer work counted">
+                <button type="button" role="tab" class="mx-seg-btn window-seg on" data-reviews="gate" aria-selected="true" tabindex="0" aria-description="PR review gate settlements only: gate reviewers ranked against gate reviewers">Gate</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-reviews="sweep" aria-selected="false" tabindex="-1" aria-description="Review jobs that filed findings only, ranked against each other">Sweep</button>
+                <button type="button" role="tab" class="mx-seg-btn window-seg" data-reviews="all" aria-selected="false" tabindex="-1" aria-description="Gate settlements and review jobs together; the two populations are not comparable">All</button>
               </div>
             </div>
             <div class="scoreboard-control-group" id="agents-tier-control" hidden>
@@ -878,7 +879,7 @@
           </div>
           <div class="controls" id="friction-controls">
             <input type="search" id="friction-search" placeholder="Search frictions..." autocomplete="off" spellcheck="false" aria-label="Search frictions" />
-            <label class="friction-filter-control" for="friction-status-filter">
+            <label class="friction-filter-control" for="friction-status-filter" id="friction-status-control" data-fold-region>
               <span>Show</span>
               <select id="friction-status-filter" aria-controls="frictions-body">
                 <option value="active" selected>Active</option>
@@ -888,13 +889,13 @@
                 <option value="all">All</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="friction-origin-filter">
+            <label class="friction-filter-control" for="friction-origin-filter" id="friction-origin-control" data-fold-region>
               <span>Filed in</span>
               <select id="friction-origin-filter" aria-controls="frictions-body">
                 <option value="" selected>All workspaces</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="friction-applies-filter">
+            <label class="friction-filter-control" for="friction-applies-filter" id="friction-applies-control" data-fold-region>
               <span>Applies to</span>
               <select id="friction-applies-filter" aria-controls="frictions-body">
                 <option value="" selected>Any</option>
@@ -931,7 +932,7 @@
           <header><span>Decisions</span><span class="count" id="decisions-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
           <div class="controls" id="decisions-controls">
             <input type="search" id="decisions-search" placeholder="Search decisions..." autocomplete="off" spellcheck="false" aria-label="Search decisions" />
-            <label class="friction-filter-control" for="decisions-state-filter">
+            <label class="friction-filter-control" for="decisions-state-filter" id="decisions-state-control" data-fold-region>
               <span>State</span>
               <select id="decisions-state-filter" class="decision-filter-select" aria-controls="decisions-body">
                 <option value="answered" selected>Answered</option>
@@ -939,7 +940,7 @@
                 <option value="closed">All closed</option>
               </select>
             </label>
-            <label class="friction-filter-control" for="decisions-kind-filter">
+            <label class="friction-filter-control" for="decisions-kind-filter" id="decisions-kind-control" data-fold-region>
               <span>Kind</span>
               <select id="decisions-kind-filter" class="decision-filter-select" aria-controls="decisions-body">
                 <option value="questions" selected>Questions and grants</option>

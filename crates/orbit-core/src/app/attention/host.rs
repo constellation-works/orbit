@@ -15,7 +15,7 @@ use orbit_types::tool::{
 use serde_json::json;
 
 use super::awaited_party::is_sign_in_check;
-use super::source::{attention_reason, attention_reason_parts};
+use super::source::{attention_reason_full, attention_reason_parts};
 use crate::runtime::Run;
 
 /// Checks kept in `detail.checks`; the fingerprint still covers every row.
@@ -73,7 +73,7 @@ fn doctor_item(
         summary: first
             .remediation
             .as_deref()
-            .map(attention_reason)
+            .map(attention_reason_full)
             .unwrap_or_else(|| "Run orbit doctor and fix the failing checks".into()),
         tool: None,
         input: None,

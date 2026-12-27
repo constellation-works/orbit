@@ -434,14 +434,19 @@ fn review_derived_start_warning(rt: &Base, experiment: &ExperimentRow) -> Option
     ))
 }
 
+pub(in crate::app::experiment) fn experiment_not_found(id_or_name: &str) -> OrbitError {
+    OrbitError::InvalidInput(format!(
+        "no experiment `{id_or_name}` in this workspace{}",
+        orbit_common::not_found_guidance::EXPERIMENT_LIST
+    ))
+}
+
 fn experiment_record(rt: &Stored, id_or_name: &str) -> Result<ExperimentRecord, OrbitError> {
     rt.sqlite_store()?
         .read()?
         .experiment()
         .get(&rt.base().workspace_id()?, id_or_name)?
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!("no experiment `{id_or_name}` in this workspace"))
-        })
+        .ok_or_else(|| experiment_not_found(id_or_name))
 }
 
 fn insert_experiment(

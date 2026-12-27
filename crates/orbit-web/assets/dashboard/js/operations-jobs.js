@@ -27,6 +27,7 @@ import {
   withInactivePlugins,
   workspaceSelectionReason
 } from './operations-shared.js';
+import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
 import { jobIdFromTarget, scopedRoutines, updateRoutineFailureBadge } from './operations-routines.js';
 
 // ---------------------------------------------------------------------------
@@ -226,6 +227,37 @@ function jobRow(job, workspace, streak) {
     setTimeout(() => { copy.textContent = "Copy command"; }, 1500);
   });
   const recent = job.runs.slice(0, 5);
+  const commandRow = el("div", { class: "operation-command" }, [el("code", { class: "mono", text: command }), copy]);
+  const recentList = recent.length
+    ? el("ul", { class: "operation-recent-runs" }, recent.map((run) => el("li", {}, [
+      outcomeDot(run.state),
+      runLink(run.run_id, workspace?.id),
+      el("span", { class: "muted", text: `${run.state} · ${relativeTime(run.finished_at || run.started_at || run.created_at) || ""}${durationText(run.duration_ms) ? ` · ${durationText(run.duration_ms)}` : ""}`, title: time(run.finished_at || run.started_at || run.created_at) }),
+    ])))
+    : null;
+  const note = el("p", { class: "operation-control-note", text: "Run submits without extra input." });
+  // The phone form: job and last run, then what schedules it and what runs now.
+  if (phoneRows.matches) {
+    const age = last ? relativeTime(last.finished_at || last.started_at || last.created_at) : null;
+    const row = listRow({
+      key: `job:${workspace.id}:${job.id}`,
+      title: job.id,
+      mono: true,
+      figure: last ? [outcomeDot(last.state), el("span", { text: `${last.state} ${age || ""}`.trim() })] : el("span", { class: "muted", text: "no recent run" }),
+      facts: [job.running ? `${job.running} running` : "idle", scheduledBy.map((node) => node.textContent).join(", ")],
+      alert: streak ? jobFailureBadge(streak, workspace?.id) : null,
+      body: [
+        el("div", { class: "list-row-actions" }, [explainUnavailable(run, runReason)]),
+        note,
+        job.routines.length ? listPair("Scheduled by", scheduledBy) : null,
+        commandRow,
+        recentList,
+      ],
+    });
+    row.classList.add("job-card", jobFamily(job.id));
+    row.dataset.job = job.id;
+    return row;
+  }
   const card = el("article", { class: `operation-row job-card ${jobFamily(job.id)}` });
   card.dataset.job = job.id;
   card.append(...[
@@ -239,20 +271,7 @@ function jobRow(job, workspace, streak) {
       operationCell("", [explainUnavailable(run, runReason)], "operation-cell-action"),
     ]),
     streak ? jobFailureBadge(streak, workspace?.id) : null,
-    operationDetails(detailsKey, [
-      el("div", { class: "operation-command" }, [
-        el("code", { class: "mono", text: command }),
-        copy,
-      ]),
-      el("p", { class: "operation-control-note", text: "Run submits without extra input." }),
-      recent.length
-        ? el("ul", { class: "operation-recent-runs" }, recent.map((run) => el("li", {}, [
-          outcomeDot(run.state),
-          runLink(run.run_id, workspace?.id),
-          el("span", { class: "muted", text: `${run.state} · ${relativeTime(run.finished_at || run.started_at || run.created_at) || ""}${durationText(run.duration_ms) ? ` · ${durationText(run.duration_ms)}` : ""}`, title: time(run.finished_at || run.started_at || run.created_at) }),
-        ])))
-        : null,
-    ]),
+    operationDetails(detailsKey, [commandRow, note, recentList]),
   ].filter(Boolean));
   return card;
 }
@@ -266,6 +285,7 @@ export function renderJobs(payload) {
   const body = $("jobs-body");
   const count = $("jobs-count");
   if (!body) return;
+  const restoreRowFocus = holdRowFocus(body);
   body.textContent = "";
   const workspace = selectedWorkspace();
   const selectionReason = workspaceSelectionReason();
@@ -293,16 +313,21 @@ export function renderJobs(payload) {
     for (const [tone, title, hint, members] of groups) {
       if (!members.length) continue;
       const group = operationGroup(tone, title, members.length, hint);
-      group.appendChild(operationColumns(columns));
+      if (!phoneRows.matches) group.appendChild(operationColumns(columns));
       for (const job of members) group.appendChild(jobRow(job, workspace, failing.get(job.id)));
       body.appendChild(group);
     }
   }
+  restoreRowFocus();
   // The running figure describes the listed jobs, matching their Active column.
   // Delivery and other non-runnable runs in flight are counted in Jobs › History › Running.
   const listedRunning = [...catalog.values()].reduce((sum, job) => sum + job.running, 0);
   $("jobs-count").textContent = `${catalog.size} job${catalog.size === 1 ? "" : "s"} · ${listedRunning} running · ${workspace.name}`;
 }
+
+phoneRows.addEventListener("change", () => {
+  if (lastJobs) renderJobs(lastJobs);
+});
 
 export function fetchAndRenderJobs({ routinesRead = null } = {}) {
   if (!selectedWorkspace()) {

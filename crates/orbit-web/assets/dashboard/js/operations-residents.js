@@ -10,7 +10,7 @@
 // behind /api/residents; the server keeps the mandate rules, so a refused
 // write shows the server's own message.
 
-import { captureWorkspaceVisit, detailsPanel, el, escCloseButton, fetchJson, formatDateTime, getClockZone, infoHint, isAggregateView, isWorkspaceListReady, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, taskHref } from './common.js';
+import { captureWorkspaceVisit, detailsPanel, el, escCloseButton, fetchJson, formatDateTime, getClockZone, infoHint, isAggregateView, isWorkspaceListReady, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, taskHref, writeFailureText } from './common.js';
 import { actionReason, explainUnavailable, feedback, selectedWorkspaceName } from './operations-shared.js';
 import { recordRoutedHref } from './router.js';
 
@@ -268,7 +268,7 @@ async function write(path, body, success, controls = [], applied = null, key = p
     if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return null;
     for (const control of controls) control.disabled = false;
     if (controls.some(control => !control.isConnected)) rerender();
-    reportFeedback("error", `Refused: ${error.message || error}`);
+    reportFeedback("error", writeFailureText(error, `Refused: ${error.message || error}`));
     return null;
   }
   if (!visit.isCurrent()) return null;
@@ -502,7 +502,7 @@ async function post(path, body, visit) {
     return visit.isCurrent() ? { ok: true, result } : { stale: true };
   } catch (error) {
     if (!visit.isCurrent() || error?.code === "stale_workspace_visit") return { stale: true };
-    return { ok: false, message: error?.message || String(error) };
+    return { ok: false, message: error?.message || String(error), unconfirmed: Boolean(error?.unconfirmed) };
   }
 }
 
@@ -525,7 +525,11 @@ async function startResident(form, controls, status) {
   const steps = ["create the mandate"];
   if (rights.length) steps.push("grant its rights");
   if (routine && !routine.enabled) steps.push("turn on the cycle routine");
-  const refused = (index, message, exists) => `Step ${index + 1} of ${steps.length}, ${steps[index]}, was refused: ${message}. ${exists}`;
+  // A step with no answer may have run, so it claims only what is `known`.
+  const stopped = (index, answer, exists, known = "") => {
+    const step = `Step ${index + 1} of ${steps.length}, ${steps[index]}`;
+    return answer.unconfirmed ? `${step}: ${answer.message} ${known}`.trim() : `${step}, was refused: ${answer.message}. ${exists}`;
+  };
   const mandate = {
     schema: "resident.mandate/v1",
     goal: values.goal.value.trim(),
@@ -546,7 +550,7 @@ async function startResident(form, controls, status) {
   if (created.stale) return;
   if (!created.ok) {
     for (const control of controls) control.disabled = false;
-    status.textContent = refused(0, created.message, "Nothing was created.");
+    status.textContent = stopped(0, created, "Nothing was created.");
     return;
   }
   const id = created.result.task_id;
@@ -585,7 +589,7 @@ async function startResident(form, controls, status) {
     const grant = await post(`/api/residents/${encodeURIComponent(id)}/grant`, { add: rights, workspaces, quote }, visit);
     if (grant.stale) return;
     if (!grant.ok) {
-      await finish("error", refused(1, grant.message, `${id} exists with no rights, so it observes only; grant them from its detail.`));
+      await finish("error", stopped(1, grant, `${id} exists with no rights, so it observes only; grant them from its detail.`, `${id} exists.`));
       return;
     }
     granted = `it may ${rights.join(", ")}`;
@@ -598,7 +602,7 @@ async function startResident(form, controls, status) {
     const toggled = await post("/api/routines/toggle", routineToggleBody(routine, true), visit);
     if (toggled.stale) return;
     if (!toggled.ok) {
-      await finish("error", refused(index, toggled.message, `${id} exists and ${granted}, but the cycle routine is still off, so it won't wake. Turn it on above.`));
+      await finish("error", stopped(index, toggled, `${id} exists and ${granted}, but the cycle routine is still off, so it won't wake. Turn it on above.`, `${id} exists and ${granted}.`));
       return;
     }
     routineTurnedOn = true;

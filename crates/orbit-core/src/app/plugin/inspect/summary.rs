@@ -352,7 +352,7 @@ pub fn show_plugin(runtime: &Host, name: &str) -> Result<PluginSummary, OrbitErr
         .find(|summary| summary.name == name)
         .ok_or_else(|| {
             OrbitError::InvalidInput(format!(
-                "plugin '{name}' is neither installed on this host nor pinned by this workspace"
+                "plugin '{name}' is neither installed on this host nor pinned by this workspace; see `orbit plugin list` for installed and pinned plugins"
             ))
         })
 }

@@ -170,6 +170,41 @@ fn empty_allowlist_denies_every_program_when_scoped() {
 
 #[test]
 fn ambient_credential_is_excluded_unless_policy_admits_it() {
+    const CHILD_MARKER: &str = "ORBIT_TEST_PROC_SPAWN_AMBIENT_CREDENTIAL_CHILD";
+    const SYNTHETIC_DATABASE_URL: &str = "orbit-test-synthetic-database-url";
+    const TEST_NAME: &str =
+        "proc_spawn_lockdown::ambient_credential_is_excluded_unless_policy_admits_it";
+
+    if std::env::var_os(CHILD_MARKER).is_none() {
+        // Seed the ambient credential only in the re-executed child, so the
+        // parallel test runner's own environment is never mutated.
+        let directory = tempdir().expect("temporary directory");
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("current test executable"));
+        orbit_common::test_env::clear_inherited_authority(|key| {
+            command.env_remove(key);
+        });
+        command
+            .args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"])
+            .env(CHILD_MARKER, "1")
+            .env("DATABASE_URL", SYNTHETIC_DATABASE_URL);
+        let output =
+            orbit_common::test_env::run_child_test(&mut command, TEST_NAME, directory.path());
+        orbit_common::test_env::assert_child_test_passed(
+            TEST_NAME,
+            output.status,
+            output.stdout,
+            output.stderr,
+        );
+        return;
+    }
+
+    assert_eq!(
+        std::env::var("DATABASE_URL").expect("synthetic DATABASE_URL seeded in child"),
+        SYNTHETIC_DATABASE_URL,
+        "the child must hold the ambient credential before proc.spawn runs"
+    );
+
     let ctx = ToolContext {
         proc_spawn_environment: Some(vec![("PATH".to_string(), "/usr/bin:/bin".to_string())]),
         ..unrestricted_activity_context(vec!["/usr/bin/env".to_string()])
@@ -181,11 +216,11 @@ fn ambient_credential_is_excluded_unless_policy_admits_it() {
             json!({ "program": "/usr/bin/env", "timeout_ms": 5000 }),
         )
         .expect("allowlisted env should run");
+    assert_eq!(value["exit_code"], json!(0), "{value:?}");
+    let stdout = stdout_of(&value);
     assert!(
-        !value["stdout"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("DATABASE_URL=")
+        !stdout.contains("DATABASE_URL=") && !stdout.contains(SYNTHETIC_DATABASE_URL),
+        "activity-scoped proc.spawn child must not inherit ambient DATABASE_URL"
     );
 
     let admitted = ToolContext {
@@ -202,11 +237,17 @@ fn ambient_credential_is_excluded_unless_policy_admits_it() {
             json!({ "program": "/usr/bin/env", "timeout_ms": 5000 }),
         )
         .expect("explicitly admitted env should run");
+    assert_eq!(value["exit_code"], json!(0), "{value:?}");
+    let stdout = stdout_of(&value);
     assert!(
-        value["stdout"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("DATABASE_URL=test-sentinel")
+        stdout
+            .lines()
+            .any(|line| line == "DATABASE_URL=test-sentinel"),
+        "explicitly admitted DATABASE_URL must reach the child"
+    );
+    assert!(
+        !stdout.contains(SYNTHETIC_DATABASE_URL),
+        "ambient DATABASE_URL value must not leak when policy admits a different value"
     );
 }
 

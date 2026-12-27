@@ -14,13 +14,15 @@
 // The run-action builders come straight from runs.js.
 
 import { recordActorValue } from './record-actor.js';
-import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
+import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint, readFailureNote, sayReadFailuresOnce, setReadFailure } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
 import { appendLinkified, buildRunOutcome, foldRunRows, forgetRunFolds } from './run-outcome.js';
 import { buildCancelRunButton, buildReplayRunButton, runIsCancellable, runTaskLinks } from './runs.js';
 
 const $ = (id) => document.getElementById(id);
+// Between facts on one line. It closes its line, so a wrapped one starts with a word.
+const SEP = "\u00a0· ";
 
 const RUN_EVENTS_LIMIT = positiveIntParam("events", 100);  // re-export for app orchestrators
 const RUN_RETRIES_LIMIT = 100;
@@ -31,6 +33,8 @@ const TERMINAL_RUN_STATES = new Set(["success", "failed", "timeout", "cancelled"
 let activeRunId = null;
 let activeRunDetail = null;
 let activeRunDetailError = null;
+// The run on screen is older than the last read of it, which failed.
+let activeRunDetailStale = false;
 let activeRunEvents = [];
 let activeRunEventsTotal = 0;
 let activeRunEventsOffset = 0;
@@ -54,6 +58,8 @@ let ganttDrawnWidth = 0;
 // On a phone the timeline is one row until it is opened.
 let timelineOpen = false;
 const PHONE_LAYOUT = window.matchMedia("(max-width: 760px)");
+// The warnings change places with the steps.
+PHONE_LAYOUT.addEventListener?.("change", () => { if (activeRunDetail) renderRunDetailMeta(); });
 
 let _runDetailCtx = null;
 
@@ -144,6 +150,7 @@ function retireRunDetailView() {
   terminalRunReads.clear();
   activeRunDetail = null;
   activeRunDetailError = null;
+  activeRunDetailStale = false;
   activeRunEvents = [];
   activeRunEventsTotal = 0;
   activeRunEventsOffset = 0;
@@ -161,11 +168,15 @@ function retireRunDetailView() {
   timelineOpen = false;
   forgetRunFolds();
   if (typeof document !== "undefined" && document.getElementById("run-detail-meta")) {
+    setReadFailure(document.getElementById("run-detail-meta"), null);
     renderRunDetailEmpty(activeRunId ? "Loading run…" : "No run selected.", { preserveFeedback: false });
     renderRunSteps();
     renderRunGantt();
   }
 }
+
+/// Whether the detail on screen is the given run's, so a failed re-read keeps it.
+export function hasRunDetail(runId) { return Boolean(runId) && activeRunDetail?.run?.run_id === runId; }
 
 export function getActiveRunId() { return activeRunId; }
 export function setActiveRunId(v) {
@@ -189,7 +200,7 @@ export function runDetailPollNeeded(channel, runId) {
   if (!loadedRunDetailIsTerminal(runId)) return true;
   const unfinishedProviders = (activeRunDetail.provider_processes || []).some(process => !process.finished);
   if (channel !== "detail") return unfinishedProviders || !terminalRunReads.has(channel);
-  return Boolean(activeRunDetailError)
+  return Boolean(activeRunDetailError) || activeRunDetailStale
     || (activeRunDetail.run.child_dispatches || []).some(child => !TERMINAL_RUN_STATES.has(child.state))
     || unfinishedProviders;
 }
@@ -197,8 +208,11 @@ export function runDetailPollNeeded(channel, runId) {
 export function setActiveRunDetail(v) {
   activeRunDetail = v;
   activeRunDetailError = null;
+  activeRunDetailStale = false;
   if (!loadedRunDetailIsTerminal(activeRunId)) terminalRunReads.clear();
 }
+/// A failed re-read keeps the run on screen; the poll reads it again.
+export function setActiveRunDetailStale() { activeRunDetailStale = true; }
 export function setActiveRunDetailError(v) {
   activeRunDetailError = v;
   if (v) terminalRunReads.clear();
@@ -214,7 +228,12 @@ export function setActiveRunEvents(v) {
 export function getActiveRunEventsOffset() { return activeRunEventsOffset; }
 export function setActiveRunEventsLoading(v) { activeRunEventsLoading = v; }
 
-export function setActiveRunEventsError(v) { activeRunEventsError = v || null; }
+export function setActiveRunEventsError(v) {
+  activeRunEventsError = v || null;
+  // The read is over: the paging buttons answer again.
+  activeRunEventsLoading = false;
+  if (v) terminalRunReads.delete("events");
+}
 
 export function setActiveRunRetries(events) {
   activeRunRetries = events.slice(0, RUN_RETRIES_LIMIT);
@@ -223,11 +242,10 @@ export function setActiveRunRetries(events) {
   activeRunRetriesError = null;
 }
 
-export function setActiveRunRetriesError(message) {
-  activeRunRetries = [];
-  activeRunRetriesLoaded = false;
-  activeRunRetriesTruncated = false;
-  activeRunRetriesError = message;
+// Markers already read stay on the timeline.
+export function setActiveRunRetriesError(error) {
+  activeRunRetriesError = error;
+  if (error) terminalRunReads.delete("retries");
 }
 
 export function setActiveRunLogs(v) {
@@ -238,7 +256,10 @@ export function setActiveRunLogs(v) {
 
 export function setActiveRunLogsError(v) {
   activeRunLogsError = v || null;
-  if (v) activeRunLogsLoaded = false;
+  if (v) {
+    activeRunLogsLoaded = false;
+    terminalRunReads.delete("logs");
+  }
 }
 
 export function getActiveRunSubtab() { return activeRunSubtab; }
@@ -261,13 +282,17 @@ export { RUN_EVENTS_LIMIT, RUN_RETRIES_LIMIT };
 
 // --- renderers (exported for app orchestrators and runDetailContext) ---
 
-export function renderRunDetailEmpty(message, { preserveFeedback = true } = {}) {
+/// `failure` is a failed read's error. It is said as a failure note instead of
+/// `message`, so the run's other notes do not repeat its cause. The Events body
+/// is kept so a concurrent `/events` result or failure note is not wiped.
+export function renderRunDetailEmpty(message, { preserveFeedback = true, failure = null } = {}) {
   const meta = $("run-detail-meta");
   const feedback = preserveFeedback && meta?.querySelector('[data-key="run-detail-feedback"]');
-  if (meta) syncNodes(meta, [el("div", { class: "empty-state" }, [
+  if (meta) syncNodes(meta, [failure ? readFailureNote(failure) : el("div", { class: "empty-state" }, [
     el("div", { class: "icon", text: "✧" }),
     el("div", { class: "text", text: message }),
   ]), ...(feedback ? [feedback] : [])]);
+  $("run-detail-warnings")?.replaceChildren();
   const facts = $("run-detail-facts");
   if (facts) facts.replaceChildren();
   const title = $("run-detail-title");
@@ -277,7 +302,7 @@ export function renderRunDetailEmpty(message, { preserveFeedback = true } = {}) 
   const steps = $("run-steps-body");
   if (steps) steps.innerHTML = "";
   const events = $("run-events-body");
-  if (events) events.innerHTML = "";
+  if (events && !failure) events.innerHTML = "";
   const knowledge = $("run-knowledge-panel");
   const gantt = $("run-gantt-panel");
   if (knowledge) knowledge.style.display = "none";
@@ -306,7 +331,7 @@ export function renderRunDetailMeta() {
   addCell("attempt", run.attempt);
   const launches = Array.isArray(run.agent_executions) ? run.agent_executions : [];
   addCell("reasoning effort", launches.length ? [...new Set(launches.map(launch =>
-    `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
+    `${launch.crew || launch.provider || "agent"}${SEP}${launch.model || "unknown model"}${SEP}${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}`))].join("; ") : "unknown");
   if (run.trigger?.actor) {
     grid.appendChild(el("div", {}, [
       el("div", { class: "label", text: "Started by" }),
@@ -386,14 +411,22 @@ export function renderRunDetailMeta() {
   const leaves = Array.isArray(detail.claimed_leaves) ? detail.claimed_leaves : [];
   // What the run is waiting for or warns about comes with the outcome, above
   // the steps. The facts and the lists follow the steps.
+  // On a phone the steps come first and the warnings follow them; what stopped
+  // a run is in its outcome, which stays on top.
+  const held = buildRequestsHeld(detail);
+  const others = [buildPassWarning(run), buildPilotWarning(run)].filter(Boolean);
+  const warnings = [held, ...others].filter(Boolean);
+  const below = PHONE_LAYOUT.matches;
+  const outcome = buildRunOutcome(run, steps, { openStep: openRunStep });
+  if (below && warnings.length) outcome.appendChild(buildWarningsBelowLink(Boolean(held), others.length));
   wrap.append(...[
-    buildRunOutcome(run, steps, { openStep: openRunStep }),
+    outcome,
     buildDrainCancel(run, leaves),
-    buildRequestsHeld(detail),
-    buildPassWarning(run),
-    buildPilotWarning(run),
+    ...(below ? [] : warnings),
   ].filter(Boolean));
   syncNodes(meta, [wrap, feedback]);
+  const after = $("run-detail-warnings");
+  if (after) syncNodes(after, below ? warnings : []);
   const facts = $("run-detail-facts");
   if (facts) syncNodes(facts, [
     grid,
@@ -405,6 +438,20 @@ export function renderRunDetailMeta() {
     buildCrewWindow(detail.crew_window || null),
     buildProviderProcesses(detail.provider_processes),
   ].filter(Boolean));
+}
+
+// On a phone the warnings stand under the steps: the outcome says in one line
+// what is there and goes to it.
+function buildWarningsBelowLink(held, count) {
+  const there = [held ? "Requests held" : "", count ? `${count} ${count === 1 ? "warning" : "warnings"}` : ""]
+    .filter(Boolean).join(" and ");
+  const link = el("button", { class: "failure-id-link run-outcome-below", type: "button", text: `${there}, below\u00a0the\u00a0steps` });
+  link.addEventListener("click", () => {
+    const target = $("run-detail-warnings");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  });
+  return link;
 }
 
 // Match the CLI's Requests held, Breaker and Settlement refused lines. The
@@ -456,7 +503,7 @@ function buildProviderProcesses(processes) {
     if (process.finished) parts.push("finished");
     if (process.last_activity_at) parts.push(`last activity ${formatDateTime(process.last_activity_at)}`);
     panel.appendChild(el("div", { class: "child-dispatch-row provider-process" }, [
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]));
     if (process.latest_message) {
       panel.appendChild(el("div", {
@@ -546,7 +593,7 @@ function buildClaimedLeaves(run, leaves) {
     bindRunLink(link, leaf.leaf_run_id, { workspace: run.workspace_id || getWorkspace() });
     panel.appendChild(el("div", { class: "child-dispatch-row" }, [
       link,
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]));
   }
   return panel;
@@ -637,10 +684,13 @@ function waitingTaskRow(task, fallback, workspaceId) {
   ]);
   const blockedBy = Array.isArray(task.blocked_by) ? task.blocked_by.filter(id => typeof id === "string" && id.trim()) : [];
   if (blockedBy.length > 0) {
-    row.appendChild(el("span", { text: " · blocked by " }));
+    // Each mark stays with what is before it, so a wrapped line starts with a word.
+    row.lastChild.textContent += "\u00a0·";
+    row.appendChild(el("span", { text: "blocked by" }));
     blockedBy.forEach((id, index) => {
-      if (index > 0) row.appendChild(el("span", { text: ", " }));
-      row.appendChild(waitingTaskLink(id, workspaceId));
+      row.appendChild(el("span", { class: "waiting-task-blocker" }, [
+        waitingTaskLink(id, workspaceId), index < blockedBy.length - 1 ? "," : null,
+      ]));
     });
   }
   if (WAITING_DETAIL_REASONS.has(reason) && task.detail) {
@@ -797,7 +847,7 @@ function buildChildDispatches(run) {
       link,
       runTaskLinks({ ...d, workspace_id: run.workspace_id }),
       el("span", { class: "duration", text: recordDurationText(d) }),
-      el("span", { class: "child-dispatch-meta", text: parts.join(" · ") }),
+      el("span", { class: "child-dispatch-meta", text: parts.join(SEP) }),
     ]);
     row.dataset.state = state;
     if (d.error) {
@@ -832,6 +882,15 @@ function openRunStep(step) {
   showRunStep(step, true, "start")?.focus({ preventScroll: true });
 }
 
+// `unread` marks a view that has nothing else to show (STD-07 R22).
+function keyedFailure(key, error, { unread = false } = {}) {
+  const note = readFailureNote(error);
+  note.classList.toggle("unread", unread);
+  note.dataset.key = key;
+  note.dataset.hash = `${unread} ${note.textContent}`;
+  return note;
+}
+
 export function renderRunSteps() {
   const body = $("run-steps-body");
   if (!body) return;
@@ -845,11 +904,7 @@ export function renderRunSteps() {
     }
     return;
   }
-  const notices = activeRunLogsError ? [el("div", {
-    class: "action-error",
-    role: "alert",
-    text: `Unable to load agent logs: ${activeRunLogsError}. Retrying automatically.`,
-  })] : [];
+  const notices = activeRunLogsError ? [keyedFailure("run-logs-failure", activeRunLogsError)] : [];
   const steps = (activeRunDetail && activeRunDetail.steps) || [];
   if (steps.length === 0) {
     syncNodes(body, [...notices, el("div", { class: "empty-state" }, [
@@ -875,7 +930,7 @@ export function renderRunSteps() {
       el("span", { class: "target" }, [
         el("span", { text: String(step.target_id || step.target_type || "step") }),
         ...(step.agent_executions || []).map(launch => el("small", { class: "run-agent-effort", text:
-          `${launch.crew || launch.provider || "agent"} · ${launch.model || "unknown model"} · effort ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}` })),
+          `${launch.crew || launch.provider || "agent"}${SEP}${launch.model || "unknown model"}${SEP}effort ${launch.reasoning_effort === null ? "provider default" : launch.reasoning_effort || "unknown"}` })),
       ]),
       el("span", {}, [stateCell(step.state)]),
       el("span", { class: "duration", text: duration }),
@@ -958,6 +1013,8 @@ function observeGanttWidth(panel) {
 export function renderRunGantt() {
   const panel = $("run-gantt-panel");
   if (!panel) return;
+  // The panel is rebuilt whole, its failed-read note with it.
+  sayReadFailuresOnce();
   const activeEl = typeof document !== "undefined" ? document.activeElement : null;
   const focusedStepIndex = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-bar")
     ? activeEl.dataset.stepIndex
@@ -1067,8 +1124,12 @@ export function renderRunGantt() {
   svg.appendChild(axisLine);
   const axisStart = document.createElementNS(svgNS, "text");
   axisStart.setAttribute("class", "gantt-axis-label");
-  axisStart.setAttribute("x", String(PAD_LEFT));
+  // Two clock readings do not fit a short axis: there the start ends at the
+  // axis's left end, under the step names.
+  const shortAxis = innerW < 180;
+  axisStart.setAttribute("x", String(shortAxis ? PAD_LEFT - 4 : PAD_LEFT));
   axisStart.setAttribute("y", String(axisY + 12));
+  if (shortAxis) axisStart.setAttribute("text-anchor", "end");
   axisStart.textContent = formatClock(derivedStart, { zone: false });
   svg.appendChild(axisStart);
   const axisEnd = document.createElementNS(svgNS, "text");
@@ -1169,8 +1230,9 @@ export function renderRunGantt() {
     legend.appendChild(el("span", { class: "gantt-retry-key", text: "● Retry" }));
   }
   panel.appendChild(legend);
+  if (activeRunRetriesError) panel.appendChild(readFailureNote(activeRunRetriesError));
   const retryNotice = activeRunRetriesError
-    ? `Retry markers unavailable: ${activeRunRetriesError}. Retrying automatically.`
+    ? null
     : activeRunRetriesTruncated
       ? `Showing the first ${RUN_RETRIES_LIMIT} retries; later retry markers are omitted.`
       : !activeRunRetriesLoaded ? "Loading retry markers…" : null;
@@ -1235,7 +1297,7 @@ function buildLogBlock(record, stream) {
     record.exit_code == null ? "exit -" : `exit ${record.exit_code}`,
     record.timed_out ? "timeout" : null,
     record[`${stream}_truncated`] ? "truncated" : null,
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(SEP);
   const toggle = el("button", { class: "back-action log-wrap-toggle", text: "Wrap lines", "aria-description": "Toggle line wrapping" });
   toggle.setAttribute("aria-pressed", "true");
   block.appendChild(el("div", { class: "step-log-head" }, [
@@ -1315,7 +1377,7 @@ function buildStepDetail(step) {
     for (const block of blocks) section.appendChild(block);
     wrap.appendChild(section);
   } else if (activeRunLogsError) {
-    wrap.appendChild(el("div", { class: "step-logs-empty", text: "Logs unavailable; retrying automatically." }));
+    wrap.appendChild(el("div", { class: "step-logs-empty", text: "Logs not read." }));
   } else if (!activeRunLogsLoaded) {
     wrap.appendChild(el("div", { class: "step-logs-empty", role: "status", text: "Loading logs…" }));
   } else {
@@ -1387,15 +1449,14 @@ function buildEventDetail(key, fields) {
 export function renderRunEvents() {
   const body = $("run-events-body");
   if (!body) return;
-  if (activeRunEventsError) {
-    syncNodes(body, [el("div", { class: "empty-state" }, [
-      el("div", { class: "icon", text: "!" }),
-      el("div", { class: "text", text: activeRunEventsError }),
-      el("div", { class: "text", text: "Retrying automatically." }),
-    ])]);
+  const events = activeRunEvents || [];
+  const failed = activeRunEventsError
+    ? [keyedFailure("run-events-failure", activeRunEventsError, { unread: events.length === 0 })]
+    : [];
+  if (failed.length && events.length === 0) {
+    syncNodes(body, failed);
     return;
   }
-  const events = activeRunEvents || [];
   if (events.length === 0) {
     syncNodes(body, [el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
@@ -1435,7 +1496,7 @@ export function renderRunEvents() {
   } else {
     tbody = table.querySelector("tbody");
   }
-  syncNodes(body, [controls, table]);
+  syncNodes(body, [...failed, controls, table]);
   const rows = [];
   let previousDay = null;
   groupRunEvents(events).forEach((group, i) => {

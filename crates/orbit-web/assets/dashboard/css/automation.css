@@ -195,7 +195,8 @@ body.operations-active .rail {
    (matching the Hosts table pattern). Keep the 12px card gutters outside the
    tracks so the 44px switch track stays intact and hairlines span edge to
    edge. */
-@media (min-width: 721px) {
+/* Below this the rows are two-line list rows (list-row.js). */
+@media (min-width: 761px) {
   #auto-tasks-body .operation-group:not(.inactive-plugin-group),
   #jobs-body .operation-group {
     display: grid;
@@ -452,6 +453,12 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (max-width: 900px) {
   .operations-layout { grid-template-columns: 1fr; }
 }
+/* Names under the next-hour line cannot stand at their marks on a phone, so
+   they are left out: the list above names every routine and its next fire. */
+@media (max-width: 760px) {
+  .operation-timeline-label { display: none; }
+  .routine-catalogue > .operation-timeline { margin: var(--space-12) 0 0; }
+}
 @media (max-width: 720px) {
   .operation-columns { display: none; }
   .operation-row .operation-row-head { grid-template-columns: minmax(0, 1fr); }
@@ -494,12 +501,12 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .script-card-head .operation-button, .script-card-head .operation-action-unavailable { margin-left: auto; }
 .script-name { font: 600 var(--text-md)/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .script-detail { margin: var(--space-6) 0 0; color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.script-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-4) var(--space-12); margin-top: var(--space-8); }
+.script-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space-4) var(--space-12); margin-top: var(--space-8); }
 .script-fact, .script-request { display: contents; }
 .script-fact-label { color: var(--fg-dim); font-size: var(--text-xs); }
 .script-fact-value { font: var(--text-xs)/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .script-card > .script-request {
-  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-12);
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: var(--space-12);
   margin-top: var(--space-6); padding: var(--space-6) var(--space-8); border-left: 2px solid var(--priority-medium);
 }
 .script-diff { margin-top: var(--space-8); }
@@ -513,6 +520,5 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .script-diff-del { color: var(--state-failed); }
 .script-diff-hunk, .script-diff-head { color: var(--fg-dim); }
 @media (max-width: 600px) {
-  .script-facts, .script-card > .script-request { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .script-card-head .operation-button, .script-card-head .operation-action-unavailable { margin-left: 0; }
 }

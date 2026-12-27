@@ -364,9 +364,41 @@ fn an_unreadable_recovery_record_refuses_the_recovery() {
     fx.assert_not_resumed(&leaf);
 }
 
+/// A local base-refresh merge recorded before the refused merge sent no merge,
+/// so it does not make the held merge "maybe sent".
+fn a_local_base_refresh_merge_does_not_block_a_merge_recovery() {
+    let fx = fixture();
+    let reset = Utc::now().timestamp() - 600;
+    let leaf = quota_leaf(&fx, 609, Utc::now() - TimeDelta::hours(1), reset);
+    append_history(
+        &fx.runtime,
+        &leaf.task,
+        vec![history_entry(
+            PR_COMPLETION_MUTATION_STARTED_EVENT,
+            json!({"operation": "base_refresh_merge", "attempt_id": "refresh-1",
+                "run_id": leaf.run, "pr_number": leaf.number.to_string()})
+            .to_string(),
+        )],
+    );
+
+    let pass = pass_at(&fx, &fx.drain(), "done", Utc::now());
+    let skip = pass["merge_quota"]["skipped"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{pass}"))
+        .iter()
+        .find(|entry| entry["task_id"] == leaf.task.as_str())
+        .map(|entry| entry["reason"].clone());
+    assert_ne!(
+        skip,
+        Some(json!("merge_maybe_sent")),
+        "a local base refresh is not a merge that may have been sent: {pass}"
+    );
+}
+
 crate::scenario_table!(
     merge_quota_recovery_scenarios,
     an_unreadable_recovery_record_refuses_the_recovery,
     held_merges_recover_one_at_a_time_oldest_first_after_the_reset,
     held_merges_that_are_owned_held_or_maybe_sent_are_left_alone,
+    a_local_base_refresh_merge_does_not_block_a_merge_recovery,
 );

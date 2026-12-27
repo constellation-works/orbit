@@ -1,12 +1,12 @@
 // Orbit dashboard task pane: the pane render, its head, the resizer and the
 // keyboard navigation around it.
 
-import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, syncNodes } from './common.js';
+import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, onPanelStatus, onWorkspaceChange, panelFailure, readFailureNote, readFailureWords, syncNodes } from './common.js';
 import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneCovered, taskPaneFloors, tasksContentWidth, taskState } from './task-shared.js';
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
-import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
-import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
+import { hasTaskDetail, taskDetailState, taskDrainSignature, taskDrainState, taskReadFailure } from './task-data.js';
+import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, placeTaskHold, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, buildWorkspaceRow, refreshDeliverySummary, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
@@ -246,6 +246,123 @@ function openDraftNodes(body) {
   }
   return drafts;
 }
+// The task the pane shows, for a failed read that arrives between renders.
+let openTask = null;
+let openTaskPinned = false;
+
+// Keep the phone failed-read notice clear of any visible footer and reserve
+// matching end-of-tab clearance, without shifting the footer or visible lines.
+let taskReadResizeObserver = null;
+let taskReadObserved = [];
+
+function syncTaskReadObservers(...nodes) {
+  if (typeof ResizeObserver !== "function") return;
+  const next = nodes.filter(Boolean);
+  if (next.length === taskReadObserved.length && next.every((node, i) => node === taskReadObserved[i])) return;
+  if (!taskReadResizeObserver) {
+    taskReadResizeObserver = new ResizeObserver(() => positionTaskReadNote());
+  }
+  taskReadResizeObserver.disconnect();
+  for (const node of next) taskReadResizeObserver.observe(node);
+  taskReadObserved = next;
+}
+
+// A short Comments thread leaves its footer resting above the foot of the
+// scroll view. Returns how far above, as laid out without the notice's room and
+// independent of the scroll position: 0 once the footer sticks to the foot.
+function taskReadFooterSlack(body, panel, footer) {
+  const room = parseFloat(window.getComputedStyle(panel).paddingBottom) || 0;
+  const contentEnd = panel.getBoundingClientRect().bottom - room + footer.getBoundingClientRect().height
+    - body.getBoundingClientRect().top - body.clientTop + body.scrollTop;
+  return Math.max(0, body.clientHeight - contentEnd);
+}
+
+function positionTaskReadNote() {
+  const pane = $("task-detail-pane");
+  if (!pane) return;
+  const note = pane.querySelector?.(":scope > .task-read-note");
+  // Back to the notice's place at the foot of the pane, to measure it there.
+  pane.style.removeProperty("--task-read-bottom");
+  if (!note) {
+    pane.style.removeProperty("--task-read-room");
+    pane.style.removeProperty("--task-read-footer-bottom");
+    syncTaskReadObservers();
+    return;
+  }
+  const body = $("task-detail-body");
+  const footer = Array.from(pane.querySelectorAll(".task-action-footer"))
+    .find((node) => !node.hidden && node.getClientRects().length > 0) || null;
+  const panel = footer?.parentElement?.querySelector(":scope > .detail-tabpanel:not([hidden])") || null;
+  const band = footer?.parentElement?.querySelector(":scope > .detail-band") || null;
+  syncTaskReadObservers(note, footer, panel, band, body);
+  const noteRect = note.getBoundingClientRect();
+  const noteHeight = Math.ceil(noteRect.height || note.offsetHeight || 0);
+  let room = noteHeight > 0 ? noteHeight + 16 : 0;
+  let slack = 0;
+  const footerRect = footer?.getBoundingClientRect();
+  if (footerRect && footerRect.height > 0) {
+    let footerTop = footerRect.top;
+    let footerAboveNote = false;
+    // Only the Comments footer follows its content; the others already sit at
+    // the foot of the view.
+    if (footer.dataset.footerTab === "comments" && body && panel) {
+      slack = taskReadFooterSlack(body, panel, footer);
+      const footerBottom = body.getBoundingClientRect().top + body.clientTop + body.clientHeight - slack;
+      footerTop = footerBottom - footerRect.height;
+      footerAboveNote = slack > 0 && footerBottom + 8 <= noteRect.top;
+    }
+    if (footerAboveNote) {
+      // The notice fits under the footer: nothing needs to move or clear it.
+      room = 0;
+      slack = 0;
+    } else {
+      const aboveFooter = pane.getBoundingClientRect().bottom - footerTop;
+      if (aboveFooter > 0) pane.style.setProperty("--task-read-bottom", `${Math.ceil(aboveFooter) + 8}px`);
+      // The room lengthens the tab above the footer; holding the footer where
+      // it rests lets the thread scroll clear without carrying it down.
+      if (room > 0) room += Math.ceil(slack);
+    }
+  }
+  if (room > 0) pane.style.setProperty("--task-read-room", `${room}px`);
+  else pane.style.removeProperty("--task-read-room");
+  if (slack > 0) pane.style.setProperty("--task-read-footer-bottom", `${slack}px`);
+  else pane.style.removeProperty("--task-read-footer-bottom");
+}
+
+// On a phone the open task covers the Tasks page's message, so it floats a
+// failed-read notice over the foot of the pane (clear of any visible action
+// footer) without shifting the task content or taking focus or drafts.
+function syncTaskReadNote() {
+  const pane = $("task-detail-pane");
+  if (!pane) return;
+  const body = $("task-detail-body");
+  const head = body?.querySelector?.(":scope > .task-pane-head");
+  let note = pane.querySelector(":scope > .task-read-note");
+  let failure = null;
+  if (head && openTask && isSmallViewport() && hasTaskDetail(openTask)) {
+    const list = panelFailure("tasks-body");
+    const own = taskReadFailure(openTask);
+    // Use the task's own read time when recorded; only a board-supplied task
+    // with no separate detail read falls back to the list's read time.
+    if (list) failure = { error: list.error, readAt: own.readAt || (!openTaskPinned ? list.readAt : 0) };
+    else if (own.error) failure = own;
+  }
+  if (!failure && !note) return;
+  if (!failure) {
+    note.remove();
+  } else if (!note) {
+    note = readFailureNote(failure.error, { readAt: failure.readAt });
+    // Its own sentence here: not one of the page's notes that are said once.
+    delete note.dataset.panelStatus;
+    note.classList.add("task-read-note");
+    pane.appendChild(note);
+  } else {
+    const words = readFailureWords(failure.error, { readAt: failure.readAt });
+    if (note.textContent !== words) note.firstElementChild.textContent = words;
+  }
+  positionTaskReadNote();
+}
+
 // The pane beside the list: a head naming the task with its close and
 // full-page controls, then the task's detail. A pinned resolver result shows
 // here too, marked as outside the list.
@@ -275,6 +392,8 @@ export function renderTaskPane(filtered, context) {
   } else if (taskState.taskPageId) {
     nodes.push(buildTaskPagePlaceholder(context));
   }
+  openTask = shown;
+  openTaskPinned = Boolean(ptask);
   syncNodes(paneBody, nodes);
   restoreDecisionNotes();
   // STD-07 R43: a task opened beside the list at a wider width hides when the
@@ -290,6 +409,7 @@ export function renderTaskPane(filtered, context) {
   }
   syncPaneChrome(open);
   syncResizerAria();
+  syncTaskReadNote();
   if (taskState.focusPaneTitle && open) {
     taskState.focusPaneTitle = false;
     focusPaneHeading();
@@ -671,6 +791,14 @@ export function wireTaskPane(context) {
   taskState.paneContext = taskState.paneContext || context;
   applyPaneWidth(loadPaneWidth());
   wirePaneResizer();
+  onPanelStatus((bodyId) => {
+    if (bodyId === "tasks-body") syncTaskReadNote();
+  });
+  onWorkspaceChange(() => {
+    openTask = null;
+    openTaskPinned = false;
+    syncTaskReadNote();
+  });
   const body = $("tasks-body");
   const pane = $("task-detail-pane");
   if (!body || !pane) return;
@@ -721,12 +849,21 @@ export function wireTaskPane(context) {
     window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", () => {
       lastCovered = syncTaskPaneCovered();
       syncResizerAria();
+      document.querySelectorAll(".task-detail").forEach(placeTaskHold);
       if (taskState.paneContext) taskShared.rerender(taskState.paneContext);
       else syncPaneChrome(!pane.hidden);
     });
   } catch (_) {
     /* no media queries: the pane stays a side pane */
   }
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(() => {
+      if (pane.querySelector(":scope > .task-read-note")) positionTaskReadNote();
+    }).observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  }
+  window.addEventListener("resize", () => {
+    if (pane.querySelector(":scope > .task-read-note")) positionTaskReadNote();
+  });
   // After the router has switched destinations for the same navigation.
   const syncChromeAfterNav = () => setTimeout(() => {
     syncTaskPaneCovered();

@@ -25,7 +25,7 @@ import {
   setBadgeDescription,
   setRailCountText,
   syncNodes,
-  workspaceDisplayName,
+  workspaceDisplayName, readFailureCause, readTime
 } from './common.js';
 import {
   acknowledgedOf,
@@ -59,6 +59,10 @@ import {
   attentionSubjectKey,
   listed,
 } from './attention-words.js';
+import { closingNode } from './for-you-closing.js';
+import { onDrainRead } from './operations-drain.js';
+import { onBannerPaint } from './notices.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -635,11 +639,13 @@ function messageNode(key, className, lines, action = null) {
 }
 
 function failureNode(read) {
-  const cause = read.failure.unanswered ? "Orbit cannot be reached" : `The read failed: ${read.failure.message}`;
+  const cause = readFailureCause({ message: read.failure.message, networkFailure: read.failure.unanswered });
   const retry = el("button", { class: "action for-you-action", type: "button", text: "Try again" });
   retry.addEventListener("click", () => { void refreshForYou(); });
-  const lines = [["for-you-message", cause.replace(/[.\s]+$/, "") + "."]];
-  if (read.known) lines.push(["for-you-note", `This is what waited ${formatAge(new Date(read.receivedAt))} ago.`]);
+  // The page does not promise a retry: with an item open it reads again only
+  // when asked, and **Try again** stands under these words.
+  const lines = [["for-you-message", cause]];
+  if (read.known) lines.push(["for-you-note", `Showing what was read at ${readTime(read.receivedAt)}.`]);
   const node = messageNode("for-you-failure", "for-you-state for-you-failure", lines, retry);
   node.setAttribute("role", "alert");
   return node;
@@ -658,23 +664,6 @@ function emptyNode(read, gaps) {
     ["for-you-message", "Nothing waits for you."],
     ["for-you-note", hosts > 1 ? `Read at ${at}. ${hosts === 2 ? "Both" : `All ${hosts}`} hosts answered.` : `Read at ${at}.`],
   ]);
-}
-
-/// How the rest is doing, so that a short list reads as good news: what is open
-/// and needs nothing from the operator, by subject as the lines are, over the
-/// same reads. Without a whole read it claims no number. It leads to Attention.
-function restNode(read, mine, whole) {
-  const forYou = new Set(mine.flatMap((line) => line.items.map(attentionSubjectKey)));
-  const rest = new Set(read.items.filter((item) => !waitsForOperator(item)).map(attentionSubjectKey).filter((key) => !forYou.has(key))).size;
-  let text = "What else is open";
-  if (whole) text = rest ? `${plural(rest, "open item")} ${rest === 1 ? "needs" : "need"} nothing from you` : "Nothing else is open";
-  const link = el("a", { class: "for-you-rest", href: "#attention" }, [
-    el("span", { text }),
-    el("span", { class: "for-you-rest-target", text: "Attention" }),
-  ]);
-  link.dataset.key = "for-you-rest";
-  link.dataset.hash = text;
-  return link;
 }
 
 function renderForYouCount(lines) {
@@ -714,6 +703,8 @@ export function renderForYou() {
     return;
   }
   const nodes = [];
+  // The drain's facts and its readiness land after the page does.
+  const closing = (mine = []) => closingNode(read, mine, renderForYou);
   if (read.failure) nodes.push(failureNode(read));
   if (!read.known) {
     renderForYouCount(null);
@@ -723,6 +714,7 @@ export function renderForYou() {
         ["for-you-note", "This can take a few seconds."],
       ]));
     }
+    nodes.push(closing());
     syncNodes(body, nodes);
     return;
   }
@@ -731,9 +723,9 @@ export function renderForYou() {
   if (!mine.some(isOpenLine)) openItemId = null;
   const gaps = gapsOf(read);
   if (gaps.length) nodes.push(gapsNode(read, gaps, body.querySelector(":scope > .for-you-gaps")));
-  nodes.push(restNode(read, mine, !gaps.length && !read.failure));
   if (mine.length) nodes.push(...groups.map((group) => (group.lines.length > 1 ? groupNode(group) : lineNode(group.lines[0]))));
   else nodes.push(emptyNode(read, gaps));
+  nodes.push(closing(mine));
   renderForYouCount(mine);
   syncForYou(body, nodes, groups);
 }
@@ -749,13 +741,21 @@ export async function openForYou() {
   if (old === Infinity || (!openItemId && !elsewhere.busy && old >= REREAD_ELSEWHERE_AFTER_MS)) void readElsewhere();
 }
 
-async function refreshForYou() {
+export async function refreshForYou() {
   await refreshAttention();
   clearDecisionCardCache();
   await readElsewhere();
 }
 
 export function wireForYouPanel() {
+  const repaintOnScreen = () => {
+    if ($("for-you-body")?.offsetParent) renderForYou();
+  };
+  onDrainRead(repaintOnScreen);
+  onBannerPaint(repaintOnScreen);
+  if (typeof window.matchMedia === "function") {
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", repaintOnScreen);
+  }
   $("for-you-refresh")?.addEventListener("click", () => { void refreshForYou(); });
   onAttentionRead(({ redraw }) => {
     if (redraw) redraws += 1;
