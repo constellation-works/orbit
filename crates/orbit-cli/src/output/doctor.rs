@@ -2,7 +2,6 @@
 //! `admission-receipts`, and workspace diagnostics), including severity-ordered
 //! findings shown after the terminal table.
 
-use comfy_table::Cell;
 use orbit_common::OrbitError;
 use orbit_core::app::doctor::{
     AttemptPinCleanup, OrphanTaskStoreRemoval, Outcome, Providers, Repaired,
@@ -16,7 +15,7 @@ use serde_json::{Value, json};
 use crate::output::common::color::{Domain, Role};
 use crate::output::common::payload::{Block, CommandOutput, Payload};
 use crate::output::common::sink::OutputMode;
-use crate::output::common::table::{Column, Table};
+use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_prose_lines};
 
 /// Which diagnostic rows `orbit doctor` renders.

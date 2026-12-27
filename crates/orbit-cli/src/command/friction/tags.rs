@@ -1,3 +1,4 @@
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
@@ -9,7 +10,7 @@ pub(super) fn render(value: &Value) -> CommandOut {
     let lines = tags
         .iter()
         .map(|tag| match tag {
-            Value::String(name) => name.clone(),
+            Value::String(name) => escape_terminal_control(name).into_owned(),
             Value::Object(object) => {
                 let name = object
                     .get("name")
@@ -20,12 +21,16 @@ pub(super) fn render(value: &Value) -> CommandOut {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 if description.is_empty() {
-                    name.to_string()
+                    escape_terminal_control(name).into_owned()
                 } else {
-                    format!("{name}\t{description}")
+                    format!(
+                        "{}\t{}",
+                        escape_terminal_control(name),
+                        escape_terminal_control(description)
+                    )
                 }
             }
-            other => other.to_string(),
+            other => escape_terminal_control(&other.to_string()).into_owned(),
         })
         .collect::<Vec<_>>();
     Ok(Payload::detail(value.clone(), lines.join("\n")).into())

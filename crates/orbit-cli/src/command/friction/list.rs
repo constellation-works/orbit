@@ -1,4 +1,5 @@
 use orbit_common::governance::friction::FRICTION_LIST_RESPONSE_MODE_WITH_NOTES;
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::{Map, Value};
 
 use super::support::{value_string, value_string_list};
@@ -61,7 +62,7 @@ pub(super) fn render(value: &Value) -> CommandOut {
     }
     let mut blocks: Vec<Block> = notes
         .iter()
-        .map(|note| Block::notice(format!("note: {note}")))
+        .map(|note| Block::notice(format!("note: {}", escape_terminal_control(note))))
         .collect();
     blocks.push(Block::table(table));
     Ok(Payload::blocks(Value::Array(records), blocks).into())

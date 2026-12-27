@@ -1,6 +1,8 @@
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
+use crate::output::common::render;
 
 pub(super) fn record_payload(value: &Value) -> CommandOut {
     if !value.is_object() {
@@ -8,47 +10,58 @@ pub(super) fn record_payload(value: &Value) -> CommandOut {
     }
 
     let mut lines = vec![
-        format!("ID: {}", value_string(value, "id")),
-        format!("Status: {}", value_string(value, "status")),
+        format!("ID: {}", safe_field(value, "id")),
+        format!("Status: {}", safe_field(value, "status")),
     ];
     if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
-        lines.push(format!("Reported by: {actor}"));
+        lines.push(format!(
+            "Reported by: {}",
+            escape_terminal_control(&actor.to_string())
+        ));
     } else {
-        lines.push(format!("Model: {}", value_string(value, "model")));
+        lines.push(format!("Model: {}", safe_field(value, "model")));
     }
-    let tags = value_string_list(value, "tags");
+    let tags = safe_field_list(value, "tags");
     if !tags.is_empty() {
         lines.push(format!("Tags: {tags}"));
     }
-    let task = value_string(value, "during_task");
+    let task = safe_field(value, "during_task");
     if !task.is_empty() {
         lines.push(format!("Task: {task}"));
     }
-    let rehome_to = value_string(value, "rehome_to");
+    let rehome_to = safe_field(value, "rehome_to");
     if !rehome_to.is_empty() {
         lines.push(format!("Re-home to: {rehome_to}"));
     }
     // `orbit friction rehome` answers with the resolved source record plus
     // the copy it created in the owning workspace.
     if let Some(moved) = value.get("rehomed_as") {
-        lines.push(format!("Re-homed as: {}", value_string(moved, "id")));
+        lines.push(format!("Re-homed as: {}", safe_field(moved, "id")));
     }
-    let dropped = value_string_list(value, "dropped_tags");
+    let dropped = safe_field_list(value, "dropped_tags");
     if !dropped.is_empty() {
         lines.push(format!("Dropped tags: {dropped}"));
     }
     // ADR-0345: `path` is the legacy evidence file an imported record came
     // from. Records written after the SQLite cutover carry `null` and render
     // no row rather than a location nothing could open.
-    let path = value_string(value, "path");
+    let path = safe_field(value, "path");
     if !path.is_empty() {
         lines.push(format!("Legacy file: {path}"));
     }
     let body = value_string(value, "body");
     if !body.is_empty() {
-        lines.push(format!("\n{body}"));
+        lines.push(format!("\n{}", render::escape_multiline_control(&body)));
     }
     Ok(Payload::detail(value.clone(), lines.join("\n")).into())
+}
+
+fn safe_field(value: &Value, key: &str) -> String {
+    escape_terminal_control(&value_string(value, key)).into_owned()
+}
+
+fn safe_field_list(value: &Value, key: &str) -> String {
+    escape_terminal_control(&value_string_list(value, key)).into_owned()
 }
 
 pub(super) fn value_string(value: &Value, key: &str) -> String {

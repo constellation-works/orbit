@@ -39,8 +39,8 @@ impl ExecuteCore for PluginSyncArgs {
             })
             .collect::<Vec<_>>();
 
+        use crate::output::common::table::Cell;
         use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("PLUGIN").fixed(),
             Column::new("STATUS").fixed(),

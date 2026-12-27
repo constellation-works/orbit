@@ -17,8 +17,8 @@ impl ExecuteCore for PluginListArgs {
         };
         let records = plugins.iter().map(plugin_record).collect::<Vec<_>>();
 
+        use crate::output::common::table::Cell;
         use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("NAME").fixed(),
             Column::new("VERSION").fixed(),

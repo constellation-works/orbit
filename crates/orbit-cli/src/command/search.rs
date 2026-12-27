@@ -7,6 +7,7 @@ use orbit_common::governance::search::SearchVerb;
 use orbit_core::Core;
 use orbit_core::app::search::SearchRequestProfile;
 use orbit_core::app::search::{self, Command as SearchAppCommand, Input, Outcome};
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
@@ -149,7 +150,7 @@ fn render(value: &Value) -> CommandOut {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|note| Block::terminal_notice(format!("note: {note}")))
+        .map(|note| Block::terminal_notice(format!("note: {}", escape_terminal_control(note))))
         .collect();
     blocks.push(Block::table(search_table(results)));
     Ok(Payload::blocks(value.clone(), blocks)

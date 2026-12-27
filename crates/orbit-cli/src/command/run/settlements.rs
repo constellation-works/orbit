@@ -59,7 +59,7 @@ impl ExecuteCore for RunSettlementsArgs {
         ])
         .empty_message("no claimed-leaf settlements recorded");
         for settlement in &settlements {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             let kind = doc_label(&settlement.kind);
             let class = doc_label(&settlement.failure_class);
             table.add_row(vec![

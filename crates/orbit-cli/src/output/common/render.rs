@@ -15,7 +15,9 @@
 //! that emits the document does not repeat it. Progress follows spec §6.
 
 use orbit_common::OrbitError;
+use orbit_types::plugin::{escape_terminal_control, is_unsafe_terminal_char};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::io::Write;
 
 use crate::output::common::payload::{Block, CommandOutput, View};
@@ -215,6 +217,24 @@ pub fn emit_failure_line(line: &str, mode: OutputMode) {
         }
         OutputMode::Json | OutputMode::Ndjson => {}
     }
+}
+
+/// Escape terminal control and formatting characters in `value` while
+/// preserving explicit `\n` line breaks.
+pub(crate) fn escape_multiline_control(value: &str) -> Cow<'_, str> {
+    if !value
+        .chars()
+        .any(|ch| ch != '\n' && is_unsafe_terminal_char(ch))
+    {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(
+        value
+            .split('\n')
+            .map(escape_terminal_control)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`
