@@ -20,6 +20,7 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::io::Write;
 
+use crate::output::common::color;
 use crate::output::common::payload::{Block, CommandOutput, View};
 use crate::output::common::sink::{OutputMode, OutputSink};
 
@@ -63,7 +64,7 @@ pub fn emit(
                 eprintln!("{notice}");
             }
             for notice in block_notices(&view, false) {
-                eprintln!("{notice}");
+                eprintln!("{}", detail_text(notice));
             }
             emit_json(&doc, sink.pretty_json())
         }
@@ -74,7 +75,7 @@ pub fn emit(
             // A record stream replaces the document, so a notice that only
             // the document carried has to reach stderr instead.
             for notice in block_notices(&view, records.is_some()) {
-                eprintln!("{notice}");
+                eprintln!("{}", detail_text(notice));
             }
             emit_ndjson(&records.map_or(doc, Value::Array))
         }
@@ -94,6 +95,7 @@ fn table_notices(view: &View) -> Vec<&str> {
         .filter_map(|block| match block {
             Block::Table(table) => Some(table.trailing_notices()),
             Block::Text(_)
+            | Block::Content(_)
             | Block::Prose(_)
             | Block::Notice(_)
             | Block::TerminalNotice(_)
@@ -119,6 +121,7 @@ fn block_notices(view: &View, document_dropped: bool) -> Vec<&str> {
             Block::Notice(text) => Some(text.as_str()),
             Block::TerminalNotice(text) if document_dropped => Some(text.as_str()),
             Block::Text(_)
+            | Block::Content(_)
             | Block::Prose(_)
             | Block::Table(_)
             | Block::TerminalNotice(_)
@@ -172,10 +175,12 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
             let mut truncated = false;
             for block in blocks {
                 match block {
-                    Block::Text(text) => println!("{text}"),
-                    Block::Prose(text) => println!("{}", sink.wrap_prose(&text)),
+                    Block::Text(text) => println!("{}", detail_text(&text)),
+                    Block::Content(text) if sink.is_tty() => println!("{}", detail_text(&text)),
+                    Block::Content(text) => println!("{text}"),
+                    Block::Prose(text) => println!("{}", sink.wrap_prose(&detail_text(&text))),
                     Block::Notice(text) | Block::TerminalNotice(text) => {
-                        eprintln!("{}", sink.wrap_prose(&text));
+                        eprintln!("{}", sink.wrap_prose(&detail_text(&text)));
                     }
                     Block::Table(table) => truncated |= table.emit(sink),
                     Block::Custom(render) => render(sink),
@@ -213,7 +218,7 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
 pub fn emit_failure_line(line: &str, mode: OutputMode) {
     match mode {
         OutputMode::Table | OutputMode::Plain => {
-            let _ = writeln!(std::io::stdout(), "{line}");
+            let _ = writeln!(std::io::stdout(), "{}", detail_text(line));
         }
         OutputMode::Json | OutputMode::Ndjson => {}
     }
@@ -235,6 +240,23 @@ pub(crate) fn escape_multiline_control(value: &str) -> Cow<'_, str> {
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+/// Text of a human view as it is written: control and formatting characters,
+/// which stored text may carry, show as their escapes; line breaks and tabs
+/// stay; and the styling Orbit applied itself (see [`color::style_mark`]) is
+/// restored. A CRLF counts as a line break.
+pub(crate) fn detail_text(value: &str) -> String {
+    let value = value.replace("\r\n", "\n");
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch != '\n' && ch != '\t' && is_unsafe_terminal_char(ch) {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped.replace(color::style_mark(), "\x1b")
 }
 
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`

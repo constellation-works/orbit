@@ -255,9 +255,13 @@ pub type CustomBlockFn = Box<dyn FnOnce(&OutputSink)>;
 /// or two inside it (`orbit tool show` labels a tool, then tabulates its
 /// parameters), so a view is a sequence rather than one or the other.
 pub enum Block {
-    /// Text the command formatted itself. Written verbatim; any color in it
-    /// was already gated by the sink when the command built it.
+    /// Text the command formatted itself. The renderer escapes control
+    /// characters in it, so stored text needs no escape of its own; color comes
+    /// only from the `output::common::color` helpers.
     Text(String),
+    /// A stored file's own content: written as it is to a pipe or file, and
+    /// escaped like other text on a terminal.
+    Content(String),
     /// Human prose, word-wrapped to the sink width in terminal table mode.
     /// Explicit line breaks survive; pipes and plain mode keep the text whole.
     Prose(String),
@@ -280,6 +284,16 @@ pub enum Block {
 }
 
 impl Block {
+    /// A stored file's content; one trailing newline is dropped as for
+    /// [`Block::text`].
+    pub(crate) fn content(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::Content(text)
+    }
+
     /// A summary or explanation that may wrap between words on a terminal.
     pub(crate) fn prose(text: impl Into<String>) -> Self {
         let mut text = text.into();
@@ -339,6 +353,7 @@ impl std::fmt::Debug for Block {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            Self::Content(text) => f.debug_tuple("Content").field(text).finish(),
             Self::Prose(text) => f.debug_tuple("Prose").field(text).finish(),
             Self::Notice(text) => f.debug_tuple("Notice").field(text).finish(),
             Self::TerminalNotice(text) => f.debug_tuple("TerminalNotice").field(text).finish(),

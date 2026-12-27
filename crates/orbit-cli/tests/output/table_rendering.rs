@@ -2529,3 +2529,127 @@ fn render_attention_control_escape_child() {
     render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_ESCAPE").expect("end marker");
 }
+
+/// Detail views print no raw terminal control or formatting character from
+/// stored text. Line breaks, tabs and Orbit's own styling stay, and `--json`
+/// gives the stored text back.
+#[cfg(unix)]
+#[test]
+fn detail_views_escape_terminal_controls_and_preserve_json() {
+    const PROBE: &str = "probe \x1b[1A\x1b[2K \x1b[31mforged \u{009b}2K\u{202e}rtl\u{200b}";
+    const ESCAPED: &str = r"probe \u{1b}[1A\u{1b}[2K \u{1b}[31mforged \u{9b}2K\u{202e}rtl\u{200b}";
+    const BODY: &str = "first line\r\n\tindented \x1b[2K\u{009b}\u{202e}\nlast line";
+    const ESCAPED_BODY_LINE: &str = "\tindented \\u{1b}[2K\\u{9b}\\u{202e}\n";
+
+    let workspace = workspace();
+    init_machine(&workspace, "box");
+
+    let task = workspace.add_task(PROBE);
+    workspace.run(
+        &[
+            "task",
+            "update",
+            &task,
+            "--description",
+            BODY,
+            "--comment",
+            PROBE,
+            "--json",
+        ],
+        "seed task text",
+    );
+
+    post_notice_as_operator(&workspace, "info", "Probe");
+    let notices = document(&workspace, "notice list --json");
+    let notice = notices["notices"][0]["id"]
+        .as_str()
+        .expect("notice id")
+        .to_string();
+
+    let auto_tasks = workspace.work.join(".orbit/auto_tasks");
+    std::fs::create_dir_all(&auto_tasks).expect("auto-task directory");
+    let yaml_probe = r#""probe \e[1A\e[2K \e[31mforged \x9b2K\u202Ertl\u200B""#;
+    std::fs::write(
+        auto_tasks.join("probe.yaml"),
+        format!(
+            "schemaVersion: 1\nname: probe\ndescription: {yaml_probe}\nenabled: false\n\
+             schedule:\n  every_minutes: 60\ntemplate:\n  title: {yaml_probe}\n  \
+             description: body\n  task_type: chore\n"
+        ),
+    )
+    .expect("auto-task definition");
+
+    let resident = workspace.add_task_with_tags(PROBE, &["resident"]);
+    let resident = resident["id"].as_str().expect("resident id").to_string();
+
+    let config =
+        std::fs::read(workspace.work.join(".orbit/config.yaml")).expect("workspace config");
+    let config: Value = serde_yaml::from_slice(&config).expect("workspace config YAML");
+    let workspace_id = config["workspace_id"].as_str().expect("workspace id");
+    let database =
+        rusqlite::Connection::open(workspace.home.join(".orbit/orbit.db")).expect("host database");
+    database
+        .execute(
+            "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, \
+             created_at, input_json) VALUES ('jrun-probe', ?1, 'task_ship', 1, 'success', \
+             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?2)",
+            rusqlite::params![workspace_id, json!({ "task_id": task }).to_string()],
+        )
+        .expect("seed run");
+    // Posting refuses control characters, so the stored record is rewritten.
+    database
+        .execute(
+            "UPDATE notices SET record_json = json_set(record_json, '$.title', ?1, \
+             '$.body', ?2, '$.evidence', json_array(json_object('type', 'run', 'value', ?1))) \
+             WHERE id = ?3",
+            rusqlite::params![PROBE, BODY, notice],
+        )
+        .expect("seed notice text");
+    let audit = document(&workspace, "audit list --json")[0]["id"]
+        .as_i64()
+        .expect("audit row id");
+    database
+        .execute(
+            "UPDATE audit_events SET command = ?1, target_type = 'task', target_id = ?1, \
+             self_reported_actor = ?1 WHERE id = ?2",
+            rusqlite::params![PROBE, audit],
+        )
+        .expect("seed audit text");
+
+    for line in [
+        format!("task show {task}"),
+        format!("notice show {notice}"),
+        "auto-task show probe".to_string(),
+        "auto-task mint probe".to_string(),
+        format!("resident show {resident}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+        format!("audit show {audit}"),
+    ] {
+        let stdout = utf8(operator(&workspace, &line).stdout);
+        assert_no_raw_terminal_controls(&line, &stdout, true);
+        assert_has(&line, &stdout, &[ESCAPED]);
+    }
+
+    for line in [format!("task show {task}"), format!("notice show {notice}")] {
+        let stdout = stdout_of(&workspace, &line);
+        assert_has(
+            &line,
+            &stdout,
+            &["first line\n", ESCAPED_BODY_LINE, "last line"],
+        );
+    }
+
+    for line in [
+        format!("task show {task}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+    ] {
+        let raw = terminal(&workspace, &line, "400").0.replace("\r\n", "\n");
+        assert_has(&line, &raw, &["\x1b[1m"]);
+        assert_no_raw_terminal_controls(&line, &strip_ansi_sgr(&raw), true);
+        assert_has(&line, &strip_ansi_sgr(&raw), &[ESCAPED]);
+    }
+
+    let shown = document(&workspace, &format!("task show {task} --json"));
+    assert_eq!(shown["title"], PROBE);
+    assert_eq!(shown["description"], BODY);
+}

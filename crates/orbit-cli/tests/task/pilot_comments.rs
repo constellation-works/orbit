@@ -198,7 +198,7 @@ fn task_show_prints_pilot_notes_under_the_pilot_summary() {
     let block = output.split_once("Pilot notes:\n").unwrap().1;
     assert!(
         block.starts_with(
-            "  - review_focus: Read the retry loop first.\n    Then the lock order.[31m\n"
+            "  - review_focus: Read the retry loop first.\n    Then the lock order.\\u{1b}[31m\n"
         ),
         "{block}"
     );
@@ -499,13 +499,16 @@ fn task_show_neutralizes_terminal_controls_in_title_description_and_comments() {
         )),
         "{warning}"
     );
-    assert!(warning.contains("remote]52;c;YWJj-only\tnext"), "{warning}");
+    assert!(
+        warning.contains("remote\\u{1b}]52;c;YWJj\\u{7}-only\tnext"),
+        "{warning}"
+    );
     for expected in [
-        "Probe [31mred[0m",
-        "]8;;https://example.invalidlink]8;;",
-        "Body [2Khidden",
-        "]52;c;YWJjclipboard\nsecond\tline tail",
-        "Note [0mprobe  done",
+        r"Probe \u{1b}[31mred\u{1b}[0m",
+        r"\u{1b}]8;;https://example.invalid\u{7}link\u{1b}]8;;\u{7}",
+        r"Body \u{1b}[2Khidden",
+        "\\u{1b}]52;c;YWJj\\u{7}clipboard\nsecond\tline \\u{7f}tail",
+        r"Note \u{1b}[0mprobe \u{9c} \u{7}done",
     ] {
         assert!(output.contains(expected), "missing {expected:?}: {output}");
     }
