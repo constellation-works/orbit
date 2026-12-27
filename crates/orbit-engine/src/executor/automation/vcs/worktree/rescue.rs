@@ -49,9 +49,9 @@ const MAX_RESCUE_STORE_BYTES: u64 = 256 * 1024 * 1024;
 /// Where a removed worktree's uncommitted candidate can be recovered.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct WorktreeGcRecovery {
-    /// `carry_ref`, `published_branch` or `rescue_patch`.
+    /// `carry_ref`, `published_branch`, `rescue_patch` or `rebase_ref`.
     pub source: String,
-    /// The ref on `origin`, or the patch file.
+    /// The recovery ref, or the patch file.
     pub location: String,
     /// The ref's commit, or the commit the patch applies to.
     pub commit: String,

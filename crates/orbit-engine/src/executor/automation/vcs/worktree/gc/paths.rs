@@ -134,20 +134,56 @@ pub(super) fn on_disk_worktrees(
 pub(super) fn branch_name(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
-) -> Result<String, OrbitError> {
+) -> Result<(String, bool), OrbitError> {
     let branch = git_output(
         process_env,
         worktree,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )?;
     let branch = branch.trim();
-    if branch.is_empty() || branch == "HEAD" {
-        return Err(OrbitError::Execution(format!(
+    if !branch.is_empty() && branch != "HEAD" {
+        return Ok((branch.to_string(), false));
+    }
+    let admin = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let mut found = None;
+    for directory in ["rebase-merge", "rebase-apply"] {
+        let name = Path::new(&admin).join(directory).join("head-name");
+        match fs::read_to_string(name) {
+            Ok(value) => {
+                let full = value.trim();
+                let short = full
+                    .strip_prefix("refs/heads/")
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        OrbitError::Execution("rebase does not name a local branch".into())
+                    })?;
+                if found.is_some()
+                    || !git_command_success(
+                        process_env,
+                        worktree,
+                        &["check-ref-format", "--branch", short],
+                    )?
+                {
+                    return Err(OrbitError::Execution(
+                        "ambiguous or invalid rebase branch".into(),
+                    ));
+                }
+                found = Some(short.to_owned());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(OrbitError::Execution(format!(
+                    "cannot read rebase branch: {error}"
+                )));
+            }
+        }
+    }
+    found.map(|branch| (branch, true)).ok_or_else(|| {
+        OrbitError::Execution(format!(
             "cannot safely collect detached worktree '{}'",
             worktree.display()
-        )));
-    }
-    Ok(branch.to_string())
+        ))
+    })
 }
 
 /// Why Git holds this worktree locked (`git worktree lock`), if it does. The
