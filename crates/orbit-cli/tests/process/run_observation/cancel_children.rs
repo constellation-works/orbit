@@ -23,6 +23,15 @@ const FOREIGN_PID_ROW: &str = "a_number_another_user_has_now_is_not_the_child";
 
 const FOREIGN_PID_UNAVAILABLE: &str = "no other-user process-group leader available on this host";
 
+/// Force the Linux Bubblewrap probe to report a refusal, so a control can
+/// observe the script rows' deferral notices on a host with Bubblewrap.
+#[cfg(target_os = "linux")]
+const SCRIPT_SANDBOX_REFUSED_CONTROL: &str = "ORBIT_TEST_SCRIPT_SANDBOX_REFUSED";
+
+#[cfg(target_os = "linux")]
+const SCRIPT_SANDBOX_REFUSED_DETAIL: &str =
+    "Bubblewrap capability probe failed: Creating new namespace failed: Operation not permitted";
+
 /// A child that ignores SIGTERM. It and the program it waits for hold the
 /// writing end of `alive` for as long as they run.
 const STUBBORN: &str = r#"trap '' TERM
@@ -162,6 +171,10 @@ fn start_shell_step(fx: &Fixture, job: &str, script: &str) -> (String, Marks) {
 fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Option<(String, Marks)> {
     #[cfg(target_os = "linux")]
     {
+        if std::env::var(SCRIPT_SANDBOX_REFUSED_CONTROL).as_deref() == Ok("1") {
+            orbit_exec::report_bwrap_deferral(job, SCRIPT_SANDBOX_REFUSED_DETAIL);
+            return None;
+        }
         let probe = orbit_exec::probe_bwrap();
         if !probe.available {
             orbit_exec::report_bwrap_deferral(job, &probe.detail);
@@ -259,21 +272,31 @@ fn cancel_stops_the_child_of_a_script_step() {
     ]);
 }
 
-/// Control for the foreign-PID row: with its prerequisite forced absent, the
-/// table reports the missing coverage visibly and awards no pass marker for
-/// the row, while executed sibling rows still earn theirs.
-#[test]
-fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
-    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step";
-    let root = tempfile::tempdir().expect("foreign-PID control scratch");
+fn is_host_notice(line: &str) -> bool {
+    const PREFIXES: &[&str] = &["SKIP:", "DEFERRED:", "skipping:", "skipping "];
+    PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+}
+
+fn run_table_control(test: &str, control_env: &str) -> orbit_common::process::CapturedOutput {
+    let root = tempfile::tempdir().expect("cancellation control scratch");
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     clear_std_authority(&mut command);
     command
-        .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
-        .env(FOREIGN_PID_UNAVAILABLE_CONTROL, "1")
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(control_env, "1")
         .env_remove("ORBIT_TEST_SECURITY_SWEEP_CHILD")
         .current_dir(root.path());
-    let output = orbit_common::test_env::run_child_test(&mut command, TEST, root.path());
+    orbit_common::test_env::run_child_test(&mut command, test, root.path())
+}
+
+/// Control for the foreign-PID row: with its prerequisite forced absent, the
+/// table reports the missing coverage with a visible `test-note:` (not a
+/// `SKIP:` notice that blocks sandbox deferral handoffs) and awards no pass
+/// marker for the row, while executed sibling rows still earn theirs.
+#[test]
+fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
+    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step";
+    let output = run_table_control(TEST, FOREIGN_PID_UNAVAILABLE_CONTROL);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
@@ -282,10 +305,19 @@ fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
-    let skip = format!("SKIP: {FOREIGN_PID_ROW}: {FOREIGN_PID_UNAVAILABLE}");
+    let note = format!("test-note: {FOREIGN_PID_ROW}: {FOREIGN_PID_UNAVAILABLE}");
     assert!(
-        lines.contains(&skip.as_str()),
-        "missing {skip:?}: {context}"
+        lines.contains(&note.as_str()),
+        "missing {note:?}: {context}"
+    );
+    let notices: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| is_host_notice(line))
+        .collect();
+    assert!(
+        notices.is_empty(),
+        "foreign-PID gap must not emit a skip or deferral notice: {notices:?}\n{context}"
     );
     let pass = format!("qa-scenario-pass: {FOREIGN_PID_ROW}");
     assert!(
@@ -297,9 +329,63 @@ fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
         lines.contains(&sibling),
         "executed sibling row must keep its pass marker: {context}"
     );
-    // Consume only the intentional skip checked above; forward any other
+    // Consume only the intentional note checked above; forward any other
     // notice through the normal child-test contract.
-    let remaining: Vec<&str> = stderr.lines().filter(|line| line.trim() != skip).collect();
+    let remaining: Vec<&str> = stderr.lines().filter(|line| line.trim() != note).collect();
+    orbit_common::test_env::assert_child_test_passed(
+        TEST,
+        output.status,
+        &output.stdout,
+        remaining.join("\n"),
+    );
+}
+
+/// Control for the script-step rows on Linux: when the Bubblewrap probe is
+/// refused, each row prints only the sanctioned Bubblewrap deferral notice
+/// with no extra `SKIP:` line and earns no pass marker.
+#[cfg(target_os = "linux")]
+#[test]
+fn script_rows_report_only_bwrap_deferral_without_a_pass() {
+    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step";
+    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    let lines: Vec<&str> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim_start)
+        .collect();
+    let expected = [
+        orbit_exec::bwrap_deferral_notice("stubborn_script", SCRIPT_SANDBOX_REFUSED_DETAIL),
+        orbit_exec::bwrap_deferral_notice("abandoning_script", SCRIPT_SANDBOX_REFUSED_DETAIL),
+    ];
+    let notices: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| is_host_notice(line))
+        .collect();
+    assert_eq!(
+        notices,
+        expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        "deferred script rows must emit only their sanctioned Bubblewrap notices: {context}"
+    );
+    for row in [
+        "a_script_that_ignores_sigterm_is_stopped",
+        "a_program_that_outlives_its_script_is_stopped",
+    ] {
+        let pass = format!("qa-scenario-pass: {row}");
+        assert!(
+            !lines.contains(&pass.as_str()),
+            "deferred script row {row} must earn no pass marker: {context}"
+        );
+    }
+    // Consume only the two intentional synthetic deferral notices checked above;
+    // forward any other notice through the normal child-test contract.
+    let remaining: Vec<&str> = stderr
+        .lines()
+        .filter(|line| !expected.iter().any(|notice| line.trim() == notice))
+        .collect();
     orbit_common::test_env::assert_child_test_passed(
         TEST,
         output.status,
@@ -473,7 +559,7 @@ fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
             assert_cancel_stops_the_child(fx, &run_id, &marks);
             RowOutcome::Passed
         }
-        None => RowOutcome::Unavailable("script sandbox unavailable on this host".into()),
+        None => RowOutcome::Deferred,
     }
 }
 
@@ -483,6 +569,6 @@ fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) -> RowOutcome {
             assert_cancel_stops_the_child(fx, &run_id, &marks);
             RowOutcome::Passed
         }
-        None => RowOutcome::Unavailable("script sandbox unavailable on this host".into()),
+        None => RowOutcome::Deferred,
     }
 }
