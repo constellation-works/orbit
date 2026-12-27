@@ -10,6 +10,10 @@ pub struct JobRunQuery {
     /// `task_ids`, non-text `task_id`, and nested fields do not match; other
     /// input fields confer no ownership.
     pub task_id: Option<String>,
+    /// Whether to include only runs that bind no task, by the `task_id`
+    /// bindings above. Applied before ordering and limiting; combining this
+    /// with `task_id` yields no rows.
+    pub taskless_only: bool,
     /// Exact name of the routine recorded as the run's trigger
     /// (`pipeline state.trigger.routine`), whichever trigger kind fired it.
     /// Applied before ordering and limiting; pair it with `job_id` so the
@@ -53,6 +57,7 @@ impl Default for JobRunQuery {
         Self {
             job_id: None,
             task_id: None,
+            taskless_only: false,
             trigger_routine: None,
             state: None,
             states: Vec::new(),

@@ -991,6 +991,44 @@ fn ci_red_recovers_filtered_workflow_history() {
     );
 }
 
+/// A failed history request is not cached: the next read of the same head
+/// retries it at once.
+fn ci_red_retries_history_after_a_failed_request() {
+    let fixture = Fixture::new(true);
+    setup_history_fixture(&fixture);
+    let current = with(
+        fixture.run_now(77, "failure", &fixture.head),
+        json!({"workflowName": "SlowHistoryCI", "workflowDatabaseId": 7}),
+    );
+    fixture.write_state("history.json", &json!([current]).to_string());
+    fixture.write_state("history-down", "");
+    fixture.script_gh(
+        AUTH_OK,
+        "case \"$*\" in\n    *--workflow*) [ ! -f \"$state/history-down\" ] || exit 1; cat \"$state/history.json\" ;;\n    *) cat \"$state/runs.json\" ;; esac",
+    );
+
+    let first = fixture.ci_red();
+    only_item(&first, "90", "other CI results are preserved");
+    assert_eq!(first["degraded"][0]["subject"], "id:7", "{first}");
+
+    std::fs::remove_file(fixture.state.join("history-down")).unwrap();
+    let second = fixture.ci_red();
+    assert_healthy(&second, "recovered history");
+    assert!(
+        second
+            .items()
+            .iter()
+            .any(|item| item["refs"]["run_id"] == "77"),
+        "the retried history is shown: {second}"
+    );
+    assert_eq!(
+        fixture.count_calls("--workflow 7"),
+        2,
+        "{}",
+        fixture.calls()
+    );
+}
+
 fn ci_red_uses_workflow_run_order_when_created_at_ties() {
     let fixture = Fixture::new(true);
     let older = fixture.head.clone();
@@ -1226,7 +1264,7 @@ fn ci_red_wait_keeps_polling_when_provider_diagnostic_changes() {
         AUTH_OK,
         "\n    n=1\n    if [ -f \"$state/served\" ]; then\n      n=$(($(wc -l < \"$state/served\") + 1))\n    fi\n    marker=\"req-$n\"\n    printf '%s\\n' \"$marker\" >> \"$state/served\"\n    echo \"HTTP 503 Service Unavailable (request=$marker)\" >&2\n    exit 1",
     );
-    let outcome = wait_ci_red(&fixture, &token, &cursor, "6s");
+    let outcome = wait_ci_red(&fixture, &token, &cursor, "9s");
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::TimedOut,
@@ -1723,6 +1761,7 @@ crate::scenario_table!(
     ci_red_survives_a_pending_run_on_a_newer_base_head,
     ci_red_degrades_when_full_page_omits_pending_workflow_history,
     ci_red_recovers_filtered_workflow_history,
+    ci_red_retries_history_after_a_failed_request,
     ci_red_uses_workflow_run_order_when_created_at_ties,
     ci_red_keeps_same_named_workflows_apart,
     ci_red_keeps_id_workflow_apart_from_name_spelling_its_key,

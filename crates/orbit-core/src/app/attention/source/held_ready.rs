@@ -165,7 +165,7 @@ fn held_ready_next(subject: &Subject<'_>, recorded: bool) -> AttentionNext {
                 "orbit --workspace '{workspace}' task update {id} \
                  --hold-reason '<reason>' --hold-until '<until>'"
             ),
-            needs: vec!["reason".into(), "until".into()],
+            needs: vec!["hold.reason".into(), "hold.until".into()],
             also: Vec::new(),
         });
     }
