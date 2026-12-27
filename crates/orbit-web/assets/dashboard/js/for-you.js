@@ -62,6 +62,7 @@ import {
 import { closingNode } from './for-you-closing.js';
 import { onDrainRead } from './operations-drain.js';
 import { onBannerPaint } from './notices.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -752,6 +753,9 @@ export function wireForYouPanel() {
   };
   onDrainRead(repaintOnScreen);
   onBannerPaint(repaintOnScreen);
+  if (typeof window.matchMedia === "function") {
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", repaintOnScreen);
+  }
   $("for-you-refresh")?.addEventListener("click", () => { void refreshForYou(); });
   onAttentionRead(({ redraw }) => {
     if (redraw) redraws += 1;

@@ -104,7 +104,7 @@ function incidentNode(read) {
   if (!found.length) return line("No open incident.");
   const count = found.length === 1 ? "1 open incident" : `${found.length} open incidents`;
   const title = found.length === 1 ? String(found[0].reason || "").trim() : "";
-  const banner = document.querySelector("#notice-banner:not([hidden]) .notice-banner-title");
+  const banner = document.querySelector("#notice-banner:not([hidden]) .notice-incident .notice-banner-title");
   const named = title && !(isSmallViewport() && banner?.textContent.trim() === title);
   const words = `${whole ? count : `At least ${count}`}${named ? `: ${title}` : "."}`;
   return line(words, found.length === 1 ? found[0] : null);
