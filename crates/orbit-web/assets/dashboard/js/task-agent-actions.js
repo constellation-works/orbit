@@ -197,7 +197,7 @@ async function runAgentAction(spec, task, detail, btnNode, context) {
     result = await submitTaskAgentAction(detail, btnNode, requestPath, {});
   } catch (error) {
     if (!visit.isCurrent()) return;
-    const message = `${spec.failure}: ${error.message || String(error)}`;
+    const message = writeFailureText(error, `${spec.failure}: ${error.message || String(error)}`);
     spec.refusals.set(key, message);
     rerender(context);
     expireRemembered(spec.refusals, key, message, spec.refusalMs, visit, context);
