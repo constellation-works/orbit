@@ -7,101 +7,63 @@ failing, so a syntax error there stays silent until someone notices red on
 the branch tip (a trailing `generation_root::` once disabled it for every
 merge).
 
-The npm smoke step must download the MCP publisher only at its reviewed version
-and digest, and must verify the archive before it extracts anything. The
-reviewed pin and those rules are checked here too.
+The npm smoke step that downloads the MCP publisher, pins and digest check
+included, must be the reviewed copy in `smoke-publisher-step.sh` exactly.
 
 PyYAML is required under GitHub Actions; a local run without it warns and
 skips, mirroring the soft-presence of the other optional guardrail tools.
 """
 
 from pathlib import Path
+import difflib
 import os
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SMOKE_WORKFLOW = "smoke-npm-install.yml"
 PUBLISHER_STEP = "Download and verify the pinned MCP publisher"
-# The reviewed MCP publisher: its release and the SHA-256 of each archive the
-# smoke step may download. Bumping the publisher is a reviewed change here.
-PUBLISHER_VERSION = "v1.8.1"
-PUBLISHER_DIGESTS = {
-    "linux_amd64": "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc",
-    "darwin_arm64": "e45e520892460732a4bdf37255576415d4a53ec171f8b913faf15bb1aef7cb77",
-}
-# Each uname pair maps to its digest key and archive name in the step's case arms.
-PUBLISHER_ARMS = {
-    "Linux:x86_64": ("linux_amd64", "mcp-publisher_linux_amd64.tar.gz"),
-    "Darwin:arm64": ("darwin_arm64", "mcp-publisher_darwin_arm64.tar.gz"),
-}
-PUBLISHER_URL = ('publisher_url="https://github.com/modelcontextprotocol/registry/'
-                 'releases/download/${publisher_version}/${publisher_asset}"')
-VERIFY = 'verify_sha256 "$archive" "$publisher_sha256"'
+# The reviewed run script of that step. Changing the step, a publisher bump
+# included, means changing this file in the same reviewed diff.
+PUBLISHER_COPY = Path(__file__).with_name("smoke-publisher-step.sh")
+# The keys the reviewed workflow has around that step. Another one, such as `env`,
+# `defaults` or `container`, can change what the step does without changing its
+# text, so each set must match exactly. PyYAML reads the `on:` key as True.
+WORKFLOW_KEYS = {"name", True, "permissions", "jobs"}
+JOB_KEYS = {"name", "runs-on", "strategy", "steps"}
+STEP_KEYS = {"name", "shell", "run"}
 
 
-def case_arm(commands, label):
-    """The command lines of one `case` arm, from its `label)` line up to `;;`."""
-    body = []
-    inside = False
-    for line in commands:
-        if inside:
-            if line == ";;":
-                break
-            body.append(line)
-        elif line == f"{label})":
-            inside = True
-    return body
-
-
-def check_publisher_pin(relative, document):
-    """Return the errors of the smoke step's MCP publisher pin; none when it holds."""
+def check_publisher_step(relative, document):
+    """Return how the smoke step that downloads the MCP publisher differs from its review."""
     smoke = document["jobs"].get("smoke")
-    steps = smoke.get("steps") if isinstance(smoke, dict) else None
-    step = next((item for item in steps or []
-                 if isinstance(item, dict) and item.get("name") == PUBLISHER_STEP), None)
-    script = step.get("run") if step else None
-    if not isinstance(script, str):
-        return [f"{relative}: job smoke needs a step named `{PUBLISHER_STEP}` with a run "
-                "script; the MCP publisher is downloaded only there"]
-    # A comment is never a command, so a disabled check cannot satisfy a rule.
-    commands = [line.strip() for line in script.splitlines()
-                if line.strip() and not line.strip().startswith("#")]
+    smoke = smoke if isinstance(smoke, dict) else {}
+    steps = [item for item in smoke.get("steps") or []
+             if isinstance(item, dict) and item.get("name") == PUBLISHER_STEP]
+    if len(steps) != 1:
+        return [f"{relative}: job smoke needs exactly one step named `{PUBLISHER_STEP}`; "
+                "the MCP publisher is downloaded only there"]
+    step = steps[0]
     errors = []
-
-    def require(ok, problem):
-        if not ok:
-            errors.append(f"{relative}: {PUBLISHER_STEP}: {problem}")
-
-    pins = {"publisher_version": PUBLISHER_VERSION,
-            **{f"{key}_sha256": digest for key, digest in PUBLISHER_DIGESTS.items()}}
-    for name, value in pins.items():
-        assignments = [line for line in commands if line.startswith(f"{name}=")]
-        require(assignments == [f'{name}="{value}"'],
-                f'`{name}` must be assigned once, to the reviewed value "{value}"')
-    for uname, (key, asset) in PUBLISHER_ARMS.items():
-        arm = case_arm(commands, uname)
-        require(f'publisher_asset="{asset}"' in arm and f'publisher_sha256="${key}_sha256"' in arm,
-                f"the `{uname})` arm must select {asset} and its reviewed {key}_sha256")
-
-    require(PUBLISHER_URL in commands,
-            "the download URL must be built from `publisher_version` and `publisher_asset`")
-    download = next((i for i, line in enumerate(commands)
-                     if line.startswith('"$publisher_url"') and line.endswith('--output "$archive"')),
-                    None)
-    require(download is not None,
-            'the archive must be fetched from "$publisher_url" into "$archive"')
-    verify = [i for i, line in enumerate(commands) if line == VERIFY]
-    extract = [i for i, line in enumerate(commands)
-               if line.startswith("tar ") and '"$archive"' in line]
-    require(bool(verify), f"the download must be checked with `{VERIFY}`")
-    require(bool(extract), 'mcp-publisher must be extracted from "$archive"')
-    if verify and download is not None:
-        require(verify[0] > download, "the archive must be verified after it is downloaded")
-    if verify and extract:
-        require(extract[0] > verify[0],
-                "the archive must not be extracted before the digest check has passed")
+    for scope, mapping, keys in (("the workflow", document, WORKFLOW_KEYS),
+                                 ("job smoke", smoke, JOB_KEYS),
+                                 ("the step", step, STEP_KEYS)):
+        differences = sorted(
+            [f"unexpected `{key}`" for key in set(mapping) - keys]
+            + [f"missing `{'on' if key is True else key}`" for key in keys - set(mapping)])
+        if differences:
+            errors.append(f"{relative}: {scope} must hold the reviewed keys only: "
+                          + ", ".join(differences))
+    if step.get("shell") != "bash":
+        errors.append(f"{relative}: {PUBLISHER_STEP}: the step must set `shell: bash`")
+    reviewed = PUBLISHER_COPY.read_text(encoding="utf-8")
+    script = str(step.get("run", ""))
+    if script != reviewed:
+        diff = "\n".join(difflib.unified_diff(
+            reviewed.splitlines(), script.splitlines(), PUBLISHER_COPY.name,
+            "workflow step", n=0, lineterm=""))
+        errors.append(f"{relative}: {PUBLISHER_STEP}: the run script differs from "
+                      f"scripts/ci/{PUBLISHER_COPY.name}; a reviewed change edits both\n{diff}")
     return errors
 
 
@@ -135,7 +97,7 @@ def main() -> int:
             errors.append(f"{relative}: a workflow must be a mapping with a `jobs` mapping")
             continue
         if path.name == SMOKE_WORKFLOW:
-            errors.extend(check_publisher_pin(relative, document))
+            errors.extend(check_publisher_step(relative, document))
         # Tag-derived metadata must enter Bash as environment data. GitHub
         # expressions in script source are substituted before Bash parses it.
         jobs = document["jobs"]

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
 from guard_scratch import SCRATCH_ROOT
@@ -1177,39 +1178,15 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class SmokeNpmPublisherPinTests(unittest.TestCase):
-    """The static guard holds the smoke step to the reviewed publisher pin and verify-first order."""
-
-    # (label, pattern, replacement, expected stderr fragment); each pattern must match once.
-    MUTATIONS = (
-        ("reviewed version replaced", r'(publisher_version=)"v1\.8\.1"', r'\1"v1.8.2"',
-         "`publisher_version` must be assigned once"),
-        ("linux digest replaced", r'(linux_amd64_sha256=)"[0-9a-f]{64}"', r'\1"' + "0" * 64 + '"',
-         "`linux_amd64_sha256` must be assigned once"),
-        ("darwin digest removed", r'\n *darwin_arm64_sha256="[0-9a-f]{64}"', "",
-         "`darwin_arm64_sha256` must be assigned once"),
-        ("download URL with a literal version", r'releases/download/\$\{publisher_version\}/',
-         "releases/download/v1.8.2/", "the download URL must be built from"),
-        ("publisher archive never verified", r'^ *verify_sha256 "\$archive" "\$publisher_sha256"\n',
-         "", "must be checked with"),
-        ("verification only in a comment", r'^( *)verify_sha256 "\$archive" "\$publisher_sha256"$',
-         r'\1# verify_sha256 "$archive" "$publisher_sha256"', "must be checked with"),
-        ("verification failure ignored", r'(verify_sha256 "\$archive" "\$publisher_sha256")$',
-         r"\1 || true", "must be checked with"),
-        ("extraction before verification",
-         r'(^ *verify_sha256 "\$archive" "\$publisher_sha256"\n)( *tar xzf "\$archive" mcp-publisher\n)',
-         r"\2\1", "must not be extracted before the digest check has passed"),
-        ("darwin arm checks the linux digest", r'publisher_sha256="\$darwin_arm64_sha256"',
-         'publisher_sha256="$linux_amd64_sha256"', "the `Darwin:arm64)` arm must select"),
-        ("pinned step renamed away", r"name: Download and verify the pinned MCP publisher",
-         "name: Download MCP publisher", "needs a step named"),
-    )
+    """The smoke step stays its reviewed copy, and that copy extracts only the pinned archive."""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-publisher-pin-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
-        shutil.copy2(ROOT / "scripts/ci/check-workflow-yaml.py", self.root / "scripts/ci")
+        for name in ("check-workflow-yaml.py", "smoke-publisher-step.sh"):
+            shutil.copy2(ROOT / "scripts/ci" / name, self.root / "scripts/ci")
         (self.root / ".github/workflows").mkdir(parents=True)
         self.workflow = self.root / ".github/workflows" / SMOKE_WORKFLOW.name
         self.text = SMOKE_WORKFLOW.read_text()
@@ -1221,18 +1198,56 @@ class SmokeNpmPublisherPinTests(unittest.TestCase):
             step="check-workflow-yaml", cwd=self.root, env=dict(os.environ),
             text=True, capture_output=True)
 
-    def test_reviewed_pin_passes(self):
+    def test_reviewed_step_passes(self):
         result = self.run_guard(self.text)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_each_unpinned_or_unverified_form_fails(self):
-        for label, pattern, replacement, expected in self.MUTATIONS:
+    def test_changed_line_or_added_key_fails(self):
+        step = "pinned MCP publisher\n        shell: bash\n"
+        for label, old, new, expected in (
+            ("one changed line", " --tlsv1.2", "", "differs from scripts/ci/"),
+            ("step env", step, step + "        env:\n          BASH_ENV: x\n", "the step must hold the reviewed keys only: unexpected `env`"),
+            ("workflow ENV", "\njobs:\n", "\nENV:\n  BASH_ENV: x\njobs:\n", "unexpected `ENV`"),
+            ("workflow defaults", "\njobs:\n", "\ndefaults:\n  run:\n    working-directory: x\njobs:\n",
+             "unexpected `defaults`"),
+            ("job container", "    strategy:\n", "    container: x\n    strategy:\n",
+             "unexpected `container`"),
+        ):
             with self.subTest(label):
-                mutated, count = re.subn(pattern, replacement, self.text, flags=re.M)
-                self.assertEqual(count, 1, f"mutation did not apply: {label}")
-                result = self.run_guard(mutated)
+                self.assertEqual(self.text.count(old), 1, label)
+                result = self.run_guard(self.text.replace(old, new))
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn(expected, result.stderr)
+
+    def test_reviewed_copy_extracts_only_the_pinned_archive(self):
+        # The comparison fixes the text, not what it does: run it, curl and uname stubbed.
+        bins = self.root / "bin"
+        bins.mkdir()
+        for name, body in (
+            ("curl", 'while [ "$1" != --output ]; do shift; done; cp "$ARCHIVE" "$2"'),
+            ("uname", 'case "$1" in -s) echo "$SYSNAME" ;; *) echo "$MACHINE" ;; esac'),
+        ):
+            (bins / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bins / name).chmod(0o700)
+        archive = self.root / "publisher.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.addfile(tarfile.TarInfo("mcp-publisher"))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        reviewed = (self.root / "scripts/ci/smoke-publisher-step.sh").read_text()
+        for sysname, machine, key in (("Linux", "x86_64", "linux_amd64"),
+                                      ("Darwin", "arm64", "darwin_arm64")):
+            pinned, count = re.subn(rf'({key}_sha256=")[0-9a-f]+', rf"\g<1>{digest}", reviewed)
+            self.assertEqual(count, 1, key)
+            for script, extracts in ((pinned, True), (reviewed, False)):
+                with self.subTest(platform=sysname, extracts=extracts):
+                    work = Path(tempfile.mkdtemp(dir=self.root))
+                    result = self_test_hang.run(
+                        ["bash", "-c", script], step="smoke publisher step", cwd=work,
+                        env={"PATH": f"{bins}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(work),
+                             "SYSNAME": sysname, "MACHINE": machine, "ARCHIVE": str(archive)},
+                        text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, extracts, result.stderr)
+                    self.assertEqual((work / "mcp-publisher").exists(), extracts)
 
 
 if __name__ == "__main__":

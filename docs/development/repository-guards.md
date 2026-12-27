@@ -26,6 +26,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - [Unused dependencies](#unused-dependencies)
 - [Portability guards](#portability-guards)
 - [CodeQL production paths](#codeql-production-paths)
+- [Workflow YAML and the npm smoke publisher step](#workflow-yaml-and-the-npm-smoke-publisher-step)
 - [Verified downloads in Linux CI](#verified-downloads-in-linux-ci)
 - [Where guard scripts live](#where-guard-scripts-live)
 
@@ -37,6 +38,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - test shell waits and test child runners;
 - dependency direction, including its shared clean fixture layout;
 - self-test registration and orphan modules;
+- workflow YAML parsing, the Homebrew shell-injection check and the npm smoke publisher step (`scripts/ci/check-workflow-yaml.py`);
 - vendored standards integrity (`docs/standards/check.sh`);
 - doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
 - the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`);
@@ -507,6 +509,10 @@ The checker also recognizes composite gates:
 These rules apply recursively to nested gates. Declarations inside a test-only module inherit its proof.
 
 Unsupported gates and unrecognized module layouts fail closed. In those cases, use a filename that CodeQL includes.
+
+## Workflow YAML and the npm smoke publisher step
+
+[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) parses every workflow. It also compares the step in `smoke-npm-install.yml` that downloads, verifies and extracts the MCP publisher with its reviewed copy, [smoke-publisher-step.sh](../../scripts/ci/smoke-publisher-step.sh), and refuses any difference or a shell other than `bash`. The keys of the workflow, of job `smoke` and of the step must each be exactly the reviewed set, so an added `env`, `defaults` or `container` fails by name. A publisher bump edits the workflow and the copy together.
 
 ## Verified downloads in Linux CI
 
