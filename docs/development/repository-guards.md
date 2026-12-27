@@ -511,7 +511,7 @@ Unsupported gates and unrecognized module layouts fail closed. In those cases, u
 
 ## Workflow YAML and the npm smoke publisher step
 
-[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) parses every workflow. It also compares the step in `smoke-npm-install.yml` that downloads, verifies and extracts the MCP publisher with its reviewed copy, [smoke-publisher-step.sh](../../scripts/ci/smoke-publisher-step.sh), and refuses any difference, a shell other than `bash`, another step key, or `env` on the step, its job or the workflow. A publisher bump edits the workflow and the copy together.
+[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) parses every workflow. It also compares the step in `smoke-npm-install.yml` that downloads, verifies and extracts the MCP publisher with its reviewed copy, [smoke-publisher-step.sh](../../scripts/ci/smoke-publisher-step.sh), and refuses any difference or a shell other than `bash`. The keys of the workflow, of job `smoke` and of the step must each be exactly the reviewed set, so an added `env`, `defaults` or `container` fails by name. A publisher bump edits the workflow and the copy together.
 
 ## Verified downloads in Linux CI
 

@@ -1202,14 +1202,16 @@ class SmokeNpmPublisherPinTests(unittest.TestCase):
         result = self.run_guard(self.text)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_changed_line_or_added_env_fails(self):
+    def test_changed_line_or_added_key_fails(self):
         step = "pinned MCP publisher\n        shell: bash\n"
         for label, old, new, expected in (
             ("one changed line", " --tlsv1.2", "", "differs from scripts/ci/"),
-            ("step env", step, step + "        env:\n          BASH_ENV: x\n", "the step sets `env`"),
-            ("job env", "    strategy:\n", "    env:\n      BASH_ENV: x\n    strategy:\n",
-             "job smoke sets `env`"),
-            ("workflow env", "\njobs:\n", "\nenv:\n  BASH_ENV: x\njobs:\n", "the workflow sets `env`"),
+            ("step env", step, step + "        env:\n          BASH_ENV: x\n", "the step must hold the reviewed keys only: unexpected `env`"),
+            ("workflow ENV", "\njobs:\n", "\nENV:\n  BASH_ENV: x\njobs:\n", "unexpected `ENV`"),
+            ("workflow defaults", "\njobs:\n", "\ndefaults:\n  run:\n    working-directory: x\njobs:\n",
+             "unexpected `defaults`"),
+            ("job container", "    strategy:\n", "    container: x\n    strategy:\n",
+             "unexpected `container`"),
         ):
             with self.subTest(label):
                 self.assertEqual(self.text.count(old), 1, label)

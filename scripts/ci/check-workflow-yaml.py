@@ -26,6 +26,12 @@ PUBLISHER_STEP = "Download and verify the pinned MCP publisher"
 # The reviewed run script of that step. Changing the step, a publisher bump
 # included, means changing this file in the same reviewed diff.
 PUBLISHER_COPY = Path(__file__).with_name("smoke-publisher-step.sh")
+# The keys the reviewed workflow has around that step. Another one, such as `env`,
+# `defaults` or `container`, can change what the step does without changing its
+# text, so each set must match exactly. PyYAML reads the `on:` key as True.
+WORKFLOW_KEYS = {"name", True, "permissions", "jobs"}
+JOB_KEYS = {"name", "runs-on", "strategy", "steps"}
+STEP_KEYS = {"name", "shell", "run"}
 
 
 def check_publisher_step(relative, document):
@@ -38,15 +44,18 @@ def check_publisher_step(relative, document):
         return [f"{relative}: job smoke needs exactly one step named `{PUBLISHER_STEP}`; "
                 "the MCP publisher is downloaded only there"]
     step = steps[0]
-    # A variable such as BASH_ENV changes what the step does without changing its
-    # text. The reviewed workflow sets none that reaches it.
-    errors = [f"{relative}: {scope} sets `env`, which would reach {PUBLISHER_STEP}"
-              for scope, mapping in (("the workflow", document), ("job smoke", smoke),
-                                     ("the step", step))
-              if "env" in mapping]
-    if step.get("shell") != "bash" or set(step) - {"name", "shell", "run", "env"}:
-        errors.append(f"{relative}: {PUBLISHER_STEP}: the step holds `shell: bash` and `run`, "
-                      "and no other key")
+    errors = []
+    for scope, mapping, keys in (("the workflow", document, WORKFLOW_KEYS),
+                                 ("job smoke", smoke, JOB_KEYS),
+                                 ("the step", step, STEP_KEYS)):
+        differences = sorted(
+            [f"unexpected `{key}`" for key in set(mapping) - keys]
+            + [f"missing `{'on' if key is True else key}`" for key in keys - set(mapping)])
+        if differences:
+            errors.append(f"{relative}: {scope} must hold the reviewed keys only: "
+                          + ", ".join(differences))
+    if step.get("shell") != "bash":
+        errors.append(f"{relative}: {PUBLISHER_STEP}: the step must set `shell: bash`")
     reviewed = PUBLISHER_COPY.read_text(encoding="utf-8")
     script = str(step.get("run", ""))
     if script != reviewed:
