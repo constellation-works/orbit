@@ -866,31 +866,19 @@ fn open_existing_store_read_only_returns_lock_busy_on_exclusive_lock() {
 /// database created through the public open path is owner-only under a
 /// permissive umask, and so are its WAL and SHM sidecars and the parent
 /// directories the open created. The umask is process-wide, so the test runs
-/// in a re-executed child that is the only test in its process.
+/// in a dedicated ignored child that is the only test in its process.
 #[cfg(unix)]
 #[test]
 fn new_database_is_owner_only_under_permissive_umask() {
+    crate::run_isolated_test("sqlite::new_database_is_owner_only_under_permissive_umask_child");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "re-executed in an isolated process so umask(0) cannot leak to sibling tests"]
+fn new_database_is_owner_only_under_permissive_umask_child() {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-
-    const TEST: &str = "sqlite::new_database_is_owner_only_under_permissive_umask";
-    const CHILD_ENV: &str = "ORBIT_PRIVATE_SQLITE_UMASK_CHILD";
-    if std::env::var_os(CHILD_ENV).is_none() {
-        let output_dir = tempfile::tempdir().expect("isolated test output");
-        let mut command =
-            std::process::Command::new(std::env::current_exe().expect("test executable"));
-        command
-            .args(["--exact", TEST, "--nocapture"])
-            .env(CHILD_ENV, "1");
-        let output = orbit_common::test_env::run_child_test(&mut command, TEST, output_dir.path());
-        orbit_common::test_env::assert_child_test_passed(
-            TEST,
-            output.status,
-            output.stdout,
-            output.stderr,
-        );
-        return;
-    }
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)
