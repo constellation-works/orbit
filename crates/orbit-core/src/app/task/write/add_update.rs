@@ -355,9 +355,13 @@ pub(in crate::app::task) fn update(
                     )));
                 }
             }
-            let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
-                task::pilot::resident_promotion_assessment(runtime, task)
-            })?;
+            let audit = ticket.task_update_audit(
+                runtime.stored(),
+                &current,
+                status,
+                tags.as_deref(),
+                &|task| task::pilot::resident_promotion_assessment(runtime, task),
+            )?;
             if let Some(audit) = audit {
                 reject_fields_for_approval_transition(input)?;
                 let response_fields = write_response_fields(input)?;

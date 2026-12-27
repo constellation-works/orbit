@@ -120,7 +120,7 @@ pub(crate) use blockers::{
     normalize_pilot_self_blockers, pilot_blocker_task_ids, pilot_dependency_closure,
 };
 pub(crate) use drain_promotion::{
-    ExplicitAssessmentReuse, approval_disqualification, approval_note, approved_by_drain,
+    ExplicitAssessmentReuse, approval_note, approval_readiness_gap, approved_by_drain,
     classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
     promote_reusable_assessment,
 };
@@ -135,11 +135,11 @@ pub(crate) use post_deploy::{PostDeployRequirement, pilot_post_deploy};
 pub(crate) use prepare::prepare;
 pub use promotion::task_pilot_warning_findings;
 pub(crate) use promotion::{
-    DECISION_PENDING, FOOTPRINT_UNRESOLVED, HeldPilotWarnings, PILOT_HOLD_CLEARANCE_SUMMARY,
-    PromotionFindings, auto_approval_hold_classification, auto_approval_opted_out,
-    held_pilot_warnings, observe_held_pilot_warnings, observe_task_pilot_warning_findings,
-    promotion_findings, recommendation_has_evidence, resident_promotion_assessment,
-    warning_hold_findings,
+    APPROVAL_HOLD_TAG, DECISION_PENDING, FOOTPRINT_UNRESOLVED, HeldPilotWarnings,
+    PILOT_HOLD_CLEARANCE_SUMMARY, PromotionFindings, auto_approval_hold, configured_hold_tag,
+    drops_auto_approval_hold, held_pilot_warnings, observe_held_pilot_warnings,
+    observe_task_pilot_warning_findings, promotion_findings, recommendation_has_evidence,
+    resident_promotion_assessment, warning_hold_findings,
 };
 pub(crate) use request::PilotRequestMode;
 pub use request::{

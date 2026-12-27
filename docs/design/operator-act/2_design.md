@@ -360,6 +360,9 @@ approvers could approve each other into anything.
    credential key (plus retired `consensus.*` keys), answering a `resident_authority` request.
    The floor also covers `acts.*`, script grants, the apply-tool allowlist, channel registration
    and plugin install and enable.
+   So is an `orbit.task.update` that moves a proposal held by `no-drain`, `no-auto-approve` or a
+   tag in `workflow.approval_hold_tags` out of `proposed`, or takes that tag off. The task is read
+   at the raise and again when a council's ballots would approve the act.
 2. **A machine approval is never a person's.** Its writer is an automation actor. A guard that
    asks for a human resolution refuses it, so the act fails with that guard's own refusal.
 3. **Nobody approves their own act** (§6).

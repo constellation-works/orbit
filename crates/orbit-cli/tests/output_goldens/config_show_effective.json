@@ -630,6 +630,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "workflow.approval_hold_tags": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "workflow.auto_effort.bands": {
       "scope": "built-in",
       "state": "default",

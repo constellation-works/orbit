@@ -8,7 +8,6 @@ use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilin
 use crate::runtime::Base;
 
 /// Adapter binding [`TaskSweepFilingPort`] to CI-sweep admission.
-#[expect(dead_code, reason = "admission decides from its request alone")]
 pub(crate) struct TaskPort<'a>(pub(crate) &'a Base);
 
 impl TaskSweepFilingPort for TaskPort<'_> {
@@ -16,7 +15,7 @@ impl TaskSweepFilingPort for TaskPort<'_> {
         &self,
         request: CiSweepAdmissionRequest<'_>,
     ) -> Result<CiSweepAdmission, DispatchError> {
-        admission::assess_ci_sweep_admission(request)
+        admission::assess_ci_sweep_admission(request, self.0.approval_hold_tags())
     }
 
     fn ci_sweep_piloted_elsewhere(
