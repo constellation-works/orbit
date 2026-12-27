@@ -3,9 +3,11 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
-    self, DecisionListProfile, DecisionListQuery, MERGE_SETTLEMENT_REFUSED_EVENT,
-    MergeSettlementRefusal, MergeSettlementRefusalCode,
+    self, Command, DashboardAction, DashboardWrite, DecisionListProfile, DecisionListQuery,
+    MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
 };
+use orbit_core::app::{DashboardOrigin, Session};
+use orbit_core::composition::core_for_session;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, HandoffLandingPullRequest, LeasePullRequest, MergedPullRequest,
@@ -223,6 +225,35 @@ fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, Orbit
         "human:owner".into(),
         Some("cli".into()),
     )
+}
+
+/// The dashboard's landing answer, from a session that holds the operator
+/// capability when `operator` is set.
+fn press_land(
+    f: &Fixture,
+    request: &DecisionRequest,
+    operator: bool,
+) -> Result<DecisionRequest, OrbitError> {
+    task::exec(
+        &core_for_session(f.runtime.clone(), Session::new(operator)),
+        Command::dashboard(DashboardWrite {
+            verb: "decision_answer",
+            target_id: None,
+            caller: None,
+            role: Some("human:owner".into()),
+            model: None,
+            detail: json!({"decision_id": request.id, "answer": "land"}),
+            origin: DashboardOrigin::default(),
+            action: DashboardAction::AnswerDecision {
+                id: request.id.clone(),
+                answer: "land".into(),
+                note: None,
+                author: "human:owner".into(),
+            },
+        }),
+    )
+    .and_then(|outcome| outcome.into_decision_request())
+    .map(|request| *request)
 }
 
 fn decision(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
@@ -471,6 +502,25 @@ fn green_landing() -> (Fixture, Forge, DecisionRequest) {
 }
 
 /// A second operator's requeue, the plain approval option `2`.
+fn a_dashboard_lands_a_handoff_with_the_operator_session() {
+    let (f, forge, request) = green_landing();
+    let baseline = snapshot(&f);
+    let refused = press_land(&f, &request, false).expect_err("the session is not the operator's");
+    assert!(
+        matches!(&refused, OrbitError::AuthorizationDenied(denial)
+            if denial.operation.id == "decision.answer"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&f), baseline);
+    assert_eq!(decision(&f, &request).state, DecisionRequestState::Open);
+    assert_eq!(forge.merges(), 0);
+
+    let answered = press_land(&f, &request, true).unwrap();
+    assert_eq!(answered.state, DecisionRequestState::Answered);
+    assert_eq!(forge.merges(), 1);
+    assert_status(&f, TaskStatus::Done, "the operator lands");
+}
+
 fn competing_requeue(f: &Fixture, request: &DecisionRequest) -> impl FnOnce() + 'static {
     let runtime =
         orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::human("human:other"));
@@ -1911,6 +1961,7 @@ crate::scenario_table!(
     a_resolved_conflict_settles_only_on_a_verified_successor_or_bound_review,
     a_stopped_completion_settles_only_on_a_provable_merged_head,
     owner_lands_green_handoff_and_refusals_change_nothing,
+    a_dashboard_lands_a_handoff_with_the_operator_session,
     a_change_before_the_decision_merge_refuses_the_landing,
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,

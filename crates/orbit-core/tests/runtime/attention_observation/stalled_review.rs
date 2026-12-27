@@ -381,7 +381,7 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
-        Some("codex".into()),
+        None,
         None,
     )
     .unwrap();

@@ -4,7 +4,7 @@ mod artifact_health;
 mod authorization;
 mod auto_task_crud;
 mod auto_task_scheduler;
-mod callback;
+pub(super) mod callback;
 #[cfg(unix)]
 mod cancel_identity;
 mod clock_settings;

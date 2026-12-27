@@ -2132,11 +2132,17 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
             name,
         );
     }
-    assert_refused(
-        task::approve_task_screened(runtime, &held.id, None, None, Some("codex".into()), None)
-            .map(drop),
-        "approve",
-    );
+    // A caller that names nobody is no operator until its surface proves it.
+    for agent in [Some("codex".to_string()), None] {
+        let identity = task::TaskUpdateIdentity {
+            agent,
+            ..Default::default()
+        };
+        assert_refused(
+            task::approve_task_screened(runtime, &held.id, None, None, identity).map(drop),
+            "approve",
+        );
+    }
     let stored = task::get_task(runtime.stored(), &held.id).expect("task");
     assert_eq!(stored.status, TaskStatus::Proposed);
 
@@ -2195,8 +2201,17 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
         TaskStatus::Backlog
     );
     let untagged = qualifying_task(runtime);
-    let approved = task::approve_task_screened(runtime, &untagged.id, None, None, None, None)
-        .expect("operator approves a task with no hold");
+    let approved = task::approve_task_screened(
+        runtime,
+        &untagged.id,
+        None,
+        None,
+        task::TaskUpdateIdentity {
+            operator: true,
+            ..Default::default()
+        },
+    )
+    .expect("operator approves a task with no hold");
     assert_eq!(
         task::get_task(runtime.stored(), &untagged.id)
             .expect("task")

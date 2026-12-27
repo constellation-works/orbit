@@ -2157,6 +2157,7 @@ input.field-editor-input {
   display: grid; justify-items: start; gap: var(--space-8);
   color: var(--fg-mute); font-size: var(--text-sm);
 }
+.decision-read-only { display: flex; align-items: center; gap: var(--space-6); color: var(--fg-mute); font-size: var(--text-sm); }
 .decision-pending .action-error { justify-self: stretch; margin: 0; font-family: var(--font-sans); }
 .decision-fields { display: grid; align-content: start; gap: var(--space-10); margin-top: var(--space-6); min-width: 0; }
 .decision-answer-refusal { display: grid; gap: var(--space-8); justify-items: start; margin: 0; }

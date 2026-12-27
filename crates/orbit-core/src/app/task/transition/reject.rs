@@ -4,6 +4,7 @@ use super::*;
 use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::TaskNoticePort;
+use crate::app::task::update::force_update_task_with_identity_and_note_applied;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -207,18 +208,33 @@ pub(crate) fn archive_task(rt: &Run, id: &str) -> Result<(), OrbitError> {
     .map(|_| ())
 }
 
-/// Archive a task in any status. A live local run must release the task
-/// first unless the operator requests `force`, which records a forced archive.
+/// A fixture's archive, as the operator.
+#[cfg(feature = "test-support")]
 pub fn archive_task_as_operator(rt: &Run, id: &str, force: bool) -> Result<(), OrbitError> {
+    let identity = task::TaskUpdateIdentity {
+        operator: true,
+        ..Default::default()
+    };
+    archive_task_with_identity(rt, id, force, identity)
+}
+
+/// Archive a task in any status. A live local run must release the task
+/// first unless an operator requests `force`, which records a forced archive.
+pub(in crate::app::task) fn archive_task_with_identity(
+    rt: &Run,
+    id: &str,
+    force: bool,
+    identity: task::TaskUpdateIdentity,
+) -> Result<(), OrbitError> {
     if force {
-        return task::force_update_task_with_identity(
+        return force_update_task_with_identity_and_note_applied(
             rt,
             id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Archived),
                 ..Default::default()
             },
-            None,
+            identity,
             None,
         )
         .map(|_| ());

@@ -48,7 +48,8 @@ pub(crate) use lifecycle::{
     is_operator_rescue_close, live_local_run_owning, live_local_run_owning_except,
     task_status_transition_allowed, task_status_transition_required_field,
 };
-pub use reject::{archive_task_as_operator, delete_task_guarded, reject_task};
+pub(in crate::app::task) use reject::archive_task_with_identity;
+pub use reject::{delete_task_guarded, reject_task};
 pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};
 pub(crate) use requeue::INFRA_BLOCK_CLEARED_EVENT;
 pub use requeue::InfraBlockedTask;
@@ -61,7 +62,7 @@ pub use start::start_task_with_identity_and_crew;
 #[cfg(feature = "test-support")]
 pub use approve::approve_task;
 #[cfg(feature = "test-support")]
-pub use reject::delete_task;
+pub use reject::{archive_task_as_operator, delete_task};
 #[cfg(feature = "test-support")]
 pub use start::start_task;
 

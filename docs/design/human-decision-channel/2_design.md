@@ -630,10 +630,9 @@ human writer, channel) instead of collapsing them into one misleading label.
 
 What this deliberately does not do: the channel cannot edit fields, move statuses
 beyond the answer's own meaning, answer a request that was never raised, or widen
-an answer set. `orbit.task.update` and `force_update_task_with_identity` stay
-exactly as closed to plugins and agents as they are today. The guard test the
-implementation must carry: an agent-envelope caller and an unregistered plugin
-caller submitting a well-formed answer to an open request are both refused, and a
+an answer set. `orbit.task.update` and a forced update stay exactly as closed
+to plugins and agents as they are today. The guard test the implementation must
+carry: an agent-envelope caller and an unregistered plugin caller submitting a well-formed answer to an open request are both refused, and a
 pilot hold so "answered" remains held.
 
 ## 4. Reply authentication
@@ -1296,10 +1295,14 @@ Answering a `plugin_request` uses the existing entry points and their checks unc
   (`crates/orbit-core/src/app/task/decision/answering/record/entry.rs`) refuses
   automation and `precedent` writers.
 - **Dashboard (`POST /api/decisions/{id}/answer`):** `answer_decision`
-  (`crates/orbit-web/src/api/decisions.rs`) must authorize `DecisionGate::PluginRequest`
-  through an operator session — matching `DecisionGate::ScriptGrant` and
-  `DecisionGate::ResidentAuthority` — because answering triggers an operator-ceiling
-  plugin tool call.
+  (`crates/orbit-web/src/api/decisions.rs`) takes an answer to any gate only from an
+  operator session (`orbit web serve --operator`), because the answer is recorded and
+  applied as the human's decision. Core refuses it before it writes anything.
+  `dashboard_answer_operation` (`crates/orbit-core/src/app/task/web.rs`) names the
+  governed operation each gate is judged and audited as: a script grant, a resident
+  write, a plugin page action or an act approval has its own; every other gate is
+  `decision.answer`. `GET /api/decisions/{id}` returns this session's right to answer as
+  `capabilities.decision_answer`, and the card disables its answers by it.
 - **Channel submission (`orbit.decision.submit`):** the §3.3 checks and §4 token checks
   run first. The channel store lock keeps registration and token checks valid
   until the answer is durable; it is released before post-commit effects run.

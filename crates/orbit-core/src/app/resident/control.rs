@@ -789,7 +789,7 @@ pub fn relay_to_resident(
     let message = serde_json::to_string(&record)
         .map_err(|error| OrbitError::Execution(format!("serialize relay: {error}")))?;
     ResidentComment::parse(&message).map_err(|error| invalid(error.to_string()))?;
-    task::update_task_with_identity(
+    task::update_task_for_process(
         rt,
         &task_id,
         TaskUpdateParams {

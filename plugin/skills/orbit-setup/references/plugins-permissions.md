@@ -171,7 +171,10 @@ grants no operator authority, filesystem access or callback permission. Activity
 allowlists and denials still apply; `required_tools` and allowlist membership grant no
 capability. Unmarked mutations still require operator/runner.
 
-`ORBIT_OPERATOR=1` and `--operator` keep their existing behavior.
+`ORBIT_OPERATOR=1` and `--operator` keep their existing behavior for your own calls. They
+do not reach a backend: when it calls an Orbit tool, that call is an agent's, even when you
+started the host from your terminal. A task update it sends cannot force a status, discard a
+candidate, answer a pilot hold or attach evidence as the operator.
 
 An installed plugin is code the user chose to run; say so when proposing one. The sandbox
 bounds what a backend reaches, not what it does within those bounds.

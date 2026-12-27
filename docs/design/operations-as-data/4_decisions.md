@@ -733,7 +733,7 @@ differences:
 **Task writes outcome ([ORB-15938]).** `add` and `update` execute through
 `run_tool`, and one core handler assembles their parameters on every surface.
 The operator command's options that MCP does not have travel in a hidden
-`cli_options` object that only a caller without an MCP session may send
+`cli_options` object that only the task command may send
 ([2_design.md §9](./2_design.md#phase-3b-task-writes-implemented)). Neither
 tool is governed anew. The Step 0 baseline ran 59 argv cases (every `add` and
 `update` flag, the environment identities and the refusals) and the audit

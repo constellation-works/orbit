@@ -34,6 +34,8 @@ mod recover;
 mod refresh;
 mod shift_handoff;
 mod standing_warn;
+#[cfg(unix)]
+mod task_write;
 mod wake_scope;
 mod warn_recheck;
 mod would_wake;

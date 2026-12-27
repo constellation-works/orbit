@@ -10,7 +10,7 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::support::Server;
-use super::support::{Fixture, isolated, json_ok};
+use super::support::{Fixture, error_code, isolated, json_ok};
 
 const WORKSPACE: &str = "?workspace=ws_http_fixture";
 
@@ -738,8 +738,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                 )
                 .expect("record the decision request");
 
-            // The person's own dashboard needs no `--operator` to answer.
-            let server = fixture.server(false);
+            let server = fixture.server(true);
             let listed = json_ok(server.get(&format!("/api/decisions{WORKSPACE}")));
             assert_eq!(listed["total"], 1, "{listed}");
             assert_eq!(listed["items"][0]["id"], request_id);
@@ -762,6 +761,41 @@ fn dashboard_answers_a_decision_request_as_human() {
             let detail = json_ok(server.get(&format!("/api/tasks/{id}{WORKSPACE}")));
             assert_eq!(detail["open_decisions"][0]["id"], request_id, "{detail}");
             assert_eq!(detail["open_decisions"][0]["gate"], "block_triage");
+
+            // Answering is the operator session's: the read says so to each
+            // session, and the write is refused without it.
+            let may_answer = |server: &Server| {
+                let shown = json_ok(server.get(&format!("/api/decisions/{request_id}{WORKSPACE}")));
+                shown["capabilities"]["decision_answer"].clone()
+            };
+            assert_eq!(
+                may_answer(&server),
+                json!({"authorized": true, "reason": null})
+            );
+            let plain = fixture.server(false);
+            let withheld = may_answer(&plain);
+            assert_eq!(withheld["authorized"], false, "{withheld}");
+            assert!(
+                withheld["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("orbit web serve --operator"),
+                "{withheld}"
+            );
+            let denied = error_code(
+                plain.send(
+                    "POST",
+                    &format!("/api/decisions/{request_id}/answer{WORKSPACE}"),
+                    json!({"answer": "1"}),
+                ),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(denied["operation"], "decision.answer", "{denied}");
+            let unchanged = json_ok(plain.get(&format!("/api/tasks/{id}{WORKSPACE}")));
+            for field in ["status", "comments", "history", "open_decisions"] {
+                assert_eq!(unchanged[field], detail[field], "{field} is as it was");
+            }
 
             let answered = json_ok(server.send(
                 "POST",

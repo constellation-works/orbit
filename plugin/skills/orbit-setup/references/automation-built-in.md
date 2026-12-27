@@ -86,8 +86,8 @@ What that leaves, final recovery escalates or decides:
   `change_crew`, `split`, `reject`, `archive`). An option with neither rewrite
   nor action, or with an unknown action, is refused.
 
-A human answers from the dashboard, `orbit decision answer` or the decision
-channel. In one operation the answer records a comment naming option and note,
+A human answers from a dashboard with an operator session, `orbit decision
+answer` or the decision channel. In one operation the answer records a comment naming option and note,
 applies the rewrite, runs the action, moves the task out of `blocked` and closes
 the request. An answer attributed to an agent or other automation is refused.
 

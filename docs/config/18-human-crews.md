@@ -49,9 +49,14 @@ CLI or the dashboard rather than an agent.
   task.
 - For example, it can go from `proposed` straight to `done`. No plan, review, completion
   evidence or `--force` is needed, and a note is optional.
-- An agent-attributed `orbit.task.update`, one that passes `model`, cannot move the task
-  to `done`. `orbit.task.update` and MCP keep the normal lifecycle on the same task, so
-  assigning a human crew never lets an agent skip review.
+- Orbit counts a write as yours when it comes from your own terminal, from a command with
+  `ORBIT_OPERATOR=1`, or from a dashboard with an operator session
+  (`orbit web serve --operator`).
+- Any other caller cannot move the task to `done`, by a status or by an approval. That is an
+  agent, a plugin, a dashboard without an operator session, or a script that says nothing
+  about who runs it.
+- `orbit.task.update` and MCP keep the normal lifecycle on the same task, so assigning a
+  human crew never lets an agent skip review.
 
 Each move is recorded as a `forced` status entry. It names the actor, the from and to
 statuses, and the human crew in a note (`human-crew bypass`).

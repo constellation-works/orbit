@@ -247,6 +247,7 @@ mod task_pr_closure;
 mod task_selector_hints;
 mod task_update;
 mod task_workspace_projection;
+mod task_write_caller;
 mod terminal_run_fence;
 mod upgrade_pending_requeue;
 mod upgrade_resume;

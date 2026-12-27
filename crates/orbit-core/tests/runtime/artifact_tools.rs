@@ -52,6 +52,7 @@ fn task_starts_admit_artifacts_before_any_persistence() {
                     comment: Some("Admitted artifacts".into()),
                     agent: None,
                     model: Some("codex".into()),
+                    operator: false,
                     crew_override: None,
                     plan: None,
                     field_edits: TaskUpdateParams {

@@ -279,7 +279,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
             )
             .unwrap()
     );
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &older_id, "--status", "rejected", "--force", "--json",
     ]);
     let minted_id = land_and_evaluate(&fixture, &runtime, "landed delivery\n")
@@ -304,7 +304,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         }),
         "the delivery fire reports its minted task and current status: {consumer}"
     );
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &minted_id, "--status", "rejected", "--force", "--json",
     ]);
     let now = Utc::now();

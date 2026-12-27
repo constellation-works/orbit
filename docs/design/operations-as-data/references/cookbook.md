@@ -208,9 +208,10 @@ the shipped refusal.
 If the CLI command has options MCP must not accept (task `add --plan`,
 `update --approve`), the CLI `prepare` table moves them into one hidden
 object parameter (task's `cli_options`) for the core handler to read. Admit
-that field only from a caller without an MCP session, so MCP keeps refusing
-it. The noun's `GuardedModes::preempt` table owns this surface restriction;
-keep noun-specific field rules out of the generic tool registry.
+that field only from the command, which says that it is the caller
+(`ToolContext::from_task_command`), and never from what a call leaves out. Every
+other route then refuses it by name. The noun's `GuardedModes::preempt` table
+owns this surface restriction; keep noun-specific field rules out of the generic tool registry.
 
 If a tool routed some inputs elsewhere before dispatch (auto-task's bounded
 `list` uses a desktop projection, checked `update` uses desktop automation,

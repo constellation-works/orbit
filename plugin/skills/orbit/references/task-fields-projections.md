@@ -151,6 +151,10 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--discard-candidate` discards the candidate the last failed run preserved,
   so the next run implements fresh instead of resuming it. Combine it with
   `--status backlog` to requeue.
+- `--force` and `--discard-candidate` are operator only: a person's own
+  terminal, or `ORBIT_OPERATOR=1` outside any agent run. A command that names an
+  agent or a model, or that nothing identifies, gets `capability_denied` and
+  writes nothing. An agent asks the operator.
 - `--delivery-pr <number>` with `--delivery-head <full commit>` links a pull
   request opened by hand as the task's delivery, alone or with
   `--status review`. `orbit.task.update` takes the same `delivery_pr` and

@@ -438,7 +438,7 @@ fn task_updates_and_approval_redact_prose_before_persistence() {
             .iter()
             .any(|event| { event["event"] == "proposal_approved" && event["note"] == safe })
     );
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task",
         "update",
         id,
@@ -610,7 +610,7 @@ fn status_write_to_backlog_records_the_proposal_approval() {
     let update = |id: &str, extra: &[&str]| {
         let mut args = vec!["task", "update", id, "--json"];
         args.extend_from_slice(extra);
-        fixture.json(&args)
+        fixture.json_as_operator(&args)
     };
     let warnings = |task: &Value| -> Vec<String> {
         task["warnings"]

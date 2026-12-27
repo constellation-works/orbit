@@ -125,6 +125,6 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `serve --workspace <SELECTOR>`: Set the browser's workspace hint by name, `ws_*` ID or checkout path. An unmatched
   selector clears the hint. Omit to derive the hint from the current directory. A valid dashboard link or remembered
   choice takes precedence when the host owns multiple workspaces.
-- `serve --operator`: Grant operator capability for the dashboard's governed controls. Covers Operations, and the
-  owner's handoff approve/revoke/recover actions. This flag is the dashboard's only operator grant: the server's
+- `serve --operator`: Grant operator capability for the dashboard's governed controls. Covers Operations,
+  decision answers and the owner's handoff approve/revoke/recover actions. This flag is the dashboard's only operator grant: the server's
   terminal and ORBIT_OPERATOR are ignored. `orbit web connect` passes it by default.

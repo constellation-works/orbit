@@ -639,7 +639,7 @@ only):
 | Create a mandate | `POST /api/residents` | One action: the `resident`-tagged assignment and its `resident/mandate.json`. The draft is checked first by the rule every mandate read applies (the `resident.mandate/v1` parser plus a configured crew), and a refused draft returns that message and writes nothing |
 | Widen | `POST /api/residents/{id}/grant` with rights or workspaces to add and a quote | The request-and-answer of [§3](#3-authority), recorded `via: decision:<id>` |
 | Narrow | the same route with rights or workspaces to remove | `orbit.resident.grant` |
-| Answer a `resident_authority` request another caller raised | `POST /api/decisions/{id}/answer` | The decision channel; operator session only for this gate |
+| Answer a `resident_authority` request another caller raised | `POST /api/decisions/{id}/answer` | The decision channel; operator session only, as for [every gate](../human-decision-channel/2_design.md#124-the-apply-step) |
 | Pause, resume, wake with a status request, take over, release, stop | `POST /api/residents/{id}/control` | `orbit.resident.control` |
 | Relay a direction | `POST /api/residents/{id}/relay` | `orbit.resident.relay`, source `via: dashboard` |
 | Enable or disable the workspace's resident cycle routine | `POST /api/routines/toggle` | The existing routine toggle, audited like other operator toggles |
