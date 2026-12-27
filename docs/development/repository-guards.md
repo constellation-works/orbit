@@ -80,6 +80,7 @@ The MSRV compile check is timed on its own, separate from those scripts. Make pr
 Fixture self-tests run only when one of their inputs changes:
 
 - `scripts/`, `.github/`, `Makefile`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml` and `clippy.toml`;
+- `.gitignore`, an input to `test-gitignore-bytecode.py`;
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
