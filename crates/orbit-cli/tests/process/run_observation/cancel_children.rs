@@ -32,6 +32,12 @@ const SCRIPT_SANDBOX_REFUSED_CONTROL: &str = "ORBIT_TEST_SCRIPT_SANDBOX_REFUSED"
 const SCRIPT_SANDBOX_REFUSED_DETAIL: &str =
     "Bubblewrap capability probe failed: Creating new namespace failed: Operation not permitted";
 
+/// The runnable libtest that owns the script-step rows. Deferral notices
+/// name it (not the fixture job) so review-gate settlement can synthesize
+/// a `host_sandbox_test` command that selects this test.
+#[cfg(target_os = "linux")]
+const SCRIPT_STEP_TEST: &str = "cancel_stops_the_child_of_a_script_step";
+
 /// A child that ignores SIGTERM. It and the program it waits for hold the
 /// writing end of `alive` for as long as they run.
 const STUBBORN: &str = r#"trap '' TERM
@@ -172,12 +178,12 @@ fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Option<(String, M
     #[cfg(target_os = "linux")]
     {
         if std::env::var(SCRIPT_SANDBOX_REFUSED_CONTROL).as_deref() == Ok("1") {
-            orbit_exec::report_bwrap_deferral(job, SCRIPT_SANDBOX_REFUSED_DETAIL);
+            orbit_exec::report_bwrap_deferral(SCRIPT_STEP_TEST, SCRIPT_SANDBOX_REFUSED_DETAIL);
             return None;
         }
         let probe = orbit_exec::probe_bwrap();
         if !probe.available {
-            orbit_exec::report_bwrap_deferral(job, &probe.detail);
+            orbit_exec::report_bwrap_deferral(SCRIPT_STEP_TEST, &probe.detail);
             return None;
         }
     }
@@ -356,10 +362,9 @@ fn script_rows_report_only_bwrap_deferral_without_a_pass() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
-    let expected = [
-        orbit_exec::bwrap_deferral_notice("stubborn_script", SCRIPT_SANDBOX_REFUSED_DETAIL),
-        orbit_exec::bwrap_deferral_notice("abandoning_script", SCRIPT_SANDBOX_REFUSED_DETAIL),
-    ];
+    // One notice per deferred row; both name the runnable libtest.
+    let notice = orbit_exec::bwrap_deferral_notice(SCRIPT_STEP_TEST, SCRIPT_SANDBOX_REFUSED_DETAIL);
+    let expected = [notice.clone(), notice];
     let notices: Vec<&str> = lines
         .iter()
         .copied()
