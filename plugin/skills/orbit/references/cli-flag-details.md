@@ -31,6 +31,19 @@ Task writes (add/update/reject) return the record without append-heavy `comments
 here requests them from the tool. A present `audit_warning` is retained because it reports a committed write whose audit
 row could not be saved.
 
+### NDJSON output for lists
+
+On an enveloped list command, `--format ndjson` writes one JSON record per line to stdout, in listing order and with no
+envelope wrapper: each line is one complete JSON object. This covers lists such as `orbit routine list`,
+`orbit task eligible`, and `orbit search`. Use `--json` when you need the envelope object itself, with its totals and
+other list-level fields.
+
+An empty list writes nothing to stdout under NDJSON. Truncation notices and other notices go to stderr in every mode,
+so stdout stays one record per line.
+
+Verify the contrast on any list command, for example `orbit routine list --format ndjson` (one routine object per
+line, nothing when the list is empty) against `orbit routine list --json` (the single envelope object).
+
 ### Dispatch effort backfill
 
 Reads the reasoning effort each agent invocation without a recorded dispatch identity was launched with from its audited
