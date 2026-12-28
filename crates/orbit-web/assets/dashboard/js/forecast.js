@@ -37,7 +37,7 @@ import {
   fmtShare, forecastCount, hasHorizonCensoringEvidence, num, quantilePair, recordedPoolsContainGaps,
   regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope, backlogForecastPath,
 } from './forecast-summary.js';
-import { dataGapsPanelNodes, openCoverageCount, otherChecksClearText } from './forecast-gaps.js';
+import { dataGapsPanelNodes, layoutOpenGapColumns, openCoverageCount, otherChecksClearText } from './forecast-gaps.js';
 import { accuracyPanelNodes } from './forecast-accuracy.js';
 import * as forecastSummary from './forecast-summary.js';
 import {
@@ -97,6 +97,8 @@ let proposedKnown = null;
 // and released on replacement, empty render or workspace reset.
 let headerResizeObserver = null;
 let observedHeader = null;
+let gapResizeObserver = null;
+let observedGaps = null;
 
 function releaseHeaderObservation() {
   if (headerResizeObserver && observedHeader) {
@@ -137,8 +139,64 @@ function observeMountedHeader(body) {
   fitForecastHeaderRow(header);
 }
 
+function releaseGapObservation() {
+  if (gapResizeObserver && observedGaps) {
+    gapResizeObserver.unobserve(observedGaps);
+    observedGaps = null;
+  }
+}
+
+// The first measure can run on a fallback face. Once Geist is ready, measure
+// again: a group that only then breaks into the second column still gets lined up.
+function watchGapFonts(groups) {
+  if (!groups || groups.dataset.gapFonts || !document.fonts?.load) return;
+  groups.dataset.gapFonts = "1";
+  Promise.all([
+    document.fonts.load("600 13px Geist"),
+    document.fonts.load("13px Geist"),
+    document.fonts.load('13px "Geist Mono"'),
+  ]).then(() => {
+    if (!groups.isConnected) return;
+    delete groups.dataset.gapWidth;
+    delete groups.dataset.gapChecked;
+    layoutOpenGapColumns(groups);
+  }).catch(() => {});
+}
+
+function observeMountedGaps(body) {
+  const groups = body?.querySelector(".fc-gap-groups") || null;
+  if (!groups) {
+    releaseGapObservation();
+    return;
+  }
+  if (groups !== observedGaps) {
+    releaseGapObservation();
+    if (typeof ResizeObserver === "function") {
+      gapResizeObserver ||= new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.target.isConnected) {
+            gapResizeObserver.unobserve(entry.target);
+            if (observedGaps === entry.target) observedGaps = null;
+            continue;
+          }
+          layoutOpenGapColumns(entry.target);
+        }
+      });
+      observedGaps = groups;
+      gapResizeObserver.observe(groups);
+      groups.teardown = () => {
+        if (gapResizeObserver) gapResizeObserver.unobserve(groups);
+        if (observedGaps === groups) observedGaps = null;
+      };
+    }
+  }
+  watchGapFonts(groups);
+  layoutOpenGapColumns(groups);
+}
+
 function clearForecast() {
   releaseHeaderObservation();
+  releaseGapObservation();
   view.payload = null;
   liveRefresh = null;
   view.historyPage = 0;
@@ -359,6 +417,7 @@ function applyForecastTab() {
     plot.scrollLeft = plot.scrollWidth;
     plot.dataset.fcScrolled = "true";
   }
+  observeMountedGaps(body);
 }
 
 function forecastTabStrip() {
