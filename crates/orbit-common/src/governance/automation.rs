@@ -6,7 +6,7 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType,
+    CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType, Redaction,
     ToolOnlyRegistration, UnknownFields, both, operation_registry, required,
 };
 
@@ -36,6 +36,7 @@ const EXPLAIN_PARAMS: &[ParamSpec] = &[
          `job:<name>`. List auto-tasks with `orbit.auto_task` (`action: \"list\"`).",
         CliArgKind::Positional,
         "Routine or auto-task name, or job:<name> for a job's auto-task steps",
+        Redaction::None,
     )),
     both(
         "subject",
@@ -43,6 +44,7 @@ const EXPLAIN_PARAMS: &[ParamSpec] = &[
         "Task ID or `workspace`.",
         CliArgKind::flag("subject"),
         "Subject whose clause tree to show (a task ID, or workspace)",
+        Redaction::None,
     ),
 ];
 
@@ -83,6 +85,7 @@ const CLEAR_STALL_PARAMS: &[ParamSpec] = &[
         "The stalled routine or auto-task: its name, or `routine:<name>` / `auto-task:<name>` when a routine and an auto-task share the name.",
         CliArgKind::Positional,
         "Routine or auto-task name; `routine:` or `auto-task:` prefix when both exist",
+        Redaction::None,
     )),
     required(both(
         "reason",
@@ -90,6 +93,7 @@ const CLEAR_STALL_PARAMS: &[ParamSpec] = &[
         "Operator explanation, kept in the audit record. Required.",
         CliArgKind::flag("reason"),
         "Why the stall is cleared; kept in the audit record",
+        Redaction::None,
     )),
 ];
 

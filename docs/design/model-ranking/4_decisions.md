@@ -2,15 +2,15 @@
 title: Model Ranking — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-22
-last_validated: 2026-11-11
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Accepted
 feature: model-ranking
 doc_role: decisions
 type: design
 summary: "Why the ranking pools crews by model, compares against expected size rather than actual lines, uses tie bands, keeps cost out of the score, leaves reviewers and pilots on their boards, and uses no judged quality or churn."
 tags: [model-ranking, agent-scorecards]
-paths: ["crates/orbit-core/src/application/agents/**"]
+paths: ["crates/orbit-core/src/app/agent/**"]
 related_features: [agent-scorecards]
 related_artifacts: [ORB-23297]
 ---
@@ -46,7 +46,7 @@ of tasks, and the split is shown under the row but never ranked.
 
 ### Context
 
-Daniel's first list normalised measures per line: regressions, cost and time per line
+The owner's first list normalised measures per line: regressions, cost and time per line
 changed. Dividing by the lines a model writes rewards padding. A model that writes twice
 the lines for the same fix halves every per-line rate. The scorecard reached the same
 conclusion for escaped regressions
@@ -84,12 +84,12 @@ interval are always shown.
 Across eight retained-history rolling cutoffs, ±50% weight perturbations changed band
 membership in 14/96 cases at 80%, versus 6/96 at 95%. This remains sensitive, and CI-cause,
 recovery-fault and tool-attribution coverage is incomplete. R2's implemented threshold
-remains 80%; 95% is a shadow target pending further evidence and Daniel's adoption
+remains 80%; 95% is a shadow target pending further evidence and the owner's adoption
 decision. The task's readout also includes eight complete weekly windows and recommends
 evaluating two-sided K = 30 shrinkage in shadow. Cost: wider bands yield more co-leaders
 and less separation without guaranteeing weight stability.
 
-**Adoption (2026-11-10 · Daniel, [ORB-23839]):** the threshold is now 95% — a model
+**Adoption (2026-11-10 · the owner, [ORB-23839]):** the threshold is now 95% — a model
 shares its band with the one above it unless the paired bootstrap gives the higher
 model at least a 95% chance of really being ahead. The 80% rule above remains as the
 superseded R2 rule, and the R3 sensitivity evidence stands as the reason for the change.
@@ -110,7 +110,7 @@ The scorecard records
 [Cost is shown, never scored](../agent-scorecards/4_decisions.md#cost-is-shown-never-scored):
 cost is a trade-off that pool weights make, and one weight for it would hide a cheap model's
 lower quality inside a high score. The original ranking rule used cost to order a tie band.
-Daniel later confirmed that this made the row order look like a routing recommendation even
+The owner later confirmed that this made the row order look like a routing recommendation even
 though band membership means the models' scores are not distinguishable.
 
 ### Decision
@@ -165,7 +165,7 @@ Two further measures were considered:
   [delivery-quality proposal](../_archived/decision-assistance/specs/delivery-quality.md).
   That grader was never evaluated, and the two related judges failed their preregistered
   screens.
-- **Code survival:** the share of lines still unchanged after 30 days. Daniel rejected it.
+- **Code survival:** the share of lines still unchanged after 30 days. The owner rejected it.
   Churn here clusters in hotspots, and much of it is small improvement work, so survival
   would mostly measure which files a model happened to touch.
 
@@ -210,8 +210,8 @@ each. A model the operator routes to one tier on purpose could never be ranked,
 however many tasks it did, and hard-only crews dropped off as older off-tier
 tasks aged out of the window. The only workaround was putting crews into a
 second tier just to qualify, which turned pool weights into a rank-qualification
-lever. Daniel (2026-11-09): "I also lean towards rule change. certain crews like
-muse-spark and gemini-flash truly belong in one tier only".
+lever. The owner (2026-11-09) also leaned towards a rule change: certain crews, like
+muse-spark and gemini-flash, truly belong in one tier only.
 
 ### Decision
 

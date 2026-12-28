@@ -3,8 +3,8 @@ title: Task Migration — Overview
 id: DS-13
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-12-23
-last_validated: 2026-11-01
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Draft
 stage: shipped
 next: "—"

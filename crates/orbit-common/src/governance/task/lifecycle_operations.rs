@@ -17,7 +17,7 @@ use super::operations::{TASK_HOST_HELP, TaskOperation, TaskVerb};
 use super::write_operations::WRITE_PROJECTION_PARAMS;
 use crate::governance::operation::{
     CliAction, CliArgKind, CliHelp, Effect, EnumValue, ParamSpec, ParamType, RETIRED_AGENT_FIELD,
-    UnknownFields, both, cli_actions, cli_only, free_text, mcp_only, required,
+    Redaction, UnknownFields, both, cli_actions, cli_only, free_text, mcp_only, required,
 };
 use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
@@ -34,6 +34,7 @@ const HOST_PARAM: ParamSpec = cli_only(
         multiple: false,
     },
     TASK_HOST_HELP,
+    Redaction::None,
 );
 
 /// The optional selector of the review verbs, which resolve an id without it.
@@ -41,6 +42,7 @@ const WORKSPACE_PARAM: ParamSpec = mcp_only(
     "workspace",
     ParamType::String,
     WORKSPACE_SELECTOR_DESCRIPTION,
+    Redaction::None,
 );
 
 const RECONCILE_ACTION_VALUES: &[EnumValue] = &[
@@ -71,6 +73,7 @@ const RECONCILE_CLI_ACTIONS: &[CliAction] = &[
                 ParamType::String,
                 flag_named("request", "REQUEST"),
                 "Request key you choose; resubmitting it replays the reconciliation",
+                Redaction::None,
             )),
         ],
     },
@@ -85,6 +88,7 @@ const RECONCILE_CLI_ACTIONS: &[CliAction] = &[
                 ParamType::String,
                 flag_named("reconciliation", "RECONCILIATION"),
                 "Show only this reconciliation",
+                Redaction::None,
             ),
         ],
     },
@@ -99,24 +103,28 @@ const RECONCILE_CLI_ACTIONS: &[CliAction] = &[
                 ParamType::String,
                 flag_named("reconciliation", "RECONCILIATION"),
                 "Reconciliation waiting for a baseline disposition",
+                Redaction::None,
             )),
             required(cli_only(
                 "command",
                 ParamType::String,
                 CliArgKind::flag("command"),
                 "Required command whose failure reproduced at the base",
+                Redaction::None,
             )),
             required(cli_only(
                 "remediation_commit",
                 ParamType::String,
                 flag_named("remediation", "REMEDIATION"),
                 "Landing-branch commit after the delivery that fixes the failure",
+                Redaction::None,
             )),
             required(cli_only(
                 "reason",
                 ParamType::String,
                 CliArgKind::flag("reason"),
                 "Why the baseline failure is accepted; recorded with the disposition",
+                Redaction::None,
             )),
         ],
     },
@@ -145,6 +153,7 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
                 "action",
                 ParamType::Enum(RECONCILE_ACTION_VALUES),
                 "inspect, submit, status, or accept_baseline.",
+                Redaction::None,
             ),
             RECONCILE_CLI_ACTIONS,
         )),
@@ -152,12 +161,19 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
             "id",
             ParamType::String,
             "Task ID.",
+            Redaction::None,
         ))),
-        mcp_only("request_key", ParamType::String, "submit: Replay key."),
+        mcp_only(
+            "request_key",
+            ParamType::String,
+            "submit: Replay key.",
+            Redaction::None,
+        ),
         mcp_only(
             "reconciliation_id",
             ParamType::String,
             "status, accept_baseline: Reconciliation ID.",
+            Redaction::None,
         ),
         // Selects an already-authorized stored command, so it is kept
         // byte-for-byte for exact evidence matching.
@@ -165,16 +181,19 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
             "command",
             ParamType::String,
             "accept_baseline: Failing command.",
+            Redaction::None,
         ),
         mcp_only(
             "remediation_commit",
             ParamType::String,
             "accept_baseline: Fix commit on landing branch.",
+            Redaction::None,
         ),
         free_text(mcp_only(
             "reason",
             ParamType::String,
             "accept_baseline: Why baseline failure is accepted.",
+            Redaction::None,
         )),
     ]],
     at_least_one_of: &[],
@@ -202,6 +221,7 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
             "Task ID.",
             CliArgKind::Positional,
             "Task belonging to the selected lineage",
+            Redaction::None,
         ))),
         required(both(
             "lineage_key",
@@ -209,6 +229,7 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
             "Lineage key from refusal or manifest.",
             flag_named("lineage", "LINEAGE"),
             "Exact lineage key from the refusal or review manifest",
+            Redaction::None,
         )),
         required(free_text(both(
             "reason",
@@ -216,6 +237,7 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
             "Audited operator reason.",
             CliArgKind::flag("reason"),
             "Explanation recorded with the operator decision",
+            Redaction::None,
         ))),
         both(
             "adopt_configured_budget",
@@ -223,6 +245,7 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
             "Adopt current review limits (default retains captured).",
             CliArgKind::flag("adopt-configured-budget"),
             "Adopt the current configured budget instead of the captured budget",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -264,6 +287,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             "Task ID.",
             CliArgKind::Positional,
             "Task to requeue (blocked, or any open task with --discard-candidate)",
+            Redaction::None,
         ))),
         required(free_text(both(
             "reason",
@@ -271,6 +295,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             "Audited reason for the requeue (operator or resident cycle).",
             CliArgKind::flag("reason"),
             "Explanation recorded with the operator decision",
+            Redaction::None,
         ))),
         both(
             "discard_candidate",
@@ -278,6 +303,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             "Operator only: discard stopped candidate/PRs (any open task) and implement fresh.",
             CliArgKind::flag("discard-candidate"),
             "Operator only: discard a stopped candidate and rerun from scratch",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -310,16 +336,23 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     effect: Effect::Write,
     params: &[&[
         WORKSPACE_PARAM,
-        required(mcp_only("id", ParamType::String, "task ID")),
+        required(mcp_only(
+            "id",
+            ParamType::String,
+            "task ID",
+            Redaction::None,
+        )),
         required(mcp_only(
             "run_id",
             ParamType::String,
             "Stopped recovery run",
+            Redaction::None,
         )),
         required(free_text(mcp_only(
             "diagnosis",
             ParamType::String,
             "Cause and remaining work",
+            Redaction::None,
         ))),
     ]],
     at_least_one_of: &[],
@@ -357,6 +390,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
             "Task ID.",
             CliArgKind::Positional,
             "Task to assess again",
+            Redaction::None,
         ))),
         both(
             "full",
@@ -364,6 +398,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
             "Force full assessment.",
             CliArgKind::flag("full"),
             "Run a full assessment instead of re-checking the held one",
+            Redaction::None,
         ),
         both(
             "force",
@@ -371,6 +406,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
             "Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed).",
             CliArgKind::flag("force"),
             "Pilot a task tagged no-pilot (or, in routine runs, no-diff-expected/no-diff-needed)",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -407,51 +443,61 @@ pub(super) const BLOCK_TRIAGE: TaskOperation = TaskOperation {
             "action",
             ParamType::Enum(BLOCK_TRIAGE_ACTION_VALUES),
             "candidates, propose, or report.",
+            Redaction::None,
         )),
         mcp_only(
             "subject",
             ParamType::Enum(BLOCK_TRIAGE_SUBJECT_VALUES),
             "Triage subject (only `pilot_warning`).",
+            Redaction::None,
         ),
         aliased_task_id(mcp_only(
             "id",
             ParamType::String,
             "Held task ID (propose, report).",
+            Redaction::None,
         )),
         free_text(mcp_only(
             "summary",
             ParamType::String,
             "Decision summary in 1-2 sentences (propose, report).",
+            Redaction::None,
         )),
         free_text(mcp_only(
             "reason",
             ParamType::String,
             "Human-only action needed (report).",
+            Redaction::None,
         )),
         mcp_only(
             "options",
             ParamType::Array,
             "propose: 2-3 {summary, consequence, rewrite?, action?}; each option needs a rewrite, an action or both. rewrite: {description?, acceptance_criteria?} with at least one field, each the field's complete new value. action: a tagged object such as {kind: requeue}; kind is requeue, re_pilot, change_crew, split, reject or archive. change_crew adds crew; split adds title, description and acceptance_criteria; reject and archive take no rewrite.",
+            Redaction::None,
         ),
         mcp_only(
             "recommended",
             ParamType::Integer,
             "1-based recommended index (propose).",
+            Redaction::None,
         ),
         mcp_only(
             "source_revision",
             ParamType::String,
             "Inspected commit or null; pair with `observed_*`.",
+            Redaction::None,
         ),
         mcp_only(
             "observed_revision",
             ParamType::String,
             "Inspection `git rev-parse HEAD`.",
+            Redaction::None,
         ),
         mcp_only(
             "observed_tree",
             ParamType::String,
             "Inspection `git rev-parse 'HEAD^{tree}'`.",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -467,6 +513,7 @@ const TASK_ID_PARAM: ParamSpec = required(aliased_task_id(mcp_only(
     "id",
     ParamType::String,
     "task ID",
+    Redaction::None,
 )));
 
 // Task rejection is a human/operator decision: CLI and dashboard only.
@@ -485,11 +532,13 @@ pub(super) const REJECT: TaskOperation = TaskOperation {
                 "note",
                 ParamType::String,
                 "Required rejection note",
+                Redaction::None,
             ))),
             free_text(mcp_only(
                 "comment",
                 ParamType::String,
                 "Optional task comment to append",
+                Redaction::None,
             )),
         ],
         WRITE_PROJECTION_PARAMS,
@@ -516,6 +565,7 @@ pub(super) const DELETE: TaskOperation = TaskOperation {
             "force",
             ParamType::Boolean,
             "When true, allow permanent deletion outside proposed or rejected status",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -556,6 +606,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
             "Claim ID.",
             CliArgKind::Positional,
             "Claim to recover",
+            Redaction::None,
         )),
         required(both(
             "expected_phase",
@@ -563,6 +614,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
             "Observed claim phase.",
             flag_named("phase", "PHASE"),
             "Expected claim phase you observed",
+            Redaction::None,
         )),
         required(both(
             "status",
@@ -570,6 +622,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
             "Lifecycle-valid target (done needs completion evidence).",
             flag_named("status", "STATUS"),
             "Lifecycle-valid status to move the task to",
+            Redaction::None,
         )),
         required(free_text(both(
             "reason",
@@ -577,6 +630,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
             "Audited operator reason.",
             flag_named("reason", "REASON"),
             "Operator reason recorded with the recovery",
+            Redaction::None,
         ))),
         required(both(
             "request_key",
@@ -584,6 +638,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
             "Durable replay key.",
             flag_named("request", "KEY"),
             "Durable replay key; reuse after a lost reply",
+            Redaction::None,
         )),
     ]],
     at_least_one_of: &[],
@@ -612,6 +667,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
             "Accepted handoff ID.",
             CliArgKind::Positional,
             "Accepted handoff identity",
+            Redaction::None,
         )),
         required(both(
             "expected_candidate_commit",
@@ -619,6 +675,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
             "Expected candidate commit.",
             flag_named("candidate", "COMMIT"),
             "Expected accepted candidate commit",
+            Redaction::None,
         )),
         required(both(
             "expected_base_commit",
@@ -626,6 +683,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
             "Expected base commit.",
             flag_named("base", "COMMIT"),
             "Expected accepted base commit",
+            Redaction::None,
         )),
         required(free_text(both(
             "reason",
@@ -633,6 +691,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
             "Audited operator reason.",
             flag_named("reason", "REASON"),
             "Operator reason recorded with the revocation",
+            Redaction::None,
         ))),
         required(both(
             "request_key",
@@ -640,6 +699,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
             "Durable replay key.",
             flag_named("request", "KEY"),
             "Durable replay key; reuse after a lost reply",
+            Redaction::None,
         )),
     ]],
     at_least_one_of: &[],
@@ -669,11 +729,13 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             ParamType::String,
             flag_named("owner-workspace", "WORKSPACE"),
             "Explicit owner logical workspace ID or absolute checkout path",
+            Redaction::None,
         )),
         required(mcp_only(
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         )),
         required(both(
             "handoff_id",
@@ -681,6 +743,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Accepted handoff ID.",
             CliArgKind::Positional,
             "Accepted handoff identity",
+            Redaction::None,
         )),
         required(both(
             "expected_candidate_commit",
@@ -688,6 +751,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Expected candidate commit.",
             flag_named("candidate", "COMMIT"),
             "Expected accepted candidate commit",
+            Redaction::None,
         )),
         required(both(
             "expected_base_commit",
@@ -695,6 +759,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Expected base commit.",
             flag_named("base", "COMMIT"),
             "Expected accepted base commit",
+            Redaction::None,
         )),
         required(both(
             "expected_latest_attempt",
@@ -702,6 +767,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Expected latest attempt.",
             flag_named("attempt", "NUMBER"),
             "Expected latest landing attempt number",
+            Redaction::None,
         )),
         required(both(
             "expected_latest_state",
@@ -709,6 +775,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "stopped, or dispatched with unresolved intent.",
             flag_named("state", "STATE"),
             "Expected latest state of the handoff",
+            Redaction::None,
         )),
         required(free_text(both(
             "reason",
@@ -716,6 +783,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Audited operator reason.",
             flag_named("reason", "REASON"),
             "Operator reason recorded with the retry",
+            Redaction::None,
         ))),
         required(both(
             "request_key",
@@ -723,6 +791,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             "Durable replay key.",
             flag_named("request", "KEY"),
             "Durable replay key; reuse after a lost reply",
+            Redaction::None,
         )),
     ]],
     at_least_one_of: &[],
@@ -751,5 +820,6 @@ const fn action_id(help: &'static str) -> ParamSpec {
         ParamType::String,
         CliArgKind::Positional,
         help,
+        Redaction::None,
     ))
 }

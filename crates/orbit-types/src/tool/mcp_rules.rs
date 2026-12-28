@@ -94,7 +94,8 @@ pub enum McpInputCondition {
     Present(String),
     /// The argument is exactly the JSON boolean true.
     True(String),
-    /// The argument is exactly this JSON string.
+    /// The argument is this JSON string once surrounding whitespace is
+    /// trimmed, matching family dispatch's trimmed `action`.
     Equals {
         /// Argument name.
         key: String,
@@ -126,7 +127,9 @@ impl McpInputCondition {
         match self {
             Self::Present(key) => input.get(key).is_some(),
             Self::True(key) => input.get(key) == Some(&Value::Bool(true)),
-            Self::Equals { key, value } => input.get(key).and_then(Value::as_str) == Some(value),
+            Self::Equals { key, value } => {
+                input.get(key).and_then(Value::as_str).map(str::trim) == Some(value.trim())
+            }
             Self::All(conditions) => {
                 !conditions.is_empty() && conditions.iter().all(|condition| condition.holds(input))
             }

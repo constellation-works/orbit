@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Layered crate graph, dependency rules, stability tiers and scoping; per-crate detail lives in docs/architecture/"
-last_validated: 2026-12-13
+last_validated: 2026-12-28
 created_date: 2026-05-10
 ---
 

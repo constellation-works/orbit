@@ -20,7 +20,7 @@ related_artifacts: [ORB-30319, ORB-30349, ORB-30350, ORB-30351, ORB-30352]
 
 # Host onboarding — Overview
 
-Daniel approved this design on 2026-11-29. The membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
+The owner approved this design on 2026-11-29. The membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
 
 ## 1. Motivation
 

@@ -18,7 +18,7 @@ related_artifacts: [ORB-20620, ORB-12488, ORB-11068, ORB-11074, ORB-11076, ORB-1
 # Owner Failover — Design
 
 > **Status: Proposed.** Nothing in this document is implemented. It describes the contract
-> Orbit would adopt if Daniel accepts it. Section 10.1 lists the questions only he can answer.
+> Orbit would adopt if the owner accepts it. Section 10.1 lists the questions only he can answer.
 
 This document proposes how ownership of a shared workspace moves between hosts while each
 workspace keeps one writer. Followers hold a read-only mirror of the owner's task records
@@ -51,7 +51,7 @@ docs would be updated in the implementing changes, not in this proposal. The dis
 
 ## 2. Ongoing sync on pull and poke
 
-Daniel's option 2, "servers are synced on board meta data on every pull or poke calls", is
+The owner's option 2, syncing board metadata between servers on every pull or poke call, is
 the primary channel.
 
 ### 2.1 The owner change log and cursor
@@ -199,7 +199,7 @@ checkout of a workspace whose owner is epoch-aware. It is cheap when nothing has
 call returns an empty page and the head. It is a freshness read only. Failed pokes are logged
 and counted, but they never mark the owner dead and never trigger anything (§5.3).
 
-**Startup sync.** This is Daniel's "When each server starts up, they sync via the git repo".
+**Startup sync.** This is the owner's choice that each server syncs from the git repo when it starts up.
 When a host starts its Orbit clock or daemon, it does the following for each workspace it
 holds a replica of:
 
@@ -546,8 +546,8 @@ open question 1.
 
 ## 6. Task IDs across the gap
 
-Daniel's option 1 was "add task_id buffer, .e.g. add +100 to task_id sequence. And when the
-downed server comes back online, it will add the tasks in-between the buffer". This design
+The owner's option 1 was a task ID buffer, for example adding 100 to the task ID sequence, into
+which the downed server adds its tasks when it comes back online. This design
 keeps the idea and replaces the fixed +100 with a per-epoch ID range sized from data.
 
 ### 6.1 Observed ws_orbit creation rate
@@ -909,7 +909,7 @@ cannot fail over, and its behaviour is unchanged.
   [CONVENTIONS §7](../../CONVENTIONS.md#7-status-lifecycle-per-doc) does not define. The index
   generator does not validate status. On acceptance these docs move to `Accepted`.
 
-### 10.1 Open questions for Daniel
+### 10.1 Open questions for the owner
 
 1. **Automatic or operator-triggered takeover?** The proposal is operator-only (§5.3).
    Automatic takeover needs owner self-fencing, which makes every owner write depend on the

@@ -122,7 +122,7 @@ effective authority, but the authority record keeps it until you drop it.
 
 ```bash
 orbit resident relay <task id> --quote "Ship CSV first." \
-  --source '{"human":"daniel","via":"chat","said_at":"2026-11-02T10:00:00Z"}'
+  --source '{"human":"owner","via":"chat","said_at":"2026-11-02T10:00:00Z"}'
 ```
 
 `relay` writes one `resident.answer` comment on the assignment, which wakes the

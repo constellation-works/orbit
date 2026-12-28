@@ -20,7 +20,7 @@ tags: [usage-pressure, crews, crew-pools, provider-limits, admission]
 Usage pressure tilts crew pool draws toward accounts whose subscription capacity expires first, using the provider usage readings Orbit already records, so less of the combined capacity is lost at resets. It only scales the configured weights; which crews a source may draw does not change.
 
 Status: phases 1–4 (pressure view, task draws, shared pool draws and pull drains) ([`workflow.crew_selection`](../../config/20-provider-limits.md#usage-pressure-draws)) implemented.
-The phase-1 task [ORB-17769] records Daniel's approval of this scope on 2026-10-23;
+The phase-1 task [ORB-17769] records the owner's approval of this scope on 2026-10-23;
 all four implementation phases are done, so its document status is Accepted and its stage is shipped.
 
 ## 1. Motivation

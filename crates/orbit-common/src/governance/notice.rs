@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::governance::operation::{
     CliArgKind, CliConstraint, CliHelp, Effect, EnumValue, NounSpec, OperationInput, OperationSpec,
-    ParamSpec, ParamType, ToolOnlyRegistration, UnknownFields, both, cli_only, free_text, mcp_only,
-    operation_registry, required,
+    ParamSpec, ParamType, Redaction, ToolOnlyRegistration, UnknownFields, both, cli_only,
+    free_text, mcp_only, operation_registry, required,
 };
 use crate::{NoticeRefusalCode, OrbitError};
 
@@ -65,6 +65,7 @@ const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
     "orchestrator",
     ParamType::String,
     "Orchestrator crew (unmanaged attribution).",
+    Redaction::None,
 )];
 
 const POST_PARAMS: &[ParamSpec] = &[
@@ -74,6 +75,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "warn (operator ask), incident, maintenance, or info.",
         CliArgKind::flag("kind"),
         "Kind of notice",
+        Redaction::None,
     )),
     required(free_text(both(
         "title",
@@ -81,6 +83,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "One-line title (1-120 chars; not a placeholder).",
         CliArgKind::flag("title"),
         "One-line title",
+        Redaction::None,
     ))),
     free_text(both(
         "body",
@@ -88,12 +91,14 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Plain text (<=4096 UTF-8 bytes).",
         CliArgKind::flag("body"),
         "Plain-text body",
+        Redaction::None,
     )),
     cli_only(
         "body_file",
         ParamType::Path,
         CliArgKind::flag("body-file"),
         "Read the body from this file",
+        Redaction::None,
     ),
     both(
         "scope",
@@ -101,6 +106,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Scope (default: workspace).",
         CliArgKind::flag("scope"),
         "Reach of the notice (default: workspace)",
+        Redaction::None,
     ),
     both(
         "dedupe_key",
@@ -108,6 +114,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Subject key (1-128 chars `[a-z0-9._:/-]`; default `task:<linked>` or `<kind>:<slug>`); updates open match.",
         CliArgKind::flag("dedupe-key"),
         "Subject key; derived from the linked task or the title when omitted",
+        Redaction::None,
     ),
     both(
         "linked_task",
@@ -115,22 +122,26 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Owner task ID; closes notice on done unless `close_on_linked_done: false`.",
         CliArgKind::flag("link"),
         "Task the notice is about, usually its fix",
+        Redaction::None,
     ),
     mcp_only(
         "close_on_linked_done",
         ParamType::Boolean,
         "Close when `linked_task` finishes (default true).",
+        Redaction::None,
     ),
     cli_only(
         "keep_after_done",
         ParamType::Switch,
         CliArgKind::flag("keep-after-done"),
         "Keep the notice in force after the linked task is done",
+        Redaction::None,
     ),
     mcp_only(
         "evidence",
         ParamType::Array,
         "Up to 8 {type, value} refs (task|run|friction|pull_request|decision|url|commit; <=256 chars).",
+        Redaction::None,
     ),
     cli_only(
         "evidence_refs",
@@ -144,6 +155,7 @@ const POST_PARAMS: &[ParamSpec] = &[
             multiple: false,
         },
         "Evidence: task, run, friction, pull_request, decision, url or commit",
+        Redaction::None,
     ),
     both(
         "hosts",
@@ -151,6 +163,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Up to 32 machine IDs (maintenance only).",
         CliArgKind::flag("host"),
         "Machine id a maintenance notice concerns, repeatable",
+        Redaction::None,
     ),
     both(
         "expires_in_hours",
@@ -158,6 +171,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "TTL hours (defaults: warn/incident 72, maintenance 12, info 168); conflicts with `expires_at`.",
         CliArgKind::flag("expires-in"),
         "Hours until the notice expires",
+        Redaction::None,
     ),
     both(
         "expires_at",
@@ -165,6 +179,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "Expiry RFC 3339 (>=5m ahead); conflicts with `expires_in_hours`.",
         CliArgKind::flag("expires-at"),
         "RFC 3339 instant the notice expires",
+        Redaction::None,
     ),
 ];
 
@@ -205,6 +220,7 @@ const CLOSE_PARAMS: &[ParamSpec] = &[
         "Notice ID; `id` or `dedupe_key` only.",
         CliArgKind::Positional,
         "The notice id",
+        Redaction::None,
     ),
     both(
         "dedupe_key",
@@ -212,6 +228,7 @@ const CLOSE_PARAMS: &[ParamSpec] = &[
         "Open notice key; `id` or `dedupe_key` only.",
         CliArgKind::flag("dedupe-key"),
         "Close the open notice holding this key",
+        Redaction::None,
     ),
     required(free_text(both(
         "reason",
@@ -219,6 +236,7 @@ const CLOSE_PARAMS: &[ParamSpec] = &[
         "Close reason (1-240 chars).",
         CliArgKind::flag("reason"),
         "Why the notice no longer applies",
+        Redaction::None,
     ))),
 ];
 
@@ -253,6 +271,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "all",
         ParamType::Boolean,
         "All owner workspaces (unbounded without `limit`).",
+        Redaction::None,
     ),
     both(
         "status",
@@ -260,6 +279,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Filter by status (default: open).",
         CliArgKind::flag("status"),
         "Notices to list (default: open)",
+        Redaction::None,
     ),
     both(
         "include_global",
@@ -267,6 +287,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Include other workspaces' global notices (default true).",
         CliArgKind::flag("include-global"),
         "List global notices (default: true)",
+        Redaction::None,
     ),
     both(
         "scope",
@@ -274,6 +295,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Filter by scope.",
         CliArgKind::flag("scope"),
         "Only notices of this scope",
+        Redaction::None,
     ),
     both(
         "kind",
@@ -281,6 +303,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Filter kinds.",
         CliArgKind::flag("kind"),
         "Only this kind, repeatable",
+        Redaction::None,
     ),
     both(
         "linked_task",
@@ -288,6 +311,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Filter by task ID.",
         CliArgKind::flag("link"),
         "Only notices linked to this task",
+        Redaction::None,
     ),
     both(
         "author_class",
@@ -295,6 +319,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Filter by author class.",
         CliArgKind::flag("author-class"),
         "Only this author class",
+        Redaction::None,
     ),
     both(
         "host",
@@ -302,6 +327,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Maintenance host ID.",
         CliArgKind::flag("host"),
         "Only maintenance notices concerning this machine id",
+        Redaction::None,
     ),
     both(
         "limit",
@@ -309,6 +335,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Max notices, 1-200 (default 50).",
         CliArgKind::flag("limit"),
         "At most this many notices (default 50)",
+        Redaction::None,
     ),
 ];
 
@@ -347,6 +374,7 @@ const SHOW_PARAMS: &[ParamSpec] = &[required(both(
     "Notice ID.",
     CliArgKind::Positional,
     "The notice id",
+    Redaction::None,
 ))];
 
 const SHOW: OperationSpec<NoticeVerb> = OperationSpec {

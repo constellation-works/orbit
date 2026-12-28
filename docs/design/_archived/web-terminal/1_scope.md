@@ -16,7 +16,7 @@ related_features: [remote-access, user-interface, policy-sandbox]
 
 # Scope: a terminal in the dashboard
 
-Retired in [ORB-22808] (2026-11-08): Daniel removed dashboard browser sessions while simplifying
+Retired in [ORB-22808] (2026-11-08): the owner removed dashboard browser sessions while simplifying
 Orbit's configuration. Phase 1 (the browser-session credential, `orbit web open` and connect's
 ticket fetch) is gone and no terminal was built; `machine.web_terminal.enabled` and
 `machine.web_session.ttl` load with a deprecation warning and are ignored until 2026-12-08. The

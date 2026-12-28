@@ -13,9 +13,12 @@
 
 use orbit_engine::{
     WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT, blocked_workflow_failure_update,
-    blocked_workflow_interruption_update,
+    blocked_workflow_interruption_update, blocked_workflow_owner_signoff_update,
 };
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{
+    MissingLauncher, RunFailureBlock, TaskDecision, TaskHistoryEntry, TaskStatus,
+    missing_launcher_message,
+};
 
 const JOB_ID: &str = "task_pr_pipeline";
 
@@ -126,6 +129,131 @@ fn a_failure_note_redacts_token_shaped_secrets() {
     );
 }
 
+/// All three blocked workflow writers populate typed `RunFailureBlock` on
+/// `TaskDecision::RunTransition`, keep `transition_run_id` unchanged, and
+/// capture `missing_launcher` from the redacted error message before elision.
+fn blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher() {
+    let secret = ["ghp", "_", "1234567890abcdefghijklmnopqrstuvwxyz"].concat();
+    let long_error = format!(
+        "prefix with token {secret}: {} {}",
+        "x".repeat(1_200),
+        missing_launcher_message("/opt/bin/codex", "codex")
+    );
+    let failure_update =
+        blocked_workflow_failure_update(JOB_ID, RUN_ID, Some(" STEP_FAILED "), Some(&long_error));
+    let note = failure_update.status_note.as_deref().expect("note");
+    assert!(!note.contains(&secret), "{note}");
+    assert!(
+        !note.contains("was not found"),
+        "launcher sentence past 1,000 bytes is elided from the note: {note}"
+    );
+    assert_eq!(
+        failure_update.status_decision,
+        Some(TaskDecision::RunTransition {
+            run_id: RUN_ID.to_string(),
+            failure: Some(RunFailureBlock {
+                job_id: JOB_ID.to_string(),
+                error_code: Some("STEP_FAILED".to_string()),
+                missing_launcher: Some(MissingLauncher {
+                    program: "/opt/bin/codex".to_string(),
+                    provider: "codex".to_string(),
+                }),
+            }),
+        })
+    );
+    let entry = TaskHistoryEntry {
+        actor: None,
+        at: chrono::Utc::now(),
+        by: "system".to_string(),
+        event: WORKFLOW_RUN_FAILED_EVENT.to_string(),
+        note: failure_update.status_note.clone(),
+        from_status: Some(TaskStatus::InProgress),
+        to_status: failure_update.status,
+        operation_id: None,
+        decision: failure_update.status_decision.clone(),
+        surface: None,
+        caller: None,
+    };
+    assert_eq!(entry.transition_run_id(), Some(RUN_ID));
+
+    // Secret inside the launcher path is redacted before `missing_launcher` is parsed.
+    let secret_program = format!("/tmp/{secret}/codex");
+    let secret_launcher = blocked_workflow_failure_update(
+        JOB_ID,
+        RUN_ID,
+        None,
+        Some(&missing_launcher_message(&secret_program, "codex")),
+    );
+    let Some(TaskDecision::RunTransition {
+        failure: Some(secret_failure),
+        ..
+    }) = secret_launcher.status_decision
+    else {
+        panic!("expected typed RunFailureBlock");
+    };
+    assert!(
+        !secret_failure
+            .missing_launcher
+            .as_ref()
+            .expect("redacted launcher captured")
+            .program
+            .contains(&secret),
+        "{secret_failure:?}"
+    );
+
+    // Owner sign-off hold keeps `workflow run held:` note, `workflow_run_failed` event,
+    // and typed `error_code`.
+    let signoff = blocked_workflow_owner_signoff_update(
+        JOB_ID,
+        RUN_ID,
+        Some("owner_signoff_required"),
+        Some("waiting on owner signoff"),
+    );
+    assert_eq!(
+        signoff.status_event.as_deref(),
+        Some(WORKFLOW_RUN_FAILED_EVENT)
+    );
+    assert_eq!(
+        signoff.status_note.as_deref(),
+        Some(
+            format!(
+                "workflow run held: job={JOB_ID}, run_id={RUN_ID}, error_code=owner_signoff_required, error=waiting on owner signoff"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        signoff.status_decision,
+        Some(TaskDecision::RunTransition {
+            run_id: RUN_ID.to_string(),
+            failure: Some(RunFailureBlock {
+                job_id: JOB_ID.to_string(),
+                error_code: Some("owner_signoff_required".to_string()),
+                missing_launcher: None,
+            }),
+        })
+    );
+
+    // Interruption update populates typed failure with normalized None error_code for `-`.
+    let interrupted =
+        blocked_workflow_interruption_update("task_auto_pipeline", RUN_ID, Some("-"), None);
+    assert_eq!(
+        interrupted.status_event.as_deref(),
+        Some(WORKFLOW_RUN_INTERRUPTED_EVENT)
+    );
+    assert_eq!(
+        interrupted.status_decision,
+        Some(TaskDecision::RunTransition {
+            run_id: RUN_ID.to_string(),
+            failure: Some(RunFailureBlock {
+                job_id: "task_auto_pipeline".to_string(),
+                error_code: None,
+                missing_launcher: None,
+            }),
+        })
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn history_note_contracts_1() {
@@ -142,6 +270,10 @@ fn history_note_contracts_1() {
             (
                 "a_failure_note_redacts_token_shaped_secrets",
                 a_failure_note_redacts_token_shaped_secrets,
+            ),
+            (
+                "blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher",
+                blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher,
             ),
         ]);
     });

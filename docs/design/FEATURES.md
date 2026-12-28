@@ -24,7 +24,7 @@ The last table lists every design by its permanent id.
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
 | [Friction](./friction/1_overview.md) | Confirm rollout status and stage with the feature lead. | codex |
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
-| [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
+| [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 archived): file the freeze and 4-week shadow run | claude |
 | [Operator Acts](./operator-act/1_overview.md) | Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941). | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
@@ -79,7 +79,7 @@ The last table lists every design by its permanent id.
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Run execution boundaries](./run-execution/1_overview.md) | Stop a cancelled run's shell child that ignores SIGTERM (ORB-40292). | codex |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
-| [Standing Drain](./standing-drain/1_overview.md) | Enabling the keeper is Daniel's decision; the deploy hold (ORB-25992) is someday work | claude |
+| [Standing Drain](./standing-drain/1_overview.md) | Enabling the keeper is the owner's decision; the deploy hold (ORB-25992) is someday work | claude |
 | [Standing Residents](./standing-residents/1_overview.md) | — | claude |
 | [State Compatibility](./state-compatibility/1_overview.md) | — | claude |
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
@@ -88,7 +88,7 @@ The last table lists every design by its permanent id.
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [VCS domains](./vcs-domain/1_overview.md) | — | codex |
-| [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
+| [Workspace Rename](./workspace-rename/1_overview.md) | — | human |
 
 ### Archived
 

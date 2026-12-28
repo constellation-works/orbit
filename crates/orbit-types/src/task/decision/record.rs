@@ -8,7 +8,7 @@ use super::{
     CandidateResumeDecision, CiFailureIdentity, ClaimCandidateKept, CodeScanningAlertEvidence,
     CodeScanningGroupEvidence, DesktopMutationReceipt, FindingVerification, LandingRepairEvidence,
     PilotAdmissionVerdict, PublicationSettlingObservation, RecordedCrewAssignment,
-    RecordedFinalRecovery,
+    RecordedFinalRecovery, RunFailureBlock,
 };
 use crate::plugin::is_sha1_commit_id;
 use crate::task::{
@@ -37,6 +37,24 @@ macro_rules! emit_public_task_decision {
     };
     (
         @v [$($enum_meta:tt)*] [$($acc:tt)*]
+        $(#[$m1:meta])* $v1:ident ($t1:ty),
+        $(#[$m2:meta])* $v2:ident ($t2:ty),
+        $(#[$m3:meta])* $v3:ident ($t3:ty),
+        $(#[$m4:meta])* $v4:ident ($t4:ty),
+        $($rest:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @v [$($enum_meta)*] [
+                $($acc)*
+                $(#[$m1])* $v1($t1),
+                $(#[$m2])* $v2($t2),
+                $(#[$m3])* $v3($t3),
+                $(#[$m4])* $v4($t4),
+            ] $($rest)*
+        );
+    };
+    (
+        @v [$($enum_meta:tt)*] [$($acc:tt)*]
         $(#[$var_meta:meta])* $variant:ident ($ty:ty), $($rest:tt)*
     ) => {
         emit_public_task_decision!(
@@ -54,6 +72,44 @@ macro_rules! emit_public_task_decision {
     (@f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*] [] [$($rest:tt)*]) => {
         emit_public_task_decision!(
             @v [$($enum_meta)*] [$($acc)* $($var_head)* { $($facc)* },] $($rest)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*]
+        #[doc = $d1:expr] #[doc = $d2:expr] #[doc = $d3:expr] $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)* #[doc = $d1] #[doc = $d2] #[doc = $d3]] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*]
+        #[doc = $d1:expr] #[doc = $d2:expr] $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*] [$($facc)*]
+            [$($cur)* #[doc = $d1] #[doc = $d2]] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $field:ident : $ty:ty, $($more:tt)*
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*] $($more)*
+        );
+    };
+    (
+        @f [$($enum_meta:tt)*] [$($acc:tt)*] [$($var_head:tt)*] [$($facc:tt)*]
+        [$($cur:tt)*] [$($rest:tt)*] #[serde($($_s:tt)*)] $field:ident : $ty:ty
+    ) => {
+        emit_public_task_decision!(
+            @f [$($enum_meta)*] [$($acc)*] [$($var_head)*]
+            [$($facc)* $($cur)* $field: $ty,] [] [$($rest)*]
         );
     };
     (
@@ -212,6 +268,10 @@ pub enum TaskDecision {
     RunTransition {
         /// The run that wrote the transition.
         run_id: String,
+        /// Structured failure metadata for workflow-failure, owner-signoff,
+        /// and interruption blocks; absent for other transitions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<RunFailureBlock>,
     },
     /// The scheduled instant an operator explicitly chose to start early.
     ScheduleOverride(crate::task::RecordedScheduleOverride),

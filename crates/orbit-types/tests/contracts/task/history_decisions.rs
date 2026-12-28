@@ -11,11 +11,12 @@ use orbit_types::task::{
     DecisionApplyOutcome, DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate,
     DecisionRequest, DecisionRequestState, DecisionResolution, FINDING_VERIFICATION_ACTOR,
     FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT, FindingEvidence, FindingRejection,
-    FindingVerdict, FindingVerification, HostOs, RecordedScheduleOverride, RejectionReason,
-    TASK_ARTIFACT_SCHEMA_VERSION, TASK_FIELDS_UPDATED_EVENT, Task, TaskComplexity, TaskDecision,
-    TaskDocumentKind, TaskEventRowV2, TaskHistoryEntry, TaskStatus, TaskWriteProvenance,
-    TaskWriteSurface, VerdictConfidence, VerdictSource, VerifierVerdict,
-    decision_requests_from_history, schedule_overridden, task_fields_updated_note,
+    FindingVerdict, FindingVerification, HostOs, MissingLauncher, RecordedScheduleOverride,
+    RejectionReason, RunFailureBlock, TASK_ARTIFACT_SCHEMA_VERSION, TASK_FIELDS_UPDATED_EVENT,
+    Task, TaskComplexity, TaskDecision, TaskDocumentKind, TaskEventRowV2, TaskHistoryEntry,
+    TaskStatus, TaskWriteProvenance, TaskWriteSurface, VerdictConfidence, VerdictSource,
+    VerifierVerdict, decision_requests_from_history, missing_launcher_in, missing_launcher_message,
+    schedule_overridden, task_fields_updated_note,
 };
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
@@ -491,6 +492,7 @@ fn check_transient_infra_history() {
         assert_eq!(read(&row), Some(decision), "{kind}");
         row.decision = Some(TaskDecision::RunTransition {
             run_id: "other".into(),
+            failure: None,
         });
         assert_eq!(read(&row), None, "{kind}");
     }
@@ -628,6 +630,7 @@ fn an_agent_blocker_kind_is_read_from_its_decision_or_a_legacy_note() {
         note,
         Some(TaskDecision::RunTransition {
             run_id: "jrun-a".into(),
+            failure: None,
         }),
     );
     assert_eq!(
@@ -2013,6 +2016,7 @@ fn source_repair_link_is_read_from_its_decision_or_a_legacy_note() {
         other_kind(),
         TaskDecision::RunTransition {
             run_id: "jrun-repair-1".into(),
+            failure: None,
         },
     ]);
     precedence.refuses_another_event();
@@ -2091,6 +2095,7 @@ fn merge_quota_recovery_is_read_from_its_decision_or_a_legacy_note() {
         other_kind(),
         TaskDecision::RunTransition {
             run_id: "jrun-resumed".into(),
+            failure: None,
         },
     ]);
     precedence.refuses_another_event();
@@ -2264,6 +2269,7 @@ fn pull_request_delivered_is_read_from_its_decision_or_a_legacy_note() {
         other_kind(),
         TaskDecision::RunTransition {
             run_id: "jrun-1".into(),
+            failure: None,
         },
         TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
             pr_number: 412,
@@ -2378,12 +2384,14 @@ fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note()
         Some(legacy_note.clone()),
         Some(TaskDecision::RunTransition {
             run_id: "jrun-rec".into(),
+            failure: None,
         }),
     );
     let unnoted = make_completed(
         None,
         Some(TaskDecision::RunTransition {
             run_id: "jrun-rec".into(),
+            failure: None,
         }),
     );
     for completed in [&disagreeing, &unnoted, &legacy] {
@@ -2525,10 +2533,133 @@ fn final_recovery_completed_commit_is_read_from_paired_decision_or_legacy_note()
         &raw_completed,
         TaskDecision::RunTransition {
             run_id: "jrun-rec".into(),
+            failure: None,
         },
     );
     assert_eq!(
         stored_decision,
         json!({"kind": "run_transition", "run_id": "jrun-rec"})
+    );
+}
+
+#[test]
+fn run_transition_old_shape_round_trips_unchanged_and_typed_failure_is_optional() {
+    // Old-shape fixture: a `run_transition` decision with only `run_id`
+    // deserializes with `failure: None`, keeps `transition_run_id` working,
+    // and serializes back unchanged without adding a `failure` key.
+    let old_shape = json!({
+        "at": "2026-12-26T00:00:00Z",
+        "by": "system",
+        "event": "workflow_run_failed",
+        "note": concat!(
+            "workflow run failed: job=task_pr_pipeline, run_id=jrun-old-1, ",
+            "error_code=STEP_FAILED, error=failed"
+        ),
+        "to_status": "blocked",
+        "decision": {
+            "kind": "run_transition",
+            "run_id": "jrun-old-1"
+        }
+    });
+    let opened: TaskHistoryEntry = serde_json::from_value(old_shape.clone()).unwrap();
+    assert_eq!(
+        opened.decision,
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-old-1".into(),
+            failure: None,
+        })
+    );
+    assert_eq!(opened.transition_run_id(), Some("jrun-old-1"));
+    assert_eq!(
+        serde_json::to_value(&opened).unwrap(),
+        old_shape,
+        "old-shape run_transition must serialize back unchanged"
+    );
+
+    // New-shape `RunTransition` with `failure` omits absent optional fields
+    // on `RunFailureBlock` and keeps `transition_run_id` unchanged.
+    let minimal_failure = RunFailureBlock {
+        job_id: "task_pr_pipeline".into(),
+        error_code: None,
+        missing_launcher: None,
+    };
+    let minimal_decision = TaskDecision::RunTransition {
+        run_id: "jrun-new-1".into(),
+        failure: Some(minimal_failure.clone()),
+    };
+    let minimal_json = serde_json::to_value(&minimal_decision).unwrap();
+    assert_eq!(
+        minimal_json,
+        json!({
+            "kind": "run_transition",
+            "run_id": "jrun-new-1",
+            "failure": {
+                "job_id": "task_pr_pipeline"
+            }
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<TaskDecision>(minimal_json).unwrap(),
+        minimal_decision
+    );
+
+    let full_failure = RunFailureBlock {
+        job_id: "task_gate_pipeline".into(),
+        error_code: Some("STEP_FAILED".into()),
+        missing_launcher: Some(MissingLauncher {
+            program: "/opt/bin/codex".into(),
+            provider: "codex".into(),
+        }),
+    };
+    let full_entry = entry(
+        "workflow_run_failed",
+        concat!(
+            "workflow run failed: job=task_gate_pipeline, run_id=jrun-new-2, ",
+            "error_code=STEP_FAILED, error=boom"
+        )
+        .to_string(),
+        Some(TaskDecision::RunTransition {
+            run_id: "jrun-new-2".into(),
+            failure: Some(full_failure.clone()),
+        }),
+    );
+    assert_eq!(full_entry.transition_run_id(), Some("jrun-new-2"));
+    let stored = persisted(&full_entry, "run_transition with full failure");
+    assert_eq!(
+        stored["decision"],
+        json!({
+            "kind": "run_transition",
+            "run_id": "jrun-new-2",
+            "failure": {
+                "job_id": "task_gate_pipeline",
+                "error_code": "STEP_FAILED",
+                "missing_launcher": {
+                    "program": "/opt/bin/codex",
+                    "provider": "codex"
+                }
+            }
+        })
+    );
+
+    // Canonical missing-launcher sentence round-trips byte for byte.
+    let sentence = missing_launcher_message("/opt/bin/codex", "codex");
+    assert_eq!(
+        sentence,
+        "provider launcher `/opt/bin/codex` for provider `codex` was not found"
+    );
+    assert_eq!(
+        missing_launcher_in(&format!("prefix: {sentence}; searched: /usr/bin/codex")),
+        Some(MissingLauncher {
+            program: "/opt/bin/codex".into(),
+            provider: "codex".into(),
+        })
+    );
+    assert_eq!(
+        missing_launcher_in("provider launcher `` for provider `codex` was not found"),
+        None
+    );
+    assert_eq!(
+        missing_launcher_in("provider launcher `a`b` for provider `codex` was not found"),
+        None
     );
 }

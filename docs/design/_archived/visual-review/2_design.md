@@ -16,7 +16,7 @@ related_artifacts: [ORB-19397, ORB-19304, ORB-11365, ORB-18351, ORB-13989, ORB-1
 
 # Visual Review — Design
 
-Retired in [ORB-22807] (2026-11-07): Daniel removed visual review while simplifying Orbit's
+Retired in [ORB-22807] (2026-11-07): the owner removed visual review while simplifying Orbit's
 configuration. No delivery validates, freezes, captures or compares mocks any more, the
 `verify-mock-ui` tag has no special handling, `mocks/` and `visual/` are ordinary artifact
 names, and `orbit visual` and the `orbit.visual.*` tools are gone. `visual_review.*` and

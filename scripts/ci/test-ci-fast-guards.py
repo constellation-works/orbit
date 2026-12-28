@@ -2184,6 +2184,20 @@ qa.main()
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_child_runner_tokenizes_arithmetic_operators_without_splitting_compounds(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "child_runner_guard", SCRIPTS_ROOT / "test-guards/check-test-child-runners.py"
+        )
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        tokens = guard.tokenize(
+            "a + b - c / d % e ^ f -> g += h -= i /= j %= k ^= l // +\n/* - */"
+        )
+        punctuation = [token.text for token in tokens if token.kind == "punct"]
+        self.assertEqual(punctuation, ["+", "-", "/", "%", "^", "->", "+=", "-=", "/=", "%=", "^="])
+
     def test_child_runner_keeps_reexec_across_conditional_reassignment(self):
         shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
         (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
@@ -2243,10 +2257,43 @@ qa.main()
                     "nested_turbofish_scrutinee": (reexec, f"match None::<Option<i32>> {{ Some(_) => {name} = {ordinary}, None => {{}} }}"),
                     "const_block_turbofish_scrutinee": (reexec, f"match foo::<{{ 1 }}> {{ true => {name} = {ordinary}, false => {{}} }}"),
                     "if_let_turbofish_scrutinee": (reexec, f"if let Some(_) = None::<i32> {{ {name} = {ordinary}; }}"),
+                    "match_as_pointer_generic_scrutinee": (reexec, f"match p as *const Vec<u8> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "if_let_as_generic_scrutinee": (reexec, f"if let Some(_) = opt as &Option<i32> {{ {name} = {ordinary}; }}"),
+                    "while_let_as_generic_scrutinee": (reexec, f"while let Some(_) = opt as &Option<i32> {{ {name} = {ordinary}; break; }}"),
+                    "match_as_dyn_generic_scrutinee": (reexec, f"match s as &dyn AsRef<str> {{ x if x.as_ref().is_empty() => {name} = {ordinary}, _ => {{}} }}"),
+                    "for_as_generic_iterator": (reexec, f"for _ in v as &Vec<i32> {{ {name} = {ordinary}; }}"),
+                    "match_as_nested_generic_scrutinee": (reexec, f"match p as *const Vec<Option<u8>> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_const_generic_scrutinee": (reexec, f"match p as *const Array<{{ 1 }}> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
                     "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
                     "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_if": (reexec, f"if x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_while": (reexec, f"while x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_match": (reexec, f"match x as i32 == 0 && a < b && c > {{ limit }} {{ true => {name} = {ordinary}, _ => {{}} }}"),
+                    "cast_comparisons_let_chain": (reexec, f"if let Some(_) = opt && x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "generic_cast_comparisons": (reexec, f"if p as *const Vec<u8> < q && b > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_cross_statement": (reexec, f"if x as i32 == 0 && a < b {{ {name} = {ordinary}; }} let _ = c > {{ limit }};"),
                 }
+                for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
+                                        ("%", "remainder"), ("^", "xor")):
+                    rejected[f"{label}_literal_block_operand"] = (
+                        reexec, f"if count == 1 {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                    rejected[f"{label}_identifier_block_operand"] = (
+                        reexec, f"if count == a {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                    rejected[f"{label}_range_block_operand"] = (
+                        reexec, f"for _ in 0..=1 {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                rejected["arithmetic_match_scrutinee"] = (
+                    reexec, f"match 1 + {{ 2 }} {{ 3 => {name} = {ordinary}, _ => {{}} }}"
+                )
+                rejected["arithmetic_if_let_scrutinee"] = (
+                    reexec, f"if let 3 = 1 + {{ 2 }} {{ {name} = {ordinary}; }}"
+                )
+                rejected["arithmetic_while_condition"] = (
+                    reexec, f"while count == 1 + {{ 2 }} {{ {name} = {ordinary}; }}"
+                )
                 accepted = {
                     "unconditional": f"{name} = {ordinary};",
                     "plain_block": f"{{ {name} = {ordinary}; }}",
@@ -2261,9 +2308,18 @@ qa.main()
                     "for_iter_block": f"for _ in {{ {name} = {ordinary}; 0..count }} {{}}",
                     "labeled_condition_block": f"if 'cond: {{ {name} = {ordinary}; break 'cond flag }} {{}}",
                     "comparison_block_operand": f"if count > {{ {name} = {ordinary}; limit }} {{}}",
+                    "as_cast_less_than_block_operand": f"if x as i32 < {{ {name} = {ordinary}; limit }} {{}}",
+                    "as_cast_greater_than_block_operand": f"if x as i32 > {{ {name} = {ordinary}; limit }} {{}}",
+                    "cast_cross_statement_operand": f"if x as i32 == 0 && a < b {{ let _ = 1; }} let _ = c > {{ {name} = {ordinary}; limit }};",
+                    "generic_cast_comparison_operand": f"if p as *const Vec<u8> < {{ {name} = {ordinary}; q }} {{}}",
                     "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
                     "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
                 }
+                for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
+                                        ("%", "remainder"), ("^", "xor")):
+                    accepted[f"{label}_condition_block_operand"] = (
+                        f"if count == 1 {operator} {{ {name} = {ordinary}; 2 }} {{}}"
+                    )
                 for case, (initial, body) in rejected.items():
                     with self.subTest(case=case, name=name, expr=expr):
                         fixture.write_text(
@@ -2308,6 +2364,7 @@ qa.main()
             'conn.pragma_update(None, "synchronous", sqlite_synchronous("FULL"));\n'
             'pragma::set(conn, "synchronous", &orbit_common::fs::io::sqlite_synchronous("FULL"));\n'
             'pragma::set_and_check(&conn, "SYNCHRONOUS", &crate::fs::io::sqlite_synchronous("NORMAL"));\n'
+            'pragma::set(conn, "synchronous", &fs_io::sqlite_synchronous("NORMAL"));\n'
         )
         fixture.write_text(good_calls)
         good = self.run_guard("check-durability-syncs.py")
@@ -2317,7 +2374,7 @@ qa.main()
                            'pragma::set_and_check(conn, "SYNCHRONOUS", 1);\n')
         bad = self.run_guard("check-durability-syncs.py")
         self.assertEqual(bad.returncode, 1, bad.stderr)
-        self.assertEqual([int(line.split(":")[2]) for line in bad.stderr.splitlines()], [4, 5])
+        self.assertEqual([int(line.split(":")[2]) for line in bad.stderr.splitlines()], [5, 6])
 
     def test_child_runner_multiline_string_does_not_hide_reexec(self):
         """A string literal spanning lines is one string, so its `}` line cannot close the function."""

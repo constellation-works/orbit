@@ -61,6 +61,7 @@ pub(crate) use backstop::{
     blocked_task_recovery_disabled_reason, create_recovery_checkout, remove_recovery_checkout,
 };
 pub(crate) use episode::BlockSource;
+pub(in crate::app::task) use episode::read_run_failure_block;
 pub use episode::{EpisodeDisposition, FinalRecoveryRecord};
 pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;

@@ -352,6 +352,9 @@ mod read_only_observation {
 use orbit_common::storage::sqlite::open_private;
 use rusqlite::Connection;
 
+#[cfg(unix)]
+const SQLITE_PERMISSION_PARENT_PID: &str = "ORBIT_TEST_SQLITE_PERMISSION_PARENT_PID";
+
 #[test]
 fn private_open_rejects_parent_directory_traversal() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -865,20 +868,45 @@ fn open_existing_store_read_only_returns_lock_busy_on_exclusive_lock() {
 /// ORB-11032 guard, restored after ORB-13829 retired its unit-test copy: a
 /// database created through the public open path is owner-only under a
 /// permissive umask, and so are its WAL and SHM sidecars and the parent
-/// directories the open created. The umask is process-wide, so the test runs
-/// in a dedicated ignored child that is the only test in its process.
+/// directories the open created. Set the process-wide umask before the child
+/// execs so the shared libtest process keeps its own mask.
 #[cfg(unix)]
 #[test]
 fn new_database_is_owner_only_under_permissive_umask() {
-    crate::run_isolated_test("sqlite::new_database_is_owner_only_under_permissive_umask_child");
+    use std::os::unix::process::CommandExt;
+
+    crate::run_isolated_test_with(
+        "sqlite::new_database_is_owner_only_under_permissive_umask_child",
+        |command| {
+            command.env(SQLITE_PERMISSION_PARENT_PID, std::process::id().to_string());
+            // SAFETY: umask is async-signal-safe and runs only in the child
+            // between fork and exec. The closure does not allocate or lock.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::umask(0o000);
+                    Ok(())
+                });
+            }
+        },
+    );
 }
 
 #[cfg(unix)]
 #[test]
-#[ignore = "re-executed in an isolated process so umask(0) cannot leak to sibling tests"]
+#[ignore = "permission assertions for the isolated permissive-umask child"]
 fn new_database_is_owner_only_under_permissive_umask_child() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::{Path, PathBuf};
+
+    // SAFETY: getppid reads the parent PID without modifying process state.
+    let parent_pid = unsafe { libc::getppid() };
+    let launcher_pid = std::env::var(SQLITE_PERMISSION_PARENT_PID)
+        .ok()
+        .and_then(|pid| pid.parse().ok());
+    if launcher_pid != Some(parent_pid) {
+        // Libtest can select this entry directly with --include-ignored or --ignored.
+        return;
+    }
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)
@@ -888,10 +916,16 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             & 0o7777
     }
 
-    // SAFETY: this re-executed test is the only test in its process, so the
-    // umask change cannot reach another test's files or directories.
-    unsafe { libc::umask(0o000) };
     let root = tempfile::tempdir().expect("tempdir");
+    let probe = root.path().join("umask-probe");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o777)
+        .open(&probe)
+        .expect("create umask probe");
+    assert_eq!(mode_of(&probe), 0o777, "child must inherit umask 000");
+
     let state_dir = root.path().join("private").join("state");
     let path = state_dir.join("orbit.db");
     let opened = open_private(&path).expect("open a new database");

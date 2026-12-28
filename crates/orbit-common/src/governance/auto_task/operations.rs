@@ -90,6 +90,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         ),
         required(both(
             "name",
@@ -97,6 +98,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "Unique name ([a-z0-9][a-z0-9_-]*).",
             CliArgKind::flag("name"),
             "Unique name: lowercase letters, digits, `-` or `_`; starts alphanumeric",
+            Redaction::None,
         )),
         defaulted(
             free_text(both(
@@ -105,6 +107,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "Chore description.",
                 CliArgKind::flag("description"),
                 "Describes the definition; tasks take `--body`",
+                Redaction::None,
             )),
             "",
         ),
@@ -112,35 +115,41 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "schedule",
             ParamType::Object,
             "One of {cron}, {every_minutes}, {deliveries_landed: {branch, threshold, max_wait_minutes, coverage, owner_machine?, max_items?, retries?, security_policy?}}, or {condition}; coverage is landed_code_review_v1 or scoped_security_review_v1, and security_policy is accepted with either; optional `when` guards cron, every_minutes and deliveries_landed, and a condition takes no guard; `guard_miss` (`wait`|`skip`) requires `when` and applies to cron and every_minutes only.",
+            Redaction::None,
         )),
         cli_only(
             "cron",
             ParamType::String,
             CliArgKind::flag("cron"),
             "5-field cron expression (mutually exclusive with `--every-minutes`)",
+            Redaction::None,
         ),
         cli_only(
             "every_minutes",
             ParamType::Integer,
             CliArgKind::flag("every-minutes"),
             "Interval in minutes (mutually exclusive with `--cron`)",
+            Redaction::None,
         ),
         cli_only(
             "deliveries_landed",
             ParamType::String,
             CliArgKind::flag("deliveries-landed"),
             DELIVERIES_LANDED_HELP,
+            Redaction::None,
         ),
         required(mcp_only(
             "template",
             ParamType::Object,
             "{title, description?, acceptance_criteria?, task_type?, tags?, required_tools?, priority?, complexity?, crew?, status?}; provider-neutral.",
+            Redaction::None,
         )),
         required(cli_only(
             "title",
             ParamType::String,
             CliArgKind::flag("title"),
             "Title of each minted task",
+            Redaction::None,
         )),
         defaulted(
             cli_only(
@@ -148,6 +157,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::String,
                 CliArgKind::flag("body"),
                 "Description of each minted task",
+                Redaction::None,
             ),
             "",
         ),
@@ -160,6 +170,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 Some("ACCEPTANCE_CRITERIA"),
             ),
             "Acceptance criterion of each task (repeatable)",
+            Redaction::None,
         ),
         defaulted(
             cli_only(
@@ -167,6 +178,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::Enum(TASK_TYPE_VALUES),
                 CliArgKind::flag("type"),
                 "Task type",
+                Redaction::None,
             ),
             "chore",
         ),
@@ -175,6 +187,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             ParamType::StringList,
             CliArgKind::flag("tag"),
             "Tag for each minted task, beside the provenance tag (repeatable)",
+            Redaction::None,
         ),
         cli_only(
             "required_tools",
@@ -188,6 +201,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 multiple: false,
             },
             "Exact canonical tool names copied to every minted task",
+            Redaction::None,
         ),
         defaulted(
             cli_only(
@@ -195,6 +209,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::Enum(TASK_PRIORITY_VALUES),
                 CliArgKind::flag("priority"),
                 "Priority",
+                Redaction::None,
             ),
             "medium",
         ),
@@ -203,12 +218,14 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             ParamType::Enum(TASK_COMPLEXITY_VALUES),
             CliArgKind::flag("complexity"),
             "Complexity copied to every minted task",
+            Redaction::None,
         ),
         cli_only(
             "crew",
             ParamType::String,
             CliArgKind::flag("crew"),
             "Crew override for minted tasks",
+            Redaction::None,
         ),
         defaulted(
             cli_only(
@@ -216,6 +233,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 ParamType::Enum(TASK_STATUS_VALUES),
                 CliArgKind::flag("status"),
                 "Status each minted task enters",
+                Redaction::None,
             ),
             "backlog",
         ),
@@ -226,6 +244,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
                 "Dedupe policy (default: `skip_if_open`).",
                 CliArgKind::flag("dedupe"),
                 "Dedupe policy",
+                Redaction::None,
             ),
             "skip-if-open",
         ),
@@ -235,6 +254,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
             "Operator-granted tools for minted tasks (not in `template`).",
             GRANTED_TOOLS_FLAG,
             "Tools an operator grants each minted task (operator only)",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -260,12 +280,14 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             CliArgKind::flag("enabled"),
             "Show only enabled (or, with `--disabled`, only disabled) definitions",
+            Redaction::None,
         ),
         cli_only(
             "disabled",
             ParamType::Switch,
             CliArgKind::flag("disabled"),
             "Show only disabled definitions",
+            Redaction::None,
         ),
         both(
             "include_inactive_plugins",
@@ -280,14 +302,26 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
                 multiple: false,
             },
             "Also list definitions of switched-off plugins",
+            Redaction::None,
         ),
         mcp_only(
             "view",
             ParamType::String,
             "Bounded metadata view; requires `workspace` (only value: `bounded`).",
+            Redaction::None,
         ),
-        mcp_only("offset", ParamType::Integer, "Bounded list offset."),
-        mcp_only("limit", ParamType::Integer, "Bounded page size."),
+        mcp_only(
+            "offset",
+            ParamType::Integer,
+            "Bounded list offset.",
+            Redaction::None,
+        ),
+        mcp_only(
+            "limit",
+            ParamType::Integer,
+            "Bounded page size.",
+            Redaction::None,
+        ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -313,6 +347,7 @@ const SHOW: AutoTaskOperation = AutoTaskOperation {
             "Preview delivery baseline/source observations without admitting actions.",
             CliArgKind::flag("preview"),
             "Preview the baseline and source observations without admitting actions",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -348,6 +383,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "waive_batch",
             ParamType::Object,
             "Settled-batch waiver {batch_id, reason}; no other edits.",
+            Redaction::None,
         ),
         NAME_PARAM,
         preserve_empty(free_text(both(
@@ -356,34 +392,40 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "New description.",
             CliArgKind::flag("description"),
             "New description of the definition; minted tasks use `--body`",
+            Redaction::None,
         ))),
         mcp_only(
             "schedule",
             ParamType::Object,
             "Replacement schedule (same shape as `add`).",
+            Redaction::None,
         ),
         cli_only(
             "cron",
             ParamType::String,
             CliArgKind::flag("cron"),
             "New 5-field cron expression; excludes `--every-minutes`",
+            Redaction::None,
         ),
         cli_only(
             "every_minutes",
             ParamType::Integer,
             CliArgKind::flag("every-minutes"),
             "New interval in minutes (mutually exclusive with `--cron`)",
+            Redaction::None,
         ),
         cli_only(
             "deliveries_landed",
             ParamType::String,
             CliArgKind::flag("deliveries-landed"),
             DELIVERIES_LANDED_HELP,
+            Redaction::None,
         ),
         mcp_only(
             "template",
             ParamType::Object,
             "Replacement template (same fields as `add`).",
+            Redaction::None,
         ),
         both(
             "dedupe",
@@ -391,18 +433,21 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "Dedupe policy.",
             CliArgKind::flag("dedupe"),
             "New dedupe policy",
+            Redaction::None,
         ),
         preserve_empty(cli_only(
             "title",
             ParamType::String,
             CliArgKind::flag("title"),
             "New task title",
+            Redaction::None,
         )),
         preserve_empty(cli_only(
             "body",
             ParamType::String,
             CliArgKind::flag("body"),
             "New description of each minted task",
+            Redaction::None,
         )),
         cli_only(
             "criteria",
@@ -413,18 +458,21 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
                 Some("ACCEPTANCE_CRITERIA"),
             ),
             "Replace each task's criteria (repeatable)",
+            Redaction::None,
         ),
         cli_only(
             "task_type",
             ParamType::Enum(TASK_TYPE_VALUES),
             CliArgKind::flag("type"),
             "New task type",
+            Redaction::None,
         ),
         cli_only(
             "tags",
             ParamType::StringList,
             CliArgKind::flag("tag"),
             "Replace tags. Repeat for multiple",
+            Redaction::None,
         ),
         // One comma-separated value, where an empty value clears the list.
         preserve_empty(cli_only(
@@ -432,30 +480,35 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             CliArgKind::flag("required-tools"),
             "Replace the tools minted tasks require (empty clears)",
+            Redaction::None,
         )),
         cli_only(
             "priority",
             ParamType::Enum(TASK_PRIORITY_VALUES),
             CliArgKind::flag("priority"),
             "New priority",
+            Redaction::None,
         ),
         cli_only(
             "complexity",
             ParamType::Enum(TASK_COMPLEXITY_VALUES),
             CliArgKind::flag("complexity"),
             "Assessed complexity for minted tasks",
+            Redaction::None,
         ),
         cli_only(
             "crew",
             ParamType::String,
             CliArgKind::flag("crew"),
             "New crew override",
+            Redaction::None,
         ),
         cli_only(
             "status",
             ParamType::Enum(TASK_STATUS_VALUES),
             CliArgKind::flag("status"),
             "New minted-task status",
+            Redaction::None,
         ),
         cli_only(
             "waive_batch_id",
@@ -469,27 +522,32 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
                 multiple: false,
             },
             "Waive a settled failed delivery batch, retaining its coverage gap",
+            Redaction::None,
         ),
         cli_only(
             "waiver_reason",
             ParamType::String,
             CliArgKind::flag("waiver-reason"),
             "Required explanation for a batch waiver",
+            Redaction::None,
         ),
         mcp_only(
             "enabled",
             ParamType::Boolean,
             "Enable (`true`) or disable (`false`).",
+            Redaction::None,
         ),
         mcp_only(
             "expected_enabled",
             ParamType::Boolean,
             "CAS expected `enabled` state (operator + `workspace`; no other edits).",
+            Redaction::None,
         ),
         mcp_only(
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         ),
         both(
             "adopt_bundled_contract",
@@ -497,6 +555,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "Append omitted bundled contract; no other edits.",
             CliArgKind::flag("adopt-bundled-contract"),
             "Append the bundled contract this body omits; keep other fields",
+            Redaction::None,
         ),
         preserve_empty(both(
             "granted_tools",
@@ -504,6 +563,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
             "Replacement operator-granted tools (empty clears).",
             GRANTED_TOOLS_FLAG,
             "Replace granted tools (operator only; empty clears)",
+            Redaction::None,
         )),
         // The CLI's field-scoped template edit, composed from its flags. Not
         // advertised: MCP replaces the whole `template` instead.
@@ -543,6 +603,7 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
             "`on` enables the definition; `off` disables it (preserved, not deleted). Required.",
             CliArgKind::Positional,
             "New state of the definition",
+            Redaction::None,
         )),
         both(
             "dry_run",
@@ -550,6 +611,7 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
             "With `on` for a condition definition: list the subjects enabling would baseline or fire, and whether `max_matches` refuses it, without enabling anything.",
             CliArgKind::flag("dry-run"),
             "With `on` for a condition definition: preview the effect without enabling it",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -582,6 +644,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
             "Why the definition is deleted, kept in the audit record.",
             CliArgKind::flag("reason"),
             "Why the definition is deleted, kept in the audit record",
+            Redaction::None,
         ),
         both(
             "force",
@@ -589,6 +652,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
             "Delete even while a minted task is open or a delivery action is executing. The open tasks stay as they are.",
             CliArgKind::flag("force"),
             "Delete even with a minted task open or an action executing; open tasks stay",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -614,6 +678,7 @@ const RESTORE: AutoTaskOperation = AutoTaskOperation {
         "Shipped default name. Required.",
         CliArgKind::Positional,
         "Shipped default name",
+        Redaction::None,
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -637,11 +702,13 @@ const MINT: AutoTaskOperation = AutoTaskOperation {
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         ),
         mcp_only(
             "acknowledge_unconditional",
             ParamType::Boolean,
             "True acknowledges unconditional mint (operator only).",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -668,6 +735,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             "Adopt the definition's current settings, retaining every pending, unresolved and accepted fact.",
             CliArgKind::flag("adopt-settings"),
             "Adopt the definition's current settings; keep every recorded fact",
+            Redaction::None,
         ),
         both(
             "reissue_action",
@@ -675,6 +743,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             "Reissue the settled action that closed without accepted evidence, as a new task over its existing frozen obligations.",
             CliArgKind::flag("reissue-action"),
             "Reissue the settled action that closed without evidence, as a new task",
+            Redaction::None,
         ),
         both(
             "replay_history",
@@ -682,6 +751,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             "Prove and reconcile a content-preserving branch rebase. Cannot be combined with `adopt_settings` or `reissue_action`.",
             CliArgKind::flag("replay-history"),
             "Reconcile a content-preserving rebase; previews without `--reason`",
+            Redaction::None,
         ),
         both(
             "reason",
@@ -689,6 +759,7 @@ const RECOVER: AutoTaskOperation = AutoTaskOperation {
             "Operator explanation, retained in the recovery audit record. Required to apply.",
             CliArgKind::flag("reason"),
             "Why, for the audit record; required to apply a recovery",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -715,6 +786,7 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
             "Operator explanation, retained in the audit record. Required to apply.",
             CliArgKind::flag("reason"),
             "Why, for the audit record; without it the command only previews",
+            Redaction::None,
         ),
         both(
             "force",
@@ -722,6 +794,7 @@ const RESET: AutoTaskOperation = AutoTaskOperation {
             "Reset even while an action is executing. The admitted task or run is abandoned, not cancelled.",
             CliArgKind::flag("force"),
             "Reset even while an action executes; its task or run is abandoned",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -739,6 +812,7 @@ const NAME_PARAM: ParamSpec = required(both(
     "Definition name.",
     CliArgKind::Positional,
     "Definition name",
+    Redaction::None,
 ));
 
 operation_registry! {

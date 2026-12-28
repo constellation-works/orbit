@@ -293,7 +293,9 @@ fi
 # sandboxes share the host network: one TCP daemon would compile through another
 # namespace's stable mounts.
 if [[ -z "${SCCACHE_SERVER_UDS:-}" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
-  SCCACHE_SERVER_UDS="$(default_server_uds "$cache_dir")"
+  # Keep the sentinel through command substitution so trailing LF bytes survive.
+  SCCACHE_SERVER_UDS="$(default_server_uds "$cache_dir" && printf '\001')"
+  SCCACHE_SERVER_UDS="${SCCACHE_SERVER_UDS%$'\n\001'}"
   export SCCACHE_SERVER_UDS
 fi
 

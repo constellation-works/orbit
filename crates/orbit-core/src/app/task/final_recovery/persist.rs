@@ -130,6 +130,7 @@ pub(super) fn write_plan(
             status_note: record_status.then(|| plan.note.clone()),
             status_decision: record_status.then(|| TaskDecision::RunTransition {
                 run_id: request.run_id.clone(),
+                failure: None,
             }),
             status_event_followup,
             append_history: history,

@@ -19,7 +19,7 @@ related_artifacts: [ORB-24839]
 
 Archived 2026-12-19: Orbit maintenance mode; not planned.
 
-The eval harness is a proposed Orbit plugin (`eval`) with two jobs. **Replay** takes closed tasks that have a known good merged diff, runs each again at the commit before that merge under several crews, and scores what each crew produced. **Bake-off** takes one new task, has several crews implement it as separate candidate pull requests, and lets a person pick the one to merge. Nothing here is built. [2_design.md](./2_design.md) is the design, written for [ORB-24839] and corrected by [ORB-24885], [ORB-24886], [ORB-24896], [ORB-24887] and [ORB-29600]; it ends with the build order and the questions Daniel has to answer first.
+The eval harness is a proposed Orbit plugin (`eval`) with two jobs. **Replay** takes closed tasks that have a known good merged diff, runs each again at the commit before that merge under several crews, and scores what each crew produced. **Bake-off** takes one new task, has several crews implement it as separate candidate pull requests, and lets a person pick the one to merge. Nothing here is built. [2_design.md](./2_design.md) is the design, written for [ORB-24839] and corrected by [ORB-24885], [ORB-24886], [ORB-24896], [ORB-24887] and [ORB-29600]; it ends with the build order and the questions the owner has to answer first.
 
 ## 1. Motivation
 
@@ -30,7 +30,7 @@ Orbit can compare crews only on live work today. [Experiments](../../experiments
 
 Replay removes both limits for measurement: the same 20 to 30 tasks go to every crew, off the delivery path, and the merged diff gives each task a reference. Bake-off is the delivery-side counterpart: when one task matters enough to pay for n implementations, a person chooses between finished candidates, and each choice is a labelled preference that replay can reuse.
 
-Daniel's request (2026-11-14) asked for a plugin: given a task and chosen models, find the base commit and run n parallel jobs; and, as a separate job, do the same for a new task so the user can pick the best to merge.
+The owner's request (2026-11-14) asked for a plugin: given a task and chosen models, find the base commit and run n parallel jobs; and, as a separate job, do the same for a new task so the user can pick the best to merge.
 
 ## 2. Core Concepts
 
@@ -58,7 +58,7 @@ Nothing is implemented. The table maps each concern to where the design settles 
 | Capacity and spend | [2_design.md §9](./2_design.md#9-capacity-and-spend) | [task.rs dispatch order](../../../../crates/orbit-types/src/task/model/task.rs), [provider_limit/budget.rs](../../../../crates/orbit-config/src/provider_limit/budget.rs) |
 | Relation to experiments | [2_design.md §10](./2_design.md#10-relation-to-live-experiments) | [experiments scope](../../experiments/1_overview.md) |
 | Plugin location, tools, schemas, authority | [2_design.md §11](./2_design.md#11-plugin-shape) | [plugins](../../plugins/1_overview.md) |
-| Build order and open questions | [2_design.md §13](./2_design.md#13-build-order) and [§14](./2_design.md#14-open-questions-for-daniel) | — |
+| Build order and open questions | [2_design.md §13](./2_design.md#13-build-order) and [§14](./2_design.md#14-open-questions-for-the-owner) | — |
 
 ## Task References
 

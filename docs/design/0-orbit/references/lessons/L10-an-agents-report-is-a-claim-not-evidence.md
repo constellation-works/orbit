@@ -2,7 +2,7 @@
 type: context
 summary: What an agent says it did is a claim; look at the artifact, the diff or the check's own output before relying on it.
 created_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-28
 ---
 
 # L10. An agent's report is a claim, not evidence

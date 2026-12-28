@@ -86,7 +86,7 @@ The keeper is off by default on every workspace and host. Keys and defaults are 
 
 ### Who may turn it on
 
-Turning it on (`workflow.standing_drain.enabled = true`) and choosing its flags, including `approve_proposed`, is the operator's (Daniel's) decision.
+Turning it on (`workflow.standing_drain.enabled = true`) and choosing its flags, including `approve_proposed`, is the operator's (the owner's) decision.
 
 No agent session sets it on a live host, for a test or otherwise. QA uses a disposable home.
 

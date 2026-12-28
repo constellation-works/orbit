@@ -151,7 +151,7 @@ def tokenize(source):
             tokens.append(Token("punct", two, line))
             i += 2
             continue
-        if char in "(){}[].,;!<>&=*?|&:#@":
+        if char in "(){}[].,;!<>&=*?|:#@+-/%^":
             tokens.append(Token("punct", char, line))
         i += 1
     return tokens
@@ -715,6 +715,48 @@ def top_level(tokens, start, end, text):
     return cursor
 
 
+def cast_type_end(tokens, start, end):
+    """Skip a cast type's path and its generic arguments, not later expressions."""
+    cursor = start
+    while cursor < end and tokens[cursor].text in ("*", "&", "const", "mut", "dyn"):
+        cursor += 1
+    generic_end = None
+    while cursor < end and tokens[cursor].kind == "ident":
+        cursor += 1
+        if cursor < end and tokens[cursor].text == "<":
+            # Only accept type-like tokens at the angle level. In particular,
+            # never skip a control-flow body while searching for a closing `>`.
+            depth = 1
+            candidate = cursor + 1
+            while candidate < end and depth:
+                text = tokens[candidate].text
+                if text == "<":
+                    depth += 1
+                elif text == ">":
+                    depth -= 1
+                elif text in ("(", "[") or (
+                    text == "{" and tokens[candidate - 1].text in ("<", ",", "=")
+                ):
+                    after = skip_group(tokens, candidate, end)
+                    if after is None:
+                        break
+                    candidate = after
+                    continue
+                elif tokens[candidate].kind not in ("ident", "number") and text not in (
+                    "::", ",", "&", "*", "=", "+", "?", "->", ":"
+                ):
+                    break
+                candidate += 1
+            if depth:
+                break
+            cursor = candidate
+            generic_end = cursor
+        if cursor + 1 >= end or tokens[cursor].text != "::" or tokens[cursor + 1].kind != "ident":
+            break
+        cursor += 1
+    return cursor, generic_end
+
+
 def block_after(tokens, keyword_index, end):
     """Return (open, after) for the block the keyword governs, or None without one."""
     keyword = tokens[keyword_index].text
@@ -725,6 +767,9 @@ def block_after(tokens, keyword_index, end):
         text = tokens[cursor].text
         if text == "let":
             in_pattern = True
+        elif text == "as":
+            cursor, generic_end = cast_type_end(tokens, cursor + 1, end)
+            continue
         elif text == "match":
             # A match scrutinee or operand owns the next block.
             inner = block_after(tokens, cursor, end)

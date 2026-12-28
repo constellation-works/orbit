@@ -439,7 +439,7 @@ Ship-path PR transitions carry attribution on each automation update. The Review
 **Consequences.**
 - Historical invocation rows re-price automatically when a price row is corrected or backfilled — no migration/backfill script needed to fix a wrong rate.
 - `derived_cost_usd` is `None` whenever no price row covers a model/date, so unpriced or newly-launched models degrade to "unknown" rather than a silently wrong number.
-- `provider_cost_usd` never changes once written, so it stays the ground truth Daniel reconciles against monthly even if `derived_cost_usd` for the same row changes later.
+- `provider_cost_usd` never changes once written, so it stays the ground truth the owner reconciles against monthly even if `derived_cost_usd` for the same row changes later.
 - Cost: because derived cost is recomputed on every read instead of frozen at ingest, editing a price row after the fact silently changes the reported cost of every past invocation under that model/date range — there is no record of what a row's derived cost "used to be", unlike the immutable `provider_cost_usd`.
 
 ## Workflow commit authors use the persisted crew model

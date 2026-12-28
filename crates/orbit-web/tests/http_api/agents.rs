@@ -2102,6 +2102,7 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskStatus::Blocked),
                 Some(TaskDecision::RunTransition {
                     run_id: "jrun-prose".into(),
+                    failure: None,
                 }),
             );
 
@@ -2141,6 +2142,7 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskStatus::Blocked),
                 Some(TaskDecision::RunTransition {
                     run_id: "jrun-spec".into(),
+                    failure: None,
                 }),
             );
 

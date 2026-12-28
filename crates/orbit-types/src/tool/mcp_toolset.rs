@@ -94,6 +94,15 @@ impl McpToolset {
     /// still accepts it.
     pub const RETIRED_AGENT_INVOKE_NOTE: &str = "agent invocation (orbit.agent.invoke) was removed; remove 'agent-invoke' from the selection";
 
+    /// The toolsets a selection can enable: [`Self::ALL`] without
+    /// [`Self::Local`]. `local` still parses as a name, but naming it enables
+    /// nothing, since it names tools no server advertises.
+    fn selectable() -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|toolset| *toolset != Self::Local)
+    }
+
     /// Whether `name` is a retired toolset selections ignore (trimmed, exact).
     pub fn is_retired_toolset_name(name: &str) -> bool {
         Self::RETIRED_TOOLSETS.contains(&name.trim())
@@ -207,9 +216,10 @@ impl FromStr for McpToolset {
     type Err = McpToolsetError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let value = value.trim();
         if Self::is_retired_toolset_name(value) {
             return Err(McpToolsetError::Retired {
-                name: value.trim().to_string(),
+                name: value.to_string(),
                 note: Self::RETIRED_AGENT_INVOKE_NOTE,
             });
         }
@@ -383,6 +393,8 @@ impl FromStr for McpRole {
 /// [`McpToolset::Core`] is always enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpToolsetSelection {
+    /// Never holds [`McpToolset::Local`]: every constructor and name path
+    /// leaves it out, so no selection enables or lists it.
     enabled: BTreeSet<McpToolset>,
     role: Option<McpRole>,
     explicit_tools: BTreeSet<String>,
@@ -408,7 +420,7 @@ impl McpToolsetSelection {
     /// Every toolset.
     pub fn all() -> Self {
         Self {
-            enabled: McpToolset::ALL.into_iter().collect(),
+            enabled: McpToolset::selectable().collect(),
             role: None,
             explicit_tools: BTreeSet::new(),
             run_bound_tools: BTreeSet::new(),
@@ -440,9 +452,9 @@ impl McpToolsetSelection {
     }
 
     /// This selection with the named toolsets added; `all` adds every
-    /// toolset and `default` the default tier. The role is kept. A retired
-    /// toolset name is ignored so stored selections keep loading; callers
-    /// warn naming the removal.
+    /// toolset but `local`, and `default` the default tier. The role is kept.
+    /// A retired toolset name is ignored so stored selections keep loading;
+    /// callers warn naming the removal.
     pub fn with_names<'a>(
         mut self,
         names: impl IntoIterator<Item = &'a str>,
@@ -453,11 +465,16 @@ impl McpToolsetSelection {
                 name if name.starts_with("tool:") && name.len() > 5 => {
                     self.explicit_tools.insert(name[5..].to_string());
                 }
-                "all" => self.enabled.extend(McpToolset::ALL),
+                "all" => self.enabled.extend(McpToolset::selectable()),
                 "default" => self.enabled.extend(McpToolset::DEFAULT_TIER),
                 name if McpToolset::is_retired_toolset_name(name) => {}
                 name => {
-                    self.enabled.insert(name.parse()?);
+                    // `local` parses, so stored configs keep loading, but it
+                    // is never enabled: see `McpToolset::selectable`.
+                    let toolset: McpToolset = name.parse()?;
+                    if toolset != McpToolset::Local {
+                        self.enabled.insert(toolset);
+                    }
                 }
             }
         }

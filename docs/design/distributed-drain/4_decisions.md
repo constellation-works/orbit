@@ -325,12 +325,12 @@ unvalidated rebase.
 
 **Superseded by:** [Ship sweep remains an admission entry point](#ship-sweep-remains-an-admission-entry-point). The original decision below is retained as history.
 
-**Recorded:** 2026-09 · Daniel requested retirement during revision of the design authored by [ORB-12488].
+**Recorded:** 2026-09 · the owner requested retirement during revision of the design authored by [ORB-12488].
 **Code anchors:** `crates/orbit-core/assets/routines/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-core/src/app/routine/`
 
 ### Context
 
-The scheduled ship sweep exists to start a workspace backlog drain. Daniel has never used it and
+The scheduled ship sweep exists to start a workspace backlog drain. The owner has never used it and
 has no intended use for it. Keeping it disabled would still retain its wrapper, seeded workspace
 configuration, documentation, and migration burden alongside explicit drain invocation.
 
@@ -351,13 +351,13 @@ The generic scheduler and unrelated routines remain.
 
 ## Ship sweep remains an admission entry point
 
-**Recorded:** 2026-09 · Daniel reversed ship-sweep retirement after review of [ORB-12488].
+**Recorded:** 2026-09 · the owner reversed ship-sweep retirement after review of [ORB-12488].
 **Code anchors:** `crates/orbit-core/assets/routines/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-cli/src/command/run/sweep.rs`
 
 ### Context
 
 The earlier removal proposal covered the seeded routine and wrapper but missed the independent CLI
-dispatch path. Daniel now wants the feature retained.
+dispatch path. The owner now wants the feature retained.
 
 ### Decision
 
@@ -373,7 +373,7 @@ whether a sweep or drain is running.
 
 ## V1 review policy is none
 
-**Recorded:** 2026-09 · Daniel narrowed v1 after review of the contract authored by [ORB-12488].
+**Recorded:** 2026-09 · the owner narrowed v1 after review of the contract authored by [ORB-12488].
 **Superseded by:** [A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)
 **Code anchors:** `crates/orbit-core/src/app/review/gate/`, `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`
 
@@ -405,7 +405,7 @@ handoff state; completion still requires explicit authorization and verified lan
 
 ## A claimed leaf runs the before-PR review its claim captured
 
-**Recorded:** 2026-10-04 · [ORB-13908], at Daniel's direction to run the [ORB-13989] reviewer model
+**Recorded:** 2026-10-04 · [ORB-13908], at the owner's direction to run the [ORB-13989] reviewer model
 on claimed leaves, gated on the `review.before_pr` the claim captured ([ORB-13992], [ORB-13895]).
 **Code anchors:** `crates/orbit-store/src/claim/admission/refusal.rs::admission_refusal`,
 `crates/orbit-runtime/src/stored/job_runs/pull.rs` (`claimed_leaf`, `claim_review_admission`),
@@ -469,7 +469,7 @@ a PR that is already open.
 
 ## Declared context survives missing filesystem targets
 
-**Recorded:** 2026-09 · Daniel requested removal of context-file pruning after review of [ORB-12488].
+**Recorded:** 2026-09 · the owner requested removal of context-file pruning after review of [ORB-12488].
 **Code anchors:** `crates/orbit-core/src/runtime/task/mod.rs::declared_context_files`, `crates/orbit-core/src/runtime/task/locks/index.rs::TaskLockIndex::declared_lock_surface`, `crates/orbit-core/src/application/task/context_repair.rs` (landed in [ORB-12490], replacing `locks.rs::existing_envelope_context_files_at_root`)
 
 ### Context
@@ -494,7 +494,7 @@ context remains a pre-admission diagnostic requiring operator correction, not a 
 
 ## SSH login is the admission; machine labels are attribution
 
-**Recorded:** 2026-09 · Daniel's backlog-audit decision, 2026-09-19, reconciling this design with
+**Recorded:** 2026-09 · the owner's backlog-audit decision, 2026-09-19, reconciling this design with
 the caller-authorization removal shipped in [ORB-12564]; applied to the code by [ORB-12495].
 **Code anchors:** `crates/orbit-mcp/src/remote/identity.rs::mcp_server_identity`,
 `crates/orbit-mcp/src/remote/proxy.rs::remote_serve_command`,

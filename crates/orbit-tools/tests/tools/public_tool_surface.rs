@@ -241,6 +241,7 @@ fn artifact_get_refuses_write_target_fields_and_names_the_inline_and_file_routes
         "dest_path",
         "dest",
         "destination",
+        "destination_path",
         "save_path",
         "target_path",
     ] {
@@ -277,6 +278,51 @@ fn artifact_get_refuses_write_target_fields_and_names_the_inline_and_file_routes
 
     let error = registry
         .execute(
+            "orbit.task.artifact",
+            &ToolContext::default(),
+            serde_json::json!({
+                "action": "get",
+                "id": "X",
+                "path": "a.txt",
+                "destination_path": "a.bin"
+            }),
+        )
+        .expect_err("destination_path is refused on the family route too");
+    assert!(
+        error.to_string().contains("--out <file>"),
+        "the family route must carry the file route for destination_path, got {error}"
+    );
+
+    let error = registry
+        .execute(
+            "orbit.task.artifact.get",
+            &ToolContext::default(),
+            serde_json::json!({"id": "X", "path": "a.txt"}),
+        )
+        .expect_err("no task host is attached");
+    assert!(
+        !error.to_string().contains("unknown"),
+        "valid {{id, path}} reads must not be refused as unknown fields: {error}"
+    );
+
+    // A near-miss of a retired write-target field is refused as unknown and is
+    // not steered to the retired name: the refusal lists the accepted fields.
+    let error = registry
+        .execute(
+            "orbit.task.artifact.get",
+            &ToolContext::default(),
+            with_field("destinatio", serde_json::json!("a.bin")),
+        )
+        .expect_err("a near-miss of a retired write-target field is refused");
+    let message = error.to_string();
+    assert!(
+        message.contains("unknown field 'destinatio'. Valid values: id, path, workspace"),
+        "{message}"
+    );
+    assert!(!message.contains("did you mean"), "{message}");
+
+    let error = registry
+        .execute(
             "orbit.task.artifact.get",
             &ToolContext::default(),
             with_field("foo", serde_json::json!(true)),
@@ -288,6 +334,45 @@ fn artifact_get_refuses_write_target_fields_and_names_the_inline_and_file_routes
         "{message}"
     );
     assert!(!message.contains("--out"), "{message}");
+}
+
+/// A near-miss of a retired field is refused as unknown without being
+/// suggested back, because a retired field is refused by name: a hint toward it
+/// sends the caller to a dead end.
+#[test]
+fn near_misses_of_retired_fields_are_not_suggested_back() {
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+
+    let error = registry
+        .execute(
+            "orbit.task.add",
+            &ToolContext::default(),
+            serde_json::json!({
+                "title": "task",
+                "description": "description",
+                "agents": ["claude"]
+            }),
+        )
+        .expect_err("a near-miss of a retired field is refused");
+    let message = error.to_string();
+    assert!(message.contains("unknown field 'agents'"), "{message}");
+    assert!(!message.contains("'agent'"), "{message}");
+
+    for spec in orbit_common::governance::task::TASK_OPERATIONS {
+        for retired in spec.retired_fields {
+            let near_miss = format!("{}s", retired.name);
+            if let Some(suggestion) = spec.suggest_unknown_field(&near_miss) {
+                assert!(
+                    spec.retired_fields
+                        .iter()
+                        .all(|other| other.name != suggestion),
+                    "{} suggests retired field '{suggestion}' for '{near_miss}'",
+                    spec.tool_name,
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 ---
 title: Workspace Rename — Decisions
-owner: daniel
+owner: human
 created_date: 2026-12-07
 updated_date: 2026-12-08
 last_validated: 2026-12-07

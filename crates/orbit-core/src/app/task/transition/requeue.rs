@@ -1,12 +1,12 @@
 use chrono::{DateTime, Utc};
 use orbit_engine::WORKFLOW_RUN_FAILED_EVENT;
-use orbit_engine::activity_job::cli_runner::missing_launcher_in;
 use orbit_store::contract::TaskRow;
 use orbit_types::task::TaskHistoryEntry;
 use std::path::PathBuf;
 
 use super::*;
 use crate::app::task;
+use crate::app::task::blocked_recovery::read_run_failure_block;
 use crate::runtime::Stored;
 
 /// Status event recorded when `orbit task recheck-blocked --confirm` returns a
@@ -168,6 +168,6 @@ fn launcher_block(history: &[TaskHistoryEntry]) -> Option<(&TaskHistoryEntry, St
     if entry.event != WORKFLOW_RUN_FAILED_EVENT {
         return None;
     }
-    let missing = missing_launcher_in(entry.note.as_deref()?)?;
+    let missing = read_run_failure_block(entry).failure?.missing_launcher?;
     Some((entry, missing.program, missing.provider))
 }

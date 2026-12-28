@@ -16,11 +16,11 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Decisions
 
-Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view, the readiness report and the register action and the pull start are built.
+The owner approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to the owner as questions and answered together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", the owner approved both. The membership view, the readiness report and the register action and the pull start are built.
 
 ## The full flow, view first
 
-**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"); membership view built
+**Recorded:** 2026-11 · [ORB-30319] · approved by the owner on 2026-11-29 (both questions together); membership view built
 
 **Context.** The request offered three scopes: a dashboard flow that registers a replica and checks it, a view of every host and workspace pair with the command to run, or the command line only. On 2026-11-29 a macOS host was missing from a workspace with two macOS-only tasks waiting, and joining it took four commands and three values copied by hand.
 
@@ -56,7 +56,7 @@ Sending `orbit workspace init` as an SSH command was the first alternative. It w
 
 ## The register action may add the owner's host entry
 
-**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"); built [ORB-30351]
+**Recorded:** 2026-11 · [ORB-30319] · approved by the owner on 2026-11-29 (both questions together); built [ORB-30351]
 
 **Context.** A replica needs its own host entry for the owner before it can pull. The host forward refuses every `hosts…` path, so host-file management stays on the serving host. A forwarded write that edits another host's host file changes where that host can reach.
 
@@ -110,7 +110,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## Suggest a registration only where the fleet already agrees
 
-**Recorded:** 2026-11 · [ORB-30787] · approved by Daniel ("sounds good. let's go for it")
+**Recorded:** 2026-11 · [ORB-30787] · approved by the owner
 
 **Context.** In a fleet of many hosts, most unregistered cells are hosts that should never hold the workspace. Offering a command in every one of them buries the few that matter. Registering many at once from the dashboard would also turn one checked act into a batch with partial failures.
 

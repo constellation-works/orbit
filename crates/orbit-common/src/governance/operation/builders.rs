@@ -9,8 +9,9 @@ pub(crate) const fn both(
     mcp_description: &'static str,
     kind: CliArgKind,
     cli_help: &'static str,
+    redact: Redaction,
 ) -> ParamSpec {
-    let mut param = mcp_only(name, param_type, mcp_description);
+    let mut param = mcp_only(name, param_type, mcp_description, redact);
     param.cli = Some(CliBinding {
         kind,
         help: Description::Static(cli_help),
@@ -24,6 +25,7 @@ pub(crate) const fn mcp_only(
     name: &'static str,
     param_type: ParamType,
     mcp_description: &'static str,
+    redact: Redaction,
 ) -> ParamSpec {
     ParamSpec {
         name,
@@ -32,7 +34,7 @@ pub(crate) const fn mcp_only(
         required: false,
         preserve_empty: false,
         default: None,
-        redact: Redaction::None,
+        redact,
         mcp_description: Some(Description::Static(mcp_description)),
         cli: None,
     }
@@ -44,6 +46,7 @@ pub(crate) const fn cli_only(
     param_type: ParamType,
     kind: CliArgKind,
     help: &'static str,
+    redact: Redaction,
 ) -> ParamSpec {
     ParamSpec {
         name,
@@ -52,7 +55,7 @@ pub(crate) const fn cli_only(
         required: false,
         preserve_empty: false,
         default: None,
-        redact: Redaction::None,
+        redact,
         mcp_description: None,
         cli: Some(CliBinding {
             kind,

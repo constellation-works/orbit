@@ -3,8 +3,8 @@ title: Condition Triggers — Overview
 id: DS-48
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-23
-last_validated: 2026-11-03
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Draft
 stage: building
 next: "File phase 3: host scope and notifications"
@@ -20,7 +20,7 @@ tags: [condition-triggers, automation-triggers, routines, auto-tasks, scheduling
 Status: draft. This doc is the design deliverable of [ORB-19288]. Phase 1 (the CEL
 schema, load-time checking and `orbit automation explain`) shipped in [ORB-19990]. Phase 2
 (firing for task and workspace scopes, `when:` guards, chains and `clear-stall`) shipped in
-[ORB-20156]; host and file scopes and high-authority actions are still refused. Revised 2026-10-29 with Daniel's answers to four open questions (transitions,
+[ORB-20156]; host and file scopes and high-authority actions are still refused. Revised 2026-10-29 with the owner's answers to four open questions (transitions,
 own-task exclusion with `self` reads, follower-host definitions, re-enable); see
 [Open questions › Resolved](./2_design.md#resolved-2026-10-29). It reverses one recorded non-goal of
 [automation triggers](../automation-triggers/1_overview.md#1-motivation), "user
@@ -90,7 +90,7 @@ about missing predicates or edge state describe the motivation, not current gaps
 
 ### The gap
 
-Daniel wants automation that waits for a situation instead of a clock tick or a
+The owner wants automation that waits for a situation instead of a clock tick or a
 hard-coded kind. Four situations he named (2026-10-27):
 
 - **A.** The board has drained, so start release preparation.
@@ -125,9 +125,9 @@ The current code shapes the fix in four ways:
   other routine, auto-task and recovery stays owner-only (`runs_in_replica`,
   `crates/orbit-core/src/app/routine/loader.rs`; `collect_host_routines`
   consumed at `crates/orbit-core/src/app/routine/sweep/tick/run.rs`).
-- **Any path to tag or publish must keep release authority with Daniel.** RELEASING.md
+- **Any path to tag or publish must keep release authority with the owner.** RELEASING.md
   and the constellation rules forbid an agent from tagging or publishing unasked.
-  npm publish needs Daniel's OTP.
+  npm publish needs the owner's OTP.
 
 ### Intended outcome
 
@@ -241,6 +241,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Per-evaluation cost bound | [2_design.md §4](./2_design.md#4-evaluation) | [ORB-30462] |
 | Phase 2 actions; high-authority targets remain planned | [2_design.md §6–7](./2_design.md#6-actions) | [ORB-20156] |
 | Chains, `when:` guards and `clear-stall` | [2_design.md §11](./2_design.md#11-combining-and-chaining) | [ORB-20156] |
+| `when:` guard display in the dashboard | [2_design.md §9](./2_design.md#9-explainability-and-operations) | [ORB-42007] |
 | Retired state trigger sources | [2_design.md §10](./2_design.md#10-compatibility) | [ORB-22844] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
@@ -251,5 +252,6 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - [ORB-20156] — shipped phase 2: firing for task and workspace scopes, `when:` guards, chains and `clear-stall`.
 - [ORB-30462] — shipped the per-evaluation cost bound, an Orbit-owned estimate that fails closed.
 - [ORB-22844] — retired the `finding_unverified` and `pilot_warnings_held` trigger sources with their routines.
+- [ORB-42007] — displays `trigger.when` guards for delivery- and state-triggered routines in the dashboard.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

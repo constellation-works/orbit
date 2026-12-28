@@ -569,6 +569,7 @@ fn assert_typed_pr_and_final_recovery_decisions_without_note(
                 status_note: None,
                 status_decision: Some(TaskDecision::RunTransition {
                     run_id: "jrun-final-rec".into(),
+                    failure: None,
                 }),
                 ..Default::default()
             },

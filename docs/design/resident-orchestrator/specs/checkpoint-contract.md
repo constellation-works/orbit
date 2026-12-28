@@ -46,8 +46,8 @@ are retained as `remote_detail` inside that object.
 Every other post-admission failure or refusal of a ledgered write carries the same stored
 key in the broker error envelope's optional top-level `action_key` field (mirrored inside
 `error`), set for `PolicyDenied` refusals (`plugin_broker_refused`), `Execution` and other
-non-`RemoteTool` failures (`plugin_broker_call_failed`) alike ([ORB-25284]). Daniel chose this
-field, option (a), on 2026-11-16 ("Yes, field (a)"): a top-level envelope field is additive —
+non-`RemoteTool` failures (`plugin_broker_call_failed`) alike ([ORB-25284]). The owner chose this
+field, option (a), on 2026-11-16: a top-level envelope field is additive —
 omitted when there is no key, so clients that ignore unknown fields keep working — and needs
 no new `OrbitError` variant, detail reshaping or ledger change, while leaving error code,
 status and retryability unchanged. `RemoteTool` replies may carry the key in both places.
@@ -209,7 +209,7 @@ Written by `orbit.resident.relay` (the manager), or by the human directly:
 {"kind": "resident.answer", "schema": 1, "mandate": "ORB-21300",
  "request_id": null, "reverses": null,
  "quote": "hold off on ORB-21183 until Monday, I want to look at the schema",
- "source": {"human": "daniel", "via": "manager-session", "session": "…", "said_at": "2026-11-02T09:58:00Z"},
+ "source": {"human": "owner", "via": "manager-session", "session": "…", "said_at": "2026-11-02T09:58:00Z"},
  "relayed_by": {"crew": "opus", "model": "claude-opus-5-5"}}
 ```
 

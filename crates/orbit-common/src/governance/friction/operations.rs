@@ -143,10 +143,12 @@ const READ_SCOPE: &[ParamSpec] = &[
     text_param(
         "scope",
         "Read the current workspace or shared authorized workspaces",
+        Redaction::None,
     ),
     text_param(
         "origin",
         "Filter by the workspace where the report was filed",
+        Redaction::None,
     ),
     ParamSpec {
         cli: Some(CliBinding {
@@ -154,7 +156,11 @@ const READ_SCOPE: &[ParamSpec] = &[
             help: Description::Static("Filter by workspace applicability"),
             required: false,
         }),
-        ..text_param("applies_to", "Filter by workspace applicability")
+        ..text_param(
+            "applies_to",
+            "Filter by workspace applicability",
+            Redaction::None,
+        )
     },
 ];
 
@@ -169,32 +175,44 @@ const LIST: FrictionOperation = FrictionOperation {
     params: &[
         READ_SCOPE,
         &[
-            text_param("model", "Optional model filter"),
+            text_param("model", "Optional model filter", Redaction::None),
             defaulted(
                 text_param(
                     "status",
                     "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status. Omitted, every status is listed",
+                    Redaction::None,
                 ),
                 "open,triaged",
                 "open, triaged, resolved (comma-separated) or all",
             ),
-            text_param("tag", "Optional tag filter"),
+            text_param("tag", "Optional tag filter", Redaction::None),
             text_param(
                 "month",
                 "Optional YYYY-MM month filter for reported records",
+                Redaction::None,
             ),
             text_param(
                 "q",
                 "Optional case-insensitive query over id, model, tags, status, task, body",
+                Redaction::None,
             ),
-            text_param("from", "Optional RFC3339 lower bound for created_at"),
-            text_param("to", "Optional RFC3339 upper bound for created_at"),
+            text_param(
+                "from",
+                "Optional RFC3339 lower bound for created_at",
+                Redaction::None,
+            ),
+            text_param(
+                "to",
+                "Optional RFC3339 upper bound for created_at",
+                Redaction::None,
+            ),
             count_param("limit", "Optional maximum number of records to return"),
             count_param("offset", "Optional number of records to skip"),
             defaulted(
                 text_param(
                     "order",
                     "Creation-time order: `oldest` or `newest` first. Omitted, oldest first",
+                    Redaction::None,
                 ),
                 "newest",
                 "Creation-time order: oldest or newest first",
@@ -256,14 +274,20 @@ const STATS: FrictionOperation = FrictionOperation {
     params: &[
         READ_SCOPE,
         &[
-            text_param("month", "Optional YYYY-MM reporting and completion period"),
+            text_param(
+                "month",
+                "Optional YYYY-MM reporting and completion period",
+                Redaction::None,
+            ),
             text_param(
                 "from",
                 "Optional RFC3339 lower bound for the reporting and completion period",
+                Redaction::None,
             ),
             text_param(
                 "to",
                 "Optional RFC3339 upper bound for the reporting and completion period",
+                Redaction::None,
             ),
         ],
     ],
@@ -600,7 +624,7 @@ operation_registry! {
 pub type FrictionOperation = OperationSpec<FrictionVerb>;
 
 /// A `--<name> <NAME>` flag whose MCP description and CLI help agree.
-const fn text_param(name: &'static str, description: &'static str) -> ParamSpec {
+const fn text_param(name: &'static str, description: &'static str, redact: Redaction) -> ParamSpec {
     ParamSpec {
         name,
         aliases: &[],
@@ -608,7 +632,7 @@ const fn text_param(name: &'static str, description: &'static str) -> ParamSpec 
         required: false,
         preserve_empty: false,
         default: None,
-        redact: Redaction::None,
+        redact,
         mcp_description: Some(Description::Static(description)),
         cli: Some(CliBinding {
             kind: flag(name),
