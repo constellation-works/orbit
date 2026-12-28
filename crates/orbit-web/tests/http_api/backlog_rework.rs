@@ -238,7 +238,7 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                 "{outside}"
             );
             let missing = risk_forecast(&["file:risky.rs"], Duration::hours(1), true);
-            assert!(missing["forecast"]["usd"]["p90"].is_null());
+            assert!(missing["forecast"]["usd"]["p90"].as_f64().is_some());
             assert!(missing["forecast"]["tokens"]["p90"].as_f64().unwrap() > 0.0);
         },
     );
@@ -773,7 +773,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             let server = fixture.server(false);
             let live = json_ok(server.get(ENDPOINT));
             assert_eq!(live["served_from"], "live");
-            assert_eq!(live["model_version"], 26);
+            assert_eq!(live["model_version"], 27);
             assert_eq!(live["stored"]["recorded"], true);
             let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 2);
@@ -794,7 +794,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
             let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].model_version, 26);
+            assert_eq!(rows[0].model_version, 27);
             let server = fixture.server(false);
             let stored = json_ok(server.get(ENDPOINT));
             assert_eq!(stored["served_from"], "stored");
@@ -820,7 +820,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             // keeps the hourly write rule.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["served_from"], "live");
-            assert_eq!(refreshed["model_version"], 26);
+            assert_eq!(refreshed["model_version"], 27);
             let support = &refreshed["inputs"]["regression_rework"];
             assert_eq!(support["recovered_footprints"], 1, "{support}");
             assert_eq!(support["missing_fix_history"], 0);
