@@ -550,7 +550,9 @@ local and shared roots are identical, preserving the operator-facing path.
 Switching off a review Orbit ships, and waiving a failed delivery batch, need
 operator authority (`orbit.auto_task.stop_review`). A definition is a shipped
 review when its bundled body carries a template tag ending in `code-review` or
-`security-review`; an edited local copy does not change that.
+`security-review`; an edited local copy does not change that. A call that names
+an agent or model is not an operator's, and neither is one from a confined
+process.
 
 `delete.rs` owns removal (`orbit auto-task delete`; there is no MCP delete).
 Delete refuses while a minted task is open unless forced. Under the cursor

@@ -77,6 +77,11 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         let mixed = json!({
             "action": "update", "name": name, "enabled": false, "description": "Edited",
         });
+        // The compared form is a route of its own, governed as routine control.
+        let compared = json!({
+            "action": "update", "name": name, "enabled": false, "expected_enabled": true,
+            "workspace": workspace.work,
+        });
         for env in [AGENT, NOBODY] {
             let toggled = run_as(&workspace, env, &["auto-task", "toggle", name, "off"]);
             assert!(!toggled.status.success(), "{name} {env:?}");
@@ -97,8 +102,29 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
                 assert_refused("tool run", &stderr(&updated), &off);
             }
         }
+        // Naming an agent or model gives up the operator's authority.
+        for identity in [["--model", "codex"], ["--agent", "codex"]] {
+            for input in [&disable, &compared] {
+                let named = run_as(
+                    &workspace,
+                    OPERATOR,
+                    &[
+                        "tool",
+                        "run",
+                        identity[0],
+                        identity[1],
+                        "orbit.auto_task",
+                        "--input",
+                        &input.to_string(),
+                    ],
+                );
+                assert!(!named.status.success(), "{name} {identity:?}");
+                assert_refused("named operator", &stderr(&named), &off);
+            }
+        }
         let refused = agent.assert_tool_error("orbit_auto_task", disable, "capability_denied");
         assert_refused("MCP", &refused.to_string(), &off);
+        agent.assert_tool_error("orbit_auto_task", compared, "capability_denied");
 
         let waive = format!("orbit auto-task update {name} --waive-batch batch-1");
         let waived = run_as(
@@ -170,7 +196,14 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         "orbit_auto_task",
         json!({"action": "update", "name": "security-review", "enabled": false}),
     );
-    for name in ["code-review", "security-review"] {
+    operator.call_tool_ok(
+        "orbit_auto_task",
+        json!({
+            "action": "update", "name": "full-code-review", "enabled": false,
+            "expected_enabled": true, "workspace": workspace.work,
+        }),
+    );
+    for name in ["code-review", "full-code-review", "security-review"] {
         assert_eq!(shown(&workspace, name)["enabled"], false, "{name}");
     }
     let unmatched = run_as(

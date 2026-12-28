@@ -9,12 +9,12 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::AUTO_TASK_STOP_REVIEW_OPERATION_ID;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
-use orbit_types::tool::ToolSessionContext;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use super::DEFAULT_AUTO_TASK_FILES;
 use crate::app::task::TaskAutoTaskPort;
+use crate::app::tool_call::Caller;
 use crate::runtime::Run;
 
 /// Tag endings that mark a minted task as a review of the workspace's code:
@@ -61,28 +61,24 @@ fn is_review_tag(tag: &str) -> bool {
     })
 }
 
-/// Admit switching `name` off for the caller of `session`. A definition that
+/// Admit switching `name` off for `caller`. A definition that
 /// is not a shipped review is anyone's to switch off.
-pub(super) fn admit_switch_off(
-    rt: &Run,
-    session: &ToolSessionContext,
-    name: &str,
-) -> Result<(), OrbitError> {
+pub(crate) fn admit_switch_off(rt: &Run, caller: &Caller, name: &str) -> Result<(), OrbitError> {
     if !is_shipped_review(name) {
         return Ok(());
     }
     let name = quote_posix_arg_if_needed(name);
     admit(
         rt,
-        session,
+        caller,
         &format!("An operator switches it off with `orbit auto-task toggle {name} off`."),
     )
 }
 
-/// Admit waiving failed batch `batch_id` of `name` for the caller of `session`.
+/// Admit waiving failed batch `batch_id` of `name` for `caller`.
 pub(super) fn admit_batch_waiver(
     rt: &Run,
-    session: &ToolSessionContext,
+    caller: &Caller,
     name: &str,
     batch_id: &str,
 ) -> Result<(), OrbitError> {
@@ -90,7 +86,7 @@ pub(super) fn admit_batch_waiver(
     let batch_id = quote_posix_arg_if_needed(batch_id);
     admit(
         rt,
-        session,
+        caller,
         &format!(
             "An operator waives it with `orbit auto-task update {name} --waive-batch {batch_id} \
              --waiver-reason \"<reason>\"`."
@@ -99,21 +95,25 @@ pub(super) fn admit_batch_waiver(
 }
 
 /// The governed decision, then the rule every operator's write is held to: a
-/// confined process is not an operator, whatever its environment claims.
-fn admit(rt: &Run, session: &ToolSessionContext, remedy: &str) -> Result<(), OrbitError> {
+/// caller that names an agent or model is not an operator, and neither is a
+/// confined process, whatever its environment claims.
+fn admit(rt: &Run, caller: &Caller, remedy: &str) -> Result<(), OrbitError> {
     rt.stored()
-        .admit_operator_operation(AUTO_TASK_STOP_REVIEW_OPERATION_ID, session)
+        .admit_operator_operation(AUTO_TASK_STOP_REVIEW_OPERATION_ID, &caller.session)
         .map_err(|error| match error {
             OrbitError::CapabilityDenied(message) => {
                 OrbitError::CapabilityDenied(format!("{message} {remedy}"))
             }
             other => other,
         })?;
-    if rt.base().is_operator_write(session) {
+    let refusal = if caller.agent.is_some() || caller.model.is_some() {
+        "requires an operator; this call names an agent or model"
+    } else if !rt.base().is_operator_write(&caller.session) {
+        "requires an operator outside a sandbox; this call comes from a confined process"
+    } else {
         return Ok(());
-    }
+    };
     Err(OrbitError::CapabilityDenied(format!(
-        "operation '{AUTO_TASK_STOP_REVIEW_OPERATION_ID}' requires an operator outside a \
-         sandbox; this call comes from a confined process. {remedy}"
+        "operation '{AUTO_TASK_STOP_REVIEW_OPERATION_ID}' {refusal}. {remedy}"
     )))
 }

@@ -257,6 +257,8 @@ Only an operator can switch off a review Orbit ships: `code-review`,
 `delivery-code-review`, `full-code-review` and `security-review`. An agent's
 `toggle ... off`, or its `orbit.auto_task` update with `enabled: false`, is
 refused and nothing changes. The refusal names the command to run yourself.
+A call that names an agent or model, such as `orbit tool run --model <model>`,
+counts as an agent's.
 Agents can still turn these on, change their other fields, and switch off any
 other definition.
 

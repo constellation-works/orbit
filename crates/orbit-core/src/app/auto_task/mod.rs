@@ -105,7 +105,7 @@ pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };
 pub(crate) use retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask, retire_replaced_auto_tasks};
-pub(crate) use review_stop::TaskPort;
+pub(crate) use review_stop::{TaskPort, admit_switch_off};
 pub use schedule_display::ScheduleDisplayState;
 pub(crate) use scheduler::run_auto_task_scheduler_with_cache;
 pub(crate) use setting::{
@@ -339,7 +339,7 @@ impl App for AutoTaskApp {
                 core,
                 verb,
                 input,
-                |_runtime, input, caller| operation::dispatch(core, verb, input, &caller.session),
+                |_runtime, input, caller| operation::dispatch(core, verb, input, caller),
             )?),
             Command::AcknowledgedMint {
                 name,

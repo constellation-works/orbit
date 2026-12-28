@@ -9,7 +9,6 @@ use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
-use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::WaiveBatchRequest;
 use orbit_types::workflow::automation::recovery::{RecoveryRequest, ResetRequest};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
@@ -33,6 +32,7 @@ use crate::app::automation::recover_auto_task;
 use crate::app::automation::reset_auto_task;
 use crate::app::automation::review_crew_overrides_definition;
 use crate::app::task;
+use crate::app::tool_call::Caller;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -77,15 +77,15 @@ pub(super) fn dispatch(
     core: &Core,
     verb: AutoTaskVerb,
     input: &OperationInput,
-    session: &ToolSessionContext,
+    caller: &Caller,
 ) -> Result<Value, OrbitError> {
     let runtime = core.run()?;
     match verb {
         AutoTaskVerb::Add => add(runtime, input, None),
         AutoTaskVerb::List => list(runtime, input),
         AutoTaskVerb::Show => show(runtime, input),
-        AutoTaskVerb::Update => update(runtime, input, session),
-        AutoTaskVerb::Toggle => toggle(runtime, input, session),
+        AutoTaskVerb::Update => update(runtime, input, caller),
+        AutoTaskVerb::Toggle => toggle(runtime, input, caller),
         AutoTaskVerb::Delete => delete(runtime, input),
         AutoTaskVerb::Restore => to_json(&super::delete::auto_task_restore(
             runtime.stored(),
@@ -220,11 +220,7 @@ fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     Ok(value)
 }
 
-fn update(
-    runtime: &Run,
-    input: &OperationInput,
-    session: &ToolSessionContext,
-) -> Result<Value, OrbitError> {
+fn update(runtime: &Run, input: &OperationInput, caller: &Caller) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     // The tool's `template` is a full replacement, including defaults for
     // omitted fields. `template_patch`, which the CLI composes from its flags,
@@ -255,10 +251,10 @@ fn update(
             .unwrap_or(false),
     };
     if let Some(waiver) = &params.waive_batch {
-        review_stop::admit_batch_waiver(runtime, session, &name, &waiver.batch_id)?;
+        review_stop::admit_batch_waiver(runtime, caller, &name, &waiver.batch_id)?;
     }
     if params.enabled == Some(false) {
-        review_stop::admit_switch_off(runtime, session, &name)?;
+        review_stop::admit_switch_off(runtime, caller, &name)?;
     }
     let waived = params.waive_batch.is_some();
     let (definition, forked) = super::crud::auto_task_update_with_fork(runtime, &name, params)?;
@@ -277,11 +273,7 @@ fn update(
     with_warnings(response, warnings)
 }
 
-fn toggle(
-    runtime: &Run,
-    input: &OperationInput,
-    session: &ToolSessionContext,
-) -> Result<Value, OrbitError> {
+fn toggle(runtime: &Run, input: &OperationInput, caller: &Caller) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let enabled = match input.required_string("state")?.as_str() {
         "on" => true,
@@ -306,7 +298,7 @@ fn toggle(
             .map_err(|error| OrbitError::Io(format!("encode enable preview: {error}")));
     }
     if !enabled {
-        review_stop::admit_switch_off(runtime, session, &name)?;
+        review_stop::admit_switch_off(runtime, caller, &name)?;
     }
     // Enabling a condition runs its dry run first; the write refuses
     // `too_many_matches` itself, and the preview says what the enable did.
