@@ -197,17 +197,6 @@ pub enum StorageLayer {
     Migration,
 }
 
-impl StorageLayer {
-    /// The stable code for unclassified failures in this layer.
-    pub fn error_code(self) -> &'static str {
-        match self {
-            Self::Io => "io_error",
-            Self::Store => "store_error",
-            Self::Migration => "migration_failed",
-        }
-    }
-}
-
 impl std::fmt::Display for StorageLayer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
