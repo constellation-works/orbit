@@ -165,9 +165,18 @@ as a result.
 ### 4.4 Uncertainty and tie bands
 
 The **interval** is computed by resampling each eligible row's tasks with replacement
-within its tiers, 1,000 times, keeping the expectations and scales fixed, and taking the
-10th to 90th percentile of `score`. The same draws give the paired probability `P(a > b)`
-for every pair of models.
+within its tiers, 1,000 times, and taking the 10th to 90th percentile of `score`. The same
+draws give the paired probability `P(a > b)` for every pair of models.
+
+Each draw also resamples the escaped-regression peers, as the
+[implementer scorecard](../agent-scorecards/2_design.md) does: for every
+`(model, effort)` scorecard row a model pools, the other rows are drawn as whole rows with
+replacement, and the expected escapes of its drawn tasks are recomputed from those peers,
+borrowing floor included. Without this, a model resting on a sparse or lopsided peer pool
+reads as far more certain than it is, and can hold a band alone. Within one draw every row
+reads the same random stream and skips itself, so rows that share peers move together and
+`P(a > b)` compares two models over one resampled fleet. The review-outcome and rework
+expectations and the noise scales stay fixed, as does the point score.
 
 **Bands** are formed top-down:
 
