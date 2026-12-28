@@ -179,8 +179,16 @@ impl ObservedCheckPolicy {
     }
 
     /// Bounded, redacted landing-record projection distinguishing required,
-    /// review-owed and optional checks observed on the current head.
-    pub(super) fn diagnostic(&self, status: &PullRequestStatus, owed: &[String]) -> Value {
+    /// review-owed and optional checks observed on the current head. A check
+    /// both reads report is recorded as the newer one saw it: the
+    /// required-checks read, unless `required_read_reused` says that an
+    /// earlier poll's answer stood in for it.
+    pub(super) fn diagnostic(
+        &self,
+        status: &PullRequestStatus,
+        owed: &[String],
+        required_read_reused: bool,
+    ) -> Value {
         let (policy_label, required_checks, configured) = match self {
             Self::NotCollected => return json!({"state": "not_collected"}),
             Self::BranchRules {
@@ -193,17 +201,15 @@ impl ObservedCheckPolicy {
                 [].as_slice(),
             ),
         };
-        let mut observed: Vec<&StatusCheck> = status.status_checks.iter().flatten().collect();
-        for check in &required_checks.checks {
-            if !observed.iter().any(|item| same_rollup_entry(item, check)) {
-                observed.push(check);
-            }
-        }
-        for ctx in &required_checks.contexts {
-            if !observed.iter().any(|item| same_rollup_entry(item, ctx)) {
-                observed.push(ctx);
-            }
-        }
+        let reported: Vec<&StatusCheck> = status.status_checks.iter().flatten().collect();
+        let mut required_read: Vec<&StatusCheck> = required_checks.contexts.iter().collect();
+        add_unseen(&mut required_read, required_checks.checks.iter());
+        let (mut observed, older) = if required_read_reused {
+            (reported, required_read)
+        } else {
+            (required_read, reported)
+        };
+        add_unseen(&mut observed, older.into_iter());
         let mut required_entries = Vec::new();
         let mut review_owed_entries = Vec::new();
         let mut optional_entries = Vec::new();
@@ -258,9 +264,28 @@ fn missing_check_entry(name: &str) -> Value {
     })
 }
 
+/// Appends the `older` entries `observed` has no reading of.
+fn add_unseen<'a>(
+    observed: &mut Vec<&'a StatusCheck>,
+    older: impl Iterator<Item = &'a StatusCheck>,
+) {
+    let newer = observed.len();
+    for check in older {
+        if !observed[..newer]
+            .iter()
+            .any(|item| same_rollup_entry(item, check))
+        {
+            observed.push(check);
+        }
+    }
+}
+
+/// The same check in two reads. Two apps may report under one name, so known
+/// app identities have to agree.
 fn same_rollup_entry(left: &StatusCheck, right: &StatusCheck) -> bool {
     left.name.is_some()
         && left.name == right.name
+        && (left.app_id.is_none() || right.app_id.is_none() || left.app_id == right.app_id)
         && (left.workflow_name.is_none()
             || right.workflow_name.is_none()
             || left.workflow_name == right.workflow_name)

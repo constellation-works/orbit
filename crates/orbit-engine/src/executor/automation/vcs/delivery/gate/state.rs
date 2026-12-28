@@ -120,6 +120,9 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// Policy classification established by the latest `checked_pr_state`
     /// observation, separating required, review-owed and optional checks.
     observed_policy: ObservedCheckPolicy,
+    /// `observed_policy` comes from an earlier poll's required-check answer,
+    /// so the current `pr.status` is the newer read.
+    required_read_reused: bool,
 }
 
 impl UnreportedChecks {
@@ -139,6 +142,7 @@ impl UnreportedChecks {
             merge_base: None,
             forge_holds_pending: false,
             observed_policy: ObservedCheckPolicy::NotCollected,
+            required_read_reused: false,
         }
     }
 
@@ -363,7 +367,8 @@ impl UnreportedChecks {
         status: &PullRequestStatus,
         owed: &[String],
     ) -> Value {
-        self.observed_policy.diagnostic(status, owed)
+        self.observed_policy
+            .diagnostic(status, owed, self.required_read_reused)
     }
 
     /// Record required checks the configured union still has in flight.
@@ -551,6 +556,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
     unreported.required_observation = json!({"state":"not_collected"});
     unreported.policy_observation = json!({"state":"not_collected"});
     unreported.observed_policy = ObservedCheckPolicy::NotCollected;
+    unreported.required_read_reused = false;
     let state = classify_pr_state(status);
     // A draft is already refused. Refining BLOCKED into a check wait would
     // hand it to auto-merge or repair [ORB-16342].
@@ -628,6 +634,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             .cloned();
         if let Some(cached) = cached_pending {
             unreported.note_branch_rule_policy(cached, Vec::new());
+            unreported.required_read_reused = true;
             let mut observation = unreported.cached_required_observation.clone();
             observation["reused"] = json!(true);
             unreported.required_observation = observation;

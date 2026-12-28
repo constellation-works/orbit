@@ -5514,6 +5514,20 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
             })],
             vec![(("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS"))],
         ),
+        // The status read still saw the check running; the required-check
+        // read after it saw it pass, and the record says so.
+        (
+            "required_finishes_between_the_two_reads",
+            vec![json!({
+                "mergeStateStatus": "UNSTABLE",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", "COMPLETED", "SUCCESS"),
+                    check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                    check_run("evidence", "Test evidence", "COMPLETED", "FAILURE"),
+                ]
+            })],
+            vec![(("COMPLETED", "SUCCESS"), ("COMPLETED", "SUCCESS"))],
+        ),
         (
             "lagging_blocked_after_required_pass_beside_optional_failure",
             vec![
@@ -5735,6 +5749,47 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
         assert_eq!(
             check_names(&checks["optional"]),
             vec![("evidence".into(), "Failed".into())],
+            "{label}: {checks}"
+        );
+    }
+
+    // A later poll reuses the first required-check answer while one check is
+    // still pending. The status read is the newer one then, and the record
+    // follows it.
+    {
+        let label = "a_reused_required_read_is_the_older_one";
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        let blocked = |ubuntu: (&str, &str)| {
+            json!({
+                "mergeStateStatus": "BLOCKED",
+                "statusCheckRollup": [
+                    check_run("ci (ubuntu-latest)", "CI", ubuntu.0, ubuntu.1),
+                    check_run("ci (macos-latest)", "CI", "IN_PROGRESS", ""),
+                ]
+            })
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([
+                blocked(("IN_PROGRESS", "")),
+                blocked(("COMPLETED", "SUCCESS")),
+            ]);
+            s.policies = VecDeque::from([formation_policy(
+                &head,
+                ("IN_PROGRESS", "", true),
+                ("IN_PROGRESS", "", true),
+                ("COMPLETED", "SUCCESS"),
+            )]);
+            s.rest_policy = Some(formation_rest_policy());
+        });
+        let (result, _waits) = land_poll(&forge, 10, 5);
+        result.expect_err("a check that stays pending ends the wait");
+        let checks = evidence_of(&forge)["observation"]["checks"].clone();
+        assert_eq!(
+            check_names(&checks["required"]),
+            vec![
+                ("ci (ubuntu-latest)".into(), "Passed".into()),
+                ("ci (macos-latest)".into(), "Pending".into()),
+            ],
             "{label}: {checks}"
         );
     }
