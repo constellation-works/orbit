@@ -728,9 +728,14 @@ fn debug_string_body(value: &str) -> String {
 
 /// Re-execute exactly one ignored test in a process isolated from sibling tests.
 fn run_isolated_test(test: &str) {
+    run_isolated_test_with(test, |_| {});
+}
+
+fn run_isolated_test_with(test: &str, configure: impl FnOnce(&mut Command)) {
     let dir = tempfile::tempdir().expect("child output directory");
     let mut command = Command::new(std::env::current_exe().expect("test executable"));
     command.args(["--exact", test, "--ignored", "--nocapture"]);
+    configure(&mut command);
     let output = run_child_test(&mut command, test, dir.path());
     assert_child_test_passed(test, output.status, &output.stdout, &output.stderr);
 }
