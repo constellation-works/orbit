@@ -22,6 +22,50 @@ pub const PR_COMPLETION_MUTATION_UNSENT_EVENT: &str = "pr_completion_mutation_un
 /// guard refused, so the resumed worker never acts unaudited.
 pub const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
 
+/// Task event recording one check re-trigger for a pull request head,
+/// written before the forge is asked.
+pub const PR_CHECKS_RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
+
+/// One check re-trigger requested for a pull request head, recorded on
+/// [`PR_CHECKS_RETRIGGER_EVENT`] as [`TaskDecision::PrChecksRetrigger`]
+/// beside the same fields as a JSON note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrChecksRetrigger {
+    /// Pull request number whose checks were re-triggered.
+    pub pr_number: String,
+    /// Head commit SHA that was re-triggered.
+    pub head_sha: String,
+    /// Unix epoch milliseconds when the re-trigger was recorded.
+    pub requested_at_ms: u64,
+    /// The run that requested the re-trigger, or `None` when absent.
+    pub run_id: Option<String>,
+}
+
+impl PrChecksRetrigger {
+    /// Decode a [`PR_CHECKS_RETRIGGER_EVENT`] history entry; `Ok(None)` for
+    /// another event.
+    ///
+    /// A [`TaskDecision::PrChecksRetrigger`] is authoritative even when the
+    /// note disagrees. The JSON note is read only from an entry with no
+    /// decision, written before the decision existed. Any other decision is
+    /// not a re-trigger record.
+    ///
+    /// # Errors
+    ///
+    /// The entry is this event with no decision and no readable note: the
+    /// re-trigger it recorded is unknown.
+    pub fn from_ledger_entry(entry: &TaskHistoryEntry) -> Result<Option<Self>, PrLedgerError> {
+        if entry.event != PR_CHECKS_RETRIGGER_EVENT {
+            return Ok(None);
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrChecksRetrigger(record)) => Ok(Some(record.clone())),
+            Some(_) => Ok(None),
+            None => read_pr_ledger_note(entry).map(Some),
+        }
+    }
+}
+
 /// A drain's resume of a merge-quota-held completion, recorded on
 /// [`MERGE_QUOTA_RECOVERY_EVENT`] as [`TaskDecision::MergeQuotaRecovery`]
 /// beside the same fields as a JSON note.

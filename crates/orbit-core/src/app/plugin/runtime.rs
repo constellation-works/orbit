@@ -19,6 +19,7 @@ pub fn add_plugin(
     let outcome = plugin::install_plugin_reporting_enable(rt, source, options)?;
     Ok(PluginAddResult {
         summary: outcome.summary,
+        code_change: outcome.code_change,
         seeded: outcome.seeded,
         skills: outcome.skills,
         warnings: outcome.warnings,

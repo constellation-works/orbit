@@ -23,10 +23,13 @@ pub(crate) fn run(env: orbit_common::Env) {
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
     // feed when one is installed. Committed friction projections
     // (`orbit.friction.reported`) are live JSONL feed events, not terminal
-    // warnings, so they stay out of stderr by default too. Stderr diagnostics
-    // start held until the command and output mode settle so a warning never
-    // precedes a machine-mode JSON error on stderr (STD-01 R19), while any
-    // installed JSONL feed receives every event immediately. Human modes and
+    // warnings, so they stay out of stderr by default too. The main-file-only
+    // observation warning (`orbit.common.sqlite.observation`) does the same:
+    // an inspection of a static store would otherwise print it above its
+    // report. Stderr diagnostics start held until the command and output mode
+    // settle so a warning never precedes a machine-mode JSON error on stderr
+    // (STD-01 R19), while any installed JSONL feed receives every event
+    // immediately. Human modes and
     // long-lived server commands release the hold right after mode resolution;
     // machine-mode commands release it when output is ready and discard it
     // before printing a JSON error. An explicit valid RUST_LOG overrides both
@@ -54,7 +57,7 @@ pub(crate) fn run(env: orbit_common::Env) {
     );
     orbit_common::observability::logging::init_subscriber_with_stderr_mode(
         &env,
-        "warn,orbit.core.actor=off,orbit.friction.reported=off",
+        "warn,orbit.core.actor=off,orbit.friction.reported=off,orbit.common.sqlite.observation=off",
         file_filter,
         orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
     );

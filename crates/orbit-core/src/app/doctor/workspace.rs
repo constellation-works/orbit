@@ -4,7 +4,7 @@ use std::fs;
 use super::system::human_bytes;
 use super::*;
 use crate::app::gc;
-use crate::app::plugin::plugin_build_doctor;
+use crate::app::plugin::{plugin_build_doctor, plugin_file_doctor};
 use crate::app::run::list_stale_task_reservations;
 use crate::app::run::pr_forge_refusal;
 use crate::app::search::search_index_coverage;
@@ -13,6 +13,7 @@ use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::plugin::refused_claim_json;
+use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -156,6 +157,53 @@ pub(super) fn doctor_check_plugin_builds(runtime: &Host) -> WorkspaceDoctorResul
         message,
         "Take the step each source-built plugin row names, then rerun `orbit plugin doctor`."
             .to_string(),
+    )
+}
+
+/// Plugins whose grant records no digest of their files, and programs outside
+/// a plugin's folder that changed after they were granted. These plugins keep
+/// running, so this row is the only place the difference shows.
+pub(super) fn doctor_check_plugin_files(runtime: &Host) -> WorkspaceDoctorResult {
+    const CHECK: &str = "plugin-files";
+    if runtime.plugin_load().installed.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Skipped,
+            "no plugin is installed on this host".to_string(),
+        );
+    }
+    if plugin_trees_masked(&runtime.base().global_root()) {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Skipped,
+            "plugin grant records are not visible from an agent sandbox".to_string(),
+        );
+    }
+    let rows = match plugin_file_doctor(runtime) {
+        Ok(rows) => rows,
+        Err(error) => {
+            return check(
+                CHECK,
+                WorkspaceDoctorStatus::Warning,
+                format!("cannot inspect the files plugin grants cover: {error}"),
+            );
+        }
+    };
+    if rows.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Ok,
+            "every running plugin's files and programs match its grant".to_string(),
+        );
+    }
+    actionable_check(
+        CHECK,
+        WorkspaceDoctorStatus::Warning,
+        rows.into_iter()
+            .map(|row| row.message)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "Take the step each plugin names, then rerun `orbit doctor`.".to_string(),
     )
 }
 

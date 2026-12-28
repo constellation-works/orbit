@@ -1321,6 +1321,79 @@ fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
     }
 }
 
+/// An act that switches off a shipped review or waives a failed batch stays
+/// the operator's: no council sits on it, an approval recorded for one calls
+/// nothing, and the operator's own press passes the authority check.
+fn a_council_never_stops_a_shipped_review() {
+    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let review = "code-review";
+    orbit_core::adapter::tool_execution::run_tool(
+        &council.fx.runtime,
+        "orbit.auto_task.add",
+        json!({
+            "name": review,
+            "schedule": {"every_minutes": 60},
+            "template": {"title": "Review"},
+        }),
+    )
+    .unwrap();
+    let enabled = || {
+        auto_task_show(council.fx.runtime.base(), review)
+            .unwrap()
+            .unwrap()
+            .enabled
+    };
+    for (label, change, why) in [
+        (
+            "waive",
+            json!({"waive_batch": {"batch_id": "batch-1", "reason": "Not needed"}}),
+            "waiving a failed delivery batch",
+        ),
+        (
+            "off",
+            json!({"enabled": false}),
+            "switching off a shipped review automation",
+        ),
+    ] {
+        let mut input = json!({"action": "update", "name": review});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let holder = council.fx.task(&format!("Review stop {label}"), "dk");
+        let request = council.raise(
+            &holder,
+            json!([{
+                "kind": "orbit", "tool": "orbit.auto_task", "input": input,
+                "reason": "Stop it once.",
+            }]),
+        );
+        let run = council.council_run(&holder, &format!("council-review-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(seated["reason"].as_str().unwrap().contains(why), "{seated}");
+        seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+        let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
+        assert!(
+            refused["approval_refused"].as_str().unwrap().contains(why),
+            "{refused}"
+        );
+        assert!(enabled(), "{label}: a council changed the definition");
+
+        // No batch is there to waive, so that call fails past the authority
+        // check; the switch-off applies.
+        council.answer(&request, "1").unwrap();
+        let row = only_row(&council.request(&holder));
+        if label == "off" {
+            assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+            assert!(!enabled());
+        } else {
+            assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
+            assert!(!format!("{row:?}").contains("capability"), "{row:?}");
+        }
+    }
+}
+
 /// An `orbit.task.add` or `orbit.task.update` act carrying `granted_tools`
 /// stays the operator's under `machine_approval = "on"`, and the card names
 /// the grant as the reason.
@@ -2239,6 +2312,7 @@ crate::scenario_table!(
     a_council_approved_act_on_a_floor_operation_is_refused,
     an_act_outside_the_councils_list_stays_with_the_operator,
     auto_task_tool_grants_and_expected_enabled_stay_with_the_operator,
+    a_council_never_stops_a_shipped_review,
     task_tool_grants_stay_with_the_operator,
     a_council_never_releases_a_proposal_held_for_a_person,
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,

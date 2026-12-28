@@ -875,7 +875,7 @@ export function drainBacklogForecastLink(summary) {
     link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
-      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: summary.baselineLabel }));
+      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: `${summary.baselineLabel} · excludes regression follow-up` }));
       link.append(bars);
     }
     link.append(el("span", { class: "visually-hidden", text: ` ${detail}` }));

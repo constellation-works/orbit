@@ -9,6 +9,7 @@
 
 mod brokered;
 mod execution;
+mod file_guard;
 mod followed_program;
 mod launch;
 mod model;
@@ -39,6 +40,7 @@ use crate::context::{BrokeredCaller, PluginProgramGrants};
 use crate::program_policy::enforce_program_allowlist;
 use crate::{TIMEOUT_SLOW_MS, ToolContext};
 
+pub use self::file_guard::*;
 pub use self::model::*;
 pub(crate) use self::model::{
     plugin_grant_witness_relative, plugin_program_links_relative, refuse_wildcard_write_folder,

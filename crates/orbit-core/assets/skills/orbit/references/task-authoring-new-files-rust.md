@@ -79,8 +79,12 @@ before calling `orbit.task.add` and again after filing:
 1. **Check parent existence and existing declarations at `<rev>`:**
 
    ```sh
-   git ls-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
-   git show <rev>:<parent-path> | LC_ALL=C awk -v parent=<parent-path> -v target=<child-path> '
+   git ls-tree --full-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
+   (
+     entry=$(git ls-tree --full-tree --name-only <rev> -- <parent-path>) || exit 2
+     [ -n "$entry" ] || exit 4
+     blob=$(git cat-file blob <rev>:<parent-path>) || exit 2
+     printf '%s\n' "$blob" | LC_ALL=C awk -v root=0 -v parent=<parent-path> -v target=<child-path> '
    function norm(path,    n, i, k, part, kept, out) {
      n = split(path, part, "/")
      for (i = 1; i <= n; i++) {
@@ -91,71 +95,145 @@ before calling `orbit.task.add` and again after filing:
      return out
    }
    function blank(n) { return sprintf("%" n "s", "") }
+   # The first comma-separated item of an attribute list, without its comma.
+   function item(list,    i, c, depth) {
+     for (i = 1; i <= length(list); i++) {
+       c = substr(list, i, 1)
+       if (index("([{", c)) depth++
+       else if (index(")]}", c)) { if (!depth--) break }
+       else if (c == "," && !depth) break
+     }
+     return substr(list, 1, i - 1)
+   }
+   # A cfg predicate: 1 always true, 0 always false, 2 depends on the build.
+   function holds(pred,    kind, arg, value, result) {
+     if (pred == "true") return 1
+     if (pred == "false") return 0
+     if (pred !~ /^(all|any|not)\(/) return 2
+     kind = substr(pred, 1, 3); pred = substr(pred, 5)
+     result = (kind == "all")
+     while ((arg = item(pred)) != "") {
+       pred = substr(pred, length(arg) + 2)
+       value = holds(arg)
+       if (kind == "not") return value == 2 ? 2 : !value
+       if (value == (kind == "any")) return value
+       if (value == 2) result = 2
+     }
+     return result
+   }
+   # Record one path rustc may load: 1 is the target, 0 is not, 2 is unreadable.
+   function candidate(hit) {
+     if (hit) some = 1
+     if (hit != 1) every = 0
+   }
+   # Apply one attribute; state is 1 when it is active, 2 when that is unknown.
+   function apply(attr, state,    arg, value, id) {
+     if (attr ~ /^cfg_attr\(/) {
+       attr = substr(attr, 10); arg = item(attr); value = holds(arg)
+       if (!value) return
+       if (value == 2) state = 2
+       while (1) {
+         attr = substr(attr, length(arg) + 2)
+         if ((arg = item(attr)) == "") return
+         apply(arg, state)
+       }
+     }
+     if (attr ~ /^cfg\(/ && state == 1 && !holds(item(substr(attr, 5)))) dead = 1
+     if (attr ~ /^path=/ && !settled) {
+       id = substr(attr, 7) + 0
+       if (attr !~ /^path="[0-9]+"$/ || escaped[id] || literal[id] ~ /^\//) candidate(2)
+       else candidate(norm(base "/" literal[id]) == target)
+       settled = (state == 1)
+     }
+   }
    BEGIN {
      quote = sprintf("%c", 39)
      base = parent
      if (!sub(/\/[^\/]*$/, "", base)) base = ""
+     if (parent ~ /(^|\/)mod\.rs$/ || parent ~ /(^|\/)src\/(lib|main)\.rs$/) root = 1
+     if (parent ~ /(^|\/)src\/bin\/[^\/]*(\/main)?\.rs$/) root = 1
+     if (parent !~ /(^|\/)src\// && parent ~ /(^|\/)(tests|benches|examples)\/[^\/]*(\/main)?\.rs$/) root = 1
      dir = parent
-     if (dir ~ /(^|\/)(lib|main|mod)\.rs$/ || dir ~ /(^|\/)src\/bin\/[^\/]*\.rs$/) dir = base
+     if (root) dir = base
      else sub(/\.rs$/, "", dir)
      target = norm(target)
    }
    {
-     # code drops comments and continued strings; bare drops every string too.
-     code = bare = ""
-     continued = (until != "")
+     # code drops comments and replaces each string with its number in quotes.
+     code = ""
      for (i = 1; i <= length($0); i += size) {
        c = substr($0, i, 1); pair = substr($0, i, 2); size = 1
        if (comment) {
          if (pair == "*/") { comment--; size = 2 }
          else if (pair == "/*") { comment++; size = 2 }
-         code = code blank(size); bare = bare blank(size)
+         code = code blank(size)
        } else if (until != "") {
-         closing = 0
-         if (!raw && c == "\\") size = 2
-         else if (substr($0, i, length(until)) == until) { size = length(until); closing = 1 }
-         code = code (continued ? blank(size) : substr($0, i, size)); bare = bare blank(size)
-         if (closing) { until = ""; continued = 0 }
+         if (substr($0, i, length(until)) == until) {
+           size = length(until); until = ""; code = code "\"" strings "\""
+         } else {
+           if (!raw && c == "\\") { size = 2; escaped[strings] = 1 }
+           literal[strings] = literal[strings] substr($0, i, size)
+         }
        } else if (pair == "//") break
-       else if (pair == "/*") { comment = 1; size = 2; code = code "  "; bare = bare "  " }
+       else if (pair == "/*") { comment = 1; size = 2; code = code "  " }
        else if (c == "r" && match(substr($0, i), /^r#*"/)) {
-         size = RLENGTH; raw = 1; until = "\"" substr($0, i + 1, size - 2)
-         code = code substr($0, i, size); bare = bare blank(size)
-       } else if (c == "\"") { raw = 0; until = c; code = code c; bare = bare " " }
+         size = RLENGTH; raw = 1; until = "\"" substr($0, i + 1, size - 2); literal[++strings] = ""
+       } else if (c == "\"") { raw = 0; until = c; literal[++strings] = "" }
        else if (c == quote) {
          if (substr($0, i + 1, 1) == "\\") size = index(substr($0, i + 3), quote) + 3
          else if (substr($0, i + 2, 1) == quote) size = 3
-         code = code blank(size); bare = bare blank(size)
-       } else { code = code c; bare = bare c }
+         code = code blank(size)
+       } else code = code c
      }
+     if (until != "") literal[strings] = literal[strings] "\n"
      if (code ~ /^[ \t]*$/) next
      if (open || code ~ /^[ \t]*#\[/) {
-       attrs = attrs " " code
-       open += gsub(/\[/, "", bare) - gsub(/\]/, "", bare)
+       attrs = attrs code
+       open += gsub(/\[/, "[", code) - gsub(/\]/, "]", code)
        if (!open && code !~ /\][ \t]*$/) attrs = ""
        next
      }
      if (code ~ /^(pub(\([^)]*\))?[ \t]+)?mod[ \t]+[^ \t;{]+[ \t]*;/) {
        name = code
        sub(/[ \t]*;.*$/, "", name); sub(/^.*mod[ \t]+(r#)?/, "", name)
-       if (attrs ~ /[^A-Za-z0-9_]path[ \t]*=/) {
-         while (match(attrs, /[^A-Za-z0-9_]path[ \t]*=[ \t]*"[^"]*"/)) {
-           value = substr(attrs, RSTART, RLENGTH); attrs = substr(attrs, RSTART + RLENGTH)
-           sub(/^[^"]*"/, "", value); sub(/"$/, "", value)
-           if (norm(base "/" value) == target) found = 1
-         }
-       } else if (norm(dir "/" name ".rs") == target || norm(dir "/" name "/mod.rs") == target) found = 1
+       some = dead = settled = 0; every = 1
+       gsub(/[ \t]/, "", attrs)
+       while (attrs ~ /^#\[/) {
+         attr = item(substr(attrs, 3)); attrs = substr(attrs, length(attr) + 4)
+         apply(attr, 1)
+       }
+       if (!settled) candidate(norm(dir "/" name ".rs") == target || norm(dir "/" name "/mod.rs") == target)
+       if (!dead && some) { if (every) found = 1; else unresolved = 1 }
      }
      attrs = ""
    }
-   END { exit !found }'
+   END {
+     if (found) exit 0
+     if (!unresolved) exit 1
+     print "unresolved: " parent " may declare " target ", depending on the build configuration or an unreadable path"
+     exit 3
+   }'
+   )
    ```
 
    `<parent-path>` and `<child-path>` are repository-relative. `<child-path>`
    is the new or moved source file (`<dir>/mod.rs` for a module directory).
-   Exit status 0 means a live declaration in the parent resolves to
-   `<child-path>`; exit status 1 means none does. Any other status is a failed
-   check, not an answer.
+   Change `root=0` to `root=1` when the parent's children live beside it for a
+   reason its path does not show: `Cargo.toml` names it as a target `path`, it is
+   a build script, or it is itself loaded through a `#[path = "..."]`. Default
+   Cargo roots and `mod.rs` need no change.
+
+   - Exit status 0: a live declaration in the parent resolves to `<child-path>`.
+   - Exit status 1: the parent was read and none does.
+   - Exit status 3: unresolved. A declaration may resolve to `<child-path>`, but
+     that depends on a `cfg_attr` predicate such as `unix` or `feature = "x"`, or
+     on a `path` value the check cannot read (escaped, absolute or not a string
+     literal).
+   - Exit status 4: `<rev>` was read and holds no `<parent-path>`.
+   - Any other status is a failed check, not an answer: an invalid `<rev>` or an
+     unreadable Git object exits 2. Fix the lookup and rerun; do not classify the
+     parent as unwired or absent. Likewise, if the listing command fails, its
+     missing output does not show that a file is absent.
 
    The check counts a declaration only when all of these hold:
 
@@ -165,16 +243,26 @@ before calling `orbit.task.add` and again after filing:
    - It is live code, not text in a line comment, block comment or string.
    - It resolves to `<child-path>`. Without a `path` attribute that is
      `<name>.rs` or `<name>/mod.rs` where the parent's children live. With one,
-     including inside `cfg_attr`, only the attribute's value counts, relative
-     to the parent file's directory.
+     only the attribute's value counts, relative to the parent file's directory.
+     A `path` inside `cfg_attr` counts when its predicate always holds and is
+     ignored when it never does; the check evaluates `all`, `any`, `not`, `true`
+     and `false`.
+   - No `cfg` on it is always false. Any other `cfg` does not matter: the parent
+     already holds the declaration.
 
    Do not replace the check with a text search: a match inside a block comment,
    or above a `#[path = "..."]` that points elsewhere, would wrongly skip the
    parent's wiring.
 
-   An absent parent with exit status 1 requires either case 1 (new parent owned
-   here) or case 3 (verified predecessor); an existing parent with exit status 1
+   Exit status 4 (absent parent) requires either case 1 (new parent owned here)
+   or case 3 (verified predecessor); exit status 1 (existing, unwired parent)
    requires case 2 (existing `file:` selector).
+
+   For exit status 3, neither omit nor add the parent selector on the status
+   alone. Read the declaration against the features and targets the crate builds:
+   if one of them selects `<child-path>`, the parent already declares it; if none
+   does, use case 2. If that evidence does not settle it, do not file: record an
+   evidence gap.
 2. **Verify every claimed predecessor before omitting a missing parent:**
 
    ```sh

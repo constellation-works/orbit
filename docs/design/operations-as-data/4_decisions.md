@@ -658,6 +658,11 @@ overrides are audited under its id like any other row.
 the task's delivery ([RB-33](../../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand)).
 The update handler records its one decision, and both fields stay with the
 operator under any `[acts]` table.
+`orbit.auto_task.stop_review` covers `orbit.auto_task` `update` and `toggle` when
+they switch off a review Orbit ships, and `update` when it carries `waive_batch`.
+Which definitions are reviews is read from the shipped bodies (a template tag
+ending in `code-review` or `security-review`), so the auto-task handler decides
+it instead of the chokepoint. A council never releases either call.
 
 The measured differences against the pre-migration CLI, from an isolated
 fixture run of every verb with and without `ORBIT_OPERATOR=1`:
