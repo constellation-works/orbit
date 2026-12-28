@@ -53,7 +53,14 @@
 }
 .delivery-rest { grid-column: 1 / -1; min-width: 0; }
 .delivery-meta { margin: var(--space-2) 0 0; color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.delivery-meta .delivery-started { white-space: nowrap; }
+/* The dot stands in the gap before "started". When that begins a row, the gap
+   and its dot fall outside the line and are clipped. */
+.delivery-meta { overflow: clip; overflow-clip-margin: 4px; }
+.delivery-meta > span { display: flex; flex-wrap: wrap; margin-left: calc(-1 * var(--space-14)); }
+.delivery-meta > span > span { min-width: 0; padding-left: var(--space-14); }
+.delivery-meta .delivery-started { position: relative; white-space: nowrap; }
+.delivery-meta .delivery-started::before { position: absolute; left: 0; width: var(--space-14); text-align: center; content: "·" / ""; }
+.delivery-unbroken { white-space: nowrap; }
 .delivery-why { margin: var(--space-6) 0 0; color: var(--fg-soft); overflow-wrap: anywhere; }
 .delivery-why .mono { color: var(--fg-strong); }
 .delivery-now.asks {

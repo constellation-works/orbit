@@ -106,6 +106,11 @@ function externalLink(text, href, className = "") {
 
 // The section stays on screen across refreshes, so its times are stamped for a
 // UTC/Local switch to repaint in place.
+/// Text that stays on one row, such as an ID with a hyphen in it.
+function unbroken(text) {
+  return el("span", { class: "delivery-unbroken", text });
+}
+
 function whenNode(value) {
   return value ? clockStamp(el("span", { text: formatDateTime(value) }), value) : null;
 }
@@ -282,7 +287,7 @@ function dialogFor(key, claim, state, run) {
   const targets = recoverTargets(claim);
   if (claim.phase === "failed") {
     return openActionDialog({
-      title: `Move ${claim.task_id}?`, body: [], confirm: "Move task", problem: "Moving the task needs a reason.", targets, submit,
+      title: ["Move ", unbroken(`${claim.task_id}?`)], body: [], confirm: "Move task", problem: "Moving the task needs a reason.", targets, submit,
     });
   }
   const runId = claim.bound_run?.run_id;
@@ -292,7 +297,7 @@ function dialogFor(key, claim, state, run) {
   const held = claim.footprint_protected && Array.isArray(claim.footprint) ? claim.footprint.length : 0;
   if (held) lost.push([`the hold on ${countOf(held, "file")}. Other tasks can take ${held === 1 ? "it" : "them"}.`]);
   return openActionDialog({
-    title: `End this attempt and move ${claim.task_id}?`,
+    title: ["End this attempt and move ", unbroken(`${claim.task_id}?`)],
     body: [el("p", { text: "This cannot be undone. You lose:" }), el("ul", {}, lost.map((item) => el("li", {}, item)))],
     confirm: "End attempt", problem: "End attempt needs a reason.", targets, tone: "recover", submit,
   });
@@ -330,7 +335,10 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
       state.next ? el("span", {}, [state.next, state.nextHint ? hint(state.nextHint) : null]) : null,
     ]),
     el("div", { class: "delivery-rest" }, [
-      warning ? null : el("p", { class: "delivery-meta" }, [...runNodes(claim), ...(started ? [" · ", el("span", { class: "delivery-started" }, ["started ", started])] : [])]),
+      warning ? null : el("p", { class: "delivery-meta" }, [el("span", {}, [
+        el("span", {}, runNodes(claim)),
+        started ? el("span", { class: "delivery-started" }, ["started ", started]) : null,
+      ])]),
       state.why?.some(Boolean) && !(refusals.length && needs === "approve")
         ? el("p", { class: "delivery-why" }, partsNodes(state.why, claim, pullRequest)) : null,
       ...refusals.map((text) => el("p", { class: "delivery-why", text })),
