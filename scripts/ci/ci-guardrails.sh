@@ -978,6 +978,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/assets/test-check-instruction-size.py"
   run_guard "$repo_root/scripts/plugins/test-validate-codex-plugin.sh"
   run_guard "$repo_root/scripts/plugins/test-validate-agent-plugin.sh"
+  run_guard "$repo_root/scripts/plugins/test-parent-declaration-check.py"
   run_guard "$repo_root/scripts/release/test-make-install.py"
   run_guard "$repo_root/scripts/release/test-check-npm-package.py"
   run_guard "$repo_root/scripts/dev/test-cross-revision-check.sh"

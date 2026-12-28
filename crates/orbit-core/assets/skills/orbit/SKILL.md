@@ -80,6 +80,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | File a task: prepare and create, bound footprint and evidence, human-only work, host OS routing | [`references/task-authoring-create.md`](references/task-authoring-create.md) |
 | Choose a new task's `context_files` selectors, or decide to skip the pilot | [`references/task-authoring-footprint.md`](references/task-authoring-footprint.md) |
 | File a split, migration or other task that creates files | [`references/task-authoring-new-files.md`](references/task-authoring-new-files.md) |
+| File a task that creates or moves a Rust module: declare and check its parent | [`references/task-authoring-new-files-rust.md`](references/task-authoring-new-files-rust.md) |
 | Tag a task: `no-drain`, `ui`, tags that carry instructions, light delivery | [`references/task-authoring-tags.md`](references/task-authoring-tags.md) |
 | Review a delivered diff | [`references/task-review.md`](references/task-review.md) |
 | Review-gate report: judge a hard timing criterion | [`references/review-report-timing.md`](references/review-report-timing.md) |
