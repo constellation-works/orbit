@@ -20,25 +20,8 @@ const DEFAULT_CONTENTION_LIMIT: usize = 10;
 #[derive(Args)]
 #[command(
     about = "Show which files the pending backlog collides on (what caps parallelism)",
-    after_help = concat!(
-        "Examples:\n  orbit task locks contention\n  orb",
-        "it task locks contention --limit 25\n  orbit t",
-        "ask locks contention --json",
-    ),
-    after_long_help = concat!(
-        "Examples:\n  orbit task locks contention\n  orbit task locks contention --limit 25\n",
-        "  orbit task locks contention --json\n\n",
-        "TASKS counts pending tasks whose lock surface overlaps that selector; ",
-        "a selector claimed by one task constrains nothing and is not listed.\n\n",
-        "GROUPS counts clusters of pending tasks linked by overlapping surfaces. ",
-        "Tasks in different groups can never block each other, so the group count ",
-        "is a floor on how many dispatch can admit at once — not a ceiling, since ",
-        "two tasks inside one group are often compatible and merely linked through a third.\n\n",
-        "Surfaces are the ones conflict admission reserves: declared selectors, ",
-        "including valid ones whose target no longer exists. ",
-        "A task declaring nothing locks nothing and is counted apart.\n\n",
-        "Details: the installed orbit skill reference `cli-command-details.md`.",
-    )
+    after_help = "Details: the installed orbit skill reference `cli-command-details.md`.",
+    after_long_help = "Details: the installed orbit skill reference `cli-command-details.md`."
 )]
 pub struct LocksContentionArgs {
     /// Maximum hotspot rows to show
