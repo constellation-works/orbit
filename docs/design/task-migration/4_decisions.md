@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Why canonical task authority follows task_prefix, why admitted claims may execute on a follower without changing that authority, and why disjoint id ranges were retired in favour of prefixes.
 tags: [task-migration, multi-host, task-prefix]
-paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-config/src/raw.rs"]
+paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-config/src/registry/settings/table/key_head.rs"]
 related_features: [task-migration, host-registry]
 related_artifacts: [ORB-00034, ORB-10721, ORB-12126]
 ---
@@ -87,7 +87,7 @@ unreachable; it never falls back to the local prefix.
 ## Disjoint id ranges (superseded by prefixes)
 
 **Recorded:** 2026-07 · [ORB-00034] · superseded 2026-08 by [ORB-10721]
-**Code anchors:** `crates/orbit-config/src/raw.rs` (`[tasks] id_start`), `crates/orbit-store/src/repository/task_index/allocator.rs`
+**Code anchors:** `crates/orbit-config/src/registry/settings/table/key_head.rs` (`[tasks] id_start`), `crates/orbit-store/src/repository/task_index/allocator.rs`
 
 ### Context
 
