@@ -146,6 +146,7 @@ pub(super) fn hold_pr<H: ReviewGate + ?Sized>(
                 ) && (observation.get("transport_retry_exhausted").is_some()
                     || observation.get("quota_exhausted").is_some()
                     || observation.get("task_boundary_busy").is_some()
+                    || observation.get("earlier_delivery_unread").is_some()
                     || observation.get("completion_budget_expired").is_some()) =>
             {
                 Some(LandingWaitGate::ForgeObservationUnavailable)

@@ -864,6 +864,83 @@ fn handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch(
             .finish_landing_worker(attempt.job_run_id.as_deref().unwrap(), JobRunState::Failed);
     }
 
+    // An answer that does not say what became of #17 puts the landing off:
+    // nothing merges, and the attempt waits to read it again.
+    for (case, field, value, gap) in [
+        (
+            "another pull request",
+            "url",
+            json!("https://github.com/owner/other/pull/17"),
+            "names another",
+        ),
+        (
+            "merged into no named base",
+            "baseRefName",
+            Value::Null,
+            "no base branch",
+        ),
+        (
+            "no known state",
+            "state",
+            json!("PROCESSING"),
+            "no known state",
+        ),
+        (
+            "open with a merge time",
+            "state",
+            json!("OPEN"),
+            "contradicts itself",
+        ),
+    ] {
+        let owner = WaitingOwner::with_prior_pr(Some(17));
+        owner.phase("green");
+        let mut prior = json!({
+            "number": 17,
+            "state": "MERGED",
+            "isDraft": false,
+            "mergedAt": "2026-11-08T00:00:00Z",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "APPROVED",
+            "headRefName": "orbit/earlier",
+            "headRefOid": "1111111111111111111111111111111111111111",
+            "baseRefName": "main",
+            "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+            "url": "https://github.com/owner/repository/pull/17",
+            "statusCheckRollup": []
+        });
+        prior[field] = value;
+        if case == "no known state" {
+            prior["mergedAt"] = Value::Null;
+        }
+        std::fs::write(owner.forge.join("prior_pr.json"), prior.to_string()).unwrap();
+        let error = owner.land_once().expect_err(case).to_string();
+        assert!(
+            error.contains("#17") && error.contains(gap),
+            "{case}: {error}"
+        );
+        assert!(
+            !owner.forge.join("merged").exists(),
+            "{case}: #42 must not merge"
+        );
+        let attempt = owner.attempt();
+        assert_eq!(attempt.state, LandingAttemptState::Stopped, "{case}");
+        let evidence: Value = serde_json::from_str(attempt.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(evidence["repairable"], json!(false), "{case}: {evidence}");
+        assert_eq!(
+            evidence["waiting_gate"],
+            json!("forge_observation_unavailable"),
+            "{case}: {evidence}"
+        );
+        assert_eq!(
+            evidence["observation"]["earlier_delivery_unread"]["number"],
+            json!(17),
+            "{case}: {evidence}"
+        );
+        owner
+            .owner
+            .finish_landing_worker(attempt.job_run_id.as_deref().unwrap(), JobRunState::Failed);
+    }
+
     // Case 2: earlier PR #17 is open, closed without merge, or merged into
     // another branch (`release`), or no earlier PR exists: handoff #42 lands.
     for (case, prior_state) in [

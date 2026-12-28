@@ -1,13 +1,14 @@
 //! Observing the candidate, its revisions and the landing ref, and adopting base updates.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use serde_json::{Value, json};
 use std::path::Path;
 
 use super::intent::LandingView;
-use super::record::{stop, stop_pr};
+use super::record::{hold_pr, stop, stop_pr};
 use super::run::LandingPass;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, VcsEnvironment};
@@ -230,13 +231,58 @@ pub(super) fn pin_for(candidate: &HandoffCandidate) -> DeliveryPin {
     )
 }
 
+/// What the forge's answer says about an earlier recorded delivery.
+enum EarlierDelivery {
+    MergedHere,
+    /// Positively open, closed without a merge, or merged into another branch.
+    NotMergedHere,
+    Unread(&'static str),
+}
+
+fn earlier_delivery(
+    status: &PullRequestStatus,
+    number: u64,
+    expected_url: Option<&str>,
+    landing_branch: &str,
+) -> EarlierDelivery {
+    if status.number != Some(number)
+        || expected_url.is_some_and(|expected| {
+            status
+                .url
+                .as_deref()
+                .is_some_and(|url| !url.eq_ignore_ascii_case(expected))
+        })
+    {
+        return EarlierDelivery::Unread("the answer names another pull request");
+    }
+    let open = status
+        .state
+        .as_deref()
+        .is_some_and(|state| state.eq_ignore_ascii_case("OPEN"));
+    match (classify_pr_state(status), status.base_branch.as_deref()) {
+        (PrMergeState::Merged, None) => {
+            EarlierDelivery::Unread("it is merged, but the answer names no base branch")
+        }
+        (PrMergeState::Merged, Some(base)) if base == landing_branch => EarlierDelivery::MergedHere,
+        (PrMergeState::Merged, Some(_)) | (PrMergeState::Closed, _) => {
+            EarlierDelivery::NotMergedHere
+        }
+        (PrMergeState::Contradictory(_), _) => {
+            EarlierDelivery::Unread("the answer contradicts itself about a merge")
+        }
+        _ if open => EarlierDelivery::NotMergedHere,
+        _ => EarlierDelivery::Unread("the answer carries no known state"),
+    }
+}
+
 /// Refuse to land when an earlier recorded delivery pull request of this task
 /// has already merged into `candidate.landing_branch`.
 ///
 /// Open, closed-without-merge, and merged-into-another-branch pull requests do
 /// not stop landing. When one has already merged into the landing branch, this
 /// records a non-repairable stop naming that pull request and the operator's
-/// next step before any merge or branch mutation runs.
+/// next step before any merge or branch mutation runs. An answer that leaves
+/// open which of these holds puts the landing off, to be read again.
 pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,
@@ -264,19 +310,34 @@ pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Siz
             }
             None => read_pr_status(host, &context.workspace_path, &selector)?,
         };
-        if status.number.is_some_and(|reported| reported != prior_pr) {
-            continue;
-        }
-        if let (Some(prefix), Some(url)) = (&expected_repo_prefix, status.url.as_deref())
-            && !url.eq_ignore_ascii_case(&format!("{prefix}{prior_pr}"))
-        {
-            continue;
-        }
-        let state = classify_pr_state(&status);
-        if !matches!(state, PrMergeState::Merged)
-            || status.base_branch.as_deref() != Some(landing_branch)
-        {
-            continue;
+        let expected_url = expected_repo_prefix
+            .as_ref()
+            .map(|prefix| format!("{prefix}{prior_pr}"));
+        match earlier_delivery(&status, prior_pr, expected_url.as_deref(), landing_branch) {
+            EarlierDelivery::MergedHere => {}
+            EarlierDelivery::NotMergedHere => continue,
+            EarlierDelivery::Unread(gap) => {
+                let reason = format!(
+                    "earlier recorded delivery pull request #{prior_pr} could not be read \
+                     conclusively ({gap}), so nothing was landed: it may already deliver this \
+                     task"
+                );
+                let mut observation = diagnostic.clone();
+                if let Some(map) = observation.as_object_mut() {
+                    map.insert(
+                        "earlier_delivery_unread".to_string(),
+                        json!({"number": prior_pr, "gap": gap}),
+                    );
+                }
+                return Err(hold_pr(
+                    host,
+                    context,
+                    &observation,
+                    false,
+                    DeliveryRefusal::ForgeObservationUnavailable,
+                    &reason,
+                )?);
+            }
         }
         let merge_commit_clause = status
             .merge_commit

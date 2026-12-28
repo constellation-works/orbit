@@ -18,7 +18,8 @@ use orbit_core::runtime::task_pr_forge::{
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
-    CANDIDATE_DISCARDED_EVENT, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
+    CANDIDATE_DISCARDED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
+    DecisionGate, DecisionRequest, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
 };
 use orbit_types::workflow::POST_DEPLOY_OWED_EVENT;
 use std::path::Path;
@@ -733,7 +734,17 @@ fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
 /// A requeue preserves the pull request, never a proof of its checks. Its
 /// merge settles the task only when the merged head passed them.
 fn a_requeued_publication_needs_its_required_checks_to_settle() {
-    let f = requeued_publisher();
+    needs_its_required_checks_and_no_open_decision(requeued_publisher);
+}
+
+/// The same holds when a busy footprint requeued the run that took the
+/// publication over.
+fn a_footprint_held_publication_needs_its_required_checks_to_settle() {
+    needs_its_required_checks_and_no_open_decision(|| footprint_held_requeued_publisher().0);
+}
+
+fn needs_its_required_checks_and_no_open_decision(requeued: impl Fn() -> Fixture) {
+    let f = requeued();
     let merge = external_merge(&f);
     let cases: [(&str, CheckChange); 4] = [
         ("failed", |checks| {
@@ -764,6 +775,38 @@ fn a_requeued_publication_needs_its_required_checks_to_settle() {
     }
     task::settle_externally_merged_task(&runtime_with_merge(&f, Some(merge), None), &f.task)
         .unwrap();
+    // One fixture holds the process environment at a time.
+    drop(f);
+
+    let f = requeued();
+    let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+    let open = DecisionRequest::new(
+        f.task.clone(),
+        DecisionGate::AgentRequest,
+        vec![
+            DecisionAnswer::plain("accept", "Accept", "Proceed"),
+            DecisionAnswer::plain("hold", "Hold", "Keep held"),
+        ],
+        DecisionBinding::TaskRevision {
+            revision: task::get_task(runtime.stored(), &f.task)
+                .unwrap()
+                .spec_digest(),
+            status: TaskStatus::Backlog,
+            candidate: None,
+        },
+        "system".to_string(),
+        Utc::now(),
+    );
+    append_history(
+        &f,
+        DECISION_REQUESTED_EVENT,
+        Some(serde_json::to_string(&open).unwrap()),
+    );
+    let error = task::settle_externally_merged_task(&runtime, &f.task)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("operator decision is still open"), "{error}");
+    assert_refused(&runtime, &f.task, "open decision");
 }
 
 /// Final recovery requeues a delivery, the next run publishes a changed head
@@ -1283,6 +1326,7 @@ crate::scenario_table!(
     published_settlement_after_system_changes,
     a_requeued_publication_settles_after_its_context_is_released_or_held,
     a_requeued_publication_needs_its_required_checks_to_settle,
+    a_footprint_held_publication_needs_its_required_checks_to_settle,
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
     a_release_of_a_selector_no_recovery_added_hides_no_change,
