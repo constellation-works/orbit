@@ -200,6 +200,44 @@ fn claimed_artifact_reads_explain_write_target_export_and_keep_other_refusals() 
         assert_no_export(case, &error);
     }
 
+    // An unrelated field listed before the write target must not hide its
+    // recovery: the refusal names the write target, not the first extra field
+    // in request order [ORB-42541]. `foo` precedes `out` in insertion order,
+    // which serde_json keeps (`preserve_order`).
+    let mixed = json!({"id": TASK, "path": "notes.md", "foo": "x", "out": "a.bin"});
+    for (case, binding) in [
+        ("coordinator mixed", &fixture.binding),
+        ("local claim mixed", &local),
+    ] {
+        let error = refusal(operation_call(
+            &fixture,
+            Some(socket.as_path()),
+            binding,
+            GET,
+            &mixed,
+        ));
+        assert_export_refusal(case, &error, "out");
+    }
+    let family_mixed = json!({
+        "action": "get",
+        "id": TASK,
+        "path": "notes.md",
+        "foo": "x",
+        "destination_path": "a.bin",
+    });
+    let family_error = refusal(family_get(&env, &fixture, &fixture.binding, &family_mixed));
+    assert_export_refusal(
+        "coordinator family mixed",
+        &family_error,
+        "destination_path",
+    );
+    let family_local_error = refusal(family_get(&env, &fixture, &local, &family_mixed));
+    assert_export_refusal(
+        "local family mixed",
+        &family_local_error,
+        "destination_path",
+    );
+
     let show = json!({"id": TASK, "out": "a.bin"});
     for (case, binding) in [
         ("coordinator show", &fixture.binding),
