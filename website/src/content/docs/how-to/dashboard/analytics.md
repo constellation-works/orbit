@@ -86,7 +86,7 @@ orbit codebase show path/to/file.rs
 orbit codebase related path/to/file.rs
 ```
 
-Flags are in the [CLI reference](/reference/cli/#analytics).
+Flags are in the [CLI reference](/reference/cli/#observe).
 
 ### Resources
 
@@ -106,7 +106,7 @@ finishes. Forecast admission for a window is `off`, `shadow`, or `enforce`
 
 From a terminal, `orbit run profiles` prints the profiles, and
 `orbit run profiles --accuracy` compares recorded forecasts with what the
-host measured. See the [CLI reference](/reference/cli/#run-inspection).
+host measured. See the [CLI reference](/reference/cli/#workflows).
 
 ### Forecast
 

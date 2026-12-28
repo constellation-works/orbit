@@ -15,7 +15,7 @@ use clap::{Arg, Command};
 use std::fmt::Write as _;
 
 use super::GROUP_GAP;
-use super::group::builtin_subcommand_group_help;
+use super::group::{apply_builtin_subcommand_order, builtin_subcommand_group_help};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
 
 /// Widest line an option and its text may take.
@@ -75,6 +75,7 @@ fn install_at(
 ) -> Command {
     // Clap copies global arguments down only when it builds the tree, which is
     // after this, so the walk carries them.
+    command = apply_builtin_subcommand_order(command, path);
     let mut args: Vec<Arg> = command.get_arguments().cloned().collect();
     for arg in inherited {
         if !args.iter().any(|own| own.get_id() == arg.get_id()) {
