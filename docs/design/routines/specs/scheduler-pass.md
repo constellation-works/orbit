@@ -185,11 +185,14 @@ complete, reads stop scanning, and the pass has nothing left to repair.
   index row instead of leaving it stale.
 - **Writes stay strict.** Creating or editing a relation to a missing task is refused as
   now, and import keeps its own check before writing.
-- **Restore needs its own check.** Today it relies on the rebuild for this refusal, after it
-  has moved and registered the bundles. It must check the staged bundles against the existing
-  and restored IDs before it moves or registers anything, as import does. A refused restore
-  then changes nothing, and a rollback no longer fails on a missing target that was there
-  before.
+- **Restore has its own check.** It preflights relations before it moves or registers
+  anything, so a refused restore changes nothing and a rollback no longer fails on a
+  missing target that was there before. The preflight covers only the bundles the restore
+  will add — an identical retry preflights nothing that is already present, and nothing
+  at all when no bundle is left to add — and it refuses only an unresolved target under a
+  known prefix (one this registry has issued, or one a bundle being added carries). A
+  foreign-prefix target may dangle and is indexed as written, and a missing target on a
+  task already in the destination is not the restore's to refuse.
 - **A cycle is still refused.** A missing target only leaves a relation without an answer. A
   cycle makes every answer about order wrong, and the check on later writes assumes that the
   stored relations have none. Deleting a task cannot create one.
