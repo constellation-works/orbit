@@ -376,6 +376,8 @@ pub enum DashboardAction {
         note: Option<String>,
         /// A comment recorded with the approval.
         comment: Option<String>,
+        /// Why a task in review closes although nothing landed for it.
+        lands_nothing: Option<String>,
     },
     /// Reject a task.
     Reject {

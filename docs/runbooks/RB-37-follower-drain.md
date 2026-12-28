@@ -191,10 +191,22 @@ it from this host's `.orbit/config.toml`.
 
 `orbit run auto --pull` prints a `Warning:` line naming each
 setting that differs, and the `pull-gates` row of `orbit doctor` reports the
-same comparison for the latest drain. Copy the owner's values (`orbit config
-get` on the owner) into this host's `.orbit/config.toml`. When a legacy drain
-or older owner omitted `pr.required_fields` from the probe, no warning is
-reported for that key.
+same comparison for the latest drain. Read the owner's values in the owner's
+checkout of the workspace:
+
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.required_fields
+```
+
+Copy them into this host's `.orbit/config.toml` and start a new drain.
+
+Older records report less. An owner that reports no validation gates draws a
+warning to upgrade it or make the same copy, and no setting is compared. A
+drain that recorded no owner `pr.required_fields` (from an older owner or
+follower build) compares only the two lists, so no warning does not show that
+`pr.required_fields` matches.
 
 An empty required list is
 not a refusal: the drain starts with a `Note:` line saying no required

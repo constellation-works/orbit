@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::app::port::TaskJob;
 use crate::app::port::TaskNotice;
+use crate::app::task::what_landed::{TaskLanding, observe_for_done};
 use crate::app::task::{self, TaskDispatchPort, TaskNoticePort, TaskRunReadPort};
 use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::{Run, Stored};
@@ -36,6 +37,9 @@ pub struct DashboardClose {
     pub execution_summary: Option<String>,
     /// IDs shown in the confirmation. An empty list authorizes no stops.
     pub confirmed_runs: Option<Vec<String>>,
+    /// The landing status shown in the confirmation (`nothing` or `unknown`),
+    /// when the operator closes the task although no landing is known.
+    pub confirmed_landing: Option<String>,
 }
 
 fn close_lock_path(rt: &Stored, id: &str) -> Result<std::path::PathBuf, OrbitError> {
@@ -225,6 +229,8 @@ pub(in crate::app::task) fn close_from_dashboard(
     };
     // A foreign handoff's merge is read from the forge before the task lock.
     let merge = task::observe_foreign_handoff_merge(rt, id)?;
+    // So is what landed, for the question a close from review as done asks.
+    let landing = observe_for_done(rt, id, Some(request.status))?;
     let (lock, runs, claim) = task::with_task_comment_write_locked(rt.stored(), id, || {
         let lock = if request.confirmed_runs.is_some() {
             Some(try_close_lock(rt.stored(), id)?.ok_or_else(|| {
@@ -237,6 +243,14 @@ pub(in crate::app::task) fn close_from_dashboard(
             None
         };
         let task = read_close_task(rt.stored(), id, request.expected_status)?;
+        if landing.is_none()
+            && task.status == TaskStatus::Review
+            && request.status == TaskStatus::Done
+        {
+            return Err(OrbitError::InvalidInput(
+                "The task status changed. Refresh the task before closing it.".into(),
+            ));
+        }
         let claim = local_claim_for_close(rt, &task, request.status, merge.as_ref())?;
         if claim.is_some() && request.execution_summary.is_some() {
             return Err(OrbitError::InvalidInput(
@@ -249,12 +263,25 @@ pub(in crate::app::task) fn close_from_dashboard(
         Ok((lock, runs, claim))
     })?;
     let Some(confirmed) = &request.confirmed_runs else {
-        return Ok(json!({ "active_runs": runs }));
+        let mut preview = json!({ "active_runs": runs });
+        if let Some(landing) = &landing {
+            preview["landing"] =
+                json!({ "status": landing.status(), "detail": landing.question() });
+        }
+        return Ok(preview);
     };
     if runs.iter().any(|run| !confirmed.contains(run)) {
         return Err(OrbitError::InvalidInput(
             "The active runs changed. Refresh and confirm the new run list.".into(),
         ));
+    }
+    let landing_question = landing.as_ref().and_then(TaskLanding::question);
+    if let (Some(landing), Some(question)) = (&landing, &landing_question)
+        && request.confirmed_landing.as_deref() != Some(landing.status())
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "{question} Refresh and confirm that you want to close the task."
+        )));
     }
 
     let mut stopped = 0;
@@ -291,11 +318,16 @@ pub(in crate::app::task) fn close_from_dashboard(
         validate_close(rt, &task, &request, params, &[])?;
         Ok(task)
     };
-    let outcome = format!(
+    let mut outcome = format!(
         "Operator closed the task as {}. Cancelled {stopped} runs. {} finished before cancellation.",
         request.status,
         runs.len() - stopped
     );
+    if let Some(question) = landing_question {
+        outcome.push_str(&format!(
+            " The operator was asked and confirmed: {question}"
+        ));
+    }
     let updated = if let Some(claim) = claim {
         let reason = note
             .as_deref()

@@ -68,6 +68,26 @@ impl DeliveryPin {
         self.previous_candidate_sha.as_deref()
     }
 
+    /// Why the branches the provider did report prove this is not the pinned
+    /// pull request. `None` when they agree; an unreported branch proves
+    /// nothing, and [`Self::ensure_candidate_identity`] still refuses it.
+    pub(in crate::executor::automation::vcs) fn reported_branch_difference(
+        &self,
+        status: &PullRequestStatus,
+    ) -> Option<String> {
+        [
+            ("head", status.head_branch.as_deref(), self.head.as_deref()),
+            ("base", status.base_branch.as_deref(), self.base.as_deref()),
+        ]
+        .into_iter()
+        .find_map(|(side, reported, pinned)| {
+            let (reported, pinned) = (reported?, pinned?);
+            (reported != pinned).then(|| {
+                format!("pull request {side} branch is '{reported}', not the accepted '{pinned}'")
+            })
+        })
+    }
+
     /// Adopt the rewritten candidate an authorized in-run repair produced.
     ///
     /// The bounded conflict recovery rebases and lease-pushes the *same*

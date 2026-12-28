@@ -55,6 +55,10 @@ impl SearchStatusFilters {
         Ok(filters)
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.task.is_none() && self.friction.is_none() && self.decision.is_none()
+    }
+
     fn push_task_status(&mut self, value: &str) -> Result<(), OrbitError> {
         let statuses = self.task.get_or_insert_with(Vec::new);
         if value == "open" {
@@ -228,6 +232,27 @@ fn task_open_statuses() -> &'static [TaskStatus] {
     ]
 }
 
+pub(super) fn task_hidden_statuses() -> &'static [TaskStatus] {
+    &[
+        TaskStatus::Done,
+        TaskStatus::Rejected,
+        TaskStatus::Archived,
+        TaskStatus::Someday,
+    ]
+}
+
+pub(super) fn friction_hidden_statuses() -> &'static [FrictionStatus] {
+    &[FrictionStatus::Triaged, FrictionStatus::Resolved]
+}
+
+pub(super) fn decision_hidden_states() -> &'static [DecisionRequestState] {
+    &[
+        DecisionRequestState::Open,
+        DecisionRequestState::Superseded,
+        DecisionRequestState::Expired,
+    ]
+}
+
 /// The request states a decision query matches: the explicit `decision:`
 /// tokens, else every state with `all`, else answered requests only.
 pub(super) fn resolve_decision_states(
@@ -238,12 +263,9 @@ pub(super) fn resolve_decision_states(
         return states.clone();
     }
     if params.all {
-        return vec![
-            DecisionRequestState::Open,
-            DecisionRequestState::Answered,
-            DecisionRequestState::Superseded,
-            DecisionRequestState::Expired,
-        ];
+        let mut states = vec![DecisionRequestState::Answered];
+        states.extend_from_slice(decision_hidden_states());
+        return states;
     }
     vec![DecisionRequestState::Answered]
 }
@@ -257,12 +279,7 @@ pub(super) fn resolve_task_statuses(
     }
     let mut set = task_open_statuses().to_vec();
     if params.all {
-        set.extend([
-            TaskStatus::Done,
-            TaskStatus::Rejected,
-            TaskStatus::Archived,
-            TaskStatus::Someday,
-        ]);
+        set.extend_from_slice(task_hidden_statuses());
     }
     set
 }

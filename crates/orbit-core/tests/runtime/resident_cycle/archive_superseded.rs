@@ -171,7 +171,10 @@ fn review_task_done(fx: &Fixture) -> String {
     let id = super::landing::review_task(fx, &[]);
     fx.operator_call(
         "orbit.task.update",
-        json!({"id": id, "status": "done", "execution_summary": "Delivered."}),
+        json!({
+            "id": id, "status": "done", "execution_summary": "Delivered.",
+            "lands_nothing": "Fixture close",
+        }),
     );
     id
 }

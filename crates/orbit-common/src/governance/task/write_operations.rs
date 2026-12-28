@@ -503,6 +503,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "discard_candidate",
             "delivery_pr",
             "delivery_head",
+            "lands_nothing",
             "force",
             "allow_drop_system_tags",
             "repilot",
@@ -771,7 +772,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             path(preserve_empty(both(
                 "context_files",
                 ParamType::StringList,
-                "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
+                "Replaces the list; resend to keep. Empty clears.",
                 flag_with_delimiter("context", &["context-files"], None),
                 "Replace the whole selector list; resend existing ones to extend it",
                 Redaction::None,
@@ -790,7 +791,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             mcp_only(
                 "request_id",
                 ParamType::String,
-                "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
+                "Retry id for guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for ordinary update.",
                 Redaction::None,
             ),
             mcp_only(
@@ -851,7 +852,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
+                "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit.",
                 flag_named("delivery-pr", "NUMBER"),
                 "Link the task's hand-opened pull request; needs `--delivery-head`",
                 Redaction::None,
@@ -862,6 +863,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "Full PR head SHA.",
                 flag_named("delivery-head", "COMMIT"),
                 "Full commit ID of the delivered head; only its merge settles",
+                Redaction::None,
+            ),
+            both(
+                "lands_nothing",
+                ParamType::String,
+                "Why done lands nothing.",
+                flag_named("lands-nothing", "REASON"),
+                "Reason to close a task in review when nothing landed",
                 Redaction::None,
             ),
             cli_only(

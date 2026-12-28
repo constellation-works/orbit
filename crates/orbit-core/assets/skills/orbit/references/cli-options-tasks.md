@@ -155,4 +155,6 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
   update cannot also set those or attach artifacts. Change them in an update first, then link in a second one.
 - `update --delivery-head <COMMIT>`: Full commit id of the delivered head; the task settles only from a merge of
   exactly this head.
+- `update --lands-nothing <REASON>`: Close a task in review as done although nothing landed for it, or the landing is
+  not known; pair with `--status done` or `--approve`. Refused when a landing is found.
 - `update --force`: Operator only: apply `--status` even when the lifecycle refuses it (recorded as `forced`).

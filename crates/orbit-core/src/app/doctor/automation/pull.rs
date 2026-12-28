@@ -129,8 +129,10 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(runtime: &Host) -> Workspa
             drift,
             "Copy the owner's `workflow.required_validation_commands`, \
              `review.baseline_commands` and `pr.required_fields` into this replica's \
-             `.orbit/config.toml` (`orbit config get` on the owner shows them), then start a \
-             new pull drain."
+             `.orbit/config.toml`, then start a new pull drain. In the owner's checkout of \
+             the workspace, `orbit config get workflow.required_validation_commands`, \
+             `orbit config get review.baseline_commands` and \
+             `orbit config get pr.required_fields` print them."
                 .to_string(),
         ),
         Err(error) => pull_job_not_installed(CHECK, &error).unwrap_or_else(|| {

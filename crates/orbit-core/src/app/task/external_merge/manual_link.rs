@@ -272,7 +272,7 @@ fn link_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
 
 /// The `owner/name` a GitHub pull request URL names, or `None` for any other
 /// shape. The number must be the URL's own.
-fn pull_request_repository(url: &str, number: u64) -> Option<String> {
+pub(in crate::app::task) fn pull_request_repository(url: &str, number: u64) -> Option<String> {
     let path = url.trim().strip_prefix("https://")?;
     let mut parts = path.split('/');
     let (_host, owner, name, kind, id) = (
@@ -295,6 +295,13 @@ fn pull_request_repository(url: &str, number: u64) -> Option<String> {
 /// entry says.
 fn written_by_a_caller(entry: &TaskHistoryEntry) -> bool {
     ManualLinkAuthority::OperatorSession.fits_writer(&entry.by, entry.actor.as_deref())
+}
+
+/// The pull request the task's newest operator link names.
+pub(in crate::app::task) fn linked_manual_pull_request(
+    history: &[TaskHistoryEntry],
+) -> Result<Option<u64>, String> {
+    Ok(newest_link(history)?.map(|(_, linked)| linked.link.pull_request))
 }
 
 /// The newest link entry in `history` an admitted operator can have written,

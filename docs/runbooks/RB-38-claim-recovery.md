@@ -233,6 +233,8 @@ Deliberate recovery is operator-driven. Do not admit a second attempt by shippin
 
 The target status is `blocked` to diagnose, `backlog` to retry, or another status the task lifecycle allows from where the claim holds the task (`review`, `done`, `archived`, `rejected`, `someday`).
 
+`done` also needs a landing: a landing record, a merged linked pull request, or a commit on the landing branch that names the task. If the task lands nothing, recover the claim to `review`, then run `orbit task update <task-id> --status done --lands-nothing <reason>`.
+
 Both routes require a reason and the phase you were shown. They refuse if the claim moved on or the target is not allowed, naming the rule. They replay when the same request key is resubmitted with the same input.
 
 Owner-local landing of an already-authorized handoff does not need a drain or routine. Followers never merge. Review-only work stays in `review` until explicit completion authority is recorded.

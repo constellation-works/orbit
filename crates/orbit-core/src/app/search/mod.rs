@@ -40,7 +40,9 @@ use merge::merge_round_robin;
 
 pub use super::tool_call::Input;
 pub(crate) use model::{GlobalSearchHit, whitespace_query_note};
-pub use model::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
+pub use model::{
+    GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse, default_status_filter_note_for_cli,
+};
 pub(crate) use request::search_with_profile;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use request::{SearchRequest, SearchRequestProfile};

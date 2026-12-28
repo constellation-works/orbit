@@ -327,7 +327,15 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     assert_eq!(
-        fixture.json(&["task", "update", &id, "--approve", "--json"])["status"],
+        fixture.json(&[
+            "task",
+            "update",
+            &id,
+            "--approve",
+            "--lands-nothing",
+            "Fixture close",
+            "--json"
+        ])["status"],
         "done"
     );
 
