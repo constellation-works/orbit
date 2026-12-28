@@ -105,7 +105,9 @@ cmd_status() {
   server_uds="${SCCACHE_SERVER_UDS:-}"
   if [[ -z "$server_uds" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
     if [[ "$here" == true ]]; then
-      server_uds="$(default_server_uds "$dir")"
+      # Keep the sentinel through command substitution so trailing LF bytes survive.
+      server_uds="$(default_server_uds "$dir" && printf '\001')"
+      server_uds="${server_uds%$'\n\001'}"
     else
       server_uds="<unset, one per worker sandbox>"
     fi
