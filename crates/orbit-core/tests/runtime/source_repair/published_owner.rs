@@ -2392,3 +2392,75 @@ pub(super) fn footprint_held_resume_before_a_commit_keeps_the_pull_request() {
     assert_eq!(opened["pr_reused"], true);
     assert_eq!(opened["pr_number"], "17");
 }
+
+/// A refused source repair holds its run, and nothing resumes it. A task the
+/// run left `in-progress` is blocked under the refusal so that it is seen; a
+/// task already in another status keeps it [ORB-42769].
+pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
+    for (before, after) in [
+        (TaskStatus::InProgress, TaskStatus::Blocked),
+        (TaskStatus::Backlog, TaskStatus::Backlog),
+    ] {
+        let mut f = Fixture::drained();
+        publication(&mut f);
+        requeue(&mut f);
+        let (run, _) = next(&f);
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(before),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let refusal = orbit_types::workflow::DeliveryRefusal::SourceRepairDecision;
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .complete_job_run_step(
+                &run.run_id,
+                &orbit_store::contract::JobRunStepParams {
+                    step_index: 6,
+                    target_type: orbit_types::workflow::JobTargetType::Activity,
+                    target_id: "resume_candidate".into(),
+                    state: JobRunState::Held,
+                    started_at: Utc::now(),
+                    finished_at: Utc::now(),
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    lock_wait_ms: None,
+                    agent_response_json: None,
+                    error_code: Some(refusal.error_code().into()),
+                    error_message: Some("retained local branch moved".into()),
+                },
+            )
+            .unwrap();
+        RunLifecycle::finalize_job_run(
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &run.run_id,
+            JobRunState::Held,
+            Utc::now(),
+            Some(1),
+        )
+        .unwrap();
+        assert_eq!(
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id)
+                .unwrap()
+                .state,
+            JobRunState::Held
+        );
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            after,
+            "from {before:?}"
+        );
+        let noted = task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry.note.as_deref().is_some_and(|note| {
+                    note.contains(&run.run_id) && note.contains("retained local branch moved")
+                })
+            });
+        assert_eq!(noted, after == TaskStatus::Blocked, "from {before:?}");
+    }
+}
