@@ -353,6 +353,94 @@ fn task_list_all_refusal_names_status_omission_and_search() {
         .success();
 }
 
+/// `orbit.task.list` filters by key or title through `search`. Its refusal of
+/// `query` (the `orbit.search` name) and of the `q` shorthand names `search` and
+/// `orbit.search` instead of listing the valid fields, and `q` is not suggested
+/// as `query`. `search` itself still lists, and an unrelated unknown field keeps
+/// the generic refusal with no `query` hint.
+#[test]
+fn task_list_query_refusal_names_search_and_orbit_search() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "task-list-query-hint"])
+        .assert()
+        .success();
+
+    for field in ["query", "q"] {
+        let input = json!({ field: "foo" }).to_string();
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.task.list",
+                "--input",
+                &input,
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert!(error.get("did_you_mean").is_none(), "{error}");
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.starts_with(&format!("invalid input: unknown field '{field}' ")),
+            "{message}"
+        );
+        assert!(
+            message.contains("use `search` for key or title filtering"),
+            "{message}"
+        );
+        assert!(
+            message.contains("`orbit.search` with `query` for full-text search"),
+            "{message}"
+        );
+        assert!(!message.contains("Valid values"), "{message}");
+    }
+
+    tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.task.list",
+            "--input",
+            &json!({"search": "foo"}).to_string(),
+        ],
+    );
+
+    let input = json!({"bogus": true}).to_string();
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "orbit.task.list",
+            "--input",
+            &input,
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.starts_with("invalid input: unknown field 'bogus'. Valid values: "),
+        "{message}"
+    );
+    assert!(!message.contains("does not accept"), "{message}");
+}
+
 /// `orbit.pipeline.wait` takes `run_ids` and `timeout_seconds`. The singular
 /// `run_id` that `orbit.pipeline.invoke` returns and the short `timeout_secs`
 /// are refused by name, with the did-you-mean the caller needs, and a call with
