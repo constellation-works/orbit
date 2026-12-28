@@ -143,10 +143,10 @@ fn process_actor_is_used_for_task_attribution() {
         actor.os_user(),
         (expected == "unidentified").then_some("fixture-user")
     );
-    assert_eq!(
-        warnings.load(Ordering::SeqCst) > 0,
-        expected == "unknown" || expected == "unidentified"
-    );
+    // Only the last-resort `unknown` warns: warning on the unidentified
+    // fallback would create the JSONL log in quiet reads and confined
+    // plugin children that must leave no log behind.
+    assert_eq!(warnings.load(Ordering::SeqCst) > 0, expected == "unknown");
 
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("global");
