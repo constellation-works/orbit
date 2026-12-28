@@ -486,7 +486,7 @@ class CiCacheWorkflowTests(unittest.TestCase):
                 for event in ("push", "pull_request", "pull_request_target", "workflow_dispatch", "schedule"):
                     with self.subTest(job=name, event=event):
                         self.assertEqual(evaluate(condition, event), event == "push")
-        self.assertEqual(set(writers), {"ci", "docs", "guardrails", "test-1", "test-2",
+        self.assertEqual(set(writers), {"apple-target", "ci", "docs", "guardrails", "test-1", "test-2",
                                                 "test-3", "test-build", "test-extra", "test-partition-2",
                                                 "test-partition-6", "test-partition-7", "test-partition-8",
                                                 "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"})
@@ -1485,10 +1485,41 @@ class NextestShardWorkflowTests(unittest.TestCase):
         self.assertEqual(wait[1], "--timeout-seconds")
         awaited = wait[4::2]
         self.assertEqual(wait[3::2], ["--job"] * len(awaited))
-        required = {*partitions.values(), jobs["test-build"]["name"],
+        required = {*partitions.values(), jobs["test-build"]["name"], jobs["apple-target"]["name"],
                     *[job["name"] for name, job in jobs.items() if name.startswith("guardrails")]}
         self.assertEqual(sorted(awaited), sorted(required),
-                         "the Check job's elapsed time must cover the test build, every shard and the guardrails")
+                         "the Check job's elapsed time must cover the test build, every shard, "
+                         "the guardrails and the Apple target check")
+
+    def test_check_and_apple_jobs_run_every_check_for_split_and_older_heads(self):
+        # The jobs run the candidate's script under the workflow revision, so
+        # a head cut before the split must still get the Apple type-check.
+        jobs = self.document["jobs"]
+        steps = ((jobs["ci"], "Run format, Clippy, documentation and supply-chain checks"),
+                 (jobs["apple-target"], "Run the Apple-target type-check"))
+        record = ("#!/usr/bin/env python3\nimport json, sys\n"
+                  f"open({str(self.calls)!r}, 'a').write(json.dumps(sys.argv) + '\\n')\n")
+        rustup = self.root / "bin/rustup"
+        rustup.write_text(record)
+        rustup.chmod(0o755)
+        for path, modes, expected in (
+                ("scripts/ci/ci-guardrails.sh", "--checks --checks-core --checks-apple",
+                 [[["--checks-core"]], [["--checks-apple"]]]),
+                ("scripts/ci/ci-guardrails.sh", "--checks",
+                 [[["target", "add", "aarch64-apple-darwin"], ["--checks"]], []]),
+                ("scripts/ci-guardrails.sh", "--checks",
+                 [[["target", "add", "aarch64-apple-darwin"], ["--checks"]], []])):
+            with self.subTest(path=path, modes=modes):
+                script = self.root / path
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text(record + f"# {modes}\n" + "sys.exit(int(__import__('os').environ['SHARD_FIXTURE_EXIT']))\n")
+                script.chmod(0o755)
+                self.assertEqual([[call[1:] for call in self.run_step(job, name)]
+                                  for job, name in steps], expected)
+                for (job, name), calls in zip(steps, expected):
+                    if calls:
+                        self.run_step(job, name, expected_status=7)
+                script.unlink()
 
     # Modeled hosted timings, in minutes, for the build-plus-shard recovery path.
     CHECK_WAITER_ENTRY = 7
@@ -2133,7 +2164,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                 self.assertEqual(mode, "full", "a Markdown delta cannot hide untested code in BEFORE")
                 admitted = {name for name, job in jobs.items() if name != "pr-state" and evaluate(
                     job["if"], "push", dependency_skipped=True, bindings={SCOPE: mode})}
-                self.assertEqual(admitted, {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2",
+                self.assertEqual(admitted, {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2",
                                             "test-3", "test-extra", "test-partition-2",
                                             "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"})
         self.assertEqual(self.push("docs/guide.md", same_tree=True, before_check="cancelled"), "skip",
@@ -2150,7 +2181,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                     self.assertEqual(mode, "skip", "the full PR proof establishes validation trust")
                     admitted = {name for name, job in seeds.items() if name != "scope" and
                                 evaluate(job["if"], "push", bindings={SCOPE: mode})}
-                    self.assertEqual(admitted, {"seed-check", "seed-build"},
+                    self.assertEqual(admitted, {"seed-check", "seed-apple", "seed-build"},
                                      "a replaced pending push cannot prove either archive was saved")
         self.HEAD = original_head
 
@@ -2158,9 +2189,9 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         jobs = document["jobs"]
         expected = {
-            "full": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
-            "affected:orbit-cli": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
-            "": {"scope", "ci", "guardrails", "guardrails-qa", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "full": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "affected:orbit-cli": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
+            "": {"scope", "ci", "guardrails", "guardrails-qa", "apple-target", "test-build", "test-1", "test-2", "test-3", "test-extra", "test-partition-2", "test-partition-6", "test-partition-7", "test-partition-8", "test-partition-9", "test-partition-10", "test-partition-11", "test-partition-12", "test-partition-13"},
             "docs": {"scope", "docs"},
             "skip": {"scope"},
         }

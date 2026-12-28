@@ -535,17 +535,16 @@ fn a_candidate_the_section_refuses_leaves_no_reservation() {
     assert_eq!(fixture.reserved(&fixture.runtime), vec![admitted_task]);
 }
 
-/// Memory fits by the shared clamped normal-model estimate of the deliveries'
+/// Memory fits by the shared calibrated tail estimate of the deliveries'
 /// summed memory, not the sum of their p90s. Of ten three-minute `low`
 /// deliveries, two used 9 GiB and the rest 1: a profile p90 of 9 GiB over a
 /// mean of 2.6. A candidate beside two running deliveries priced the same
 /// makes 27 GiB of summed p90s, over the 24 GiB threshold even before the
-/// host's own use, yet the clamped estimate of their sum, about 16.9 GiB —
-/// the normal-model estimate within the maximum and sum of the
-/// survival-weighted profile p90s, plus flat memory afterward — fits over
-/// 2 GiB in use and is admitted. Over 10 GiB in use it does not, and the
+/// host's own use, yet the calibrated estimate of their sum, about 22.2 GiB
+/// excluding flat memory, fits over
+/// 1 GiB in use and is admitted. Over 10 GiB in use it does not, and the
 /// candidate is refused for memory.
-fn memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s() {
+fn memory_fits_by_the_calibrated_estimate_not_the_sum_of_p90s() {
     let fixture = Fixture::new("enforce", None);
     for index in 0..10 {
         let memory = if index < 2 { 9 * GIB } else { GIB };
@@ -565,9 +564,9 @@ fn memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s() {
     };
     assert_eq!(skip.task_id, candidate);
     assert_eq!(skip.resource.as_deref(), Some("memory"));
-    assert_eq!(skip.detail, "memory 84% at +0m", "{record:#?}");
+    assert_eq!(skip.detail, "memory 101% at +0m", "{record:#?}");
 
-    write_proc(&fixture.proc_root, 2);
+    write_proc(&fixture.proc_root, 1);
     let roomy = classify(&fixture.runtime, &drain, 4);
     assert_eq!(admitted(&roomy), vec![candidate.clone()], "{roomy:#}");
     let record = recorded(&fixture.runtime, &drain, &roomy);
@@ -616,13 +615,13 @@ fn recorded_memory_terms_recompute_the_saved_bytes() {
     assert_eq!(record.points.len(), 4, "{record:#?}");
     for point in &record.points {
         let terms = point.memory_terms.expect("recorded terms");
-        let quantile = terms.mean_sum + 1.645 * terms.variance_sum.max(0.0).sqrt();
-        let bytes = (terms.flat + quantile.max(terms.p90_max).min(terms.p90_sum)).round();
+        let quantile = terms.mean_sum + 2.6 * terms.variance_sum.max(0.0).sqrt();
+        let bytes = (terms.flat + quantile.max(terms.p90_max)).round();
         assert_eq!(point.memory_bytes, bytes.max(0.0) as u64, "{point:#?}");
     }
     // At +5 every delivery is alive: the running one and the admitted one each
     // add a 2.6 GiB mean, 10.24 GiB² of variance and a 9 GiB p90 to the 2 GiB
-    // in use, and the estimate falls between the p90 maximum and sum.
+    // in use, and the estimate lies below the sum of the profile p90s.
     let gib = GIB as f64;
     let terms = record.points[0].memory_terms.expect("recorded terms");
     for (term, expected) in [
@@ -634,11 +633,9 @@ fn recorded_memory_terms_recompute_the_saved_bytes() {
     ] {
         assert!((term / expected - 1.0).abs() < 1e-9, "{terms:#?}");
     }
-    let quantile = terms.mean_sum + 1.645 * terms.variance_sum.sqrt();
-    assert!(
-        terms.p90_max < quantile && quantile < terms.p90_sum,
-        "{terms:#?}"
-    );
+    let later = record.points[3].memory_terms.expect("recorded terms");
+    let quantile = later.mean_sum + 2.6 * later.variance_sum.sqrt();
+    assert!(quantile > later.p90_sum, "{later:#?}");
 }
 
 /// `shadow` admits what `off` admits for the same inputs, records the
@@ -1603,7 +1600,7 @@ crate::scenario_table!(
     enforce_skips_a_colliding_candidate_and_admits_a_lighter_one_behind_it,
     candidates_admitted_in_one_pass_count_each_other,
     a_candidate_the_section_refuses_leaves_no_reservation,
-    memory_fits_by_the_clamped_estimate_not_the_sum_of_p90s,
+    memory_fits_by_the_calibrated_estimate_not_the_sum_of_p90s,
     recorded_memory_terms_recompute_the_saved_bytes,
     shadow_admits_as_off_and_records_what_enforce_would_do,
     per_run_mode_overrides_the_host_and_survives_reopen,

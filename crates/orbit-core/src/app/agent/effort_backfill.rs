@@ -240,6 +240,11 @@ pub fn backfill_claimed_leaf_effort(rt: &Run) -> Result<ClaimedEffortBackfill, O
             // it ignores the field.
             input["crew"] = json!(crew);
         }
+        let invocations = super::effort::leaf_reported_invocations(rt.stored(), &leaf.run_id);
+        if !invocations.is_empty() {
+            // An owner that predates invocation telemetry ignores the field.
+            input["invocations"] = json!(invocations);
+        }
         let answer = transport
             .call(selector, CLAIM_EFFORT_TOOL, input)
             .map_err(owner_protocol_error);
@@ -282,7 +287,10 @@ fn refused_outcome(error: &OrbitError) -> ClaimedEffortOutcome {
         )
     {
         ClaimedEffortOutcome::OwnerUnsupported
-    } else if message.contains("effort_conflict") || message.contains("model_conflict") {
+    } else if message.contains("effort_conflict")
+        || message.contains("model_conflict")
+        || message.contains("invocations_conflict")
+    {
         ClaimedEffortOutcome::Conflict
     } else if error.is_json_rpc_refusal() {
         // A structured RPC refusal other than the legacy unknown-operation

@@ -80,16 +80,30 @@ impl ReviewHistory {
         task_ids: &BTreeSet<&str>,
     ) -> Result<Self, OrbitError> {
         let mut by_run: BTreeMap<&str, Vec<&InvocationSpend>> = BTreeMap::new();
+        let mut modes: HashMap<String, BTreeSet<ReviewMode>> = HashMap::new();
         for spend in spends {
-            if spend
+            if !spend
                 .task_ids
                 .iter()
                 .any(|id| task_ids.contains(id.as_str()))
             {
-                by_run.entry(&spend.job_run_id).or_default().push(spend);
+                continue;
             }
+            if spend.follower_reported {
+                // Follower timing is not locally evidenced: record unknown
+                // for its own tasks without borrowing a colliding local run.
+                for id in &spend.task_ids {
+                    if task_ids.contains(id.as_str()) {
+                        modes
+                            .entry(id.clone())
+                            .or_default()
+                            .insert(ReviewMode::Unknown);
+                    }
+                }
+                continue;
+            }
+            by_run.entry(&spend.job_run_id).or_default().push(spend);
         }
-        let mut modes: HashMap<String, BTreeSet<ReviewMode>> = HashMap::new();
         let mut gaps: BTreeMap<String, ReviewEvidenceGap> = BTreeMap::new();
         for (run_id, invocations) in by_run {
             let run = get_job_run_backend(runtime.stored(), run_id)?;

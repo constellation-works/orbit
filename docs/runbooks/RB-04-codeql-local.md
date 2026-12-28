@@ -52,6 +52,12 @@ Run CodeQL locally before handoff only when the agent guide requires it:
 
 For a code-scanning repair, check the identified rule at every affected location. In the other cases, run a relevant Rust query or suite.
 
+For a security-tagged delivery that changes no Rust source, the choice of a sufficient single query is pending [the security owner's decision](#non-rust-security-query-decision). The local CodeQL requirement still applies.
+
+### Non-Rust security query decision
+
+Decision `dr-33633f5bf46b99e8` on task `ORB-42896` is open. Inspect it with `orbit decision show dr-33633f5bf46b99e8` before selecting the query; until it is answered, use the existing relevant-query-or-suite rule above.
+
 ## Check what you need first
 
 Use an existing CodeQL bundle, which is the CodeQL CLI plus its Rust query packs. You also need `rustup` and Cargo proxies on `PATH`. The script does not install CodeQL or global toolchains.
@@ -74,15 +80,15 @@ A rule the local bundle does not offer cannot be confirmed at all. The code-scan
 
 ### Pick the extractor toolchain
 
-The default extractor toolchain is **Rust 1.99.0 plus rust-src**, confirmed for CodeQL **2.27.5**. It is separate from the repository's build toolchain.
+The script selects **Rust 1.97.0 plus rust-src** for CodeQL **2.27.1**, and **Rust 1.99.0 plus rust-src** for **2.27.5**. It is separate from the repository's build toolchain.
 
-For another bundle, inspect its extractor's requested version and pass `--toolchain <version>`. Do not substitute the host's installed stable version.
+For an unknown bundle, the script stops before extraction; inspect its extractor's requested version and pass `--toolchain <version>`. An explicit toolchain always takes precedence. Do not substitute the host's installed stable version.
 
 ## Run the query once per delivery
 
 Run the script once per delivery, after the last Rust change, against the final candidate. A run takes minutes, plus any wait for a [slot](#share-the-host-with-other-runs).
 
-1. Run it in the foreground with a timeout of at least 45 minutes. An interrupted run leaves no SARIF (the results file CodeQL writes) and must start over.
+1. Run it in the foreground with a timeout of at least 45 minutes. On a busy host the full suite exceeded one hour, reaching 12 of 39 queries after about 51 minutes. Allow more time. An interrupted run leaves no SARIF (the results file CodeQL writes) and must start over.
 2. Read the `results.sarif` of that run. Do not run again to read it.
 3. Run again only when Rust sources, the CodeQL configuration or model extensions change, the run failed, or the review needs another query.
 4. An identical invocation [reuses](#reuse-an-earlier-passing-run) the passing run instead of repeating it.

@@ -19,7 +19,7 @@ pub(in crate::unit::backlog_forecast) struct ForecastUsage {
     pub(in crate::unit::backlog_forecast) hours: f64,
     /// `None` when an invocation ran an uncovered model.
     pub(in crate::unit::backlog_forecast) tokens: Option<f64>,
-    /// `None` when an invocation recorded no valid provider cost.
+    /// `None` when an invocation has neither provider nor derived cost.
     pub(in crate::unit::backlog_forecast) usd: Option<f64>,
     pub(in crate::unit::backlog_forecast) last_end: Option<DateTime<Utc>>,
 }

@@ -19,6 +19,7 @@ The runtime supplies stores, engine handles, event log, audit, claims, reservati
 ## Dependencies
 
 - Depends on (internal, production): `orbit-common`, `orbit-config`, `orbit-engine`, `orbit-exec`, `orbit-policy`, `orbit-search`, `orbit-store`, `orbit-tools`, `orbit-types`.
+- Depends on (shared crate): `cw-sandbox`, whose `broker` module holds the plugin broker's run socket, peer authentication, bounded listener, framing and client transport. `host/plugin/broker/` keeps Orbit's protocol, dispatch, time budgets, error text and logs.
 - Depended on by: `orbit-core`, `orbit-cmd`.
 
 Enforced by `scripts/architecture/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.

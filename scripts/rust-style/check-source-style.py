@@ -146,6 +146,7 @@ from source_style import (  # noqa: E402 -- sibling package needs the sys.path i
     owners,
     parse_items,
     strip_attributes,
+    syntax_spans,
 )
 
 __all__ = [
@@ -158,6 +159,7 @@ __all__ = [
     "module_header_end",
     "owners",
     "parse_items",
+    "syntax_spans",
 ]
 
 WIDTH = 100
@@ -252,9 +254,9 @@ def plural(name):
     return name.endswith("s") and name not in ALLOWED_SINGULARS
 
 
-def check_names(paths, report):
+def check_names(sources, report):
     seen = set()
-    for path in paths:
+    for path, lines, _ in sources:
         root = crate_root(path)
         if root is None:
             continue
@@ -272,8 +274,6 @@ def check_names(paths, report):
             if index > 0 and not is_file and name == "tests" and parts[0] == "src":
                 continue
             report(shown, 0, "R1", "name it in the singular")
-        with open(path, encoding="utf-8") as handle:
-            lines, _ = lex(handle.read())
         for row, line in enumerate(lines):
             head = strip_attributes(line.code_text)
             declared = MOD_HEAD.match(head)
@@ -334,6 +334,39 @@ def configured_width():
     return None
 
 
+def collect_findings(modes):
+    """Return (findings, source count), reading this checkout once for all requested modes."""
+    breaches = []
+
+    def report(path, row, rule, message):
+        breaches.append((path, row, rule, message))
+
+    sources = []
+    for path in tracked_sources():
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        lines, literals = lex(text[:-1] if text.endswith("\n") else text)
+        if leading_comments_say_generated(lines):
+            continue
+        sources.append((path, lines, literals))
+
+    if "names" in modes:
+        check_names(sources, report)
+    if "style" in modes:
+        width = configured_width()
+        if width is not None and width != str(WIDTH):
+            report("rustfmt.toml", 0, "R13", f"max_width is {width}; STD-12 R11 fixes it at {WIDTH}")
+        for path, lines, literals in sources:
+            check_blank_lines(path, lines, report)
+            check_width(path, lines, literals, report)
+            check_use_groups(path, lines, report)
+            check_use_order(path, lines, report)
+            check_skips(path, lines, report)
+            check_item_order(path, lines, 0, len(lines), 0, report)
+            check_deep_super(path, lines, report)
+    return breaches, len(sources)
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "style"
     if mode == "--fix":
@@ -352,45 +385,21 @@ def main():
     if mode not in {"names", "style"}:
         print(f"source-style: unknown mode {mode!r}; use style, names, or --fix", file=sys.stderr)
         return 2
-    breaches = []
-
-    def report(path, row, rule, message):
-        where = f"{path}:{row}" if row else path
-        breaches.append(f"{where}: {rule}: {message}")
-
-    sources = []
-    for path in tracked_sources():
-        with open(path, encoding="utf-8") as handle:
-            text = handle.read()
-        lines, literals = lex(text[:-1] if text.endswith("\n") else text)
-        if leading_comments_say_generated(lines):
-            continue
-        sources.append((path, lines, literals))
-
+    breaches, count = collect_findings((mode,))
     if mode == "names":
-        check_names([path for path, _, _ in sources], report)
         label = "singular-names"
         rules = "R1"
     else:
-        width = configured_width()
-        if width is not None and width != str(WIDTH):
-            report("rustfmt.toml", 0, "R13", f"max_width is {width}; STD-12 R11 fixes it at {WIDTH}")
-        for path, lines, literals in sources:
-            check_blank_lines(path, lines, report)
-            check_width(path, lines, literals, report)
-            check_use_groups(path, lines, report)
-            check_use_order(path, lines, report)
-            check_skips(path, lines, report)
-            check_item_order(path, lines, 0, len(lines), 0, report)
-            check_deep_super(path, lines, report)
         label = "source-style"
         rules = "R12, R13, R16, R19, R21, R22, R26, R27"
 
     if breaches:
-        print("\n".join(breaches), file=sys.stderr)
+        for path, row, rule, message in breaches:
+            where = f"{path}:{row}" if row else path
+            print(f"{where}: {rule}: {message}", file=sys.stderr)
         print(f"{label}: {len(breaches)} breach(es) of STD-12 ({rules})", file=sys.stderr)
         return 1
-    print(f"{label}: ok ({len(sources)} files)")
+    print(f"{label}: ok ({count} files)")
     return 0
 
 

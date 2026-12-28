@@ -53,8 +53,15 @@ use crate::runtime::Stored;
 /// crew-less late report names [ORB-24967]; version-2 rows hold that pairing
 /// and are recomputed. Version 4 keys each row's pulled-claim digest to the
 /// claims of its own task instead of every claim's, so version-3 sources
-/// never match again and their rows are recomputed once.
-pub(super) const FACTS_FORMAT_VERSION: u32 = 4;
+/// never match again and their rows are recomputed once. Version 5 records
+/// each settled claim's bound leaf `run_id` on pulled attempts instead of the
+/// shared drain `run_id`, so `facts.run_costs` prices follower-claimed runs
+/// per attempt rather than colliding on the drain run. Version 6 stores the
+/// machine-qualified accounting identity separately from the displayed run.
+/// Version 7 namespaces that identity for pulled attempts whose claim has
+/// no settlement record too, instead of leaving the bare drain run id to
+/// resolve against owner-local runs.
+pub(super) const FACTS_FORMAT_VERSION: u32 = 7;
 
 /// One task's facts during a scan, and whether they need writing back.
 pub(super) struct Entry {

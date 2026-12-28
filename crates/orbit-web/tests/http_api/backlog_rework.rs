@@ -7,13 +7,15 @@ use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
 use orbit_core::unit::backlog_forecast::{backlog_forecasts, record_backlog_forecast};
 use orbit_types::task::{
-    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task, TaskDecision,
-    TaskEnvelopeV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task, TaskComplexity,
+    TaskDecision, TaskEnvelopeV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation, TaskRelationType,
+    TaskStatus,
 };
 use serde_json::{Value, json};
 
 use super::backlog_forecast::{
-    ENDPOINT, backlog_task, completed, forecast_tick, history, prediction,
+    CompletedDelivery, ENDPOINT, backlog_task, completed, completed_delivery_with_provider_tokens,
+    forecast_tick, history, prediction,
 };
 use super::support::{Fixture, isolated, json_ok};
 
@@ -101,7 +103,26 @@ fn seeded_history(fixture: &Fixture, lag: Duration, missing_usd: bool, sized: bo
         edit_task(fixture, &safe, |task| {
             task.context_files = vec!["file:safe.rs".into()]
         });
-        let fix = completed(fixture, now - Duration::days(1));
+        // With `missing_usd`, the fix has neither provider nor derived cost:
+        // a `claude` provider on an unpriced model keeps normalized tokens
+        // while its cost stays unknown. Nulling only `provider_cost_usd` on
+        // the priced model would leave a derived cost to fill the gap.
+        let fix = if missing_usd {
+            completed_delivery_with_provider_tokens(
+                fixture,
+                CompletedDelivery {
+                    at: now - Duration::days(1),
+                    complexity: TaskComplexity::Medium,
+                    model: "claude-unpriced",
+                    provider: Some("claude"),
+                    usd: None,
+                    hours: 1,
+                    tokens: 100,
+                },
+            )
+        } else {
+            completed(fixture, now - Duration::days(1))
+        };
         edit_task(fixture, &fix, |task| {
             let suffixes: &[&str] = if sized { &["", "-a", "-b"] } else { &[""] };
             task.context_files = suffixes
@@ -111,23 +132,6 @@ fn seeded_history(fixture: &Fixture, lag: Duration, missing_usd: bool, sized: bo
             task.created_at = now - Duration::days(2);
             task.relations = vec![link(&risky)];
         });
-        if missing_usd {
-            fixture
-                .runtime
-                .stored()
-                .sqlite_store()
-                .unwrap()
-                .with_transaction(|tx| {
-                    tx.connection()
-                        .execute(
-                            "UPDATE invocations SET provider_cost_usd = NULL WHERE job_run_id = ?1",
-                            [format!("delivery-{fix}")],
-                        )
-                        .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
-                    Ok(())
-                })
-                .unwrap();
-        }
     }
 }
 
@@ -238,7 +242,11 @@ fn regression_detection_lags_and_unknown_costs_are_not_discarded() {
                 "{outside}"
             );
             let missing = risk_forecast(&["file:risky.rs"], Duration::hours(1), true);
-            assert!(missing["forecast"]["usd"]["p90"].is_null());
+            assert!(
+                missing["forecast"]["usd"]["p90"].is_null(),
+                "unknown regression-fix costs must keep adjusted USD unknown: {}",
+                missing["forecast"]
+            );
             assert!(missing["forecast"]["tokens"]["p90"].as_f64().unwrap() > 0.0);
         },
     );
@@ -773,7 +781,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             let server = fixture.server(false);
             let live = json_ok(server.get(ENDPOINT));
             assert_eq!(live["served_from"], "live");
-            assert_eq!(live["model_version"], 26);
+            assert_eq!(live["model_version"], 27);
             assert_eq!(live["stored"]["recorded"], true);
             let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 2);
@@ -794,7 +802,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
             let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].model_version, 26);
+            assert_eq!(rows[0].model_version, 27);
             let server = fixture.server(false);
             let stored = json_ok(server.get(ENDPOINT));
             assert_eq!(stored["served_from"], "stored");
@@ -820,7 +828,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             // keeps the hourly write rule.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["served_from"], "live");
-            assert_eq!(refreshed["model_version"], 26);
+            assert_eq!(refreshed["model_version"], 27);
             let support = &refreshed["inputs"]["regression_rework"];
             assert_eq!(support["recovered_footprints"], 1, "{support}");
             assert_eq!(support["missing_fix_history"], 0);

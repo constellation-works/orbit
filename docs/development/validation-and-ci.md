@@ -8,7 +8,9 @@ question: "what do I run before I hand off a change, and why did a check fail?"
 
 # Validation and CI
 
-Before you hand off a change, run `make ci-guards` and `cargo fmt --all -- --check`, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behavior you changed. The required pull request checks run the full suite, so no local full-suite run is required.
+Before you hand off a change, run `make ci-guards` and `cargo fmt --all -- --check`, plus `make ci-lint-affected` when a workspace crate changed. Then run the tests of the behavior you changed.
+
+On macOS, keep `CARGO_TARGET_DIR` outside `/tmp`, `/private/tmp` and `/private/var/folders`. Confined processes may write those system scratch folders, so tests that expect writes there to be refused can fail. The required pull request checks run the full suite, so no local full-suite run is required.
 
 Handoff is the point where you pass a finished change on for review and delivery. When a check fails, find it in the sections below: each names where its output and its fix are.
 
@@ -144,7 +146,7 @@ orbit-common emits no matching page. Its `Env` type is a `#[doc(hidden)]` alias 
 The deny is correct and stays. Do not add a sandbox policy or test exception for it.
 
 1. Record that run as `not_run`, quoting the `EPERM` denial and the exit status. Never describe it as passed.
-2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks`). It runs the same warnings-denied `cargo doc` over the whole workspace.
+2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks-core`). It runs the same warnings-denied `cargo doc` over the whole workspace.
 
 <a id="affected-test-selection"></a>
 
@@ -213,7 +215,7 @@ A failure is pre-existing when the same tests also fail with the same errors on 
 
 1. Extract the base under `.orbit/tmp/`, for example `git archive <base> | tar -x -C .orbit/tmp/base`.
 2. Refresh the extracted files' timestamps.
-3. Give the replay its own `CARGO_TARGET_DIR`. Any path works; the `orbit update` fixtures copy the tested binary to their own `target/debug/orbit`.
+3. Give the replay its own `CARGO_TARGET_DIR`. On macOS, put it outside `/tmp`, `/private/tmp` and `/private/var/folders`. Confinement allows writes to those system scratch folders, so tests expecting those writes to be refused can fail. The `orbit update` fixtures copy the tested binary to their own `target/debug/orbit`.
 4. Set `GIT_CEILING_DIRECTORIES` to `.orbit/tmp`, so its fixtures cannot find the surrounding checkout.
 5. Replay only the failing tests, not the whole selection, in one of two ways:
    - hand the candidate's summary `selection` back with `failing_tests` added ([validation summary](validation-evidence.md#report-a-selection-the-validation-summary));
@@ -252,7 +254,9 @@ Every guard-pool mode needs PyYAML, whatever the self-test selection. The auto-t
 | `--static` | `make ci-guards`, and the hosted `Docs guards` job for docs-only changes | Yes |
 | `--guards-core` | The hosted `CI guardrails` job, for other changes | Yes |
 | Full | `make ci` | Yes |
-| `--checks` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-core` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-apple` | The hosted `Apple target check` job, which runs no guard pool | No |
+| `--checks` | Local runs of both parts | No |
 | `--guards-qa` | The hosted `CI QA guardrails` route | Keeps its existing gate |
 
 The selected fixture self-tests, the verified-download fixture included, need PyYAML too. The standalone local workflow YAML linter may still warn and skip without it. That optional boundary never substitutes for the mandatory selected fixtures.

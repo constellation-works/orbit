@@ -5,8 +5,8 @@ scripts/rust-style/check-source-style.py is the shared checker, carried from
 constellation-works/rust-cli-template at 7539c089 and brought ahead of it to
 STD-12@11 here: R12's mod block (no blank line inside it, but for R20's test modules), R21's `cfg` variants of one type name and R27's four use groups, with a
 `--fix` mode.
-It reads every tracked Rust file and has no diff mode, and one run over this repository takes minutes. So
-this wrapper runs it on two snapshots: this checkout and the merge base of HEAD
+It has no diff mode, so this wrapper asks it for findings on two snapshots:
+this checkout and the merge base of HEAD
 and the base revision. A snapshot holds every Rust path and Cargo manifest of its
 checkout, so the checker sees the same directories, names and crate roots. The
 files that differ between the two carry their text, and so does every untouched
@@ -40,9 +40,8 @@ The base is CI_TEST_BASE when set, else origin/agent-main, then agent-main. As i
 check-rust-source-order.py, the compared commit is `git merge-base HEAD <base>`.
 A base that cannot be resolved fails the gate rather than passing it.
 
-The checker and the Rust formatter profile are pinned below by sha256. An edit to
-either fails this gate; re-pin them only with a reviewed change to the checker or
-a re-sync from the template.
+The checker, parser and Rust formatter profile are pinned below by SHA-256. An
+edit fails this gate. Re-pin with a reviewed update.
 
 An added line that names an item through an inline `crate::` path of three or more
 segments after `crate` (`crate::a::b::Item`) fails this gate on its own. The finding
@@ -82,18 +81,26 @@ BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
 WHOLE_TREE_RULES = frozenset({"R12", "R16", "R21", "R26", "R27"})
 # rust-cli-template at 7539c089; the checker adds STD-12@11 R12, R21's cfg variants and STD-12@6 R27.
 PINNED = {
-    "scripts/rust-style/check-source-style.py": "f1a784ccfaff25fc6600ff823d4736c844dbec5f3af351549e9cb4f23d736dc3",
-    "scripts/rust-style/source_style/__init__.py": "2bc624b8d3262a97126125910b36e42b3b7abb420dceac5fb63c52583010de83",
-    "scripts/rust-style/source_style/fix.py": "849917d8bf560e55c6d411f15c012d28cffd43eeedd28b1f0b9f29d881debbb2",
-    "scripts/rust-style/source_style/lex.py": "bb1c4b5e0b7d6b4571793384fe3bff69431374c64f8f47daa336832a3fd58a73",
+    "scripts/rust-style/check-source-style.py": "be7f33995a70767a5bf706a01b9a806fc673bff97df09c63a3291c88b8d84d97",
+    "scripts/rust-style/source_style/__init__.py": "3ff149a9fee731056dfedbb764864e332523f30625d42e5d04f365ae25fc30d5",
+    "scripts/rust-style/source_style/fix.py": "c7d834b6b7b05a4bf97e60e21dbf9455eaf08a374de7b59ae473e49e7f437783",
+    "scripts/rust-style/source_style/lex.py": "23bb48681259b3ee6179466def6aa0cac77b2422435cd31eda3a34cf529d179b",
     "scripts/rust-style/source_style/order.py": "2af2970f3bb5fd5c09ebaba10159bf4c77bffda5706d4a0a772cb4cea8c52e14",
-    "scripts/rust-style/source_style/units.py": "50a683c3fd99899e6723c9716318fccea4bbfda83c049e94f4afa94e480de182",
-    "scripts/rust-style/source_style/use_order.py": "2cae053929acb51b8874f3769f93b593bd87774e1aff0a498863b623edf7897c",
+    "scripts/rust-style/source_style/units.py": "f5cd6ae403a7a77aef60c4ff6bcc42efd75304f48138b86da391ada315e963a1",
+    "scripts/rust-style/source_style/use_order.py": "d533cebb1c37720780577a157ca9006231288be20fc833a8b4cf6c53e51cbd94",
+    "scripts/rust-style/source_style/parse-rust.cjs": "1b0b90d25c77d25d7ef05348fd3a08c70b47106b46bd5c39010d038cdebfb829",
+    "scripts/rust-style/source_style/syntax.py": "b6de197481219722d9e97d3e487d6584eaa9766bcc2a1003477dc3d658b27c73",
+    "scripts/rust-style/source_style/vendor/package-lock.json": "0c39a19b7e10a4258e22e49a345c7fbb1e2c634af3e7a44198d56641f492fcf7",
+    "scripts/rust-style/source_style/vendor/package.json": "2514e04606d27f4a209bb9ed34a085e3fa7fcf0c390174a31997a8b674f73a68",
+    "scripts/rust-style/source_style/vendor/tree-sitter-rust.LICENSE": "31d5b6f4243d5c7c6e1c4ebbbb9f6407bd1457a08bcc4f706521710341acba36",
+    "scripts/rust-style/source_style/vendor/tree-sitter-rust.wasm": "0dac14947cb04d94466e3df659f80a4e264c216a60b3eda175eae4cf12ed7a8d",
+    "scripts/rust-style/source_style/vendor/web-tree-sitter.LICENSE": "c5cfb43042b6b72045f4ba997834d0a7786d2793d91680868b5815b39f14fc78",
+    "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs": "58137b1846fd25ab3b6ddd352e85301998887a6025439408ec784ea47e1399c4",
+    "scripts/rust-style/source_style/vendor/web-tree-sitter.wasm": "9b169ba3873caa5ecae43a3480e71bda10e54e6ef1105317189269ff0253d77d",
+    "scripts/rust-style/source_style/vendor/vscode-tree-sitter-wasm.LICENSE": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
-BREACH = re.compile(r"^(?P<path>.+?)(?::(?P<row>\d+))?: (?P<rule>R\d+): (?P<message>.*)$")
-SUMMARY = re.compile(r"breach\(es\) of STD-12")
 
 
 class GateError(Exception):
@@ -291,51 +298,22 @@ def snapshot(rust, manifests, text):
         shutil.rmtree(tree, ignore_errors=True)
 
 
-def findings_in(tree):
-    """(path, row, rule, message) for every finding the checker reports in one snapshot."""
-    found = []
-    for mode in MODES:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(CHECKER), mode],
-            cwd=tree,
-            capture_output=True,
-            text=True,
-        )
-        report = completed.stderr.splitlines()
-        if completed.returncode == 0 and "ok (" in completed.stdout:
-            continue
-        if completed.returncode != 1 or not any(SUMMARY.search(line) for line in report):
-            raise GateError(f"the checker failed in {mode} mode:\n{completed.stderr.strip()}")
-        for line in report:
-            match = BREACH.match(line)
-            if match:
-                found.append((match["path"], int(match["row"] or 0), match["rule"], match["message"]))
-    return found
+def findings_in(tree, modes=MODES):
+    """Read structured checker findings, reusing the parser across snapshots."""
+    checker = load_checker()
+    with contextlib.chdir(tree):
+        findings, _ = checker.collect_findings(modes)
+    return findings
 
 
 def whole_tree_findings(paths, manifests):
     """Find whole-tree-gated rules against every current Rust source file."""
     text = {path: (ROOT / path).read_bytes() for path in paths}
     with snapshot(sorted(paths), manifests, text) as tree:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(CHECKER), "style"],
-            cwd=tree,
-            capture_output=True,
-            text=True,
-        )
-    report = completed.stderr.splitlines()
-    if completed.returncode == 0 and "ok (" in completed.stdout:
-        return []
-    if completed.returncode != 1 or not any(SUMMARY.search(line) for line in report):
-        raise GateError(f"the checker failed in whole-tree style mode:\n{completed.stderr.strip()}")
-    findings = []
-    for line in report:
-        match = BREACH.match(line)
-        if match and match["rule"] in WHOLE_TREE_RULES:
-            findings.append(
-                (match["path"], int(match["row"] or 0), match["rule"], match["message"])
-            )
-    return findings
+        return [
+            finding for finding in findings_in(tree, ("style",))
+            if finding[2] in WHOLE_TREE_RULES
+        ]
 
 
 def is_module_finding(rule, message):
@@ -413,25 +391,12 @@ CRATE_PATH = re.compile(
 )
 PUB_IN_BEFORE = re.compile(r"(?:^|[^A-Za-z0-9_])pub[ \t]*\([ \t]*in(?:[ \t\n])*$")
 MACRO_INVOCATION = re.compile(r"[ \t]*![ \t\n]*[(\[{]")
-# A macro call: a name, `!`, then an opening delimiter. A `!` with no name before it
-# (`-> !`, `= ![`, `#![`) is not one.
-MACRO_BANG = re.compile(
-    r"(?<![A-Za-z0-9_])(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t\n]*![ \t\n]*[(\[{]"
-)
-# A `!` after one of these is unary negation (`return !{ ... }`), not a macro call.
-NEGATION_KEYWORDS = frozenset(
-    {"box", "break", "else", "if", "in", "match", "return", "while", "yield"}
-)
 ALLOW = re.compile(r"style-guard:[ \t]*inline-crate-path:[ \t]*(\S(?:.*\S)?)")
-USE_WORD = re.compile(r"(?<![A-Za-z0-9_#:])use\b")
-MACRO_RULES = re.compile(
-    r"(?<![A-Za-z0-9_#:])macro_rules![ \t]*(?:r#)?[A-Za-z_][A-Za-z0-9_]*"
-)
 _CHECKER = None
 
 
 def load_checker():
-    """The pinned checker module, for the lexer that blanks comments and strings."""
+    """Load the pinned checker from the original checkout."""
     global _CHECKER
     if _CHECKER is None:
         spec = importlib.util.spec_from_file_location("check_source_style_for_diff", CHECKER)
@@ -468,90 +433,6 @@ def blanked_source(source):
             raise GateError("the style lexer did not keep one column per source character")
         parts.append("".join(line.code))
     return lines, "\n".join(parts)
-
-
-def use_spans(text):
-    """`[start, end)` spans of `use` items in blanked source, through the semicolon."""
-    spans = []
-    opaque_spans = macro_invocation_spans(text) + macro_rules_spans(text)
-    for found in USE_WORD.finditer(text):
-        if in_spans(opaque_spans, found.start()):
-            continue
-        depth = 0
-        end = len(text)
-        index = found.end()
-        while index < len(text):
-            char = text[index]
-            if char == "{":
-                depth += 1
-            elif char == "}":
-                if depth == 0:
-                    end = index
-                    break
-                depth -= 1
-            elif char == ";" and depth == 0:
-                end = index + 1
-                break
-            index += 1
-        spans.append((found.start(), end))
-    return spans
-
-
-def macro_invocation_spans(text):
-    """`[start, end)` spans of macro invocations in blanked source.
-
-    A `!` that is an operator (`-> !`, `return !{`, `= ![`) opens no macro body, so a `use`
-    inside it stays an item.
-    """
-    spans = []
-    closing_for = {"(": ")", "[": "]", "{": "}"}
-    closing = set(closing_for.values())
-    for found in MACRO_BANG.finditer(text):
-        if found.group("name") in NEGATION_KEYWORDS:
-            continue
-        opener = text[found.end() - 1]
-        stack = [closing_for[opener]]
-        cursor = found.end()
-        while cursor < len(text) and stack:
-            char = text[cursor]
-            if char in closing_for:
-                stack.append(closing_for[char])
-            elif char in closing and char == stack[-1]:
-                stack.pop()
-            cursor += 1
-        if not stack:
-            spans.append((found.start(), cursor))
-    return spans
-
-
-def macro_rules_spans(text):
-    """`[start, end)` spans of `macro_rules!` bodies in blanked source.
-
-    A path written there is resolved at the expansion site, so it has to stay qualified.
-    """
-    spans = []
-    closing = {"{": "}", "(": ")", "[": "]"}
-    for found in MACRO_RULES.finditer(text):
-        index = found.end()
-        while index < len(text) and text[index] in " \t\n":
-            index += 1
-        if index >= len(text) or text[index] not in closing:
-            continue
-        opener = text[index]
-        closer = closing[opener]
-        depth = 0
-        cursor = index
-        while cursor < len(text):
-            char = text[cursor]
-            if char == opener:
-                depth += 1
-            elif char == closer:
-                depth -= 1
-                if depth == 0:
-                    spans.append((index, cursor + 1))
-                    break
-            cursor += 1
-    return spans
 
 
 def in_spans(spans, index):
@@ -594,8 +475,9 @@ def inline_path_findings(path, source, added_rows):
     if "crate::" not in source or not added_rows:
         return []
     lines, blanked = blanked_source(source)
-    uses = use_spans(blanked)
-    macros = macro_rules_spans(blanked)
+    syntax = load_checker().syntax_spans(source)
+    uses = syntax["uses"]
+    macros = syntax["macros"]
     findings = []
     for found in CRATE_PATH.finditer(blanked):
         if in_spans(uses, found.start()) or in_spans(macros, found.start()):

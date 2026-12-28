@@ -176,6 +176,8 @@ def split_shared_use_lines(lines):
                 start = index + 1
         expanded.append(line.text[start:])
         origins.append(row + 1)
+    if len(expanded) == len(lines):
+        return lines, origins
     return lex("\n".join(expanded))[0], origins
 
 

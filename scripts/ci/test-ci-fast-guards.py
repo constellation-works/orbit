@@ -391,7 +391,7 @@ jobs:
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
         inputs match them, every other route runs all of them. The static lane
-        always runs the pilot-fixture and .gitignore checks and no other self-test."""
+        always runs offline pilot-fixture, .gitignore and Rust parser checks."""
         everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                       if path.is_file() and path.suffix in (".py", ".sh")
                       and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
@@ -402,7 +402,8 @@ jobs:
             if selected is not None:
                 expected = {Path(relative).name for relative in selected} & everything
         if mode == "--static":
-            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py"}
+            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py",
+                        "test-check-source-style-diff.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & everything
         self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
@@ -1611,6 +1612,7 @@ sys.exit(3)
                         "test-qa-full-sweep.py",
                         "test-pilot-fixtures.py",
                         "test-gitignore-bytecode.py",
+                        "test-check-source-style-diff.py",
                     }}
         expected -= {"check-workflow-action-pins.sh", "check-desktop-ui.sh", "smoke-plugin-install.sh"}
         self.log.unlink()
@@ -2731,6 +2733,34 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         for phase in ("fmt", "clippy-production", "documentation", "apple-target-check", "supply-chain"):
             self.assertEqual(phases.get(phase), "0", result.stderr)
         self.assertNotIn("repository-guards", phases)
+
+        # The hosted split: --checks-core and --checks-apple together run the
+        # Cargo commands and phases of --checks, each exactly once.
+        def cargo_checks():
+            return [call for call in map(json.loads, self.log.read_text().splitlines())
+                    if call[:1] in (["fmt"], ["check"], ["doc"])]
+
+        def phase_names(stderr):
+            return re.findall(r"ci-guardrails-phase: (\S+) wall_seconds=\d+ exit=0", stderr)
+
+        whole_calls, whole_phases = cargo_checks(), phase_names(result.stderr)
+        split = {}
+        for mode in ("--checks-core", "--checks-apple"):
+            for call in self.guard_calls.iterdir():
+                call.unlink()
+            self.log.write_text("")
+            result = self.run_guard("ci-guardrails.sh", mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            split[mode] = cargo_checks(), phase_names(result.stderr)
+            self.assertEqual({path.name for path in self.guard_calls.iterdir()} - {"require-python.sh"},
+                             {"cargo-deny.sh"} if mode == "--checks-core" else set())
+        self.assertEqual(split["--checks-apple"], ([apple], ["apple-target-check"]))
+        apple_rows = [row for row in map(json.loads, env_log.read_text().splitlines()) if row["argv"] == apple]
+        self.assertEqual([(row["RUSTC_WORKSPACE_WRAPPER"], row["CLIPPY_ARGS"]) for row in apple_rows],
+                         [(None, None)] * 2, "--checks and --checks-apple each run it once, on plain rustc")
+        self.assertNotIn(apple, split["--checks-core"][0])
+        for whole, part in ((whole_calls, 0), (whole_phases, 1)):
+            self.assertCountEqual(split["--checks-core"][part] + split["--checks-apple"][part], whole)
 
         # --guards: every repository guard and self-test, and no Cargo build.
         self.log.write_text("")

@@ -91,7 +91,7 @@ pub(in crate::app::agent) fn implementer_ledger(
                     let cost = if task.execution == ExecutionMode::Managed {
                         let runs: Option<BTreeSet<&str>> = attempts
                             .iter()
-                            .map(|attempt| attempt.runner.run_id.as_deref())
+                            .map(|attempt| attempt.runner.accounting_run_id())
                             .collect();
                         runs.filter(|runs| !runs.is_empty()).and_then(|runs| {
                             runs.into_iter().try_fold(0.0, |total, id| {

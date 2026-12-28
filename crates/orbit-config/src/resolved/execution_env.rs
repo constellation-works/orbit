@@ -2,10 +2,13 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::{
-    allowlisted_child_env_from, apply_crew_env_from, inherited_child_env_from,
-    login_auth_credential_names, unset_crew_env_from, unset_pass_names_from, upsert_env,
+    DroppedPassCredentials, allowlisted_child_env_from, apply_crew_env_from,
+    inherited_child_env_from, login_auth_credential_names, provider_credential_names,
+    unset_crew_env_from, unset_pass_names_from, upsert_env,
 };
+use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::identity::CrewEnvVar;
+use orbit_types::workflow::activity_job::Provider;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -97,6 +100,8 @@ pub struct ExecutionEnvPolicy {
     /// `execution.env.login_auth`: providers authenticated by the CLI's own
     /// login. Their credential variables are not reported when unset.
     pub(crate) login_auth: Vec<String>,
+    /// The credentials the global `pass` lists and the workspace file drops.
+    dropped_credentials: Option<DroppedPassCredentials>,
     /// Immutable parent snapshot for a runtime supplied with credential defaults.
     parent: Arc<Vec<(String, String)>>,
     /// The source variable names the configured crews' `[crews.<name>] env`
@@ -114,6 +119,7 @@ impl ExecutionEnvPolicy {
             inherit: false,
             pass: default_pass_list(),
             login_auth: Vec::new(),
+            dropped_credentials: None,
             parent: Arc::new(parent_vars(env)),
             crew_sources: Vec::new(),
         }
@@ -127,6 +133,7 @@ impl ExecutionEnvPolicy {
             inherit: snapshot.execution_env_inherit,
             pass: snapshot.execution_env_pass.clone(),
             login_auth: snapshot.execution_env_login_auth.clone(),
+            dropped_credentials: None,
             parent: Arc::new(parent_vars(env)),
             crew_sources: Vec::new(),
         }
@@ -177,6 +184,12 @@ impl ExecutionEnvPolicy {
     /// allow-listed.
     pub fn inherit(&self) -> bool {
         self.inherit
+    }
+
+    /// The provider credentials the global `pass` lists and the workspace's
+    /// config file drops, when it drops any.
+    pub fn dropped_credentials(&self) -> Option<&DroppedPassCredentials> {
+        self.dropped_credentials.as_ref()
     }
 
     /// The `execution.env.pass` names the operator admits.
@@ -360,6 +373,36 @@ impl ExecutionEnvPolicy {
         self.login_auth
             .iter()
             .any(|provider| login_auth_credential_names(provider).contains(&name))
+    }
+}
+
+impl ExecutionEnvPolicy {
+    /// Record which provider credentials in `global_pass` the workspace file
+    /// at `workspace_config` leaves out of this policy. A provider named in
+    /// `execution.env.login_auth` authenticates without them, so its names are
+    /// not recorded. What this policy admits is unchanged.
+    pub(crate) fn record_dropped_credentials(
+        &mut self,
+        global_pass: &[&str],
+        workspace_config: &Path,
+    ) {
+        let mut names: Vec<String> = Vec::new();
+        for name in global_pass.iter().map(|name| name.trim()) {
+            let is_credential = Provider::ALL
+                .iter()
+                .any(|provider| provider_credential_names(provider.as_str()).contains(&name));
+            if is_credential
+                && !self.pass.iter().any(|held| held == name)
+                && !self.login_auth_covers(name)
+                && !names.iter().any(|held| held == name)
+            {
+                names.push(name.to_string());
+            }
+        }
+        self.dropped_credentials = (!names.is_empty()).then(|| DroppedPassCredentials {
+            workspace_config: redact_home_dir(&workspace_config.display().to_string()),
+            names,
+        });
     }
 }
 
