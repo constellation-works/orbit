@@ -1,0 +1,24 @@
+Install the latest published Orbit release. Details: the installed orbit skill reference `cli-command-help-details.md`.
+
+Usage: orbit update [OPTIONS]
+
+Options:
+      --version <VERSION>    Install this exact release after 0.62.0 instead of the newest published
+      --check                Report the available release without downloading or replacing anything
+      --allow-downgrade      Permit an older release, if it can still open this workspace's state
+      --contract             Describe the executable admission protocol without opening state
+      --preflight            Check whether live Orbit processes block an upgrade; opens no stores
+      --candidate <PATH>     With --preflight: the executable an installer will rename over this one
+      --local-candidate <PATH>  Install this local build instead of a release (operator-attested)
+      --source-commit <SHA>  Full Git commit of the local candidate (40 or 64 hex digits)
+      --candidate-manifest <PATH>  Local candidate's manifest, from --write-candidate-manifest
+      --install-target <PATH>  Managed orbit executable a local candidate replaces; never inferred
+      --write-candidate-manifest <PATH>  Write a manifest for the local candidate; install nothing
+  -h, --help                 Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
