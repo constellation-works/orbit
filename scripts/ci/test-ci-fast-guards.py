@@ -2354,6 +2354,7 @@ qa.main()
             'conn.pragma_update(None, "synchronous", sqlite_synchronous("FULL"));\n'
             'pragma::set(conn, "synchronous", &orbit_common::fs::io::sqlite_synchronous("FULL"));\n'
             'pragma::set_and_check(&conn, "SYNCHRONOUS", &crate::fs::io::sqlite_synchronous("NORMAL"));\n'
+            'pragma::set(conn, "synchronous", &fs_io::sqlite_synchronous("NORMAL"));\n'
         )
         fixture.write_text(good_calls)
         good = self.run_guard("check-durability-syncs.py")
@@ -2363,7 +2364,7 @@ qa.main()
                            'pragma::set_and_check(conn, "SYNCHRONOUS", 1);\n')
         bad = self.run_guard("check-durability-syncs.py")
         self.assertEqual(bad.returncode, 1, bad.stderr)
-        self.assertEqual([int(line.split(":")[2]) for line in bad.stderr.splitlines()], [4, 5])
+        self.assertEqual([int(line.split(":")[2]) for line in bad.stderr.splitlines()], [5, 6])
 
     def test_child_runner_multiline_string_does_not_hide_reexec(self):
         """A string literal spanning lines is one string, so its `}` line cannot close the function."""

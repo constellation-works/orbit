@@ -22,7 +22,7 @@ PRAGMA = re.compile(
     r'\s*,\s*"(?i:synchronous)"\s*,\s*(?P<value>[^,)]*)'
 )
 SQL_PRAGMA = re.compile(r"PRAGMA\s+synchronous\s*=", re.IGNORECASE)
-LEVEL = re.compile(r"^(?:&\s*)?(?:(?:crate|orbit_common)::fs::io::)?sqlite_synchronous\(")
+LEVEL = re.compile(r"^(?:&\s*)?(?:(?:crate|orbit_common)::fs::io::|fs_io::)?sqlite_synchronous\(")
 
 
 def is_test_path(path: Path) -> bool:
