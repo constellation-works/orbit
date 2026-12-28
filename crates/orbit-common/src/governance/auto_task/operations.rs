@@ -382,7 +382,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "waive_batch",
             ParamType::Object,
-            "Settled-batch waiver {batch_id, reason}; no other edits.",
+            "Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
             Redaction::None,
         ),
         NAME_PARAM,
@@ -534,7 +534,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "enabled",
             ParamType::Boolean,
-            "Enable (`true`) or disable (`false`).",
+            "Enable (`true`) or disable (`false`; operator only on a shipped review).",
             Redaction::None,
         ),
         mcp_only(

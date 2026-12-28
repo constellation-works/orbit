@@ -9,6 +9,7 @@ use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::WaiveBatchRequest;
 use orbit_types::workflow::automation::recovery::{RecoveryRequest, ResetRequest};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use super::delete::{self, AutoTaskDeleteProfile};
 use super::mint::{self, AutoTaskMintAdmission, AutoTaskMintProfile};
 use super::projection::{self, AutoTaskListingProfile};
+use super::review_stop;
 use super::{
     AutoTaskAddParams, AutoTaskDeleteParams, AutoTaskTemplatePatch, AutoTaskUpdateParams,
     cursor_state_path, cursor_store,
@@ -75,14 +77,15 @@ pub(super) fn dispatch(
     core: &Core,
     verb: AutoTaskVerb,
     input: &OperationInput,
+    session: &ToolSessionContext,
 ) -> Result<Value, OrbitError> {
     let runtime = core.run()?;
     match verb {
         AutoTaskVerb::Add => add(runtime, input, None),
         AutoTaskVerb::List => list(runtime, input),
         AutoTaskVerb::Show => show(runtime, input),
-        AutoTaskVerb::Update => update(runtime, input),
-        AutoTaskVerb::Toggle => toggle(runtime, input),
+        AutoTaskVerb::Update => update(runtime, input, session),
+        AutoTaskVerb::Toggle => toggle(runtime, input, session),
         AutoTaskVerb::Delete => delete(runtime, input),
         AutoTaskVerb::Restore => to_json(&super::delete::auto_task_restore(
             runtime.stored(),
@@ -217,7 +220,11 @@ fn show(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     Ok(value)
 }
 
-fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
+fn update(
+    runtime: &Run,
+    input: &OperationInput,
+    session: &ToolSessionContext,
+) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     // The tool's `template` is a full replacement, including defaults for
     // omitted fields. `template_patch`, which the CLI composes from its flags,
@@ -247,6 +254,12 @@ fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
             .optional_bool("adopt_bundled_contract")?
             .unwrap_or(false),
     };
+    if let Some(waiver) = &params.waive_batch {
+        review_stop::admit_batch_waiver(runtime, session, &name, &waiver.batch_id)?;
+    }
+    if params.enabled == Some(false) {
+        review_stop::admit_switch_off(runtime, session, &name)?;
+    }
     let waived = params.waive_batch.is_some();
     let (definition, forked) = super::crud::auto_task_update_with_fork(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
@@ -264,7 +277,11 @@ fn update(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     with_warnings(response, warnings)
 }
 
-fn toggle(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
+fn toggle(
+    runtime: &Run,
+    input: &OperationInput,
+    session: &ToolSessionContext,
+) -> Result<Value, OrbitError> {
     let name = input.required_string("name")?;
     let enabled = match input.required_string("state")?.as_str() {
         "on" => true,
@@ -287,6 +304,9 @@ fn toggle(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
         let preview = auto_task_enable_preview(runtime, &name)?;
         return serde_json::to_value(&preview)
             .map_err(|error| OrbitError::Io(format!("encode enable preview: {error}")));
+    }
+    if !enabled {
+        review_stop::admit_switch_off(runtime, session, &name)?;
     }
     // Enabling a condition runs its dry run first; the write refuses
     // `too_many_matches` itself, and the preview says what the enable did.

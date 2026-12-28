@@ -253,6 +253,13 @@ Deleting a shipped definition also opts out of it: later
 `orbit workspace init --force` and `orbit workspace sync` runs leave it out.
 `orbit auto-task restore <name>` brings it back with its shipped settings.
 
+Only an operator can switch off a review Orbit ships: `code-review`,
+`delivery-code-review`, `full-code-review` and `security-review`. An agent's
+`toggle ... off`, or its `orbit.auto_task` update with `enabled: false`, is
+refused and nothing changes. The refusal names the command to run yourself.
+Agents can still turn these on, change their other fields, and switch off any
+other definition.
+
 ### Repair a delivery-triggered definition
 
 A `--deliveries-landed` definition keeps a ledger of the deliveries it still
@@ -267,7 +274,7 @@ orbit auto-task recover <name> --replay-history --reason "<why>"
 orbit auto-task recover <name> --reissue-action --reason "<why>"
 # Forget the debt and re-baseline at the branch head.
 orbit auto-task reset <name> --reason "<why>"
-# Waive one settled failed batch.
+# Waive one settled failed batch (operator only).
 orbit auto-task update <name> \
   --waive-batch <batch-id> \
   --waiver-reason "<why>"

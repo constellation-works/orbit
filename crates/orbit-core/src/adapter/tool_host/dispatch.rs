@@ -343,7 +343,13 @@ fn execute_admitted(
             core,
             auto_task::Command::Operation(
                 verb,
-                auto_task::Input::from_tool_entry(input, tool_call::Caller::default()),
+                auto_task::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        ..tool_call::Caller::default()
+                    },
+                ),
             ),
         )
         .map(auto_task::Outcome::into_value),
