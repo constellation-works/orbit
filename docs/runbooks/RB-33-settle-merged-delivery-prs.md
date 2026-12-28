@@ -60,6 +60,8 @@ orbit task settle-merged <task-id>   # read each pull request Orbit recorded for
 orbit task settle-merged             # match every candidate against the recent merges
 ```
 
+A task can be built a second time while its first pull request is still open, for example after a requeue for busy files. If the first one has merged into the landing branch by the time the second is handed off, Orbit does not land the second. The stop names the merged pull request and how to close the claim. If GitHub's answer about the first one is unclear, the landing waits and reads it again.
+
 ### What a task needs before it settles
 
 A task settles only when all of these hold:
@@ -67,7 +69,7 @@ A task settles only when all of these hold:
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
   - For a backlog task, the specification must still match and only the preserved pull request can settle it.
     Two changes after the requeue do not count: Orbit releasing file locks that a recovery step had added and the pull request does not need, and setting or removing the `no-drain` hold. Any other change to the tags, the text or the files does.
-  - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery.
+  - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery. A run that took it over and was requeued for busy files before publishing anything is no successor.
   - A preserved failure-handoff pull request must merge at the head the handoff recorded, or at a clean refresh of it from the base.
   - For either, Orbit reads the required checks and the required review for the merged head. A failed, missing or unreadable required check, a missing required review or an open decision keeps the task in the backlog. A merge by hand does not stand in for them. The refusal names what is missing and how to take the task over.
 - The owning worker settles a merge it observes while running. Settlement by the clock or an operator requires that the writer has stopped and that no other live run or unsettled execution claim carries the task. For handoffs with revoked completion authority, see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
