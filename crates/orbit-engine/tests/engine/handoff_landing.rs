@@ -5924,6 +5924,55 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
         forge.assert_sent("pr.merge", 1, label);
     }
 
+    // The same on a lagging BLOCKED status, which names no app: the other
+    // app's failure starts no recovery, and the landing goes on when GitHub
+    // catches up. When the required app's check failed, it still gates.
+    for (label, required_conclusion) in [
+        ("optional_app_failed_on_a_blocked_head", "SUCCESS"),
+        ("required_app_failed_on_a_blocked_head", "FAILURE"),
+    ] {
+        let (_sb, forge, head, base) = forge_fixture(false, false);
+        forge.job(&head, failed(1, 11, CANDIDATE_ERROR));
+        forge.job(&base, passed(2, 21));
+        forge.set_after_rerun(failed(1, 12, CANDIDATE_ERROR));
+        let done = ("COMPLETED", "SUCCESS", true);
+        let mut policy = formation_policy(&head, done, done, ("COMPLETED", "FAILURE"));
+        let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+        commit["statusCheckRollup"]["contexts"]["nodes"] = json!([
+            check_node("Test", Some(1), true, required_conclusion),
+            check_node("Test", Some(2), false, "FAILURE"),
+        ]);
+        let observed = |merge_state: &str| {
+            json!({
+                "mergeStateStatus": merge_state,
+                "statusCheckRollup": [
+                    check_run("Test", "CI", "COMPLETED", required_conclusion),
+                    check_run("Test", "CI", "COMPLETED", "FAILURE"),
+                ],
+            })
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([observed("BLOCKED"), observed("UNSTABLE")]);
+            s.policies = VecDeque::from([policy]);
+            s.rest_policy = Some(json!({
+                "effective_rules": [],
+                "classic_protection": {
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                }
+            }));
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        if required_conclusion == "SUCCESS" {
+            result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+            forge.assert_none(NO_RERUN_OR_UPDATE, label);
+            forge.assert_sent("pr.merge", 1, label);
+        } else {
+            let error = result.expect_err(label).to_string();
+            assert!(error.contains("Test"), "{label}: {error}");
+            forge.assert_none(&["pr.merge"], label);
+        }
+    }
+
     // 4. Still-failing required check beside an optional failure: preserves the
     //    required gate, classifies and requeues only on the required check, and
     //    distinguishes required vs optional in the refusal record.

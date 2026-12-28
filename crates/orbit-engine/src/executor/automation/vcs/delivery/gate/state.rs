@@ -862,7 +862,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
                             && check.owed_state == Some(CheckState::Passed)
                     })
                     && checks.iter().all(|check| {
-                        if unreported.observed_policy.is_required(check)
+                        if unreported.observed_policy.is_required_on(status, check)
                             || ObservedCheckPolicy::is_review_owed(check, owed)
                         {
                             check.owed_state == Some(CheckState::Passed)
