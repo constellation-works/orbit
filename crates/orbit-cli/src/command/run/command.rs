@@ -131,9 +131,7 @@ impl RunSubcommand {
             RunSubcommand::Cancel(command) => command.execute(core),
             RunSubcommand::Concurrency(command) => command.execute(core),
             RunSubcommand::Extend(command) => command.execute(core),
-            RunSubcommand::Job(command) => {
-                command.submit(core, orbit_core::app::run::JobEntry::RunJob)
-            }
+            RunSubcommand::Job(command) => command.execute(core),
         }
     }
 }

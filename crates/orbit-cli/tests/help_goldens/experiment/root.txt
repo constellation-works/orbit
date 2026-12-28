@@ -3,7 +3,7 @@ Define, run and conclude experiments over agent treatments
 Usage: orbit experiment [OPTIONS] <COMMAND>
 
 Define:
-  create    Define a new draft experiment
+  add       Define a new draft experiment
   update    Edit a draft experiment's definition
   clone     Copy an experiment's definition into a new draft
 
@@ -22,7 +22,7 @@ Inspect:
 Close:
   conclude  Conclude an experiment with the chosen arm, or none
   abandon   Abandon an experiment without a conclusion
-  delete    Delete a finished experiment that never applied a treatment
+  remove    Remove a finished experiment that never applied a treatment
 
 Options:
   -h, --help  Print help

@@ -155,7 +155,7 @@ fn start_job(fx: &Fixture, job: &str, step: &str, marks: &Marks) -> String {
              \x20 kind: workflow\n  steps:\n    - id: step\n{step}"
         ),
     );
-    let started = orbit(fx, &["job", "run", job])
+    let started = orbit(fx, &["run", "job", job])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()

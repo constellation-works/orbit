@@ -548,8 +548,7 @@ fn artifact_put_accepts_non_canonical_mandate_path_and_refuses_traversal() {
 /// multi-key `--fields`, requested sidecars, JSON `null`/malformed
 /// `field`/`fields`, structured `orbit.task.show` `field: "delivery"`, and
 /// task-write audit receipt preservation (guarded conflict receipts and
-/// unprojected `audit_warning`). Bare-field projected `audit_warning` lifting
-/// is tracked separately by ORB-43020 (`run.rs` stays read-only here).
+/// `audit_warning` on unprojected and bare-field answers).
 #[test]
 fn task_write_cli_fields_contract_matrix() {
     if crate::isolated_test::run_in_child(
@@ -1167,4 +1166,103 @@ fn task_write_cli_fields_contract_matrix() {
             "{tool}: {receipt}"
         );
     }
+
+    // (f3) Bare-field task writes keep the receipt at the top level, beside
+    // the selected value in its own JSON type.
+    let assert_receipt = |receipt: &Value, tool: &str| {
+        let warning = &receipt["audit_warning"];
+        assert_eq!(warning["code"], "audit_row_unpersisted", "{receipt}");
+        assert_eq!(warning["committed"]["tool"], tool, "{receipt}");
+        assert!(
+            warning["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("injected audit write failure")),
+            "{receipt}"
+        );
+    };
+    let write = |tool: &str, input: Value, filter: &str| {
+        run_json(&[
+            "tool",
+            "run",
+            tool,
+            "--input",
+            &input.to_string(),
+            "--fields",
+            filter,
+            "--format",
+            "json",
+        ])
+    };
+    // Scalar string, scalar bool, array and object values.
+    for field in ["status", "terminal", "relations", "readiness"] {
+        for (filter, selected) in [
+            (field.to_string(), true),
+            (format!("{field},id"), true),
+            ("id".to_string(), false),
+        ] {
+            let plan = format!("Matrix bare receipt {field} {filter}");
+            let mut receipt = write(
+                "orbit.task.update",
+                json!({"id": task_id, "plan": plan, "field": field}),
+                &filter,
+            );
+            assert_receipt(&receipt, "orbit.task.update");
+            assert_eq!(
+                run_json(&["task", "show", &task_id, "--json"])["plan"],
+                plan.as_str(),
+                "the write must commit"
+            );
+            receipt
+                .as_object_mut()
+                .expect("receipt object")
+                .remove("audit_warning");
+            let kept = if selected {
+                let value = run_json(&[
+                    "tool",
+                    "run",
+                    "orbit.task.show",
+                    "--input",
+                    &json!({"id": task_id, "field": field}).to_string(),
+                    "--format",
+                    "json",
+                ]);
+                // Task show keys `terminal` itself; writes answer it bare.
+                if field == "terminal" {
+                    value
+                } else {
+                    json!({field: value})
+                }
+            } else {
+                json!({})
+            };
+            if field == "readiness" && selected {
+                // Object write answers also carry the redaction report.
+                let object = &receipt[field];
+                assert_eq!(object["ready"], kept[field]["ready"], "{receipt}");
+                assert_eq!(object["gaps"], kept[field]["gaps"], "{receipt}");
+                assert!(object.get("audit_warning").is_none(), "{receipt}");
+                assert_eq!(receipt.as_object().map(|map| map.len()), Some(1));
+            } else {
+                assert_eq!(receipt, kept, "update {field} --fields {filter}");
+            }
+        }
+    }
+    let added = write(
+        "orbit.task.add",
+        json!({
+            "title": "Matrix bare receipt add",
+            "description": "Bare-field add with audit failure",
+            "complexity": "low",
+            "acceptance_criteria": ["Retain audit_warning"],
+            "field": "id",
+            "model": "codex",
+        }),
+        "id",
+    );
+    assert_receipt(&added, "orbit.task.add");
+    let added_id = added["id"].as_str().expect("bare id stays a string");
+    assert_eq!(
+        run_json(&["task", "show", added_id, "--json"])["title"],
+        "Matrix bare receipt add"
+    );
 }

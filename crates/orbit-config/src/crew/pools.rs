@@ -370,8 +370,23 @@ fn pool_member_name(
     setting: &str,
 ) -> Result<String, OrbitError> {
     let resolve = |name: &str| {
-        resolve_crew(name, crews)
-            .map_err(|error| OrbitError::InvalidInput(format!("{setting}: {error}")))
+        resolve_crew(name, crews).map_err(|error| {
+            let original = error.to_string();
+            match OrbitError::from(error) {
+                OrbitError::InvalidInputDiagnostic {
+                    message,
+                    did_you_mean,
+                    unknown_config_key,
+                    unknown_crew,
+                } => OrbitError::InvalidInputDiagnostic {
+                    message: format!("{setting}: {message}"),
+                    did_you_mean,
+                    unknown_config_key,
+                    unknown_crew,
+                },
+                _ => OrbitError::InvalidInput(format!("{setting}: {original}")),
+            }
+        })
     };
     match auto_effort_base(name) {
         Some(base) => Ok(auto_effort_reference(&resolve(base)?.name)),

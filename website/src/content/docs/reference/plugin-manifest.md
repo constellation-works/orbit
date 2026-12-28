@@ -213,7 +213,10 @@ content item, parsed as JSON when possible, or else the content array.
 ## Permission and callback boundaries
 
 A request is never a grant: the operator grants each kind when enabling the
-plugin.
+plugin. A grant also covers every file in the installed plugin's folder; if
+any file changes outside `orbit plugin add` or `upgrade`, the plugin becomes
+inactive until the operator grants the files again or reinstalls from a
+trusted source.
 
 | Field under permissions | Requests |
 |---|---|
@@ -490,7 +493,8 @@ Page files follow these rules:
 - Every listed file must exist as a regular, non-symlink file inside the
   plugin root. A page root cannot be a symlink or escape the plugin root.
   Duplicate paths are refused. Files in the root that are not listed are
-  never loaded, hashed or served.
+  never loaded or served (so they do not affect the page digest), though they
+  are still covered by the plugin folder's grant.
 - Do not put `<script>` or `<link>` elements in `index.html`: Orbit writes the
   listed scripts and styles into the document. Scripts cannot contain
   `</script` or `<!--`, and styles cannot contain `</style`.

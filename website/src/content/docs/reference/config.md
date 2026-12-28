@@ -177,7 +177,7 @@ and effort bands in
 
 | Key | Type, default and purpose |
 |---|---|
-| `workflow.task_types` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered task types, matched by tag or context-file path, for type pools and `orbit agents scorecard --role implementers --by-type`. |
+| `workflow.task_types` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered task types, matched by tag or context-file path, for type pools and `orbit agent scorecard --role implementers --by-type`. |
 | `workflow.tag_requires_labels` | **Advanced.** table&lt;string,array&lt;string&gt;&gt; · **Default:** `{}`<br>Host capability labels each task tag adds to the labels a host needs before it may start the task. |
 | `workflow.activity_timeouts` | **Advanced.** table&lt;string,integer&gt; · **Default:** `{}`<br>Wall-clock seconds per CLI agent activity name (1–43200), such as `agent_implement = 28800`. |
 | `workflow.auto_effort.bands` | **Advanced.** table · **Default:** `{}`<br>Per crew, the ordered bands a `<crew>@auto` pool entry resolves through. See [Reasoning effort](#reasoning-effort). |
@@ -425,7 +425,7 @@ The rules for these keys are in
 The rules for these keys are in
 [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md).
 After-landing review is not a config key: turn it on with
-`orbit auto-task toggle delivery-code-review on`.
+`orbit auto-task enable delivery-code-review`.
 
 | Key | Type, default and purpose |
 |---|---|
@@ -677,7 +677,7 @@ How a task gets its type:
   (`symbol:<path>#<name>:<kind>`); a `dir:` selector also matches a glob
   that only matches beneath it. `module:` and `command:` selectors never
   match. It is the same type
-  `orbit agents scorecard --role implementers --by-type` measures by.
+  `orbit agent scorecard --role implementers --by-type` measures by.
 
 Type-pool rules:
 

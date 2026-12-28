@@ -1,5 +1,5 @@
 //! [model ranking §5.1] The read surface over required-check failures the
-//! landing recorded by cause: `orbit agents ci-failures`, the
+//! landing recorded by cause: `orbit agent ci-failures`, the
 //! `orbit.agents.ci_failures` tool and `GET /api/agents/ci-failures`.
 //!
 //! Each task's history holds its `ci_failure_recorded` and

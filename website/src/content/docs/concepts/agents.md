@@ -192,7 +192,7 @@ To tune the draws, see [Configuration](/reference/config/#crews):
 - `workflow.task_types` with `workflow.type_complexity_crews` gives a kind of
   work its own pool per tier.
 
-Compare how crews do with `orbit agents scorecard --role implementers --by-type`,
+Compare how crews do with `orbit agent scorecard --role implementers --by-type`,
 or view implementer model rankings in the [dashboard](/how-to/dashboard/analytics/#agents)
 (`GET /api/agents/rank`).
 

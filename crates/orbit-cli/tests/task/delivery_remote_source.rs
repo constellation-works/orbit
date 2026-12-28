@@ -202,7 +202,7 @@ fn baseline_named_consumer(
             "--json",
         ]);
     }
-    fixture.json(&["auto-task", "toggle", name, "on", "--json"]);
+    fixture.json(&["auto-task", "enable", name, "--json"]);
     let runtime = open_runtime(fixture);
     let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), name)
         .unwrap()
@@ -954,7 +954,7 @@ fn baseline_review_consumer(fixture: &Fixture, max_wait_minutes: u32) -> String 
     git(fixture, &["commit", "-m", "Disposable baseline"]);
     retarget_review(fixture, max_wait_minutes);
     fixture
-        .command(&["auto-task", "toggle", REVIEW_CONSUMER, "on"])
+        .command(&["auto-task", "enable", REVIEW_CONSUMER])
         .assert()
         .success();
     let runtime = open_runtime(fixture);

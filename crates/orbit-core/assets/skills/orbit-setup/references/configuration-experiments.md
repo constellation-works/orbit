@@ -48,7 +48,7 @@ the experiment's ID or name):
 
 | Command | Use it when | Verify with |
 |---|---|---|
-| `orbit experiment create [OPTIONS] <NAME>` | Define a new draft. Options include `--hypothesis`, `--arms`, `--population`, `--primary-metric`, `--guardrails`, `--min-sample`, `--max-days` and `--mode`. | `orbit experiment show <ID>` |
+| `orbit experiment add [OPTIONS] <NAME>` | Define a new draft. Options include `--hypothesis`, `--arms`, `--population`, `--primary-metric`, `--guardrails`, `--min-sample`, `--max-days` and `--mode`. | `orbit experiment show <ID>` |
 | `orbit experiment update [OPTIONS] <ID>` | Change a draft's definition before starting it. | `orbit experiment show <ID>` |
 | `orbit experiment clone [OPTIONS] --name <NAME> <ID>` | Copy a definition into a new named draft. | `orbit experiment show <NAME>` |
 | `orbit experiment start [OPTIONS] <ID>` | Start a ready draft, opening its first segment and freezing its definition. | `orbit experiment show <ID>` |
@@ -58,7 +58,7 @@ the experiment's ID or name):
 | `orbit experiment assign [OPTIONS] --task <TASK_ID> --arm <ARM> <ID>` | Force a nonterminal task into an active arm of a running shadow or live experiment, when it has no assignment there or only an `explicit_crew` exclusion. | `orbit experiment show <ID>` |
 | `orbit experiment conclude [OPTIONS] --reason <REASON> <ID>` | Finish and record the chosen arm with `--arm <ARM>`, or omit `--arm` to record none. | `orbit experiment readout <ID>` |
 | `orbit experiment abandon [OPTIONS] --reason <REASON> <ID>` | End without recording a conclusion. | `orbit experiment show <ID>` |
-| `orbit experiment delete [OPTIONS] --reason <REASON> <ID>` | Remove a finished experiment that never applied a treatment. | `orbit experiment list` (confirm it is absent) |
+| `orbit experiment remove [OPTIONS] --reason <REASON> <ID>` | Remove a finished experiment that never applied a treatment. | `orbit experiment list` (confirm it is absent) |
 
 ### Operator MCP lifecycle tools
 
@@ -87,7 +87,7 @@ MCP clients list each tool under its advertised name: the canonical
 `orbit.experiment.<verb>` with dots replaced by underscores, so
 `orbit.experiment.pause` is `orbit_experiment_pause`. Use the advertised names
 below. `orbit_experiment_delete` is not advertised; use
-`orbit experiment delete` on the CLI.
+`orbit experiment remove` on the CLI.
 
 These mutation tools require operator capability; agent sessions are refused.
 Pass a JSON object as the tool input. `id` accepts the experiment ID or name

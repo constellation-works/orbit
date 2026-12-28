@@ -11,10 +11,10 @@
 orbit auto-task list                    # definitions with schedule and state (--all: plugin-off too)
 orbit auto-task show <name>
 orbit auto-task update <name> --cron "0 9 * * 2"   # present fields only
-orbit auto-task toggle <name> on|off    # the kill-switch — preserved, not deleted
+orbit auto-task enable|disable <name>   # the kill-switch — preserved, not deleted
 orbit auto-task mint <name>             # mint one right now
-orbit auto-task delete <name> --reason "<why>"   # remove it for good
-orbit auto-task restore <name>          # reinstate a deleted shipped default
+orbit auto-task remove <name> --reason "<why>"   # remove it for good
+orbit auto-task restore <name>          # reinstate a removed shipped default
 ```
 
 Switching off a review Orbit ships (`code-review`, `delivery-code-review`,
@@ -39,7 +39,7 @@ An empty worktree catalog can be a Linux sandbox write anchor and does not hide
 workspace definitions. `orbit doctor` diagnoses both catalogs with their own
 settings and manifests.
 
-On a shipped default, `toggle` and `update` of settings fields (`enabled`, the
+On a shipped default, `enable`, `disable` and `update` of settings fields (`enabled`, the
 schedule, dedupe, the operator's granted tools, and the template's crew,
 priority, complexity and added tags) are stored in
 `.orbit-auto-task-settings.json` under `.orbit/auto_tasks/` and applied over the bundled
@@ -53,7 +53,7 @@ settings back under management.
 On the edit that first forks a shipped default, `orbit auto-task update` and
 `orbit.auto_task` action `update` report the body fields, that future releases
 no longer update the definition, and the restore command
-(`orbit auto-task delete <name> && orbit auto-task restore <name>`). JSON and
+(`orbit auto-task remove <name> && orbit auto-task restore <name>`). JSON and
 tool responses carry this under `forked` (`fields`, `effect`,
 `restore_command`). Settings-only edits, further edits of a fork, and edits of a seeding-excluded default omit it.
 

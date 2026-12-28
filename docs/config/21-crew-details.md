@@ -339,7 +339,7 @@ lists completed invocations for that model and its contributing crews, at every 
 effort. It gives counts, linked tasks, duration, tokens and provider-reported cost.
 
 Those counts are not the row's scored units. Scored units count each unit once, under its
-main invocation's effort. The dashboard and `orbit agents show` label the list that way,
+main invocation's effort. The dashboard and `orbit agent show` label the list that way,
 and name each crew.
 
 The top-level scorecard `effort_breakdown` covers completed workspace invocations in the

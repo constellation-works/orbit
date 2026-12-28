@@ -22,7 +22,7 @@ fn consumers(fixture: &Fixture) -> orbit_core::runtime::Run {
         "Observe the same source",
         "--json",
     ]);
-    fixture.json(&["auto-task", "toggle", SECOND, "on", "--json"]);
+    fixture.json(&["auto-task", "enable", SECOND, "--json"]);
     evaluate_auto_task(
         &runtime,
         &orbit_core::app::auto_task::auto_task_show(runtime.base(), SECOND)

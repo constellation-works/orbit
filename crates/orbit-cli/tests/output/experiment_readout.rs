@@ -232,7 +232,7 @@ fn step_local_primary_is_refused_and_legacy_readout_is_exploratory() {
     let fixture = Fixture::workspace();
     let cli_output = fixture.run(&[
         "experiment",
-        "create",
+        "add",
         "bad-cli",
         "--primary-metric",
         "implement_duration",
@@ -261,7 +261,7 @@ fn step_local_primary_is_refused_and_legacy_readout_is_exploratory() {
         "{tool_error}"
     );
     for metric in ["cost_usd", "lead_time"] {
-        let output = fixture.run(&["experiment", "create", metric, "--primary-metric", metric]);
+        let output = fixture.run(&["experiment", "add", metric, "--primary-metric", metric]);
         assert!(
             output.status.success(),
             "{}",
@@ -326,7 +326,7 @@ fn concluded_memory_arms_and_receipts_remain_readable() {
     ]);
     let rejected = fixture.run(&[
         "experiment",
-        "create",
+        "add",
         "new-memory",
         "--arms",
         &arms.to_string(),

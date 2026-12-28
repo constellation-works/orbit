@@ -281,7 +281,7 @@ pub(super) async fn agent_rank(
 }
 
 /// The recorded required-check failures the selection names, newest first:
-/// the payload `orbit agents ci-failures --json` prints.
+/// the payload `orbit agent ci-failures --json` prints.
 pub(super) async fn agent_ci_failures(
     WsCore(core): WsCore,
     Query(query): Query<CiFailureSelection>,

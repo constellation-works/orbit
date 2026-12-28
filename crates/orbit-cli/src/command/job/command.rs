@@ -5,10 +5,10 @@ use super::list::JobListArgs;
 use super::show::JobShowArgs;
 use crate::command::CommandOut;
 use crate::command::ExecuteCore;
-use crate::command::run::{JobReplayArgs, JobResumeArgs, JobRunArgs, JobRunPipelineWorkerArgs};
+use crate::command::run::{JobReplayArgs, JobResumeArgs, JobRunPipelineWorkerArgs};
 
 #[derive(Args)]
-#[command(about = "Define, list, and manage job workflows")]
+#[command(about = "List, show, replay and resume job workflows")]
 pub struct JobCommand {
     #[command(subcommand)]
     pub command: JobSubcommand,
@@ -26,8 +26,6 @@ pub enum JobSubcommand {
     List(JobListArgs),
     /// Show details of a specific job
     Show(JobShowArgs),
-    /// Execute a schemaVersion 2 job by ID or YAML path
-    Run(JobRunArgs),
     /// Replay a previous job run from step 0 using the current job definition
     Replay(JobReplayArgs),
     /// Submit a detached resume of an interrupted job run from its step checkpoints
@@ -42,7 +40,6 @@ impl JobSubcommand {
         match self {
             JobSubcommand::List(args) => args.execute(core),
             JobSubcommand::Show(args) => args.execute(core),
-            JobSubcommand::Run(args) => args.submit(core, orbit_core::app::run::JobEntry::JobRun),
             JobSubcommand::Replay(args) => args.execute(core),
             JobSubcommand::Resume(args) => args.execute(core),
             JobSubcommand::RunPipelineWorker(args) => args.execute(core),

@@ -509,6 +509,7 @@ impl OrbitError {
                 message: message.into(),
                 did_you_mean,
                 unknown_config_key: false,
+                unknown_crew: None,
             }
         }
     }

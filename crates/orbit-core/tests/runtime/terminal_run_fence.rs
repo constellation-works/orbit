@@ -10,8 +10,9 @@
 //!    mutations refuse work for a terminal run (`interrupted` and `cancelled`).
 //! 3. Live, non-terminal runs keep their normal delivery and failure-handoff
 //!    behavior.
-//! 4. A `pr_open` quota hold is announced on the task only for a run that
-//!    settled `held`, not for one a cancel settled first.
+//! 4. A `pr_open` quota hold is announced on the delivery's tasks, not the
+//!    job input's, and only for a run that settled `held`, not for one a cancel
+//!    settled first.
 #![cfg(unix)]
 
 mod local_git;
@@ -280,19 +281,35 @@ model = "fixture-model"
     }
 
     fn queue_pipeline_run(&self) -> String {
+        self.queue_run(json!({
+            "task_ids": [self.task_id],
+            "base_branch": "main",
+            "base_sync": "remote",
+        }))
+    }
+
+    /// Make the job deliver `input.delivery_task_ids`, as a custom workflow
+    /// may, and queue a run whose `task_ids` names `job_task_id` instead.
+    fn queue_split_task_set_run(&self, job_task_id: &str) -> String {
+        let job = self.global.join(format!("resources/jobs/{JOB_NAME}.yaml"));
+        let yaml = std::fs::read_to_string(&job).unwrap();
+        std::fs::write(
+            &job,
+            yaml.replace("input.task_ids", "input.delivery_task_ids"),
+        )
+        .unwrap();
+        self.queue_run(json!({
+            "task_ids": [job_task_id],
+            "delivery_task_ids": [self.task_id],
+            "base_branch": "main",
+            "base_sync": "remote",
+        }))
+    }
+
+    fn queue_run(&self, input: Value) -> String {
         let run = self
             .jobs
-            .insert_job_run(
-                JOB_NAME,
-                1,
-                Utc::now(),
-                Some(json!({
-                    "task_ids": [self.task_id],
-                    "base_branch": "main",
-                    "base_sync": "remote",
-                })),
-                None,
-            )
+            .insert_job_run(JOB_NAME, 1, Utc::now(), Some(input), None)
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), JOB_NAME.to_string(), json!({}));
         self.jobs.write_run_state(&run.run_id, &state).unwrap();
@@ -672,7 +689,19 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
     for cancel_wins in [false, true] {
         let script = rendezvous_provider_script(None, ProviderOutcome::LateSuccess);
         let fx = FenceFixture::new(Some(&script));
-        let run_id = fx.queue_pipeline_run();
+        let job_task_id = task::add_task(
+            &fx.runtime,
+            TaskAddParams {
+                title: "Named by the job only".into(),
+                description: "This task is no part of the delivery.".into(),
+                acceptance_criteria: vec!["No delivery comment lands here.".into()],
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let run_id = fx.queue_split_task_set_run(&job_task_id);
         let now = u64::try_from(Utc::now().timestamp()).unwrap();
         let reset = now + 3_600;
         let quota = GithubQuotaStore::new(fx._root.path().join("quota"));
@@ -735,6 +764,8 @@ fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
             assert_eq!(work(), JobRunState::Held);
         }
 
+        let job_task_comments = task::get_task_comments(fx.runtime.stored(), &job_task_id).unwrap();
+        assert!(job_task_comments.is_empty(), "{job_task_comments:?}");
         let comments = task::get_task_comments(fx.runtime.stored(), &fx.task_id).unwrap();
         // The refused lookup itself is recorded either way.
         assert!(

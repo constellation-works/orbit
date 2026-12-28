@@ -366,7 +366,7 @@ pub enum View {
     /// output has always been JSON in every mode.
     Document,
     /// A stream the renderer drives to completion, for output that cannot be
-    /// collected before it is written (`orbit log tail -f` is unbounded).
+    /// collected before it is written (`orbit log -f` is unbounded).
     /// The renderer supplies the sink and the locked stdout handle.
     Stream(StreamFn),
 }

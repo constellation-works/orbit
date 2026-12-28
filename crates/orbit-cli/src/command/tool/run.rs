@@ -379,15 +379,38 @@ fn shape_tool_output(
     ))
 }
 
+/// Key a bare field answer by its name. A committed write's `audit_warning`
+/// describes the call, not the field, so it stays beside that key.
 fn wrap_single_field_value(output: Value, bare_field: Option<&str>) -> Value {
     match bare_field {
         Some(field) => {
+            let (value, audit_warning) = split_audit_warning(output);
             let mut map = Map::new();
-            map.insert(field.to_string(), output);
+            map.insert(field.to_string(), value);
+            if let Some(warning) = audit_warning {
+                map.insert("audit_warning".to_string(), warning);
+            }
             Value::Object(map)
         }
         None => output,
     }
+}
+
+/// Undo how Core attaches `audit_warning` to a bare field value: an object
+/// gains the key, and any other JSON type moves under `value` beside it. No
+/// task field is an object whose only key is `value`.
+fn split_audit_warning(output: Value) -> (Value, Option<Value>) {
+    let Value::Object(mut map) = output else {
+        return (output, None);
+    };
+    let warning = map.remove("audit_warning");
+    if warning.is_some()
+        && map.len() == 1
+        && let Some(value) = map.remove("value")
+    {
+        return (value, warning);
+    }
+    (Value::Object(map), warning)
 }
 
 fn filter_top_level_fields(value: Value, fields: &[String]) -> Value {

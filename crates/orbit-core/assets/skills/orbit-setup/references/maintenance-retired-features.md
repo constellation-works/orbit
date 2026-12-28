@@ -1,5 +1,13 @@
 # Maintenance: retired features and their keys
 
+## Contents
+
+- [Retired features and their keys](#retired-features-and-their-keys)
+- [Renamed commands](#renamed-commands)
+- [Workspace-agent corpus](#workspace-agent-corpus)
+- [Retired seeded routines](#retired-seeded-routines)
+- [Retired activity backends](#retired-activity-backends)
+
 ## Retired features and their keys
 
 A removed feature can leave configuration keys or an MCP toolset name behind; a
@@ -30,12 +38,29 @@ cover renamed, ignored and fixed-bound keys and what each becomes.
 | Selective before-landing review | `[review.selective_before_landing]` table; `review.selective_before_landing.mode`, `risk_threshold`, `paths`, `unknown_risk` | `review.timing = "before_landing"` or `review.before_landing_hosts`. | Window closed; now an unknown key |
 | Decision assistance | Global `[assistance]` table. `orbit decision assist` is gone. | None. | Window closed; now an unknown key |
 | Path leases | `[lease]` table / `lease.*` keys. `orbit lease` and the `orbit.lease.*` tools are gone. | None; path leases were removed. | Window closed; now an unknown key |
-| Orchestrator scorecard | `orbit orchestrator`; `--role orchestrators` on `orbit agents scorecard` and `orbit agents show`; the orchestrator scorecard's MCP tool; the `/api/agents/orchestrators` endpoint; any link to the dashboard Orchestrators tab. | None. The Orchestrators tab is replaced by Rank, which ranks implementer models in the dashboard Rank view and at `GET /api/agents/rank`. Compare crews with [experiments](configuration-experiments.md#experiments). | No window stated; removed in 0.48.0. |
+| Orchestrator scorecard | `orbit orchestrator`; `--role orchestrators` on `orbit agent scorecard` and `orbit agent show`; the orchestrator scorecard's MCP tool; the `/api/agents/orchestrators` endpoint; any link to the dashboard Orchestrators tab. | None. The Orchestrators tab is replaced by Rank, which ranks implementer models in the dashboard Rank view and at `GET /api/agents/rank`. Compare crews with [experiments](configuration-experiments.md#experiments). | No window stated; removed in 0.48.0. |
 | MCP tool-family names | Per-action tool names such as `orbit_friction_add`, `orbit_friction_update`, `orbit_task_artifact_get` and `orbit_task_artifact_put` in scripts, prompts and MCP client allow-lists. Stored names in records migrate on upgrade. | The family tool with an `action` field: `orbit_friction` with `add` or `update`, `orbit_task_artifact` with `get` or `put`. See [tool surface](../../orbit/references/tool-surface-routing.md). | No window stated; removed in 0.48.0. |
 | MCP task schema string forms | A bare string where `orbit_task_add`, `orbit_task_update` and `orbit_task_list` expect a list, such as `acceptance_criteria` or `context_files`. | A JSON array for each list field, such as `acceptance_criteria`, `context_files` and `relations`. | No window stated; removed in 0.48.0. |
 | Per-call `model` input and task aliases | The `model` input on MCP task calls (no longer in the schema); the `agent` alias of `orbit_task_list`; the `context` alias on `orbit_task_add` and `orbit_task_update`. A sent `model` is still accepted as an unadvertised identity key; the session's own identity takes precedence. | Identity comes from the session's crew configuration or the MCP client's `clientInfo`, not the call. Use `context_files` for `context`. For `agent` on `orbit_task_list`, read field names with `orbit tool show orbit.task.list`. | No window stated; removed in 0.48.0. |
 | Retired activity-backend repair | `orbit doctor --fix-retired-activity-backends` is gone. A schemaVersion 2 `agent_loop` activity file declaring scalar `spec.backend: http` or `spec.backend: auto` warns on `orbit doctor`, naming the file and value. | None; see [Retired activity backends](#retired-activity-backends). | No window stated; removed in 0.50.0. |
 | Executor type `cli_command` | `spec.executor_type: cli_command` in an Executor definition. Verify the change with `orbit doctor providers` (a subcommand of `orbit doctor`): it lists each executor and fails on a definition that does not load. | `spec.executor_type: local_shell`, the deterministic action; `command`, `args`, `env` and `timeout_seconds` are unchanged. | Not recognized: a definition with this value fails to load until the value changes. |
+
+### Renamed commands
+
+These old command names still run the new command and warn on stderr. They go
+away in the next release, so change scripts and scheduled jobs now.
+
+| Old name | Use |
+|---|---|
+| `orbit job run` | `orbit run job` |
+| `orbit routine init --install-clock` | `orbit clock install` |
+| `orbit routine init` | `orbit clock install --dry-run` |
+| `orbit clock pause` | `orbit clock disable` |
+| `orbit experiment create`, `orbit experiment delete` | `orbit experiment add`, `orbit experiment remove` |
+| `orbit auto-task delete` | `orbit auto-task remove` |
+| `orbit auto-task toggle <name> on`, `orbit auto-task toggle <name> off` | `orbit auto-task enable <name>`, `orbit auto-task disable <name>` |
+| `orbit agents` | `orbit agent` |
+| `orbit log tail` | `orbit log` |
 
 ### Workspace-agent corpus
 

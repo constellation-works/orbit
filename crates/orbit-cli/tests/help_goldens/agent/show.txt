@@ -1,6 +1,6 @@
 Show one row's terms and the tasks behind each count
 
-Usage: orbit agents show [OPTIONS] --role <ROLE> --crew <CREW>
+Usage: orbit agent show [OPTIONS] --role <ROLE> --crew <CREW>
 
 Options:
       --role <ROLE>      Agent role to score [values: implementers, reviewers, pilots]

@@ -2,7 +2,7 @@
 """Offline decision-tree report suggesting crew performance types.
 
 Reads the per-task implementer export produced by
-``orbit agents scorecard --role implementers --per-task --json``
+``orbit agent scorecard --role implementers --per-task --json``
 (from a file argument or stdin), fits a shallow hand-rolled
 variance-reduction regression tree per group, and prints candidate
 type definitions for an operator to accept or ignore.

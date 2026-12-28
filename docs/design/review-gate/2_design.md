@@ -66,7 +66,7 @@ the list's validation and claim behavior.
 
 After-landing review is carried out by the workspace's shipped
 `delivery-code-review` delivery auto-task [ORB-13896], switched with
-`orbit auto-task toggle delivery-code-review on|off`. While enabled it freezes
+`orbit auto-task enable|disable delivery-code-review`. While enabled it freezes
 landed base-branch deliveries into batches and mints one review task per batch
 at its threshold or maximum wait. When `review_crew` is set, each review task the
 consumer mints carries that crew; a pool first drops members whose executor
@@ -103,7 +103,7 @@ before-PR or before-landing review switched on without a resolvable
 deprecated: they are translated on load with a warning naming each key, and a
 later release makes them errors. `before-pr` sets `review.timing = "before_pr"`;
 `none` sets it `off`; `after-landing` turns neither on, because the consumer's
-own `enabled` flag (`orbit auto-task toggle`) is the only switch. `orbit
+own `enabled` flag (`orbit auto-task enable|disable`) is the only switch. `orbit
 auto-task list`/`show` report that flag as `effective_enabled`, which now equals
 `enabled`. A `[review]` table in the same file wins over the deprecated spelling.
 `operation.review_minutes` becomes `review.minutes`. The budget keys
@@ -2270,7 +2270,7 @@ candidate is the handed-off head. External pushes and rebases remain stale.
 - [ORB-12491] — retires epic assembly, the one caller that gated a combined candidate later.
 - [ORB-13890] — closes failed attempts, keys budgets per delivery run lineage, adds gate retry/recovery, tolerant report reading, and the completion re-review.
 - [ORB-13891] — added an implementer rework loop for `changes_required`; retired by [ORB-13989].
-- [ORB-13896] — carries after-landing review as the `delivery-code-review` auto-task, switched with `orbit auto-task toggle`.
+- [ORB-13896] — carries after-landing review as the `delivery-code-review` auto-task, switched with `orbit auto-task enable|disable`.
 - [ORB-13989] — the reviewer fixes its findings as a second commit, comments them, and owner validation reruns on that head; retires the rework loop and repair-cycle budget.
 - [ORB-13992] — splits review into the `review.before_pr` switch and the `delivery-code-review` auto-task flag, makes `review.minutes` the wall-clock limit of one review per candidate, and retires `operation.review_policy` and the reviewer-start budget.
 - [ORB-13990] — the reviewer may change any path the repair requires; settlement and revalidation widen selectors with review provenance instead of downgrading or failing.

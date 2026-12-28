@@ -31,6 +31,7 @@ pub(super) use candidate::{prepare_pr_handoff, rebase_pr_branch};
 pub use checks::verify_refreshed_head_from_base;
 pub use checks::{HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh};
 pub use cleanup::{collect_worktrees, run_worktree_has_reclaim_output};
+pub(crate) use commit::handoff::completed_task_ids_from_input;
 pub(crate) use commit::{
     PUBLISHED_REPLAY_STEPS, published_candidate_matches, require_implementer_no_diff_artifacts,
 };

@@ -1059,7 +1059,7 @@ for line in sys.stdin:
             host.install((ns, "1.0.0"), &plugin, "--enable --grant unsandboxed");
         }
 
-        let ran = host.run(&words("job run graph_refresh_pipeline --wait --json"), &[]);
+        let ran = host.run(&words("run job graph_refresh_pipeline --wait --json"), &[]);
         assert!(ran.status.success(), "{}", text(&ran));
         assert_eq!(
             host.calls(),
@@ -1067,7 +1067,7 @@ for line in sys.stdin:
             "granted program ran"
         );
 
-        let refused = host.run(&words("job run ghost_refresh_pipeline --wait --json"), &[]);
+        let refused = host.run(&words("run job ghost_refresh_pipeline --wait --json"), &[]);
         let printed = text(&refused);
         assert!(!refused.status.success(), "{printed}");
         let run_id = serde_json::from_slice::<Value>(&refused.stdout)
