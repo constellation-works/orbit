@@ -224,7 +224,7 @@ The scorecard classifies historical tasks with the current list at scan time, so
 |---|---|---|
 | `workflow.distributed_completion` | `review` | How far this owner takes an accepted distributed-drain handoff. |
 
-- `review` waits for an operator's **Approve handoff**.
+- `review` waits for an operator's **Approve for landing**.
 - `done` authorizes the handoff on acceptance and lands it through `task_landing_pipeline`. The owner rechecks this key before the merge.
 
 Under `done`, the owner's [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rules can still hold a risky candidate in `review`.
