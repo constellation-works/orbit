@@ -236,9 +236,11 @@ When the forge reports no workflow run, completion re-requests hosted checks onc
 
 When none has started five minutes after the request, the run holds: the task stays in review and no repair attempt is spent. One re-trigger is allowed per pull request head, so a later completion attempt on the same head holds without asking again.
 
+An unreadable re-trigger record is not this hold. Completion reads the task history for earlier re-triggers on the first poll that finds the head with no workflow run, before the five-minute wait starts. A `pr_checks_retrigger_requested` entry with neither a typed decision nor a readable JSON note fails completion with a store error that names the event and the entry's timestamp. That error does not hold the run as `delivery_check_runs_absent`: no re-trigger is requested, the forge receives no mutation, and no repair is spent. The lookup covers every pull request head on the owning tasks, so a later completion that reaches the absence path fails the same way while the entry stays in the history. A new head that also reports no run hits the same error, so pushing one does not clear it. Do not edit the task history to get past it. Starting the required checks on the head lets completion take its normal wait, because the lookup runs only while the head reports no workflow run.
+
 An auto-fix pass hands the hold back to completion once the published head, or a head produced by an Orbit-audited clean base refresh of it, reports a required check run or the forge positively confirms the base branch configures no required status checks (neither classic branch protection nor rulesets require checks); until then — including when required-check policy is missing or unreadable — the pass lists it under this code and spends no hand-back.
 
-If no check run appears, confirm the forge runs workflows for the repository, then start the required checks on that head by hand or push a new head.
+If no check run appears, confirm the forge runs workflows for the repository, then start the required checks on that head by hand or push a new head. When completion instead fails with the store error for an unreadable re-trigger record, a new head does not clear it; see the paragraph above.
 
 ### `delivery_source_repair_decision`
 
