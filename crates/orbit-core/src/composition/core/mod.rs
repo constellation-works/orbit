@@ -143,14 +143,15 @@ fn for_session(layers: Arc<Layers>, session: Session) -> Core {
     if !core.caller.is_dashboard_operator() || !core.base().actor().is_unidentified() {
         return core;
     }
+    // `unidentified` always carries an OS user: a process without one resolves
+    // to `unknown` and names nobody here either.
+    let Some(user) = core.base().actor().os_user() else {
+        return core;
+    };
+    let person = ActorIdentity::human(format!("human:{user}"));
     // A workspace that does not open reports that where the request uses it.
     let Ok(run) = core.run() else { return core };
-    let label = core
-        .base()
-        .actor()
-        .os_user()
-        .map_or_else(|| "operator".to_string(), |user| format!("human:{user}"));
-    let named = with_actor(run.clone(), ActorIdentity::human(label));
+    let named = with_actor(run.clone(), person);
     Core {
         layers: Arc::new(Layers::Ready(named)),
         caller: core.caller,

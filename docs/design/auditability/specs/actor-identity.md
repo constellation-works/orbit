@@ -123,7 +123,8 @@ One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/s
 - **Writes.** A pilot admission decision or a post-deploy result that would be stored under a label that names no person is refused, with the way to give a name, and nothing is stored. Operator authority still comes from the caller's capabilities; the label only decides whether the record can be read.
 - **Replay and triage.** Hold replay, pilot-warning triage and the post-deploy readers apply the same rule, so a stored decision either releases its hold everywhere or nowhere.
 - **Stored creators.** A resident does not archive a task whose creator is `program:<name>`: a person's `ORBIT_ACTOR=program:<name>` once counted as that person's, and the record does not say which rule wrote it.
-- **Headless dashboard.** A request over an operator session on a server with no terminal and no name records `human:<user>` (or `operator` with no OS user) on every dashboard write. A request without operator capability stays `unidentified`.
+- **Headless dashboard.** A request over an operator session on a server with no terminal and no name records `human:<user>`. A request without operator capability stays `unidentified`.
+- **Headless dashboard with no OS user.** Such a server resolves to `unknown`, and an operator session does not name it. There a write under that name that needs a person is refused, and `ORBIT_ACTOR` on the server is the way out. Resident and seat controls still record, as `unknown` with `human_actor` false. The comment form signs with its own author.
 
 Checks that ask only whether someone other than automation acted, such as recovery's look for a later operator touch, count `unidentified` as such an act, which stops the automated step.
 

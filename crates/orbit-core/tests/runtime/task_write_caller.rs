@@ -1023,6 +1023,29 @@ fn a_decision_by_nobody_named_leaves_the_hold_with_triage() {
     assert_ne!(triage["reason"], json!("operator_decided"), "{triage}");
 }
 
+/// A dashboard server with no terminal, name or OS user resolves to `unknown`,
+/// which names nobody. A press that would store an operator's decision under it
+/// is refused with the way to give a name, and nothing is stored [ORB-42808].
+fn a_headless_dashboard_with_no_os_user_refuses_a_decision() {
+    let fixture = Fixture::new();
+    let id = fixture.operator_validation_hold();
+    let before = fixture.read(&id);
+    let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+    let nothing = Env::from_vars(std::iter::empty::<(String, String)>());
+    let server = with_runtime_env(fixture.runtime.clone(), nothing);
+    assert_eq!(server.base().actor().label, "unknown");
+
+    let fields = json!({"id": id, "acceptance_criteria": ["The unit tests pass."]});
+    let session = Session::new(true);
+    let refused = dashboard(server, session, &id, UPDATE, fields, None).unwrap_err();
+
+    assert!(refused.contains("ORBIT_ACTOR"), "{refused}");
+    let after = fixture.read(&id);
+    assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
+    let after = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+    assert_eq!(after.len(), history.len(), "{after:?}");
+}
+
 /// A tag listed in `workflow.approval_hold_tags` holds a proposal for a
 /// person, so nobody else takes it off, whether the write only changes tags or
 /// also starts the task. Adding one stays open, and neither a task past
@@ -1122,5 +1145,6 @@ scenario_table!(
     the_commands_options_are_taken_only_from_the_command,
     a_forced_status_and_a_discarded_candidate_need_an_operator,
     a_decision_by_nobody_named_leaves_the_hold_with_triage,
+    a_headless_dashboard_with_no_os_user_refuses_a_decision,
     an_operator_without_a_name_is_refused_a_record_no_reader_accepts,
 );
