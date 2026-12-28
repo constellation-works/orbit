@@ -327,24 +327,7 @@ fn write_revoked_handoff_settlement_checked(
         revoked,
         landing,
         ClaimInvocation::trusted_operator(id.to_string(), revoked.claim_id.clone(), history_actor),
-    )
-    .map_err(|error| {
-        let message = error.to_string();
-        if message.contains("external merge does not verify the accepted handoff") {
-            SweepMergeError::refused_with_error(
-                MergeSettlementRefusal {
-                    code: MergeSettlementRefusalCode::UnverifiedMergedHead,
-                    pull_request: number,
-                    head_sha: landing.head_sha.clone(),
-                    merge_commit: Some(landing.merge_commit.clone()),
-                    reason: message,
-                },
-                error,
-            )
-        } else {
-            SweepMergeError::other(error)
-        }
-    })?;
+    )?;
     let evidence = stopped_handoff_evidence(rt, observed, revoked, landing)?;
     task::mutate_execution_claim_guarded(
         rt.host(),

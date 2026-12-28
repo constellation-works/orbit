@@ -112,7 +112,9 @@ pub use executor::automation::vcs::{
     undelivered_dependency_for_admission, validate_claim_new_paths, verify_claimed_known_red,
     verify_claimed_known_red_base, verify_refreshed_head_from_base,
 };
-pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refresh};
+pub use executor::automation::vcs::{
+    HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
+};
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
 pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,

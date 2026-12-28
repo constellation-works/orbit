@@ -41,8 +41,12 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
         );
     }
     let observed = revision(process_env, workspace_path, &accepted.commit).map_err(|error| {
+        let detail = match error {
+            OrbitError::Execution(detail) => detail,
+            other => other.to_string(),
+        };
         OrbitError::Execution(format!(
-            "{context}: {label} commit {} is not readable in the owner checkout: {error}",
+            "{context}: {label} commit {} is not readable in the owner checkout: {detail}",
             accepted.commit
         ))
     })?;
@@ -105,7 +109,7 @@ pub fn verify_handoff_pull_request_head(
     workspace: &Path,
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
-) -> Result<(), OrbitError> {
+) -> Result<(), checks::HandoffHeadVerificationError> {
     checks::verify_published_base_update(process_env, workspace, candidate, status)?;
     observe_accepted_revision(
         process_env,

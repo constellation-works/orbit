@@ -2,7 +2,7 @@
 //! and the evidence its unmet-criteria report owes on that verified merge.
 
 use orbit_common::OrbitError;
-use orbit_engine::PullRequestStatus;
+use orbit_engine::{HandoffHeadVerificationError, PullRequestStatus};
 use orbit_store::contract::{ClaimInvocation, HandoffObservation};
 use orbit_types::task::Task;
 use orbit_types::workflow::handoff::HandoffCandidate;
@@ -27,7 +27,7 @@ pub(super) fn verify_merged_handoff(
     rt: &Run,
     candidate: &HandoffCandidate,
     landing: &MergedPullRequest,
-) -> Result<(), OrbitError> {
+) -> Result<(), HandoffHeadVerificationError> {
     let status = PullRequestStatus::from_status_response(&json!({"pull_request":{
         "number":landing.pull.number,
         "url":format!("https://github.com/{}/pull/{}", candidate.repository, landing.pull.number),
@@ -48,19 +48,37 @@ pub(super) fn external_handoff_settlement_context(
     handoff: &RevokedHandoff,
     landing: &MergedPullRequest,
     context: ClaimInvocation,
-) -> Result<ClaimInvocation, OrbitError> {
+) -> Result<ClaimInvocation, SweepMergeError> {
     let Some(candidate) = &handoff.candidate else {
         return Ok(context);
     };
-    verify_merged_handoff(rt, candidate, landing)
-    .map_err(|error| OrbitError::Execution(format!(
-            "external merge does not verify the accepted handoff: {error}; reconcile_review is required for a merged head with other changes"
-        )))?;
+    if let Err(error) = verify_merged_handoff(rt, candidate, landing) {
+        return Err(match error {
+            HandoffHeadVerificationError::Mismatch(reason) => {
+                let message = format!(
+                    "external merge does not verify the accepted handoff: \
+                     provider base update refused: {reason}; \
+                     reconcile_review is required for a merged head with other changes"
+                );
+                SweepMergeError::refused_with_error(
+                    MergeSettlementRefusal {
+                        code: MergeSettlementRefusalCode::UnverifiedMergedHead,
+                        pull_request: landing.pull.number,
+                        head_sha: landing.head_sha.clone(),
+                        merge_commit: Some(landing.merge_commit.clone()),
+                        reason: message.clone(),
+                    },
+                    OrbitError::InvalidInput(message),
+                )
+            }
+            HandoffHeadVerificationError::Failed(error) => SweepMergeError::other(error),
+        });
+    }
     let (_, accepted) = task::landing_claim(rt.stored(), &handoff.handoff_id)?;
     if accepted.handoff.candidate != *candidate {
-        return Err(OrbitError::Execution(
+        return Err(SweepMergeError::other(OrbitError::Execution(
             "accepted handoff changed during external merge settlement".into(),
-        ));
+        )));
     }
     Ok(context.with_handoff_observation(HandoffObservation {
         candidate: candidate.clone(),

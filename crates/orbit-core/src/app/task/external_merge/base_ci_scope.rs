@@ -6,6 +6,7 @@
 //! commit and names the existing command that accepts the shortfall.
 
 use orbit_common::OrbitError;
+use orbit_engine::HandoffHeadVerificationError;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::UnmetCriteriaReport;
 
@@ -63,13 +64,16 @@ pub(super) fn explain_missing_scope(
     if let Some(candidate) = revoked.and_then(|revoked| revoked.candidate.as_ref())
         && let Err(unverified) = verify_merged_handoff(rt, candidate, landing)
     {
-        return refused(
-            task_id,
-            &format!(
-                "{}: the merge does not verify the accepted handoff: {unverified}",
-                MergeSettlementRefusalCode::UnverifiedMergedHead.as_str()
+        return match unverified {
+            HandoffHeadVerificationError::Mismatch(reason) => refused(
+                task_id,
+                &format!(
+                    "{}: the merge does not verify the accepted handoff: provider base update refused: {reason}",
+                    MergeSettlementRefusalCode::UnverifiedMergedHead.as_str()
+                ),
             ),
-        );
+            HandoffHeadVerificationError::Failed(error) => error,
+        };
     }
     let next = if revoked.is_some() {
         "accept the shortfall with the `orbit task recover-claim` command above".to_string()
