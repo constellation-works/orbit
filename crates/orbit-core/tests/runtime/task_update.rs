@@ -1226,6 +1226,69 @@ fn tool_status_write_to_backlog_records_the_proposal_approval() {
     assert_eq!(last_status_entry(&started).event, "started");
 }
 
+fn mcp_start_rejects_lands_nothing_before_approval_or_history_changes() {
+    use orbit_core::adapter::command::ToolEntryPoint;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+    use serde_json::json;
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Proposed task start".into(),
+            plan: "Implement the proposed task.".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let before = task::get_task(runtime.stored(), &task.id).unwrap();
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &task.id).unwrap();
+    let session = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into_iter().collect(),
+        ..Default::default()
+    };
+
+    let refusal = orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        &runtime,
+        "orbit.task.update",
+        json!({
+            "id": task.id,
+            "status": "in-progress",
+            "lands_nothing": "Work was superseded",
+        }),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session,
+    )
+    .expect_err("a start must not accept a review-close landing waiver");
+    assert!(
+        refusal.to_string().contains("`lands_nothing`")
+            && refusal
+                .to_string()
+                .contains("closing a task in review as done"),
+        "the refusal must name the field and its valid use: {refusal}"
+    );
+    assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
+    assert_eq!(
+        task::get_task_history(runtime.stored(), &task.id).unwrap(),
+        history,
+        "the proposed task must not be approved or started"
+    );
+    assert_eq!(
+        task::get_task_comments(runtime.stored(), &task.id).unwrap(),
+        comments
+    );
+}
+
 fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     use chrono::Utc;
     use orbit_common::ForceOverridableKind;
@@ -1762,6 +1825,11 @@ crate::scenario_table!(
     delete_outside_proposed_or_rejected_carries_the_force_overridable_code,
     run_owned_status_refusal_adapts_recovery_by_caller_class,
     guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found
+);
+
+crate::scenario_table!(
+    mcp_start_landing_waiver_scenarios,
+    mcp_start_rejects_lands_nothing_before_approval_or_history_changes
 );
 
 crate::scenario_table!(

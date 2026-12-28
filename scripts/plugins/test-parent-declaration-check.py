@@ -190,6 +190,15 @@ class ParentLookup(unittest.TestCase):
                     result = run_check(cwd, self.rev, target, parent=parent)
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (expected, "", ""))
 
+    def test_parent_absent_at_an_older_pin_is_present_at_a_newer_one(self):
+        # A predecessor's change shows only at a pin that contains it, never at an older one.
+        older = self.rev
+        newer = commit_tree(self.repo, "src/outer/mod.rs", "// Created by the predecessor.\n")
+        for rev, expected in ((older, ABSENT), (newer, UNWIRED)):
+            with self.subTest(rev=rev):
+                result = run_check(self.repo, rev, "src/outer/child.rs", parent="src/outer/mod.rs")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (expected, "", ""))
+
     def test_invalid_revision_is_a_failed_check(self):
         self.assert_failed("no-such-revision")
 
