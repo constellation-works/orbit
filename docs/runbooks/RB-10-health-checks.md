@@ -163,7 +163,9 @@ Claimed leaves already validate against the validation gates each claim captures
 
 ### `task-relations`
 
-`task-relations` opens the task registry read-only and never creates or migrates it. The warning names each source, relation type and target, and marks edges missing from the generated index. The audit reads canonical bundles, then checks generated relation rows for targets under a locally known task prefix that have no registered bundle. Unregistering a target removes generated rows that point to it while the source bundle keeps its canonical edge, so Doctor can report that edge as missing from the index. A rebuild can index the dangling relation as written; the dangling-target warning remains, but the edge is no longer missing from the index.
+`task-relations` opens the task registry read-only and never creates or migrates it. The warning names each source, relation type and target, and marks edges missing from the generated index. The audit reads canonical bundles, then checks generated relation rows for targets under a locally known task prefix that have no registered bundle.
+
+Unregistering a target removes generated rows that point to it while the source bundle keeps its canonical edge, so Doctor can report that edge as missing from the index. A rebuild can index the dangling relation as written; the dangling-target warning remains, but the edge is no longer missing from the index.
 
 A bundle held mid-write by a live writer is not audited and is marked `audit incomplete`. Doctor warns even when no dangling edge was found. Rerun `orbit doctor` once the writer settles, because the audit never settles its journal. `ok` requires every bundle to be audited.
 
