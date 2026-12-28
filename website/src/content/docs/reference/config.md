@@ -298,6 +298,7 @@ These keys live only in the global file. The rules for them are in
 | `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Linux only. Worker scope `CPUQuota=` as a percentage of one core; `0` sets no limit. |
 | `machine.script_timeout_max_seconds` | **Advanced.** integer · **Default:** `3600`<br>Longest timeout, in seconds, any [script step](/reference/job-scripts/) runs with on this host, even when its grant records more (1–4294967295). |
 | `machine.script_scratch_max_bytes` | **Advanced.** integer · **Default:** `1073741824`<br>Largest scratch directory, in bytes (default 1 GiB), a script step gets on this host, even when its grant records more (at least 1). |
+| `machine.delivery.agent_link` | **Advanced.** bool · **Default:** `false`<br>Let an identified agent session link a hand-built pull request to its task before the merge. Only the operator's own `orbit config set` changes it. |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Completed deliveries needed before a profile is used without fallback. |

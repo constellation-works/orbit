@@ -853,7 +853,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_pr",
                 ParamType::Integer,
-                "Link a manual PR (operator, or a host-admitted agent session); needs delivery_head, no contract, run or artifact edit.",
+                "Gated: link a PR; needs delivery_head.",
                 flag_named("delivery-pr", "NUMBER"),
                 "Link the task's hand-opened pull request; needs `--delivery-head`",
                 Redaction::None,
@@ -869,7 +869,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "delivery_reading",
                 ParamType::String,
-                "With delivery_pr: where the reading of that head stands.",
+                "Reading reference.",
                 flag_named("delivery-reading", "REFERENCE"),
                 "Where the reading of that head stands; recorded, not verified",
                 Redaction::None,
