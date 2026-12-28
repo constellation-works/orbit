@@ -2,6 +2,7 @@
 
 use orbit_common::PrivateVcsFailureClass;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
+use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{
     DeliveryRefusal, HeldFailure, PR_COMPLETION_MUTATION_STARTED_EVENT,
     PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT,
@@ -20,6 +21,7 @@ enum PrList {
     Owner,
     OwnerAfterRecovery,
     Claimed,
+    ClaimedAfterRecovery,
     OtherFailure,
 }
 
@@ -32,6 +34,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                 PrList::Owner,
                 PrList::OwnerAfterRecovery,
                 PrList::Claimed,
+                PrList::ClaimedAfterRecovery,
                 PrList::OtherFailure,
             ] {
                 let (fx, host) = fx_host(sandbox);
@@ -61,7 +64,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     }
                     // The first lookup fails for another reason; the quota
                     // runs out while step recovery works.
-                    PrList::OwnerAfterRecovery => {
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery => {
                         fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
                         *locked(&host.before_scripted) = Some((
                             "test_recovery",
@@ -83,7 +86,10 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     }),
                 );
                 let input = fx.open_input(&fx.candidate, &fx.base_sha);
-                let recovery = matches!(case, PrList::OwnerAfterRecovery);
+                let recovery = matches!(
+                    case,
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery
+                );
                 let mut asset = json!({
                 "schemaVersion":2,"kind":"Job","metadata":{"name":"quota_fixture"},
                 "spec":{"state":"enabled","kind":"workflow","steps":[
@@ -116,7 +122,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                 }
                 let audit = tempfile::tempdir().unwrap();
                 let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
-                let claimed = matches!(case, PrList::Claimed);
+                let claimed = matches!(case, PrList::Claimed | PrList::ClaimedAfterRecovery);
                 let result =
                     github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
                         execute_job_with_resume(
@@ -148,6 +154,20 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     .collect();
                 assert_eq!(pr_open_finished.len(), 1, "{pr_open_finished:?}");
                 let (step_outcome, step_error_code, step_error_message) = pr_open_finished[0];
+                let pr_open_post_recovery: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.kind {
+                        V2AuditEventKind::StepPostRecoveryAttempt {
+                            step_id,
+                            outcome,
+                            error_message,
+                            ..
+                        } if step_id == "pr_open" => {
+                            Some((outcome.as_str(), error_message.as_deref()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
                 let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
                 let comments = host.comments(TASK_ID);
@@ -192,6 +212,28 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                             step_message.contains(&format!("orbit job resume {RUN_ID}")),
                             "{step_message}"
                         );
+                        if recovery {
+                            assert_eq!(pr_open_post_recovery.len(), 1, "{pr_open_post_recovery:?}");
+                            let (post_outcome, post_message) = pr_open_post_recovery[0];
+                            assert_eq!(post_outcome, "held");
+                            let post_message = post_message.expect("held post-recovery message");
+                            assert!(post_message.contains("pr_open"), "{post_message}");
+                            assert!(message.contains("post-recovery attempt held"), "{message}");
+                            assert!(
+                                step_message.contains("post-recovery attempt held"),
+                                "{step_message}"
+                            );
+                            assert!(
+                                message.contains("original error before recovery:"),
+                                "{message}"
+                            );
+                            assert!(message.contains("HTTP 403: forbidden"), "{message}");
+                        } else {
+                            assert!(
+                                pr_open_post_recovery.is_empty(),
+                                "{pr_open_post_recovery:?}"
+                            );
+                        }
                         assert!(!ran("applied_final_recovery"));
                         assert!(!ran("test_final_decision"));
                         assert!(!ran("test_failure"));
@@ -223,6 +265,43 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                             "escalate",
                             "claimed leaf is judged by its owner"
                         );
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                        assert!(
+                            pr_open_post_recovery.is_empty(),
+                            "{pr_open_post_recovery:?}"
+                        );
+                    }
+                    PrList::ClaimedAfterRecovery => {
+                        // A claimed leaf keeps the ordinary error outcome:
+                        // its owner settles the quota refusal.
+                        assert_eq!(pr_open_post_recovery.len(), 1, "{pr_open_post_recovery:?}");
+                        let (post_outcome, post_message) = pr_open_post_recovery[0];
+                        assert_eq!(post_outcome, "error");
+                        let post_message = post_message.expect("post-recovery error message");
+                        assert!(post_message.contains("pr_open"), "{post_message}");
+                        let Err(error @ DispatchError::JobExecution(_)) = &result else {
+                            panic!("expected claimed post-recovery failure: {result:?}");
+                        };
+                        let message = error.to_string();
+                        assert!(message.contains("post-recovery attempt error"), "{message}");
+                        assert!(
+                            message.contains("original error before recovery:"),
+                            "{message}"
+                        );
+                        assert_eq!(step_outcome, "error");
+                        assert_eq!(step_error_code, Some("pipeline_step_failed"));
+                        let step_message = step_error_message.expect("StepFinished message");
+                        assert!(
+                            step_message.contains("post-recovery attempt error"),
+                            "{step_message}"
+                        );
+                        assert_eq!(
+                            host.scripted_input("applied_final_recovery")["decision"],
+                            "escalate",
+                            "claimed leaf is judged by its owner"
+                        );
+                        assert!(ran("test_recovery"));
                         assert!(ran("test_final_decision"));
                         assert!(ran("test_failure"));
                     }
