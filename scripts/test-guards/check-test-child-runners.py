@@ -742,7 +742,8 @@ def cast_type_end(tokens, start, end):
                         break
                     candidate = after
                     continue
-                elif tokens[candidate].kind not in ("ident", "number") and text not in (
+                # Literal const arguments (`Tag<'x'>`, `Tag<b'x'>`) are type-like too.
+                elif tokens[candidate].kind not in ("ident", "number", "char") and text not in (
                     "::", ",", "&", "*", "=", "+", "?", "->", ":"
                 ):
                     break

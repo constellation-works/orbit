@@ -2264,6 +2264,8 @@ qa.main()
                     "for_as_generic_iterator": (reexec, f"for _ in v as &Vec<i32> {{ {name} = {ordinary}; }}"),
                     "match_as_nested_generic_scrutinee": (reexec, f"match p as *const Vec<Option<u8>> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "match_as_const_generic_scrutinee": (reexec, f"match p as *const Array<{{ 1 }}> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_char_const_generic_scrutinee": (reexec, f"match p as *const Tag<'x'> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_byte_const_generic_scrutinee": (reexec, f"match p as *const Tag<b'x'> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
                     "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
                     "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
