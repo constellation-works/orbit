@@ -177,12 +177,18 @@ impl ActorIdentity {
             return Self::unknown();
         }
 
-        tracing::warn!(
-            target: "orbit.core.actor",
-            actor = UNIDENTIFIED_ACTOR_LABEL,
-            os_user = os_user.as_deref(),
-            "no terminal or caller identity resolved; recording unidentified"
-        );
+        // No warn here: actor resolution runs in quiet reads and confined
+        // plugin children, and a log event would create the JSONL feed those
+        // processes must leave untouched. The unidentified label itself is
+        // the record; writes also print the naming note at the CLI surface.
+        if os_user.is_none() {
+            tracing::warn!(
+                target: "orbit.core.actor",
+                actor = UNKNOWN_ACTOR_LABEL,
+                "no actor identity resolved; recording last-resort unknown"
+            );
+            return Self::unknown();
+        }
         Self::unidentified(os_user)
     }
 
