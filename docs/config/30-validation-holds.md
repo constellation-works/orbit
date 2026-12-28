@@ -166,14 +166,14 @@ Read-only PR status, required-checks or merge-capability transport failures afte
 
 A source repair also holds this way when GitHub quota keeps its published PR unread for longer than `pr_open` may [wait for the reset](../runbooks/RB-51-source-repair-recovery-checks.md#waiting-for-github-quota). The pushed head is kept and the PR is not changed. A claimed run releases its task as `transient`.
 
-In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. A local run held at `pr_open` is recovered according to how it was admitted:
+In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints, unless an explicit source repair admitted the run. A local run held at `pr_open` is recovered according to how it was admitted:
 
 - **Adopted owner publication: resumable.** A local run that adopted the branch and pull request an owner run published (its input carries no `__source_repair` admission) resumes with `orbit job resume`. This holds while its task is still `in-progress`, not only in `review`: `pr_promote` runs after `pr_open`, so the task was never promoted. The resume rereads the forge and continues from its checkpoints.
-- **Operator source-repair admission: one attempt.** A run admitted by an explicit operator source repair carries `__source_repair` in its input, and that authority covers one attempt. Generic `orbit job resume` refuses the run before it checks the forge hold, with `operator source-repair authority covers one attempt only; inspect and submit a new explicit recovery request`. Replaying the same `request_key` returns the stopped run and never restarts it. Recover with a fresh explicit request: inspect the run, then submit the binding that inspection returns under a new `request_key`, as [RB-29](../runbooks/RB-29-source-repair-recovery.md#a-published-repair-cancelled-after-it-published-a-new-head) describes. Inspection and the same-head rule in [RB-51](../runbooks/RB-51-source-repair-recovery-checks.md#same-head-reservations) still apply, and inspection refuses a run it cannot prove.
+- **Operator source-repair admission: one attempt.** A run admitted by an explicit operator source repair carries `__source_repair` in its input, and that authority covers one attempt. Generic `orbit job resume` refuses the run before it checks the forge hold, with `operator source-repair authority covers one attempt only; inspect and submit a new explicit recovery request`. Replaying the same `request_key` returns the stopped run and never restarts it. A new inspection does not recover it either: see [An explicit source repair held before `pr_open` succeeded](#an-explicit-source-repair-held-before-pr_open-succeeded).
 
 For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
 
-For a parked task in `blocked`, a requeue is refused while the run is held. Its block decision names **Run** next to **Resume** as the task action. The exact shell command, `orbit job resume <run>`, appears in the decision request's operator detail and the recovery comment's `route:` line; it reads the forge again and readmits the task on the same candidate. An operator source-repair run is refused by this resume, so it takes the source-repair route above. Discarding stays an explicit `--discard-candidate` choice.
+For a parked task in `blocked`, a requeue is refused while the run is held. Its block decision names **Run** next to **Resume** as the task action. The exact shell command, `orbit job resume <run>`, appears in the decision request's operator detail and the recovery comment's `route:` line; it reads the forge again and readmits the task on the same candidate. An operator source-repair run is refused by this resume, as described above. Discarding stays an explicit `--discard-candidate` choice.
 
 The last base read before a merge follows the same rules in completion when a transport error loses it. Exhausted quota there holds at once, without the short retry. The batch pull-request merge (`git_merge` with `strategy: pr_merge`) holds this way for both. After a recorded merge or auto-merge request, a quota failure stays a failure.
 
@@ -182,6 +182,28 @@ The owner's landing also holds this way when GitHub rate-limits its failed-check
 If the task store stays locked while that stop is written, no stop or waiting gate is recorded, so the sweep cannot re-observe the forge. The dispatched attempt remains open until its job is terminal; the owner's landing outbox then opens the next attempt without the waiting-gate probe or retry backoff, and an operator can use **Retry landing** / `orbit task retry-handoff` to retry sooner.
 
 A landing is held this way too when its verdict cannot read the required-check evidence or the base's required-check policy: a transport failure or exhausted GitHub quota there is not a refusal of the candidate. A permission or not-found answer stops the landing with no waiting gate.
+
+#### An explicit source repair held before `pr_open` succeeded
+
+Inspection of a held run needs that run's successful `pr_open` checkpoint. So no explicit repair run that held before one can be inspected for a new attempt.
+
+A repair run that GitHub quota holds at `pr_open` has already pushed its repair to the pull request. Its task stays `in-progress`, bound to that run. No resume or resubmission route continues it:
+
+| Attempt | Result |
+|---|---|
+| Source-repair `inspect` on the held run | Refused: `task status does not allow source repair for this run`. |
+| The same `inspect` after moving the task to `blocked` or `review` | Refused: `source lacks pr_open evidence`. |
+| `inspect` on the older publishing run | Refused. After a cancelled publisher: `newer execution has candidate/publication evidence`. After a successful one: `successful publication is superseded by a newer task binding`. |
+| `orbit job resume <run_id>` | Refused: the authority covers one attempt. |
+| Replaying the same `request_key` | Returns the stopped run. |
+| Source-repair `reconcile` | Not applicable. It covers only a reservation that never admitted a run. |
+
+Do not edit checkpoints or task history to get past these checks. Once the run has stopped, the operator reconciles the pull request in one of two ways:
+
+- **Keep the pushed repair.** Review the pull request and its required checks, merge it on GitHub, then run `orbit task settle-merged <task-id>` in the owning workspace. The task can still be `in-progress`, and the [settlement conditions](../runbooks/RB-33-settle-merged-delivery-prs.md#what-a-task-needs-before-it-settles) apply. Settlement does not compare the merged head with the held run's validation, so your review is what vouches for it.
+- **Start over.** Run `orbit task requeue <task-id> --discard-candidate --reason '<why>'`, which accepts this `in-progress` task. It returns the task to `backlog` and closes its undelivered Orbit pull request. The next run implements fresh, without the pushed repair. If the reply says `discard_closure: incomplete`, close the pull request yourself.
+
+A run that held before it pushed left the published head unchanged. If it also held at or before candidate adoption and left no uncommitted work, inspecting an older publishing run that did not end `success` can set it aside as [superseded](../runbooks/RB-51-source-repair-recovery-checks.md#held-before-producing-source).
 
 ### `delivery_origin_unavailable`
 
@@ -275,7 +297,7 @@ Only fresh `MERGED` evidence matching the published and reviewed candidate, PR, 
 
 The auto-fix base-tip comparison and repair-admission recheck of required checks hold as that code on a read that persists through the provider's bounded retries, with or without that provenance; they get no in-run observation retry, and the next auto-fix pass hands the task back to completion. In particular, `delivery_evidence_stale` text alone does not establish a hold. Completion's ordinary conflict-recovery path also retains its existing failure and repair semantics.
 
-Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, or is parked in `blocked`; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
+Resolve the named refusal before starting a new delivery attempt; generic `orbit job resume` is admitted only for `delivery_forge_observation_unavailable` (when the task stays in review, is parked in `blocked`, or is still `in-progress` on an adopted owner publication held at `pr_open`; never for an operator source-repair run, see [above](#delivery_forge_observation_unavailable)), `delivery_check_evidence_inconclusive`, `delivery_merge_quota_unsent`, `base_chase_exhausted` and a local `review_budget_exhausted` (after a review-reset). The other holds do not enable it.
 
 ## A red base is held, not blocked
 
