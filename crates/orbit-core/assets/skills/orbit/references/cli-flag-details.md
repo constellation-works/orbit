@@ -1,5 +1,19 @@
 # CLI flag details
 
+## Contents
+
+- [Flag details](#flag-details)
+- [Plugin enable grants](#plugin-enable-grants)
+- [Plugin test grants](#plugin-test-grants)
+- [Tool output fields](#tool-output-fields)
+- [NDJSON output for lists](#ndjson-output-for-lists)
+- [Dispatch effort backfill](#dispatch-effort-backfill)
+- [Claimed effort backfill](#claimed-effort-backfill)
+- [Workspace initialization force](#workspace-initialization-force)
+- [Workspace initialization preset](#workspace-initialization-preset)
+- [Decision options](#decision-options)
+- [Task artifact source](#task-artifact-source)
+
 ## Flag details
 
 ### Plugin enable grants
@@ -26,6 +40,17 @@ set. Does not record a host grant.
 For `orbit.task.list`, fields project each task row inside the `{tasks, total, truncated}` envelope, and the envelope's
 own keys stay. Other object output, such as the `orbit.search` response, keeps the named top-level keys of the object
 itself, so `--fields results` keeps the search records.
+
+One task exception constructs a key before filtering, so it is not a filter over keys the tool returned. When an
+ordinary task tool (`orbit.task.show`, `orbit.task.add`, `orbit.task.update` or `orbit.task.reject`) is called with the
+singular `field` alias in its tool input, the tool answers that field's bare value (a scalar, object or array). The
+runner keys that value under the input `field` name before applying `--fields`.
+
+A selection naming that field, alone or in a multi-key list, returns the value whole as a keyed object
+(`field: "status"` with `--fields status,id` returns `{"status": ...}`); a selection not naming it returns `{}`
+(`field: "status"` with `--fields id`); and with no `--fields` the bare value passes through unchanged. The value is
+never relabeled under a selected name it did not project. A `fields` array in the input already answers keyed, so
+`--fields` then filters those keys directly.
 
 Task writes (add/update/reject) return the record without append-heavy `comments` and `history`; naming those fields
 here requests them from the tool. A present `audit_warning` is retained because it reports a committed write whose audit
