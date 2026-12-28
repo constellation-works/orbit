@@ -1203,3 +1203,97 @@ fn a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_a
     assert!(!grants_read(&one, &named), "{one:?}");
     assert!(grants_read(&one, &bytes), "{one:?}");
 }
+
+/// `XDG_CONFIG_HOME` in the child's environment decides where git's tool state
+/// is granted. Relative, it is refused at the boundary entry before any grant
+/// is compiled from it. Absolute, the git state beneath it is granted and the
+/// default `$HOME/.config` is not. Unset, the default is granted.
+#[test]
+fn a_relative_xdg_config_home_is_refused_and_absolute_or_unset_grant_git_state() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let xdg = fixture.host_root().join("xdg");
+    let xdg_git = xdg.join("git/config");
+    let default_git = home.join(".config/git/config");
+    for path in [&xdg_git, &default_git] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create git state");
+        fs::write(path, "GIT_STATE_SENTINEL").expect("write git state");
+    }
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let compile = |xdg_config_home: Option<&str>| {
+        let mut environment = vec![
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("HOME".to_string(), home.display().to_string()),
+        ];
+        if let Some(value) = xdg_config_home {
+            environment.push(("XDG_CONFIG_HOME".to_string(), value.to_string()));
+        }
+        let request = ExecRequest {
+            environment_mode: EnvironmentMode::ClearAndSet(environment),
+            ..fixture_request(&fixture)
+        };
+        linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+    };
+
+    let error = compile(Some("relative/xdg")).expect_err("a relative XDG_CONFIG_HOME is refused");
+    assert!(
+        matches!(error, OrbitError::InvalidInput(_)),
+        "expected InvalidInput for a relative XDG_CONFIG_HOME, got: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("XDG_CONFIG_HOME") && error.to_string().contains("relative/xdg"),
+        "the refusal should name the variable and its value: {error}"
+    );
+
+    let grants = compile(Some(&xdg.display().to_string())).expect("absolute XDG_CONFIG_HOME");
+    assert!(
+        grants_read(&grants, &xdg_git),
+        "git state under an absolute XDG_CONFIG_HOME is granted: {grants:?}"
+    );
+    assert!(
+        !grants_read(&grants, &default_git),
+        "an absolute XDG_CONFIG_HOME replaces the default `$HOME/.config`: {grants:?}"
+    );
+
+    let grants = compile(None).expect("unset XDG_CONFIG_HOME");
+    assert!(
+        grants_read(&grants, &default_git),
+        "an unset XDG_CONFIG_HOME grants git state under `$HOME/.config`: {grants:?}"
+    );
+}
+
+/// The same refusal holds at the spawn entry: a relative value returns an error
+/// and no child is ever started.
+#[test]
+fn a_relative_xdg_config_home_refuses_the_spawn_before_a_child_starts() {
+    if unenforceable() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let request = ExecRequest {
+        environment_mode: EnvironmentMode::ClearAndSet(vec![
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("XDG_CONFIG_HOME".to_string(), "relative/xdg".to_string()),
+        ]),
+        ..fixture_request(&fixture)
+    };
+
+    let error = spawn_under_linux_landlock_boundary(
+        &orbit_common::Env::capture(),
+        &request,
+        &boundary,
+        &[],
+    )
+    .expect_err("a relative XDG_CONFIG_HOME refuses the spawn");
+    assert!(
+        matches!(error, OrbitError::InvalidInput(_)),
+        "expected InvalidInput before any child starts, got: {error:?}"
+    );
+}
