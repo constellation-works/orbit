@@ -512,10 +512,11 @@ the operation does not land, may dangle and is indexed as written. Publication
 restore's preflight runs before it moves or registers anything and covers only
 the bundles it adds: none when it adds none, and never a bundle already in the
 destination, so a missing target on one is not refused. `orbit doctor` lists
-unresolved targets already on disk, whatever their prefix, and reports any bundle
-a live writer held unchecked. An update racing selected-row hydration causes
-one rescan with filter-before-limit semantics. In-flight creation/deletion
-retains the existing list-read tolerance.
+unresolved task relation targets already on disk only under a known prefix (the
+registry's active prefix, or the prefix of a task it holds), and reports any
+bundle a live writer held unchecked. An update racing selected-row hydration
+causes one rescan with filter-before-limit semantics. In-flight
+creation/deletion retains the existing list-read tolerance.
 
 Each page carries the dependency-status projection its rows need: every task
 in the listed workspace plus each relation target the selected envelopes name,
