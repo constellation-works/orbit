@@ -42,6 +42,7 @@ const SELECTION: &[ParamSpec] = &[
             "Period (default: 90d).",
             CliArgKind::flag("window"),
             "Counted period ending now",
+            Redaction::None,
         ),
         "90d",
     ),
@@ -52,6 +53,7 @@ const SELECTION: &[ParamSpec] = &[
             "Min denominator (>=1, default: 15).",
             CliArgKind::flag("min-support"),
             "Smallest denominator a ranked row needs",
+            Redaction::None,
         ),
         "15",
     ),
@@ -62,6 +64,7 @@ const SELECTION: &[ParamSpec] = &[
             "Grouping (default: file).",
             CliArgKind::flag("rollup"),
             "How to group paths",
+            Redaction::None,
         ),
         "file",
     ),
@@ -108,6 +111,7 @@ const REGRESSION_FILTER: &[ParamSpec] = &[
         "Filter regressions by nature (`absent`: unclassified-null).",
         CliArgKind::flag("nature"),
         "Only regressions of this nature",
+        Redaction::None,
     ),
     both(
         "escape",
@@ -115,6 +119,7 @@ const REGRESSION_FILTER: &[ParamSpec] = &[
         "Filter regressions by escape (`absent`: unclassified-null).",
         CliArgKind::flag("escape"),
         "Only regressions that escaped this way",
+        Redaction::None,
     ),
     both(
         "layer",
@@ -122,6 +127,7 @@ const REGRESSION_FILTER: &[ParamSpec] = &[
         "Filter regressions by layer (`workflow.regression_layers`, `other`, `unknown`).",
         CliArgKind::flag("layer"),
         "Only regressions fixed in this layer: a configured name, other or unknown",
+        Redaction::None,
     ),
     both(
         "detected_by",
@@ -129,6 +135,7 @@ const REGRESSION_FILTER: &[ParamSpec] = &[
         "Filter regressions by detector.",
         CliArgKind::flag("detected-by"),
         "Only regressions found this way",
+        Redaction::None,
     ),
 ];
 
@@ -162,6 +169,7 @@ const PATH: &[ParamSpec] = &[path_param(required(both(
     "Key at chosen rollup (file, dir, or crate e.g. `crates/orbit-core/`).",
     CliArgKind::Positional,
     "A ranked key at the chosen rollup: a file, directory or crate path",
+    Redaction::None,
 )))];
 
 const SHOW: OperationSpec<CodebaseVerb> = OperationSpec {
@@ -189,6 +197,7 @@ const RELATED_SELECTION: &[ParamSpec] = &[
             "Landed period (default: 30d).",
             CliArgKind::flag("window"),
             "Landed period ending now",
+            Redaction::None,
         ),
         "30d",
     ),
@@ -199,6 +208,7 @@ const RELATED_SELECTION: &[ParamSpec] = &[
             "Min shared tasks (>=1, default: 15).",
             CliArgKind::flag("min-support"),
             "Minimum shared landed tasks",
+            Redaction::None,
         ),
         "15",
     ),
@@ -209,6 +219,7 @@ const RELATED_SELECTION: &[ParamSpec] = &[
             "Max partners, 1-100 (default: 10).",
             CliArgKind::flag("top"),
             "Maximum related paths (1–100)",
+            Redaction::None,
         ),
         "10",
     ),
@@ -237,6 +248,7 @@ const RELATED_PATH: &[ParamSpec] = &[path_param(required(both(
     "Repository-relative file path.",
     CliArgKind::Positional,
     "A repository-relative file path",
+    Redaction::None,
 )))];
 
 operation_registry! {

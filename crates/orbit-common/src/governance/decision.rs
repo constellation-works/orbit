@@ -25,8 +25,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec,
-    ParamType, RetiredField, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only,
-    operation_registry, required,
+    ParamType, Redaction, RetiredField, ToolOnlyRegistration, UnknownFields, both, free_text,
+    mcp_only, operation_registry, required,
 };
 
 /// The decision noun's shared declaration.
@@ -83,6 +83,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Open by default; all with include_closed.",
         CliArgKind::flag("state"),
         "Only this state, repeatable (default: open)",
+        Redaction::None,
     ),
     both(
         "gate",
@@ -90,6 +91,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Filter by gate.",
         CliArgKind::flag("gate"),
         "Only requests waiting on this gate, repeatable",
+        Redaction::None,
     ),
     both(
         "task_id",
@@ -97,6 +99,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Filter by task.",
         CliArgKind::flag("task"),
         "Only requests on this task",
+        Redaction::None,
     ),
     both(
         "topic",
@@ -104,6 +107,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Exact topic.",
         CliArgKind::flag("topic"),
         "Only requests carrying exactly this topic",
+        Redaction::None,
     ),
     both(
         "include_closed",
@@ -111,6 +115,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Include closed requests.",
         CliArgKind::flag("all"),
         "Include answered, superseded and expired requests",
+        Redaction::None,
     ),
     both(
         "q",
@@ -118,6 +123,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Case-insensitive terms to match.",
         CliArgKind::flag("q"),
         "Only requests whose text or IDs hold every term, ignoring case",
+        Redaction::None,
     ),
     both(
         "projection",
@@ -125,6 +131,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "full (default) or summary.",
         CliArgKind::flag("projection"),
         "Whole records, or one row per request",
+        Redaction::None,
     ),
     both(
         "limit",
@@ -132,6 +139,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "1-200 (default: 50 closed, all open).",
         CliArgKind::flag("limit"),
         "Page size, 1-200 (default: 50 with closed requests, else all open ones)",
+        Redaction::None,
     ),
     both(
         "offset",
@@ -139,6 +147,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         "Rows to skip.",
         CliArgKind::flag("offset"),
         "Matching requests to skip before the page",
+        Redaction::None,
     ),
 ];
 
@@ -169,6 +178,7 @@ const REQUEST_ID: &[ParamSpec] = &[required(both(
     "Decision request ID.",
     CliArgKind::Positional,
     "The decision request id",
+    Redaction::None,
 ))];
 
 const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
@@ -212,6 +222,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         "Task ID (optional when raising acts).",
         CliArgKind::flag("task"),
         "Human-crew task the decision is for; omit when raising acts without one",
+        Redaction::None,
     ),
     both(
         "host",
@@ -219,6 +230,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         "Host name or machine_id.",
         CliArgKind::flag("host"),
         "Host that holds the request and runs its acts: host name or `machine_id`",
+        Redaction::None,
     ),
     required(free_text(both(
         "question",
@@ -226,6 +238,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         "1-2 plain sentences.",
         CliArgKind::flag("question"),
         "The decision needed, in one or two sentences",
+        Redaction::None,
     ))),
     required(both(
         "options",
@@ -233,6 +246,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         "JSON options (2-4, or 1 with acts).",
         CliArgKind::flag("options"),
         "JSON options for the decision request (2-4, or 1 with acts)",
+        Redaction::None,
     )),
     both(
         "topic",
@@ -240,6 +254,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         "Topic/rule ID (1-64 `[A-Za-z0-9._:/-]`).",
         CliArgKind::flag("topic"),
         "Structured topic or corpus rule id",
+        Redaction::None,
     ),
 ];
 
@@ -267,6 +282,7 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
         "checked",
         ParamType::Array,
         "Records a council member opened, as {id, confirmed} objects.",
+        Redaction::None,
     ),
     required(both(
         "answer",
@@ -274,6 +290,7 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
         "The chosen answer id, one of the request's allowed answers.",
         CliArgKind::Positional,
         "The chosen answer id",
+        Redaction::None,
     )),
     free_text(both(
         "note",
@@ -281,6 +298,7 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
         "Evidence or note kept with the answer. A pilot-admission verdict uses it as its evidence.",
         CliArgKind::flag("note"),
         "Evidence or note kept with the answer",
+        Redaction::None,
     )),
 ];
 
@@ -332,6 +350,7 @@ const RULE_REF: &[ParamSpec] = &[required(both(
     "The corpus rule, as `topic/rule` or a rule id that appears in exactly one topic file.",
     CliArgKind::Positional,
     "The corpus rule (`topic/rule` or a unique rule id)",
+    Redaction::None,
 ))];
 
 const AUTO_SETTING: &[ParamSpec] = &[required(both(
@@ -340,6 +359,7 @@ const AUTO_SETTING: &[ParamSpec] = &[required(both(
     "on lets this current rule answer an exact topic match. off clears that opt-in.",
     CliArgKind::Positional,
     "New setting of the rule's auto flag",
+    Redaction::None,
 ))];
 
 const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
@@ -367,6 +387,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The registered decision channel submitting the answer, as `orbit decision channel list` shows it.",
         CliArgKind::flag("channel"),
         "The registered decision channel submitting the answer",
+        Redaction::None,
     )),
     required(both(
         "answer",
@@ -374,6 +395,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The human's chosen answer id, one of the request's allowed answers. An empty answer is refused as unparseable.",
         CliArgKind::Positional,
         "The chosen answer id",
+        Redaction::None,
     )),
     required(both(
         "token",
@@ -381,6 +403,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The per-request single-use token minted for this request under the channel key. Core verifies it; presenting it never reveals it back.",
         CliArgKind::flag("token"),
         "The per-request token for this request",
+        Redaction::None,
     )),
     free_text(both(
         "note",
@@ -388,6 +411,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "Evidence or note kept with the answer. A pilot-admission `evaluated` answer uses it as its evidence and is refused without one.",
         CliArgKind::flag("note"),
         "Evidence or note kept with the answer",
+        Redaction::None,
     )),
     both(
         "sender",
@@ -395,6 +419,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The transport sender the submission presents as evidence. A plugin submission must present one; when the channel has a sender allowlist, the sender must be on it. The operator's own test submission may omit it.",
         CliArgKind::flag("sender"),
         "The transport sender presenting the answer",
+        Redaction::None,
     ),
     both(
         "auth_results",
@@ -402,6 +427,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The raw Authentication-Results header the transport forwards as evidence. A plugin submission must forward one: core requires dkim=pass and spf=pass and refuses on dmarc=fail. The operator's own test submission may omit it.",
         CliArgKind::flag("auth-results"),
         "The Authentication-Results header forwarded as evidence",
+        Redaction::None,
     ),
     both(
         "raw_message",
@@ -409,6 +435,7 @@ const SUBMIT_PARAMS: &[ParamSpec] = &[
         "The raw reply message the transport forwards for core-side DKIM verification, at most 262144 bytes (256 KiB). When present, core verifies the message's DKIM signature itself and refuses when its result contradicts the forwarded verdicts. Required on a channel registered with require_dkim_verification; optional otherwise.",
         CliArgKind::flag("raw-message"),
         "The raw reply message forwarded for core-side DKIM verification",
+        Redaction::None,
     ),
 ];
 
@@ -437,6 +464,7 @@ const DIGEST_PARAMS: &[ParamSpec] = &[required(both(
     "The registered decision channel the digest is for, as `orbit decision channel list` shows it.",
     CliArgKind::flag("channel"),
     "The registered decision channel the digest is for",
+    Redaction::None,
 ))];
 
 const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
@@ -462,6 +490,7 @@ const CHANNEL_NAME: &[ParamSpec] = &[required(both(
     "The decision channel's name on this host, as `orbit decision channel list` shows it.",
     CliArgKind::Positional,
     "The decision channel's name",
+    Redaction::None,
 ))];
 
 const CHANNEL_REGISTER_PARAMS: &[ParamSpec] = &[
@@ -471,6 +500,7 @@ const CHANNEL_REGISTER_PARAMS: &[ParamSpec] = &[
         "The human identity the channel speaks for. Applied answers are written under this label, so it must name a human, not an automation actor.",
         CliArgKind::flag("human"),
         "The human identity the channel speaks for",
+        Redaction::None,
     )),
     required(both(
         "plugin",
@@ -478,6 +508,7 @@ const CHANNEL_REGISTER_PARAMS: &[ParamSpec] = &[
         "The plugin namespace allowed to submit through this channel. The channel key is mirrored to this plugin's `channel_key` secret.",
         CliArgKind::flag("plugin"),
         "The plugin namespace allowed to submit through this channel",
+        Redaction::None,
     )),
     both(
         "allowed_senders",
@@ -485,6 +516,7 @@ const CHANNEL_REGISTER_PARAMS: &[ParamSpec] = &[
         "A transport sender allowed to present answers on this channel. Repeat for several; when any are registered, a submission must present one of them.",
         CliArgKind::flag("allow-sender"),
         "A sender allowed to present answers (repeatable)",
+        Redaction::None,
     ),
     both(
         "require_dkim_verification",
@@ -492,6 +524,7 @@ const CHANNEL_REGISTER_PARAMS: &[ParamSpec] = &[
         "Require core-side DKIM verification on this channel: every submission must forward the raw message and pass core's own DKIM check, or it is refused. Off by default; without it, core verifies a raw message whenever one is forwarded and judges the forwarded verdicts otherwise.",
         CliArgKind::flag("require-dkim-verification"),
         "Require core-side DKIM verification of a forwarded raw message",
+        Redaction::None,
     ),
 ];
 
@@ -589,6 +622,7 @@ const APPLY_TOOL_NAME: &[ParamSpec] = &[required(both(
     "The plugin apply tool, `<ns>.<verb>`, as its plugin's manifest declares it.",
     CliArgKind::Positional,
     "The plugin apply tool, <ns>.<verb>",
+    Redaction::None,
 ))];
 
 const APPLY_TOOL_ALLOW: OperationSpec<DecisionVerb> = OperationSpec {

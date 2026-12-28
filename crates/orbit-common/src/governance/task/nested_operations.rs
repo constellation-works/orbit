@@ -5,8 +5,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use super::aliased_task_id;
 use super::operations::{TaskOperation, TaskVerb};
 use crate::governance::operation::{
-    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, RetiredField,
-    UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
+    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, Redaction,
+    RetiredField, UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
 };
 use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
@@ -34,6 +34,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
             "Task ID.",
             CliArgKind::Positional,
             "Task ID",
+            Redaction::None,
         ))),
         required(aliased(
             both(
@@ -42,6 +43,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                 "Source file inside workspace (write evidence under `.orbit/tmp/`).",
                 CliArgKind::Positional,
                 "Source file inside the workspace, up to 1 MiB",
+                Redaction::None,
             ),
             &["sourcePath", "source-path"],
         )),
@@ -59,6 +61,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Path in the task artifacts (default: the source file name)",
+                Redaction::None,
             ),
             &["artifact_path", "artifactPath"],
         ),
@@ -67,6 +70,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
             ParamType::String,
             CliArgKind::flag("model"),
             "Explicit agent model to persist on the task artifact update",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -111,6 +115,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                 "Task ID.",
                 CliArgKind::Positional,
                 "Task ID that owns the artifact",
+                Redaction::None,
             ))),
             required(aliased(
                 both(
@@ -119,6 +124,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                     "Path from `orbit.task.show` (`field: \"artifacts\"`).",
                     CliArgKind::Positional,
                     "Artifact path, as `orbit task show <ID> --fields artifacts` lists it",
+                    Redaction::None,
                 ),
                 &["artifact_path", "artifactPath"],
             )),
@@ -127,12 +133,14 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
                 ParamType::Path,
                 CliArgKind::flag("out"),
                 "Write the artifact's bytes to this file instead of printing them",
+                Redaction::None,
             ),
         ],
         &[mcp_only(
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         )],
     ],
     at_least_one_of: &[],
@@ -213,6 +221,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "Task whose context surface to reserve (repeatable)",
+                Redaction::None,
             ),
             &["taskIds", "task-ids"],
         ),
@@ -229,12 +238,14 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                 multiple: false,
             },
             "Selector to reserve directly: `file:...` or `dir:...` (repeatable)",
+            Redaction::None,
         ),
         aliased(
             mcp_only(
                 "ttl_seconds",
                 ParamType::UnsignedInteger,
                 "Optional reservation TTL in seconds. Defaults to 1800; max 86400.",
+                Redaction::None,
             ),
             &["ttlSeconds", "ttl-seconds"],
         ),
@@ -251,6 +262,7 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                     multiple: false,
                 },
                 "How long the claim holds, e.g. `45m`; at most 24h",
+                Redaction::None,
             ),
             "30m",
         ),
@@ -284,6 +296,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
                 "Reservation ID to release.",
                 CliArgKind::Positional,
                 "Reservation ID to release (see `orbit task locks list --json`)",
+                Redaction::None,
             ),
             &["reservationId", "reservation-id"],
         )),
@@ -292,6 +305,7 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
             ParamType::Switch,
             CliArgKind::flag("confirm"),
             "Confirm release of the reservation",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
