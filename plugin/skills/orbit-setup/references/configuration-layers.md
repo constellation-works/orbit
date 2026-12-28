@@ -130,7 +130,7 @@ orbit doctor
   The shipped `worktree-gc` and `task-pilot` routines seed enabled; other
   shipped routines seed disabled. Preserve existing enablement choices.
 - **Auto-task deletion remains an opt-out.** An opt-out recorded by `orbit
-  auto-task delete` survives exclusion and widening, so sync leaves that
+  auto-task remove` survives exclusion and widening, so sync leaves that
   default absent. Include it in `seeding.auto_tasks`, then run `orbit
   auto-task restore <name>` to clear the opt-out and restore shipped content
   with the shipped `enabled` value (disabled for every default, including

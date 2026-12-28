@@ -161,6 +161,10 @@ impl CiRerunHold {
                 diagnostic,
             ),
         };
+        let retry = match retry {
+            Ok(CiRerunRecovery::RequiredStop(error)) => return Err(error),
+            other => other,
+        };
         let waited_seconds = budget.waited_seconds;
         let last_poll = budget.last_poll();
         let held_reason: String;
@@ -173,6 +177,7 @@ impl CiRerunHold {
             }
             Ok(CiRerunRecovery::Retried) => CiRerunRecoveryOutcome::Retried,
             Ok(CiRerunRecovery::NotEligible) => CiRerunRecoveryOutcome::NotEligible,
+            Ok(CiRerunRecovery::RequiredStop(_)) => unreachable!("required stop returned above"),
             Ok(CiRerunRecovery::Stopped(reason)) => {
                 CiRerunRecoveryOutcome::Stopped(reason.as_str())
             }

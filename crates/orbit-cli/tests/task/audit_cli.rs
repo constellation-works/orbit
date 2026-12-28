@@ -121,12 +121,12 @@ impl Fixture {
         ])
     }
 
-    fn command_events(&self, command: &str, subcommand: &str) -> Vec<Value> {
+    fn command_events(&self, command: &str, subcommand: Option<&str>) -> Vec<Value> {
         self.json(&["audit", "list", "--json"])
             .as_array()
             .unwrap()
             .iter()
-            .filter(|row| row["command"] == command && row["subcommand"] == subcommand)
+            .filter(|row| row["command"] == command && row["subcommand"].as_str() == subcommand)
             .cloned()
             .collect()
     }
@@ -168,7 +168,7 @@ fn audit_cli_missing_log_records_the_render_failure() {
     // A non-default basename avoids the split operational/agent feed behavior.
     let path = fixture.repo.join("missing-explicit.jsonl");
     let output = fixture
-        .command(&["log", "tail", "--path", path.to_str().unwrap(), "--json"])
+        .command(&["log", "--path", path.to_str().unwrap(), "--json"])
         .timeout(test_env::FIXTURE_STEP_DEADLINE)
         .assert()
         .code(1)
@@ -182,7 +182,7 @@ fn audit_cli_missing_log_records_the_render_failure() {
             .unwrap()
             .contains(path.to_str().unwrap())
     );
-    let rows = fixture.command_events("log", "tail");
+    let rows = fixture.command_events("log", None);
     assert_eq!(rows.len(), 1, "one audit row for the failed invocation");
     assert_eq!(rows[0]["status"], "failure");
     assert_eq!(rows[0]["exit_code"], output.status.code().unwrap());
@@ -212,7 +212,6 @@ fn audit_cli_follow_stream_records_final_outcome_and_elapsed_duration() {
         let mut stderr = tempfile::tempfile().unwrap();
         let mut command = fixture.std_command(&[
             "log",
-            "tail",
             "--path",
             path.to_str().unwrap(),
             "--follow",
@@ -281,7 +280,7 @@ fn audit_cli_follow_stream_records_final_outcome_and_elapsed_duration() {
             Some(if close_pipe { 0 } else { 1 }),
             "{errors}"
         );
-        let rows = fixture.command_events("log", "tail");
+        let rows = fixture.command_events("log", None);
         assert_eq!(rows.len(), 1, "one final row per stream: {rows:?}");
         let row = &rows[0];
         assert_eq!(row["pid"], child.id());
@@ -346,7 +345,7 @@ fn audit_cli_closed_stdout_preserves_the_success_row_for_human_rendering() {
         .unwrap();
     assert!(status.unwrap().success(), "{errors}");
     assert!(errors.is_empty(), "{errors}");
-    let rows = fixture.command_events("task", "list");
+    let rows = fixture.command_events("task", Some("list"));
     assert_eq!(
         rows.len(),
         1,
@@ -886,7 +885,7 @@ fn audit_cli_resolve_is_the_operators_and_settles_only_a_held_call() {
         String::from_utf8_lossy(&blank).contains("--note is required"),
         "a finding needs what the owner checked"
     );
-    let settled = fixture.command_events("audit", "resolve");
+    let settled = fixture.command_events("audit", Some("resolve"));
     assert!(
         settled.iter().all(|row| row["status"] != "success"),
         "no attempt here settled anything: {settled:?}"

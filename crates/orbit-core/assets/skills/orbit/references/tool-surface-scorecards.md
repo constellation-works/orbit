@@ -43,7 +43,7 @@ MCP it is in the `analytics` toolset.
 - **Recorded effort.** Each ranking/detail row includes `effort_breakdown` of
   completed invocations by immutable dispatch crew, model and reasoning effort,
   with counts, linked tasks, duration, tokens and provider-reported cost.
-  The dashboard detail header and `orbit agents show` label that list as
+  The dashboard detail header and `orbit agent show` label that list as
   completed invocations and name each contributing crew, so another effort's
   invocations are not read as the selected row's scored units.
   - A rendered effort is its wire name (`low`, `medium`, `high`, `xhigh`, `max`);
@@ -69,7 +69,7 @@ MCP it is in the `analytics` toolset.
 
 ## CI failures by cause
 
-`orbit_agents_ci_failures` (`orbit agents ci-failures`, `GET /api/agents/ci-failures`)
+`orbit_agents_ci_failures` (`orbit agent ci-failures`, `GET /api/agents/ci-failures`)
 lists the required-check failures the owner's landing recorded on candidate heads: one
 record per head and check with the task, the run that produced the head
 (`producing_run_id`), the check, its error signature and a cause `class`:

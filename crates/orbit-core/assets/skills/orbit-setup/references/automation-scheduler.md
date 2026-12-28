@@ -46,7 +46,7 @@ auto-task panel disables toggle and manual mint, naming the owner machine.
 **1. Install the host clock.**
 
 ```bash
-orbit routine init --install-clock
+orbit clock install
 ```
 
 Installs the per-user OS clock unit running `orbit clock tick` at the configured
@@ -56,7 +56,7 @@ rewrites that identity.
 
 ```bash
 orbit clock status                  # cadence and native manager state
-orbit clock pause|enable            # host-wide, without touching definition state
+orbit clock disable|enable          # host-wide, without touching definition state
 orbit clock set --cadence-seconds 300  # whole-minute cadence, reloads the unit; a paused clock stays paused
 ```
 
@@ -64,7 +64,7 @@ The clock has no login environment. Credentials its runs need (on a Mac,
 `CLAUDE_CODE_OAUTH_TOKEN`) come from the owner-only `~/.orbit/clock.env` the
 install creates; see [macOS](macos.md).
 
-`clock pause` stops scheduled invocation; a manual `orbit clock tick` still
+`clock disable` stops scheduled invocation; a manual `orbit clock tick` still
 works.
 
 A tick has a five-minute cooperative deadline shared by discovery, routine
@@ -170,7 +170,7 @@ on one host:
 |---|---|---|
 | Enabled (the definition) | The routine's versioned `enabled` field in this checkout | `orbit routine enable <name>`, `orbit routine disable <name>` (operator only, audited) |
 | Host-local pause | This host only; unversioned; survives reboots | `orbit routine pause <name>`, `orbit routine resume <name>` |
-| Host clock | Every routine and auto-task this host runs | `orbit clock pause`, `orbit clock enable` (definition state is untouched) |
+| Host clock | Every routine and auto-task this host runs | `orbit clock disable`, `orbit clock enable` (definition state is untouched) |
 
 ```bash
 orbit routine enable <routine-name>   # set enabled: true (operator only)
@@ -183,7 +183,7 @@ orbit clock status                    # clock cadence and whether it is paused
 Verify enablement, pause and clock separately: `orbit routine list` shows
 enabled and paused state and next due time; `orbit routine show <name>` shows
 definition and effective state. An auto-task has its own kill-switch,
-`orbit auto-task toggle <name> on|off` ([Auto-tasks](auto-tasks-authoring.md)).
+`orbit auto-task enable|disable <name>` ([Auto-tasks](auto-tasks-authoring.md)).
 
 ## "Why didn't it fire?"
 
@@ -205,6 +205,6 @@ Check in this order; `orbit routine list` shows all three:
 Otherwise look further out: is this checkout registered as owner
 (`orbit workspace list`), is the clock unit running and unpaused
 (`orbit clock status`), did the tick error
-(`orbit log tail --level warn --since 1h`)? For a fire that started then
+(`orbit log --level warn --since 1h`)? For a fire that started then
 failed, the run is the evidence —
 [run-debugging-triage.md](../../orbit-orchestrate/references/run-debugging-triage.md).

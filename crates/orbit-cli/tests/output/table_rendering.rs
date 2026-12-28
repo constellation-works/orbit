@@ -290,14 +290,14 @@ fn ci_failure_table_keeps_recorded_at_and_json_keeps_the_full_stamp() {
     });
     workspace.seed_tasks(&[seed]);
 
-    let json = document(&workspace, "agents ci-failures --window 500d --json");
+    let json = document(&workspace, "agent ci-failures --window 500d --json");
     let raw = recorded_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     assert_eq!(json["records"][0]["recorded_at"], raw);
     assert_eq!(json["records"][0]["class"], "infrastructure");
 
     let (table, _) = terminal(
         &workspace,
-        "agents ci-failures --window 500d --format table",
+        "agent ci-failures --window 500d --format table",
         "80",
     );
     let row = table
@@ -939,7 +939,7 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
 }
 
 /// Narrow terminals drop per-term counts (then interval and crews) from
-/// `orbit agents scorecard` while keeping every row's model and effort intact
+/// `orbit agent scorecard` while keeping every row's model and effort intact
 /// and distinguishable; plain, JSON and NDJSON retain the full payload.
 #[test]
 fn agents_scorecard_keeps_row_names_visible_at_narrow_terminal_widths() {
@@ -1359,7 +1359,7 @@ fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
         ("run profiles", &["profiles"]),
         ("decision list", &["requests"]),
         ("experiment list", &["experiments"]),
-        ("agents ci-failures", &["records"]),
+        ("agent ci-failures", &["records"]),
         ("resident list", &["mandates", "seats"]),
         ("task locks list", &["by_task", "by_reservation"]),
         ("tool list --role agent", &["tools"]),
@@ -1912,7 +1912,7 @@ fn render_overflow_child() {
 }
 
 /// The scorecard fixture's `(stdout, stderr)` rendered through the production
-/// `agents scorecard` table builder at the requested mode or width.
+/// `agent scorecard` table builder at the requested mode or width.
 fn render_scorecard_fixture(case: &str) -> (String, String) {
     let output = run_child(
         "table_rendering::render_scorecard_child",

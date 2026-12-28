@@ -450,7 +450,7 @@ defaults to `off`. After-landing is a separate switch that ships disabled.
 |---|---|---|---|---|
 | Before-PR (deprecated) | Before Orbit opens the pull request. | Fix the candidate before the PR exists. | `orbit config set review.timing before_pr` | PR creation. Needs the PR delivery route. |
 | Before-landing | After the PR opens, while hosted CI runs. | Fix the PR head; Orbit validates and pushes the fix. | `orbit config set review.timing before_landing` | The merge. Anything but an approval leaves the PR open and the task in `review`. |
-| After-landing | In batches after deliveries land. | File confirmed findings as follow-up bug tasks. | `orbit auto-task toggle delivery-code-review on` | Nothing. |
+| After-landing | In batches after deliveries land. | File confirmed findings as follow-up bug tasks. | `orbit auto-task enable delivery-code-review` | Nothing. |
 
 On a workspace with no config file yet, add `--seed-from-global` to the
 first `orbit config set`. `orbit config show`, `orbit doctor` and the

@@ -1,4 +1,4 @@
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::{
     DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure,
     pr_auto_fix_no_edit_reruns,
@@ -18,6 +18,7 @@ use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, RerunLanding, dependency_base, head_check_evidence,
     request_no_edit_repair_rerun, unmoved_red_base,
 };
+use crate::executor::automation::vcs::operations::process::carry_read_hold;
 use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
 };
@@ -45,6 +46,8 @@ pub(in crate::executor::automation::vcs::delivery) enum CiRerunRecovery {
     Retried,
     /// The failure is not a CI retry. The caller may repair it.
     NotEligible,
+    /// Required-check policy could not authorize recovery.
+    RequiredStop(OrbitError),
     /// The retry budget is spent on stopped jobs or logged infrastructure
     /// failures. The reason names the hold. Do not admit a repair.
     Stopped(String),
@@ -77,8 +80,9 @@ type RequiredFailures = (Vec<(Option<String>, String)>, RequiredChecks);
 /// A refusal of [`required_failures`], with the hold it deserves when the
 /// evidence is inconclusive rather than a verdict on the pull request.
 pub(super) struct RequiredFailuresStop {
-    reason: String,
+    pub(super) reason: String,
     hold: Option<DeliveryRefusal>,
+    cause: Option<Box<OrbitError>>,
 }
 
 impl RequiredFailuresStop {
@@ -86,17 +90,70 @@ impl RequiredFailuresStop {
         Self {
             reason,
             hold: Some(refusal),
+            cause: None,
         }
+    }
+
+    /// Whether the required-check policy itself went unread. No other
+    /// recovery path can answer that, so it ends a completion poll, held
+    /// unless the provider refused the caller's permission or credential. A
+    /// verdict on a policy that was read leaves the caller's own recovery to
+    /// run.
+    pub(super) fn is_unread_policy(&self) -> bool {
+        self.cause.is_some()
     }
 
     /// The stop for `pr_number`: a typed hold when the evidence is
     /// inconclusive, an ordinary stop otherwise.
-    fn into_error(self, pr_number: &str) -> OrbitError {
+    pub(super) fn into_error(self, pr_number: &str) -> OrbitError {
         let error = verdict::stopped(pr_number, &self.reason);
         match self.hold {
+            Some(refusal) if self.cause.is_some() => {
+                let throttle = self
+                    .cause
+                    .as_deref()
+                    .and_then(OrbitError::private_vcs_failure)
+                    .and_then(|failure| failure.read_throttle.as_ref());
+                if throttle
+                    .and_then(|throttle| throttle.local_core_hold.as_ref())
+                    .is_some()
+                {
+                    carry_read_hold(throttle, error, refusal)
+                } else {
+                    verdict::hold_auto_fix_stop(error, refusal)
+                }
+            }
             Some(refusal) => verdict::hold_auto_fix_stop(error, refusal),
             None => error,
         }
+    }
+
+    /// The stop as base evidence: an unread policy ends the poll, anything
+    /// else is evidence this comparison could not gather.
+    fn into_gap(self, pr_number: &str) -> RequiredCheckGap {
+        if self.is_unread_policy() {
+            RequiredCheckGap::Stop(self.into_error(pr_number))
+        } else {
+            RequiredCheckGap::Read(CheckReadGap::Unavailable(self.reason))
+        }
+    }
+}
+
+/// Why the red-base wait gave no answer on this poll.
+pub(in crate::executor::automation::vcs::delivery) enum RedBaseWaitError {
+    Stop(OrbitError),
+    Deferred(Box<DeferredLogRead>),
+}
+
+/// A policy stop or a gap in the later base evidence.
+pub(in crate::executor::automation::vcs::delivery) enum RequiredCheckGap {
+    Stop(OrbitError),
+    Read(CheckReadGap),
+}
+
+impl From<String> for RequiredCheckGap {
+    fn from(reason: String) -> Self {
+        Self::Read(CheckReadGap::Unavailable(reason))
     }
 }
 
@@ -122,7 +179,7 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
     pull: AutoFixPull<'_>,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<(String, Option<PrAutoFixBaseRed>)>, Box<DeferredLogRead>> {
+) -> Result<Option<(String, Option<PrAutoFixBaseRed>)>, RedBaseWaitError> {
     let AutoFixPull {
         auto_fix,
         input,
@@ -153,7 +210,10 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
                 return Ok(None);
             }
         }
-        Err(CheckReadGap::Deferred(deferred)) => return Err(deferred),
+        Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
+            return Err(RedBaseWaitError::Deferred(deferred));
+        }
+        Err(RequiredCheckGap::Stop(error)) => return Err(RedBaseWaitError::Stop(error)),
         _ => {}
     }
     match evaluate_red_base(
@@ -166,16 +226,23 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
         deadline_ms,
     ) {
         Ok(hold) => Ok(hold.map(|reason| (reason, None))),
-        Err(CheckReadGap::Deferred(deferred)) => Err(deferred),
-        Err(CheckReadGap::Unavailable(gap)) => {
-            Ok(recorded_base_red(host, auto_fix, head).then(|| {
-                tracing::warn!(pr_number, head, %gap, "auto-fix kept the recorded base_red hold");
-                (format!(
+        Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
+            Err(RedBaseWaitError::Deferred(deferred))
+        }
+        Err(RequiredCheckGap::Stop(error)) => Err(RedBaseWaitError::Stop(error)),
+        Err(RequiredCheckGap::Read(CheckReadGap::Unavailable(gap))) => Ok(recorded_base_red(
+            host, auto_fix, head,
+        )
+        .then(|| {
+            tracing::warn!(pr_number, head, %gap, "auto-fix kept the recorded base_red hold");
+            (
+                format!(
                     "base_red: head {head} was recorded failing as its base does, and this poll \
                  could not read the base evidence again, so no repair agent runs on this poll"
-                ), None)
-            }))
-        }
+                ),
+                None,
+            )
+        })),
     }
 }
 
@@ -190,10 +257,11 @@ fn evaluate_red_base<H: HostEnvironment + ?Sized>(
     head: &str,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<String>, CheckReadGap> {
+) -> Result<Option<String>, RequiredCheckGap> {
     // [ORB-16416] An optional failure that no job answers would otherwise
     // switch the hold off for a required inherited failure beside it.
-    let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)?;
+    let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
+        .map_err(|stop| stop.into_gap(pr_number))?;
     let base_name =
         input_string_field(input, "base").ok_or_else(|| "the input names no base".to_string())?;
     let workspace = Path::new(workspace_path);
@@ -218,6 +286,7 @@ fn evaluate_red_base<H: HostEnvironment + ?Sized>(
         },
         &failed,
     )
+    .map_err(RequiredCheckGap::Read)
 }
 
 /// Recover CI through the same durable retry planner as claimed landing.
@@ -254,6 +323,9 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
     }
     let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
         Ok(value) => value,
+        Err(stop) if stop.is_unread_policy() => {
+            return Ok(CiRerunRecovery::RequiredStop(stop.into_error(pr_number)));
+        }
         Err(_) => return Ok(CiRerunRecovery::NotEligible),
     };
     let workspace = Path::new(workspace_path);
@@ -378,15 +450,19 @@ pub(in crate::executor::automation::vcs::delivery) fn failed_no_edit_rerun<
     ) else {
         return Ok(None);
     };
-    if !no_edit_repair_recorded(host, auto_fix, pr_number, head)? {
+    let recorded = no_edit_repair_recorded(host, auto_fix, pr_number, head)
+        .map_err(|error| verdict::stopped(pr_number, &error.to_string()))?;
+    if !recorded {
         return Ok(None);
     }
     let failed = checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(None);
     }
-    let Ok((failed, _)) = required_failures(host, workspace_path, pr_number, head, &failed) else {
-        return Ok(None);
+    let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
+        Ok(found) => found,
+        Err(stop) if stop.is_unread_policy() => return Err(stop.into_error(pr_number)),
+        Err(_) => return Ok(None),
     };
     let workspace = Path::new(workspace_path);
     let Ok(PrBase {
@@ -479,7 +555,7 @@ pub(in crate::executor::automation::vcs::delivery) fn repair_failed_checks<
         ));
     };
     let (failed, required) =
-        match classified_required_failures(host, workspace_path, pr_number, head_sha, failed) {
+        match required_failures(host, workspace_path, pr_number, head_sha, failed) {
             Ok(found) => found,
             Err(stop) => return CheckRepair::Ended(stop.into_error(pr_number)),
         };
@@ -607,13 +683,13 @@ pub(in crate::executor::automation::vcs::delivery) fn base_tip_checks<
     status: &PullRequestStatus,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<BaseTipOutcome>, CheckReadGap> {
+) -> Result<Option<BaseTipOutcome>, RequiredCheckGap> {
     let workspace = Path::new(workspace_path);
     let Some(head) = status.head_sha.as_deref() else {
         return Ok(None);
     };
     let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
-        .map_err(CheckReadGap::Unavailable)?;
+        .map_err(|stop| stop.into_gap(pr_number))?;
     let Some(base) = input_string_field(input, "base") else {
         return Ok(None);
     };
@@ -621,6 +697,7 @@ pub(in crate::executor::automation::vcs::delivery) fn base_tip_checks<
         return Ok(None);
     };
     checks::base_tip_check_evidence(host, workspace, head, &branch, &tip, &failed, deadline_ms)
+        .map_err(RequiredCheckGap::Read)
 }
 
 /// The failed checks branch protection requires on `head_sha`. The rollup
@@ -635,24 +712,36 @@ pub(super) fn required_failures<H: HostEnvironment + ?Sized>(
     pr_number: &str,
     head_sha: &str,
     failed: &[(Option<String>, String)],
-) -> Result<RequiredFailures, String> {
-    classified_required_failures(host, workspace_path, pr_number, head_sha, failed)
-        .map_err(|stop| stop.reason)
-}
-
-fn classified_required_failures<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &str,
-    pr_number: &str,
-    head_sha: &str,
-    failed: &[(Option<String>, String)],
 ) -> Result<RequiredFailures, RequiredFailuresStop> {
     let required =
         read_required_checks(host, Path::new(workspace_path), pr_number).map_err(|error| {
-            RequiredFailuresStop::held(
-                DeliveryRefusal::CheckEvidenceInconclusive,
-                format!("its required checks could not be read: {error}"),
-            )
+            let reason = format!("its required checks could not be read: {error}");
+            let hold = match (&error, error.private_vcs_failure()) {
+                (OrbitError::DeliveryRefused { refusal, .. }, _) => Some(*refusal),
+                (_, Some(failure))
+                    if failure.class == PrivateVcsFailureClass::TransientObservation
+                        || failure.read_throttle.is_some() =>
+                {
+                    Some(DeliveryRefusal::ForgeObservationUnavailable)
+                }
+                // The provider refused the caller, which no later read changes.
+                (_, Some(failure))
+                    if matches!(
+                        failure.class,
+                        PrivateVcsFailureClass::Permission | PrivateVcsFailureClass::Credential
+                    ) =>
+                {
+                    None
+                }
+                // An empty, truncated or unparsed answer says nothing about
+                // the pull request [ORB-21412].
+                _ => Some(DeliveryRefusal::CheckEvidenceInconclusive),
+            };
+            RequiredFailuresStop {
+                reason,
+                hold,
+                cause: Some(Box::new(error)),
+            }
         })?;
     if required.reported_head_sha.as_deref() == Some(head_sha) {
         // The forge still reports the pinned head, so there is no evidence of
@@ -755,7 +844,11 @@ fn classified_required_failures<H: HostEnvironment + ?Sized>(
                 )
             }
         };
-        return Err(RequiredFailuresStop { reason, hold: None });
+        return Err(RequiredFailuresStop {
+            reason,
+            hold: None,
+            cause: None,
+        });
     }
     Ok((failed, required))
 }

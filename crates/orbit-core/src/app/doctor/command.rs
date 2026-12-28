@@ -451,14 +451,14 @@ pub(super) fn check(
     }
 }
 
-/// `orbit auto-task toggle <name> off` as its call: the checked toggle,
+/// `orbit auto-task disable <name>` as its call: the checked toggle,
 /// bound to the definition being enabled now.
 pub(super) fn auto_task_off_call(
     runtime: &crate::runtime::Base,
     name: &str,
 ) -> Option<RemediationCall> {
     Some(RemediationCall {
-        command: format!("orbit auto-task toggle {name} off"),
+        command: format!("orbit auto-task disable {name}"),
         tool: "orbit.auto_task".to_string(),
         input: serde_json::json!({
             "action": "update",

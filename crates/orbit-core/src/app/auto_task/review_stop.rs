@@ -71,7 +71,7 @@ pub(crate) fn admit_switch_off(rt: &Run, caller: &Caller, name: &str) -> Result<
     admit(
         rt,
         caller,
-        &format!("An operator switches it off with `orbit auto-task toggle {name} off`."),
+        &format!("An operator switches it off with `orbit auto-task disable {name}`."),
     )
 }
 

@@ -145,7 +145,7 @@ pub(super) fn worker_token_row(facts: &WorkerTokenFacts) -> WorkspaceDoctorResul
             ));
             fixes.push(format!(
                 "Put {OAUTH_TOKEN}=<token from `claude setup-token`> in ~/.orbit/{CLOCK_ENV_FILE_NAME} \
-                 (mode 600; `orbit routine init --install-clock` creates it)."
+                 (mode 600; `orbit clock install` creates it)."
             ));
         }
         ClockCredentials::Mismatched(held) => {

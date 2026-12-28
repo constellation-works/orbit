@@ -326,6 +326,8 @@ A budget entry for a file that is no longer measured fails, so a removed or reti
 - `docs/agents/dashboard-map.md`;
 - the website or the shipped skills.
 
+It takes JavaScript strings from the parser bundled with Node, through [dashboard-js-strings.cjs](../../scripts/docs/dashboard-js-strings.cjs). A missing `node` or a source that does not parse fails the guard.
+
 It reads removed, added and remaining labels by one rule. So a label the dashboard still renders elsewhere is not a removal, and one left only in a comment, a class list or a property name is.
 
 Legitimate keeps go in `scripts/docs/removed-dashboard-labels-allowlist.json`; a `doc` of `*` keeps an ordinary phrase in every document. Its fixtures are in `python3 scripts/ci/test-ci-fast-guards.py RemovedDashboardLabelTests`.

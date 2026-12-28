@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::ClockTickArgs;
+use super::{ClockInstallArgs, ClockTickArgs};
 use crate::command::{CommandOut, Payload};
 use crate::entry::resolved::Resolved;
 use crate::output::common::sink::OutputMode;
@@ -48,7 +48,7 @@ impl ClockCommand {
                 let unit = inspect_clock_unit().ok();
                 Ok(clock_status_payload(&status, unit.as_ref()).into())
             }
-            ClockSubcommand::Pause => {
+            ClockSubcommand::Disable => {
                 let global_root = selected_global_root(root_override, env, resolved)?;
                 let status = set_clock_enabled(&global_root, false)?;
                 let text = format!(
@@ -83,6 +83,9 @@ impl ClockCommand {
                     text,
                 )
                 .into())
+            }
+            ClockSubcommand::Install(args) => {
+                args.execute(&selected_global_root(root_override, env, resolved)?)
             }
             ClockSubcommand::Repair => {
                 super::repair::execute(&selected_global_root(root_override, env, resolved)?)
@@ -122,9 +125,11 @@ pub enum ClockSubcommand {
     /// Show configured cadence and native manager state
     Status,
     /// Disable scheduled ticks; manual `orbit clock tick` remains available
-    Pause,
+    Disable,
     /// Enable scheduled ticks using the configured cadence
     Enable,
+    /// Install and activate the per-user OS clock unit driving `orbit clock tick`
+    Install(ClockInstallArgs),
     /// Rewrite the installed clock unit when it names a missing, moved, or stale program
     Repair,
     /// Persist a whole-minute cadence and reload the installed clock unit

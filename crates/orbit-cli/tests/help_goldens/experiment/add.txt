@@ -1,6 +1,6 @@
 Define a new draft experiment
 
-Usage: orbit experiment create [OPTIONS] <NAME>
+Usage: orbit experiment add [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  A name unique in this workspace

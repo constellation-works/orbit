@@ -45,8 +45,8 @@ refresh. A locally modified copy stays in the catalog until that refresh, and
 the operator's bytes under `.orbit/.retired-managed/` instead of deleting them.
 Initialization
 does not overwrite existing workspace definitions. After-landing review is
-`delivery-code-review`'s own `enabled` flag (`orbit auto-task toggle
-delivery-code-review on|off`) [ORB-13992]; the deprecated
+`delivery-code-review`'s own `enabled` flag (`orbit auto-task enable|disable
+delivery-code-review`) [ORB-13992]; the deprecated
 `operation.review_policy = after-landing` no longer enables it. See the [review
 gate](../../review-gate/2_design.md). The shipped defaults carry a
 `__ORBIT_BASE_BRANCH__` placeholder for `branch`; `orbit workspace init` and

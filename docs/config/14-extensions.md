@@ -55,7 +55,7 @@ Both bounds are fixed. `experiments.max_running` and `experiments.min_delivered_
 
 ## Define, run, and delete experiments
 
-An operator defines a draft with `orbit experiment create` and edits it only while it is a draft. Lifecycle moves go through `start`, `pause`, `resume`, `reweight`, `conclude` and `abandon`.
+An operator defines a draft with `orbit experiment add` and edits it only while it is a draft. Lifecycle moves go through `start`, `pause`, `resume`, `reweight`, `conclude` and `abandon`.
 
 Each change appends an event with its actor, time and reason, listed by `orbit experiment show`. Agents can show and list experiments, but cannot change them.
 
@@ -96,7 +96,7 @@ Fresh admissions apply no concluded treatment. Already admitted owner runs and *
 
 ### Delete a finished experiment
 
-`orbit experiment delete <experiment> --reason <text>` removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It is operator CLI only, and not advertised over MCP.
+`orbit experiment remove <experiment> --reason <text>` removes a draft, concluded or abandoned experiment with its arms, event log and assignment rows. It is operator CLI only, and not advertised over MCP.
 
 | State or history | Allowed? | Why |
 |---|---|---|
@@ -343,7 +343,7 @@ For demoted auto-tasks, see [promotion on proven yield](../design/auto-tasks/1_o
 
 ### Opt-outs and diagnostics
 
-An opt-out recorded with `orbit auto-task delete` survives while `seeding.auto_tasks` leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
+An opt-out recorded with `orbit auto-task remove` survives while `seeding.auto_tasks` leaves that auto-task out. `orbit auto-task restore` refuses a left-out name and names the policy. For routines, a list policy is the durable per-name opt-out.
 
 `orbit workspace show` prints both policies, the defaults they leave out, and the applied preset (JSON fields `seeding` and `preset`). `orbit doctor` does not report a left-out default as missing.
 

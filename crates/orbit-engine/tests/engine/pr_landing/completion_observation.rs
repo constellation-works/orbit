@@ -639,6 +639,178 @@ fn post_rebase_transient_pr_status_and_capabilities_hold() {
     );
 }
 
+#[test]
+fn exhausted_core_after_repair_holds_without_recovery() {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+    isolated(
+        "completion_observation::exhausted_core_after_repair_holds_without_recovery",
+        |sandbox| {
+            for operation in ["rebase", "base_refresh_merge", "merge", "auto_merge"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    open_for_completion(&fx, &host);
+                    seed_completion_mutation(&host, operation, &fx.candidate);
+                    let now = u64::try_from(Utc::now().timestamp()).unwrap();
+                    let reset = now + 300;
+                    fs::write(
+                        fx.forge.join("merge-quota-limit"),
+                        json!({"resources": {
+                            "core": {"limit": 5000, "remaining": 0, "reset": reset},
+                            "graphql": {"limit": 5000, "remaining": 4000, "reset": reset}
+                        }})
+                        .to_string(),
+                    )
+                    .unwrap();
+                    let store = GithubQuotaStore::new(fx.forge.join("quota-held"));
+                    let account =
+                        github_quota::inherited_account_key(&orbit_common::Env::capture());
+                    store.record_throttle(
+                        &GithubQuotaPolicy::default(),
+                        &account,
+                        github_quota::RESOURCE_CORE,
+                        &orbit_common::ProviderReadThrottle {
+                            reset_epoch_seconds: Some(reset),
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    let mut job = job_asset(json!([{
+                        "id": "complete_pr",
+                        "target": "activity:pr_complete",
+                        "default_input": fx.complete_input(),
+                    }]));
+                    job.final_recovery_activity = Some("decide".into());
+                    let mut catalog = V2ActivityCatalog::new();
+                    for (name, action) in [
+                        ("pr_complete", "pr_complete"),
+                        ("decide", "test_final_decision"),
+                    ] {
+                        catalog.insert(
+                            name,
+                            super::auto_fix::pr_landing_fixture_activity(name, action),
+                        );
+                    }
+                    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+                    let (writer, _, _) = build_writer_and_sinks(&row.join("audit"), RUN_ID);
+                    let result = github_quota::with_scoped_guard(
+                        store,
+                        GithubQuotaPolicy::default(),
+                        || {
+                            execute_job_with_resume(
+                                &job,
+                                json!({"task_ids": [TASK_ID], "completion": "done"}),
+                                RUN_ID,
+                                writer.clone(),
+                                &host,
+                                None,
+                            )
+                        },
+                    );
+                    let error = result.unwrap_err();
+                    if operation == "rebase" || operation == "base_refresh_merge" {
+                        let DispatchError::DeliveryRefused {
+                            refusal, message, ..
+                        } = error
+                        else {
+                            panic!("expected hold: {error}")
+                        };
+                        assert_eq!(refusal, DeliveryRefusal::ForgeObservationUnavailable);
+                        let reset_text =
+                            chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                                .unwrap()
+                                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                        assert!(message.contains(&reset_text), "{message}");
+                        assert!(
+                            !writer
+                                .events_snapshot()
+                                .unwrap()
+                                .iter()
+                                .any(|event| matches!(
+                                    event.kind,
+                                    V2AuditEventKind::FinalRecoveryAttempted { .. }
+                                ))
+                        );
+                        assert!(
+                            !locked(&host.scripted_inputs).contains_key("applied_final_recovery")
+                        );
+                    } else {
+                        assert!(
+                            !matches!(
+                                error,
+                                DispatchError::DeliveryRefused {
+                                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                    ..
+                                }
+                            ),
+                            "{error}"
+                        );
+                    }
+                    assert!(fx.merge_requests().is_empty());
+                    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+                });
+            }
+        },
+    );
+}
+
+#[test]
+fn repaired_quota_preserves_watch_only_and_claimed_refusals() {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+    isolated(
+        "completion_observation::repaired_quota_preserves_watch_only_and_claimed_refusals",
+        |sandbox| {
+            for claimed in [false, true] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    open_for_completion(&fx, &host);
+                    seed_completion_mutation(&host, "rebase", &fx.candidate);
+                    let now = u64::try_from(Utc::now().timestamp()).unwrap();
+                    let reset = now + 300;
+                    fs::write(
+                        fx.forge.join("merge-quota-limit"),
+                        json!({"resources": {
+                            "core": {"limit": 5000, "remaining": 0, "reset": reset},
+                            "graphql": {"limit": 5000, "remaining": 4000, "reset": reset}
+                        }})
+                        .to_string(),
+                    )
+                    .unwrap();
+                    let store = GithubQuotaStore::new(fx.forge.join("quota-held"));
+                    store.record_throttle(
+                        &GithubQuotaPolicy::default(),
+                        &github_quota::inherited_account_key(&orbit_common::Env::capture()),
+                        github_quota::RESOURCE_CORE,
+                        &orbit_common::ProviderReadThrottle {
+                            reset_epoch_seconds: Some(reset),
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    let mut input = fx.complete_input();
+                    if claimed {
+                        input["claimed"] = json!(true);
+                    } else {
+                        input["completion"] = json!("review");
+                    }
+                    let error = github_quota::with_scoped_guard(
+                        store,
+                        GithubQuotaPolicy::default(),
+                        || action(&host, "pr_complete", &input),
+                    )
+                    .unwrap_err();
+                    let hold = error
+                        .private_vcs_failure()
+                        .and_then(|failure| failure.read_throttle.as_ref())
+                        .and_then(|throttle| throttle.local_core_hold.as_ref())
+                        .expect("typed core refusal");
+                    assert_eq!(hold.fallback, None);
+                    assert!(fx.merge_requests().is_empty());
+                });
+            }
+        },
+    );
+}
+
 fn plant_configured_policy(fx: &Fixture) {
     fx.script_checks(&["policy"]);
     fx.write_forge(

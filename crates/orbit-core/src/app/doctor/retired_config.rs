@@ -307,7 +307,7 @@ fn prepare_layer<'a>(
     {
         return Err(OrbitError::InvalidInput(format!(
             "cannot automatically remove operation.review_policy = \"after-landing\" from {}: \
-             run `orbit auto-task toggle delivery-code-review on` (or `off` if review should \
+             run `orbit auto-task enable delivery-code-review` (or `disable` if review should \
              stay disabled), set review.timing and review.minutes explicitly as needed, \
              then delete operation.review_policy manually and rerun the repair; \
              no config files were changed",

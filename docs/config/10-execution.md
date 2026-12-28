@@ -165,7 +165,7 @@ A drain, ship or direct job start reports each unset or empty name you added in 
 - The dashboard.
 - Direct job starts through the dashboard, `POST /api/jobs/{id}/run`, `orbit.pipeline.invoke` (explicit `input` and `default_input: true`) and the MCP Control Center.
 
-`orbit run job` / `orbit job run` prints those warnings on stderr instead. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
+`orbit run job` prints those warnings on stderr instead. Names supplied by the process or the file neither warn nor appear as unset on the run. Orbit never prints or records credential values in the warning.
 
 All of them record the names on the run: `Unset env:` in `orbit run show`, `run.env_pass_unset` in JSON, and the dashboard run detail. Built-in defaults are not reported, because `CODEX_HOME` and macOS's `__CF_USER_TEXT_ENCODING` can legitimately be absent.
 
@@ -237,7 +237,7 @@ An explicit worker edit, such as a toolchain `PATH` or removing `ORBIT_ROOT`, wi
 
 ## Clock-started runs
 
-launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit routine init --install-clock` creates when it is absent, comment-only, with mode `0600`. There is no workspace `clock.env`.
+launchd (macOS) or a systemd user timer (Linux) starts `orbit clock tick` with no login environment. The tick reads `~/.orbit/clock.env`, which `orbit clock install` creates when it is absent, comment-only, with mode `0600`. There is no workspace `clock.env`.
 
 ```ini
 # ~/.orbit/clock.env — placeholders; put real values only in the file

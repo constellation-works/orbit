@@ -332,7 +332,7 @@ Two cases refuse before either config file is changed or backed up:
 
 To clear an after-landing refusal:
 
-1. Set the consumer state with `orbit auto-task toggle delivery-code-review on` or `off`.
+1. Set the consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Delete `operation.review_policy` from the file manually, then rerun `orbit doctor --fix-retired-config-keys`.
 
@@ -573,7 +573,7 @@ Point uptime monitoring at `/healthz?detailed=true`.
 
 ## Check the host clock
 
-Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit routine init --install-clock`. Check the native clock unit separately from routine due state:
+Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit clock install`. Check the native clock unit separately from routine due state:
 
 ```sh
 orbit clock status
@@ -629,7 +629,7 @@ A successful `orbit clock tick --json` has the same values as `timing`, in milli
 | `ok` | Unit invokes this binary (canonical path and version match), Linux `orbit-sweep.timer` is enabled and active, or macOS `com.orbit.sweep` is loaded with a fresh sweep log | None |
 | `warning` | Different path with matching `--version`, missing/unrunnable program, stale `orbit sweep` alias, inspection error, disabled/inactive Linux timer, unloaded macOS agent, missing/stale `~/.orbit/logs/sweep.log`, or ticks waiting behind another live binary generation | Run `orbit clock enable` for an unarmed/paused/stale-log clock, or `orbit clock repair` for unit drift |
 | `ERROR` | Unit's program reports a different version (row names unit, both paths and both versions), or upgrade admission refused ticks while breaking-migration processes live | Run `orbit clock repair` (or repoint the package-manager binary), or let blocking Orbit processes finish |
-| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit routine init --install-clock` when needed |
+| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit clock install` when needed |
 
 On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval plus the 300-second tick deadline. While log rotation briefly removes the active file, doctor accepts the newest rotated archive within that window. No prior log or a stale archive still warns.
 
@@ -639,7 +639,7 @@ On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval 
 
 `orbit clock repair` rewrites a unit whose program path, invocation or recovery settings drifted to this binary and re-registers it with `launchd` or `systemd`. It leaves an already-matching unit untouched, never resumes a paused clock (use `orbit clock enable` for that), and exits nonzero if the manager refuses to reload.
 
-A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock pause` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
+A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock disable` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
@@ -655,7 +655,7 @@ A healthy enabled Linux clock has an active timer with a finite next trigger. An
 1. Read the printed diagnostic, then run `orbit clock enable`. It rewrites stale unit files, restarts the timer even if enabled, resumes a paused clock, and verifies schedulability (`orbit clock repair` never resumes).
 2. If post-activation verification fails, inspect the `systemctl --user status` and `journalctl --user` commands named in the error instead of repeating `enable`.
 
-If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock pause` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
+If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock disable` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
 
 ### Fix an unhealthy clock on macOS (`launchd`) and stuck routines
 
@@ -664,7 +664,7 @@ On macOS, `launchd` keeps reporting a loaded agent long after its program breaks
 - the plist's program fails the 3-second version probe (with process-group cleanup);
 - `launchctl print gui/<uid>/com.orbit.sweep` shows a nonzero `last exit code` or `penalty box` under `properties`, or cannot be read.
 
-Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock pause` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
+Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock disable` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
 
 Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records each missed past-grace slot as a skipped fire ([why a slot was skipped](#why-a-routine-slot-was-skipped)). `routine-freshness` warns past 3× an enabled routine's interval.
 

@@ -169,8 +169,8 @@ pub(crate) fn finalize_v2_pipeline_run(
     let live_steps = LiveRunSteps(rt.stored().stores().jobs());
     // Listed by Incidents only once this worker's outcome is the run's.
     let mut deferral = None;
-    // Commented on the run's tasks only once this worker's hold is the run's.
-    let mut pr_open_quota_reset = None;
+    // Commented on the delivery's tasks only once this worker's hold is the run's.
+    let mut pr_open_quota = None;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -351,13 +351,14 @@ pub(crate) fn finalize_v2_pipeline_run(
                     cause:
                         Some(HeldStepCause::PrOpenGraphqlQuota {
                             reset_epoch_seconds,
+                            delivery_task_ids,
                         }),
                     ..
                 } if held.is_some() => {
-                    pr_open_quota_reset = Some(*reset_epoch_seconds);
+                    pr_open_quota = Some((*reset_epoch_seconds, delivery_task_ids));
                     None
                 }
-                OrbitError::DeliveryRefused { cause, .. } if held.is_some() => *cause,
+                OrbitError::DeliveryRefused { cause, .. } if held.is_some() => cause.clone(),
                 _ => None,
             };
             log_best_effort(
@@ -397,8 +398,8 @@ pub(crate) fn finalize_v2_pipeline_run(
     if let Some((held, message)) = deferral {
         record_held_deferral(rt.stored(), run, held, &message);
     }
-    if let Some(reset_epoch_seconds) = pr_open_quota_reset {
-        record_pr_open_quota_hold(rt, &run.run_id, input, reset_epoch_seconds);
+    if let Some((reset_epoch_seconds, delivery_task_ids)) = pr_open_quota {
+        record_pr_open_quota_hold(rt, &run.run_id, delivery_task_ids, reset_epoch_seconds);
     }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);

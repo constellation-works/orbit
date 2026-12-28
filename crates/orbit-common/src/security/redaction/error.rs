@@ -232,8 +232,10 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             message,
             did_you_mean,
             unknown_config_key,
+            unknown_crew,
         } => OrbitError::InvalidInputDiagnostic {
             unknown_config_key,
+            unknown_crew: unknown_crew.map(|name| redact(&name)),
             message: redact(&message),
             did_you_mean: did_you_mean
                 .into_iter()

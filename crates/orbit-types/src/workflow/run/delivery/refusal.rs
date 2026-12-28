@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Why a delivery step was left held, when its refusal does not say enough.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeldStepCause {
     /// Auto-fix stopped before another repair could be admitted.
@@ -11,12 +11,15 @@ pub enum HeldStepCause {
     /// Recovery ran but did not repair the failing head.
     UnrepairedCheckRepair,
     /// The local quota guard refused `pr_open`'s pull request lookup. Carries
-    /// the reset to run finalization. Never stored: a binary that predates it
-    /// could not read the step back.
+    /// the reset and the delivery's tasks to run finalization. Never stored: a
+    /// binary that predates it could not read the step back.
     #[serde(skip)]
     PrOpenGraphqlQuota {
         /// When `graphql` reads may resume, in Unix seconds.
         reset_epoch_seconds: u64,
+        /// The tasks `pr_open` admitted as its delivery, which need not be the
+        /// tasks the job's input names.
+        delivery_task_ids: Vec<String>,
     },
 }
 

@@ -302,9 +302,7 @@ pub(in crate::executor::automation::vcs) fn load_handoff_context<H: RunLifecycle
     })
 }
 
-pub(in crate::executor::automation::vcs) fn completed_task_ids_from_input(
-    input: &Value,
-) -> Option<Vec<String>> {
+pub(crate) fn completed_task_ids_from_input(input: &Value) -> Option<Vec<String>> {
     let ids = input
         .get("completed_task_ids")?
         .as_array()?

@@ -120,7 +120,8 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
             self.budget.observation_budget(),
         ) {
             Ok(reason) => reason,
-            Err(deferred) => {
+            Err(auto_fix::RedBaseWaitError::Stop(error)) => return Err(error),
+            Err(auto_fix::RedBaseWaitError::Deferred(deferred)) => {
                 self.repoll_after_throttled_read(auto_fix, &deferred)?;
                 return Ok(RedBaseStep::Deferred);
             }

@@ -363,9 +363,9 @@ env_vars! {
         "Unset.",
     );
     const ORBIT_LOG_PATH: orbit_log_path = (
-        "Path read by `orbit log tail` and the dashboard.",
+        "Path read by `orbit log` and the dashboard.",
         "The global Orbit JSONL log.",
-        "Overridden by `orbit log tail --path`.",
+        "Overridden by `orbit log --path`.",
     );
     const ORBIT_MANAGED_RUN_CONTEXT: orbit_managed_run_context = (
         "Marks a process launched by the managed dispatcher. Some consumers also require a run or session identity.",

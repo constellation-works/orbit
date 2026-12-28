@@ -57,15 +57,15 @@ claims.
 The host log shows what Orbit's processes were doing around the failure:
 
 ```bash
-orbit log tail --since 30m --level warn --lines 100
-orbit log tail --since 30m --target orbit.policy --lines 100
+orbit log --since 30m --level warn --lines 100
+orbit log --since 30m --target orbit.policy --lines 100
 ```
 
 `--level warn` includes errors. `--target` matches a tracing target prefix.
 The log is host-wide: `--workspace` does not filter it. A short tail is a
 sample, not proof that nothing failed earlier.
 
-These commands print and exit. Add `--follow` to keep watching: `log tail`
+These commands print and exit. Add `--follow` to keep watching: `orbit log`
 runs until Ctrl-C, and `run logs` ends when the run does. Ctrl-C stops the
 watching, not the run.
 
@@ -222,7 +222,7 @@ History is finite. Save evidence before it ages out or you clean up.
   `store-gc` [routine](/how-to/recurring-work/#2-turn-on-routines). Without `--confirm`, `orbit gc audit` only reports what
   it would delete.
 - **Host log archives:** kept for seven days, or less when they exceed their
-  size budget. `log tail` reads the active log, not every archive.
+  size budget. `orbit log` reads the active log, not every archive.
 
 ```bash
 orbit --workspace my-project config get retention.audit_days

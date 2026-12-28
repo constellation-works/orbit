@@ -226,7 +226,7 @@ least 90 days old per model version 9 and later.
 | `orbit attention wait --since <cursor>` | Block until the attention list changes, with no model turn. `--timeout` defaults to `30m`. See [Wait for attention changes](#wait-for-attention-changes). |
 | `orbit audit list\|stats` \| `show <id>` \| `export --output <file>` \| `prune --older-than <duration> --confirm` | Query, export, and prune the audit event log. |
 | `orbit audit resolve <execution_id> --finding <made\|not-made\|partial> --note <text>` | Operator only: settle an unresolved call, or one with an unknown step, with what you found it did. |
-| `orbit log tail` | Print recent lines of the unified Orbit log feed. `-f` follows it. |
+| `orbit log` | Print recent lines of the unified Orbit log feed. `-f` follows it. |
 | `orbit doctor` | Check workspace health: config, database, disk, indexes, locks, and runs. `--problems` prints failures and warnings only; `--fix-*` flags run opt-in repairs. |
 | `orbit doctor providers` | Show each executor's provider CLI, sandbox readiness, and usage limits. |
 | `orbit doctor fs-access <profile> <path>` | Dry-run a path against a [filesystem profile's](/reference/policy-format/) read and modify rules. |
@@ -277,9 +277,9 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 
 | Command | Purpose |
 |---|---|
-| `orbit agents scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
-| `orbit agents show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
-| `orbit agents ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
+| `orbit agent scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
+| `orbit agent show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
+| `orbit agent ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
 | `orbit codebase analytics` \| `show <path>` | Rank risky repository paths, or show one path's place in every ranking with backing tasks. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
 | `orbit codebase related <path>` | List files that usually change alongside one file. |
 
@@ -288,15 +288,15 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 | Command | Purpose |
 |---|---|
 | `orbit clock tick` | Run one scheduler pass: fire due [routines](/concepts/scheduling/#routine) and mint due [auto-tasks](/concepts/scheduling/#auto-task). `--dry-run` fires nothing, but persists checkout validation and opens the scheduler store. |
-| `orbit clock status\|pause\|enable\|repair` \| `set --cadence-seconds <n>` | Inspect and control the [host scheduler clock](/concepts/scheduling/#the-host-scheduler-clock). `repair` rewrites a clock unit that names a missing, moved, or stale program. |
+| `orbit clock install [--dry-run]` | Install the OS clock unit; `--dry-run` only prints this machine's name and ID. |
+| `orbit clock status\|enable\|disable\|repair` \| `set --cadence-seconds <n>` | Inspect and control the [host scheduler clock](/concepts/scheduling/#the-host-scheduler-clock). `repair` rewrites a clock unit that names a missing, moved, or stale program. |
 | `orbit routine list` \| `show <name>` | List routines with their next-due time and last fire, or show one. |
 | `orbit routine enable\|disable\|pause\|resume <name>` | `enable` and `disable` change the versioned definition (operator only); `pause` and `resume` act on this host only. |
 | `orbit routine breaker reset\|bypass <name>` | [Reset or bypass a routine's host-local circuit breaker](/how-to/recurring-work/#recover-a-tripped-routine). |
-| `orbit routine init [--install-clock]` | Read this machine's identity; `--install-clock` also installs the OS clock unit. |
 | `orbit auto-task add --name <name> --title <title>` \| `list` \| `show\|update <name>` | Define and inspect auto-task templates. |
-| `orbit auto-task toggle <name> <on\|off>` | Enable or disable a definition. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-delete) is operator only. |
+| `orbit auto-task enable\|disable <name>` | Enable or disable a definition. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-delete) is operator only. |
 | `orbit auto-task mint <name>` | Mint a task from a definition now, ignoring schedule, dedupe, and `enabled`. |
-| `orbit auto-task delete\|restore <name>` | Delete a definition, or reinstate a deleted shipped default. |
+| `orbit auto-task remove\|restore <name>` | Remove a definition, or reinstate a removed shipped default. |
 | `orbit auto-task recover\|reset <name>` | Preview or apply an [audited repair](/how-to/recurring-work/#repair-a-delivery-triggered-definition) of a delivery-triggered definition. |
 | `orbit automation explain <definition>` | Show what a routine's or auto-task's [condition trigger](/reference/scheduling-yaml/#condition-triggers) matches over live state, writing nothing. |
 | `orbit automation clear-stall <definition> --reason <text>` | Clear a stalled condition on the workspace owner. |
@@ -355,12 +355,12 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit experiment create <name>` \| `update <id>` \| `clone <id> --name <name>` | Define, edit, or copy a draft [experiment](/how-to/experiments/): `--arms <json>`, `--hypothesis`, `--primary-metric`, `--mode shadow\|live`, and more. |
+| `orbit experiment add <name>` \| `update <id>` \| `clone <id> --name <name>` | Define, edit, or copy a draft [experiment](/how-to/experiments/): `--arms <json>`, `--hypothesis`, `--primary-metric`, `--mode shadow\|live`, and more. |
 | `orbit experiment start\|pause\|resume\|reweight\|conclude\|abandon <id>` | Move an experiment through its lifecycle (operator only). `start` needs `experiments.enabled`; `pause`, `reweight`, `conclude`, and `abandon` need `--reason <text>`; `conclude --arm <arm>` records the winner. |
 | `orbit experiment assign <id> --task <task> --arm <arm>` | Force a task into an active arm of a running experiment. |
 | `orbit experiment readout <id>` | Show per-arm outcomes, intervals, and the [verdict](/how-to/experiments/#read-the-readout). |
 | `orbit experiment show <id>` \| `list` | Show one experiment with its arms and event log, or list the workspace's experiments. |
-| `orbit experiment delete <id> --reason <text>` | Delete a finished experiment that never applied a treatment. |
+| `orbit experiment remove <id> --reason <text>` | Remove a finished experiment that never applied a treatment. |
 
 ### Residents
 

@@ -241,10 +241,6 @@ pub(super) fn task_hidden_statuses() -> &'static [TaskStatus] {
     ]
 }
 
-pub(super) fn friction_hidden_statuses() -> &'static [FrictionStatus] {
-    &[FrictionStatus::Triaged, FrictionStatus::Resolved]
-}
-
 pub(super) fn decision_hidden_states() -> &'static [DecisionRequestState] {
     &[
         DecisionRequestState::Open,

@@ -128,7 +128,7 @@ When `delivery_completion_budget_expired` occurs, the pull request may have merg
 - a pushed head that is not the reviewed publication head, or a retained local branch that moved; or
 - a source that is not an exact owner-local single-task execution, or is live, discarded, changed, or lacks an applied requeue.
 
-The refusal message is unchanged and names that next step. A task the run left `in-progress` is blocked under that message; a task in any other status stays as the refusing action left it. The hold does not requeue, discard, or resume.
+The refusal message is unchanged and names that next step. A task the run left `in-progress` is blocked under that message; a task in any other status stays as the refusing action left it. The blocked-task recovery backstop does not act on that block. The hold does not requeue, discard, or resume.
 
 Untrusted publication preservation, a missing operator reservation, a changed remote or pull-request identity, and `source repair refused: local identity missing` still fail the run.
 
@@ -305,7 +305,7 @@ Baseline-red evidence on any other settlement (a failed one, or one with a missi
 
 ## A submitted run outlives its command
 
-`orbit run job <job_id>` / `orbit job run <job_id>` submit the run to a detached worker and return as soon as it is durable [ORB-10801].
+`orbit run job <job_id>` submits the run to a detached worker and returns as soon as it is durable [ORB-10801].
 
 A zero exit means validation, persistence, and worker startup succeeded. It says nothing about the run's eventual outcome, which is why every submission prints the run id and the inspection commands above.
 

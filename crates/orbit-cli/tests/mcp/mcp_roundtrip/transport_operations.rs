@@ -250,7 +250,7 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
     // open-mint one rather than a capability denial.
     let refused = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
         .env("ORBIT_OPERATOR", "1")
-        .args(["auto-task", "delete", "stdio-chore"])
+        .args(["auto-task", "remove", "stdio-chore"])
         .output()
         .unwrap();
     assert!(!refused.status.success(), "{refused:?}");
@@ -262,7 +262,7 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
     orbit_ok(
         McpWorkspace::orbit_command(&workspace.work, &workspace.home)
             .env("ORBIT_OPERATOR", "1")
-            .args(["auto-task", "delete", "stdio-chore", "--force"]),
+            .args(["auto-task", "remove", "stdio-chore", "--force"]),
     );
     assert!(!definition.exists());
     let mut client = workspace.serve_with_args(&["--operator", "--toolset", "automation"]);

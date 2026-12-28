@@ -170,7 +170,7 @@ fn seeded_secrets_stay_out_of_persistence_logs_and_children() {
     )).unwrap();
     fs::write(global.join("resources/jobs/secret_sinks.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: secret_sinks\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: probe\n      spec:\n        type: agent_loop\n        description: Secret output and environment probe\n        instruction: Return the fixture response\n        provider: codex\n        backend: cli\n        wall_clock_timeout_seconds: 10\n").unwrap();
-    let run_output = fixture.run(&["job", "run", "secret_sinks", "--wait", "--json"], None);
+    let run_output = fixture.run(&["run", "job", "secret_sinks", "--wait", "--json"], None);
     let run: Value = serde_json::from_slice(&run_output.stdout).unwrap();
     let run_id = run["run_id"].as_str().unwrap();
     assert!(
@@ -204,7 +204,7 @@ fn seeded_secrets_stay_out_of_persistence_logs_and_children() {
     fs::write(global.join("resources/jobs/secret_sinks_fail.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: secret_sinks_fail\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: probe_fail\n      spec:\n        type: agent_loop\n        description: Failing secret step probe\n        instruction: Return the fixture failure\n        provider: codex\n        backend: cli\n        wall_clock_timeout_seconds: 10\n").unwrap();
     let fail_output = fixture.run(
-        &["job", "run", "secret_sinks_fail", "--wait", "--json"],
+        &["run", "job", "secret_sinks_fail", "--wait", "--json"],
         None,
     );
     let fail_run: Value = serde_json::from_slice(&fail_output.stdout).unwrap_or_else(|_| {

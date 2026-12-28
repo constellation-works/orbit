@@ -1,7 +1,7 @@
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_core::Core;
-use orbit_core::app::run::{Command, JobEntry, exec};
+use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, ResumeSubmissionProfile,
     ResumeSubmissionReceipt, project_job_run,
@@ -51,8 +51,8 @@ pub struct JobRunArgs {
     pub(super) wait: WaitArgs,
 }
 
-impl JobRunArgs {
-    pub(crate) fn submit(self, core: &Core, entry: JobEntry) -> CommandOut {
+impl ExecuteCore for JobRunArgs {
+    fn execute(self, core: &Core) -> CommandOut {
         let input = build_job_run_input(&self.input)?;
         let timeout_seconds = self.wait.timeout_seconds()?;
         // Submission failure — an unknown job, an invalid asset, a worker that
@@ -62,7 +62,6 @@ impl JobRunArgs {
         let result = exec(
             core,
             Command::submit_job(
-                entry,
                 &self.job_id,
                 input,
                 self.binding.as_deref(),

@@ -191,7 +191,7 @@ const CREATE_NAME: &[ParamSpec] = &[required(both(
 
 const CREATE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Create,
-    cli_path: &["create"],
+    cli_path: &["add"],
     tool_name: "orbit.experiment.create",
     tool_description: "Define a new draft experiment (arms, population, primary metric, guardrails, sample rules). Rules and validation: the orbit skill's tool-surface-registry.md reference, section `Experiment tools`.",
     cli_about: "Define a new draft experiment",
@@ -421,10 +421,10 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
 
 const DELETE: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Delete,
-    cli_path: &["delete"],
+    cli_path: &["remove"],
     tool_name: "orbit.experiment.delete",
     tool_description: "Delete a draft, concluded or abandoned experiment (operator CLI only). Refusals and rules: the orbit skill's tool-surface-registry.md reference, section `Experiment tools`.",
-    cli_about: "Delete a finished experiment that never applied a treatment",
+    cli_about: "Remove a finished experiment that never applied a treatment",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[ID, REQUIRED_REASON],

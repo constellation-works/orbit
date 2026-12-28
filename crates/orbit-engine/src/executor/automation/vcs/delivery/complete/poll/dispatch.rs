@@ -314,12 +314,13 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.budget.observation_budget(),
         ) {
             Ok(evidence) => evidence,
-            Err(CheckReadGap::Deferred(deferred)) => {
+            Err(auto_fix::RequiredCheckGap::Stop(error)) => return Err(error),
+            Err(auto_fix::RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
                 self.context()
                     .repoll_after_throttled_read(auto_fix, &deferred)?;
                 return Ok(DispatchFlow::ContinuePoll);
             }
-            Err(CheckReadGap::Unavailable(reason)) => {
+            Err(auto_fix::RequiredCheckGap::Read(CheckReadGap::Unavailable(reason))) => {
                 return Err(hold_auto_fix_stop(
                     stopped(scope.pr_number, &reason),
                     DeliveryRefusal::CheckEvidenceInconclusive,

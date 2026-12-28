@@ -11,6 +11,11 @@ pub enum IdentityError {
         message: String,
         did_you_mean: Vec<String>,
     },
+    #[error("crew '{name}' is not defined in [crews.*]")]
+    UnknownCrew {
+        name: String,
+        did_you_mean: Vec<String>,
+    },
     /// A bare reference to a built-in crew removed from Orbit's default
     /// registry, without a user-defined `[crews.<name>]` table.
     #[error("{}", super::retired_builtin_crew_message(crew, replacement))]
