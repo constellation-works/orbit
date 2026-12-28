@@ -251,6 +251,128 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
 }
 
 #[test]
+fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
+    isolated(
+        "merge_quota::optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it",
+        |sandbox| {
+            // Branch threads see only the process-wide guard, as in production.
+            // This isolated child runs no other test.
+            let env = orbit_common::Env::capture();
+            github_quota::enable_host_guard(&env);
+            let store = GithubQuotaStore::in_data_root(&env).expect("data root");
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            store.record_throttle(
+                &GithubQuotaPolicy::default(),
+                &github_quota::inherited_account_key(&env),
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                now,
+            );
+            let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            // The lookup refusal and the run hold write UTC differently.
+            let reset = reset.trim_end_matches('Z');
+            let resume = format!("orbit job resume {RUN_ID}");
+
+            for sibling_succeeds in [true, false] {
+                let (fx, host) = fx_host(sandbox);
+                if sibling_succeeds {
+                    host.script("sibling", json!({}));
+                } else {
+                    host.fail("sibling", "sibling failed");
+                }
+                let asset = json!({
+                "schemaVersion":2,"kind":"Job","metadata":{"name":"optional_quota_fixture"},
+                "spec":{"state":"enabled","kind":"workflow","steps":[
+                    {"id":"handoff", "parallel":{"join":{"mode":"any"},"branches":[
+                        {"id":"pr_open",
+                         "default_input":fx.open_input(&fx.candidate, &fx.base_sha),
+                         "spec":{"type":"deterministic","action":"pr_open","config":{}}},
+                        {"id":"sibling",
+                         "spec":{"type":"deterministic","action":"sibling","config":{}}}
+                    ]}}
+                ]}});
+                let job = load_job_asset(&asset.to_string()).unwrap().spec;
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result = execute_job_with_resume(
+                    &job,
+                    json!({"task_ids":[TASK_ID]}),
+                    RUN_ID,
+                    writer.clone(),
+                    &host,
+                    None,
+                );
+                let events = writer.events_snapshot().expect("persisted audit events");
+                let finished = |id: &str| {
+                    events
+                        .iter()
+                        .find_map(|event| {
+                            match &event.kind {
+                            orbit_types::workflow::activity_job::V2AuditEventKind::StepFinished {
+                                step_id,
+                                outcome,
+                                error_code,
+                                error_message,
+                                ..
+                            } if step_id == id => Some((
+                                outcome.clone(),
+                                error_code.clone(),
+                                error_message.clone().unwrap_or_default(),
+                            )),
+                            _ => None,
+                        }
+                        })
+                        .unwrap_or_else(|| panic!("`{id}` finished: {events:?}"))
+                };
+
+                let (outcome, code, message) = finished("pr_open");
+                assert_eq!(outcome, "error", "{message}");
+                assert_eq!(code.as_deref(), Some("pipeline_step_failed"), "{message}");
+                assert!(message.contains(reset), "{message}");
+                assert!(!message.contains("is held"), "{message}");
+                assert!(!message.contains("orbit job resume"), "{message}");
+
+                if sibling_succeeds {
+                    assert!(
+                        result.as_ref().is_ok_and(|outcome| outcome.success),
+                        "{result:?}"
+                    );
+                    assert_eq!(finished("handoff").0, "success");
+                    continue;
+                }
+                let Err(
+                    error @ DispatchError::DeliveryRefused {
+                        action, refusal, ..
+                    },
+                ) = &result
+                else {
+                    panic!("expected a held run: {result:?}");
+                };
+                assert_eq!(action, "pr_open");
+                assert_eq!(*refusal, DeliveryRefusal::ForgeObservationUnavailable);
+                let held = error.to_string();
+                assert!(held.contains(reset), "{held}");
+                assert!(held.contains(&resume), "{held}");
+                assert_eq!(
+                    finished("handoff"),
+                    (
+                        "held".to_string(),
+                        Some(refusal.error_code().to_string()),
+                        held
+                    )
+                );
+            }
+        },
+    );
+}
+
+#[test]
 fn local_merge_quota_holds_and_reobserves_before_resending() {
     isolated(
         "merge_quota::local_merge_quota_holds_and_reobserves_before_resending",
