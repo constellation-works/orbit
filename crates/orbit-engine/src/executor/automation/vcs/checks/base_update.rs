@@ -78,12 +78,14 @@ fn wrap_read_error(context: String, error: OrbitError) -> OrbitError {
 }
 
 /// Check `git merge-base --is-ancestor`, distinguishing a proven non-ancestor
-/// (exit 1) from a Git read error or timeout (any other exit status).
+/// (exit 1) from a Git read error or timeout (any other exit status), which
+/// names the unanswered `question`.
 fn is_ancestor_checked(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     ancestor: &str,
     descendant: &str,
+    question: &str,
 ) -> Result<bool, OrbitError> {
     let args = [
         "merge-base",
@@ -92,14 +94,16 @@ fn is_ancestor_checked(
         ancestor,
         descendant,
     ];
-    let outcome = git::git_run(process_env, workspace, &args)?;
+    let unanswered =
+        |error| wrap_read_error(format!("provider base update refused: {question}"), error);
+    let outcome = git::git_run(process_env, workspace, &args).map_err(unanswered)?;
     if outcome.timed_out {
-        return Err(git::git_timeout_error(
+        return Err(unanswered(git::git_timeout_error(
             workspace,
             &args,
             outcome.timeout_ms,
             &outcome.stderr,
-        ));
+        )));
     }
     if outcome.success {
         return Ok(true);
@@ -107,12 +111,12 @@ fn is_ancestor_checked(
     if outcome.exit_code == Some(1) {
         return Ok(false);
     }
-    Err(git::git_failure_error(
+    Err(unanswered(git::git_failure_error(
         workspace,
         &args,
         outcome.exit_code,
         &outcome.stderr,
-    ))
+    )))
 }
 
 /// Run `git merge-tree --write-tree`, distinguishing a merge conflict (exit 1,
@@ -193,7 +197,13 @@ pub(in crate::executor::automation::vcs) fn verified_base_update(
                 "head {current} is not a two-parent base merge of candidate {candidate}"
             )));
         };
-        if !is_ancestor_checked(process_env, workspace, base_side, landing_ref)? {
+        if !is_ancestor_checked(
+            process_env,
+            workspace,
+            base_side,
+            landing_ref,
+            &format!("base parent {base_side} cannot be verified on '{landing_ref}'"),
+        )? {
             return Err(HandoffHeadVerificationError::Mismatch(format!(
                 "head {current} merges {base_side}, which landing ref '{landing_ref}' does not contain"
             )));
@@ -368,7 +378,14 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     } else {
         candidate.landing_branch.clone()
     };
-    if !is_ancestor_checked(process_env, workspace, &candidate.base.commit, &landing_ref)? {
+    let accepted_base = &candidate.base.commit;
+    if !is_ancestor_checked(
+        process_env,
+        workspace,
+        accepted_base,
+        &landing_ref,
+        &format!("accepted base {accepted_base} cannot be verified on '{landing_ref}'"),
+    )? {
         return Err(mismatch("landing base rewound or unrelated".into()));
     }
     if remote {
@@ -397,14 +414,25 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
             .split_whitespace()
             .nth(2)
             .ok_or_else(|| mismatch("base parent unavailable".into()))?;
-        if !is_ancestor_checked(process_env, workspace, &candidate.base.commit, base_side)?
-            || is_ancestor_checked(
-                process_env,
-                workspace,
-                base_side,
-                &candidate.candidate.commit,
-            )?
-        {
+        if !is_ancestor_checked(
+            process_env,
+            workspace,
+            accepted_base,
+            base_side,
+            &format!(
+                "base parent {base_side} cannot be verified to descend from accepted base \
+                 {accepted_base}"
+            ),
+        )? || is_ancestor_checked(
+            process_env,
+            workspace,
+            base_side,
+            &candidate.candidate.commit,
+            &format!(
+                "base parent {base_side} cannot be verified to have advanced past candidate {}",
+                candidate.candidate.commit
+            ),
+        )? {
             return Err(mismatch(
                 "provider base parent is rewound, unrelated or has not advanced".into(),
             ));
@@ -484,14 +512,13 @@ fn merge_delivers_head(
     head: &str,
     landing_ref: &str,
 ) -> Result<String, HandoffHeadVerificationError> {
-    if !is_ancestor_checked(process_env, workspace, merge, landing_ref).map_err(|error| {
-        HandoffHeadVerificationError::Failed(wrap_read_error(
-            format!(
-                "provider base update refused: merge {merge} cannot be verified on '{landing_ref}'"
-            ),
-            error,
-        ))
-    })? {
+    if !is_ancestor_checked(
+        process_env,
+        workspace,
+        merge,
+        landing_ref,
+        &format!("merge {merge} cannot be verified on '{landing_ref}'"),
+    )? {
         return Err(HandoffHeadVerificationError::Mismatch(
             "reported merge is absent from the fetched landing base".into(),
         ));

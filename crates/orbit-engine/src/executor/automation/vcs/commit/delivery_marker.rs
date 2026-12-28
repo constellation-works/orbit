@@ -85,6 +85,18 @@ pub(in crate::executor::automation::vcs) fn commits_matching(
     Ok(parse_owned(&history).1)
 }
 
+/// The newest commit reachable from `scope` whose message delivers task `id`.
+/// Reads local history only.
+pub fn delivery_commit(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    id: &str,
+    scope: &[&str],
+) -> Result<Option<String>, OrbitError> {
+    let commits = commits_matching(process_env, repo_root, id, scope, Some(1))?;
+    Ok(commits.into_iter().next())
+}
+
 /// Search for several known ids in one history walk per batch. Keep each
 /// id's independent grep and ownership test, and keep Git's evidence order.
 pub(in crate::executor::automation::vcs) fn commits_matching_ids(

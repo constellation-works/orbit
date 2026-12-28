@@ -149,6 +149,7 @@ pub(crate) use manual_link::{
     ObservedManualDelivery, ensure_link_update_keeps_its_terms, manual_delivery_link_entry,
     observe_manual_delivery,
 };
+pub(super) use manual_link::{linked_manual_pull_request, pull_request_repository};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };

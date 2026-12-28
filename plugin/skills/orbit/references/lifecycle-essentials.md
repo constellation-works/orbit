@@ -27,9 +27,11 @@ A task assigned to a human crew
 (`[crews.<name>] kind = "human"`) is operator work: the operator's own
 `orbit task update --status` or dashboard status control sets any status from
 `proposed` to `done` with no plan, review, evidence or `--force`, and task
-history records it as a `forced` entry naming the human-crew bypass. Agents and
-MCP stay on the normal lifecycle for that task, and leaving `done` or
-`archived` still needs `--force`.
+history records it as a `forced` entry naming the human-crew bypass.
+
+Agents and MCP stay on the normal lifecycle for that task. Leaving `done` or
+`archived` still needs `--force`; closing from `review` with nothing landed
+needs `--lands-nothing <reason>`.
 
 When you need a person to choose between known options (sign-off, price, policy
 fork), raise `orbit.decision` action `raise` on a human-crew task instead of a

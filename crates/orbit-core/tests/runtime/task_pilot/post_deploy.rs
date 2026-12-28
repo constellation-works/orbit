@@ -991,6 +991,7 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
         "post-deploy: met 2\np95 was 121 ms after repair.",
     )
     .unwrap();
+    crate::external_merge_fixture::land_commit_naming(&workspace.runtime, &task.id);
     attempt_completion(&workspace, &task, boundary).unwrap();
     assert_eq!(show(&workspace, &task)["status"], "done", "{boundary:?}");
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "met");
@@ -1053,6 +1054,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         &task.id,
         TaskUpdateParams {
             status: Some(TaskStatus::Done),
+            lands_nothing: Some("Fixture close".into()),
             ..Default::default()
         },
         None,

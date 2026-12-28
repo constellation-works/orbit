@@ -125,6 +125,14 @@ fn a_handed_off_claim_recovers_to_done_with_its_completion_evidence() {
         ],
     );
 
+    let unlanded = recover(&pair, &claim, "handed_off", TaskStatus::Done, "unlanded")
+        .expect_err("nothing shows a landing")
+        .to_string();
+    assert!(
+        unlanded.contains("recover the claim to `review`") && unlanded.contains("--lands-nothing"),
+        "{unlanded}"
+    );
+    crate::external_merge_fixture::land_commit_naming(&pair.wire.owner, &task);
     let completed = recover(&pair, &claim, "handed_off", TaskStatus::Done, "done").unwrap();
 
     assert_eq!(completed["task_status"], "done", "{completed}");

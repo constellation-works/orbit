@@ -2139,7 +2139,7 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
             ..Default::default()
         };
         assert_refused(
-            task::approve_task_screened(runtime, &held.id, None, None, identity).map(drop),
+            task::approve_task_screened(runtime, &held.id, None, None, None, identity).map(drop),
             "approve",
         );
     }
@@ -2204,6 +2204,7 @@ fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
     let approved = task::approve_task_screened(
         runtime,
         &untagged.id,
+        None,
         None,
         None,
         task::TaskUpdateIdentity {

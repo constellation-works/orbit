@@ -206,9 +206,19 @@ fn apply(
             super::update::comment_from_dashboard(runtime, &id, message, author, operator)
                 .map(ScreenedTaskWrite::from),
         ),
-        DashboardAction::Approve { id, note, comment } => screened(
-            task::approve_task_dashboard_screened(runtime, &id, note, comment, unnamed()),
-        ),
+        DashboardAction::Approve {
+            id,
+            note,
+            comment,
+            lands_nothing,
+        } => screened(task::approve_task_dashboard_screened(
+            runtime,
+            &id,
+            note,
+            comment,
+            lands_nothing,
+            unnamed(),
+        )),
         DashboardAction::Reject { id, note, comment } => screened(
             task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
         ),

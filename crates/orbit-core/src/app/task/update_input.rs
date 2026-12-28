@@ -47,6 +47,8 @@ pub struct TaskUpdateInput {
     pub comment: Option<String>,
     /// Requested target status.
     pub status: Option<TaskStatus>,
+    /// Why the task closes from review as done although nothing landed.
+    pub lands_nothing: Option<String>,
     /// Operator override of the lifecycle table; requires `status`.
     pub force: bool,
     /// Replacement dispatch priority.
@@ -182,6 +184,7 @@ pub(crate) fn assemble_task_update_params(
         upsert_artifacts: tool.upsert_artifacts,
         discard_candidate: tool.discard_candidate,
         manual_delivery: tool.manual_delivery,
+        lands_nothing: input.lands_nothing,
         // Accepting findings is recorded only by the derived decision answer,
         // never from task-update input.
         finding_acceptance: None,

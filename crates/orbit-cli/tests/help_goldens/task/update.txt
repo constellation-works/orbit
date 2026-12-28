@@ -42,6 +42,7 @@ Options:
       --discard-candidate        Drop a failed candidate (operator only); with `--status backlog`
       --delivery-pr <NUMBER>     Link the task's hand-opened pull request; needs `--delivery-head`
       --delivery-head <COMMIT>   Full commit ID of the delivered head; only its merge settles
+      --lands-nothing <REASON>   Reason to close a task in review when nothing landed
       --force                    Apply a refused `--status` (operator only; recorded as `forced`)
       --allow-drop-system-tags   Let a tag replacement drop a system tag (`ci-failure:*`)
       --repilot                  Request one new pilot after updating (operator only)

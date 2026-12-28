@@ -36,6 +36,7 @@ pub(in crate::api) async fn approve_task_action(
             id,
             note: body.note,
             comment: body.comment,
+            lands_nothing: body.lands_nothing,
         },
     )
     .await

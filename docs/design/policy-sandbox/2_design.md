@@ -176,7 +176,7 @@ No grant gives a backend an Orbit store. `orbit_tools` adds read roots only, and
 
 Granted write roots are created before the child spawns, because a rule binds to an inode: a grant naming a directory that does not exist yet would otherwise silently grant nothing. `/dev/null` and the other write-side character devices are always granted, so an ordinary `>/dev/null` in a backend script is not a denial. The full manifest-to-profile mapping, including the macOS half, is in [plugins §4.3](../plugins/2_design.md#43-sandboxing). [ORB-12736]
 
-**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` mixes kernel integration tests with compile-only grant tests. The kernel integration tests spawn real children through `spawn_under_linux_landlock_boundary` against the running kernel (`proc.spawn` does not call it; `proc.spawn` inherits its worker's sandbox — §7.3): an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, a deny_tcp child cannot connect to a live loopback listener, and `/proc/self` and other processes' `/proc/<pid>` entries are withheld while machine-wide `/proc` files stay readable. A standalone truncate outside the write roots is refused. These tests skip when the required ABI is unavailable, except that `a_bounded_child_with_deny_tcp_cannot_connect` asserts that spawning fails closed when the ABI is below `NETWORK_LANDLOCK_ABI`. Kernel-spawned cases also verify that a write root or file does not bypass a read deny or caller read exclusion: only a nested read root strictly inside a `read_denies` entry can re-allow reading, and only when no intervening deny or caller read exclusion covers it. A caller read exclusion is never re-allowed. `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants` spawns a child to check a wildcard caller exclusion against a host tool-state grant.
+**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` mixes kernel integration tests with compile-only grant tests. The kernel integration tests spawn real children through `spawn_under_linux_landlock_boundary` against the running kernel (`proc.spawn` does not call it; `proc.spawn` inherits its worker's sandbox — §7.3): an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, on a supported ABI a deny_tcp child cannot connect to a live loopback listener, and `/proc/self` and other processes' `/proc/<pid>` entries are withheld while machine-wide `/proc` files stay readable. A standalone truncate outside the write roots is refused. `a_bounded_child_with_deny_tcp_cannot_connect` distinguishes three branches: it skips (returns) when `probe_landlock()` reports Landlock unavailable; on a usable probe below `NETWORK_LANDLOCK_ABI` it asserts that spawning fails closed instead of spawning; and only at or above that ABI does it check that the child cannot connect, skipping that connection half when `python3` is not on the child's PATH. The kernel-spawned `a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it` exercises one `read_denies` entry (`state/plugins`) with an empty caller-exclusion vector: its explicitly re-allowed `state/plugins/own` read/write root stays readable, while its denied sibling `state/plugins/other` — a write root with no read re-allow — stays unreadable but writable. That test does not exercise an intervening deny or a caller read exclusion. Those limits are the separate production rule documented on `LandlockBoundary::write` in `crates/orbit-exec/src/linux_landlock/boundary.rs` (a write root stays write-only when another deny stands between the re-allowed read entry and the root, or when a caller exclusion covers it, and a caller exclusion is never re-allowed); the caller-exclusion half is separately exercised by `a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree` and `a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file`, and a write root above a read deny or caller read exclusion, and a write file at a read deny, not bypassing it are exercised by `a_write_root_above_a_read_deny_cannot_read_the_denied_file`, `a_write_root_above_a_caller_read_exclusion_cannot_read_the_excluded_file`, and `a_write_file_at_a_read_deny_cannot_read_that_file`. `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants` spawns a child to check a wildcard caller exclusion against a host tool-state grant.
 
 Other cases in `linux_landlock.rs` only compile grants and assert on their contents or on `OrbitError::InvalidInput`; they neither spawn a child nor skip for an unavailable Landlock ABI. These include `a_read_deny_is_carved_out_of_the_host_tool_state_grants` and the wildcard edge cases `a_wildcard_read_exclusion_through_a_symlink_prefix_is_carved`, `a_linked_wildcard_exclusion_walks_its_resolved_directory_as_a_path`, `a_wildcard_read_exclusion_beneath_a_regular_file_has_no_matches`, `a_wildcard_read_exclusion_beneath_a_symlink_loop_is_refused`, `a_wildcard_read_exclusion_without_slash_before_wildcard_is_refused`, and `a_wildcard_exclusion_covers_backslash_and_non_utf8_names_and_tells_siblings_apart`.
 
@@ -616,13 +616,25 @@ not beside the implementations they guard ([T20260509-7]):
   Kernel-spawned cases exercise writes (and a standalone truncate), `/proc`
   isolation, TCP denial, and read-deny/caller-exclusion behavior through
   `spawn_under_linux_landlock_boundary`; they skip when the required ABI is
-  unavailable. `a_bounded_child_with_deny_tcp_cannot_connect` instead asserts
-  that the spawn fails closed below `NETWORK_LANDLOCK_ABI`. The kernel-spawned
+  unavailable. `a_bounded_child_with_deny_tcp_cannot_connect` distinguishes
+  three branches: it returns (skips) when `probe_landlock()` reports
+  Landlock unavailable; on a usable probe below `NETWORK_LANDLOCK_ABI` it
+  asserts that spawning fails closed instead of spawning; and only at or
+  above that ABI does it check the loopback connection, skipping that half
+  when `python3` is not on the child's PATH. The kernel-spawned
   `a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it`
-  confirms that a nested read root can re-allow reading a write root only
-  strictly inside a `read_denies` entry, with no intervening deny or caller
-  read exclusion; a caller read exclusion is never re-allowed. The
-  `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants`
+  exercises one `read_denies` entry (`state/plugins`) with an empty caller
+  exclusion vector: the explicitly re-allowed `state/plugins/own`
+  read/write root stays readable, while its denied sibling
+  `state/plugins/other`, a write root with no read re-allow, stays
+  unreadable but writable. It does not exercise an intervening deny or a
+  caller read exclusion; those limits are the separate production rule
+  documented on `LandlockBoundary::write` in
+  `crates/orbit-exec/src/linux_landlock/boundary.rs`, and the
+  caller-exclusion half is separately exercised by
+  `a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree`
+  and `a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file`.
+  The `a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants`
   case spawns a child to check a wildcard caller exclusion against a host
   tool-state grant.
 

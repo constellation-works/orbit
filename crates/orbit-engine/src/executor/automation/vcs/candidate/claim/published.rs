@@ -27,6 +27,21 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
     label: &str,
     context: &str,
 ) -> Result<SourceRevision, OrbitError> {
+    let observed = read_accepted_revision(process_env, workspace_path, accepted, label, context)?;
+    match tree_difference(&observed, accepted, label, context) {
+        Some(difference) => Err(OrbitError::Execution(difference)),
+        None => Ok(observed),
+    }
+}
+
+/// Read one accepted revision's commit and tree from the owner's checkout.
+fn read_accepted_revision(
+    process_env: &dyn VcsEnvironment,
+    workspace_path: &Path,
+    accepted: &SourceRevision,
+    label: &str,
+    context: &str,
+) -> Result<SourceRevision, OrbitError> {
     if revision(process_env, workspace_path, &accepted.commit).is_err() {
         let _ = git_success(
             process_env,
@@ -40,7 +55,7 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
             ],
         );
     }
-    let observed = revision(process_env, workspace_path, &accepted.commit).map_err(|error| {
+    revision(process_env, workspace_path, &accepted.commit).map_err(|error| {
         let detail = match error {
             OrbitError::Execution(detail) => detail,
             other => other.to_string(),
@@ -49,14 +64,22 @@ pub(in crate::executor::automation::vcs) fn observe_accepted_revision(
             "{context}: {label} commit {} is not readable in the owner checkout: {detail}",
             accepted.commit
         ))
-    })?;
-    if observed.tree != accepted.tree {
-        return Err(OrbitError::Execution(format!(
+    })
+}
+
+/// How a commit that was read disagrees with the accepted handoff's tree.
+fn tree_difference(
+    observed: &SourceRevision,
+    accepted: &SourceRevision,
+    label: &str,
+    context: &str,
+) -> Option<String> {
+    (observed.tree != accepted.tree).then(|| {
+        format!(
             "{context}: {label} commit {} has tree {} but the accepted handoff recorded {}",
             accepted.commit, observed.tree, accepted.tree
-        )));
-    }
-    Ok(observed)
+        )
+    })
 }
 
 /// The owner's independent observation of a *published* candidate [ORB-12500].
@@ -110,21 +133,27 @@ pub fn verify_handoff_pull_request_head(
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
 ) -> Result<(), checks::HandoffHeadVerificationError> {
+    // Delivery callers of the base-update proof keep its typed delivery
+    // refusal, so a proven difference is classified here.
+    let pin = DeliveryPin::pinned(
+        &candidate.source_branch,
+        &candidate.base_branch,
+        &candidate.candidate.commit,
+    );
+    if let Some(difference) = pin.reported_branch_difference(status) {
+        return Err(checks::HandoffHeadVerificationError::Mismatch(difference));
+    }
     checks::verify_published_base_update(process_env, workspace, candidate, status)?;
-    observe_accepted_revision(
-        process_env,
-        workspace,
-        &candidate.candidate,
-        "candidate",
-        "handoff verification",
-    )?;
-    observe_accepted_revision(
-        process_env,
-        workspace,
-        &candidate.base,
-        "base",
-        "handoff verification",
-    )?;
+    for (accepted, label) in [
+        (&candidate.candidate, "candidate"),
+        (&candidate.base, "base"),
+    ] {
+        let context = "handoff verification";
+        let observed = read_accepted_revision(process_env, workspace, accepted, label, context)?;
+        if let Some(difference) = tree_difference(&observed, accepted, label, context) {
+            return Err(checks::HandoffHeadVerificationError::Mismatch(difference));
+        }
+    }
     Ok(())
 }
 
