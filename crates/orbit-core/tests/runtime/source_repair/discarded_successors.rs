@@ -469,7 +469,6 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         .iter()
         .filter(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
         .count();
-    let status_before = task::get_task(f.runtime.stored(), &f.task).unwrap().status;
     let executed = orbit_core::app::run::execute_pipeline_run_worker(&f.runtime, &incoming.run_id);
     let run = orbit_core::app::run::show_job_run(&f.runtime, &incoming.run_id).unwrap();
     let step = run
@@ -505,8 +504,8 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
     assert!(message.contains("--discard-candidate"), "{message}");
     assert_eq!(
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
-        status_before,
-        "the hold leaves the task for the operator"
+        TaskStatus::Blocked,
+        "a task the held run left in-progress is blocked for the operator"
     );
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(

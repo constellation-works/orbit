@@ -2,13 +2,14 @@
 //! resolved, judged under the task's write lock. Only the
 //! `archive_superseded` right admits it, and only for a `proposed`,
 //! `backlog` or `blocked` task no run owns, carrying no hold, no human crew
-//! and no excluded tag, that no human created, with the superseding commit
-//! on the base branch or `done` task named beside a one-line reason.
+//! and no excluded tag, that neither a human nor a named program created, with
+//! the superseding commit on the base branch or `done` task named beside a one-line reason.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GitAncestry, git_ancestry, run_git};
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
+use orbit_types::identity::is_program_actor;
 use orbit_types::task::{
     NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskOrigin, TaskStatus, is_human_attributed_task_actor,
 };
@@ -162,6 +163,14 @@ pub(super) fn resident_task_archive_audit(
         Some(creator) if is_human_attributed_task_actor(creator) => {
             return Err(refuse(format!(
                 "it was created by `{creator}`, a human; the operator archives it"
+            )));
+        }
+        // A program name was once recorded as a person's, and a stored creator
+        // does not say which rule wrote it.
+        Some(creator) if is_program_actor(creator) => {
+            return Err(refuse(format!(
+                "it was created by `{creator}`, a named program that a person may have run \
+                 under that name; the operator archives it"
             )));
         }
         Some(_) if task.origin == Some(TaskOrigin::OperatorRequest) => {

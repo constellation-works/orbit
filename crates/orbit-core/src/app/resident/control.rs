@@ -420,7 +420,7 @@ pub fn control_resident(
                     reason: reason.clone(),
                     by: writer.clone(),
                     human_actor: rt.base().actor().kind == ActorKind::Human
-                        && !orbit_types::identity::is_automation_actor(&writer),
+                        && orbit_types::task::is_human_attributed_task_actor(&writer),
                     status_request: params.status_request,
                     by_session: recorded_session(params.by_session.as_deref())
                         .map(str::to_string),

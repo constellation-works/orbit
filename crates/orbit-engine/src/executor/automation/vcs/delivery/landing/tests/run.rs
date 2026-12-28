@@ -1,26 +1,75 @@
 //! An escaping completion deadline holds unless an intent or unknown write stands.
 
+use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, LandingWaitGate, OwnerLandingRefusal,
+};
+use orbit_types::workflow::{
+    DeliveryRefusal, PR_BASE_UPDATE_RESERVED_EVENT, PrBaseUpdateReservation,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::context::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
-use crate::executor::automation::vcs::delivery::landing::run::{LandingPass, settle_failure};
+use crate::executor::automation::vcs::delivery::landing::run::{
+    LandingPass, handoff_land, settle_failure,
+};
+use crate::executor::automation::vcs::operations;
 use crate::impl_test_host;
 
 #[derive(Default)]
 struct RecordingHost {
     updates: Mutex<Vec<HandoffLandingUpdate>>,
+    history: Vec<TaskHistoryEntry>,
+}
+
+impl_test_host! {
+    impl HostEnvironment for RecordingHost {
+        fn run_private_vcs_operation(
+            &self,
+            operation: &str,
+            _input: Value,
+        ) -> Result<Value, OrbitError> {
+            assert_eq!(operation, operations::PR_STATUS);
+            Ok(json!({
+                "pull_request": {
+                    "number": 42,
+                    "state": "OPEN",
+                    "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "headRefName": "task/example",
+                    "baseRefName": "agent-main",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewDecision": "APPROVED",
+                    "statusCheckRollup": []
+                }
+            }))
+        }
+    }
+}
+
+impl_test_host! { impl RuntimeHostRunSettings for RecordingHost {} }
+
+impl_test_host! {
+    impl RunLifecycle for RecordingHost {
+        fn get_task_history(&self, _task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(self.history.clone())
+        }
+    }
 }
 
 impl_test_host! {
     impl ReviewGate for RecordingHost {
+        fn handoff_landing_context(
+            &self,
+            _handoff_id: &str,
+        ) -> Result<HandoffLandingContext, OrbitError> {
+            Ok(context(None))
+        }
+
         fn record_handoff_landing(
             &self,
             update: &HandoffLandingUpdate,
@@ -141,5 +190,71 @@ fn completion_budget_expired_holds_without_intent_and_keeps_failure_with_intent_
             .expect("decode stop evidence")
             .is_string(),
         "record_stop stores plain string evidence"
+    );
+
+    // Through `handoff_land` -> `LandingPoll::refresh_base`: an expired
+    // non-skipped base-update reservation propagates `CompletionBudgetExpired`
+    // past `stop_on` so `settle_failure` holds behind `ForgeObservationUnavailable`.
+    let reservation = PrBaseUpdateReservation {
+        execution: "handoff-0".into(),
+        repository: "owner/repo".into(),
+        pr_number: "42".into(),
+        head_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        head_branch: "task/example".into(),
+        base_branch: "agent-main".into(),
+        base_sha: "cccccccccccccccccccccccccccccccccccccccc".into(),
+        deadline_ms: 1,
+        evidence: json!({ "cause": "absent_emission" }),
+    };
+    let refresh_host = RecordingHost {
+        updates: Mutex::default(),
+        history: vec![TaskHistoryEntry {
+            actor: None,
+            at: Utc::now(),
+            by: "system".into(),
+            event: PR_BASE_UPDATE_RESERVED_EVENT.into(),
+            note: Some(serde_json::to_string(&reservation).expect("serialize reservation")),
+            from_status: None,
+            to_status: None,
+            operation_id: None,
+            decision: None,
+            surface: None,
+            caller: None,
+        }],
+    };
+    let propagated = handoff_land(
+        &refresh_host,
+        &json!({
+            "handoff_id": "handoff-1",
+            "max_wait_seconds": 30,
+            "poll_interval_seconds": 5,
+        }),
+    )
+    .expect_err("refresh_base expiry must hold");
+    assert!(
+        matches!(
+            propagated,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "refresh_base expiry must hold as ForgeObservationUnavailable, got {propagated:?}"
+    );
+    let refresh_updates = refresh_host.updates.lock().expect("updates lock");
+    assert_eq!(refresh_updates.len(), 1);
+    assert_eq!(
+        refresh_updates[0].step,
+        HandoffLandingStep::Stop { repairable: false }
+    );
+    let refresh_refusal: OwnerLandingRefusal =
+        serde_json::from_str(&refresh_updates[0].evidence).expect("decode landing refusal");
+    assert_eq!(
+        refresh_refusal.waiting_gate,
+        Some(LandingWaitGate::ForgeObservationUnavailable)
+    );
+    assert_eq!(
+        refresh_refusal.observation["completion_budget_expired"],
+        true
     );
 }

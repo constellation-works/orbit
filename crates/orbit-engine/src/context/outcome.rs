@@ -102,10 +102,11 @@ pub fn blocked_workflow_failure_update(
     }
 }
 
-/// Block for a run that held on recorded owner approval
-/// (`owner_signoff_required`). The run did not fail; its task waits for the
-/// operator's sign-off, so the note says `held`, not `failed`. [ORB-23967]
-pub fn blocked_workflow_owner_signoff_update(
+/// Block for a run that held for the operator: on recorded owner approval
+/// (`owner_signoff_required`) or on a refused source repair. The run did not
+/// fail; its task waits for that decision, so the note says `held`, not
+/// `failed`. [ORB-23967] [ORB-42769]
+pub fn blocked_workflow_held_update(
     job_id: &str,
     run_id: &str,
     error_code: Option<&str>,
