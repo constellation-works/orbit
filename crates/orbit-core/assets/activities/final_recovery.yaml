@@ -620,9 +620,8 @@ spec:
       `{"execution_summary": "Outcome: success\nChanges: ...", "task_artifacts":
       [{"path": "screenshots/view.png", "source_path": ".orbit/tmp/view.png"}]}`.
       The host attaches it to this recovery's admitted task before resuming,
-      including on a claimed run; no operator attachment is needed. Only a
-      `resume` accepts this handoff; a backstop lane that excludes `resume`
-      returns its original decision without a `repair_evidence` field.
+      including on a claimed run; no operator attachment is needed. Only
+      `resume` accepts this handoff; otherwise return the original decision.
     - Include validation commands and outcomes in `execution_summary` (at most
       65536 characters). Return at most 32 artifacts, each at most 1 MiB. Every
       source must be a regular file under this worktree's `.orbit/tmp/`.
@@ -630,6 +629,7 @@ spec:
       including `review-`, `validation/` or `no-diff-handoff/`. The handoff
       accepts no task ID, lifecycle change, scope edit or comment. An invalid
       handoff refuses the decision before any evidence is written.
+    Apply the held-task publication reminder in `agent_implement.yaml`.
 
     Decisions:
     A `decide`, `escalate` or `friction_reported` becomes a card, read without
