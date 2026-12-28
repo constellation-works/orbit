@@ -329,6 +329,8 @@ Candidate logs record `failures` and `baseline_reproduces`; baseline records and
 
 For `make ci-guards`, every failed guard (`ci-guardrails: FAILED <guard> (exit N)`) is identified by its name, exit status and diagnostic lines before that guard's timing line. The wrapper mirrors a failed guard's stdout to stderr before replaying its stderr, so diagnostics written only to stdout can appear in the step error and contribute to the named-guard fingerprint.
 
+The pool's live `ci-guardrails-progress:` lines (`still running: <names>`, `<name> finished in <seconds> s` and `<name> exited without signaling completion`) are not guard output. They are skipped wherever they appear, so they never name a guard's diagnostic or change its fingerprint.
+
 The fingerprint hashes the set of failed guards with those normalized lines and ignores successful guards' output, summaries and timings, so a candidate and base that fail only the same guard with the same diagnostic match even when the rest of the output differs.
 
 The step error uses this named-guard summary only when no failure identities were parsed separately. It describes up to the first eight failed guards in report order, each with its exit status and one diagnostic line selected by the rule below, and gives a count of any remaining failed guards (`and N more`) instead of naming them, before the step error's text bound is applied.
@@ -369,7 +371,7 @@ It carries the candidate to `refs/orbit/candidates/<task>/<run>` on `origin`; th
 
 The hold's `failures` record keeps up to 20 failure identities the base output names (each nextest `FAIL [..]` summary line as `test <binary-id> <test>`, a libtest `test <name> ... FAILED`, a compiler or lint error at its location) and counts the rest; when neither run names identities, equal diagnostic fingerprints establish reproduction instead.
 
-Except for the named guard comparison above, the fingerprint hashes the complete output after stripping ANSI codes, collapsing whitespace, replacing workspace/worktree roots and temporary paths, removing PATH lines and elapsed-time tokens, and sorting lines. Empty normalized output has no fingerprint. The hold records a readable SHA-256 fingerprint identity; legacy holds without identities retain up to 5 output lines instead. Older cached results without fingerprints remain readable but cannot establish identity-less reproduction from bounded logs.
+Except for the named guard comparison above, the fingerprint hashes the complete output after stripping ANSI codes, collapsing whitespace, replacing workspace/worktree roots and temporary paths, removing PATH lines, the pool's `ci-guardrails-progress:` lines and elapsed-time tokens, and sorting lines. Empty normalized output has no fingerprint. The hold records a readable SHA-256 fingerprint identity; legacy holds without identities retain up to 5 output lines instead. Older cached results without fingerprints remain readable but cannot establish identity-less reproduction from bounded logs.
 
 Admission withholds the task; `orbit run readiness --json` reports `reason: "baseline_red_hold"`, and its `detail`, like each hold verdict, names the failing tests. Operator steps: [stuck job runs](../runbooks/RB-30-environment-and-provider-holds.md#a-task-held-for-a-red-base).
 
