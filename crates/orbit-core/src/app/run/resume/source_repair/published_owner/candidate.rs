@@ -15,7 +15,7 @@ use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
 use crate::app::run::resume::source_repair::adoption::admitted_repair_crew;
 use crate::app::run::resume::source_repair::adoption::admitted_task_matches;
-use crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws;
+use crate::app::run::resume::source_repair::adoption::task_matches_preserved_publication;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
 use crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS;
 use crate::app::run::resume::source_repair::successor::SUCCESSOR_CHAIN_WINDOW;
@@ -345,7 +345,7 @@ fn resolve_owner_published_candidate(
         || task::recorded_final_recovery(rt.stored(), task_id, source_id)?
             != Some(FinalRecoveryOutcome::Requeued)
         || matching[0].1.schema_version != 1
-        || !task_matches_before_crew_redraws(
+        || !task_matches_preserved_publication(
             &task,
             &entries,
             matching[0].0,

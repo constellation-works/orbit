@@ -83,9 +83,10 @@ pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option
         .then(|| "an operator decision is still open".to_string())
 }
 
-/// Independent gates for interrupted completion, changed publications, linked
-/// deliveries and stopped handoffs. `accept` is how an operator accepts the
-/// task without the evidence, as a refusal names it.
+/// Independent gates for interrupted completion, publications a requeue
+/// preserved, changed publications, linked deliveries and stopped handoffs.
+/// `accept` is how an operator accepts the task without the evidence, as a
+/// refusal names it.
 pub(super) fn merged_landing_evidence(
     rt: &Run,
     task: &Task,
@@ -295,6 +296,12 @@ fn extra_blocker_buckets(blockers: &PullRequestBlockers, include_inconclusive: b
 /// How an operator accepts a task no claim holds without its missing evidence.
 pub(super) fn approve_action(id: &str) -> String {
     format!("approve with `orbit task update {id} --approve`")
+}
+
+/// How an operator takes over a requeued task whose merge lacks its evidence.
+/// A backlog task has nothing to approve yet.
+pub(super) fn leave_backlog_action(id: &str) -> String {
+    format!("take the task over with `orbit task update {id} --status in-progress`")
 }
 
 fn safe_recovery_action(

@@ -396,7 +396,7 @@ pub(super) fn next(f: &Fixture) -> (JobRun, Value) {
     next_with(f, json!({"task_ids":[f.task]}))
 }
 
-fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
+pub(super) fn next_with(f: &Fixture, input: Value) -> (JobRun, Value) {
     let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
         .unwrap();
