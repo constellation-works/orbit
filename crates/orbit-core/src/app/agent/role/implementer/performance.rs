@@ -187,7 +187,7 @@ pub(super) fn key(facts: &AgentFacts, task: &TaskFacts, attempt: &Attempt) -> Ke
 fn key_with_source(facts: &AgentFacts, task: &TaskFacts, attempt: &Attempt) -> (Key, EffortSource) {
     implementer_key_with_source(
         facts,
-        attempt.runner.run_id.as_deref(),
+        attempt.runner.accounting_run_id(),
         &task.id,
         attempt.runner.model.as_deref(),
         attempt.runner.reported_effort.as_ref(),
@@ -226,7 +226,10 @@ fn implementer_key_with_source(
 fn charge_key(facts: &AgentFacts, charge: &Charge) -> Key {
     implementer_key_with_source(
         facts,
-        charge.run_id.as_deref(),
+        charge
+            .accounting_run_id
+            .as_deref()
+            .or(charge.run_id.as_deref()),
         &charge.task_id,
         charge.model.as_deref(),
         charge.reported_effort.as_ref(),
@@ -239,7 +242,10 @@ fn charge_key(facts: &AgentFacts, charge: &Charge) -> Key {
 fn credit_key(facts: &AgentFacts, credit: &Credit) -> Key {
     implementer_key_with_source(
         facts,
-        credit.run_id.as_deref(),
+        credit
+            .accounting_run_id
+            .as_deref()
+            .or(credit.run_id.as_deref()),
         &credit.task_id,
         credit.model.as_deref(),
         credit.reported_effort.as_ref(),
@@ -697,7 +703,7 @@ fn row_input<'a>(
                 durations.push((end - attempt.start).num_milliseconds().max(0) as f64 / 1000.0);
             }
             cost_attempts += 1;
-            match attempt.runner.run_id.as_deref() {
+            match attempt.runner.accounting_run_id() {
                 Some(id) => {
                     run_ids.insert(id);
                     match facts.run_costs.get(id) {
@@ -859,7 +865,9 @@ pub(in crate::app::agent) fn crew_label_run_identities(
     let mut identities = std::collections::HashMap::new();
     for task in &facts.tasks {
         for attempt in &task.attempts {
-            let (Some(run_id), Some(crew)) = (&attempt.runner.run_id, &attempt.runner.crew) else {
+            let (Some(run_id), Some(crew)) =
+                (attempt.runner.accounting_run_id(), &attempt.runner.crew)
+            else {
                 continue;
             };
             let ((_, effort), source) = key_with_source(facts, task, attempt);
@@ -870,7 +878,7 @@ pub(in crate::app::agent) fn crew_label_run_identities(
                 continue;
             };
             identities.insert(
-                run_id.clone(),
+                run_id.to_string(),
                 orbit_types::telemetry::AgentExecutionIdentity {
                     crew: Some(crew.clone()),
                     reasoning_effort: Some(effort),

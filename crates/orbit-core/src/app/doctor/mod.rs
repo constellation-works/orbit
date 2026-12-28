@@ -51,6 +51,7 @@ mod audit_reservation;
 mod automation;
 mod browser_kit;
 mod command;
+mod dropped_credential;
 mod git_protection;
 mod github_auth;
 mod host;

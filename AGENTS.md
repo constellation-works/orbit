@@ -6,14 +6,14 @@ last_validated: 2026-12-08
 
 # Orbit — agent guide
 
-Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file; for lifecycle work, invoke the `orbit` skill.
+Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports it; use the `orbit` skill for lifecycle work.
 
 ## Rules
 
 - Stay in scope. In managed activities, the pipeline owns commits and delivery transitions. Implementation and PR requests don't authorize merges.
 - Use `orbit.task.add` for IDs and `orbit.task.update` for edits. Never invent IDs or edit task files.
 - Don't add cross-crate deps without updating [`ARCHITECTURE.md`](ARCHITECTURE.md).
-- Historical ADRs are not an authority; judge from current code, tests and requirements.
+- Judge from current code, tests and requirements, not historical ADRs.
 - Don't touch `CHANGELOG.md`; compiled at release time ([`RELEASING.md`](RELEASING.md)).
 - For [breaking changes](RELEASING.md#versioning), tag the task `breaking-change` and add one execution-summary line `Breaking: <x removed → use y>`; the reviewer confirms both.
 - Update affected docs in the code PR. Stale docs block review. Document new features separately.
@@ -29,9 +29,9 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 
 ## Gates
 
-- Required PR checks (Check/Clippy/Test, Test shards 1–3) cover format, lint, goldens and the full suite. Fix failures in the PR. Don't run `make ci`, `ci-fast`, `ci-lint`, `goldens` or `ci-test-affected` as blanket gates. Run what the change needs: affected tests and `make goldens` when CLI help, MCP text or other golden surfaces change (`UPDATE=1` regenerates; review the diff). See [dev docs](docs/development/validation-and-ci.md#validation-and-ci).
+- Required PR checks (Check/Clippy/Test, Test shards 1–3) cover format, lint, goldens and full suite; fix PR failures. Don't run `make ci`, `ci-fast`, `ci-lint`, `goldens` or `ci-test-affected` as blanket gates. Run what the change needs: affected tests and `make goldens` when CLI help, MCP text or other golden surfaces change (`UPDATE=1` regenerates; review the diff). See [dev docs](docs/development/validation-and-ci.md#validation-and-ci).
 - Anchor focused `cargo test -p <crate> …` on `-p orbit-cli` to share one feature set and reuse the cached build.
-- Before handing off any diff, run `make ci-guards` and `cargo fmt --all -- --check`. Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
+- Before handoff, run `make ci-guards`, `cargo fmt --all -- --check`, and `make ci-lint-affected` for changed root-workspace crates. Pre-handoff checks, the `docs/INDEX.md` rule and `no-diff-expected`: [gate rules, Gates](docs/agents/gate-rules.md#gates). Light-delivery tags: [workflow tags](docs/config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation).
 - Cargo gates sharing a target directory run sequentially; overlapping ones need separate `CARGO_TARGET_DIR`s; a rebuilt `orbit` binary in `target/debug/` breaks generation-bound fixtures (F2026-10-118).
 
 ## Code

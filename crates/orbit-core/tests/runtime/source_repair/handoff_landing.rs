@@ -308,12 +308,12 @@ fn refusals(f: &Fixture) -> Vec<MergeSettlementRefusal> {
 
 /// The explicit settle of this task's merged pull request.
 fn settle(f: &Fixture) -> Result<task::ExternalMergeSettlement, OrbitError> {
-    task::settle_externally_merged_task(&f.runtime, &f.task)
+    with_steady_source_clock(|| task::settle_externally_merged_task(&f.runtime, &f.task))
 }
 
 /// One owner pass over every externally merged task.
 fn sweep(f: &Fixture) -> Vec<task::ExternalMergeSettlement> {
-    task::settle_externally_merged_tasks(&f.runtime).unwrap()
+    with_steady_source_clock(|| task::settle_externally_merged_tasks(&f.runtime)).unwrap()
 }
 
 /// Serve a fresh green forge on the fixture's runtime.

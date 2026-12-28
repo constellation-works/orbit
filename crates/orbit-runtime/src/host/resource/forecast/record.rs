@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use orbit_store::contract::{AdmissionForecastPoint, ForecastDelivery};
 use std::sync::Arc;
 
-use super::{HostLoadForecast, MemoryTerms};
+use super::{HostLoadForecast, MemoryScenarios};
 use crate::host::resource::profile::{ProfileLookup, ProfileSet};
 
 /// Minutes after a pass at which its forecast is recorded. An offset past the
@@ -28,7 +28,7 @@ pub struct ForecastPoints {
     pub baseline_memory_bytes: u64,
     pub covered_deliveries: Vec<ForecastDelivery>,
     /// `(offset, cores, memory)`.
-    points: Vec<(u32, f64, MemoryTerms)>,
+    points: Vec<(u32, f64, MemoryScenarios)>,
     profiles: Arc<ProfileSet>,
 }
 
@@ -71,7 +71,7 @@ impl ForecastPoints {
                     offset_minutes,
                     cpu_cores,
                     memory_bytes: memory.bytes().max(0.0).round() as u64,
-                    memory_terms: Some(memory.recorded()),
+                    memory_terms: Some(memory.worst().recorded()),
                 },
             )
             .collect()
@@ -89,7 +89,7 @@ impl HostLoadForecast {
                 Some((
                     offset,
                     *self.cpu.minutes.get(minute)?,
-                    *self.memory_terms.get(minute)?,
+                    self.memory_terms.get(minute)?.clone(),
                 ))
             })
             .collect();

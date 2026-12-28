@@ -32,11 +32,22 @@ Three tabs, each with its own address:
 
   - Each shows paired minutes, mean and absolute CPU/memory error, and the share
     measured above the forecast. Only covered-cohort rates above their thresholds
-    are marked: CPU (a mean forecast) above 60%; memory (a clamped estimate from
-    an intermediate normal p95 estimate bounded by survival-weighted profile
-    p90s, with a 5% covered-cohort under-rate target) above 10%. The whole-host
-    table adds unmeasured minutes. Both tables list their worst CPU and memory
-    misses.
+    are marked: CPU (a mean forecast) above 60%, and memory above 10%. The
+    whole-host table adds unmeasured minutes. Both tables list their worst CPU
+    and memory misses.
+  - The tables summarize forecast values saved when each forecast was
+    recorded, paired with measured load; the report does not recompute them
+    with the current estimator. The current admission estimator for memory is
+    a calibrated tail estimate: the profiled mean plus an empirical
+    multiplier of 2.6 standard deviations, floored at the largest
+    survival-weighted profile p90, with flat memory added afterward and no
+    p90-sum ceiling.
+  - Its covered-cohort under-rate target is 5%; the 10% mark above is that
+    target doubled. Rows saved before that calibration carry the earlier
+    clamped estimate (a normal p95 bounded by the largest and sum of
+    survival-weighted profile p90s), and the selection (the newest 5,000
+    forecasts of any age) can contain those rows alone or mixed with current
+    ones, so a table need not describe the current estimator alone.
 - **Decisions** (`#analytics/forecast/resources/decisions`): per drain run,
   newest first — mode, passes and admissions, tasks enforce held, and tasks
   shadow would have held or added, plus sent and held pull request counts

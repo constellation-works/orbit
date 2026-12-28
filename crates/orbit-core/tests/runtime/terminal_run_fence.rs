@@ -10,6 +10,8 @@
 //!    mutations refuse work for a terminal run (`interrupted` and `cancelled`).
 //! 3. Live, non-terminal runs keep their normal delivery and failure-handoff
 //!    behavior.
+//! 4. A `pr_open` quota hold is announced on the task only for a run that
+//!    settled `held`, not for one a cancel settled first.
 #![cfg(unix)]
 
 mod local_git;
@@ -660,6 +662,113 @@ fn live_non_terminal_run_keeps_normal_delivery_and_failure_handoff_behavior() {
             "live failure handoff must open a [BLOCKED] PR: {:?}",
             fx.gh_call_log()
         );
+    }
+}
+
+#[test]
+fn pr_open_quota_hold_comment_follows_the_settled_run_state() {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+
+    for cancel_wins in [false, true] {
+        let script = rendezvous_provider_script(None, ProviderOutcome::LateSuccess);
+        let fx = FenceFixture::new(Some(&script));
+        let run_id = fx.queue_pipeline_run();
+        let now = u64::try_from(Utc::now().timestamp()).unwrap();
+        let reset = now + 3_600;
+        let quota = GithubQuotaStore::new(fx._root.path().join("quota"));
+        quota.record_throttle(
+            &GithubQuotaPolicy::default(),
+            &github_quota::inherited_account_key(&fx.env),
+            github_quota::RESOURCE_GRAPHQL,
+            &orbit_common::ProviderReadThrottle {
+                reset_epoch_seconds: Some(reset),
+                ..Default::default()
+            },
+            now,
+        );
+        if cancel_wins {
+            // The worker writes its held diagnostic after the job returned and
+            // before it settles the run: the cancel lands between the two.
+            fx.runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER cancel_wins AFTER INSERT ON job_run_steps \
+                     WHEN NEW.state = 'held' \
+                     BEGIN UPDATE job_runs SET state = 'cancelled' \
+                     WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id; END;",
+                )
+                .unwrap();
+        }
+
+        let work = || {
+            let (quota, policy) = (quota.clone(), GithubQuotaPolicy::default());
+            let result = github_quota::with_scoped_guard(quota, policy, || {
+                orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run_id)
+            });
+            let error = result
+                .expect_err("the quota refusal stops the job")
+                .to_string();
+            assert!(error.contains("`graphql` reads may resume at"), "{error}");
+            fx.jobs.get_job_run(&run_id).unwrap().unwrap().state
+        };
+        let settled = work();
+        if !cancel_wins {
+            // Settle the same run again, so that it notifies a second time.
+            assert_eq!(settled, JobRunState::Held);
+            fx.runtime
+                .stored()
+                .sqlite_store()
+                .unwrap()
+                .connection()
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE job_runs SET state = 'pending' WHERE run_id = ?1",
+                    [&run_id],
+                )
+                .unwrap();
+            assert_eq!(work(), JobRunState::Held);
+        }
+
+        let comments = task::get_task_comments(fx.runtime.stored(), &fx.task_id).unwrap();
+        // The refused lookup itself is recorded either way.
+        assert!(
+            comments
+                .iter()
+                .any(|comment| comment.message.contains("lookup was refused locally")),
+            "{comments:?}"
+        );
+        let held: Vec<_> = comments
+            .iter()
+            .filter(|comment| {
+                comment.message.contains("is held") || comment.message.contains("job resume")
+            })
+            .collect();
+        if cancel_wins {
+            assert_eq!(settled, JobRunState::Cancelled);
+            assert!(held.is_empty(), "{held:?}");
+            continue;
+        }
+        let [comment] = held.as_slice() else {
+            panic!("expected one held-handoff comment: {comments:?}");
+        };
+        let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+            .unwrap()
+            .to_rfc3339();
+        assert!(comment.message.contains(&reset), "{comment:?}");
+        assert!(
+            comment
+                .message
+                .contains(&format!("orbit job resume {run_id}")),
+            "{comment:?}"
+        );
+        let actor = comment.actor.as_deref().expect("the comment names its run");
+        assert_eq!(actor.job_run_id.as_deref(), Some(run_id.as_str()));
     }
 }
 

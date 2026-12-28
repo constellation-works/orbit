@@ -37,11 +37,20 @@ impl From<Vec<InvocationAccountingFact>> for AgentInvocationFacts {
     fn from(records: Vec<InvocationAccountingFact>) -> Self {
         let mut by_run: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, record) in records.iter().enumerate() {
-            by_run
-                .entry(record.job_run_id.clone())
-                .or_default()
-                .push(index);
+            by_run.entry(fact_run_key(record)).or_default().push(index);
         }
         Self { records, by_run }
+    }
+}
+
+/// Internal key for a follower run, disjoint from owner-local run IDs.
+pub(in crate::app::agent) fn follower_run_key(machine: &str, run: &str) -> String {
+    format!("follower:{}:{}{}", machine.len(), machine, run)
+}
+
+pub(in crate::app::agent) fn fact_run_key(fact: &InvocationAccountingFact) -> String {
+    match &fact.follower_machine_id {
+        Some(machine) => follower_run_key(machine, &fact.job_run_id),
+        None => fact.job_run_id.clone(),
     }
 }

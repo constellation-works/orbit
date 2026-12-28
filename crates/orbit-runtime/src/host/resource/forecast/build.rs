@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use super::baseline::{CurrentUse, YoungDelivery, baseline};
 use super::{
-    ForecastSeries, HostLoad, HostLoadForecast, MemoryTerms, ReservedAdmission, RunningDelivery,
+    ForecastSeries, HostLoad, HostLoadForecast, MemoryScenarios, MemoryTerms, ReservedAdmission,
+    RunningDelivery,
 };
 use crate::host::resource::delivery::{resource_class_in, singular_task_id_from_input};
 use crate::host::resource::forecast::PENDING_PULL_PREFIX;
@@ -21,9 +22,9 @@ use crate::host::resource::profile::{
 /// so the lookup falls back to the heavier profiles.
 const UNKNOWN_WORK_CLASS: &str = "change";
 
-/// A pending pull's CPU per minute, and the profile minute of its alternative
-/// with the most memory then, with the chance it is still alive.
-type PendingSeries = (Vec<f64>, Vec<Option<(ProfileMinute, f64)>>);
+/// A pending pull's maximum CPU per minute and its memory alternatives,
+/// each with the chance it is still alive.
+type PendingSeries = (Vec<f64>, Vec<Vec<(ProfileMinute, f64)>>);
 
 /// The forecast over `0 ..= horizon` minutes from `now`.
 pub(crate) fn build_forecast(
@@ -109,14 +110,9 @@ pub(crate) fn build_forecast(
                 if reservation.task_id.starts_with(PENDING_PULL_PREFIX) {
                     let (cpu, memory) = pending
                         .entry((&reservation.workspace_id, &reservation.task_id))
-                        .or_insert_with(|| (vec![0.0; points], vec![None; points]));
+                        .or_insert_with(|| (vec![0.0; points], vec![Vec::new(); points]));
                     cpu[t] = cpu[t].max(cores);
-                    let bytes = |at: &ProfileMinute, alive: f64| at.memory_bytes as f64 * alive;
-                    if memory[t].as_ref().is_none_or(|(heaviest, heaviest_alive)| {
-                        bytes(minute, alive) > bytes(heaviest, *heaviest_alive)
-                    }) {
-                        memory[t] = Some((minute.clone(), alive));
-                    }
+                    memory[t].push((minute.clone(), alive));
                 } else {
                     cpu[t] += cores;
                     memory[t].add_profiled(minute, alive);
@@ -134,12 +130,11 @@ pub(crate) fn build_forecast(
         });
     }
 
+    let mut memory: Vec<_> = memory.into_iter().map(MemoryScenarios::new).collect();
     for (pending_cpu, pending_memory) in pending.into_values() {
         for t in 0..points {
             cpu[t] += pending_cpu[t];
-            if let Some((minute, alive)) = &pending_memory[t] {
-                memory[t].add_profiled(minute, *alive);
-            }
+            memory[t].add_alternatives(&pending_memory[t]);
         }
     }
 
@@ -167,7 +162,7 @@ pub(crate) fn build_forecast(
         cpu: series(baseline.cpu, cpu),
         memory: series(
             baseline.memory,
-            memory.iter().map(MemoryTerms::bytes).collect(),
+            memory.iter().map(MemoryScenarios::bytes).collect(),
         ),
         memory_terms: memory,
         profiles,

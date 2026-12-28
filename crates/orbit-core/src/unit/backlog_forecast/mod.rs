@@ -10,7 +10,7 @@
 //!   since its last attempt that did not deliver (recoveries, auto-fixes
 //!   and reworks included). Its hours are the union of those invocations'
 //!   run intervals, bridging gaps shorter than [`usage::GAP_BRIDGE_HOURS`]; its
-//!   tokens and USD are their normalized token and provider cost sums.
+//!   tokens and USD are their normalized token and provider-or-derived cost sums.
 //! - Each attempt first draws an admission episode from status history,
 //!   delivered or not, and a blocked one draws its return from a
 //!   competing-risk return curve [ORB-18688] (`outcomes.rs`). Blocked tasks

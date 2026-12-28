@@ -82,20 +82,21 @@ pub(in crate::executor::automation::vcs) fn recover<
         {
             return Ok(RefreshStep::None);
         }
+        // The shared reservation also fences inherited-failure updates. Its
+        // own recovery handles old-head failures and the bounded later updates,
+        // so an expired prior deadline must not abort a later landing retry.
+        if matches!(
+            prior.evidence.get("cause").and_then(Value::as_str),
+            Some("inherited" | "auto_fix_landed")
+        ) {
+            return Ok(RefreshStep::None);
+        }
         let deadline = Deadline(prior.deadline_ms.min(deadline_ms));
         // An expired mutation/wait budget cannot hide a delivery that already
         // happened. Existing-merge readback still proves the exact parents,
         // tree and fetched landing before ordinary native settlement.
         if !matches!(classify_pr_state(status), PrMergeState::Merged) {
             deadline.remaining()?;
-        }
-        // The shared reservation also fences inherited-failure updates. Its
-        // own recovery handles old-head failures and the bounded later updates.
-        if matches!(
-            prior.evidence.get("cause").and_then(Value::as_str),
-            Some("inherited" | "auto_fix_landed")
-        ) {
-            return Ok(RefreshStep::None);
         }
         if status.head_sha.as_deref() == Some(&prior.head_sha) {
             let observed = read_pr_status_before(host, workspace, &prior.pr_number, deadline.0)?;

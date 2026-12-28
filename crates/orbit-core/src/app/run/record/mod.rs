@@ -11,6 +11,7 @@
 //!   that contradicts the one already persisted.
 //! - `block_on_run_failure` — blocking, holding or requeueing the tasks coupled to a run that ended.
 //! - `deferral` — recording a run that deferred its work instead of failing, for Incidents.
+//! - `pr_open_quota_hold` — the task comment a run held on `pr_open`'s lookup quota leaves.
 //! - `worker_limit` — adjusting a live auto drain's worker ceiling.
 //! - `admissions_stop` — stopping new admissions on a live auto drain.
 //! - `window_extension` — lengthening a live drain's window.
@@ -50,6 +51,7 @@ mod drain_cancel;
 mod failure_streak;
 mod interrupted_review;
 mod owner;
+mod pr_open_quota_hold;
 mod projection;
 mod pull_drain_detail;
 mod query;
@@ -117,6 +119,7 @@ pub(crate) use owner::{
     RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness,
     running_run_has_verified_owner, running_run_owner_is_stale,
 };
+pub(crate) use pr_open_quota_hold::record_pr_open_quota_hold;
 pub use projection::{
     ActivityInvocationEvidence, JobRunListStates, JobRunProjectionEvidence,
     JobRunProjectionProfile, display_steps_with_agent_execution_to_json, job_run_task_ids,

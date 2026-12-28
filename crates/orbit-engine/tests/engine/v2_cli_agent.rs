@@ -213,6 +213,8 @@ struct ScriptHost {
     requires_claude_credential: bool,
     /// Variables the host's allowlist admits, beyond the baseline.
     admitted_env: Vec<(String, String)>,
+    /// Credentials the workspace's config file drops.
+    dropped_credentials: Option<orbit_common::security::child_env::DroppedPassCredentials>,
     image_input: Option<orbit_types::workflow::ExecutorImageInput>,
 }
 
@@ -228,6 +230,7 @@ impl ScriptHost {
             args,
             requires_claude_credential: false,
             admitted_env: Vec::new(),
+            dropped_credentials: None,
             image_input: None,
         }
     }
@@ -302,6 +305,7 @@ impl_test_host! {
             std::sync::Arc::new(orbit_engine::RunSettings {
                 execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
                 requires_claude_worker_credential: self.requires_claude_credential,
+                dropped_credentials: self.dropped_credentials.clone(),
                 ..orbit_engine::RunSettings::default()
             })
         }
@@ -498,6 +502,82 @@ fn provider_authentication_results_are_typed_without_reading_transcripts() {
                     "a provider auth failure cannot complete the step"
                 );
             }
+        }
+    }
+}
+
+/// Where the workspace's config file drops a credential the global config
+/// passes, an authentication failure names that cause; a crew that maps its
+/// own credential and an unrelated provider's drop do not.
+#[cfg(unix)]
+#[test]
+fn an_authentication_failure_names_the_credential_the_workspace_file_drops() {
+    // The crew's own credential, read from an owner-only file.
+    let secrets = tempfile::tempdir().unwrap();
+    let key_file = secrets.path().join("key");
+    std::fs::write(&key_file, "fixture-api-key").unwrap();
+    std::fs::set_permissions(
+        &key_file,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+    )
+    .unwrap();
+    let own_credential = vec![
+        orbit_types::identity::CrewEnvVar::parse(&format!(
+            "ANTHROPIC_API_KEY=file:{}",
+            key_file.display()
+        ))
+        .expect("crew env entry"),
+    ];
+    let cases = [
+        ("CLAUDE_CODE_OAUTH_TOKEN", Vec::new(), true),
+        ("CODEX_API_KEY", Vec::new(), false),
+        ("CLAUDE_CODE_OAUTH_TOKEN", own_credential, false),
+    ];
+    for (index, (name, crew_env, names_cause)) in cases.into_iter().enumerate() {
+        // A provider result frame, and the same words on a failed exit's stderr.
+        for script in [
+            format!("#!/bin/sh\ncat > /dev/null\necho '{CLAUDE_REVOKED_TOKEN}'\n"),
+            "#!/bin/sh\ncat > /dev/null\necho 'Failed to authenticate' >&2\nexit 1\n".to_string(),
+        ] {
+            let run = format!("dropped-credential-{index}");
+            let writer = Arc::new(V2AuditWriter::new(
+                &run,
+                "smoke",
+                Arc::new(orbit_agent::loop_engine::audit::NullSink),
+            ));
+            let fake = fake_cli("claude", &script).unwrap();
+            let mut host = ScriptHost::new(fake.cli_path());
+            host.dropped_credentials =
+                Some(orbit_common::security::child_env::DroppedPassCredentials {
+                    workspace_config: "~/repo/.orbit/config.toml".to_string(),
+                    names: vec![name.to_string()],
+                });
+            let mut spec = cli_agent_loop_spec(Some(Provider::Claude));
+            spec.model = None;
+            spec.require_completion_envelope = false;
+            spec.crew_env = crew_env.clone();
+            let message = dispatch_v2_activity(V2DispatchInput {
+                activity_name: "auth_fixture",
+                spec: &ActivityV2Spec::AgentLoop(spec),
+                fs_profile: None,
+                input: serde_json::json!({"prompt":"test"}),
+                audit: writer,
+                run_id: &run,
+                host: Some(&host),
+            })
+            .unwrap()
+            .message
+            .expect("an authentication failure has a message");
+
+            assert!(orbit_types::workflow::is_provider_unavailable(
+                None,
+                Some(&message)
+            ));
+            assert_eq!(
+                message.contains("~/repo/.orbit/config.toml") && message.contains(name),
+                names_cause,
+                "{message}"
+            );
         }
     }
 }
