@@ -20,7 +20,6 @@ mod verify;
 pub(super) mod wait;
 
 pub use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
-pub(crate) use apply::FINAL_RECOVERY_COMPLETED_EVENT;
 pub(crate) use apply::{
     apply_classified_final_recovery, final_recovery_revision_after, recorded_final_recovery,
     recorded_final_recovery_with,
@@ -29,6 +28,7 @@ pub use apply::{apply_final_recovery, final_recovery_revision};
 pub(in crate::app::task) use mechanical::{
     base_red_block_episode, base_red_owner, mechanical_bound, operator_only_requeue,
 };
+pub(in crate::app::task) use planning::first_sentences;
 pub(crate) use request::TERMINAL_REFUSAL_MARK;
 pub use request::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,

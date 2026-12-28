@@ -15,6 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 macro_rules! isolated {
     ($name:literal) => {
         #[cfg(unix)]
@@ -60,7 +62,7 @@ impl Fixture {
     }
 
     fn seed_repo(repo: &Path) {
-        crate::git_repo::SeededRepo::new(repo)
+        SeededRepo::new(repo)
             .host_default_branch()
             .readme("# orbit\n")
             .build();

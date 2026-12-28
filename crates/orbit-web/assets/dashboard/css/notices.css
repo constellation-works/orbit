@@ -94,6 +94,9 @@
 .notice-row-main:hover { background: var(--bg-hover); }
 .notice-row-main > .pill { grid-area: severity; justify-self: start; }
 .notice-row-toggle { grid-area: title; display: block; width: 100%; min-width: 0; }
+/* The linked task's state takes its own line under the title; a row without
+   one has no such line. */
+.notice-row-main > .notice-linked-state { grid-area: auto; grid-column: 1 / -1; justify-self: start; }
 .notice-title {
   display: block;
   color: var(--fg);
@@ -228,15 +231,31 @@
 @media (max-width: 760px) {
   .notice-close-open { min-width: 44px; min-height: 36px; }
   .notice-group-heading, .notice-open-empty, .notice-coverage { padding-inline: var(--space-12); }
-  /* Phones: each banner notice is one line above the content, so the banner
-     takes about 27px instead of a wrapped block of up to 109px. The chip keeps
-     the severity, the title ends in an ellipsis, and "Notices" opens the full
-     text. The metadata line is on that list too. An incident is an error the
-     operator must act on, so its title wraps in full (STD-07 §R14). */
-  .notice-banner { padding: var(--space-4) var(--space-12); }
-  .notice-banner-row { flex-wrap: nowrap; gap: var(--space-8); padding: 0; }
-  .notice-banner-row > .pill,
-  .notice-banner-link { flex: 0 0 auto; white-space: nowrap; }
+  /* Phones: each banner row is one line, one button that opens it in place.
+     Folded it is the severity, the title cut at its end and a mark; open it is
+     the title in full, then the facts and the links (notices.js). An incident
+     is an error the operator must act on, so its title is whole even folded
+     (STD-07 §R14). */
+  .notice-banner { padding: 0 var(--space-12); }
+  .notice-banner-row { display: block; padding: 0; }
+  .notice-banner-row + .notice-banner-row { border-top: 1px solid var(--hair); }
+  .notice-banner-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .notice-banner-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .notice-banner-toggle > .pill { flex: 0 0 auto; white-space: nowrap; }
   .notice-banner-title {
     flex: 1 1 auto;
     min-width: 0;
@@ -245,9 +264,35 @@
     white-space: nowrap;
     overflow-wrap: normal;
   }
-  .notice-banner-meta { display: none; }
-  /* The link's tap target is taller than its line, with no visible space added. */
-  .notice-banner-link { padding: var(--space-6) var(--space-4); margin: -6px -4px; }
-  .notice-banner-row.notice-incident { flex-wrap: wrap; }
-  .notice-banner-row.notice-incident .notice-banner-title { flex-basis: 100%; overflow: visible; text-overflow: clip; white-space: normal; }
+  .notice-banner-toggle[aria-expanded="true"] > .notice-banner-title,
+  .notice-incident .notice-banner-title {
+    padding: var(--space-8) 0;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .notice-banner-mark {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    margin-right: var(--space-2);
+    border-right: 1.5px solid var(--fg-mute);
+    border-bottom: 1.5px solid var(--fg-mute);
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .notice-banner-toggle[aria-expanded="true"] > .notice-banner-mark { transform: translateY(2px) rotate(225deg); }
+  .notice-banner-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-8);
+    min-height: 44px;
+  }
+  .notice-banner-detail[hidden] { display: none; }
+  .notice-banner-link { display: inline-flex; align-items: center; min-height: 44px; margin-left: auto; white-space: nowrap; }
+  /* The linked task's link keeps its pill's look; its tap target reaches past it.
+     Its vertical margin reserves that room inside its row without overlapping
+     the toggle above or a wrapped line below. */
+  .notice-banner-detail > a.notice-linked-state { position: relative; overflow: visible; margin-block: var(--space-12); }
+  .notice-banner-detail > a.notice-linked-state::after { content: ""; position: absolute; inset: calc(-1 * var(--space-12)) calc(-1 * var(--space-4)); }
 }

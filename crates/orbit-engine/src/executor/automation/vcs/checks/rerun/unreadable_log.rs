@@ -8,7 +8,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::send::send_reserved_rerun;
+use super::send::{RerunSend, send_reserved_rerun};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::jobs::{
@@ -140,10 +140,18 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     }
     let now_ms = now_ms()?;
     match host.admit_ci_rerun(tasks, None, &plan, now_ms)? {
-        CiRerunAdmission::Reserved
-            if send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? =>
-        {
-            Ok(Some(CiRerunStep::Acted(Box::new(plan))))
+        CiRerunAdmission::Reserved => {
+            match send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? {
+                RerunSend::Answered => Ok(Some(CiRerunStep::Acted {
+                    plan: Box::new(plan),
+                    answered: true,
+                })),
+                RerunSend::UnknownOutcome => Ok(Some(CiRerunStep::Acted {
+                    plan: Box::new(plan),
+                    answered: false,
+                })),
+                RerunSend::NotSent => Ok(None),
+            }
         }
         CiRerunAdmission::Observe(prior)
             if prior.run_id == run_id

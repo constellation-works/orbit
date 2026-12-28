@@ -144,10 +144,11 @@ The slices touch the gate script and the architecture page, so they run one at a
   the claim type. Callers can also use the claim handle supplied with the workspace.
 - **The journal rows stay methods of `Store`.** `repository/` reaches a record through
   `Snapshot` and `Tx` elsewhere; these open their own transactions.
-- **Files past 800 lines** keep their existing responsibilities (`repository/task_bundle/store.rs`
-  and `claim/landing.rs`; STD-02 R18). [ORB-37625] (`f7e87f404f`) split the task record's
-  `task/updates.rs` and `task/listing.rs` into `task/update/` and `task/listing/`; no file in
-  either is past 800 lines. At `657236426b`, `migrate/task/publish.rs` (932 lines) and
+- **Files past 800 lines:** [ORB-37625] (`f7e87f404f`) split the task record's
+  `task/updates.rs` and `task/listing.rs` into `task/update/` and `task/listing/`; [ORB-41252]
+  split `repository/task_bundle/store.rs` and `claim/landing.rs` (which this project left whole;
+  STD-02 R18) into `repository/task_bundle/store/` and `claim/landing/`; no file in any of the
+  four is past 800 lines. At `657236426b`, `migrate/task/publish.rs` (932 lines) and
   `migrate/task/inspect.rs` (810 lines) are also past 800 lines; this spec records no decision
   for them.
 

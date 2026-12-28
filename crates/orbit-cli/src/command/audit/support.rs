@@ -4,7 +4,7 @@ use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
 
 use crate::output::common::color::{Domain, cell};
-use crate::output::common::table::{Column, Table};
+use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::timestamp::short_utc;
 
 /// Which columns the caller filtered on, so a column the filter made
@@ -52,12 +52,12 @@ pub(super) fn audit_event_table(events: &[AuditEvent], filters: AuditListFilters
     for event in events {
         let status = event.status.to_string();
         table.add_row(vec![
-            comfy_table::Cell::new(short_utc(event.timestamp)),
+            Cell::new(short_utc(event.timestamp)),
             cell(&status, Domain::AuditStatus),
-            comfy_table::Cell::new(&event.role),
-            comfy_table::Cell::new(&event.command),
-            comfy_table::Cell::new(event.tool_name.as_deref().unwrap_or("-")),
-            comfy_table::Cell::new(event.duration_ms.to_string()),
+            Cell::new(&event.role),
+            Cell::new(&event.command),
+            Cell::new(event.tool_name.as_deref().unwrap_or("-")),
+            Cell::new(event.duration_ms.to_string()),
         ]);
     }
 
@@ -109,13 +109,13 @@ pub(super) fn caller_report_table(reports: &[CallerReport]) -> Table {
         let fields = &report.report;
         let status = fields.status.to_string();
         table.add_row(vec![
-            comfy_table::Cell::new(short_utc(report.timestamp)),
+            Cell::new(short_utc(report.timestamp)),
             cell(&status, Domain::AuditStatus),
-            comfy_table::Cell::new(&fields.role),
-            comfy_table::Cell::new(&fields.command),
-            comfy_table::Cell::new(fields.tool_name.as_deref().unwrap_or("-")),
-            comfy_table::Cell::new(fields.job_run_id.as_deref().unwrap_or("-")),
-            comfy_table::Cell::new(fields.duration_ms.to_string()),
+            Cell::new(&fields.role),
+            Cell::new(&fields.command),
+            Cell::new(fields.tool_name.as_deref().unwrap_or("-")),
+            Cell::new(fields.job_run_id.as_deref().unwrap_or("-")),
+            Cell::new(fields.duration_ms.to_string()),
         ]);
     }
     table

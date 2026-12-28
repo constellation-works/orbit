@@ -56,7 +56,7 @@ where
     };
     let workspace = Path::new(workspace_path);
     let history = host.get_task_history(auto_fix.primary_task()?)?;
-    let holds_repair = pr_auto_fix_attempts(&history, pr_number)
+    let holds_repair = pr_auto_fix_attempts(&history, pr_number)?
         .iter()
         .any(|attempt| {
             auto_fix.ledger_runs.contains(&attempt.run_id)

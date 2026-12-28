@@ -10,19 +10,20 @@
 //! `--flag values`, that lists them once under the options. Arguments sharing
 //! one list share its heading.
 
-use clap::builder::PossibleValue;
+use clap::builder::{PossibleValue, Styles};
 use clap::{Arg, Command};
 use std::fmt::Write as _;
 
+use super::GROUP_GAP;
 use super::group::builtin_subcommand_group_help;
-use super::{GROUP_GAP, MIN_EXPLANATION_WIDTH};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging};
 
 /// Widest line an option and its text may take.
 pub(crate) const LINE_COLUMNS: usize = 100;
 
-/// Fewest columns reserved for a row's help text when a long flag label or
-/// value heading would otherwise crowd it out on a [`LINE_COLUMNS`] row.
+/// Fewest columns reserved for a row's help text: beside a long flag label or
+/// value heading on a [`LINE_COLUMNS`] row, and beside the flag on a terminal
+/// before the text moves below it.
 const MIN_OPTION_HELP_WIDTH: usize = 16;
 
 /// Indent of a text placed below its flag on a narrow terminal.
@@ -109,7 +110,10 @@ fn install_at(
 /// Clap's default page order around the rendered sections.
 fn default_template(command: &Command) -> String {
     let commands = if command.get_subcommands().any(|sub| !sub.is_hide_set()) {
-        format!("{}\n{{subcommands}}\n\n", heading(command, "Commands"))
+        format!(
+            "{}\n{{subcommands}}\n\n",
+            heading(command.get_styles(), "Commands")
+        )
     } else {
         String::new()
     };
@@ -118,8 +122,9 @@ fn default_template(command: &Command) -> String {
     )
 }
 
-fn heading(command: &Command, title: &str) -> String {
-    let style = command.get_styles().get_header();
+/// `title:` in the header style, as clap prints its own headings.
+pub(super) fn heading(styles: &Styles, title: &str) -> String {
+    let style = styles.get_header();
     format!("{style}{title}:{style:#}")
 }
 
@@ -148,12 +153,15 @@ fn argument_sections(command: &Command, args: &[Arg], width: usize) -> String {
     for (title, rows) in [("Arguments", positionals), ("Options", options)] {
         if !rows.is_empty() {
             let rows = lay_out_rows(command, &rows, width);
-            sections.push(format!("{}\n{rows}", heading(command, title)));
+            sections.push(format!("{}\n{rows}", heading(command.get_styles(), title)));
         }
     }
     for list in &lists {
         let rows = value_rows(&list.values, width);
-        sections.push(format!("{}\n{rows}", heading(command, &list.title)));
+        sections.push(format!(
+            "{}\n{rows}",
+            heading(command.get_styles(), &list.title)
+        ));
     }
     sections.join("\n\n")
 }
@@ -458,7 +466,7 @@ fn lay_out_rows(command: &Command, rows: &[Row], width: usize) -> String {
                 let gap = " ".repeat(start - label_width);
                 return format!("{label}{gap}{}", row.text);
             }
-            let hang = if width.saturating_sub(start) >= MIN_EXPLANATION_WIDTH {
+            let hang = if width.saturating_sub(start) >= MIN_OPTION_HELP_WIDTH {
                 start
             } else {
                 STACKED_INDENT.min(width.saturating_sub(1))

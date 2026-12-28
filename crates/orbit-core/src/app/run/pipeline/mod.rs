@@ -1,7 +1,11 @@
 mod admission;
 mod claude_credential;
+mod exec;
+mod execution;
 mod notices;
 mod parked;
+mod pipeline_action;
+mod script_step;
 mod submit;
 mod wait;
 mod worker;
@@ -51,7 +55,6 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use crate::app::run::CANCELLATION_WORKER_EXIT_AUDIT;
 use crate::app::run::ResumePlan;
-use crate::app::run::V2RunFinalizationOptions;
 use crate::app::run::log_best_effort;
 
 #[cfg(test)]
@@ -62,11 +65,36 @@ pub(crate) use admission::{
 };
 pub(crate) use claude_credential::{
     claude_crews_without_recorded_credential, configured_crew_env_sources,
-    drain_crews_runnable_here, unset_crew_env, unset_crew_env_warning,
+    drain_crews_runnable_here, unset_crew_env,
 };
+pub use exec::V2JobRunResult;
+pub(crate) use exec::{V2RunFinalizationOptions, finalize_v2_pipeline_run, seed_v2_pipeline_run};
+#[cfg(test)]
+pub(in crate::app::run) use exec::{audit_terminal_outcome, record_delivered_worktree_cleanup};
+pub use exec::{replay_job_run_with_claim, submit_replay_run};
+pub(crate) use execution::{AdmittedInvocation, ExecutionPort};
 pub use notices::submission_notices;
 pub use notices::{SubmissionKind, SubmissionNotices};
 pub(crate) use parked::wake_parked_job_runs;
+pub(crate) use pipeline_action::{
+    context_conflict_check, gate_admission_stop, gate_starvation_step, pipeline_success_guard,
+    record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
+    wait_success_status,
+};
+pub use script_step::ScriptGrantOverview;
+pub(crate) use script_step::{
+    apply_script_grant_answer, attach_script_files, check_free_form_act, check_script_act,
+    free_form_act_card, free_form_checkout_git, free_form_cwd_in_own_checkout, load_script_act,
+    prepare_free_form_act, prepare_script_act, raise_script_grant_request, record_script_act,
+    run_script_line, run_script_step, script_act_card, script_sandbox_report,
+    verify_script_output_set,
+};
+#[cfg(test)]
+pub(in crate::app::run) use script_step::{
+    ceiling_write_roots_or_message, council_masked_trees, keep_declared_outputs, script_env,
+    script_launcher_env_from,
+};
+pub use script_step::{grant_script_from_dashboard, script_grant_overview};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::auto_drain_submission_receipt;
 pub use submit::{
@@ -112,6 +140,10 @@ pub(crate) use worker::{
 };
 
 #[cfg(feature = "test-support")]
+pub use exec::{replay_job_run, run_job_v2_from_yaml};
+#[cfg(feature = "test-support")]
+pub use script_step::open_script_grant_requests;
+#[cfg(feature = "test-support")]
 pub use submit::auto_drain_submission_receipt;
 #[cfg(feature = "test-support")]
 pub use wait::{pipeline_worker_observer_completed, pipeline_workers_spawned};
@@ -130,12 +162,6 @@ pub use worker::supervisor::worker_scope_hook::install_worker_scope_hook;
 /// before running any step, so a workspace-routing failure surfaces as a
 /// visibly failed run instead of a silent no-op success.
 pub(crate) const ROUTINE_DISPATCH_ORBIT_DIR_FIELD: &str = "__routine_dispatch_orbit_dir";
-
-/// [ORB-12038] `error_code` recorded on the diagnostic step for a routine-
-/// dispatch workspace mismatch, so `orbit run show` names the cause rather
-/// than an operator finding only a bare `cancelled` state.
-pub(crate) const ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE: &str =
-    "routine_dispatch_workspace_mismatch";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PipelineInvokeResult {
@@ -165,6 +191,7 @@ impl PipelineInvokeResult {
             invoke: self,
             state: self.submission_state(),
             profile,
+            notices: None,
         }
     }
 }
@@ -188,9 +215,17 @@ pub struct PipelineSubmissionReceipt<'a> {
     invoke: &'a PipelineInvokeResult,
     state: &'static str,
     profile: PipelineSubmissionProfile,
+    notices: Option<&'a SubmissionNotices>,
 }
 
-impl PipelineSubmissionReceipt<'_> {
+impl<'a> PipelineSubmissionReceipt<'a> {
+    /// Attach submission notices to this receipt.
+    #[must_use]
+    pub const fn with_notices(mut self, notices: &'a SubmissionNotices) -> Self {
+        self.notices = Some(notices);
+        self
+    }
+
     /// The submission state as reported at admission.
     #[must_use]
     pub const fn state(&self) -> &'static str {
@@ -204,7 +239,7 @@ impl PipelineSubmissionReceipt<'_> {
 
         let invoke = self.invoke;
         let run_id = json!(invoke.run_id);
-        match self.profile {
+        let mut fields = match self.profile {
             Cli | HttpCatalog => {
                 let mut fields = Map::from_iter([
                     ("job_id".into(), json!(invoke.job_name)),
@@ -231,7 +266,11 @@ impl PipelineSubmissionReceipt<'_> {
                 ("run_id".into(), run_id),
                 ("state".into(), json!(self.state)),
             ]),
+        };
+        if let Some(notices) = self.notices {
+            notices.insert_into_map(&mut fields);
         }
+        fields
     }
 }
 

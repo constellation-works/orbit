@@ -1,10 +1,12 @@
+use orbit_types::workflow::asks_owner_question;
+
 use super::{
     BUBBLEWRAP_DEFERRAL_PREFIX, BUILD_BUDGET_WRAPPERS, CargoOwners, EvidenceHostOs,
     FindingDisposition, HostSandboxCommand, LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX,
-    OWNER_DECISION_MARKER, PS_DENIED_DEFERRAL_PREFIX, ReviewCertificate, ReviewEvidenceKind,
-    ReviewEvidenceRequirement, ReviewValidation, ReviewVerdict, SEATBELT_DEFERRAL_PREFIX,
-    ValidationContext, ValidationOutcome, ValidationRole, canonical_requirements,
-    same_host_command, validation_evidence,
+    PS_DENIED_DEFERRAL_PREFIX, ReviewCertificate, ReviewEvidenceKind, ReviewEvidenceRequirement,
+    ReviewValidation, ReviewVerdict, SEATBELT_DEFERRAL_PREFIX, ValidationContext,
+    ValidationOutcome, ValidationRole, canonical_requirements, same_host_command,
+    validation_evidence,
 };
 
 /// A required `cargo test` record whose deferrals a host requirement can cover.
@@ -21,13 +23,6 @@ pub(crate) enum RecordedCargoScope<'a> {
     Library { package: &'a str },
     /// One package and no target selector, with at most one positional filter.
     Package { package: &'a str },
-}
-
-/// Whether `escalation` asks the owner to decide something besides the
-/// missing host evidence. The marker is a prefix the reviewer writes; leftover
-/// words or a question mark are not, so a sandbox-gap sentence still holds.
-pub(crate) fn asks_owner_question(escalation: Option<&str>) -> bool {
-    escalation.is_some_and(|text| text.contains(OWNER_DECISION_MARKER))
 }
 
 /// Only named, unavailable external checks may hold a review. Failed checks,

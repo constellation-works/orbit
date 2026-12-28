@@ -1,5 +1,19 @@
 [
   {
+    "path": "crates/orbit-common/tests/common/unrelated_process_cancellation.rs",
+    "function": "cancel_nested_harness",
+    "call": ".spawn()",
+    "ordinal": 0,
+    "reason": "The subreaper must interrupt the live harness at its readiness handshake; a group guard and the outer run_child_test bound its lifetime."
+  },
+  {
+    "path": "crates/orbit-common/tests/common/unrelated_process_cancellation.rs",
+    "function": "harness",
+    "call": ".spawn()",
+    "ordinal": 0,
+    "reason": "The isolated subreaper must own and interrupt this live test parent, then adopt and reap its sentinel. The outer run_child_test bounds the harness."
+  },
+  {
     "path": "crates/orbit-cli/tests/output/help_goldens.rs",
     "function": "plugin_help_wraps_and_aligns_in_a_pty_and_stays_flat_when_piped",
     "call": ".spawn()",

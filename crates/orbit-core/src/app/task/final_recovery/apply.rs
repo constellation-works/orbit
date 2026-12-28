@@ -4,7 +4,7 @@
 //! sibling modules.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, TransientInfraBlock};
 use serde_json::Value;
 
@@ -21,8 +21,6 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
-
-pub(crate) use super::plan::FINAL_RECOVERY_COMPLETED_EVENT;
 
 #[cfg(test)]
 thread_local! {
@@ -130,10 +128,10 @@ pub(crate) fn apply_classified_final_recovery(
                 && plan.raise.is_some()
                 && plan.status == TaskStatus::Blocked
                 && task::requeue::run_published_through_pipeline(rt, &task)?
-                && let Some(action) =
+                && let Some(act) =
                     TaskJob(rt).unrequeueable_published_recovery_action(&task, &request.run_id)?
             {
-                plan.unrequeueable_publication(&task, action);
+                plan.unrequeueable_publication(&task, &act);
             }
             // Completion checks guard a transition into done. `Plan::refused`
             // copies the current status, so an already-done task is not a
@@ -216,15 +214,8 @@ pub(crate) fn recorded_final_recovery_with(
     run_id: &str,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<FinalRecoveryOutcome>, OrbitError> {
-    let loaded;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded = task::get_task_history(rt, task_id)?;
-            &loaded
-        }
-    };
-    Ok(authoritative_recovery_outcome(history, run_id)
+    let history = task::given_or_read_history(rt, task_id, history)?;
+    Ok(authoritative_recovery_outcome(&history, run_id)
         .map(|outcome| FinalRecoveryOutcome::from(outcome.clone())))
 }
 

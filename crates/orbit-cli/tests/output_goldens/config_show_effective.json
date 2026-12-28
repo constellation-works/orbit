@@ -476,6 +476,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "pr.publish_held_task_text": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "pr.required_fields": {
       "scope": "built-in",
       "state": "default",
@@ -627,6 +634,13 @@
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "workflow.approval_hold_tags": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
       "path": null,
       "shadowed_by": []
     },

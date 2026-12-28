@@ -121,7 +121,8 @@ except for one case. A resident whose cycle holds the `archive_superseded` right
 `proposed`, `backlog` or `blocked` task that no run owns and no open pull request is bound to,
 when it names the superseding evidence (a commit on the workspace's base branch, or a `done`
 task) and a one-line reason, and the task carries no hold, no human crew, none of
-`no-auto-approve`, `breaking-change`, `security` and `design`, and was not created by a human or
+`no-auto-approve`, `breaking-change`, `security`, `design` and the tags
+`workflow.approval_hold_tags` lists, and was not created by a human or
 on an operator's request
 ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#archiving-superseded-work)).
 Core verifies the evidence and records it, the reason and the cycle's action key in the archive
@@ -251,7 +252,7 @@ while the operator chose an option of an operator's kind.
 
 Final recovery ends in a block and a request when it can do nothing more. Some of those blocks
 only wait. Their request has one answer, "Done — requeue", and a human action that says to come
-back later (`Plan::escalated_asking_action`, `app/task/final_recovery/plan.rs`).
+back later (`RaisedDecision::asking_action`, `app/task/final_recovery/plan.rs`).
 
 Orbit already requeues one such class by itself: a block on a busy lock or store names its
 condition, and the clock tick requeues the task when a probe passes, bounded per publication

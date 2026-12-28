@@ -16,18 +16,19 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
-    Redaction, UnknownFields, both, cli_only, defaulted, free_text, mcp_only, operation_registry,
-    preserve_empty, required,
+    Redaction, ToolOnlyRegistration, UnknownFields, both, cli_only, defaulted, free_text, mcp_only,
+    operation_registry, preserve_empty, required,
 };
 use crate::governance::task::{
     TASK_COMPLEXITY_VALUES, TASK_PRIORITY_VALUES, TASK_STATUS_VALUES, TASK_TYPE_VALUES,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The auto-task noun.
 pub const AUTO_TASK: NounSpec<AutoTaskVerb> = NounSpec {
     cli_name: "auto-task",
     tool_prefix: "orbit.auto_task",
-    tool_only_registration: crate::governance::operation::ToolOnlyRegistration::Inactive,
+    tool_only_registration: ToolOnlyRegistration::Inactive,
     cli_about: "Define and manage recurring auto-task templates",
     audit_target_type: "auto_task",
     audit_target_param: "name",
@@ -88,7 +89,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         ),
         required(both(
             "name",
@@ -327,12 +328,16 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.auto_task.update",
-    tool_description: "Update an existing auto-task definition (present fields only), including enabling or disabling it.",
+    tool_description: concat!(
+        "Update an existing auto-task definition (present fields only), including enabling or ",
+        "disabling it. When an edit forks a managed shipped default, the JSON response includes ",
+        "`forked` with the fields, effect and restore command.",
+    ),
     cli_about: "Update an existing definition (present fields only)",
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
+            "Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.\n\nMinted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
         ),
         flag_order: &[],
         constraints: &[],
@@ -484,7 +489,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         ),
         both(
             "adopt_bundled_contract",
@@ -631,7 +636,7 @@ const MINT: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         ),
         mcp_only(
             "acknowledge_unconditional",

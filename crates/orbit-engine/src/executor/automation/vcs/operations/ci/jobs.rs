@@ -19,12 +19,14 @@ use std::path::Path;
 
 use super::log_answer::CiJobLogAnswer;
 use crate::context::VcsEnvironment;
+use crate::executor::automation::github_host;
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::completion_deadline::{Deadline, probe};
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::{git, operations};
 
 // Unknown provider strings remain observations, never a successful verdict.
 macro_rules! ci_job_tokens {
@@ -449,20 +451,8 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
                 continue;
             }
             let sha = run["head_sha"].as_str().unwrap_or_default();
-            if !crate::executor::automation::vcs::git::is_ancestor(
-                process_env,
-                workspace_path,
-                commit,
-                sha,
-            )
-            .unwrap_or(false)
-                || !crate::executor::automation::vcs::git::is_ancestor(
-                    process_env,
-                    workspace_path,
-                    sha,
-                    tip,
-                )
-                .unwrap_or(false)
+            if !git::is_ancestor(process_env, workspace_path, commit, sha).unwrap_or(false)
+                || !git::is_ancestor(process_env, workspace_path, sha, tip).unwrap_or(false)
             {
                 continue;
             }
@@ -653,10 +643,10 @@ pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
                 None => None,
             };
             let admit_started = std::time::Instant::now();
-            let admitted = crate::executor::automation::github_host::clear_gh_environment(
+            let admitted = github_host::clear_gh_environment(
                 process_env,
                 &request,
-                crate::executor::automation::vcs::operations::delivery_caller(),
+                operations::delivery_caller(),
             );
             if let (Some(deadline), Some(pre_timeout)) = (deadline, pre_timeout) {
                 // A refusal the guard counted is returned as decided; only the

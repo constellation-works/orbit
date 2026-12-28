@@ -10,6 +10,7 @@ use super::selection::{
     excerpt_without_partial_prefix, excerpt_without_partial_suffix,
 };
 use crate::builtin::github::diagnostic;
+use crate::builtin::github::nextest_regions::NextestRegions;
 
 /// Incrementally retain the head/tail excerpt and checkout evidence from a
 /// potentially large log. `scan_limit` makes incomplete identity explicit
@@ -41,7 +42,7 @@ pub struct StreamedLogCollector {
     tail_dropped: Vec<u8>,
     evidence: CheckoutEvidenceCollector,
     diagnostic: diagnostic::DiagnosticCollector,
-    nextest: crate::builtin::github::nextest_regions::NextestRegions,
+    nextest: NextestRegions,
     selection: Option<LogSelection>,
     window_tokens: WindowBoundaryTokens,
     line_tokens: WindowBoundaryTokens,
@@ -113,7 +114,7 @@ impl StreamedLogCollector {
                 MAX_CHECKOUT_LOG_SCAN_BYTES,
             ),
             diagnostic: diagnostic::DiagnosticCollector::default(),
-            nextest: crate::builtin::github::nextest_regions::NextestRegions::default(),
+            nextest: NextestRegions::default(),
             selection: None,
             window_tokens: WindowBoundaryTokens::default(),
             line_tokens: WindowBoundaryTokens::default(),

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::SourceRevision;
+use crate::workflow::error::WorkflowError;
 
 /// Trust boundary domains that require scoped security review when touched.
 ///
@@ -114,9 +115,9 @@ pub struct SecurityRiskPolicy {
 impl SecurityRiskPolicy {
     /// Structural validation that runs inside `orbit-types`; glob syntax is
     /// validated by `orbit-automation` using `PathFilter`.
-    pub fn validate(&self) -> Result<(), crate::workflow::error::WorkflowError> {
+    pub fn validate(&self) -> Result<(), WorkflowError> {
         if self.boundaries.contains_key(&SecurityBoundary::Unmapped) {
-            return Err(crate::workflow::error::WorkflowError::Invalid(
+            return Err(WorkflowError::Invalid(
                 "security_policy.boundaries cannot configure `unmapped`; \
                  unmapped paths fail closed automatically"
                     .into(),
@@ -124,7 +125,7 @@ impl SecurityRiskPolicy {
         }
         for (boundary, patterns) in &self.boundaries {
             if patterns.iter().any(|pattern| pattern.trim().is_empty()) {
-                return Err(crate::workflow::error::WorkflowError::Invalid(format!(
+                return Err(WorkflowError::Invalid(format!(
                     "security_policy.boundaries.{boundary} contains an empty path pattern"
                 )));
             }
@@ -134,7 +135,7 @@ impl SecurityRiskPolicy {
             .iter()
             .any(|pattern| pattern.trim().is_empty())
         {
-            return Err(crate::workflow::error::WorkflowError::Invalid(
+            return Err(WorkflowError::Invalid(
                 "security_policy.low_risk_paths contains an empty path pattern".into(),
             ));
         }

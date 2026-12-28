@@ -15,6 +15,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use crate::command::{Block, CommandOut, Payload};
+use crate::output::common::render::detail_text;
 use crate::output::common::render::emit_failure_line;
 use crate::output::common::sink::OutputMode;
 
@@ -93,7 +94,7 @@ impl ClockTickArgs {
         };
 
         if let Some(row) = &outcome.no_workspace_loaded {
-            eprintln!("{row}");
+            eprintln!("{}", detail_text(&row.to_string()));
         } else {
             for error in &outcome.load_errors {
                 let path = error
@@ -102,8 +103,11 @@ impl ClockTickArgs {
                     .map(|path| format!(" ({})", path.display()))
                     .unwrap_or_default();
                 eprintln!(
-                    "load error [{}]{}: {}",
-                    error.source_workspace, path, error.message
+                    "{}",
+                    detail_text(&format!(
+                        "load error [{}]{}: {}",
+                        error.source_workspace, path, error.message
+                    ))
                 );
             }
         }

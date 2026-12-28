@@ -18,12 +18,12 @@ use crate::executor::automation::vcs::checks::classify::{
 use crate::executor::automation::vcs::checks::failure::{
     CheckFailureClass, FailedJob, unreadable_job_text,
 };
-use crate::executor::automation::vcs::checks::failure_ledger;
 use crate::executor::automation::vcs::checks::jobs::{
     answers, commit_jobs, dependency_only_log, excerpt, job_label, unsuccessful,
 };
 use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::read_wait::ThrottledRead;
+use crate::executor::automation::vcs::checks::{failure_ledger, jobs, rerun, suspect};
 use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiJobEvent};
 
 /// The failed jobs the first phase classified, for the second phase to act on.
@@ -69,7 +69,7 @@ pub(super) fn classify_failed_checks<
         pr,
     } = checks;
     let workspace = &context.workspace_path;
-    if let Some(reason) = crate::executor::automation::vcs::checks::rerun::infrastructure_backoff(
+    if let Some(reason) = rerun::infrastructure_backoff(
         host,
         std::slice::from_ref(&context.task_id),
         head,
@@ -166,7 +166,7 @@ pub(super) fn classify_failed_checks<
     let history = || task_history(history_cell, host, &context.task_id);
     // [ORB-23813] Every failed job stopped in a declared dependency-handoff
     // step: each is transient from its failed-step name, without a log read.
-    let handoff_roots = crate::executor::automation::vcs::checks::jobs::handoff_step_set(
+    let handoff_roots = jobs::handoff_step_set(
         &host.run_settings().pr_config.ci_handoff_steps,
         &head_jobs,
         failed,
@@ -180,9 +180,7 @@ pub(super) fn classify_failed_checks<
             )));
         };
         let label = job_label(job);
-        if let Some(conclusion) =
-            crate::executor::automation::vcs::checks::jobs::concluded_stopped(job)
-        {
+        if let Some(conclusion) = jobs::concluded_stopped(job) {
             // The conclusion is the classification. Reading the log would
             // turn a 404 or a truncated stop into an unclassified hold.
             jobs.push(FailedJob {
@@ -190,9 +188,7 @@ pub(super) fn classify_failed_checks<
                 job_id,
                 label,
                 class: CheckFailureClass::Transient,
-                signature: crate::executor::automation::vcs::checks::jobs::conclusion_signature(
-                    conclusion,
-                ),
+                signature: jobs::conclusion_signature(conclusion),
                 why: format!("the job concluded {conclusion}"),
                 excerpt: String::new(),
                 tip_passes: false,
@@ -208,7 +204,7 @@ pub(super) fn classify_failed_checks<
                 signature: root.signature.clone(),
                 why: format!(
                     "the job stopped in dependency-handoff step `{}`",
-                    crate::executor::automation::vcs::checks::jobs::failed_step(job)
+                    jobs::failed_step(job)
                 ),
                 excerpt: String::new(),
                 tip_passes: false,
@@ -268,7 +264,7 @@ pub(super) fn classify_failed_checks<
             }
         };
         if class == CheckFailureClass::Flaky
-            && crate::executor::automation::vcs::checks::suspect::has_matching_candidate_rerun(
+            && suspect::has_matching_candidate_rerun(
                 host,
                 std::slice::from_ref(&context.task_id),
                 head,
@@ -302,10 +298,10 @@ pub(super) fn classify_failed_checks<
             why = "base-suspect: the failed job is not a verified pull_request run for this pull request, so it cannot authorize a rerun or repair; waiting for an unchanged-head pull_request rerun with the same failure signature".into();
         }
         if class == CheckFailureClass::BaseSuspect {
-            crate::executor::automation::vcs::checks::suspect::record_base_suspect(
+            suspect::record_base_suspect(
                 host,
                 std::slice::from_ref(&context.task_id),
-                &crate::executor::automation::vcs::checks::suspect::base_suspect_record(
+                &suspect::base_suspect_record(
                     landing_tip.unwrap_or(base),
                     head,
                     &label,
@@ -325,7 +321,7 @@ pub(super) fn classify_failed_checks<
             if matches!(
                 class,
                 CheckFailureClass::Candidate | CheckFailureClass::Inconclusive
-            ) && crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
+            ) && suspect::cites_changed_candidate(
                 &host.run_settings().execution.delivery,
                 workspace,
                 head,

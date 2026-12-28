@@ -25,6 +25,7 @@ fn add(fixture: &Fixture, title: &str, extra: &[&str]) -> String {
 fn park(fixture: &Fixture, id: &str, status: &str) {
     fixture
         .command(&["task", "update", id, "--status", status, "--force"])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
         .success();
 }

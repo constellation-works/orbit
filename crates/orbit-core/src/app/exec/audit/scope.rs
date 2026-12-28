@@ -193,8 +193,6 @@ impl OwnRow {
                 .map(ToOwned::to_owned)
         };
         AuditEventInsertParams {
-            execution_id: self.execution_id.clone(),
-            command: self.meta.command.clone(),
             subcommand: self.meta.subcommand.clone(),
             tool_name: self.meta.tool_name.clone(),
             target_type: self.meta.target_type.clone(),
@@ -210,29 +208,16 @@ impl OwnRow {
                 .map(|path| path.to_string_lossy().to_string())
                 .unwrap_or_else(|_| ".".to_string()),
             arguments_json: self.meta.arguments_json.clone(),
-            stdout_truncated: None,
-            stderr_truncated: None,
             error_message: self.error_message.clone(),
             host: env
                 .hostname()
                 .and_then(OsStr::to_str)
                 .map(ToOwned::to_owned),
-            pid: std::process::id(),
-            session_id: None,
             workspace_id: self
                 .runtime
                 .base()
                 .workspace_runtime_binding()
                 .map(|binding| binding.task_partition_id.clone()),
-            caller_machine_id: None,
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
-            effective_capabilities: Default::default(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
             task_id: env_text(env.orbit_task_id()),
             job_run_id: self
                 .meta
@@ -244,6 +229,7 @@ impl OwnRow {
                 .orbit_step_index()
                 .and_then(OsStr::to_str)
                 .and_then(|text| text.parse().ok()),
+            ..AuditEventInsertParams::unattributed(self.execution_id.clone(), &self.meta.command)
         }
     }
 
@@ -571,8 +557,6 @@ fn write_unopened_row(
             .map(ToOwned::to_owned)
     };
     let row = AuditEventInsertParams {
-        execution_id: audit_execution_id("exec"),
-        command: meta.command.clone(),
         subcommand: meta.subcommand.clone(),
         tool_name: meta.tool_name.clone(),
         target_type: meta.target_type.clone(),
@@ -585,25 +569,11 @@ fn write_unopened_row(
             .map(|path| path.to_string_lossy().to_string())
             .unwrap_or_else(|_| ".".to_string()),
         arguments_json: meta.arguments_json.clone(),
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message: message.as_deref().map(redact_sensitive_env_text),
         host: env
             .hostname()
             .and_then(OsStr::to_str)
             .map(ToOwned::to_owned),
-        pid: std::process::id(),
-        session_id: None,
-        workspace_id: None,
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
         task_id: env_text(env.orbit_task_id()),
         job_run_id: meta
             .job_run_id
@@ -614,6 +584,7 @@ fn write_unopened_row(
             .orbit_step_index()
             .and_then(OsStr::to_str)
             .and_then(|text| text.parse().ok()),
+        ..AuditEventInsertParams::unattributed(audit_execution_id("exec"), &meta.command)
     };
     if let Err(write_error) = orbit_store::Store::append_audit_event_at_path(
         audit_db,

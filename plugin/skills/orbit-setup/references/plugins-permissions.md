@@ -67,6 +67,18 @@ siblings.
 
 Admission refuses a `write` or `write_files` path with `*` or `?` in any component, as
 given or behind a link: macOS reads them as wildcards. An entry names one exact path.
+On Linux, plugin tools also enforce every wildcard read exclusion from the calling
+agent's filesystem rules. This read restriction is separate from the wildcard refusal
+for `write` and `write_files` entries above.
+
+A `read` or `write` folder may be reached through a symbolic link that the operator made
+where the plugin cannot write. Every link on the way is judged, also one behind such a
+link. List the folder by the path that really holds it.
+
+A start is refused for any link below the workspace or the plugin's state in a `write`
+entry; for a link that lies in a folder the plugin may write (its state or a listed write
+folder; for a `write` entry also the workspace) and leads out of it or to nothing; and for
+a path through more than 40 links.
 
 A plugin requesting an ungranted grant registers its tools **inactive**: a call is
 refused with a diagnostic naming the grant and the fixing `orbit plugin enable --grant …`.
@@ -86,6 +98,10 @@ ceiling.
 The host runs a sandboxed backend's calls over file descriptor 4. A call with either
 descriptor closed is refused; changing environment variables or `setsid` cannot expand
 access.
+
+A sandboxed plugin backend cannot call `orbit.pipeline.wait` or a tool owned by another
+plugin through its host. The host refuses either callback as a policy denial. To verify,
+run the callback from the plugin and check the call result for that refusal.
 
 The retired environment token and process
 ancestry never authorize callbacks. Keep descriptors 3 and 4 open in the backend and in
@@ -155,7 +171,10 @@ grants no operator authority, filesystem access or callback permission. Activity
 allowlists and denials still apply; `required_tools` and allowlist membership grant no
 capability. Unmarked mutations still require operator/runner.
 
-`ORBIT_OPERATOR=1` and `--operator` keep their existing behavior.
+`ORBIT_OPERATOR=1` and `--operator` keep their existing behavior for your own calls. They
+do not reach a backend: when it calls an Orbit tool, that call is an agent's, even when you
+started the host from your terminal. A task update it sends cannot force a status, discard a
+candidate, answer a pilot hold or attach evidence as the operator.
 
 An installed plugin is code the user chose to run; say so when proposing one. The sandbox
 bounds what a backend reaches, not what it does within those bounds.

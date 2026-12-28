@@ -62,4 +62,6 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
+Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.
+
 Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.

@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::{Value, json};
 
+use crate::builtin::orbit;
 use crate::{OrbitBuiltinAction, Tool, ToolContext};
 
 pub struct OrbitPipelineInvokeTool;
@@ -110,7 +111,7 @@ impl Tool for OrbitPipelineInvokeTool {
                 if let Some(model) = model {
                     input["model"] = model;
                 }
-                return crate::builtin::orbit::execute_host_action(
+                return orbit::execute_host_action(
                     ctx,
                     input,
                     OrbitBuiltinAction::DesktopAutomation,
@@ -122,7 +123,7 @@ impl Tool for OrbitPipelineInvokeTool {
                 "managed runs may invoke only a host-authorized child pipeline admission".into(),
             ));
         }
-        crate::builtin::orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineInvoke)
+        orbit::execute_host_action(ctx, input, OrbitBuiltinAction::PipelineInvoke)
     }
 }
 

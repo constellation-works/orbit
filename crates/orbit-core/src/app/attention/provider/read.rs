@@ -70,7 +70,7 @@ pub(super) struct HistorySummary {
 
 impl HistorySummary {
     pub(super) fn incomplete(&self) -> bool {
-        self.timed_out || self.skipped_deadline > 0
+        self.timed_out || self.failed > 0 || self.skipped_deadline > 0
     }
 
     pub(super) fn diagnostic(&self) -> String {

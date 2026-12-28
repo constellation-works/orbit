@@ -4,7 +4,7 @@ use orbit_core::app::tool::{self, Command};
 use serde_json::Value;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
-use crate::output::common::table::{Column, Table};
+use crate::output::common::table::{Cell, Column, Table};
 
 /// Read what this run's host recorded for the run's keyed calls.
 ///
@@ -54,11 +54,11 @@ impl ExecuteCore for ToolCallStateArgs {
         .empty_message(empty);
         for call in &calls {
             table.add_row(vec![
-                comfy_table::Cell::new(text(call, "key")),
-                comfy_table::Cell::new(text(call, "tool")),
-                comfy_table::Cell::new(state(call)),
-                comfy_table::Cell::new(text(call, "claimed_at")),
-                comfy_table::Cell::new(text(call, "execution_id")),
+                Cell::new(text(call, "key")),
+                Cell::new(text(call, "tool")),
+                Cell::new(state(call)),
+                Cell::new(text(call, "claimed_at")),
+                Cell::new(text(call, "execution_id")),
             ]);
         }
         Ok(Payload::enveloped_list(doc, calls, table).into())

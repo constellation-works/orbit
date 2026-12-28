@@ -371,6 +371,75 @@ fn task_pilot_json_flag_selects_structured_output() {
     fixture.wait_for_runs(2);
 }
 
+/// Tasks with different stored crews are piloted by separate runs. When a
+/// later submission fails, the runs already submitted are still named on
+/// stdout and the error goes to stderr.
+#[test]
+fn task_pilot_reports_submitted_runs_when_a_later_crew_fails() {
+    let fixture = Fixture::new();
+    fixture.enable_dispatch();
+    let config = fixture.work.join(".orbit/config.toml");
+    let mut crews = std::fs::read_to_string(&config).expect("read fixture config");
+    crews.push_str("\n[crews.second]\nprovider = \"codex\"\nmodel = \"fixture\"\nenabled = true\n");
+    std::fs::write(&config, crews).expect("write fixture config");
+    let listed = parse_json_stdout(&fixture.run(&["task", "list", "--json"], &[]), "task list");
+    let ids: Vec<String> = listed
+        .as_array()
+        .expect("task rows")
+        .iter()
+        .map(|task| task["id"].as_str().expect("task id").to_string())
+        .collect();
+    let (first, second) = (&ids[0], &ids[1]);
+    fixture.run(&["task", "update", second, "--crew", "second"], &[]);
+    // The store refuses only the second crew's run.
+    rusqlite::Connection::open(fixture.home.join(".orbit/orbit.db"))
+        .expect("open fixture store")
+        .execute_batch(&format!(
+            "CREATE TRIGGER refuse_second_pilot BEFORE INSERT ON job_runs
+             WHEN NEW.input_json LIKE '%{second}%'
+             BEGIN SELECT RAISE(ABORT, 'fixture refuses this run'); END;"
+        ))
+        .expect("install fixture trigger");
+
+    let args = ["run", "task-pilot", first, second, "--max-tasks", "2"];
+    let plain = fixture.run_output(&args, &[]);
+    let text = String::from_utf8_lossy(&plain.stdout);
+    let errors = String::from_utf8_lossy(&plain.stderr);
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    assert!(text.contains("Run ID: jrun-"), "{plain:?}");
+    assert!(!text.contains("fixture refuses this run"), "{plain:?}");
+    assert!(
+        errors.lines().any(|line| {
+            line.starts_with("error: ") && line.contains("fixture refuses this run")
+        }),
+        "{plain:?}"
+    );
+
+    let json = fixture.run_output(&[&args[..], &["--json"]].concat(), &[]);
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    let document = parse_json_stdout(&json, "run task-pilot --json");
+    let runs = document["runs"].as_array().expect("submitted runs");
+    assert_eq!(runs.len(), 1, "{document}");
+    assert!(
+        runs[0]["run_id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("jrun-")),
+        "{document}"
+    );
+    assert!(document.get("error").is_none(), "{document}");
+    let error: Value = serde_json::from_slice(&json.stderr).expect("one JSON error on stderr");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("fixture refuses this run")),
+        "{error}"
+    );
+    assert!(
+        error["code"].as_str().is_some_and(|code| !code.is_empty()),
+        "{error}"
+    );
+}
+
 /// Replace the two sources of run-to-run non-determinism a fresh workspace
 /// still carries once identity and geometry are pinned: wall-clock
 /// timestamps (`created_at`/`updated_at`, and the CLI's short UTC forms:

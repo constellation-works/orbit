@@ -5,10 +5,17 @@
 //! given another policy between that read and the merge request, and
 //! GitHub's merge conditions only the head sha. Immediately before the merge
 //! request, the base name, its tip and its policy are read again; any change,
-//! or any of them unread, refuses the merge. [`MergeBaseRefusal`] keeps the
-//! two apart, because a read that failed says nothing about the base.
+//! or any of them unread, refuses the merge. [`MergeBaseRefusal`] keeps a
+//! same-base, same-policy tip advance and an unread failure apart from other
+//! stale changes: completion's poll loop can re-read an advanced tip within
+//! its attempt ceiling and deadline, while owner landing retries only a failed
+//! read and keeps every change stale. Every caller reports a read lost to
+//! transport or quota ([`MergeBaseRefusal::into_lost_read`]) as an unavailable
+//! observation, never as a changed base. A read stopped by the completion or
+//! landing deadline keeps its typed budget expiry, likewise never as a
+//! changed base.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -30,20 +37,47 @@ impl MergeBaseEvidence {
     pub(super) fn new(base: &str, tip: Option<&str>, document: &Value) -> Self {
         Self {
             base: base.to_string(),
-            tip: tip.map(ToOwned::to_owned),
+            tip: tip
+                .map(str::trim)
+                .filter(|tip| !tip.is_empty())
+                .map(ToOwned::to_owned),
             policy: policy_of(document),
         }
     }
 }
 
+/// A last read of the base, its tip or its policy that transport or quota
+/// lost. It says nothing about the base.
+pub(in crate::executor::automation::vcs) struct LostBaseRead {
+    /// What could not be read, naming the pull request and the failure.
+    pub(in crate::executor::automation::vcs) detail: String,
+    /// The failed read, carrying the provider boundary's classification.
+    pub(in crate::executor::automation::vcs) error: Box<OrbitError>,
+}
+
 /// Why [`confirm_merge_base`] refused a merge. It converts to the
-/// `delivery_evidence_stale` [`OrbitError`] either way; a caller that can
-/// retry a failed read takes [`Self::Unread`] apart first.
+/// `delivery_evidence_stale` [`OrbitError`] either way, except an unread read
+/// stopped by an expired budget, which keeps its typed
+/// `delivery_completion_budget_expired` refusal; a caller takes a lost read
+/// apart first with [`Self::into_lost_read`], and one that can re-judge a
+/// same-base, same-policy tip advance takes [`Self::TipAdvanced`] apart first.
 #[derive(Debug)]
 pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
-    /// The base or its policy was read and differs, or the landing verdict
-    /// left nothing to compare it with.
+    /// The base was retargeted or its policy changed, or the landing verdict
+    /// or reread left no base tip to compare.
     Stale(OrbitError),
+    /// The base kept its name and required-check policy, and only its tip
+    /// advanced since the landing verdict was read.
+    TipAdvanced {
+        /// What changed, naming the pull request, base and both tips.
+        detail: String,
+        /// The unchanged base branch name.
+        base: String,
+        /// The base tip the landing verdict judged.
+        from: String,
+        /// The newer base tip observed before the merge request.
+        to: String,
+    },
     /// The base, its tip or its policy could not be read again.
     Unread {
         /// What could not be read, naming the pull request and `error`.
@@ -53,12 +87,59 @@ pub(in crate::executor::automation::vcs) enum MergeBaseRefusal {
     },
 }
 
+impl MergeBaseRefusal {
+    /// The read lost to transport or quota behind this refusal. Every other
+    /// refusal comes back as its `delivery_evidence_stale` error, except a
+    /// read stopped by an expired budget, which comes back as its typed
+    /// `delivery_completion_budget_expired` error.
+    pub(in crate::executor::automation::vcs) fn into_lost_read(
+        self,
+    ) -> Result<LostBaseRead, OrbitError> {
+        match self {
+            Self::Unread { detail, error }
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == PrivateVcsFailureClass::TransientObservation
+                        || failure.read_throttle.is_some()
+                }) =>
+            {
+                Ok(LostBaseRead { detail, error })
+            }
+            refusal => Err(refusal.into()),
+        }
+    }
+}
+
 impl From<MergeBaseRefusal> for OrbitError {
     fn from(refusal: MergeBaseRefusal) -> Self {
         match refusal {
             MergeBaseRefusal::Stale(stale) => stale,
-            MergeBaseRefusal::Unread { detail, .. } => stale_evidence(&detail),
+            MergeBaseRefusal::TipAdvanced { detail, .. } => stale_evidence(&detail),
+            MergeBaseRefusal::Unread { detail, error } => {
+                // A read stopped by the deadline says nothing about the base:
+                // keep its typed expiry instead of reporting stale evidence.
+                if matches!(
+                    *error,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::CompletionBudgetExpired,
+                        ..
+                    }
+                ) {
+                    budget_expired(&detail)
+                } else {
+                    stale_evidence(&detail)
+                }
+            }
         }
+    }
+}
+
+fn budget_expired(detail: &str) -> OrbitError {
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::CompletionBudgetExpired,
+        message: format!(
+            "delivery_completion_budget_expired: {detail}; no merge was sent, so the task stays in review"
+        ),
     }
 }
 
@@ -122,12 +203,16 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
             evidence.base
         )));
     }
-    let now = current.base_sha.as_deref().unwrap_or("<none>");
-    if now != tip {
+    let Some(now) = current
+        .base_sha
+        .as_deref()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+    else {
         return Err(refuse(format!(
-            "base '{base}' moved from {tip} to {now} after its landing evidence was read"
+            "did not report the tip of base '{base}' when rechecking its landing evidence"
         )));
-    }
+    };
     input["policy_rest_only"] = json!(true);
     input["base_branch"] = json!(evidence.base);
     input[operations::FINAL_PASS_FIELD] = json!(true);
@@ -138,6 +223,17 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
         return Err(refuse(format!(
             "base '{base}' changed its required-check policy after its landing evidence was read"
         )));
+    }
+    if now != tip {
+        return Err(MergeBaseRefusal::TipAdvanced {
+            detail: format!(
+                "pull request #{pr} base '{base}' moved from {tip} to {now} after its landing \
+                 evidence was read"
+            ),
+            base: base.to_string(),
+            from: tip.to_string(),
+            to: now.to_string(),
+        });
     }
     Ok(())
 }

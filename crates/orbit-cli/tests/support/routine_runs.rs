@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use crate::workflow_gate::WorkflowGate;
+
 pub(super) struct RoutineRuns {
     temp: Option<TempDir>,
     home: PathBuf,
@@ -50,7 +53,7 @@ impl RoutineRuns {
 
     #[cfg(unix)]
     pub(super) fn hold_owner(&mut self, owner_repo: &Path) {
-        let gate = crate::workflow_gate::WorkflowGate::new();
+        let gate = WorkflowGate::new();
         // Shipped default names stay bound to the host catalog. Give the
         // owner a custom job retaining the real GC step; the replica continues
         // to execute the unmodified host catalog job.

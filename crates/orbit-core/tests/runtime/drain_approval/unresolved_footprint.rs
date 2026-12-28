@@ -217,6 +217,7 @@ fn an_assessed_footprint_warning_naming_a_done_predecessor_still_holds() {
     let warning = json!([{
         "text": format!("Footprint unresolved: {gap}"),
         "holds_promotion": true,
+        "hold": "footprint_unresolved",
     }]);
     let after = pilot_once(
         &ws,
@@ -262,6 +263,7 @@ fn an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds() {
     let warning = json!([{
         "text": format!("{} artifact is unreadable", predecessor.id),
         "holds_promotion": true,
+        "hold": "footprint_unresolved",
     }]);
     let after = pilot_once(
         &ws,
@@ -301,6 +303,7 @@ fn an_explicit_footprint_warning_naming_a_done_predecessor_is_not_reused() {
     let warning = json!([{
         "text": format!("Footprint unresolved: {gap}"),
         "holds_promotion": true,
+        "hold": "footprint_unresolved",
     }]);
     let (run, prepared) = explicit_pilot(&ws, &task);
     let applied = ws.apply_unpromoted_assessment(
@@ -384,6 +387,40 @@ fn a_done_prerequisite_that_mentions_the_footprint_does_not_hold() {
     }
 }
 
+fn a_finding_quoting_unread_without_structured_hold_field_does_not_set_footprint_hold() {
+    let (ws, drain) = harness();
+    let done = done_predecessor(&ws);
+    let task = ws.readme_task("incidental unread prose");
+    let gap = format!(
+        "checked context around {} before settling the footprint",
+        done.id
+    );
+    // The word "unread" is quoted/incidental and no structured `hold` field
+    // is present, so apply must not stamp `footprint_unresolved`. Because the
+    // named prerequisite is already done, the warning releases normally.
+    let warning = json!([{
+        "text": format!(
+            "{} fixed the quoted \"unread\" badge counter in notifications.",
+            done.id
+        ),
+        "holds_promotion": true,
+    }]);
+    let after = pilot_once(
+        &ws,
+        &drain,
+        &task,
+        pilot_says(&task, "low", &[&gap], &["file:README.md"], warning),
+    );
+    assert_eq!(after.complexity, Some(TaskComplexity::Low));
+    assert_status(&ws, &task, TaskStatus::Backlog);
+    let next = ws.select(&drain);
+    assert_ne!(
+        held_reason(&next, &task),
+        Some("footprint_unresolved"),
+        "{next}"
+    );
+}
+
 crate::scenario_table!(
     unresolved_footprint_scenarios,
     an_unresolved_footprint_keeps_the_tier_and_pool_and_holds_approval,
@@ -394,5 +431,6 @@ crate::scenario_table!(
     an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds,
     an_explicit_footprint_warning_naming_a_done_predecessor_is_not_reused,
     an_unresolved_footprint_naming_a_done_task_reports_its_finding,
-    a_done_prerequisite_that_mentions_the_footprint_does_not_hold
+    a_done_prerequisite_that_mentions_the_footprint_does_not_hold,
+    a_finding_quoting_unread_without_structured_hold_field_does_not_set_footprint_hold
 );

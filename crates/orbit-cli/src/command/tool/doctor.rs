@@ -5,6 +5,7 @@ use orbit_core::app::tool::{self, Command, DoctorStatus};
 use serde_json::json;
 
 use crate::command::{Block, CommandOut, Payload};
+use crate::output::common::color;
 use crate::output::common::color::{Domain, Role};
 
 #[derive(Args)]
@@ -62,10 +63,10 @@ pub(super) fn execute_tool_doctor(core: &Core, name: Option<&str>) -> CommandOut
         if r.status != DoctorStatus::Ok {
             issues += 1;
         }
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(&r.tool_name),
-            crate::output::common::color::cell(status_str, Domain::DoctorStatus),
+            color::cell(status_str, Domain::DoctorStatus),
             Cell::new(&r.message),
         ]);
     }
@@ -88,7 +89,7 @@ pub(super) fn execute_tool_doctor(core: &Core, name: Option<&str>) -> CommandOut
     if issues == 0 {
         blocks.push(Block::notice(format!(
             "\n{}",
-            crate::output::common::color::text("All tools healthy.", Role::Ok)
+            color::text("All tools healthy.", Role::Ok)
         )));
     } else {
         eprintln!("\n{} issue(s) found.", issues);

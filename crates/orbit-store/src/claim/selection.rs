@@ -22,6 +22,7 @@ use super::TaskCoordination;
 use super::admission::canonical_footprint;
 use super::lifecycle::DrainReleases;
 use crate::contract::*;
+use crate::repository::task_bundle;
 use crate::repository::task_bundle::task_history_from_events;
 
 /// Which workspace partitions a dependency read may reach.
@@ -470,7 +471,7 @@ impl TaskCoordination {
         let tasks = bundles
             .into_iter()
             .filter(|bundle| is_in_flight(bundle.envelope.status))
-            .map(crate::repository::task_bundle::task_from_bundle)
+            .map(task_bundle::task_from_bundle)
             .collect::<Vec<_>>();
         let footprints = tasks
             .iter()

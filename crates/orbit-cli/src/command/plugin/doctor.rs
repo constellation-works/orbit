@@ -4,6 +4,7 @@ use orbit_types::plugin::PluginStatus;
 use serde_json::json;
 
 use crate::command::{Block, CommandOut, Payload};
+use crate::output::common::color;
 use crate::output::common::color::{Domain, Role};
 
 pub(super) fn execute_doctor(core: &Core) -> CommandOut {
@@ -16,8 +17,8 @@ pub(super) fn execute_doctor(core: &Core) -> CommandOut {
         unreachable!("plugin command returned an unrelated outcome");
     };
 
+    use crate::output::common::table::Cell;
     use crate::output::common::table::{Column, Table};
-    use comfy_table::Cell;
     let mut table = Table::new(vec![
         Column::new("PLUGIN").fixed(),
         Column::new("STATUS").fixed(),
@@ -34,7 +35,7 @@ pub(super) fn execute_doctor(core: &Core) -> CommandOut {
         }
         table.add_row(vec![
             Cell::new(&result.plugin),
-            crate::output::common::color::cell(result.status.as_str(), Domain::JobState),
+            color::cell(result.status.as_str(), Domain::JobState),
             Cell::new(&result.message),
         ]);
     }
@@ -55,7 +56,7 @@ pub(super) fn execute_doctor(core: &Core) -> CommandOut {
         );
         table.add_row(vec![
             Cell::new("plugin callbacks"),
-            crate::output::common::color::cell("inactive", Domain::JobState),
+            color::cell("inactive", Domain::JobState),
             Cell::new(&message),
         ]);
         records.push(json!({
@@ -81,7 +82,7 @@ pub(super) fn execute_doctor(core: &Core) -> CommandOut {
         let separator = if results.is_empty() { "" } else { "\n" };
         blocks.push(Block::text(format!(
             "{separator}{}",
-            crate::output::common::color::text(&summary, Role::Ok)
+            color::text(&summary, Role::Ok)
         )));
     } else {
         eprintln!("\n{issues} plugin(s) need attention.");

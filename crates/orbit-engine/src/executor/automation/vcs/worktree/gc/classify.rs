@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use super::leftovers::{is_failed_removal_leftover, reclaim_failed_removal_leftover};
 use super::parked::{Parked, parked_commits_survive, parked_hold};
 use super::paths::{attributed_task_ids, branch_name, removal_bytes, worktree_lock};
+use super::rebase::rescue_rebase_worktree;
 use super::reclaim::collect_build_output;
 use super::rescue::{delete_run_branch, rescue_dirty_worktree};
 use super::sweep::{
@@ -284,13 +285,20 @@ pub(super) fn classify_known<H: HostEnvironment + ?Sized>(
         return Ok(report);
     }
 
-    let branch = match branch_name(process_env, path) {
+    let (branch, rebasing) = match branch_name(process_env, path) {
         Ok(branch) => branch,
         Err(_) => {
             report.action = "skipped:branch_unknown".to_string();
             return Ok(report);
         }
     };
+    if rebasing {
+        if !options.rescue_dirty {
+            report.action = "skipped:dirty_rescue_candidate".to_string();
+            return Ok(report);
+        }
+        return rescue_rebase_worktree(process_env, repo_root, path, run, &branch, options, report);
+    }
     if dirty {
         // A rescue patch pins its base commit, and a published ref holds
         // the whole candidate, so the branch's commits survive either way.

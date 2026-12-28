@@ -184,7 +184,7 @@ impl DecisionRaiseInput<'_> {
         let filer = params.filer.trim().to_string();
         if filer.is_empty() || filer.eq_ignore_ascii_case("unknown") {
             return Err(OrbitError::InvalidInput(
-                "a decision request needs an identified filer: pass `model` with your agent family"
+                "a decision request needs an identified filer: set `ORBIT_AGENT_NAME` (or `ORBIT_AGENT_MODEL`) to your agent family for the CLI, or connect with an identified MCP session (`_meta.orbit.actor` or `clientInfo.name` on initialize)"
                     .into(),
             ));
         }

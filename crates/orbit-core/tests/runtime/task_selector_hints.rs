@@ -164,6 +164,10 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "`url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it.",
         ),
         (
+            "crew_source",
+            "`crew_source` is not a projection field; it is returned when `fields` is omitted and records the task's crew assignment provenance. For projected crew data, select `crew`, `resolved_crew` or `crew_model`.",
+        ),
+        (
             "finding_fingerprint",
             "Read `finding_fingerprint` from the injected task context for an invalid-review-finding task; it is not a projection field.",
         ),

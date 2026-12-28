@@ -114,6 +114,16 @@ pub trait WorkspaceCatalog: Send + Sync {
         Ok(None)
     }
 
+    /// The logical id of the registered workspace whose tasks the task store
+    /// keeps under `partition_id`. The two differ for a checkout bound before
+    /// its workspace had an id. `None` when the catalog knows no such checkout.
+    fn workspace_of_task_partition(
+        &self,
+        _partition_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
+
     /// Checkouts covered by `scope`, in a stable order.
     fn resolve_scope(
         &self,

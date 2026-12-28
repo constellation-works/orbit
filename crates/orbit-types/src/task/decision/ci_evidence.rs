@@ -32,9 +32,9 @@ pub struct CiFailureIdentity {
 }
 
 impl CiFailureIdentity {
-    /// Read only the decision on the task's creation event. `Ok(None)` allows
-    /// the caller's isolated legacy description reader; a foreign decision
-    /// refuses that fallback. Later history events cannot replace identity.
+    /// Read only the decision on the task's creation event. `Ok(None)` means
+    /// the creation event carries no CI failure identity. Later history
+    /// events cannot replace identity.
     pub fn from_history(
         history: &[TaskHistoryEntry],
     ) -> Result<Option<Self>, CiFailureIdentityError> {

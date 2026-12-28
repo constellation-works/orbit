@@ -103,6 +103,10 @@ pub(super) fn write_plan(
             comment
                 .message
                 .push_str(&format!("\ndecision: {}", decision_request.id));
+            // The request asks in plain words; the exact route stays here.
+            if let Some(route) = &raise.route {
+                comment.message.push_str(&format!("\nroute: {route}"));
+            }
             Some(decision_request.history_entry(SYSTEM_ACTOR_LABEL))
         } else {
             None
@@ -181,6 +185,9 @@ pub(super) fn prepare_decision_request(
     .with_category(&rt.base().workspace_id()?);
     if let Some(action) = &raise.human_action {
         request = request.with_human_action(action.clone());
+    }
+    if let Some(detail) = raise.operator_detail() {
+        request = request.with_operator_detail(detail);
     }
     request.wait_history.clone_from(&raise.wait_history);
     if let Some(act) = raise.act {

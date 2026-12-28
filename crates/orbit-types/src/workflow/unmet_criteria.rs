@@ -354,6 +354,16 @@ impl UnmetCriterion {
             Some(BaseCiProof::All {}) | None => &[],
         }
     }
+
+    /// The evidence kind that can discharge this criterion once a step observes
+    /// it: its `owed_to`, when the criterion is `partial` and the kind is not
+    /// `base_ci`, which no step reads (see [`UnmetCriteriaReport::settle_with`]).
+    /// `None` when no post-handoff evidence can discharge it.
+    pub fn dischargeable_by(&self) -> Option<PostHandoffEvidence> {
+        self.owed_to.filter(|kind| {
+            self.status == CriterionShortfall::Partial && *kind != PostHandoffEvidence::BaseCi
+        })
+    }
 }
 
 /// The note of an [`UNMET_CRITERIA_REPORTED_EVENT`]: the run whose
@@ -510,23 +520,17 @@ impl UnmetCriteriaReport {
         let mut met = Vec::new();
         let mut remaining = Vec::new();
         for entry in &self.criteria {
-            let evidence = entry
-                .owed_to
-                .filter(|kind| {
-                    entry.status == CriterionShortfall::Partial
-                        && *kind != PostHandoffEvidence::BaseCi
+            let evidence = entry.dischargeable_by().and_then(|kind| {
+                observed.iter().find(|seen| {
+                    seen.kind == kind
+                        && (kind != PostHandoffEvidence::BubblewrapTests
+                            || (!entry.bubblewrap_tests.is_empty()
+                                && entry
+                                    .bubblewrap_tests
+                                    .iter()
+                                    .all(|test| seen.bubblewrap_tests.contains(test))))
                 })
-                .and_then(|kind| {
-                    observed.iter().find(|seen| {
-                        seen.kind == kind
-                            && (kind != PostHandoffEvidence::BubblewrapTests
-                                || (!entry.bubblewrap_tests.is_empty()
-                                    && entry
-                                        .bubblewrap_tests
-                                        .iter()
-                                        .all(|test| seen.bubblewrap_tests.contains(test))))
-                    })
-                });
+            });
             match evidence {
                 Some(evidence) => met.push(MetCriterion {
                     criterion: entry.criterion,
@@ -830,7 +834,7 @@ fn names_test(text: &str, identity: &str) -> bool {
         let starts = if let Some(prefix) = before.strip_suffix("::") {
             ends_with_binary_id(prefix, binary)
         } else if let Some(prefix) = before.strip_suffix(' ') {
-            if is_qualified_binary_id(trailing_binary_word(prefix)) {
+            if is_qualified_binary_id(trailing_binary_word(prefix), binary) {
                 // A qualified binary ID before the space is `binary` or another one.
                 ends_with_binary_id(prefix, binary)
             } else if prefix.ends_with(binary) {
@@ -873,10 +877,20 @@ fn trailing_binary_word(text: &str) -> &str {
     &text[text.trim_end_matches(is_binary_id_char).len()..]
 }
 
-/// Whether `word` is a qualified binary ID: `::`-separated segments, such as
-/// `orbit-cli::cli`. A word with an empty segment, such as `tests::`, is prose.
-fn is_qualified_binary_id(word: &str) -> bool {
-    word.contains("::") && word.split("::").all(|segment| !segment.is_empty())
+/// Whether `word`, written before a test path, is a qualified binary ID and not
+/// an earlier test path or prose. It is one `package::target` pair, such as
+/// `orbit-cli::cli`, that holds a `-` or `/`, which no Rust path can, or names a
+/// target of `binary`'s own package.
+fn is_qualified_binary_id(word: &str, binary: &str) -> bool {
+    let own_package = binary
+        .split_once("::")
+        .map_or(binary, |(package, _)| package);
+    word.split_once("::").is_some_and(|(package, target)| {
+        !package.is_empty()
+            && !target.is_empty()
+            && !target.contains("::")
+            && (word.contains(['-', '/']) || package == own_package)
+    })
 }
 
 /// The note of an [`UNMET_CRITERIA_HELD_EVENT`]: the hold's `reason` and the

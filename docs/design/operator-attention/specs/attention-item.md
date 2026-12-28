@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-12-10
+last_validated: 2026-12-26
 title: Spec — Attention item
 owner: claude
 status: Draft
@@ -108,7 +108,11 @@ Notes that bind implementations:
   (`claimed`, `running`, `handed_off` or `repair_pending`), or the follower's local pull for
   that run is not `settled`, `idle` or `refused`. A settled claim (`failed`, `landed`,
   `revoked`) is not a held claim. `detail.claimed_leaf` is true when such a binding exists,
-  including after it settled. Severity is high when `held_claim` is true. `run_stuck` uses
+  including after it settled. `detail.error_sentence` says in one sentence what stopped the
+  run, written from its typed code. A run that recorded no code of its own, but whose failed
+  child names one, takes the sentence its run page shows as the root cause (`failure_root.sentence`),
+  from the same walk of its child dispatches; it is null when neither has a code Orbit defines.
+  Severity is high when `held_claim` is true. `run_stuck` uses
   the same live-claim meaning for `detail.held_claim` and does not carry `claimed_leaf`.
 - **Network sources degrade, they do not fail.** `ci_red` needs provider authentication
   (`github.auth.status`); with none, or on timeout, it yields `degraded` code
@@ -151,7 +155,7 @@ Notes that bind implementations:
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
   nothing and no degradation; the owner's read is the one that reports.
 - **`ci_red` and repair tasks.** When Orbit's CI sweep has already filed a repair task for the
-  failing run (the filing evidence in `task/ci_sweep_filing.rs`), the item sets `refs.task_id`
+  failing run (the filing evidence in `task/port/ci_sweep_filing.rs`), the item sets `refs.task_id`
   to it and `next` points at that task instead of suggesting another filing. The match is the
   run the task recorded, else the branch and workflow its recorded checks failed: later pushes
   fail under new run ids the immutable creation identity never holds.
@@ -174,7 +178,7 @@ Notes that bind implementations:
   in flight). `current_step_source` identifies `step_row`, `audit` or `none`.
   Unknown liveness is not proof of life or death.
 
-`delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later setup admits the same base. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
+`delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later delivery on the same host and base succeeds; a later delivery that is still running, or that fails or is held after its setup, does not clear it, because only a successful delivery records the admitted setup. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
 
 `review_delivery_stalled` and the dashboard's `delivery_attention` share
 one owner-side projection. The timed condition requires an exact match between
@@ -233,6 +237,7 @@ description. `required` fields are always present; others are omitted, not `null
 | `id` | string, required | Stable identity: `att_<kind>_<16 hex>`, a hash of `kind`, `host.machine_id`, `workspace.id` and the subject ids. The same condition keeps the same `id` across calls and across material changes. |
 | `kind` | enum, required | One of the kinds above. |
 | `severity` | enum, required | `critical`, `high`, `medium` or `low`; derivation below. |
+| `awaits` | enum | Who the item waits for: `operator`, `agent` or `held` ([below](#who-an-item-waits-for)). A host that predates the field omits it, and readers take that as `operator`. |
 | `workspace` | object, required | `{id, name}`; `selector` is added in federated results. Items with no workspace (an unreachable host) use `null` for both and carry `host`. |
 | `host` | object, required | `{machine_id, name}` of the host whose state the item describes. |
 | `refs` | object | Subject ids that apply: `task_id`, `run_id`, `claim_id`, `decision_id`, `friction_id`, `pr_number`, `notice_id`, `seat`, `routine`. An unfilled-seat `resident_stalled` item carries `seat` and no `task_id`. |
@@ -241,11 +246,40 @@ description. `required` fields are always present; others are omitted, not `null
 | `age_seconds` | integer | `generated_at - since`; omitted when `since` is `null`. Not part of the fingerprint. |
 | `expires_at` | RFC 3339 string | Present when a decision request is attached. |
 | `reason` | string, required | One line, at most 240 characters, quoted or trimmed from the source (a finding, an escalation line, a run's failing step, a doctor check message), ending in `…` when truncated. The tool does not paraphrase. |
+| `reason_full` | string | Full single-line quotation of the source (at most 2000 characters, ending in `…` when truncated) when it exceeds `reason`'s 240-character limit; omitted when `reason` already holds the complete text. Not part of the fingerprint. |
 | `detail` | object | Kind-specific, bounded, machine-readable context (`hold`, `findings[]` with their finding kinds, `basis`, `waiting_on`, `workflow`, `phase`, `checks[]`). |
+| `cause` | object | What a `blocked` or `pilot_hold` task waits for, where the records say ([below](#cause-and-answers)); omitted when none is recorded. |
+| `answers` | array | The answers of the item's open decision request, recommended first: `{option_id, changes}`. Omitted without a request. |
 | `next` | object, required | The action that resolves the item; below. |
 | `fingerprint` | string, required | `fp_` plus 16 hex; see [attention-cursor](./attention-cursor.md#fingerprint). |
 
 The task-level implementation returns at most 32 warning findings in `detail.findings`, each with a 240-character one-line text. `detail.findings_truncated` reports omitted findings; the fingerprint still covers the complete sorted source material.
+
+### `cause` and `answers`
+
+`cause` is `{blocker_kind?, dependencies?, duplicate_of?, decision_id?}`. Each part comes from a
+typed record, never from the words of a reason, and is absent without one:
+
+| Part | Kinds | Record |
+|---|---|---|
+| `blocker_kind` | `blocked` | the kind of the blocker the implementer declared for the current block |
+| `dependencies` | `blocked` | each unfinished dependency as `{task_id, title?, workspace_id?}`, judged as admission judges it |
+| `duplicate_of` | `pilot_hold` with `detail.hold` `pilot_duplicate` | the task the pilot's assessment names, as `{task_id, title?, workspace_id?}` |
+| `decision_id` | `blocked`, `pilot_hold` | the open request folded into the item |
+
+A named task may belong to another registered workspace of the same host, as a dependency may.
+`title` is given for a task that is still open, in whichever workspace; it is also absent where
+the task's record cannot be read. `workspace_id` is given only where the task belongs to another
+workspace than the item's, and is the id that reads it (`--workspace`). A task id is one task on
+a host, so items of different workspaces that name the same `task_id` wait for the same task.
+A blocker's kind names no particular thing, so two items of one kind are not known to wait for
+the same one.
+
+In `answers`, `changes` says whether choosing the answer changes anything beyond recording it: a
+block-triage answer changes something only when it carries an option, and rejecting a resident
+authority or script grant changes nothing. `option_id` is the id `orbit.decision.answer` takes.
+
+Neither field is part of the fingerprint.
 
 ### `next`
 
@@ -270,7 +304,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `decision_open` | `orbit.decision` action `show` (read the options); `also`: one `orbit decision answer` per allowed answer |
 | `act_open` | `orbit.decision` action `show` (inspect Orbit's card for the act request); `also`: one `orbit decision answer` per allowed answer |
 | `act_failed` | `orbit.decision` action `show` (read what the pre-approved line ran); `also`: `orbit.task.show` |
-| `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, or `accept_shortfall` for eligible partial holds) for `unmet_criteria_held`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget` |
+| `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, or `accept_shortfall` for eligible partial holds) for `unmet_criteria_held`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget`. While an open `handed_off` claim blocks ordinary approval (`completion_hold`, `unmet_criteria_held` or `approval`), `next` names `orbit --workspace '<ws>' task settle-merged <id>` on the owner (no MCP tool) with `orbit.task.recover` action `recover_claim` (`expected_phase: handed_off`, `status: done`, needs `reason`, `request_key`, CLI `orbit --workspace '<ws>' task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`) in `also`, or names that `recover_claim` action directly when the accepted handoff has no pull request (such as a local candidate). An `unmet_criteria_held` item whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`) names that `recover_claim` action directly, with `next.summary` naming the unmet criteria and `orbit.task.show` in `also`, because `settle-merged` refuses that shortfall. A revoked `handed_off` claim observes no post-handoff evidence, so every `unmet_criteria_held` item on it names `recover_claim` directly, `orbit.task.show` in `also`. Otherwise `settle-merged` stays first, with `recover_claim` in `also`, when every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged` (`UnmetCriterion::dischargeable_by`) |
 | `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
 | `merge_settlement_refused` | for `unmet_criteria_held`, `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, naming partial shortfall acceptance when eligible) with `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also` (or `orbit.task.show` when the report is unreadable or a handed-off claim must be recovered); for `unverified_merged_head` on a protected stopped follower handoff, `orbit --workspace '<ws>' task reconcile-review inspect <id>` with `orbit.task.show` under `also` (no `--approve` or `settle-merged`); for an unclaimed `unverified_merged_head` task, `gh pr view <pr_number>` to review the merged head, with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; for `settlement_refused` when required or hosted checks lack passing proof, `gh pr view <pr_number>` to inspect the merged PR checks, with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; for other `settlement_refused` holds, `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.show` under `also` |
 | `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
@@ -279,7 +313,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); its `summary` says it needs an operator, or a resident cycle holding `recover` once the reservation has expired and the claiming host reports no live run ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)); `also`: the claim inspection. When the reservation expired but the bound run is known to be alive (`detail.run_alive`), `orbit.run` action `show` on the run instead, `also` the claim inspection, and no recovery |
 | `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run; for an OS-stranded repair (`detail.os_stranded_repair`), `orbit.workflow` `action: auto`, `mode: start` with `orbit.task.show` under `also` |
 | `friction_untriaged` | `orbit.friction` action `update` with `status: triaged` (the operator edits tags or body first when needed) |
-| `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one |
+| `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one (`next.summary`: single line, at most 2000 characters, ending in `…` when truncated) |
 | `notice_open` | `orbit.notice.show`; `also`: `orbit.notice.close` (needs `reason`) |
 | `resident_stalled` | for a stalled mandate: `orbit.resident.control` with `action: wake` and `status_request: true` (needs `reason`) when the resident cycle routine is enabled, `also`: `orbit.resident.show`; when the cycle routine is disabled, `orbit.routine.control` with `action: toggle`, `expected_enabled: false`, `enabled: true` and the observed routine `name` and `target` (no `needs`) — routine enablement requires trusted operator authority and an explicit workspace — with `also`: `orbit.resident.control` `action: stop` (needs `reason`) followed by `orbit.resident.show`. For an unfilled seat (`detail.kind` `seat_unfilled`): `orbit.resident.show` with `task_id` set to the seat name (no `needs`); `also`: `orbit.resident.control` `action: pause` on that seat (needs `reason`). Wake is not this variant's action, and the seat pause is not the stalled-mandate action |
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
@@ -310,6 +344,57 @@ alone do not change a fingerprint.
 
 `next` is a suggestion with the right shape, never an action the tool takes. Choosing among
 `also` answers, supplying `needs`, and running the call are the operator's.
+
+## Who an item waits for
+
+An item waits for the **operator** when the act that settles it needs operator authority, when a
+decision for the operator is open on it, or when a person must act outside Orbit (a sign-in, a
+host no one serves). It is **held** when someone holds it on purpose. Otherwise an **agent**, or
+Orbit itself, settles it. What Orbit cannot classify is `operator`: an item too many is seen,
+one too few is missed. Every new kind takes its value from this rule.
+
+One exhaustive match over `kind` and typed `detail` (`app/attention/awaited_party.rs` in `orbit-core`)
+derives the value, never the words of a reason; a new kind does not compile without one. An item
+with `detail.decision_awaits_operator` is `operator` whatever its kind. Otherwise:
+
+| Kind | `operator` | `agent` | `held` |
+|---|---|---|---|
+| `decision_open`, `act_open`, `act_failed`, `blocked`, `drain_breaker_open`, `delivery_stale_base` | always | | |
+| `run_failed`, `run_stuck`, `parked_lock`, `friction_untriaged`, `provider_limit_wait`, `final_recovery_wait`, `routine_tripped` | | always | |
+| `held_ready`, `drain_paused` | | | always |
+| `pilot_warning` | | `detail.held` false | `detail.held` true |
+| `pilot_hold` | `stable_tier_breaking`, `operator_validation`, `host_operational`, `native_os` | `pilot_duplicate`, `pilot_already_landed`, `pilot_assessment_stale`, `pilot_footprint_unresolved` | |
+| `review_waiting` | `approval`, `completion_hold`, `review_budget`, `unmet_criteria_held`; a `delivery_hold` that only a new or resumed delivery settles | a `delivery_hold` that a repair or a later pass settles (below) | |
+| `review_delivery_stalled` | landing stopped with a green base (the retry is an operator act) | otherwise | |
+| `merge_settlement_refused` | `unmet_criteria_held`, `unverified_merged_head` (approving and reconciling are operator acts) | `settlement_refused` | |
+| `claim_stale` | no live run | `detail.run_alive` | |
+| `ci_red` | its repair waits for an OS no serving host has | otherwise | |
+| `host_unhealthy` | a sign-in check (`detail.sign_in_needed`), an error, or an unreachable or skewed host | doctor warnings only | |
+| `notice_open` | `warn` | `incident`, `info` | `maintenance` |
+| `resident_stalled` | an unfilled seat or a disabled cycle routine | otherwise | |
+
+A held delivery (`review_waiting` with `detail.waiting_on: "delivery_hold"`) is `agent` for
+`delivery_repair_dispatched`, `delivery_landing_conflict`, `delivery_base_checks_pending`,
+`base_chase_exhausted`, `delivery_check_evidence_inconclusive`,
+`delivery_runner_or_network`, `delivery_origin_unavailable`,
+`delivery_dependency_not_delivered`, `delivery_check_runs_absent` and
+`delivery_landing_repair_requeue`. Every other code, and one Orbit cannot read, is `operator`.
+(`review_hold::delivery_refusal_code` currently selects only `delivery_*` codes on held runs,
+so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not emitted as a
+`delivery_hold` item.)
+
+### Who a gap could miss
+
+Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+`agent` or `held` only when every item of the entry's kind waits for that party, taken from the
+same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
+value depends on the detail, a kind Orbit does not know, a host scope, a cut (`item_cap`,
+`response_truncated`) and an entry from a host that predates the field are `operator`. So a
+reader may call a read complete for the operator when no entry says `operator`. Nothing is left
+out of `degraded`.
+
+`awaits` is not part of the fingerprint: adding it, or a host learning to say it, marks no item as
+changed.
 
 ## Severity
 
@@ -412,6 +497,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unsupported`; see [attention-cursor](./attention-cursor.md).
 - `hosts` is present when more than the local host was in scope.
 - `acknowledged` lists registered peers skipped because an operator marked them offline (`machine_id`, `name`, `reason`, `set_by`, `since`, and optional `until`); omitted when empty. See [attention-federation](./attention-federation.md#unreachable-hosts-are-items).
+- `degraded[].awaits` says whose items could be missing
+  ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
   take as a complete candidate read;

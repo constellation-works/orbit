@@ -15,7 +15,7 @@ recovery and never extends the budget.
 The fresh invocation receives one `rejection`:
 
 - `contradictory_reply`: the reply said success and also carried an error object.
-- `missing_envelope`: a clean turn ended in prose with no completion envelope, so none of it counts yet.
+- `missing_envelope`: a clean turn ended in prose or a malformed reply with no valid completion envelope (and the stdout capture was not truncated), so none of it counts yet; the correction needs a complete valid envelope.
 - `structured_output_retry_exhausted`: the provider spent its formatting retries; the request carries only the terminal diagnostic, no answer.
 
 A requested correction that cannot start records one `refusal`:

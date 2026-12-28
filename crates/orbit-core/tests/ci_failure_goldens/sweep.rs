@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{
+    CI_FAILURE_KEY_TAG_PREFIX, CiFailureIdentity, CiFailureSource, TaskAddParams, TaskDecision,
     add_task, add_titled, assert_filed, comments, evidence_input, failure, file, file_input,
     file_one, filed_id, filed_key, get_task, history, isolated, operator_commits, patch_task,
     record_landing, sandbox_at, set_status, sha, task_status, with_job,
@@ -701,6 +702,73 @@ fn newer_ci_evidence_cannot_resolve_backlog_repairs() {
     assert!(ci_sweep_resolution(stored, &candidate).unwrap().is_some());
     assert_status(&workspace.runtime, &id, TaskStatus::Archived);
     assert!(refuse_resolved_ci_repair(stored, &id).is_err());
+}
+
+/// A repair filed before typed checks existed — its identity carries
+/// `sources` but no `checks`, and only its brief text names the job — is left
+/// open by the sweep even when the base is green. The typed repair filed from
+/// the same evidence archives, so the difference is the missing checks.
+#[test]
+fn repair_without_typed_checks_stays_open_when_base_is_green() {
+    isolate_with_fake_gh!("repair_without_typed_checks_stays_open_when_base_is_green");
+    let (mut workspace, id, _) = backlogged_repair();
+    let original = get_task(&workspace.runtime, &id);
+    let identity = CiFailureIdentity::from_history(&history(&workspace.runtime, &id))
+        .unwrap()
+        .unwrap();
+    assert!(!identity.checks.is_empty(), "the filed repair is typed");
+    let untyped = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: original.title.clone(),
+            description: original.description.clone(),
+            tags: vec![
+                "ci-failure-sweep".into(),
+                format!("{CI_FAILURE_KEY_TAG_PREFIX}{}", identity.failure_key),
+            ],
+            status: Some(TaskStatus::Backlog),
+            creation_decision: Some(TaskDecision::CiFailureIdentity(CiFailureIdentity {
+                failure_key: identity.failure_key.clone(),
+                compiler_cause_digest: None,
+                open_compiler_set: None,
+                checks: Vec::new(),
+                signature: None,
+                excerpt_signature: None,
+                tested_commit: workspace.head.clone(),
+                sources: vec![CiFailureSource {
+                    run_id: "8100".into(),
+                    job_id: "9200".into(),
+                    checkout: workspace.head.clone(),
+                }],
+            })),
+            system_created: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        CiFailureIdentity::from_history(&history(&workspace.runtime, &untyped.id))
+            .unwrap()
+            .unwrap()
+            .checks
+            .is_empty()
+    );
+
+    for run in 8101..=8103 {
+        workspace.push_job_result(run, "success");
+    }
+    workspace.sweep().1.unwrap();
+    let stored = workspace.runtime.stored();
+    let candidate = get_task(&workspace.runtime, &untyped.id);
+    assert!(ci_sweep_resolution(stored, &candidate).unwrap().is_none());
+    assert!(refuse_resolved_ci_repair(stored, &untyped.id).is_ok());
+    assert_status(&workspace.runtime, &untyped.id, TaskStatus::Backlog);
+
+    // Control: the same green evidence retires the typed repair.
+    let typed = get_task(&workspace.runtime, &id);
+    assert!(ci_sweep_resolution(stored, &typed).unwrap().is_some());
+    assert_status(&workspace.runtime, &id, TaskStatus::Archived);
+    assert_status(&workspace.runtime, &untyped.id, TaskStatus::Backlog);
 }
 
 /// Publish a red run whose view lists no jobs. Returns the view's path and
@@ -2148,9 +2216,13 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     set_status(&runtime, &expired.id, TaskStatus::Done);
     let expired = get_task(&runtime, &expired.id);
 
-    // Push the live/recent selection past the 2,048 boundary while also seeding
-    // an eligible open material-coverage owner (without the exact-key tag).
-    for i in 0..2_048 {
+    // `find_covering_task_at` has a single metadata-first path for every set
+    // size after its 2,048-task `list_tasks()` fallback was removed, so a small
+    // live set guards against an unconditional unfiltered listing without the
+    // cost of seeding 2,048 fixtures (a reintroduced size-gated fallback would
+    // not be caught here). Keep unrelated live tasks alongside the eligible
+    // material-coverage owner (without the exact-key tag).
+    for i in 0..3 {
         add_titled(&runtime, &format!("Live backlog item {i}"));
     }
     let material_owner = add_task(
@@ -2185,7 +2257,7 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     assert_filed(&fresh_out, 1, "large_set_fresh_failure");
     assert_ne!(filed_id(&fresh_out, 0), expired.id);
 
-    // 2. An eligible open task still matches via material coverage across > 2,048 tasks.
+    // 2. An eligible open task still matches via material coverage.
     let material_out = file_one(
         &timed_rt,
         "assertion failed: large set probe\n",

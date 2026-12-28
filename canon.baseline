@@ -703,7 +703,6 @@ STD-12 §R13	3	crates/orbit-store/src/migrate/task/tests/publish.rs
 STD-12 §R13	2	crates/orbit-store/src/repository/invocation/mod.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/job_run/tests/queries.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_bundle/envelope_cache.rs
-STD-12 §R13	3	crates/orbit-store/src/repository/task_bundle/store.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/action.rs
 STD-12 §R13	5	crates/orbit-store/src/repository/task_index/decision_snapshots.rs
 STD-12 §R13	1	crates/orbit-store/src/repository/task_index/workspaces.rs
@@ -951,16 +950,16 @@ STD-12 §R22	1	crates/orbit-core/src/app/review/gate/context.rs
 STD-12 §R22	1	crates/orbit-core/src/app/review/gate/host_gates.rs
 STD-12 §R22	4	crates/orbit-core/src/app/review/gate/tests/support.rs
 STD-12 §R22	6	crates/orbit-core/src/app/review/switches.rs
+STD-12 §R22	1	crates/orbit-core/src/app/run/pipeline/pipeline_action/results.rs
 STD-12 §R22	5	crates/orbit-core/src/app/run/pipeline/worker/command.rs
 STD-12 §R22	1	crates/orbit-core/src/app/run/pipeline/worker/exit.rs
 STD-12 §R22	1	crates/orbit-core/src/app/run/pipeline/worker/scope.rs
 STD-12 §R22	5	crates/orbit-core/src/app/run/pipeline/worker/supervisor.rs
 STD-12 §R22	3	crates/orbit-core/src/app/run/pipeline/worker/usage/sampler.rs
-STD-12 §R22	1	crates/orbit-core/src/app/run/pipeline_action/results.rs
 STD-12 §R22	3	crates/orbit-core/src/app/run/reliability/rule.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/blocked_recovery/input.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/blocked_recovery/triage.rs
-STD-12 §R22	1	crates/orbit-core/src/app/task/ci_sweep_filing.rs
+STD-12 §R22	1	crates/orbit-core/src/app/task/port/ci_sweep_filing.rs
 STD-12 §R22	3	crates/orbit-core/src/app/task/os_readout.rs
 STD-12 §R22	2	crates/orbit-core/src/app/task/params.rs
 STD-12 §R22	1	crates/orbit-core/src/app/task/pilot/admission/holds.rs
@@ -1045,7 +1044,6 @@ STD-12 §R22	1	crates/orbit-runtime/src/run/engine/invocation.rs
 STD-12 §R22	5	crates/orbit-runtime/src/stored/audit/run/trail.rs
 STD-12 §R22	8	crates/orbit-search/src/lexical/store.rs
 STD-12 §R22	1	crates/orbit-store/src/claim/admission/lookup.rs
-STD-12 §R22	8	crates/orbit-store/src/claim/landing.rs
 STD-12 §R22	2	crates/orbit-store/src/claim/owner_wave.rs
 STD-12 §R22	2	crates/orbit-store/src/claim/perf_lane.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/drain_intent.rs
@@ -1056,13 +1054,11 @@ STD-12 §R22	3	crates/orbit-store/src/contract/task/coordination/census.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/claim.rs
 STD-12 §R22	1	crates/orbit-store/src/contract/task/coordination/journal.rs
 STD-12 §R22	2	crates/orbit-store/src/contract/task/coordination/settlement.rs
-STD-12 §R22	1	crates/orbit-store/src/driver/file/task_bundle/bundle_io/commit.rs
 STD-12 §R22	15	crates/orbit-store/src/driver/sqlite/host/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/driver/sqlite/task_index/connection.rs
 STD-12 §R22	1	crates/orbit-store/src/migrate/task/publication.rs
 STD-12 §R22	2	crates/orbit-store/src/repository/invocation/records/query.rs
 STD-12 §R22	3	crates/orbit-store/src/repository/routine/fires.rs
-STD-12 §R22	27	crates/orbit-store/src/repository/task_bundle/store.rs
 STD-12 §R22	2	crates/orbit-store/src/repository/task_commit_journal.rs
 STD-12 §R22	1	crates/orbit-store/src/repository/task_coordination.rs
 STD-12 §R22	3	crates/orbit-store/src/repository/task_index/binding.rs
@@ -1149,7 +1145,6 @@ STD-12 §R22	1	crates/orbit-types/src/workflow/run/id.rs
 STD-12 §R22	4	crates/orbit-types/src/workflow/run/provider_hold.rs
 STD-12 §R22	5	crates/orbit-types/src/workflow/run/state/drain/pass_counters.rs
 STD-12 §R22	2	crates/orbit-types/src/workflow/run/state/failure.rs
-STD-12 §R22	11	crates/orbit-types/src/workflow/run/state/pipeline.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/run/state/recovery.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/run/state/steering.rs
 STD-12 §R22	1	crates/orbit-types/src/workflow/run/transient_infra.rs

@@ -32,6 +32,7 @@ use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_to
 use crate::activity_job::cli_runner::orchestrator::prepare::{
     SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
 };
+use crate::activity_job::cli_runner::orchestrator::skills;
 use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
 use crate::activity_job::cli_runner::prompt_file::PromptFile;
 use crate::activity_job::dispatcher::DispatchError;
@@ -349,13 +350,12 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         })?;
     let scratch = orbit_common::fs::path::ensure_orbit_scratch_dir(&scratch_root)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
-    let _skill_root =
-        crate::activity_job::cli_runner::orchestrator::skills::prepare_experiment_skill_root(
-            &provider,
-            &experiment_overlays,
-            &scratch,
-            &mut child_env,
-        )?;
+    let _skill_root = skills::prepare_experiment_skill_root(
+        &provider,
+        &experiment_overlays,
+        &scratch,
+        &mut child_env,
+    )?;
     if !experiment_records.is_empty() {
         audit.emit_lossy(V2AuditEventKind::ExperimentOverlayApplied {
             step_id: step_id.to_string(),

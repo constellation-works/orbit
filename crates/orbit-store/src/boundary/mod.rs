@@ -112,7 +112,7 @@ use crate::repository::task_index::TaskRegistryStore;
 use section::{BoundaryDepth, Section};
 
 #[cfg(test)]
-pub(crate) use apply::{apply_fault, publish_checkpoint, slow_apply};
+pub(crate) use apply::{apply_fault, publish_checkpoint, slow_apply, unowned_checkpoint};
 pub(crate) use claim_port::CommitChecks;
 #[cfg(test)]
 pub(crate) use section::section_probe;

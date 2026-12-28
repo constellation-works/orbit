@@ -3,6 +3,7 @@
 // Pure vanilla JS, split into ES modules with no build step.
 
 import { auditActorLabel, captureWorkspaceVisit, currentHostToken, figureCoverageText, groupsPastLimit, INCIDENT_CLASS_TITLES, el, fetchJson, fetchJsonPage, fmtDuration, formatAge, formatDateTime, getHost, getHostRevision, isCurrentHostToken, syncNodes, makeToggleRow, pinnedInfoHint, positiveIntParam, isAggregateView, isMultiWorkspace, isWorkspaceListReady, renderPanelPlaceholder, requestPanel, onWorkspaceChange, onWorkspaceNamesChange, workspaceDisplayName, getWindow, setWindow, getWorkspace, setWorkspace, persistScopeToUrl, runHref, DEFAULT_DASHBOARD_WINDOW } from './common.js';
+import { createFilterFold } from './filter-fold.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -162,9 +163,47 @@ function scopeChip(label, value, onRemove) {
   return chip;
 }
 
+// The chips are rebuilt on every change. A focused one that stays keeps the
+// focus; a removed one hands it to its neighbour, or to the chosen status.
 function renderScopeChips() {
   const host = $("audit-scope-chips");
   if (!host) return;
+  const held = host.contains(document.activeElement) ? document.activeElement : null;
+  const at = held ? Array.from(host.children).indexOf(held) : -1;
+  buildScopeChips(host);
+  auditFold?.summarize(scopeSummary(host));
+  if (!held) return;
+  const chips = Array.from(host.children).filter((chip) => chip.tagName === "BUTTON");
+  const next = chips.find((chip) => chip.dataset.chip && chip.dataset.chip === held.dataset.chip)
+    || chips[Math.min(at, chips.length - 1)]
+    || document.querySelector("#audit-filter .chip.active");
+  next?.focus({ preventScroll: true });
+}
+
+// The active scope in the words of its chips, what narrows most first.
+const SCOPE_ORDER = ["tool", "actor", "agent family", "execution", "profile", "metric", "incident events", "status", "hiding", "window", "workspace"];
+const BARE_SCOPES = ["status", "window", "workspace"];
+
+function scopeSummary(host) {
+  return Array.from(host.querySelectorAll(".scope-facet"))
+    .map((chip) => [chip.dataset.chip, chip.querySelector(".chip-label").textContent])
+    .sort(([a], [b]) => SCOPE_ORDER.indexOf(a) - SCOPE_ORDER.indexOf(b))
+    .map(([key, value]) => (BARE_SCOPES.includes(key) ? value : key === "hiding" ? `hiding ${value}` : `${key}: ${value}`));
+}
+
+// On a phone the fold holds the scope chips and the status choices; the search
+// stays in view above its button.
+let auditFold = null;
+
+function wireAuditFold() {
+  const pane = $("audit-pane");
+  const anchor = $("audit-scope-chips");
+  if (auditFold || !pane || !anchor) return;
+  auditFold = createFilterFold(pane);
+  anchor.before(auditFold.button(["audit-scope-chips", "audit-filter"]));
+}
+
+function buildScopeChips(host) {
   host.innerHTML = "";
   const workspace = getWorkspace();
   if (workspace) {
@@ -816,7 +855,7 @@ function buildAuditSummaryTable(items, cols, onRowClick) {
 function boundedAuditSummaryTable(items, cols, onRowClick, cardKey, unit) {
   return (body) => {
     if (!items || items.length === 0) {
-      body.appendChild(el("div", { class: "empty", text: "No data" }));
+      body.appendChild(el("div", { class: "empty-state compact", text: "No data" }));
       return;
     }
     if (items.length <= AUDIT_TOOL_FAILURES_VISIBLE_ROWS) {
@@ -887,7 +926,7 @@ function renderAuditSummary(data, ctx) {
   const renderTable = (items, cols, onRowClick) => {
     return (body) => {
       if (!items || items.length === 0) {
-        body.appendChild(el("div", { class: "empty", text: "No data" }));
+        body.appendChild(el("div", { class: "empty-state compact", text: "No data" }));
         return;
       }
       body.appendChild(buildAuditSummaryTable(items, cols, onRowClick));
@@ -1193,6 +1232,7 @@ function buildAuditChips(ctx) {
     window.location.hash = buildAuditHash();
   });
   container.appendChild(hideChip);
+  wireAuditFold();
   syncAuditControls();
 }
 
@@ -1215,6 +1255,8 @@ function wireAuditSearch(ctx) {
     }, 250);
   });
 }
+
+const AUDIT_SAID = { success: "succeeded", failure: "failed", denied: "was denied" };
 
 function renderAudit(events, ctx) {
   const body = $("audit-body");
@@ -1279,7 +1321,11 @@ function renderAudit(events, ctx) {
     statusTd.appendChild(el("span", { class: `audit-status ${ev.status}`, text: ev.status }));
     tr.appendChild(statusTd);
     tr.appendChild(el("td", { class: "c-role", text: auditActorLabel(ev.role) }));
-    tr.appendChild(el("td", { class: "c-command", text: ev.tool_name || cmd || "-" }));
+    const commandTd = el("td", { class: "c-command", text: ev.tool_name || cmd || "-" });
+    // On a phone the row opens with a sentence; above that width the status
+    // column says the same.
+    commandTd.appendChild(el("span", { class: `audit-said ${ev.status}`, text: ` ${AUDIT_SAID[ev.status] || ev.status}` }));
+    tr.appendChild(commandTd);
     tr.appendChild(el("td", { class: "c-target", text: target }));
     tr.appendChild(el("td", { class: "num c-duration", text: fmtDuration(ev.duration_ms) }));
     tr.appendChild(el("td", { class: `${exitClass} c-exit`, text: exit == null ? "-" : String(exit) }));
@@ -1316,9 +1362,9 @@ function buildAuditDetailRow(ev) {
   td.addEventListener("click", (e) => e.stopPropagation());
 
   const meta = el("div", { class: "audit-detail-meta" });
-  const addMeta = (label, value) => {
+  const addMeta = (label, value, className = null) => {
     if (value == null || value === "") return;
-    meta.appendChild(el("span", {}, [
+    meta.appendChild(el("span", { class: className }, [
       el("span", { class: "label", text: `${label}:` }),
       el("span", { class: "value", text: String(value) }),
     ]));
@@ -1332,6 +1378,11 @@ function buildAuditDetailRow(ev) {
       link,
     ]));
   };
+  // What a phone's row leaves out stands first on the opened event.
+  addMeta("actor", auditActorLabel(ev.role), "audit-phone-fact");
+  addMeta("target", ev.target_id || ev.target_type, "audit-phone-fact");
+  addMeta("exit", ev.exit_code ?? "-", "audit-phone-fact");
+  addMeta("duration", fmtDuration(ev.duration_ms), "audit-phone-fact");
   addMeta("execution_id", ev.execution_id);
   addMeta("session_id", ev.session_id);
   addMeta("task_id", ev.task_id || "-");

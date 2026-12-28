@@ -638,3 +638,202 @@ fn rescue_contracts_2() {
         ]);
     });
 }
+
+fn interrupted_rebase_is_preserved_and_collected() {
+    isolated_in(
+        module_path!(),
+        "interrupted_rebase_is_preserved_and_collected",
+        || {
+            for (backend, status) in [
+                ("--merge", TaskStatus::Done),
+                ("--apply", TaskStatus::Archived),
+            ] {
+                let fixture = Fixture::new();
+                let host = LifecycleHost::new(&fixture.repo);
+                let task_id = "T-REBASE-GC";
+                let run_id = "jrun-rebase-gc";
+                let (_, checkout) = setup_checkout(&host, task_id, run_id);
+                let path = &checkout.path;
+                commit_file(path, "base.txt", "branch version\n");
+                let tip = git(path, &["rev-parse", "HEAD"]);
+                commit_file(&fixture.repo, "base.txt", "base version\n");
+                assert!(!git_ok(path, &["rebase", backend, "agent-main"]));
+                assert!(git(path, &["status", "--porcelain"]).contains("UU base.txt"));
+                let head = git(path, &["rev-parse", "HEAD"]);
+                fs::write(path.join("base.txt"), "my conflict resolution\n").unwrap();
+                fs::write(path.join("extra.txt"), "untracked edit\n").unwrap();
+                fs::write(path.join("staged.txt"), "staged content\n").unwrap();
+                git(path, &["add", "staged.txt"]);
+                fs::write(path.join("staged.txt"), "working content\n").unwrap();
+                let index = git(path, &["ls-files", "--stage"]);
+                host.set_status(task_id, status);
+                let run = job_run(run_id, JobRunState::Failed, setup_input(&[task_id], run_id));
+                let collect = |delete| {
+                    orbit_engine::collect_worktrees(
+                        &fixture.repo,
+                        std::slice::from_ref(&run),
+                        &host,
+                        &orbit_engine::WorktreeGcOptions {
+                            delete,
+                            rescue_dirty: true,
+                            run_id: Some(run_id.to_string()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                };
+                let dry = collect(false);
+                assert_eq!(dry.reports[0].action, "would_remove", "{dry:?}");
+                assert!(path.exists());
+                assert_eq!(git(path, &["ls-files", "--stage"]), index);
+                let result = collect(true);
+                let report = &result.reports[0];
+                assert_eq!(report.action, "removed", "{report:?}");
+                assert!(!path.exists());
+                assert!(!git_ok(
+                    &fixture.repo,
+                    &[
+                        "show-ref",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{}", checkout.branch)
+                    ]
+                ));
+                let recovery = report.recovery.as_ref().unwrap();
+                assert_eq!(recovery.source, "rebase_ref");
+                let reference = &recovery.location;
+                expire_unreachable_objects(&fixture.repo);
+                assert_eq!(
+                    git(&fixture.repo, &["rev-parse", &format!("{reference}^1")]),
+                    head
+                );
+                assert_eq!(
+                    git(&fixture.repo, &["rev-parse", &format!("{reference}^2")]),
+                    tip
+                );
+                assert_eq!(
+                    git(&fixture.repo, &["show", &format!("{reference}:base.txt")]),
+                    "my conflict resolution"
+                );
+                assert_eq!(
+                    git(&fixture.repo, &["show", &format!("{reference}:extra.txt")]),
+                    "untracked edit"
+                );
+                assert_eq!(
+                    git(&fixture.repo, &["show", &format!("{reference}:staged.txt")]),
+                    "working content"
+                );
+                for line in index.lines() {
+                    let (header, name) = line.split_once('\t').unwrap();
+                    let fields: Vec<_> = header.split_whitespace().collect();
+                    let stage: usize = fields[2].parse().unwrap();
+                    let recovered = git(
+                        &fixture.repo,
+                        &["rev-parse", &format!("{reference}^{}:{name}", stage + 3)],
+                    );
+                    assert_eq!(recovered, fields[1], "stage {stage}");
+                }
+            }
+        },
+    );
+}
+
+fn interrupted_rebase_and_detached_worktrees_keep_their_gates() {
+    isolated_in(
+        module_path!(),
+        "interrupted_rebase_and_detached_worktrees_keep_their_gates",
+        || {
+            let fixture = Fixture::new();
+            let host = LifecycleHost::new(&fixture.repo);
+            let task_id = "T-REBASE-OPEN";
+            let run_id = "jrun-rebase-open";
+            let (_, checkout) = setup_checkout(&host, task_id, run_id);
+            let path = &checkout.path;
+            commit_file(path, "base.txt", "branch version\n");
+            commit_file(&fixture.repo, "base.txt", "base version\n");
+            assert!(!git_ok(path, &["rebase", "agent-main"]));
+            fs::create_dir_all(fixture.repo.join(".git/info")).unwrap();
+            fs::write(fixture.repo.join(".git/info/exclude"), "target/\n").unwrap();
+            fs::create_dir_all(path.join("target")).unwrap();
+            fs::write(path.join("target/output"), "retained\n").unwrap();
+            let run = job_run(run_id, JobRunState::Failed, setup_input(&[task_id], run_id));
+            let collect = || {
+                orbit_engine::collect_worktrees(
+                    &fixture.repo,
+                    std::slice::from_ref(&run),
+                    &host,
+                    &orbit_engine::WorktreeGcOptions {
+                        delete: true,
+                        rescue_dirty: true,
+                        reclaim_kept: true,
+                        run_id: Some(run_id.to_string()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            };
+            let index = git(path, &["ls-files", "--stage"]);
+            for status in [
+                TaskStatus::InProgress,
+                TaskStatus::Review,
+                TaskStatus::Blocked,
+            ] {
+                host.set_status(task_id, status);
+                let report = &collect().reports[0];
+                assert_eq!(
+                    report.action, "skipped:task_status_ineligible",
+                    "{report:?}"
+                );
+                assert_eq!(git(path, &["ls-files", "--stage"]), index);
+                assert!(path.join("target/output").exists());
+            }
+            // A force-added ignored file can have a distinct working version
+            // that a HEAD-based scratch index would otherwise omit.
+            fs::create_dir_all(fixture.repo.join(".git/info")).unwrap();
+            fs::write(
+                fixture.repo.join(".git/info/exclude"),
+                "target/\nignored.txt\n",
+            )
+            .unwrap();
+            fs::write(path.join("ignored.txt"), "staged ignored\n").unwrap();
+            git(path, &["add", "-f", "ignored.txt"]);
+            fs::write(path.join("ignored.txt"), "working ignored\n").unwrap();
+            host.set_status(task_id, TaskStatus::Done);
+            let result = collect();
+            assert_eq!(
+                result.reports[0].action, "skipped:dirty_rescue_candidate",
+                "{result:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(path.join("ignored.txt")).unwrap(),
+                "working ignored\n"
+            );
+            git(path, &["reset", "--", "ignored.txt"]);
+            git(path, &["rebase", "--abort"]);
+            git(path, &["checkout", "--detach"]);
+            host.set_status(task_id, TaskStatus::Archived);
+            let result = collect();
+            assert_eq!(
+                result.reports[0].action, "skipped:branch_unknown",
+                "{result:?}"
+            );
+            assert!(path.exists());
+        },
+    );
+}
+
+#[test]
+fn interrupted_rebase_gc_contracts() {
+    isolated_in(module_path!(), "interrupted_rebase_gc_contracts", || {
+        crate::git_fixture::run_scenarios(&[
+            (
+                "interrupted_rebase_is_preserved_and_collected",
+                interrupted_rebase_is_preserved_and_collected,
+            ),
+            (
+                "interrupted_rebase_and_detached_worktrees_keep_their_gates",
+                interrupted_rebase_and_detached_worktrees_keep_their_gates,
+            ),
+        ]);
+    });
+}

@@ -30,11 +30,11 @@ use crate::runtime::Stored;
 
 /// History event the retired blocked-task triage appended to mark an episode
 /// triaged. Nothing writes it any more; old markers still count.
-pub const BLOCKED_TASK_TRIAGED_EVENT: &str = "blocked_task_triaged";
+pub(crate) const BLOCKED_TASK_TRIAGED_EVENT: &str = "blocked_task_triaged";
 
 /// History event the retired blocked-task triage appended when it resumed a
 /// run. The requeue bound still counts old ones.
-pub const BLOCKED_TASK_TRIAGE_RESUMED_EVENT: &str = "blocked_task_triage_resumed";
+pub(crate) const BLOCKED_TASK_TRIAGE_RESUMED_EVENT: &str = "blocked_task_triage_resumed";
 
 /// Lead of the comment the retired triage wrote beside its marker.
 const TRIAGE_COMMENT_LEAD: &str = "blocked_task_triage ";
@@ -107,7 +107,7 @@ pub enum TriageCandidacy {
 
 /// One blocked task as the triage reads it.
 #[derive(Debug, Clone)]
-pub struct BlockedTriageView {
+pub(crate) struct BlockedTriageView {
     /// The blocked task.
     pub task: Task,
     /// Its current episode's candidacy.
@@ -180,7 +180,7 @@ pub fn block_triage_candidacy_of(
 
 /// Every blocked task with its current episode's candidacy, oldest block
 /// first.
-pub fn blocked_triage_view(
+pub(crate) fn blocked_triage_view(
     rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedTriageView>, OrbitError> {
@@ -205,7 +205,7 @@ pub fn blocked_triage_view(
 /// has no decision and is older than the backstop's
 /// [`MAX_EPISODE_AGE_HOURS`]. It never qualifies once triaged, when a human
 /// set the block, nor after a human write — the backstop's rule.
-pub fn triage_candidacy(
+pub(crate) fn triage_candidacy(
     task: &Task,
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],

@@ -12,10 +12,12 @@ use chrono::Utc;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{PendingJobRunCancellation, TaskReservationReleaseReason};
-use orbit_types::record::OrbitEvent;
-use orbit_types::workflow::{JobRunState, RunCancellationProvenance, TaskCancellationPolicy};
+use orbit_types::workflow::JobRunState;
 
-use super::action::{CancellationRequest, cancellation_note, cancellation_result};
+use super::action::{
+    CancelChildSettlement, CancelSignal, CancellationRequest, cancellation_note,
+    cancellation_result,
+};
 use super::types::{JobRunCancelOutcome, JobRunCancelResult};
 use crate::runtime::Run;
 
@@ -100,16 +102,11 @@ fn complete_queued_cancel(
         request.reason,
         request.block_task,
     )?;
-    let provenance = RunCancellationProvenance::new(request.actor, request.source, request.reason);
     let diagnostic = cancellation_note(request.actor, request.reason);
     super::action::persist_task_cancellation_policy(
         rt.stored(),
         &cancelled,
-        TaskCancellationPolicy {
-            block: request.block_task,
-            note: cancellation_note(&provenance.actor, provenance.reason.as_deref()),
-            provenance: Some(provenance),
-        },
+        super::action::task_cancellation_policy(request),
     )?;
     super::conflict::cleanup_after_job_run_finalized(
         rt,
@@ -119,37 +116,14 @@ fn complete_queued_cancel(
         TaskReservationReleaseReason::RunTerminal,
         Some(("RUN_CANCELLED", &diagnostic)),
     );
-    super::action::record_run_cancelled_audit(
-        rt.stored(),
+    super::action::record_cancelled_run(
+        rt,
         &cancelled,
         &request_id,
-        request.actor,
-        request.source,
-        request.reason,
+        request,
         JobRunState::Pending,
-    )?;
-    super::action::mark_cancelled_pipeline_state(rt.stored(), &cancelled)?;
-    super::action::settle_child_dispatches_on_cancel(rt, &cancelled, request, 0)?;
-    crate::runtime::record_event(
-        rt.base(),
-        OrbitEvent::JobRunCancelled {
-            job_id: cancelled.job_id.clone(),
-            run_id: run_id.to_string(),
-            previous_state: Some(JobRunState::Pending.to_string()),
-            final_state: Some(JobRunState::Cancelled.to_string()),
-            actor: Some(request.actor.to_string()),
-            source: Some(request.source.to_string()),
-            signal_attempted: Some(false),
-            signal_outcome: None,
-        },
-    )?;
-    super::action::record_cancellation_completion(
-        rt.stored(),
-        &cancelled,
-        &request_id,
-        "cancelled",
-        None,
-        None,
+        CancelChildSettlement::Settle { depth: 0 },
+        CancelSignal::default(),
     )?;
     let mut result = cancellation_result(
         &queued,

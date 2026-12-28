@@ -5,5 +5,6 @@
 mod rows;
 mod snapshot;
 
+pub(crate) use rows::WorkspaceIndexSnapshot;
 pub(super) use snapshot::TaskIndexSnapshots;
 pub(crate) use snapshot::{TaskIndexProofRow, TaskIndexSnapshot};

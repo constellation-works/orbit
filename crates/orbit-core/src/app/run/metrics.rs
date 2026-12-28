@@ -32,7 +32,7 @@ impl<'a> Command<'a, Vec<Result<RuntimeReliability, crate::OrbitError>>> {
     pub fn fleet_reliability(window: &'a ReliabilityWindow, others: &'a [&'a crate::Core]) -> Self {
         Self::new(Operation::command("run", "reliability"), move |first| {
             let definitions = JobDefinitionReads::default();
-            Ok(super::fleet::read(first, others, |runtime| {
+            Ok(super::port::fleet::read(first, others, |runtime| {
                 pipeline_reliability_sharing_reads(runtime.host(), window, &definitions)
             }))
         })

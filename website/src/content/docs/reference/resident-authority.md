@@ -206,6 +206,8 @@ These stay with the operator:
 - A criterion reported unmet.
 - A task not landed.
 - A task tagged `no-auto-approve`, `breaking-change`, `security` or `design`.
+- A task with a tag listed in
+  [`workflow.approval_hold_tags`](#configured-hold-tags).
 - A task outside the covered workspaces.
 
 The task's history records each acceptance with the cycle's action key. A binary older than this
@@ -228,6 +230,8 @@ These stay with the operator:
 - A task a run owns, or with an open pull request.
 - A task with a hold or a human crew.
 - A task tagged `no-auto-approve`, `breaking-change`, `security` or `design`.
+- A task with a tag listed in
+  [`workflow.approval_hold_tags`](#configured-hold-tags).
 - A task created by a person or on an operator's request.
 - A task outside the covered workspaces.
 
@@ -237,8 +241,26 @@ a mandate that holds it as an unknown right.
 ### Approve held proposals
 
 With `promote_held`, a cycle can approve bug, refactor and chore proposals.
-The `breaking-change`, `design` and `no-drain` tags exclude a proposal. Each
-approval records the pilot assessment and resident grant in a task comment.
+The `breaking-change`, `design` and `no-drain` tags exclude a proposal, and so
+does a [configured hold tag](#configured-hold-tags). Each approval records the
+pilot assessment and resident grant in a task comment.
+
+### Configured hold tags
+
+[`workflow.approval_hold_tags`](/reference/config/) lists tags that keep work
+with a person. It defaults to `security` and `security-review`. Whatever rights
+a mandate holds, a cycle cannot:
+
+- Approve or start a `proposed` task with a listed tag, or remove the tag.
+- Accept a shortfall on a task with a listed tag.
+- Archive a task with a listed tag as superseded.
+
+To release a held proposal, a person approves it. The tag can stay.
+
+The list adds to the fixed exclusions above and never replaces them. With `[]`,
+shortfall acceptance and superseded archival still exclude `no-auto-approve`,
+`breaking-change`, `security` and `design`, and held promotion still excludes
+`breaking-change`, `design` and `no-drain`. A resident cannot change the list.
 
 ### Refresh a delivery pull request
 
@@ -389,6 +411,6 @@ A resident cannot call `orbit.config.set` or `orbit.auto_task` actions `add` or 
 
 The cycle raises the call with `orbit.decision` action `raise`, as an `orbit` act in the recommended option's `acts`. For `orbit.config.set`, `key` is a plain dotted string, and `value` and `old_value` are each JSON text; `old_value` is `null` when the key is unset. If the key no longer holds `old_value` when the act runs, the write is refused. Orbit files a holder task when `task_id` is omitted.
 
-Under `[acts] machine_approval = "on"`, the act council releases a config change or an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. Store GC always runs on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
+Under `[acts] machine_approval = "on"`, the act council releases an auto-task definition at the `acts.orbit` threshold (default `single`). Under `shadow` or `off`, the operator approves it. A config change and store GC always run on the operator's approval. Orbit runs the approved call itself, as `act:council` or the operator, so the resident never repeats it.
 
-The operator keeps config keys under `acts.*` and `resident.*`, credentials, resident grants, script grants, and any act carrying `granted_tools`, `expected_enabled`, `delivery_pr` or `delivery_head`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.
+The operator keeps every other `orbit` act, and an auto-task act carrying `granted_tools` or `expected_enabled`, whatever `[acts]` says. `irreversible` and `spend` decisions also go to the operator.

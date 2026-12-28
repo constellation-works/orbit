@@ -22,7 +22,7 @@
 //! bound run and phase against inside its own transaction, with the machine
 //! taken from the trusted session rather than from anything a follower sends.
 
-use orbit_common::{OrbitError, RemoteToolCode};
+use orbit_common::{ClaimRefusalKind, OrbitError, RemoteToolCode};
 use orbit_store::contract::{
     AdmissionLookup, AdmissionReceipt, AdmissionRequest, ClaimMutation, ExecutionClaim,
     LocalPullAdmission, PullDestination,
@@ -43,7 +43,8 @@ use crate::app::run::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::unit::distributed::{
-    owner_protocol_error, prepare_pull_capacity, reconcile_pull_capacity, release_pull_capacity,
+    is_owner_refusal, owner_protocol_error, prepare_pull_capacity, reconcile_pull_capacity,
+    release_pull_capacity,
 };
 use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
@@ -87,6 +88,44 @@ impl RoutedPullPeer<'_> {
         self.transport
             .call(&destination.selector, tool, input)
             .map_err(owner_protocol_error)
+    }
+
+    /// Whether `admission`'s leaf run has no recorded start, read from the
+    /// store as it is now. A run that cannot be read counts as started.
+    fn leaf_never_started(&self, admission: &LocalPullAdmission) -> bool {
+        admission.leaf_run_id.as_deref().is_some_and(|run_id| {
+            matches!(
+                self.runtime.stored().stores().jobs().get_job_run(run_id),
+                Ok(Some(run)) if run.started_at.is_none() && run.pid.is_none()
+            )
+        })
+    }
+
+    /// Send a settlement the owner refused as `stale_claim` or
+    /// `mutation_mismatch` once more, naming no run, for a leaf that never
+    /// started: its bind was refused, so the claim has no run bound and a
+    /// settlement naming this leaf can never be accepted, and if an earlier
+    /// unbound send committed with a lost reply its receipt also records no
+    /// run so retrying without one replays that receipt cleanly.
+    ///
+    /// A leaf is launched only after its bind, and the owner takes a
+    /// settlement without a run only for a claim with no run bound, so the
+    /// second send can end only a claim under which nothing ran; that the leaf
+    /// never started is a second lock on it. When the owner refuses this one
+    /// too (including a genuine payload mismatch), its first answer stands.
+    fn settle_without_run(
+        &self,
+        destination: &PullDestination,
+        mut input: Value,
+        refused: OrbitError,
+    ) -> Result<Value, OrbitError> {
+        if let Some(object) = input.as_object_mut() {
+            object.remove("run_id");
+        }
+        match self.call(destination, "orbit.drain.claim.settle", input) {
+            Err(error) if is_owner_refusal(&error) => Err(refused),
+            answer => answer,
+        }
     }
 }
 
@@ -206,6 +245,15 @@ impl PullPeer for RoutedPullPeer<'_> {
             input.clone(),
         ) {
             Ok(response) => response,
+            Err(error)
+                if matches!(
+                    settlement,
+                    ClaimMutation::Fail(_) | ClaimMutation::Release(_)
+                ) && (is_stale_claim(&error) || is_mutation_mismatch(&error))
+                    && self.leaf_never_started(admission) =>
+            {
+                self.settle_without_run(&admission.destination, input, error)?
+            }
             Err(error)
                 if is_unknown_unmet_criteria_field(&error)
                     && matches!(settlement, ClaimMutation::AcceptHandoff(_)) =>
@@ -447,6 +495,33 @@ fn admitted_claim(admission: &LocalPullAdmission) -> Result<ExecutionClaim, Orbi
         .as_ref()
         .and_then(|receipt| receipt.claim.clone())
         .ok_or_else(|| refused("this admission holds no claim to act on"))
+}
+
+/// Whether the owner refused because the claim acted under is not its current
+/// one as named: here, or as a remote owner's answer carries the kind.
+fn is_stale_claim(error: &OrbitError) -> bool {
+    match error {
+        OrbitError::RemoteTool { payload, .. } => {
+            payload.get("claim_refusal") == Some(&json!(ClaimRefusalKind::StaleClaim))
+        }
+        other => other.claim_refusal() == Some(ClaimRefusalKind::StaleClaim),
+    }
+}
+
+/// Whether the owner refused to replay a recorded settlement because the
+/// input differed from the stored receipt: here, or as a remote owner's
+/// invalid-input refusal carries the message. A remote refusal is read from
+/// its payload: the route names the owner's machine in the display message.
+fn is_mutation_mismatch(error: &OrbitError) -> bool {
+    match error {
+        OrbitError::InvalidInput(message) => message == "mutation_mismatch",
+        OrbitError::RemoteTool {
+            code: RemoteToolCode::InvalidInput,
+            payload,
+            ..
+        } => payload.get("message") == Some(&json!("invalid input: mutation_mismatch")),
+        _ => false,
+    }
 }
 
 fn is_unknown_unmet_criteria_field(error: &OrbitError) -> bool {

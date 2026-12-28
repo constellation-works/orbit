@@ -106,6 +106,12 @@ impl RunHost {
     }
 }
 
+struct WalkedWriteCommand {
+    tool_name: &'static str,
+    typed_path: String,
+    argv: Vec<String>,
+}
+
 fn orbit(home: &Path, cwd: &Path, broker: Option<&Path>, args: &[&str]) -> std::process::Output {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
@@ -504,4 +510,463 @@ fn a_refused_command_beside_a_run_broker_reports_its_refusal_as_one_json_object(
     let stderr = String::from_utf8_lossy(&plain.stderr);
     assert!(stderr.contains("warning: audit report"), "{stderr}");
     assert!(stderr.contains("error: "), "{stderr}");
+}
+
+fn dummy_cli_value(param_type: orbit_common::governance::operation::ParamType) -> &'static str {
+    use orbit_common::governance::operation::ParamType;
+    match param_type {
+        ParamType::Enum(values) | ParamType::EnumList(values) => {
+            values.first().map_or("sample", |value| value.name)
+        }
+        ParamType::Integer | ParamType::UnsignedInteger => "1",
+        ParamType::Boolean => "true",
+        ParamType::Object => "{}",
+        ParamType::Array => "[]",
+        ParamType::String
+        | ParamType::RawString
+        | ParamType::Path
+        | ParamType::StringList
+        | ParamType::Switch => "sample",
+    }
+}
+
+fn push_param_arg(
+    argv: &mut Vec<String>,
+    param: &orbit_common::governance::operation::ParamSpec,
+    binding: orbit_common::governance::operation::CliBinding,
+) {
+    use orbit_common::governance::operation::{CliArgKind, ParamType};
+    match binding.kind {
+        CliArgKind::Flag { long, .. } => {
+            argv.push(format!("--{long}"));
+            if !matches!(param.param_type, ParamType::Switch) {
+                argv.push(dummy_cli_value(param.param_type).to_string());
+            }
+        }
+        CliArgKind::Positional => {
+            argv.push(dummy_cli_value(param.param_type).to_string());
+        }
+        CliArgKind::Actions(_) => {}
+    }
+}
+
+fn collect_noun_write_commands<V: orbit_common::governance::operation::OperationVerb>(
+    noun: &'static orbit_common::governance::operation::NounSpec<V>,
+    out: &mut Vec<WalkedWriteCommand>,
+) {
+    use orbit_common::governance::operation::{CliArgKind, CliConstraint, Effect};
+    for spec in noun.operations {
+        if spec.effect != Effect::Write || spec.cli_path.is_empty() {
+            continue;
+        }
+        let mut typed_parts = vec!["orbit", noun.cli_name];
+        typed_parts.extend_from_slice(spec.cli_path);
+        let mut argv = vec![noun.cli_name.to_string()];
+        argv.extend(spec.cli_path.iter().map(|segment| (*segment).to_string()));
+
+        // A multiplexed action spec adds one more subcommand level.
+        let mut selected_action = None;
+        for (_, binding) in spec.cli_params() {
+            if let CliArgKind::Actions(actions) = binding.kind
+                && let Some(first) = actions.first()
+            {
+                typed_parts.push(first.name);
+                argv.push(first.name.to_string());
+                selected_action = Some(first);
+                break;
+            }
+        }
+
+        // Satisfy any `RequiredUnlessPresent(name, _)` by treating `name` as
+        // required so clap accepts the command without a usage error.
+        let required_by_constraint: Vec<&str> = spec
+            .cli_help
+            .constraints
+            .iter()
+            .filter_map(|constraint| match *constraint {
+                CliConstraint::RequiredUnlessPresent(name, _) => Some(name),
+                CliConstraint::ConflictsWith(..) => None,
+            })
+            .collect();
+
+        if spec.cli_path.len() == 2
+            && let Some(group) = noun
+                .cli_groups
+                .iter()
+                .find(|group| group.name == spec.cli_path[0])
+        {
+            for param in group.params {
+                if let Some(binding) = param.cli
+                    && ((param.required && param.default.is_none()) || binding.required)
+                {
+                    push_param_arg(&mut argv, param, binding);
+                }
+            }
+        }
+
+        for (param, binding) in spec.cli_params() {
+            if matches!(binding.kind, CliArgKind::Actions(_)) {
+                continue;
+            }
+            if (param.required && param.default.is_none())
+                || binding.required
+                || required_by_constraint.contains(&param.name)
+            {
+                push_param_arg(&mut argv, param, binding);
+            }
+        }
+
+        if let Some(action) = selected_action {
+            for param in action.params {
+                if let Some(binding) = param.cli
+                    && ((param.required && param.default.is_none()) || binding.required)
+                {
+                    push_param_arg(&mut argv, param, binding);
+                }
+            }
+        }
+
+        // `task lint` only mutates when `--restore-pruned` is passed.
+        if spec.tool_name == "orbit.task.lint" {
+            argv.push("--restore-pruned".to_string());
+        }
+
+        out.push(WalkedWriteCommand {
+            tool_name: spec.tool_name,
+            typed_path: typed_parts.join(" "),
+            argv,
+        });
+    }
+}
+
+fn parse_named_tool_call(stderr: &str) -> Option<(String, Option<String>)> {
+    let after_prefix = stderr.split_once("call `orbit tool run ")?.1;
+    let call_body = after_prefix.split_once('`')?.0;
+    let (tool_name, rest) = match call_body.split_once(' ') {
+        Some((tool, rest)) => (tool.to_string(), Some(rest)),
+        None => (call_body.to_string(), None),
+    };
+    let action = rest.and_then(|rest| {
+        let after_action = rest.split_once("{\"action\":\"")?.1;
+        let action_name = after_action.split_once('"')?.0;
+        Some(action_name.to_string())
+    });
+    Some((tool_name, action))
+}
+
+fn refusal_error_line(stderr: &str) -> &str {
+    stderr
+        .lines()
+        .find(|line| line.starts_with("error: "))
+        .unwrap_or(stderr)
+}
+
+#[test]
+fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_typed_paths() {
+    use orbit_common::governance::{
+        agents, attention, auto_task, automation, codebase, decision, experiment, friction, notice,
+        resident, search, task,
+    };
+    use orbit_core::app::tool::{
+        Command as ToolCommand, Outcome as ToolOutcome, exec as tool_exec,
+    };
+    use orbit_tools::{ToolExecutionKind, ToolRegistry};
+    use orbit_types::tool::{tool_family, tool_family_of_operation};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    let broker = temp.path().join("broker.sock");
+    std::fs::create_dir_all(&home).expect("create home");
+    crate::git_repo::init(&work);
+    let init = orbit(
+        &home,
+        &work,
+        None,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "surface-host",
+            "--task-prefix",
+            "TST",
+        ],
+    );
+    assert!(
+        init.status.success(),
+        "init: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let runtime =
+        orbit_core::test_support::runtime_from_roots(&home.join(".orbit"), &work.join(".orbit"))
+            .expect("runtime");
+    let core = orbit_core::test_support::fixture_core(&runtime);
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+
+    let mut commands = Vec::new();
+    collect_noun_write_commands(&agents::AGENTS, &mut commands);
+    collect_noun_write_commands(&attention::ATTENTION, &mut commands);
+    collect_noun_write_commands(&auto_task::AUTO_TASK, &mut commands);
+    collect_noun_write_commands(&automation::AUTOMATION, &mut commands);
+    collect_noun_write_commands(&codebase::CODEBASE, &mut commands);
+    collect_noun_write_commands(&decision::DECISION, &mut commands);
+    collect_noun_write_commands(&experiment::EXPERIMENT, &mut commands);
+    collect_noun_write_commands(&friction::FRICTION, &mut commands);
+    collect_noun_write_commands(&notice::NOTICE, &mut commands);
+    collect_noun_write_commands(&resident::RESIDENT, &mut commands);
+    collect_noun_write_commands(&search::SEARCH, &mut commands);
+    collect_noun_write_commands(&task::TASK, &mut commands);
+    // Hand-written command carrying a tool in `BesideRunBroker::Refused`.
+    commands.push(WalkedWriteCommand {
+        tool_name: "orbit.config.set",
+        typed_path: "orbit config set".to_string(),
+        argv: vec![
+            "config".to_string(),
+            "set".to_string(),
+            "key".to_string(),
+            "value".to_string(),
+        ],
+    });
+
+    // Cross-check against the live builtin registry so no newly added CLI-mounted
+    // mutating noun or operation can escape this walk.
+    let walked_tools: BTreeSet<&str> = commands.iter().map(|entry| entry.tool_name).collect();
+    for schema in registry.all_schemas() {
+        let operations: Vec<String> = match tool_family(&schema.name) {
+            Some(family) => family
+                .actions
+                .iter()
+                .map(|action| action.operation.to_string())
+                .collect(),
+            None => vec![schema.name],
+        };
+        for op in operations {
+            if registry.execution_kind(&op) == Some(ToolExecutionKind::Mutating)
+                && registry.cli_spelling(&op).is_some()
+            {
+                assert!(
+                    walked_tools.contains(op.as_str()),
+                    "mutating CLI-mounted operation `{op}` is missing from the run-broker surface walk"
+                );
+            }
+        }
+    }
+
+    let mut refused_stderr_by_tool: BTreeMap<&str, String> = BTreeMap::new();
+    let mut active_tool_count = 0usize;
+    let mut inactive_tool_count = 0usize;
+
+    for entry in &commands {
+        let arg_refs: Vec<&str> = entry.argv.iter().map(String::as_str).collect();
+        let output = orbit(&home, &work, Some(&broker), &arg_refs);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let error_line = refusal_error_line(&stderr);
+        assert!(
+            !output.status.success(),
+            "`{}` must be refused beside a run broker: {stderr}",
+            entry.typed_path
+        );
+        let expected_prefix = format!("error: policy denied: `{}` changes state", entry.typed_path);
+        assert!(
+            error_line.starts_with(&expected_prefix),
+            "`{}` refusal must spell the command as typed (expected `{expected_prefix}`): {stderr}",
+            entry.typed_path
+        );
+        assert!(
+            error_line.contains("inside an agent's run"),
+            "`{}` must hit the run-broker refusal: {stderr}",
+            entry.typed_path
+        );
+
+        let expected_active = registry.is_active(entry.tool_name)
+            && !registry.is_run_bound(entry.tool_name)
+            && tool_family_of_operation(entry.tool_name).is_none_or(|(family, _)| {
+                registry.is_active(family.name) && !registry.is_run_bound(family.name)
+            });
+
+        match parse_named_tool_call(&stderr) {
+            Some((named_tool, named_action)) => {
+                active_tool_count += 1;
+                assert!(
+                    expected_active,
+                    "`{}` named tool `{named_tool}` even though `{}` is inactive for agents: {stderr}",
+                    entry.typed_path, entry.tool_name
+                );
+                assert!(
+                    registry.is_active(&named_tool) && !registry.is_run_bound(&named_tool),
+                    "`{}` named non-callable tool `{named_tool}`: {stderr}",
+                    entry.typed_path
+                );
+                let ToolOutcome::Shown(info) =
+                    tool_exec(&core, ToolCommand::Show(named_tool.clone())).unwrap_or_else(|err| {
+                        panic!(
+                            "`orbit tool show {named_tool}` failed for `{}`: {err}",
+                            entry.typed_path
+                        )
+                    })
+                else {
+                    panic!("expected ToolOutcome::Shown for `{named_tool}`");
+                };
+                assert!(
+                    info.active,
+                    "`orbit tool show {named_tool}` reports inactive for `{}`: {stderr}",
+                    entry.typed_path
+                );
+                if let Some((family, action)) = tool_family_of_operation(entry.tool_name) {
+                    assert_eq!(
+                        named_tool, family.name,
+                        "`{}` must name family `{}`: {stderr}",
+                        entry.typed_path, family.name
+                    );
+                    assert_eq!(
+                        named_action.as_deref(),
+                        Some(action.action),
+                        "`{}` must name family action `{}`: {stderr}",
+                        entry.typed_path,
+                        action.action
+                    );
+                } else {
+                    assert_eq!(
+                        named_tool, entry.tool_name,
+                        "`{}` must name standalone tool `{}`: {stderr}",
+                        entry.typed_path, entry.tool_name
+                    );
+                    assert!(
+                        named_action.is_none(),
+                        "`{}` standalone tool must not invent a family action: {stderr}",
+                        entry.typed_path
+                    );
+                    assert!(
+                        registry.refuse_family_operation_name(&named_tool).is_ok(),
+                        "`{}` named a family operation directly: {stderr}",
+                        entry.typed_path
+                    );
+                }
+            }
+            None => {
+                inactive_tool_count += 1;
+                assert!(
+                    !expected_active,
+                    "`{}` omitted its tool remedy even though `{}` is active for agents: {stderr}",
+                    entry.typed_path, entry.tool_name
+                );
+                assert!(
+                    !stderr.contains("orbit tool run"),
+                    "`{}` must not name any `orbit tool run` call: {stderr}",
+                    entry.typed_path
+                );
+                assert!(
+                    stderr.contains(
+                        "no tool call does the same, so the operator runs it outside the run"
+                    ),
+                    "`{}` must use the no-tool refusal wording: {stderr}",
+                    entry.typed_path
+                );
+                if tool_family_of_operation(entry.tool_name).is_none() {
+                    let ToolOutcome::Shown(info) =
+                        tool_exec(&core, ToolCommand::Show(entry.tool_name.to_string()))
+                            .unwrap_or_else(|err| {
+                                panic!(
+                                    "`orbit tool show {}` failed for `{}`: {err}",
+                                    entry.tool_name, entry.typed_path
+                                )
+                            })
+                    else {
+                        panic!("expected ToolOutcome::Shown for `{}`", entry.tool_name);
+                    };
+                    assert!(
+                        !info.active,
+                        "`orbit tool show {}` should report inactive for `{}`",
+                        entry.tool_name, entry.typed_path
+                    );
+                }
+            }
+        }
+        refused_stderr_by_tool.insert(entry.tool_name, stderr);
+    }
+
+    assert!(active_tool_count > 0, "expected active write tools in walk");
+    assert!(
+        inactive_tool_count > 0,
+        "expected inactive write tools in walk"
+    );
+
+    // Pin specific examples from the contract.
+    let locks_list = &refused_stderr_by_tool["orbit.task.locks"];
+    assert!(
+        locks_list.contains(
+            "`orbit task locks list` changes state (listing releases expired reservations)"
+        ),
+        "task locks list must spell the nested command and explain why it writes: {locks_list}"
+    );
+    assert!(
+        refused_stderr_by_tool["orbit.auto_task.toggle"].contains("no tool call does the same"),
+        "auto-task toggle must use no-tool refusal"
+    );
+    assert!(
+        refused_stderr_by_tool["orbit.friction.resolve"].contains("no tool call does the same"),
+        "friction resolve must use no-tool refusal"
+    );
+    assert!(
+        refused_stderr_by_tool["orbit.auto_task.mint"]
+            .contains("call `orbit tool run orbit.auto_task --input '{\"action\":\"mint\",…}'`"),
+        "auto-task mint must name family and action: {}",
+        refused_stderr_by_tool["orbit.auto_task.mint"]
+    );
+    assert!(
+        refused_stderr_by_tool["orbit.task.requeue"].contains(
+            "call `orbit tool run orbit.task.recover --input '{\"action\":\"requeue\",…}'`"
+        ),
+        "task requeue must name family and action: {}",
+        refused_stderr_by_tool["orbit.task.requeue"]
+    );
+
+    // Non-registry nested commands are also spelled as typed, not hyphenated or
+    // renamed from their audit labels.
+    for (typed_path, argv) in [
+        (
+            "orbit task publication publish",
+            &["task", "publication", "publish"][..],
+        ),
+        (
+            "orbit workspace source-remote rebind",
+            &[
+                "workspace",
+                "source-remote",
+                "rebind",
+                "--remote",
+                "https://example.com/repo.git",
+            ][..],
+        ),
+        (
+            "orbit config browser-kit install",
+            &["config", "browser-kit", "install"][..],
+        ),
+        (
+            "orbit plugin secret set",
+            &["plugin", "secret", "set", "demo", "token"][..],
+        ),
+        (
+            "orbit routine breaker reset",
+            &["routine", "breaker", "reset", "sweep"][..],
+        ),
+        ("orbit search reindex", &["search", "reindex"][..]),
+        (
+            "orbit audit export",
+            &["audit", "export", "--output", "audit.json"][..],
+        ),
+    ] {
+        let output = orbit(&home, &work, Some(&broker), argv);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let error_line = refusal_error_line(&stderr);
+        assert!(!output.status.success(), "{typed_path}: {stderr}");
+        let expected_prefix = format!("error: policy denied: `{typed_path}` changes state");
+        assert!(
+            error_line.starts_with(&expected_prefix),
+            "expected `{expected_prefix}`, got: {stderr}"
+        );
+    }
 }

@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 use std::io::Write as _;
 use std::process::Output;
 
+use crate::output::attention;
+use crate::output::common::color;
 use crate::output::common::render;
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
@@ -844,6 +846,240 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
     }
 }
 
+/// Narrow terminals drop per-term counts (then interval and crews) from
+/// `orbit agents scorecard` while keeping every row's model and effort intact
+/// and distinguishable; plain, JSON and NDJSON retain the full payload.
+#[test]
+fn agents_scorecard_keeps_row_names_visible_at_narrow_terminal_widths() {
+    let implementer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-sonnet-5-6 @ high",
+        "claude-sonnet-5-5 @ high",
+        "claude-opus-5-6 @ medium",
+        "claude-opus-5-5 @ medium",
+        "claude-opus-5-6 @ high",
+        "gemini-4-neon-high @ high",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let reviewer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-opus-5-6 @ high",
+        "claude-opus-5-5 @ high",
+        "claude-opus-5-5 @ medium",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let pilot_rows = [
+        "claude-haiku-5-5 @ high",
+        "gpt-6-luna @ high",
+        "muse-spark-1.3-contributor @ high",
+        "muse-spark-1.3-contributor @ xhigh",
+    ];
+
+    for (role, rows, dropped_at_120, dropped_at_60) in [
+        (
+            "implementers",
+            implementer_rows.as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+            ]
+            .as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+                "LANDED",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "reviewers",
+            reviewer_rows.as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+            ]
+            .as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+                "FINDINGS THAT HELD",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "pilots",
+            pilot_rows.as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+            ]
+            .as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+                "TIER CALIBRATION",
+                "F1 LIFT",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        for width in ["60", "80", "120"] {
+            let case = format!("{role}:{width}");
+            let (stdout, stderr) = render_scorecard_fixture(&case);
+            let notice = collapsed(&stderr);
+            assert_has(&case, &stdout, &["RANK", "ROW", "UNITS", "SCORE"]);
+            assert_has(&case, &stdout, rows);
+            assert_eq!(
+                stdout.lines().count(),
+                rows.len() + 1,
+                "{case}: header plus one line per row:\n{stdout}"
+            );
+            assert_has(&case, &notice, &["columns hidden to fit the terminal:"]);
+            let hidden = if width == "60" {
+                dropped_at_60
+            } else {
+                dropped_at_120
+            };
+            assert_has(&case, &notice, hidden);
+            let hidden_line = notice
+                .split("columns hidden to fit the terminal:")
+                .nth(1)
+                .expect("hidden columns notice");
+            assert_lacks(&case, hidden_line, &["ROW"]);
+            assert_lacks(&case, &notice, &["wider than the terminal"]);
+        }
+    }
+
+    // Plain, JSON and NDJSON remain unchanged and carry every column.
+    let (plain_header, plain_header_err) = render_scorecard_fixture("implementers:plain-header");
+    let lines: Vec<&str> = plain_header.lines().collect();
+    assert_eq!(lines.len(), implementer_rows.len() + 1, "{plain_header}");
+    assert_eq!(
+        lines[0],
+        "RANK\tROW\tCREWS\tUNITS\tSCORE\tINTERVAL\tLANDED\tFIRST-PASS ACCEPTS\tREVIEW REJECTS\tREVIEWER REPAIRS\tCREW-CAUSED REWORK\tESCAPED REGRESSIONS"
+    );
+    assert!(
+        lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain_header}"
+    );
+    assert_has("plain-header", &plain_header, &implementer_rows);
+    assert_lacks("plain-header", &plain_header_err, &["columns hidden"]);
+
+    let (plain, plain_err) = render_scorecard_fixture("implementers:plain");
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(plain_lines.len(), implementer_rows.len(), "{plain}");
+    assert!(
+        plain_lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain}"
+    );
+    assert_has("plain", &plain, &implementer_rows);
+    assert_lacks("plain", &plain_err, &["columns hidden"]);
+
+    let expected_doc = scorecard_fixture_payload("implementers");
+    let (json_out, json_err) = render_scorecard_fixture("implementers:json");
+    let parsed_json: Value = serde_json::from_str(&json_out).expect("valid scorecard JSON");
+    assert_eq!(parsed_json, expected_doc);
+    assert_lacks("json", &json_err, &["columns hidden"]);
+
+    let (ndjson_out, ndjson_err) = render_scorecard_fixture("implementers:ndjson");
+    let parsed_ndjson = records(ndjson_out.as_bytes());
+    assert_eq!(parsed_ndjson, vec![expected_doc]);
+    assert_lacks("ndjson", &ndjson_err, &["columns hidden"]);
+
+    // By-type keeps ROW, TIER, TYPE, N and SCORE whole while hiding optional columns.
+    let (by_type, by_type_err) = render_scorecard_fixture("by-type:80");
+    let by_type_notice = collapsed(&by_type_err);
+    assert_has(
+        "by-type:80",
+        &by_type,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "SCORE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "by-type:80",
+        &by_type_notice,
+        &["columns hidden to fit the terminal: CREW MEAN, RAW, CREWS"],
+    );
+    assert_lacks("by-type:80", &by_type_notice, &["wider than the terminal"]);
+
+    let (by_type_plain, by_type_plain_err) = render_scorecard_fixture("by-type:plain-header");
+    let by_type_lines: Vec<&str> = by_type_plain.lines().collect();
+    assert_eq!(
+        by_type_lines[0],
+        "CREWS\tROW\tTIER\tTYPE\tN\tRAW\tCREW MEAN\tSCORE"
+    );
+    assert_lacks(
+        "by-type:plain-header",
+        &by_type_plain_err,
+        &["columns hidden"],
+    );
+
+    // Per-task keeps ROW, TIER and TYPE whole while dropping flexible/optional columns.
+    let (per_task, per_task_err) = render_scorecard_fixture("per-task:80");
+    let per_task_notice = collapsed(&per_task_err);
+    assert_has(
+        "per-task:80",
+        &per_task,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "per-task:80",
+        &per_task_notice,
+        &[
+            "columns hidden to fit the terminal:",
+            "PATHS",
+            "TAGS",
+            "ESCAPED REGRESSIONS",
+        ],
+    );
+    let per_task_hidden = per_task_notice
+        .split("columns hidden to fit the terminal:")
+        .nth(1)
+        .expect("per-task hidden notice");
+    assert_lacks("per-task:80", per_task_hidden, &["ROW", "TIER", "TYPE"]);
+    assert_lacks(
+        "per-task:80",
+        &per_task_notice,
+        &["wider than the terminal"],
+    );
+}
+
 #[test]
 fn lists_obey_format_plain_header_table_ndjson_and_json() {
     let workspace = workspace();
@@ -977,6 +1213,44 @@ fn post_notice_as_operator(workspace: &TestWorkspace, kind: &str, title: &str) {
     let mut args = words("notice post --scope workspace --json");
     args.extend(["--kind", kind, "--title", title]);
     workspace.run_as_operator(&args, title);
+}
+
+/// A notice's row says where its linked task stands, so a repair waiting for
+/// review does not read like one nobody has started.
+#[cfg(unix)]
+#[test]
+fn notice_list_shows_the_linked_task_state() {
+    let workspace = workspace();
+    init_machine(&workspace, "notice-state-host");
+    let seeds = [TaskStatus::InProgress, TaskStatus::Review].map(|status| TaskSeed {
+        status,
+        ..workspace.task_seed("Repair the build")
+    });
+    let tasks = workspace.seed_tasks(&seeds);
+    let ids: Vec<&str> = tasks
+        .iter()
+        .filter_map(|task| task["id"].as_str())
+        .collect();
+    post_notice_as_operator(&workspace, "info", "Unlinked");
+    let unlinked = stdout_of(&workspace, "notice list --format table");
+    assert_lacks("no linked task", &unlinked, &["TASK"]);
+
+    for (id, title) in ids.iter().zip(["Being-repaired", "Awaiting-review"]) {
+        let line = format!("notice post --kind incident --title {title} --link {id}");
+        operator(&workspace, &line);
+    }
+    let listed = stdout_of(&workspace, "notice list --format plain");
+    for (title, state) in [
+        ("Being-repaired", format!("\twork under way {}", ids[0])),
+        ("Awaiting-review", format!("\trepair in review {}", ids[1])),
+        ("Unlinked", "\t-".to_string()),
+    ] {
+        let row = listed.lines().find(|line| line.contains(title));
+        assert!(
+            row.is_some_and(|row| row.ends_with(&state)),
+            "{title} should end with {state:?}: {listed}"
+        );
+    }
 }
 
 #[test]
@@ -1413,7 +1687,7 @@ fn render_attention_ref_priority_child() {
         "cursor": {"next": "atc1.x"},
         "degraded": []
     });
-    let output = crate::output::attention::envelope_output(envelope).expect("envelope");
+    let output = attention::envelope_output(envelope).expect("envelope");
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
     render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");
@@ -1543,4 +1817,940 @@ fn render_overflow_child() {
     )
     .expect("emit");
     writeln!(std::io::stdout(), "END_TABLE").expect("end marker");
+}
+
+/// The scorecard fixture's `(stdout, stderr)` rendered through the production
+/// `agents scorecard` table builder at the requested mode or width.
+fn render_scorecard_fixture(case: &str) -> (String, String) {
+    let output = run_child(
+        "table_rendering::render_scorecard_child",
+        ("ORBIT_SCORECARD_CASE", case),
+    );
+    (
+        marked(&utf8(output.stdout), "SCORECARD"),
+        utf8(output.stderr),
+    )
+}
+
+fn scorecard_fixture_payload(role: &str) -> Value {
+    let term =
+        |key: &str, label: &str, weight: f64| json!({"key": key, "label": label, "weight": weight});
+    let counts = |keys: &[&str], values: &[u64]| -> Value {
+        Value::Object(
+            keys.iter()
+                .zip(values)
+                .map(|(key, value)| ((*key).to_string(), json!(value)))
+                .collect(),
+        )
+    };
+    let row = |rank: Option<u64>,
+               below: bool,
+               label: &str,
+               crews: &[&str],
+               units: u64,
+               score: f64,
+               interval: Option<(f64, f64)>,
+               counts: Value| {
+        json!({
+            "rank": rank,
+            "below_support": below,
+            "unjudged": false,
+            "label": label,
+            "crews": crews,
+            "units": units,
+            "score": score,
+            "interval": interval.map(|(p10, p90)| json!({"p10": p10, "p90": p90})),
+            "counts": counts,
+        })
+    };
+    let impl_keys = [
+        "landed",
+        "first_pass_accepts",
+        "review_rejects",
+        "reviewer_repairs",
+        "crew_caused_rework",
+        "escaped_regressions",
+    ];
+    let rev_keys = [
+        "findings_held",
+        "fixes_held",
+        "rejected_findings",
+        "false_rejects",
+        "failed_fixes",
+        "missed_regressions",
+        "incomplete_reviews",
+    ];
+    let pilot_keys = [
+        "f1_lift",
+        "tier_calibration",
+        "confirmed_warnings",
+        "dismissed_warnings",
+        "missed_scope_blocks",
+        "costly_misses",
+    ];
+    match role {
+        "implementers" => json!({
+            "role": "implementers",
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "tasks",
+            "fleet_average": 100.0,
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    109, 111.7, Some((104.5, 118.9)),
+                    counts(&impl_keys, &[108, 4, 2, 4, 3, 6]),
+                ),
+                row(
+                    Some(2), false, "claude-sonnet-5-6 @ high", &["sonnet", "sonnet@high"],
+                    129, 111.0, Some((108.1, 113.8)),
+                    counts(&impl_keys, &[127, 9, 1, 2, 1, 3]),
+                ),
+                row(
+                    Some(3), false, "claude-sonnet-5-5 @ high", &["sonnet", "sonnet@high"],
+                    635, 92.7, Some((89.7, 95.9)),
+                    counts(&impl_keys, &[600, 30, 12, 14, 9, 11]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-6 @ medium", &["opus", "opus@medium"],
+                    20, 108.0, Some((102.9, 113.0)),
+                    counts(&impl_keys, &[20, 3, 0, 1, 0, 0]),
+                ),
+                row(
+                    Some(5), false, "claude-opus-5-5 @ medium", &["opus", "opus@medium"],
+                    94, 60.1, Some((39.8, 78.7)),
+                    counts(&impl_keys, &[82, 2, 8, 6, 5, 7]),
+                ),
+                row(
+                    None, true, "claude-opus-5-6 @ high", &["opus", "opus@high"],
+                    8, 109.3, None,
+                    counts(&impl_keys, &[8, 2, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(6), false, "gemini-4-neon-high @ high", &["neon@high"],
+                    120, 108.5, Some((103.1, 113.5)),
+                    counts(&impl_keys, &[118, 8, 2, 3, 1, 2]),
+                ),
+                row(
+                    Some(7), false, "gemini-4-neon-high @ provider default", &["neon"],
+                    55, 104.9, Some((99.9, 109.2)),
+                    counts(&impl_keys, &[54, 4, 1, 1, 0, 1]),
+                ),
+            ],
+        }),
+        "reviewers" => json!({
+            "role": "reviewers",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "reviews",
+            "fleet_average": 140.0,
+            "terms": [
+                term("findings_held", "Findings that held", 3.0),
+                term("fixes_held", "Fixes that held", 2.0),
+                term("rejected_findings", "Rejected findings", -1.0),
+                term("false_rejects", "False rejects", -2.0),
+                term("failed_fixes", "Failed fixes", -2.0),
+                term("missed_regressions", "Missed regressions", -3.0),
+                term("incomplete_reviews", "Incomplete reviews", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    589, 266.1, Some((254.9, 277.9)),
+                    counts(&rev_keys, &[90, 40, 4, 1, 2, 5, 0]),
+                ),
+                row(
+                    Some(2), false, "claude-opus-5-6 @ high", &["opus@high"],
+                    42, 197.5, Some((176.7, 205.4)),
+                    counts(&rev_keys, &[18, 6, 1, 0, 0, 1, 0]),
+                ),
+                row(
+                    Some(3), false, "claude-opus-5-5 @ high", &["opus@high"],
+                    15, 197.1, Some((176.0, 204.0)),
+                    counts(&rev_keys, &[7, 2, 1, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-5 @ medium", &["opus@medium"],
+                    35, 117.1, Some((102.1, 132.9)),
+                    counts(&rev_keys, &[11, 3, 2, 1, 0, 2, 0]),
+                ),
+                row(
+                    None, true, "gemini-4-neon-high @ provider default", &["neon"],
+                    1, 207.0, None,
+                    counts(&rev_keys, &[1, 0, 0, 0, 0, 0, 0]),
+                ),
+            ],
+        }),
+        "pilots" => json!({
+            "role": "pilots",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "assessments",
+            "fleet_average": 29.0,
+            "terms": [
+                term("f1_lift", "F1 lift", 1.0),
+                term("tier_calibration", "Tier calibration", 1.0),
+                term("confirmed_warnings", "Confirmed warnings", 2.0),
+                term("dismissed_warnings", "Dismissed warnings", -1.0),
+                term("missed_scope_blocks", "Missed scope blocks", -3.0),
+                term("costly_misses", "Costly misses", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "claude-haiku-5-5 @ high", &["haiku@high"],
+                    1399, 34.4, Some((32.2, 37.0)),
+                    counts(&pilot_keys, &[30, 4, 12, 3, 1, 2]),
+                ),
+                row(
+                    Some(2), false, "gpt-6-luna @ high", &["luna@high"],
+                    1215, 33.4, Some((31.1, 35.8)),
+                    counts(&pilot_keys, &[28, 5, 10, 4, 0, 1]),
+                ),
+                row(
+                    Some(3), false, "muse-spark-1.3-contributor @ high", &["muse-spark@high"],
+                    1012, 19.5, Some((17.7, 21.3)),
+                    counts(&pilot_keys, &[18, 2, 8, 5, 2, 3]),
+                ),
+                row(
+                    None, true, "muse-spark-1.3-contributor @ xhigh", &["muse-spark@xhigh"],
+                    4, 30.1, None,
+                    counts(&pilot_keys, &[1, 0, 1, 1, 0, 0]),
+                ),
+            ],
+        }),
+        "by-type" => json!({
+            "role": "implementers",
+            "by_type": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "types": [{"name": "review"}, {"name": "refactor"}],
+            "cells": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 18,
+                    "raw": 109.1,
+                    "crew_mean": 108.0,
+                    "score": 108.4,
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 24,
+                    "raw": 61.2,
+                    "crew_mean": 60.1,
+                    "score": 60.8,
+                },
+                {
+                    "crews": ["neon", "neon@default"],
+                    "label": "gemini-4-neon-high @ provider default",
+                    "tier": "hard",
+                    "type": "review",
+                    "n": 15,
+                    "raw": 105.0,
+                    "crew_mean": 104.9,
+                    "score": 104.9,
+                },
+            ],
+        }),
+        "per-task" => json!({
+            "role": "implementers",
+            "per_task": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "tasks": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli", "ux-review"],
+                    "path_prefixes": ["crates/orbit-cli/src/command/agents"],
+                    "counts": counts(&impl_keys, &[1, 1, 0, 0, 0, 0]),
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli"],
+                    "path_prefixes": ["crates/orbit-cli/src/output/common"],
+                    "counts": counts(&impl_keys, &[1, 0, 1, 0, 0, 0]),
+                },
+            ],
+        }),
+        other => panic!("unknown scorecard fixture role: {other}"),
+    }
+}
+
+#[test]
+fn render_scorecard_child() {
+    use crate::output::agent::scorecard_blocks;
+    use crate::output::payload::Payload;
+    let Ok(case) = std::env::var("ORBIT_SCORECARD_CASE") else {
+        return;
+    };
+    let (role, spec) = case.split_once(':').expect("role:spec");
+    let doc = scorecard_fixture_payload(role);
+    let blocks = scorecard_blocks(&doc);
+    let (width, mode, is_tty, plain_header) = match spec {
+        "plain" => ("0", FormatArg::Plain, false, false),
+        "plain-header" => ("0", FormatArg::Plain, false, true),
+        "json" => ("0", FormatArg::Json, false, false),
+        "ndjson" => ("0", FormatArg::Ndjson, false, false),
+        width => (width, FormatArg::Table, true, false),
+    };
+    let sink = OutputSink::resolve(
+        is_tty,
+        &SinkEnv {
+            columns: Some(width.into()),
+            no_color: Some("1".into()),
+            ..SinkEnv::default()
+        },
+        None,
+        Some(mode),
+        false,
+    )
+    .with_plain_header(plain_header);
+    writeln!(std::io::stdout(), "BEGIN_SCORECARD").expect("start marker");
+    render::emit(Payload::blocks(doc, blocks).into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_SCORECARD").expect("end marker");
+}
+
+/// Remove only valid ANSI SGR sequences (`ESC [ <digits/;>* m`) that Orbit's
+/// own terminal styling emits, leaving any non-SGR escape sequence or other
+/// control/formatting character exposed for assertion.
+#[cfg(unix)]
+fn strip_ansi_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let mut lookahead = chars.clone();
+            lookahead.next(); // consume '['
+            let mut sgr = false;
+            for next in lookahead.by_ref() {
+                if next == 'm' {
+                    sgr = true;
+                    break;
+                }
+                if !(next.is_ascii_digit() || next == ';') {
+                    break;
+                }
+            }
+            if sgr {
+                chars = lookahead;
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[track_caller]
+fn assert_no_raw_terminal_controls(case: &str, text: &str, allow_tab: bool) {
+    for ch in text.chars() {
+        if ch == '\n' || (allow_tab && ch == '\t') {
+            continue;
+        }
+        assert!(
+            !orbit_types::plugin::is_unsafe_terminal_char(ch),
+            "{case}: raw terminal control character U+{:04X} in {text:?}",
+            ch as u32
+        );
+    }
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_terminal_output_escapes_stored_controls(case: &str, raw_stdout: &str) {
+    let normalized = raw_stdout.replace("\r\n", "\n");
+    let stripped = strip_ansi_sgr(&normalized);
+    assert_no_raw_terminal_controls(case, &stripped, false);
+}
+
+/// Stored ESC, C1 and bidirectional control characters must be visibly escaped
+/// across CLI list, search, friction and attention views in both terminal table
+/// and plain forms while preserving Orbit's own styling, intended line breaks,
+/// plain separator escaping and byte-exact `--json` output.
+#[test]
+fn human_cli_views_escape_terminal_controls_and_preserve_json() {
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const ESCAPED_PROBE: &str = r"probe \u{1b}[1A\u{1b}[2K forged \u{9b}2K\u{202e}rtl";
+    const MULTILINE_BODY: &str =
+        "first body line\nprobe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl\nlast body line";
+    const COMBINED_PLAIN_TITLE: &str =
+        "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    const ESCAPED_PLAIN_TITLE: &str =
+        r"probe plain\nsecond\tfield\\slash\r\u{1b}[2K\u{9b}2K\u{202e}rtl";
+
+    let workspace = workspace();
+
+    // 1. `orbit friction add`: default human output escapes stored controls
+    //    while keeping intended line breaks in the record and body.
+    let friction_add_out = workspace.run(
+        &[
+            "friction",
+            "add",
+            "--title",
+            CONTROL_PROBE,
+            "--body",
+            MULTILINE_BODY,
+            "--tag",
+            "other",
+            "--model",
+            "codex",
+        ],
+        "friction add with terminal controls",
+    );
+    let add_stdout = utf8(friction_add_out.stdout);
+    assert_no_raw_terminal_controls("friction add", &add_stdout, false);
+    assert_has(
+        "friction add",
+        &add_stdout,
+        &[
+            "ID: ",
+            "first body line\n",
+            ESCAPED_PROBE,
+            "\nlast body line",
+        ],
+    );
+    let friction_id = add_stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("ID: "))
+        .expect("friction ID in add output")
+        .trim()
+        .to_string();
+
+    // 2. `orbit friction show`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args) in [
+        (
+            "friction show plain",
+            vec!["friction", "show", &friction_id],
+        ),
+        (
+            "friction show table",
+            vec!["friction", "show", &friction_id, "--format", "table"],
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, false);
+        assert_has(
+            case,
+            &stdout,
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+    }
+    let friction_json = document(&workspace, &format!("friction show {friction_id} --json"));
+    assert_eq!(friction_json["title"], CONTROL_PROBE);
+    assert_eq!(friction_json["body"], MULTILINE_BODY);
+
+    // 3. `orbit friction list`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args, allow_tab) in [
+        ("friction list plain", words("friction list"), true),
+        (
+            "friction list explicit plain",
+            words("friction list --format plain"),
+            true,
+        ),
+        (
+            "friction list table",
+            words("friction list --format table"),
+            false,
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&friction_id, ESCAPED_PROBE]);
+    }
+    let friction_list_json = document(&workspace, "friction list --json");
+    let listed_friction = friction_list_json
+        .as_array()
+        .expect("friction list array")
+        .iter()
+        .find(|record| record["id"] == friction_id)
+        .expect("seeded friction in list JSON");
+    assert_eq!(listed_friction["title"], CONTROL_PROBE);
+
+    // 4. `orbit task list`: plain (including reversible `\t`/`\n`/`\r`/`\\`
+    //    escaping combined with control escaping), `--format table`, PTY and `--json`.
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(CONTROL_PROBE),
+        workspace.task_seed(COMBINED_PLAIN_TITLE),
+    ]);
+    let probe_task_id = seeded[0]["id"].as_str().expect("probe task id").to_string();
+    run(
+        &workspace,
+        &format!("task update {probe_task_id} --priority high --json"),
+    );
+
+    let task_plain = stdout_of(&workspace, "task list");
+    assert_no_raw_terminal_controls("task list plain", &task_plain, true);
+    let plain_cells: Vec<&str> = task_plain.lines().flat_map(tabbed).collect();
+    assert!(
+        plain_cells.contains(&ESCAPED_PROBE),
+        "task list plain must carry exact escaped CONTROL_PROBE field without synthetic resets: {plain_cells:?}"
+    );
+    assert!(
+        plain_cells.contains(&ESCAPED_PLAIN_TITLE),
+        "task list plain must carry exact escaped COMBINED_PLAIN_TITLE field without double-escaping or synthetic resets: {plain_cells:?}"
+    );
+    let task_table = stdout_of(&workspace, "task list --format table");
+    assert_no_raw_terminal_controls("task list table", &task_table, false);
+    assert_has(
+        "task list table",
+        &task_table,
+        &[&probe_task_id, ESCAPED_PROBE],
+    );
+    assert_lacks("task list table", &task_table, &[r"\u{1b}[0m"]);
+
+    let task_list_json = document(&workspace, "task list --json");
+    let task_titles: Vec<&str> = task_list_json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect();
+    assert!(
+        task_titles.contains(&CONTROL_PROBE),
+        "task list --json must keep CONTROL_PROBE: {task_titles:?}"
+    );
+    assert!(
+        task_titles.contains(&COMBINED_PLAIN_TITLE),
+        "task list --json must keep COMBINED_PLAIN_TITLE: {task_titles:?}"
+    );
+
+    // 5. `orbit search probe`: plain, `--format table`, PTY and `--json`.
+    for (case, line, allow_tab) in [
+        ("search plain", "search probe", true),
+        ("search table", "search probe --format table", false),
+    ] {
+        let stdout = stdout_of(&workspace, line);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&probe_task_id, ESCAPED_PROBE]);
+    }
+    let search_json = document(&workspace, "search probe --json");
+    let search_titles: Vec<&str> = search_json["results"]
+        .as_array()
+        .expect("search results array")
+        .iter()
+        .filter_map(|hit| {
+            hit.get("title")
+                .or_else(|| hit.get("summary"))
+                .and_then(Value::as_str)
+        })
+        .collect();
+    assert!(
+        search_titles.contains(&CONTROL_PROBE),
+        "search --json must keep CONTROL_PROBE: {search_titles:?}"
+    );
+
+    // 6. Real PTY terminal checks: Orbit's own styling survives while stored
+    //    ESC, C1 and bidi characters remain visibly escaped.
+    #[cfg(unix)]
+    {
+        let (friction_show_pty, _) =
+            terminal(&workspace, &format!("friction show {friction_id}"), "200");
+        assert_terminal_output_escapes_stored_controls("friction show PTY", &friction_show_pty);
+        assert_has(
+            "friction show PTY",
+            &friction_show_pty.replace("\r\n", "\n"),
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+
+        let (friction_list_pty, _) = terminal(&workspace, "friction list", "200");
+        assert_terminal_output_escapes_stored_controls("friction list PTY", &friction_list_pty);
+        assert_has(
+            "friction list PTY",
+            &friction_list_pty,
+            &["\x1b[2m", &friction_id, ESCAPED_PROBE],
+        );
+
+        let (task_list_pty, _) = terminal(&workspace, "task list --format table", "240");
+        assert_terminal_output_escapes_stored_controls("task list PTY", &task_list_pty);
+        assert_has(
+            "task list PTY",
+            &task_list_pty,
+            &[
+                "\x1b[2m",
+                "\x1b[93mproposed",
+                "\x1b[91mhigh",
+                &probe_task_id,
+                ESCAPED_PROBE,
+            ],
+        );
+        assert_lacks("task list PTY", &task_list_pty, &[r"\u{1b}[0m"]);
+
+        let (search_pty, _) = terminal(&workspace, "search probe", "240");
+        assert_terminal_output_escapes_stored_controls("search PTY", &search_pty);
+        assert_has(
+            "search PTY",
+            &search_pty,
+            &["\x1b[2m", &probe_task_id, ESCAPED_PROBE],
+        );
+
+        // Attention through the real CLI on a pilot warning containing CONTROL_PROBE.
+        let warning = json!({"text": CONTROL_PROBE, "holds_promotion": true});
+        let receipt = format!(
+            "operation_id={}\n{}",
+            "b".repeat(64),
+            json!({"assessment": {"utility_warnings": [warning]}})
+        );
+        orbit_command(&workspace)
+            .env("ORBIT_ACTOR", "task-pilot")
+            .args([
+                "task",
+                "update",
+                &probe_task_id,
+                "--comment",
+                &receipt,
+                "--json",
+            ])
+            .assert()
+            .success();
+
+        let attention = "attention --kind pilot_warning";
+        let attention_plain =
+            utf8(operator(&workspace, &format!("{attention} --format plain")).stdout);
+        assert_no_raw_terminal_controls("attention plain", &attention_plain, true);
+        assert_has("attention plain", &attention_plain, &[ESCAPED_PROBE]);
+
+        let attention_pty = operator_terminal(&workspace, attention, "240").replace("\r\n", "\n");
+        assert_terminal_output_escapes_stored_controls("attention PTY", &attention_pty);
+        assert_has(
+            "attention PTY",
+            &attention_pty,
+            &["\n  Reason: ", "\n  Next: ", ESCAPED_PROBE],
+        );
+
+        let attention_json: Value =
+            serde_json::from_slice(&operator(&workspace, &format!("{attention} --json")).stdout)
+                .expect("attention JSON");
+        assert!(
+            attention_json["items"][0]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(CONTROL_PROBE)),
+            "attention --json must keep raw stored warning text: {attention_json}"
+        );
+    }
+
+    // 7. Attention rows across all stored fields (`host`, `workspace`, `reference`,
+    //    `reason`, `next_command`, `acknowledged`, `degraded`) in table and plain forms.
+    for (mode, allow_tab) in [("table", false), ("plain", true)] {
+        let output = run_child(
+            "table_rendering::render_attention_control_escape_child",
+            ("ORBIT_ATTENTION_ESCAPE_MODE", mode),
+        );
+        let body = marked(&utf8(output.stdout), "ATTENTION_ESCAPE");
+        assert_no_raw_terminal_controls(&format!("attention {mode}"), &body, allow_tab);
+        assert_has(&format!("attention {mode}"), &body, &[ESCAPED_PROBE]);
+        if mode == "table" {
+            assert_has(
+                "attention table line breaks",
+                &body,
+                &["\n  Reason: ", "\n  Next: "],
+            );
+        } else {
+            assert_has(
+                "attention plain separator escaping",
+                &body,
+                &[ESCAPED_PLAIN_TITLE],
+            );
+        }
+    }
+}
+
+/// Distinct stored titles whose escaped display strings match must not cause
+/// automatic terminal mode to suppress the `TITLE` column, while genuinely
+/// uniform columns remain suppressed and displayed values stay escaped.
+#[cfg(unix)]
+#[test]
+fn task_list_auto_terminal_keeps_title_when_only_escaped_values_match() {
+    const NEWLINE_TITLE: &str = "alpha\nbeta";
+    const LITERAL_ESCAPE_TITLE: &str = r"alpha\nbeta";
+    let workspace = workspace();
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(NEWLINE_TITLE),
+        workspace.task_seed(LITERAL_ESCAPE_TITLE),
+    ]);
+    let first_id = seeded[0]["id"].as_str().expect("first task id");
+    let second_id = seeded[1]["id"].as_str().expect("second task id");
+
+    let (raw_stdout, stderr) = terminal(&workspace, "task list", "240");
+    assert_terminal_output_escapes_stored_controls("task list auto PTY", &raw_stdout);
+    let plain = strip_ansi_sgr(&raw_stdout.replace("\r\n", "\n"));
+    let lines = plain.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3, "header plus two one-line rows: {plain:?}");
+
+    let headers = lines[0].split_whitespace().collect::<Vec<_>>();
+    assert_eq!(
+        headers,
+        vec!["ID", "TITLE"],
+        "distinct titles keep TITLE while uniform columns stay suppressed: {plain:?}"
+    );
+    assert_eq!(
+        plain.matches(LITERAL_ESCAPE_TITLE).count(),
+        2,
+        "both rows display the terminal-safe escaped title: {plain:?}"
+    );
+    assert_has("task list auto PTY rows", &plain, &[first_id, second_id]);
+    assert!(
+        !stderr.contains(SHORTENING_HINT),
+        "wide terminal does not shorten this table: {stderr:?}"
+    );
+
+    let json = document(&workspace, "task list --json");
+    let titles = json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        titles.contains(&NEWLINE_TITLE) && titles.contains(&LITERAL_ESCAPE_TITLE),
+        "JSON retains both distinct stored titles: {titles:?}"
+    );
+}
+
+#[test]
+fn render_attention_control_escape_child() {
+    let Ok(mode) = std::env::var("ORBIT_ATTENTION_ESCAPE_MODE") else {
+        return;
+    };
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const COMBINED_PLAIN: &str = "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    let format = match mode.as_str() {
+        "table" => FormatArg::Table,
+        "plain" => FormatArg::Plain,
+        other => panic!("unknown attention escape mode: {other}"),
+    };
+    let sink = OutputSink::resolve(false, &SinkEnv::default(), None, Some(format), false);
+    let envelope = json!({
+        "message": format!("1 item needs attention: {CONTROL_PROBE}"),
+        "hosts": [{"name": CONTROL_PROBE}],
+        "items": [{
+            "severity": "high",
+            "kind": "friction_untriaged",
+            "host": {"name": CONTROL_PROBE},
+            "workspace": {"name": CONTROL_PROBE},
+            "refs": {"friction_id": CONTROL_PROBE},
+            "age_seconds": 3600,
+            "reason": COMBINED_PLAIN,
+            "next": {"command": CONTROL_PROBE}
+        }],
+        "acknowledged": [{"name": CONTROL_PROBE, "reason": CONTROL_PROBE}],
+        "degraded": [{"scope": "ws", "kind": "source", "message": CONTROL_PROBE}],
+        "counts": {"returned": 1},
+        "cursor": {"next": "atc1.x"}
+    });
+    let output = attention::envelope_output(envelope).expect("envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_ESCAPE").expect("start marker");
+    render::emit(output, &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_ESCAPE").expect("end marker");
+}
+
+/// A value inside Orbit's own styling is escaped like any other text of a
+/// detail view; only the codes Orbit adds reach the terminal.
+#[test]
+fn styled_values_escape_terminal_controls() {
+    for color in ["on", "off"] {
+        let output = run_child(
+            "table_rendering::render_styled_control_escape_child",
+            ("ORBIT_STYLED_ESCAPE_COLOR", color),
+        );
+        let body = marked(&utf8(output.stdout), "STYLED_ESCAPE");
+        let plain = strip_ansi_sgr(&body);
+        assert_no_raw_terminal_controls(&format!("styled color {color}"), &plain, false);
+        assert!(!body.contains("\x1b[31m"), "color {color}: {body:?}");
+        let shown = plain.matches(r"\u{1b}[31mforged \u{9b}\u{202e}").count();
+        assert_eq!(shown, 3, "color {color}: {body:?}");
+        assert_eq!(body.contains("\x1b[1m"), color == "on", "{body:?}");
+        assert_eq!(body.contains('\x1b'), color == "on", "{body:?}");
+    }
+}
+
+#[test]
+fn render_styled_control_escape_child() {
+    use crate::output::payload::{Block, Payload};
+
+    let Ok(color_mode) = std::env::var("ORBIT_STYLED_ESCAPE_COLOR") else {
+        return;
+    };
+    const PROBE: &str = "\x1b[31mforged \u{009b}\u{202e}";
+    colored::control::set_override(color_mode == "on");
+    let text = format!(
+        "Title: {}\nUpdated: {}\nStatus: {}\n",
+        color::bold(PROBE),
+        color::dimmed(PROBE),
+        color::text(PROBE, color::Domain::TaskStatus),
+    );
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Table),
+        false,
+    );
+    let payload = Payload::blocks(json!({}), vec![Block::prose(text)]);
+    writeln!(std::io::stdout(), "BEGIN_STYLED_ESCAPE").expect("start marker");
+    render::emit(payload.into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_STYLED_ESCAPE").expect("end marker");
+}
+
+/// Detail views print no raw terminal control or formatting character from
+/// stored text. Line breaks, tabs and Orbit's own styling stay, and `--json`
+/// gives the stored text back.
+#[cfg(unix)]
+#[test]
+fn detail_views_escape_terminal_controls_and_preserve_json() {
+    const PROBE: &str = "probe \x1b[1A\x1b[2K \x1b[31mforged \u{009b}2K\u{202e}rtl\u{200b}";
+    const ESCAPED: &str = r"probe \u{1b}[1A\u{1b}[2K \u{1b}[31mforged \u{9b}2K\u{202e}rtl\u{200b}";
+    const BODY: &str = "first line\r\n\tindented \x1b[2K\u{009b}\u{202e}\nlast line";
+    const ESCAPED_BODY_LINE: &str = "\tindented \\u{1b}[2K\\u{9b}\\u{202e}\n";
+
+    let workspace = workspace();
+    init_machine(&workspace, "box");
+
+    let task = workspace.add_task(PROBE);
+    workspace.run(
+        &[
+            "task",
+            "update",
+            &task,
+            "--description",
+            BODY,
+            "--comment",
+            PROBE,
+            "--json",
+        ],
+        "seed task text",
+    );
+
+    post_notice_as_operator(&workspace, "info", "Probe");
+    let notices = document(&workspace, "notice list --json");
+    let notice = notices["notices"][0]["id"]
+        .as_str()
+        .expect("notice id")
+        .to_string();
+
+    let auto_tasks = workspace.work.join(".orbit/auto_tasks");
+    std::fs::create_dir_all(&auto_tasks).expect("auto-task directory");
+    let yaml_probe = r#""probe \e[1A\e[2K \e[31mforged \x9b2K\u202Ertl\u200B""#;
+    std::fs::write(
+        auto_tasks.join("probe.yaml"),
+        format!(
+            "schemaVersion: 1\nname: probe\ndescription: {yaml_probe}\nenabled: false\n\
+             schedule:\n  every_minutes: 60\ntemplate:\n  title: {yaml_probe}\n  \
+             description: body\n  task_type: chore\n"
+        ),
+    )
+    .expect("auto-task definition");
+
+    let resident = workspace.add_task_with_tags(PROBE, &["resident"]);
+    let resident = resident["id"].as_str().expect("resident id").to_string();
+
+    let config =
+        std::fs::read(workspace.work.join(".orbit/config.yaml")).expect("workspace config");
+    let config: Value = serde_yaml::from_slice(&config).expect("workspace config YAML");
+    let workspace_id = config["workspace_id"].as_str().expect("workspace id");
+    let database =
+        rusqlite::Connection::open(workspace.home.join(".orbit/orbit.db")).expect("host database");
+    database
+        .execute(
+            "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, \
+             created_at, input_json) VALUES ('jrun-probe', ?1, 'task_ship', 1, 'success', \
+             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?2)",
+            rusqlite::params![workspace_id, json!({ "task_id": task }).to_string()],
+        )
+        .expect("seed run");
+    // Posting refuses control characters, so the stored record is rewritten.
+    database
+        .execute(
+            "UPDATE notices SET record_json = json_set(record_json, '$.title', ?1, \
+             '$.body', ?2, '$.evidence', json_array(json_object('type', 'run', 'value', ?1))) \
+             WHERE id = ?3",
+            rusqlite::params![PROBE, BODY, notice],
+        )
+        .expect("seed notice text");
+    let audit = document(&workspace, "audit list --json")[0]["id"]
+        .as_i64()
+        .expect("audit row id");
+    database
+        .execute(
+            "UPDATE audit_events SET command = ?1, target_type = 'task', target_id = ?1, \
+             self_reported_actor = ?1 WHERE id = ?2",
+            rusqlite::params![PROBE, audit],
+        )
+        .expect("seed audit text");
+
+    for line in [
+        format!("task show {task}"),
+        format!("notice show {notice}"),
+        "auto-task show probe".to_string(),
+        "auto-task mint probe".to_string(),
+        format!("resident show {resident}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+        format!("audit show {audit}"),
+    ] {
+        let stdout = utf8(operator(&workspace, &line).stdout);
+        assert_no_raw_terminal_controls(&line, &stdout, true);
+        assert_has(&line, &stdout, &[ESCAPED]);
+    }
+
+    for line in [format!("task show {task}"), format!("notice show {notice}")] {
+        let stdout = stdout_of(&workspace, &line);
+        assert_has(
+            &line,
+            &stdout,
+            &["first line\n", ESCAPED_BODY_LINE, "last line"],
+        );
+    }
+
+    for line in [
+        format!("task show {task}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+    ] {
+        let raw = terminal(&workspace, &line, "400").0.replace("\r\n", "\n");
+        assert_has(&line, &raw, &["\x1b[1m"]);
+        assert_no_raw_terminal_controls(&line, &strip_ansi_sgr(&raw), true);
+        assert_has(&line, &strip_ansi_sgr(&raw), &[ESCAPED]);
+    }
+
+    let shown = document(&workspace, &format!("task show {task} --json"));
+    assert_eq!(shown["title"], PROBE);
+    assert_eq!(shown["description"], BODY);
 }

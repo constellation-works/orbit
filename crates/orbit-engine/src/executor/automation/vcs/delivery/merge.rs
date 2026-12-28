@@ -289,7 +289,11 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         &pr_number,
         unreported.merge_base(),
         None,
-    )?;
+    )
+    .map_err(|refusal| match refusal.into_lost_read() {
+        Ok(lost) => batch.unread_base(&lost.detail, &lost.error),
+        Err(stale) => stale,
+    })?;
     let send_merge = pr::merger(host)?;
     let response = send_merge(request)?;
     batch.confirm(&view, &response)?;
@@ -335,11 +339,32 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
                 completes = false;
             }
         }
+        let delivery_decision = completes
+            .then(|| {
+                pr_number
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&number| number > 0)
+                    .map(|pr_number| {
+                        orbit_types::task::TaskDecision::PullRequestDelivered(
+                            orbit_types::task::PullRequestDeliveryEvidence {
+                                pr_number,
+                                merge_commit: response["sha"]
+                                    .as_str()
+                                    .or_else(|| response["merge_commit_sha"].as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            },
+                        )
+                    })
+            })
+            .flatten();
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
                 status: completes.then_some(TaskStatus::Done),
                 external_refs: vec![pr_ref.clone()],
+                status_decision: delivery_decision,
                 model: ship_done_attribution(task),
                 ..TaskAutomationUpdate::default()
             },

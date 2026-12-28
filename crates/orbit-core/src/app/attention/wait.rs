@@ -37,7 +37,7 @@ pub enum AttentionWaitStatus {
     /// The deadline passed with an empty delta and an unchanged `degraded` set.
     /// The answer still lists whatever was degraded.
     TimedOut,
-    /// The final read before the deadline failed, so the current state is unknown.
+    /// The last read started before the deadline failed, so the current state is unknown.
     /// Earlier reads may have succeeded.
     Unreadable,
 }
@@ -112,7 +112,6 @@ fn wait_for_attention_delta(
     let mut last: Option<Value> = None;
     let mut last_error: Option<String>;
     loop {
-        let waited_seconds = started.elapsed().as_secs();
         match read(input.clone()) {
             Ok(response) => {
                 last_error = None;
@@ -134,7 +133,7 @@ fn wait_for_attention_delta(
                         status,
                         response: Some(response),
                         error: None,
-                        waited_seconds,
+                        waited_seconds: started.elapsed().as_secs(),
                     });
                 }
                 last = Some(response);
@@ -149,6 +148,11 @@ fn wait_for_attention_delta(
             break;
         }
         std::thread::sleep(Duration::from_secs(interval_seconds).min(deadline - now));
+        // A sleep cut short by the deadline ends the wait: no poll starts
+        // once it has passed.
+        if Instant::now() >= deadline {
+            break;
+        }
     }
     let waited_seconds = started.elapsed().as_secs();
     // The newest read decides: a failing last read must not hide behind an

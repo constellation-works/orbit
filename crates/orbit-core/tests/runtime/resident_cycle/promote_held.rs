@@ -78,6 +78,91 @@ fn assess_with(fx: &Fixture, runtime: &Run, task: &str, overrides: Value) -> Str
         .unwrap()
 }
 
+/// A held proposal keeps its hold through an equivalent spelling of its tag,
+/// which the write stores in the persisted form. Dropping the tag is still
+/// refused, and a leading-hyphen hold tag matches in approval too.
+#[test]
+fn resident_tag_edit_keeps_a_hold_spelled_like_its_persisted_tag() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::promote_held::resident_tag_edit_keeps_a_hold_spelled_like_its_persisted_tag",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let config = CONFIG.replacen(
+        "[workflow]\n",
+        "[workflow]\napproval_hold_tags = [\" Équipe \", \"-legal\"]\n",
+        1,
+    );
+    std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.jobs = JobRuns::shared(
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
+    );
+    let proposal = |title: &str, tag: &str| {
+        fx.add_task(TaskAddParams {
+            title: title.into(),
+            description: "Adjust the held routing for a person to approve.".into(),
+            acceptance_criteria: vec!["A person approves the routing change.".into()],
+            task_type: Some(TaskType::Chore),
+            tags: vec![tag.into()],
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        })
+    };
+    let team = proposal("Team-held proposal", "équipe");
+    let legal = proposal("Legal-held proposal", "-legal");
+    let mandate = fx.mandate(&team);
+    fx.grant(&mandate, &["promote_held"]);
+    let run = fx.cycle_run(&mandate, "held-tag-spelling");
+    fx.begin_cycle(&run, Utc::now());
+    let tags_of = |id: &String| task::get_task(fx.runtime.stored(), id).unwrap().tags;
+    fx.as_cycle_agent(&run, || {
+        // An equivalent spelling of the held tag keeps the hold, so the edit lands.
+        for (id, spelled, held) in [(&team, "  ÉQUIPE ", "équipe"), (&legal, "-LEGAL", "-legal")]
+        {
+            fx.agent_call(
+                "orbit.task.update",
+                json!({"id": id, "tags": [spelled, "billing"]}),
+            )
+            .unwrap();
+            let tags = tags_of(id);
+            assert!(
+                tags.iter().any(|tag| tag == held) && tags.iter().any(|tag| tag == "billing"),
+                "{id}: {tags:?}"
+            );
+        }
+        // Dropping the held tag is still refused.
+        for id in [&team, &legal] {
+            let error = fx
+                .agent_call("orbit.task.update", json!({"id": id, "tags": ["billing"]}))
+                .unwrap_err();
+            assert!(
+                error.contains("resident_held_promotion_refused"),
+                "{id}: {error}"
+            );
+        }
+        // A leading-hyphen hold tag matches in proposal approval.
+        let error = fx
+            .agent_call(
+                "orbit.task.update",
+                json!({"id": &legal, "status": "backlog"}),
+            )
+            .unwrap_err();
+        assert!(
+            error.contains("resident_held_promotion_refused") && error.contains("-legal"),
+            "{error}"
+        );
+    });
+    for id in [&team, &legal] {
+        assert_eq!(
+            task::get_task(fx.runtime.stored(), id).unwrap().status,
+            TaskStatus::Proposed
+        );
+    }
+}
+
 #[test]
 fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     if !crate::dispatch_admission::isolated(
@@ -105,6 +190,11 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     let breaking = proposal("Breaking proposal", &["no-auto-approve", "breaking-change"]);
     let no_drain = proposal("No-drain proposal", &["no-auto-approve", "no-drain"]);
     let no_drain_only = proposal("No-drain-only proposal", &["no-drain"]);
+    let security = proposal("Security proposal", &["security"]);
+    let both = proposal(
+        "Opted-out security proposal",
+        &["no-auto-approve", "security"],
+    );
     let ordinary = proposal("Ordinary proposal", &[]);
     let promote =
         |id: &str| fx.agent_call("orbit.task.update", json!({"id": id, "status": "backlog"}));
@@ -115,7 +205,7 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
     let ordinary_run = fx.cycle_run(&ordinary_mandate, "ordinary-promotion");
     fx.begin_cycle(&ordinary_run, Utc::now());
     fx.as_cycle_agent(&ordinary_run, || {
-        for held_id in [&clean, &no_drain_only] {
+        for held_id in [&clean, &no_drain_only, &security] {
             let error = promote(held_id).unwrap_err();
             assert!(
                 error.contains("needs the `promote_held` right"),
@@ -152,6 +242,8 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
         assert_eq!(promote(&ordinary).unwrap()["status"], "backlog");
     });
 
+    assess(&fx, &security, json!([]));
+    assess(&fx, &both, json!([]));
     assess(&fx, &warned, json!([]));
     assess(
         &fx,
@@ -182,6 +274,8 @@ fn resident_backlog_update_honors_the_proposals_approval_opt_out() {
             (&breaking, "breaking-change"),
             (&no_drain, "no-drain"),
             (&no_drain_only, "no-drain"),
+            (&security, "a person approves the proposal"),
+            (&both, "a person approves the proposal"),
         ] {
             let error = promote(id).unwrap_err();
             assert!(

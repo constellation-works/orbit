@@ -1,6 +1,7 @@
 //! Sibling tests for `host.rs`: one broken plugin must not take the
 //! runtime, the built-ins, or another plugin down with it (design §4.9).
 
+use orbit_core::app::doctor::doctor_report_probes;
 use orbit_core::runtime::plugin::grants::{record_authorized_grants, verify_install_path};
 use orbit_core::runtime::plugin::host::{PluginHostLoad, RegisteredPlugin, load_host_plugins};
 use orbit_core::runtime::plugin::paths::plugin_install_path;
@@ -10,6 +11,8 @@ use orbit_tools::ToolRegistry;
 use orbit_types::plugin::{InstalledPlugin, PluginDisabledLayer, PluginStatus};
 use orbit_types::telemetry::AuditEventStatus;
 use std::path::Path;
+
+use crate::attention_host_health::NoHost;
 
 fn write_plugin(root: &Path, name: &str, requires: &str) {
     write_plugin_verb(root, name, "hello", requires);
@@ -425,6 +428,46 @@ fn tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner() {
     };
     assert_eq!(crafted.inactive_job_owner("invalid_ns_delivery"), None);
 
+    assert!(
+        load.refused_tool_diagnostic("relocated.probe", &registry)
+            .is_some_and(|message| message.contains("does not resolve beneath")),
+        "refused row exposes its refusal diagnostic for calls in its namespace"
+    );
+    assert_eq!(
+        load.refused_tool_diagnostic("../invalid-ns.probe", &registry),
+        None,
+        "invalid namespace is never matched as a tool prefix"
+    );
+    assert_eq!(
+        load.refused_tool_diagnostic("legit-disabled.probe", &registry),
+        None,
+        "host-disabled row is not reported as a refused plugin"
+    );
+    let mut colliding_row = relocated_row.clone();
+    colliding_row.name = "task".to_string();
+    colliding_row.first_party = true;
+    let colliding = PluginHostLoad {
+        installed: vec![colliding_row],
+        workspace_toggles: Default::default(),
+        registered: vec![RegisteredPlugin {
+            name: "task".to_string(),
+            version: "1.0.0".to_string(),
+            status: PluginStatus::Inactive,
+            tools: Vec::new(),
+            diagnostic: Some("spoofed first-party refusal".to_string()),
+            grants_authorized: false,
+            loaded: None,
+            config_values: Default::default(),
+            disabled_by: None,
+        }],
+        diagnostics: Vec::new(),
+    };
+    assert_eq!(
+        colliding.refused_tool_diagnostic("orbit.task.get", &registry),
+        None,
+        "first-party claim colliding with built-in tools must not intercept unknown tool errors"
+    );
+
     let audits = store
         .read()
         .and_then(|snapshot| {
@@ -669,6 +712,31 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     let built = rows();
     assert_eq!(built.len(), 7, "another build is another claim: {built:?}");
     assert_eq!(built[5].error_message, built[6].error_message);
+
+    // Both builds still stand; doctor reports the installed one, not the
+    // older one refused in the same words.
+    let runtime = orbit_core::composition::from_roots(&global_root, &orbit_dir).expect("runtime");
+    let probe = doctor_report_probes()
+        .find(|probe| probe.name == "plugin-load")
+        .expect("the doctor reports plugin loads");
+    let doctor = probe.run(&runtime, &orbit_common::Env::capture(), false, &NoHost);
+    let message = &doctor[0].message;
+    let standing = refusals();
+    let active = standing
+        .iter()
+        .rfind(|refusal| refusal.reason.plugin_name == "a" && refusal.ended_at.is_none())
+        .expect("the installed build's refusal stands");
+    let span = format!(
+        "(refused since {}, last at {}, {} load(s))",
+        active.first_seen_at.to_rfc3339(),
+        active.last_seen_at.to_rfc3339(),
+        active.refused_loads
+    );
+    let row = message
+        .lines()
+        .find(|line| line.contains(&active.reason.message))
+        .expect("doctor names the refusal");
+    assert!(row.ends_with(&span), "{row} lacks {span}");
 
     // A prune drops what ended and keeps what stands, audit rows included.
     let pruned = store

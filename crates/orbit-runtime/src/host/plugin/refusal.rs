@@ -37,18 +37,7 @@ pub(super) fn record_refused_row(
         plugin_name: installed.name.clone(),
         check_name: check.to_string(),
         message: message.to_string(),
-        // The claimed set, path and build, not the authorized ones: what the
-        // row asked this host to honour is the fact an operator investigating
-        // needs.
-        claim_json: serde_json::json!({
-            "plugin": installed.name,
-            "version": installed.version,
-            "claimed_grants": installed.grants,
-            "install_path": installed.install_path,
-            "manifest_digest": installed.manifest_digest,
-            "build": installed.build,
-        })
-        .to_string(),
+        claim_json: refused_claim_json(installed),
     };
     let recorded = store.write(|tx| {
         let refusals = tx.plugin_load_refusal();
@@ -84,6 +73,23 @@ pub(super) fn record_refused_row(
             "could not audit the refused plugin row: {error}",
         );
     }
+}
+
+/// What a refused `plugins` row claims, as `plugin_load_refusals.claim_json`
+/// stores it: a reader matches a standing refusal to the installed row by it.
+///
+/// The claimed set, path and build, not the authorized ones: what the row
+/// asked this host to honour is the fact an operator investigating needs.
+pub fn refused_claim_json(installed: &InstalledPlugin) -> String {
+    serde_json::json!({
+        "plugin": installed.name,
+        "version": installed.version,
+        "claimed_grants": installed.grants,
+        "install_path": installed.install_path,
+        "manifest_digest": installed.manifest_digest,
+        "build": installed.build,
+    })
+    .to_string()
 }
 
 /// End the standing refusals of every plugin this load pass, begun at
@@ -131,10 +137,7 @@ fn refusal_audit_row(
     reason: &PluginLoadRefusalReason,
 ) -> AuditEventInsertParams {
     AuditEventInsertParams {
-        execution_id: audit_execution_id("plugin-load"),
-        command: "plugin.load".to_string(),
         subcommand: Some(reason.check_name.clone()),
-        tool_name: None,
         target_type: Some("plugin".to_string()),
         target_id: Some(reason.plugin_name.clone()),
         role: "admin".to_string(),
@@ -145,28 +148,11 @@ fn refusal_audit_row(
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|_| ".".to_string()),
         arguments_json: Some(reason.claim_json.clone()),
-        stdout_truncated: None,
-        stderr_truncated: None,
         error_message: Some(reason.message.clone()),
         host: env
             .hostname()
             .and_then(std::ffi::OsStr::to_str)
             .map(ToOwned::to_owned),
-        pid: std::process::id(),
-        session_id: None,
-        workspace_id: None,
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: Default::default(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
-        task_id: None,
-        job_run_id: None,
-        activity_id: None,
-        step_index: None,
+        ..AuditEventInsertParams::unattributed(audit_execution_id("plugin-load"), "plugin.load")
     }
 }

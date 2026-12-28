@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::post::post_cli_input;
 use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore};
+use crate::output;
 
 #[derive(Args)]
 #[command(about = orbit_common::governance::notice::NOTICE.cli_about)]
@@ -40,6 +41,6 @@ impl ExecuteCore for NoticeCommand {
         } else {
             notice::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value()?
         };
-        Ok(crate::output::notice::render_notice(spec.verb, value).into())
+        Ok(output::notice::render_notice(spec.verb, value).into())
     }
 }

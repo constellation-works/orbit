@@ -88,9 +88,7 @@ def npm_pack_shape_self_test(candidate, body):
 def npm_package_self_test():
     """Exercise the inventory command on disposable candidate inputs, never npm publication."""
     repo = Path(__file__).resolve().parents[3]
-    scratch = repo / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="npm-controls-", dir=scratch) as directory:
+    with tempfile.TemporaryDirectory(prefix="orbit-qa-npm-controls-") as directory:
         temp = Path(directory)
         command = ["./scripts/release/smoke-npm-install.sh", "--local-package-check"]
         cases = ["valid", "malformed-npm", "malformed-server", "malformed-cargo",
@@ -178,9 +176,12 @@ def npm_package_self_test():
 
 def plugin_install_self_test():
     """The plugin refusal assertion is earned only by exercising a refusal."""
+    with tempfile.TemporaryDirectory(prefix="orbit-qa-plugin-controls-") as directory:
+        _plugin_install_cases(Path(directory))
+
+
+def _plugin_install_cases(scratch):
     repo = Path(__file__).resolve().parents[3]
-    scratch = repo / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
     command = ["./scripts/plugins/smoke-plugin-install.sh"]
     env = isolated_environment(scratch / "plugin-self-test-env")
     evidence = run(command, cwd=repo, env=env)

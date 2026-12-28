@@ -8,6 +8,7 @@ use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore};
 use tempfile::TempDir;
 
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const CHECK_RUNS: [&str; 2] = ["api", "repos/o/r/commits/abc/check-runs"];
@@ -34,8 +35,7 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
         timeout_ms: None,
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(
-            crate::executor::automation::vcs::git::gh_environment(&orbit_common::Env::capture())
-                .unwrap(),
+            git::gh_environment(&orbit_common::Env::capture()).unwrap(),
         ),
         debug: false,
     };

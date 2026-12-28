@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use super::ledger::read_pr_ledger_note;
 use crate::task::{TaskDecision, TaskHistoryEntry};
+use crate::workflow::PrLedgerError;
 
-/// Written before a completion merge, auto-merge or local rebase is attempted.
-/// Only a matching local refusal before dispatch can disprove a merge attempt.
+/// Written before a completion merge, auto-merge, local rebase or local
+/// base-refresh merge is attempted. Only a matching local refusal before
+/// dispatch can disprove a merge attempt.
 pub const PR_COMPLETION_MUTATION_STARTED_EVENT: &str = "pr_completion_mutation_started";
 
 /// Written when the local quota guard proves a particular merge was unsent.
@@ -41,21 +44,33 @@ pub struct MergeQuotaRecoveryRecord {
 }
 
 impl MergeQuotaRecoveryRecord {
-    /// Decode a [`MERGE_QUOTA_RECOVERY_EVENT`] history entry.
-    ///
-    /// A [`TaskDecision::MergeQuotaRecovery`] is authoritative even when the
-    /// note disagrees. The JSON note is read only from an entry written before
-    /// the decision existed, one with no decision; any other decision, or any
-    /// other event, yields `None`.
+    /// The recovery a [`MERGE_QUOTA_RECOVERY_EVENT`] entry records; `None` for
+    /// another event and for an entry [`Self::from_ledger_entry`] refuses.
     #[must_use]
     pub fn from_history_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        Self::from_ledger_entry(entry).ok().flatten()
+    }
+
+    /// Decode a [`MERGE_QUOTA_RECOVERY_EVENT`] history entry; `Ok(None)` for
+    /// another event.
+    ///
+    /// A [`TaskDecision::MergeQuotaRecovery`] is authoritative even when the
+    /// note disagrees. The JSON note is read only from an entry with no
+    /// decision, written before the decision existed. Any other decision is
+    /// not a recovery.
+    ///
+    /// # Errors
+    ///
+    /// The entry is this event with no decision and no readable note: the
+    /// recovery it recorded is unknown.
+    pub fn from_ledger_entry(entry: &TaskHistoryEntry) -> Result<Option<Self>, PrLedgerError> {
         if entry.event != MERGE_QUOTA_RECOVERY_EVENT {
-            return None;
+            return Ok(None);
         }
         match &entry.decision {
-            Some(TaskDecision::MergeQuotaRecovery(record)) => Some(record.clone()),
-            Some(_) => None,
-            None => serde_json::from_str(entry.note.as_deref()?).ok(),
+            Some(TaskDecision::MergeQuotaRecovery(record)) => Ok(Some(record.clone())),
+            Some(_) => Ok(None),
+            None => read_pr_ledger_note(entry).map(Some),
         }
     }
 }
@@ -122,8 +137,10 @@ pub fn pr_completion_mutation_attempts(
         })
 }
 
-/// Whether a merge or auto-merge may have been sent. Unknown operations are
-/// treated as merges so an unreadable write-ahead record stays fail-closed.
+/// Whether a merge or auto-merge may have been sent. Local `rebase` and
+/// `base_refresh_merge` writes never reach the forge's merge endpoints, so they
+/// are not merge provenance. Unknown operations are treated as merges so an
+/// unreadable write-ahead record stays fail-closed.
 pub fn pr_completion_has_merge_provenance(history: &[TaskHistoryEntry]) -> bool {
     pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
         unsent.is_none()
@@ -131,7 +148,12 @@ pub fn pr_completion_has_merge_provenance(history: &[TaskHistoryEntry]) -> bool 
                 .note
                 .as_deref()
                 .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|note| note["operation"] == "rebase")
+                .is_some_and(|note| {
+                    matches!(
+                        note["operation"].as_str(),
+                        Some("rebase" | "base_refresh_merge")
+                    )
+                })
     })
 }
 

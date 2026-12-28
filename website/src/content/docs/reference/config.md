@@ -208,6 +208,7 @@ light delivery is in
 | `workflow.unlocked_context_paths` | array&lt;string&gt; · **Default:** `["**/*.md"]`<br>Path globs whose `context_files` entries take no context lock, though the agent still receives them as context. |
 | `workflow.lock_modes` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered path patterns, each `exclusive` or `shared`, so tasks that overlap only at shared paths can run together. |
 | `workflow.generated_paths` | table&lt;string,string&gt; · **Default:** `{}`<br>Generated files, as path glob = regenerate command, which conflict recovery regenerates instead of merging. |
+| `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. |
 | `workflow.light_delivery_paths` | array&lt;string&gt; · **Default:** `["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]`<br>Path globs a candidate must stay within for a `skip-review` or `skip-validation` tag to apply. |
 | `workflow.test_paths` | **Advanced.** array&lt;string&gt; · **Default:** test directories and test-file name patterns<br>Path globs whose changed lines count as tests in landed-delivery diff stats. |
 | `workflow.non_code_paths` | **Advanced.** array&lt;string&gt; · **Default:** docs, Markdown, data, lock, golden and image globs<br>Path globs whose changed lines count as other; a path matching neither list counts as code. |
@@ -230,7 +231,7 @@ The rules for these keys are in
 
 What the keeper does, and who may turn it on, is in
 [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md);
-see also [Standing drain](/how-to/continuous-delivery/#standing-drain).
+see also [Standing drain](/how-to/standing-drain/).
 
 | Key | Type, default and purpose |
 |---|---|
@@ -323,7 +324,7 @@ seeding is in
 | `acts.host_workspace` | string · **Default:** Unset<br>Global config only. Workspace this machine owns (name or `ws_*` ID) that holds operator act requests about the machine itself or raised from a replica checkout. |
 | `acts.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names a `free_form` operator act may ask to have passed to its command line; none may start with `ORBIT_`. |
 | `acts.machine_approval` | string · **Default:** `"off"`<br>Global config only. Whether a council reads the act approval table: `off` leaves every act to the operator, `shadow` lets a seated council record its ballots while the operator still decides, `on` lets a seated council release an act. A council is seated only while the workspace holding the request enables the `act-council` routine, which ships disabled. The act card's `approval` line reads `operator` unless `on` gives the act a threshold; it does not show whether a council sits. Any value but `off` needs a non-empty `acts.council`. |
-| `acts.orbit` | string · **Default:** `"single"`<br>Global config only. Council approval an `orbit` act needs while `acts.machine_approval` is `shadow` or `on`: `single`, `quorum` or `all`. |
+| `acts.orbit` | string · **Default:** `"single"`<br>Global config only. Council approval an `orbit` act needs while `acts.machine_approval` is `shadow` or `on`: `single`, `quorum` or `all`. Read only for `orbit.auto_task` `add` and `update`; every other `orbit` act waits for the operator. |
 | `acts.script` | string · **Default:** `"single"`<br>Global config only. The same for a `script` act. |
 | `acts.free_form` | string · **Default:** `"all"`<br>Global config only. The same for a `free_form` act. |
 | `acts.council` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Crews whose runs approve acts, one member per crew. Each is admitted by the host-global crew registry: the global config's agent crews, or the built-in crews when the global config has no `[crews]` table or only human crews whose names do not collide with built-in crews. A human crew name collision refuses configuration loading before council seating. Admission is not dispatch: the workspace holding the request must still enable the `act-council` routine and each crew, or the council is not seated. |
@@ -357,7 +358,9 @@ The rules for these keys are in
 `resident.default_rights` takes the rights a resident may hold: `dispatch`,
 `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`,
 `answer_triage`, `jobs`, `config`, `auto_task`, `accept_shortfall` and
-`archive_superseded`.
+`archive_superseded`. `config` and `auto_task` are retired: they still load,
+but grant nothing. What each right allows is in
+[Resident authority](/reference/resident-authority/#rights).
 
 Widening the list is a human's decision:
 
@@ -386,6 +389,7 @@ The rules and template placeholders are in
 | `pr.delivery_authors` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Forge logins whose pull requests count as Orbit-authored; empty means the login the forge CLI uses on this machine. |
 | `pr.title_template` | **Advanced.** string · **Default:** Unset<br>Template for a single-task pull request title. Unset uses the task title. See [Delivery templates](#delivery-templates). |
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |
+| `pr.publish_held_task_text` | **Advanced.** bool · **Default:** `false`<br>Publish the description, acceptance criteria and review findings of a task with a tag from `workflow.approval_hold_tags`. Off, its pull request carries the title, the execution summary, the validation results and how many findings the review fixed. |
 | `pr.agent_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer may fill through the `pr-sections.json` task artifact. |
 | `pr.required_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer must fill. |
 | `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |

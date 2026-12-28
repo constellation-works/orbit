@@ -13,10 +13,11 @@ use super::unreadable_log::{
     unreadable_log_rerun_pending,
 };
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::ci::log_signature;
 use crate::executor::automation::vcs::checks::classify::{
     BaseComparison, LoggedJobClassification, classify_logged_job,
 };
-use crate::executor::automation::vcs::checks::failure::CheckFailureClass;
+use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
 use crate::executor::automation::vcs::checks::jobs::{
     answers, commit_jobs, handoff_step_set, job_label, unsuccessful,
 };
@@ -27,6 +28,7 @@ use crate::executor::automation::vcs::checks::rerun_diagnostic::{
 use crate::executor::automation::vcs::checks::rerun_request::{
     PlanError, RerunPlanRequest, authenticated_plan,
 };
+use crate::executor::automation::vcs::checks::{jobs, suspect};
 use crate::executor::automation::vcs::pr::PullRequestStatus;
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
@@ -43,8 +45,7 @@ pub(in crate::executor::automation::vcs) struct CiRerunPlanInputs<'a> {
     pub(in crate::executor::automation::vcs) tip: &'a str,
     pub(in crate::executor::automation::vcs) base_branch: &'a str,
     pub(in crate::executor::automation::vcs) deadline_ms: u64,
-    pub(in crate::executor::automation::vcs) classified:
-        Option<&'a [crate::executor::automation::vcs::checks::failure::FailedJob]>,
+    pub(in crate::executor::automation::vcs) classified: Option<&'a [FailedJob]>,
     pub(in crate::executor::automation::vcs) allow_unreadable_log_rerun: bool,
 }
 
@@ -226,7 +227,7 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
             if !unsuccessful(job) {
                 continue;
             }
-            if crate::executor::automation::vcs::checks::jobs::concluded_stopped(job).is_some() {
+            if jobs::concluded_stopped(job).is_some() {
                 // Beside a real failure, a cancelled or timed-out job is not a
                 // transient root, and a missing log must not hide that failure.
                 continue;
@@ -260,7 +261,7 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
             };
             diagnostic.stage = CiRerunStage::Classification;
             let emitted_record =
-                crate::executor::automation::ci::log_signature::classify_log_lines(&log)
+                log_signature::classify_log_lines(&log)
                     .into_iter()
                     .any(|(kind, line)| {
                         use crate::executor::automation::ci::log_signature::{
@@ -275,7 +276,7 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                         ) && log_payload(line).starts_with("orbit-dependency-evidence:")
                     });
             if emitted_record
-                && !crate::executor::automation::vcs::checks::suspect::cites_changed_candidate(
+                && !suspect::cites_changed_candidate(
                     &host.run_settings().execution.delivery,
                     workspace,
                     head,
@@ -317,7 +318,7 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                 return Ok(CiRerunStep::NotEligible);
             }
             if class == CheckFailureClass::Flaky
-                && crate::executor::automation::vcs::checks::suspect::has_matching_candidate_rerun(
+                && suspect::has_matching_candidate_rerun(
                     host,
                     tasks,
                     head,
@@ -417,22 +418,19 @@ fn plan_ci_rerun_observed<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
                     .iter()
                     .find(|job| job.job_id.number() == Some(root.job_id))
                 {
-                    let mut record =
-                        crate::executor::automation::vcs::checks::suspect::base_suspect_record(
-                            tip,
-                            head,
-                            &root.check,
-                            &root.signature,
-                            job,
-                            Some(pr),
-                            "qualifying base pass; waiting for complete eligible-set authorization or a manual unchanged-head repeat",
-                        );
+                    let mut record = suspect::base_suspect_record(
+                        tip,
+                        head,
+                        &root.check,
+                        &root.signature,
+                        job,
+                        Some(pr),
+                        "qualifying base pass; waiting for complete eligible-set authorization or a manual unchanged-head repeat",
+                    );
                     // The plan binds the root to its run even if the job
                     // listing contains a conflicting run identity.
                     record.run_id = CiBaseSuspectLegacy::Known(run_id);
-                    crate::executor::automation::vcs::checks::suspect::record_base_suspect(
-                        host, tasks, &record, handoff,
-                    )?;
+                    suspect::record_base_suspect(host, tasks, &record, handoff)?;
                 }
             }
             return Ok(CiRerunStep::Unreadable(format!(

@@ -20,6 +20,7 @@ use orbit_core::app::experiment::{
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::api::routines;
 use crate::api::routines::dashboard_caller;
 use crate::state::{DashboardState, Ws, WsCore};
 
@@ -64,11 +65,9 @@ pub(in crate::api) async fn diagnostics_experiment(
     Ws(runtime): Ws,
     Path(id): Path<String>,
 ) -> Response {
-    let conclude_authorized = crate::api::routines::authorized_caller(
-        &DASHBOARD_EXPERIMENT_CONCLUDE,
-        state.operator_session(),
-    )
-    .is_ok();
+    let conclude_authorized =
+        routines::authorized_caller(&DASHBOARD_EXPERIMENT_CONCLUDE, state.operator_session())
+            .is_ok();
     let operator_session = state.operator_session();
     match crate::api::blocking("experiment show", move || {
         let view = experiment::exec(&runtime, Command::experiment_view(&id))?.into_value();

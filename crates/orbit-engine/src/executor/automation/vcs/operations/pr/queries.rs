@@ -11,7 +11,7 @@ use crate::executor::automation::vcs::operations::process::{
     execute_with_transient_retry, execute_with_transient_retry_accepting,
 };
 use crate::executor::automation::vcs::operations::{
-    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_RETRY_DELAY,
+    DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY,
 };
 
 /// Maximum number of open pull requests one `pr.list_open` call requests.
@@ -651,7 +651,7 @@ fn execute_gh_json(
             }
             Err(error) => return Err(error),
         };
-        if attempt >= crate::executor::automation::vcs::operations::GITHUB_TRANSIENT_ATTEMPTS {
+        if attempt >= GITHUB_TRANSIENT_ATTEMPTS {
             return Err(failure);
         }
         if let Some(deadline) = deadline

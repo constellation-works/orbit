@@ -25,6 +25,8 @@ use super::steps::{
     RunRead, StepSource, run_header_text_with_lock_holders, step_record_payload, step_summary_table,
 };
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
+use crate::output::common::render::detail_text;
 use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
@@ -69,7 +71,9 @@ pub(crate) fn run_show_payload(
 ) -> CommandOut {
     let detail = match exec(
         core,
-        Command::show(run_id, step_id, read, |message| eprintln!("{message}")),
+        Command::show(run_id, step_id, read, |message| {
+            eprintln!("{}", detail_text(&message))
+        }),
     )?
     .value
     {
@@ -196,7 +200,7 @@ pub(crate) fn run_show_payload(
     if checkpoint_unreadable {
         header.push_str(&format!(
             "\n{} pipeline checkpoint unreadable; pipeline state omitted",
-            crate::output::common::color::bold("Warning:"),
+            color::bold("Warning:"),
         ));
     }
     if let Some(mode) = auto_concurrency {
@@ -215,7 +219,7 @@ pub(crate) fn run_show_payload(
     {
         header.push_str(&format!(
             "\n{} {}",
-            crate::output::common::color::bold("Admission passes:"),
+            color::bold("Admission passes:"),
             counters.describe()
         ));
     }
@@ -248,7 +252,7 @@ pub(crate) fn run_show_payload(
     {
         header.push_str(&format!(
             "\n{} {} (commit {})",
-            crate::output::common::color::bold("Rescue candidate:"),
+            color::bold("Rescue candidate:"),
             reference,
             record["rescue_commit"].as_str().unwrap_or_default(),
         ));
@@ -351,7 +355,7 @@ pub(crate) fn run_show_payload(
         let title = task_titles.get(&id);
         header.push_str(&format!(
             "\n{} {}{}",
-            crate::output::common::color::bold("Task:"),
+            color::bold("Task:"),
             id,
             title.map(|title| format!(" — {title}")).unwrap_or_default()
         ));
@@ -386,23 +390,23 @@ pub(crate) fn run_show_payload(
         ));
     }
     if let Some(leaf) = resumable_leaf {
-        header.push_str(&format!("\n{} the failed work ran in {leaf}; `orbit job resume {leaf}` retries it, while resuming this run only re-checks that child's failure", crate::output::common::color::bold("Resume:")));
+        header.push_str(&format!(
+            "\n{} the failed work ran in {leaf}; `orbit job resume {leaf}` retries it, \
+             while resuming this run only re-checks that child's failure",
+            color::bold("Resume:")
+        ));
     }
     if let Some(state) = &state {
         header.push_str(&format!(
             "\n{} iteration={} step_outputs={} updated_at={}",
-            crate::output::common::color::bold("Pipeline:"),
+            color::bold("Pipeline:"),
             state.iteration,
             state.step_output_entries().count(),
             short_utc(state.updated_at),
         ));
     }
     if let Some(claim) = &pull.pull_claim {
-        header.push_str(&format!(
-            "\n{} {}",
-            crate::output::common::color::bold("Claim:"),
-            claim.describe()
-        ));
+        header.push_str(&format!("\n{} {}", color::bold("Claim:"), claim.describe()));
     }
     let provenance_lines =
         steps::activity_provenance_lines(&doc["run"]["activity_provenance"], &agent_activity_ids);
@@ -415,7 +419,7 @@ pub(crate) fn run_show_payload(
     for execution in &script_executions {
         header.push_str(&format!(
             "\n{} {}",
-            crate::output::common::color::bold("Script:"),
+            color::bold("Script:"),
             execution.describe()
         ));
     }
@@ -489,7 +493,7 @@ pub(crate) fn run_show_payload(
             };
             header.push_str(&format!(
                 "\n{} consecutive_failures={} last_pass_error={error}",
-                crate::output::common::color::bold(label),
+                color::bold(label),
                 pass.consecutive_pass_failures,
             ));
         }
@@ -502,7 +506,7 @@ pub(crate) fn run_show_payload(
     if let Some(breaker) = &pull.pull_breaker {
         header.push_str(&format!(
             "\n{} {}",
-            crate::output::common::color::bold("Breaker:"),
+            color::bold("Breaker:"),
             breaker.describe(chrono::Utc::now())
         ));
     }
@@ -514,22 +518,19 @@ pub(crate) fn run_show_payload(
     for refused in &pull.refused_settlements {
         header.push_str(&format!(
             "\n{} {}",
-            crate::output::common::color::bold("Settlement refused:"),
+            color::bold("Settlement refused:"),
             refused.describe()
         ));
     }
     if let Some(window) = &pull.crew_window {
         for line in window.describe() {
-            header.push_str(&format!(
-                "\n{} {line}",
-                crate::output::common::color::bold("Crews:")
-            ));
+            header.push_str(&format!("\n{} {line}", color::bold("Crews:")));
         }
     }
     if steps_source == StepSource::Audit && !display_steps.records.is_empty() {
         header.push_str(&format!(
             "\n{} reconstructed from the run audit trail; the run record holds no per-step history",
-            crate::output::common::color::bold("Steps:"),
+            color::bold("Steps:"),
         ));
     }
     if let Some(evidence) = worker_limit {
@@ -573,7 +574,7 @@ fn binding_line(view: &orbit_core::app::run::RunBindingView) -> String {
     );
     format!(
         "{} {} ({}; expires {}) for plugin {}: subject {}, role {}, mandate {}, actor {}, revision {}",
-        crate::output::common::color::bold("Binding:"),
+        color::bold("Binding:"),
         binding.id,
         view.state,
         binding.expires_at.to_rfc3339(),
@@ -599,18 +600,15 @@ fn review_layer_line(
         if layer["scope"].as_str() == Some(orbit_core::app::run::SUPERVISOR_LOCAL_REVIEW_SCOPE) {
             return Some(format!(
                 "{} {timing} ({origin}; owner decides per claim)",
-                crate::output::common::color::bold("Local review:")
+                color::bold("Local review:")
             ));
         }
-        return Some(format!(
-            "{} {timing} ({origin})",
-            crate::output::common::color::bold("Review:")
-        ));
+        return Some(format!("{} {timing} ({origin})", color::bold("Review:")));
     }
     let timing = claimed_owner_timing?;
     Some(format!(
         "{} {} (the owner's claim)",
-        crate::output::common::color::bold("Review:"),
+        color::bold("Review:"),
         timing.as_str()
     ))
 }
@@ -628,7 +626,7 @@ fn claimed_leaf_lines(
     {
         lines.push_str(&format!(
             "\n{} waiting for {} leaves (requested by {} at {}{}); `orbit run cancel {} --confirm --force` stops them",
-            crate::output::common::color::bold("Cancelling:"),
+            color::bold("Cancelling:"),
             leaves.len(),
             cancel.actor,
             short_utc(cancel.requested_at),
@@ -648,7 +646,7 @@ fn claimed_leaf_lines(
             .count();
         lines.push_str(&format!(
             "\n{} {} running ({} implementing, {} reviewing)",
-            crate::output::common::color::bold("Claimed leaves:"),
+            color::bold("Claimed leaves:"),
             leaves.len(),
             leaves.len() - reviewing,
             reviewing

@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --concurrency <N>    Leaf concurrency to evaluate (default: the live drain's ceiling, else 5)
-      --limit <N>  Maximum tasks to explain, including an explicit selection (1-500) [default: 50]
+      --limit <N>          Most tasks to explain, selected ones included (1-500) [default: 50]
       --allow-crew <CREW>  Evaluate as if the drain were restricted to these configured crews
   -h, --help               Print help
 

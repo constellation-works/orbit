@@ -539,7 +539,9 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     assert_eq!(answer["resumes"]["pull_request"], "17", "{answer}");
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
-        orbit_types::workflow::pr_auto_fix_attempts(&history, "17").len(),
+        orbit_types::workflow::pr_auto_fix_attempts(&history, "17")
+            .unwrap()
+            .len(),
         1,
         "candidate requeue must not reset PR repair attempts"
     );
@@ -700,7 +702,9 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
     super::handoff_requeue::plain_backlog(&f, false).unwrap();
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
-        orbit_types::workflow::pr_auto_fix_attempts(&history, "17").len(),
+        orbit_types::workflow::pr_auto_fix_attempts(&history, "17")
+            .unwrap()
+            .len(),
         1,
         "review backlog return must preserve PR repair attempts"
     );

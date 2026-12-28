@@ -1,6 +1,6 @@
 //! The full task record JSON every read surface serves.
 
-use orbit_common::{NotFoundKind, OrbitError};
+use orbit_common::OrbitError;
 use orbit_types::task::{
     Task, TaskComment, TaskStatus, serialize_task_artifacts, task_artifact_manifest_json,
     task_base_json, task_show_record_field_json, task_show_reference_field_json,
@@ -73,27 +73,33 @@ fn with_task_show_extras_with_pilot(
         .iter()
         .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
     {
-        let open = if observational {
-            task::open_decision_summaries_json(&task::observe_local_task_decision_requests_in(
+        let (open, unreadable_pilot_evidence) = if observational {
+            let projected = task::observe_local_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
                 &row.comments,
                 &row.artifacts,
                 chrono::Utc::now(),
-            )?)
+            )?;
+            (
+                task::open_decision_summaries_json(&projected.requests),
+                projected.unreadable_pilot_evidence,
+            )
         } else {
-            task::open_decisions_compact_json(&task::task_decision_requests_in(
+            let projected = task::show_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
                 &row.comments,
                 chrono::Utc::now(),
-            )?)
+            )?;
+            (
+                task::open_decisions_compact_json(&projected.requests),
+                projected.unreadable_pilot_evidence,
+            )
         };
-        if open.as_array().is_some_and(|items| !items.is_empty()) {
-            object.insert("open_decisions".to_string(), open);
-        }
+        task::insert_projected_open_decisions(&mut object, open, unreadable_pilot_evidence);
     }
     if let Some(notes) =
         pilot_notes_readout(rt.stored(), &row.task.id, &row.comments, observational)
@@ -182,33 +188,10 @@ fn task_record_json_with_pilot(
             },
         ) {
             Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
-            Err(OrbitError::Execution(message))
-                if message.starts_with("decode ")
-                    || message.contains("pilot receipt")
-                    || message.contains("pilot assessment") =>
-            {
+            Err(error) => {
+                let _ = error.degrade_read_projection()?;
                 false
             }
-            // Missing, unreadable or invalid assessment evidence cannot
-            // resolve a hold in this read projection. Admission stays strict.
-            Err(OrbitError::NotFound {
-                kind: NotFoundKind::Artifact,
-                ..
-            })
-            | Err(OrbitError::Io(_))
-            | Err(OrbitError::InvalidInput(_)) => false,
-            // A dangling or tampered requested artifact blob fails the
-            // selective single-artifact read that resolves pilot evidence,
-            // even though the task's structural metadata (envelope, sidecars,
-            // manifest) is readable through the lightweight reads that built
-            // this row.
-            // Degrade only that payload failure; any other bundle damage
-            // keeps propagating below.
-            Err(OrbitError::TaskBundleCorrupt {
-                payload_fault: Some(_),
-                ..
-            }) => false,
-            Err(error) => return Err(error),
         }
     };
     object.insert(
@@ -521,14 +504,19 @@ pub(crate) fn task_listing_field_json(
     status_by_id: &BTreeMap<String, TaskStatus>,
     warnings: &mut Vec<String>,
 ) -> Result<Value, OrbitError> {
-    let result = task_fields_response_json_projected_hydrated(
-        runtime,
-        &row.task,
-        Some(row),
-        &[field.to_string()],
-        false,
-        Some(status_by_id),
-    );
+    // The single-task projection stays strict; a listing isolates the row.
+    let result = if field == "open_decisions" {
+        task::listed_open_decisions_json(runtime, &row.task.id, warnings)
+    } else {
+        task_fields_response_json_projected_hydrated(
+            runtime,
+            &row.task,
+            Some(row),
+            &[field.to_string()],
+            false,
+            Some(status_by_id),
+        )
+    };
     Ok(super::row::task_bundle_scan_result(result, warnings)?.unwrap_or(Value::Null))
 }
 

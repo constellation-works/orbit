@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::task::HostOs;
+
 /// Text a sandbox wrapper or a sandbox test prints when this host cannot
 /// apply the sandbox at all.
 const SANDBOX_UNAVAILABLE_MARKERS: &[&str] = &[
@@ -80,6 +82,15 @@ pub const SEATBELT_DEFERRAL_PREFIX: &str = "SKIP: sandbox-exec cannot apply a pr
 /// defer it [ORB-15587].
 pub const PS_DENIED_DEFERRAL_PREFIX: &str = "DEFERRED: ps denied:";
 
+/// The diagnostic prefix a test prints when it skips an assertion that needs a
+/// newer Git feature than the host's installed `git` supports.
+///
+/// Uses `test-note:` rather than [`HOST_TEST_DEFERRED_PREFIX`] (`DEFERRED:`)
+/// because an older host Git is not a sandbox refusal: required validation,
+/// [`judge_host_test_output`], and deferred-sandbox handoffs must not treat it
+/// as a deferred sandbox path.
+pub const GIT_FEATURE_NOTE_PREFIX: &str = "test-note: git feature unavailable:";
+
 /// What a sandbox's refusal to exec `ps` reports: `EPERM`.
 pub const PS_EXEC_REFUSAL: &str = "Operation not permitted";
 
@@ -107,9 +118,9 @@ impl EvidenceHostOs {
     /// The evidence OS of an admission host OS, when a check can name it.
     pub fn of_host(os: Option<crate::task::HostOs>) -> Option<Self> {
         match os? {
-            crate::task::HostOs::Linux => Some(Self::Linux),
-            crate::task::HostOs::Macos => Some(Self::Macos),
-            crate::task::HostOs::Windows => None,
+            HostOs::Linux => Some(Self::Linux),
+            HostOs::Macos => Some(Self::Macos),
+            HostOs::Windows => None,
         }
     }
 
@@ -439,6 +450,12 @@ pub fn is_bubblewrap_deferral_notice(notice: &str) -> bool {
     let notice = notice.trim_start();
     notice.starts_with(BUBBLEWRAP_DEFERRAL_PREFIX)
         || notice.starts_with(LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX)
+}
+
+/// Whether `notice` is a Git-feature availability diagnostic emitted via
+/// [`GIT_FEATURE_NOTE_PREFIX`].
+pub fn is_git_feature_note(notice: &str) -> bool {
+    notice.trim_start().starts_with(GIT_FEATURE_NOTE_PREFIX)
 }
 
 /// Judge one host run from its full output. Returns the number of tests the

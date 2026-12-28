@@ -116,6 +116,7 @@ impl Fixture {
                 let outside = self.root.join("outside");
                 std::fs::create_dir_all(&outside).expect("redirect target");
                 let cache = self.runtime.base().paths().global_dir.join("cache");
+                let _ = std::fs::remove_dir(cache.join("bin"));
                 let _ = std::fs::remove_dir(&cache);
                 std::os::unix::fs::symlink(&outside, &cache).expect("redirect the host cache");
                 ("codex", Some("implementer"), &self.worktree)

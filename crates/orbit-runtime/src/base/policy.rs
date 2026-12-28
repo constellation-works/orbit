@@ -9,6 +9,8 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentRight;
 use std::collections::BTreeSet;
 
+use crate::base::managed_env;
+
 /// Canonical tool name of the delegated-human decision submission, named once for its admission.
 pub(crate) const DECISION_SUBMIT_OPERATION_ID: &str = "orbit.decision.submit";
 
@@ -148,10 +150,32 @@ pub fn is_resident_act_route_operation(tool: &str) -> bool {
 pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
     (resident_workspace_write_right(tool).is_some() || is_resident_act_route_operation(tool))
         && env.orbit_plugin_broker().is_some()
-        && crate::base::managed_env::managed_run_context_run_id_from_env(env).is_some()
+        && managed_env::managed_run_context_run_id_from_env(env).is_some()
 }
 
-/// What a caller the chokepoint has already admitted actually holds.
+/// The signals that decide who made a call under `session`.
+///
+/// A worker's session is the run dispatcher's and counts alone. A call this
+/// host answers for a plugin backend's child is the child's: this process's
+/// operator override, terminal and agent envelope are the spawning caller's
+/// and never decide it, and the routed session carries no grant, so plugin
+/// tool authorization alone names its caller an agent. Every other call is
+/// decided by the grants its session asserts, and by this process's envelope
+/// only when it asserts none.
+pub(crate) fn caller_envelope(
+    env: &orbit_common::Env,
+    session: &ToolSessionContext,
+) -> CallerEnvelope {
+    if session.worker_invocation.is_some() {
+        CallerEnvelope::mcp_session(session)
+    } else if orbit_tools::plugin::answering_host_routed_callback() {
+        CallerEnvelope::routed_plugin_callback(session)
+    } else {
+        CallerEnvelope::from_process_env(env, session)
+    }
+}
+
+/// Who made a call under `session`, and what that caller holds.
 ///
 /// A handler that has to draw one more distinction *inside* an authorized call
 /// asks here instead of reading `effective_capabilities` off the session. A
@@ -166,11 +190,17 @@ pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &
 /// widened by whatever process happens to host its server — and a session that
 /// asserts nothing does not reach a handler that calls this, because the
 /// governed floor on that handler's tool refused it first.
+pub fn resolved_caller(
+    env: &orbit_common::Env,
+    session: &ToolSessionContext,
+) -> CallerCapabilities {
+    CallerCapabilities::resolve(&caller_envelope(env, session))
+}
+
+/// The grants of [`resolved_caller`].
 pub fn resolved_caller_capabilities(
     env: &orbit_common::Env,
     session: &ToolSessionContext,
 ) -> BTreeSet<McpCapability> {
-    CallerCapabilities::resolve(&CallerEnvelope::from_process_env(env, session))
-        .grants()
-        .clone()
+    resolved_caller(env, session).grants().clone()
 }

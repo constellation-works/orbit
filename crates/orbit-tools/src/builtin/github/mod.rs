@@ -27,3 +27,6 @@ pub use self::common::*;
 pub(crate) use self::pr::{delivery as pr_delivery, list as pr_list, state as pr_state};
 pub use self::streaming::*;
 pub use diagnostic::strip_ansi_sequences;
+
+#[cfg(test)]
+mod tests;

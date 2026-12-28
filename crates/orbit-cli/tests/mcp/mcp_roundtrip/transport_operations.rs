@@ -1,6 +1,8 @@
 //! Positive production-stdio proofs with disposable records and deterministic jobs.
 
 use super::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::workflow_gate::WorkflowGate;
 
 // Keep every process-sensitive scenario in the same isolated child harness.
 macro_rules! isolated_scenario {
@@ -1924,11 +1926,16 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         scheduled["not_before"], "2099-02-01T09:00:00Z",
         "{scheduled}"
     );
-    client.assert_tool_error(
+    let bad_schedule = client.assert_tool_error(
         "orbit_task_update",
         json!({ "id": id, "not_before": "tomorrow", "model": "codex" }),
         "invalid_input",
     );
+    let message = bad_schedule["message"].as_str().expect("error message");
+    assert!(message.contains("RFC 3339"), "{bad_schedule}");
+    assert!(message.contains("`not_before`"), "{bad_schedule}");
+    assert!(!message.contains("--not-before"), "{bad_schedule}");
+    assert!(!message.contains("YYYY-MM-DDTHH:MM"), "{bad_schedule}");
     let cleared = client.update_task(&id, json!({ "not_before": "", "model": "codex" }));
     assert!(cleared.get("not_before").is_none(), "{cleared}");
 
@@ -2019,7 +2026,11 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
         .expect("the workspace's delivery branch")
         .to_string();
-    workspace.run_ok(&["task", "update", &id, "--status", "review", "--force"]);
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["task", "update", &id, "--status", "review", "--force"]),
+    );
     let answer = workspace.home.join("gh-pr-895.json");
     let pull_request = |base: &str| {
         json!({
@@ -2260,7 +2271,7 @@ fn a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted() {
     }
     isolated_scenario!(a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted);
     for teardown in ["complete", "cwd", "fixture"] {
-        let gate = crate::workflow_gate::WorkflowGate::new();
+        let gate = WorkflowGate::new();
         let workspace = McpWorkspace::init();
         let jobs = workspace.home.join(".orbit/resources/jobs");
         std::fs::write(

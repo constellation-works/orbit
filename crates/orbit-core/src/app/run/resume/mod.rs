@@ -45,18 +45,36 @@
 
 mod binding;
 mod completion_repair;
+mod final_recovery;
+mod forge_hold_resume;
+mod orphan_adoption;
 mod plan;
+mod pr_repair;
 mod source_repair;
+mod stale_base;
 mod submit;
+mod upgrade_resume;
 
 use submit::submit_planned_resume;
 
 pub(crate) use binding::shelving_run_id;
 pub(crate) use binding::task_ids_from_input;
 pub(crate) use completion_repair::OUT_OF_RUN_AUTO_FIX_KEY;
+pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
+pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 pub(crate) use plan::ResumePlan;
 pub(super) use plan::{plan_completion_repair_resume, resume_lineage_run_ids};
 pub(crate) use plan::{plan_job_run_resume, reconcile_resume_task_ownership};
+pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
+pub(crate) use pr_repair::{
+    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
+    admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
+    recover_merge_quota_holds, repair_out_of_run_pull_requests,
+};
+pub(crate) use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
+pub(crate) use pr_repair::{handed_back_hold, held_refusal};
+pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub(crate) use source_repair::PublishedResume;
 pub(crate) use source_repair::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
@@ -69,10 +87,21 @@ pub(crate) use source_repair::{
     source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
     submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
+pub(crate) use stale_base::{
+    STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
+    stale_base_hold, stale_owner_base_cleared,
+};
 pub(crate) use submit::submit_drain_resume;
 pub use submit::submit_resume_run;
 pub(crate) use submit::{DrainResume, MergeQuotaRecovery, merge_quota_recovery_now};
 pub use submit::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
+pub(in crate::app::run) use upgrade_resume::upgrade_interrupted;
+pub(crate) use upgrade_resume::{
+    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
+    yield_run_at_step_boundary,
+};
 
 #[cfg(feature = "test-support")]
 pub use submit::with_merge_quota_recovery_time;
+#[cfg(feature = "test-support")]
+pub use upgrade_resume::record_upgrade_interruption_for_test;

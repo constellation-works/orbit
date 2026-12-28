@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 CHECKER = SCRIPTS / "check-architecture-map.py"
@@ -16,9 +19,7 @@ CHECKER = SCRIPTS / "check-architecture-map.py"
 
 class ArchitectureMapGateTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="architecture-map-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="architecture-map-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 

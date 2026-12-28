@@ -376,7 +376,7 @@ env_vars! {
         "Unset. The server starts a fresh stdio session.",
     );
     const ORBIT_OPERATOR: orbit_operator = (
-        "Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only.",
+        "Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only. A plugin backend's calls ignore it too.",
         "Unset. Normal caller capability rules apply.",
     );
     const ORBIT_PLUGIN: orbit_plugin = (
@@ -664,7 +664,7 @@ env_vars! {
     );
     const RUST_LOG: rust_log = (
         "Tracing directives for Orbit logging.",
-        "`warn` for CLI stderr. The CLI JSONL log also keeps provider supervision and MCP configuration at `info`.",
+        "`warn` for CLI stderr, except `orbit.core.actor` and `orbit.friction.reported`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters.",
     );
     const SHELL: shell = (
         "Login shell location forwarded to host-side Git and GitHub CLI children.",

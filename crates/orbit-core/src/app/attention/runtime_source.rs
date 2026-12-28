@@ -17,14 +17,16 @@ use std::time::Instant;
 
 use super::run_memory::MEMORY_PRESSURE_CAUSE;
 use super::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason_parts,
+    attention_task, workspace_degraded,
 };
+use crate::app::run::failure_root_sentence;
 use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_definition_snapshot;
+use crate::app::run::run_stop_sentence;
 use crate::app::run::{self, AuditStepOutcome, RunOwnerLiveness};
 use crate::app::task;
-use crate::runtime::Host;
+use crate::runtime::{Host, Run};
 
 pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
     AttentionKind::RunFailed,
@@ -34,6 +36,8 @@ pub(super) const RUNTIME_KINDS: [AttentionKind; 3] = [
 
 pub(super) struct RuntimeAttention<'a> {
     pub(super) runtime: &'a Host,
+    /// The same runtime as `runtime`, for the run page's failure-root read.
+    run_rt: &'a Run,
     pub(super) workspace: &'a AttentionWorkspace,
     pub(super) host: &'a AttentionHost,
     pub(super) now: DateTime<Utc>,
@@ -61,6 +65,7 @@ impl RuntimeAttention<'_> {
             refs.clone()
         };
         let task = refs["task_id"].as_str().and_then(|id| self.tasks.get(id));
+        let (reason, reason_full) = attention_reason_parts(reason);
         AttentionItem {
             id: cursor::attention_item_id(
                 kind,
@@ -69,6 +74,7 @@ impl RuntimeAttention<'_> {
                 &subject,
             ),
             kind,
+            awaits: Default::default(),
             severity: AttentionSeverity::Medium,
             workspace: self.workspace.clone(),
             host: self.host.clone(),
@@ -77,9 +83,12 @@ impl RuntimeAttention<'_> {
             since: Some(since),
             age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: attention_reason(reason),
+            reason,
+            reason_full,
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         }
     }
@@ -367,6 +376,7 @@ impl RuntimeAttention<'_> {
                             .list_job_runs_filtered(&JobRunQuery {
                                 job_id: Some(run.job_id.clone()),
                                 task_id: task_id.clone(),
+                                taskless_only: task_id.is_none(),
                                 limit: Some(1),
                                 include_steps: false,
                                 ..Default::default()
@@ -533,6 +543,13 @@ impl RuntimeAttention<'_> {
                 let mut detail = json!({"job_id": run.job_id, "state": run.state, "cause": cause, "held_claim": held});
                 if kind == AttentionKind::RunFailed {
                     detail["claimed_leaf"] = json!(claimed_leaf);
+                    // The run's own step code first. A run that only passes
+                    // its child's failure on takes the sentence the run page
+                    // names as its root cause; the child walk runs only then.
+                    detail["error_sentence"] = json!(recorded.as_ref().and_then(|failed| {
+                        run_stop_sentence(failed)
+                            .or_else(|| failure_root_sentence(self.run_rt, failed))
+                    }));
                     if superseded {
                         detail["superseded"] = json!(true);
                     }
@@ -731,9 +748,14 @@ pub(super) fn read_runtime_attention(
     let host = context.host;
     let filter = context.filter;
     let now = context.now;
+    let owner = runtime.stored().task().reads_visible();
+    // Only the owner can inspect claims, and the aggregator's candidate read
+    // asks the owner, so a replica stays silent about them there.
+    let owner_answers = filter.candidate_read && !owner;
     let kinds = RUNTIME_KINDS
         .into_iter()
         .filter(|kind| filter.selected(*kind))
+        .filter(|kind| !(owner_answers && *kind == AttentionKind::ClaimStale))
         .collect::<Vec<_>>();
     if kinds.is_empty() {
         return;
@@ -749,7 +771,6 @@ pub(super) fn read_runtime_attention(
         }));
         return;
     }
-    let owner = runtime.stored().task().reads_visible();
     let started = Instant::now();
     let sources = (|| {
         let tasks = if owner {
@@ -768,6 +789,7 @@ pub(super) fn read_runtime_attention(
         };
         Ok::<_, OrbitError>(RuntimeAttention {
             runtime: runtime.host(),
+            run_rt: runtime,
             workspace,
             host,
             now,

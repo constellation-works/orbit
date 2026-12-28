@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: []
-last_validated: 2026-12-23
+last_validated: 2026-12-24
 created_date: 2026-12-10
 ---
 
@@ -105,7 +105,7 @@ An unmet-criteria report lists the acceptance criteria a handoff did not fully m
 - Interrupted completions, authenticated replacements and [linked deliveries](#what-a-linked-task-needs-before-it-settles) read fresh check evidence. For other unclaimed tasks and rescued claims after recovery, a merge without recorded proof establishes only `merged`. It cannot establish `required_checks` or `base_ci`. Orbit observes the required checks on the head before requesting the native merge, but the `required_checks` proof only becomes durable after the forge returns the merge commit: `merge_delivery_pull_request` binds those observations to the returned merge commit and then persists them with a best-effort write. A retry after Orbit's own landing merged the PR but its post-merge read failed (a manual land or a sweep) reuses that persisted `required_checks` proof, but only when it names that exact PR, head and merge commit; proof from another head or merge never counts, and `base_ci` is never observed. When that post-merge persistence write failed or never ran (the process died or the store write failed), no durable proof exists, so a `required_checks`-owed partial stays held and the retry refuses. Each `merged`-owed partial, and each `required_checks`- or `bubblewrap_tests`-owed partial so proven, is recorded in `unmet_criteria_met_by_pipeline`. The task settles to `done` when none remain and no independent hold (such as post-deploy criteria) applies. A hold that only waits on that recorded proof is satisfiable by retrying, so don't approve it by hand.
 - When another criterion keeps the task held and post-deploy criteria are all met, the verified merge still records any `merged`-owed partial once per merge. It then refuses, naming only the remaining criteria.
 - For an unclaimed `review` task with no `unmet_criteria_held` on its current report, the operator's merge releases the unmet-criteria hold. The task's newest delivery run (single-task or multi-task) must never have carried completion authority. Unreadable history and post-deploy criteria still hold.
-- A `handed_off` claim whose landing stopped, with completion authority intact, settles when the merge delivered the accepted work and proves every reported criterion. Orbit observes `merged`, and reads the merged head's checks when the report owes `required_checks` or `bubblewrap_tests`. A missing, skipped or failed check holds the task, and the refusal names it. If an operator approved that handoff, the approval accepts the shortfall instead. See [When an unmet-criteria hold refuses the settlement](#when-an-unmet-criteria-hold-refuses-the-settlement).
+- A `handed_off` claim whose landing stopped, with completion authority intact, settles when the merge delivered the accepted work and proves every reported criterion. Orbit observes `merged`, and reads the merged head's checks when the report owes `required_checks` or `bubblewrap_tests`. A missing, skipped or failed check holds the task, and the refusal names it. If an operator approved that handoff, the approval accepts its readable shortfall instead; an unreadable report still holds. See [When an unmet-criteria hold refuses the settlement](#when-an-unmet-criteria-hold-refuses-the-settlement).
 - A `handed_off` claim whose authority was revoked observes no post-handoff evidence and records no criterion met. Any reported criterion (including `owed_to: "merged"`) or unreadable report refuses settlement.
 - Any remaining `unmet` criterion, `partial` without `owed_to`, `partial` owed to unobserved evidence (`base_ci`, or `required_checks` or `bubblewrap_tests` with no fresh or recorded proof bound to this merge), or unreadable newest report refuses settlement. The merged task stays in its current status.
 - Approving an unclaimed `review` task releases the hold. `--approve` is refused while a local run still lists the task, or while an execution claim still protects it. A revoked handoff does; see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). A `blocked` task cannot be approved.
@@ -182,7 +182,7 @@ Orbit settles a task only from a pull request it can prove is that task's delive
 
 `delivery_head` is the full 40-character commit that was reviewed and delivered (`gh pr view <number> --json headRefOid`).
 
-No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges, refreshes or closes a linked pull request: a person merges it.
+No second command closes the task. The owner sweep and `orbit task settle-merged` treat a linked task as any other candidate and complete it once the linked pull request has merged. Orbit never merges or refreshes a linked pull request: a person merges it. Orbit can close a linked pull request you opened by hand when it passes the [three tests](../config/12-delivery.md#which-prs-orbit-may-close). Closure needs a pull request Orbit published for the task or an accepted follower handoff. A link records neither, so a task with only a link closes nothing.
 
 ### Who may link
 
@@ -252,7 +252,7 @@ An owner sweep tick (`orbit clock tick`) attempts the same merge and settlement 
 - Any other criterion, unobserved evidence (`base_ci`, `bubblewrap_tests` or checks unobserved after merge), an unreadable report, or an independent hold such as outstanding post-deploy criteria still holds.
 - Under `workflow.distributed_completion = "done"`, an owner landing of a claimed pull request handoff attaches observed `merged`, (when owed and readable) `required_checks`, and (when owed) `bubblewrap_tests` when hosted Linux evidence proves the named deferred tests on the exact merged head with all required checks explicitly passed. It records matching partials met in `unmet_criteria_met_by_pipeline`, and reaches `done` when none remain and no post-deploy hold applies.
 - Unlike the sweep, in that case any remaining criterion, unobserved evidence (including non-PR local, no-diff or already-landed landings) or unreadable report does not stop the merge, with one exception. For a handoff without operator approval, a readable newest report that owes `bubblewrap_tests` is checked before the merge request. Orbit sends no merge, and the pull request stays open, unless hosted Linux CI passed every named test on the exact head with required checks explicitly passed and settling the report with that coverage, `merged` and `required_checks` leaves no criterion held. That refusal is not the post-merge hold and writes no `unmet_criteria_held` entry. Otherwise the owner lands the candidate, and any criterion still held leaves the task in `review` with an `unmet_criteria_held` entry.
-- Operator handoff approval (`review` policy / **Approve handoff**) is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold.
+- Operator handoff approval (`review` policy / **Approve handoff**) accepts a readable shortfall: it is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold. It does not accept an unreadable newest report: approving that handoff names the unreadable report (with the unreadability reason) on the approval, the change may still land, and after the merge the task stays in `review` under an `unmet_criteria_held` entry naming the unreadable report until a person resolves it.
 
 See [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
@@ -401,14 +401,13 @@ For **Mark done**, the first matching row applies:
 
 #### A post-deploy measurement is owed
 
-The open claim refuses the record, so recover it before you record the result:
+Record the result on this owner while the `handed_off` claim is still open — recovering the claim first is not required:
 
-1. Recover the claim with the command in the refusal. It returns the task to `review`.
-2. Measure on the deployed build.
-3. Record the result as a task comment. Its first line is `post-deploy: met <N>`, with the evidence below it.
-4. Close the task.
+1. Measure on the deployed build.
+2. Record the result as a task comment. Its first line is `post-deploy: met <N>` (or `post-deploy: failed <N>`), with the evidence below it. The claim, its reservation and the task status stay unchanged.
+3. Once every owed criterion is met, run `orbit task settle-merged <task-id>` on this owner to complete the task.
 
-When a criterion is also unmet or partial, or its report cannot be read, closing the task accepts that too. To follow it up instead, recover the claim with `--status blocked` or `--status backlog`. For an unreadable report, use `--status blocked`.
+When a criterion is also unmet or partial that settlement cannot prove, or the unmet-criteria report cannot be read, settlement still holds after the measurement is recorded; retry closing the task to see the `recover-claim` command that accepts the shortfall (`--status done`), or recover the claim with `--status blocked` or `--status backlog` to follow it up (for an unreadable report, use `--status blocked`). Recovering the claim to `review` before recording still works too.
 
 #### Every other state
 

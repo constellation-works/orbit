@@ -7,12 +7,15 @@ use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapsh
 use super::support::{api, complete_list, unreadable};
 use super::workflow::{gate_present, workflow};
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::operations::CI_PREREQUISITE_EVIDENCE;
 use crate::executor::automation::vcs::operations::ci::ci_job_log;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::failed_workflow;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
+use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
 use crate::executor::automation::vcs::operations::workflow_dependency::dependency;
+use crate::executor::automation::vcs::operations::{
+    CI_PREREQUISITE_EVIDENCE, read_reset, workflow_dependency, workflow_read,
+};
 
 /// Diagnose only an absent protected context with a static failed dependency.
 /// A rate-limited read anywhere in the pass, after the snapshot included,
@@ -24,12 +27,9 @@ pub(in crate::executor::automation::vcs::operations) fn evidence(
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let deadline = Deadline::from_input(input)?;
-    crate::executor::automation::vcs::operations::read_reset::read_through_throttles(
-        process_env,
-        deadline,
-        workspace,
-        |pass| evidence_once(process_env, input, pass),
-    )
+    read_reset::read_through_throttles(process_env, deadline, workspace, |pass| {
+        evidence_once(process_env, input, pass)
+    })
 }
 
 /// [ORB-25918] A prerequisite log whose fallback read the provider throttled.
@@ -48,7 +48,7 @@ fn throttled_prerequisite_log(diagnostic: &str, throttle: &ProviderReadThrottle)
 fn evidence_once(
     process_env: &dyn VcsEnvironment,
     input: &Value,
-    pass: &crate::executor::automation::vcs::operations::read_reset::SnapshotWaits,
+    pass: &SnapshotWaits,
 ) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let pr = required_string(input, "pr")?;
@@ -201,7 +201,7 @@ fn evidence_once(
             let [failed_step] = failed_steps.as_slice() else {
                 return Err(unreadable("ambiguous failed prerequisite step"));
             };
-            crate::executor::automation::vcs::operations::workflow_read::api_step(
+            workflow_read::api_step(
                 &dependency.workflow,
                 &dependency.prerequisite,
                 text(failed_step, "name", unreadable)?,
@@ -233,12 +233,7 @@ fn evidence_once(
             if gate.app_id.is_some_and(|app| app != app_id) {
                 return Err(unreadable("protected integration differs"));
             }
-            crate::executor::automation::vcs::operations::workflow_dependency::certify_rerun(
-                &dependency,
-                job_list,
-                &snapshot.required,
-                app_id,
-            )?;
+            workflow_dependency::certify_rerun(&dependency, job_list, &snapshot.required, app_id)?;
             let job_id = number(failed, "id", unreadable)?;
             let check_url = text(failed, "check_run_url", unreadable)?;
             let check_prefix = format!(

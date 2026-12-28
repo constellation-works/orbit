@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
+use crate::fs::{io, path};
 
 /// Invocation-private directory where build wrappers heartbeat admission waits.
 pub use crate::env_vars::ORBIT_ACTIVITY_BUILD_BUDGET_DIR as WAIT_DIRECTORY_ENV;
@@ -53,13 +54,13 @@ impl BuildBudgetCapacity {
             .map(PathBuf::from)
             .map(|path| {
                 if let Ok(rest) = path.strip_prefix("~/") {
-                    crate::fs::path::home_dir(env).map(|home| home.join(rest))
+                    path::home_dir(env).map(|home| home.join(rest))
                 } else {
                     Ok(path)
                 }
             })
             .transpose()?
-            .unwrap_or(crate::fs::path::home_dir(env)?.join(".orbit/cache/build-budget"));
+            .unwrap_or(path::home_dir(env)?.join(".orbit/cache/build-budget"));
         if directory.is_symlink() {
             return Err(OrbitError::InvalidInput(format!(
                 "build-budget directory is a symbolic link: {}",
@@ -164,7 +165,7 @@ pub fn read_waits(directory: &Path, timeout_ms: u64) -> BuildBudgetWaits {
         {
             continue;
         }
-        let Ok(file) = crate::fs::io::open_read_only_no_follow(&entry.path()) else {
+        let Ok(file) = io::open_read_only_no_follow(&entry.path()) else {
             continue;
         };
         if !file.metadata().is_ok_and(|meta| meta.is_file()) {
@@ -182,8 +183,7 @@ pub fn read_waits(directory: &Path, timeout_ms: u64) -> BuildBudgetWaits {
             // A killed wrapper releases this lock, freezing credit at its
             // heartbeat. For a live wait, credit up to the current instant,
             // including admission begun just before the original deadline.
-            if let Ok(lock) =
-                crate::fs::io::open_read_only_no_follow(&entry.path().with_extension("lock"))
+            if let Ok(lock) = io::open_read_only_no_follow(&entry.path().with_extension("lock"))
                 && lock.metadata().is_ok_and(|meta| meta.is_file())
                 && lock
                     .try_lock_exclusive()

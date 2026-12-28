@@ -2,7 +2,7 @@
 //! three outcomes of a reviewer that fixes its own findings [ORB-13989].
 
 use chrono::{Duration, Utc};
-use orbit_core::app::task;
+use orbit_core::app::task::{self, TaskUpdateParams};
 use orbit_engine::DispatchError;
 use orbit_types::workflow::{
     FindingDisposition, NegativeControl, REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewFinding,
@@ -231,6 +231,53 @@ fn fixable_findings_become_one_reviewer_commit_over_the_untouched_implementation
         "the PR body section: {fixes}"
     );
     assert!(fixes.contains(&head) && fixes.contains("Appended the trailing note"));
+}
+
+/// The review sections of a task held for a person keep the counts, commands
+/// and outcomes; the reviewer's own words stay on the task, and out of the
+/// reviewer commit, unless the workspace publishes such text.
+fn a_held_tasks_review_sections_leave_out_the_reviewers_words() {
+    const NOTE: &str = "The note stays on the task.";
+    for published in [false, true] {
+        let gated = gated_fixture(&format!(
+            "{BEFORE_PR}[pr]\npublish_held_task_text = {published}\n"
+        ));
+        task::force_update_task_with_identity(
+            &gated.fixture.runtime,
+            &gated.task_id,
+            TaskUpdateParams {
+                tags: Some(vec!["security".to_string()]),
+                ..TaskUpdateParams::default()
+            },
+            None,
+            None,
+        )
+        .expect("tag the task");
+        let admission = gated.admit().expect("admit");
+        let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+        gated.reviewer_edits("implementation target\nimplemented\nnote\n");
+        let mut report = report(attempt_id, ReviewVerdict::AcceptWithFixes, true);
+        report.validation[0].note = Some(NOTE.to_string());
+        write_report(&gated.fixture.runtime, &gated.task_id, &report);
+
+        let settled = gated.settle(&admission).expect("fixed findings accept");
+        let fixes = settled["review_fixes"].as_str().expect("review fixes");
+        let message = gated.log("HEAD", "%B");
+        let finding = &report.findings[0];
+        let change = finding.change.as_deref().expect("a described change");
+        for text in [finding.summary.as_str(), change, NOTE] {
+            assert_eq!(fixes.contains(text), published, "{text}: {fixes}");
+        }
+        assert_eq!(message.contains(&report.summary), published, "{message}");
+        assert_eq!(fixes.contains("Findings fixed: 1."), !published, "{fixes}");
+        for text in [gated.log("HEAD", "%H").as_str(), "`make ci-fast` — passed"] {
+            assert!(fixes.contains(text), "{text}: {fixes}");
+        }
+        let comments = gated.comments().join("\n");
+        for text in [finding.summary.as_str(), change] {
+            assert!(comments.contains(text), "{text}: {comments}");
+        }
+    }
 }
 
 /// [ORB-13989] No findings: `accept` adds no reviewer commit, while the PR
@@ -818,6 +865,7 @@ crate::scenario_table!(
     a_drifted_report_on_a_later_bundle_task_still_settles,
     the_most_severe_bundle_report_decides_and_refuses_without_retry,
     fixable_findings_become_one_reviewer_commit_over_the_untouched_implementation,
+    a_held_tasks_review_sections_leave_out_the_reviewers_words,
     no_findings_accepts_without_a_reviewer_commit,
     an_unfixable_finding_rejects_and_preserves_both_commits,
     a_counterfactual_mutation_of_an_out_of_scope_file_settles_by_its_restoration,

@@ -41,12 +41,17 @@ Each gate can also pass without you, but only when you opt in:
 
 | Gate | What else can pass it |
 |---|---|
-| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). The CI failure sweep, once you enable it, for the repair tasks it files. |
-| `review → done` | A run started with `--complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
+| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). A keeper drain with `workflow.standing_drain.approve_proposed` set to `true` (off by default) runs that same approval, so the pilot still gates each one. The CI failure sweep, once you enable it, for the repair tasks it files. A resident you granted the [`promote`](/reference/resident-authority/#rights) right, or [`promote_held`](/reference/resident-authority/#rights) for a held `no-auto-approve` proposal. |
+| `review → done` | A run started with `--complete`, a keeper drain with `workflow.standing_drain.complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). A resident you granted the [`merge`](/reference/resident-authority/#rights) or [`accept_shortfall`](/reference/resident-authority/#rights) right can also complete it. The owner clock tick (`orbit clock tick`) runs a settlement pass for eligible tasks whose already-recorded Orbit delivery PR merged outside Orbit and whose required checks and reviews pass; outstanding completion holds can still keep the task open. For a pull request you opened by hand, `orbit task update --delivery-pr` records the link; a later settlement pass can settle the eligible task after the PR merges and required checks and reviews pass, if no completion hold remains. See [Deliver with a pull request you opened](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened). |
 
 `--approve-proposed` is off by default and refused with `--pull`: only the
 owner approves work. The `no-auto-approve` and `no-drain` tags each keep a
 task proposed through such a drain. Completion never approves `proposed` work.
+
+A tag listed in [`workflow.approval_hold_tags`](/reference/config/) (default
+`security` and `security-review`) also keeps a proposal from these drains, the
+CI failure sweep and a resident. Your approval releases it, and the tag can
+stay.
 
 A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 `proposed` by default.
@@ -237,12 +242,17 @@ A `regression_from` relation takes an optional `regression` object:
 ### Closing frictions
 
 Friction reports are separate records under `orbit friction`, not task
-statuses. A task closes a friction in two ways:
+statuses. Only a `resolves` relation closes a friction. When the task reaches
+`done`, Orbit closes each friction its `resolves` relations name, whether a
+landed pull request or a manual move got it there. Naming a friction ID in the
+title, description or acceptance criteria closes nothing.
 
-- A `resolves` relation closes its friction when the task reaches `done`.
-- A task that reaches `done` through a landed pull request also closes the
-  frictions named in its description or acceptance criteria. A manual move
-  to `done` closes only the `resolves` relations.
+Filing a task that names a friction ID without a `resolves` relation still
+succeeds. Orbit warns with the unlinked IDs and how to add the relation. Add
+the relation with `orbit tool run orbit.task.update` only for a friction the
+task should close, and leave out one the task cites as background. `relations`
+replaces the task's whole list, so include the relations it already has. See
+[Relation types](#relation-types).
 
 A `resolves` target in another workspace refuses the move to `done`: remove
 the relation, or resolve the friction where it lives. To close a friction

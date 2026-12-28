@@ -5,7 +5,7 @@ use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
 use crate::identity::OrbitId;
-use crate::workflow::JobRunStateError;
+use crate::workflow::{JobRunStateError, StepFailureCode};
 
 /// Shipped delivery leaf that publishes a task through a pull request.
 pub const TASK_PR_PIPELINE_JOB: &str = "task_pr_pipeline";
@@ -49,8 +49,13 @@ pub const COMPLETE_PR_STEP_ID: &str = "complete_pr";
 /// Shipped `complete_reviewed_pr` step id. Run records persist this string.
 pub const COMPLETE_REVIEWED_PR_STEP_ID: &str = "complete_reviewed_pr";
 
-/// Shipped `worktree_setup` step id. Run records persist this string.
-pub const WORKTREE_SETUP_STEP_ID: &str = "worktree_setup";
+/// Step id the shipped delivery jobs give their worktree setup. Run records
+/// persist this string.
+pub const WORKTREE_STEP_ID: &str = "worktree";
+
+/// Deterministic action that sets up a delivery worktree. It is not a step
+/// id: the shipped jobs run it as step [`WORKTREE_STEP_ID`].
+pub const WORKTREE_SETUP_ACTION: &str = "worktree_setup";
 
 /// Shipped `agent_implement` activity. Run records persist this string.
 pub const AGENT_IMPLEMENT_ACTIVITY: &str = "agent_implement";
@@ -543,11 +548,9 @@ impl JobRunStep {
     /// record written before the typed field existed.
     #[must_use]
     pub fn typed_failure_code(&self) -> Option<crate::workflow::StepFailureCode> {
-        self.failure_code.clone().or_else(|| {
-            self.error_code
-                .as_deref()
-                .map(crate::workflow::StepFailureCode::parse)
-        })
+        self.failure_code
+            .clone()
+            .or_else(|| self.error_code.as_deref().map(StepFailureCode::parse))
     }
 
     /// [`Self::typed_failure_code`], with a code-less record written before
@@ -559,7 +562,7 @@ impl JobRunStep {
     pub fn failure_code_with_legacy_markers(&self) -> Option<crate::workflow::StepFailureCode> {
         self.typed_failure_code().or_else(|| {
             crate::workflow::is_image_not_seen(None, self.error_message.as_deref())
-                .then_some(crate::workflow::StepFailureCode::ImageNotSeen)
+                .then_some(StepFailureCode::ImageNotSeen)
         })
     }
 }

@@ -613,7 +613,7 @@ fn stopped_action_with_coverage(
     evidence.examination_complete = examination_complete;
     put_coverage(fixture, &runtime, &action_id, &run_id, &evidence);
     persist_agent_summary(&runtime, &action_id);
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
     ]);
     (runtime, attempt)

@@ -28,6 +28,7 @@ pub use crate::adapter::command::{
     tool_suggestion_context,
 };
 pub use crate::composition::stamp_native_record_session;
+pub use orbit_tools::is_active_builtin_tool;
 
 const LOCAL_MACHINE_ID_FALLBACK: &str = "host/local";
 

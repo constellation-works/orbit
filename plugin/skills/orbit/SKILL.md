@@ -54,6 +54,10 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
   `orbit.task.add`; never invent one. Only a human can force an off-table
   transition (`orbit task update --force` or the dashboard); `orbit.task.update`
   and MCP have no `force`.
+- Inside an agent's sandboxed run (`ORBIT_PLUGIN_BROKER` is set), the CLI
+  refuses plain `orbit` commands that change state, `orbit audit export`,
+  `orbit task export` and `orbit run trace`. Make the `orbit tool run` call the
+  refusal names; see [Commands inside an agent run](references/tool-surface-routing.md#commands-inside-an-agent-run).
 
 ## Choose the reference
 
@@ -86,7 +90,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Understand Orbit nouns | [`references/concepts.md`](references/concepts.md) |
 | Record a concrete recurring obstacle | [`references/friction.md`](references/friction.md) |
 | Settle a friction, re-home it to its owning workspace, or read the friction corpus | [`references/friction-lifecycle.md`](references/friction-lifecycle.md) |
-| Resolve tool transport, schema shape, store selection, task IDs, host routing or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |
+| Resolve tool transport, schema shape, store selection, task IDs, host routing, CLI commands refused inside an agent run or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Find an operations capability: delivery evidence, routines, decisions, experiments, fleet notices, host commands, distributed drain | [`references/tool-surface-capability-operations.md`](references/tool-surface-capability-operations.md) |
 | Look up CLI flag grants, projections, backfills, initialization and decision details | [`references/cli-flag-details.md`](references/cli-flag-details.md) |

@@ -14,7 +14,8 @@
 // (throttle keys included), and the blocks every page shares in settings-ui.js;
 // this module owns the tab, Crews and the throttle panel.
 
-import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
+import { holdRowFocus, listPair, listRow, phoneRows } from './list-row.js';
+import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, readFailureCause, readFailureNote, readTime, renderPanelPlaceholder, requestJson, requestPanel, sayReadFailuresOnce, teardownNode } from './common.js';
 import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
 import { keySegments, renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
@@ -70,15 +71,26 @@ export function initConfig() {
     resetTopics();
   });
   // Live readings follow the topbar's poll. A rebuild would discard an open
-  // editor's focus, undo history and IME input, so it waits until nothing is
-  // being edited. The Machine key drawer lives in config-topics, separate
-  // from this module's crew editor.
-  onHostResources((host) => {
+  // editor's focus, undo history and IME input, so it waits while an editor or
+  // key drawer is displayed in Settings.
+  onHostResources((host, error) => {
     if (activeSubtab !== "machine" || !lastPayload) return;
-    lastPayload = { ...lastPayload, host };
-    if (editing || topicDrawerOpen()) return;
+    lastPayload = { ...lastPayload, ...hostState(host, error, lastPayload) };
+    if (displayedEditor()) return;
     render(lastPayload);
   });
+}
+
+/// Whether a crew editor or topic key drawer is currently displayed in
+/// `#config-body`. Topic-drawer state stays alive across subtabs so its draft
+/// survives a visit to Crews, which does not mount it; checking the mounted
+/// node lets Crews redraw on resize while still protecting a visible editor.
+function displayedEditor() {
+  const body = $("config-body");
+  if (!body) return false;
+  const crewEditor = editing ? body.querySelector(".config-editor") : null;
+  if (crewEditor && !crewEditor.closest("[hidden]")) return true;
+  return topicDrawerOpen(body);
 }
 
 export function setConfigSubtab(name) {
@@ -103,26 +115,40 @@ export async function fetchAndRenderConfig() {
     return;
   }
   const source = SUBTAB_SOURCES[activeSubtab] || SUBTAB_SOURCES.workflow;
-  await requestPanel(
-    "config-body",
-    `${activeSubtab}:${getWorkspace() || ""}`,
-    async () => {
-      try {
-        if (activeSubtab === "machine") return await fetchMachine(source);
-        return await fetchJson(source.path);
-      } catch (error) {
-        if (error.status === 400 && source.path.startsWith("/api/config/file")) {
-          error.remedy = "Correct the configuration in the named file, then reload this view.";
+  try {
+    await requestPanel(
+      "config-body",
+      `${activeSubtab}:${getWorkspace() || ""}`,
+      async () => {
+        try {
+          if (activeSubtab === "machine") return await fetchMachine(source);
+          return await fetchJson(source.path);
+        } catch (error) {
+          if (error.status === 400 && source.path.startsWith("/api/config/file")) {
+            error.remedy = "Correct the configuration in the named file, then reload this view.";
+          }
+          throw error;
         }
-        throw error;
-      }
-    },
-    (payload) => {
-      readbackStatus = null;
-      lastPayload = payload;
-      render(payload);
-    },
-  );
+      },
+      (payload) => {
+        readbackStatus = null;
+        lastPayload = payload;
+        render(payload);
+      },
+    );
+  } catch (error) {
+    // A re-read that fails while a readback callout already stands (an earlier
+    // failed Reload or save) must not paint the panel note above it: the
+    // callout is that failure's one statement. Redraw the held values so the
+    // note `requestPanel` just wrote goes and the callout names this failure.
+    // Callers that first create the callout enter with none set, so their own
+    // catch remains the redraw that drops the note.
+    if (readbackStatus && lastPayload) {
+      readbackStatus = readbackFailure(readbackStatus.saved, error);
+      render(lastPayload);
+    }
+    throw error;
+  }
 }
 
 // Every interaction here re-renders the whole tab (a chip, Reload, opening or
@@ -134,16 +160,27 @@ function render(payload) {
   if (!editable(payload)) editing = null;
   const body = $("config-body");
   if (!body) return;
+  const restoreRowFocus = holdRowFocus(body);
   const restoreBody = captureFocus(body);
   const restoreControls = captureFocus($("config-controls"));
   renderPanels(payload, body);
+  restoreRowFocus();
   restoreBody();
   restoreControls();
 }
 
+function readbackFailure(saved, error) {
+  const detail = error?.routeMissing
+    ? "this host's Orbit does not offer this view yet"
+    : error?.networkFailure
+      ? "Orbit cannot be reached"
+      : String(error?.message || error).replace(/[.\s]+$/, "");
+  return { saved: saved || null, error: detail, cause: readFailureCause(error) };
+}
+
 function staleReadbackCallout() {
   if (!readbackStatus) return null;
-  const { saved, error } = readbackStatus;
+  const { saved, error, cause } = readbackStatus;
   const text = saved
     ? `${saved}, but refreshing Settings failed: ${error}. Showing earlier values.`
     : `Refreshing Settings failed: ${error}. Showing earlier values.`;
@@ -155,27 +192,32 @@ function staleReadbackCallout() {
       await fetchAndRenderConfig();
     } catch (retryError) {
       if (lastPayload) {
-        readbackStatus = {
-          saved: prior?.saved || null,
-          error: retryError?.message || String(retryError),
-        };
+        readbackStatus = readbackFailure(prior?.saved, retryError);
         render(lastPayload);
       }
     }
   });
-  return el("div", { class: "settings-callout warn settings-readback-status", role: "status", "aria-live": "polite" }, [
+  const callout = el("div", { class: "settings-callout warn settings-readback-status", role: "status", "aria-live": "polite" }, [
     el("span", { text }),
     " ",
     retry,
   ]);
+  if (cause) callout.dataset.cause = cause;
+  return callout;
 }
 
 function renderPanels(payload, body) {
   // replaceChildren detaches without running teardown, so a poll would leave
   // the previous render's clamp spans observed. Release them first.
-  teardownNode(body);
-  body.replaceChildren();
+  // `requestPanel` keeps the note of a failed read first in the body: a redraw
+  // that dropped it would leave every value reading as current. When a
+  // readback callout stands for that same failure, the callout is its one
+  // statement instead — it alone carries the saved notice and Retry — so the
+  // note goes rather than saying the failure twice.
   const stale = staleReadbackCallout();
+  const note = stale ? null : Array.from(body.children).find((node) => node.dataset.panelStatus);
+  teardownNode(body);
+  body.replaceChildren(...(note ? [note] : []));
   if (stale) body.appendChild(stale);
   const ctx = viewContext(payload);
   let bar;
@@ -196,13 +238,14 @@ function renderPanels(payload, body) {
         .catch((error) => {
           console.error("Failed to reload config", error);
           if (lastPayload) {
-            readbackStatus = { saved: readbackStatus?.saved || null, error: error?.message || String(error) };
+            readbackStatus = readbackFailure(readbackStatus?.saved, error);
             render(lastPayload);
           }
         })
         .finally(restoreReloadFocus);
     },
   });
+  sayReadFailuresOnce();
 }
 
 /// Reload rebuilds the tab. Where Reload sits in the body (no bar), the rebuild
@@ -224,7 +267,7 @@ function viewContext(payload) {
     rerender: () => { if (lastPayload) render(lastPayload); },
     reload: fetchAndRenderConfig,
     reportReadbackFailure: (saved, error) => {
-      readbackStatus = { saved: saved || null, error: error?.message || String(error) };
+      readbackStatus = readbackFailure(saved, error);
     },
   };
 }
@@ -253,7 +296,9 @@ function cancelEdit() {
   focusEditAffordance(closing);
 }
 
-/// After an editor closes, focus returns to the Edit control that opened it.
+/// After an editor closes, focus returns to the Edit control that opened it. On a
+/// phone that control sits in the row's detail, which stays hidden until the row
+/// opens, so focus goes to the row's toggle instead.
 function focusEditAffordance(session) {
   if (!session) return;
   // A new crew that was never saved has no row yet: focus the Add button.
@@ -265,7 +310,9 @@ function focusEditAffordance(session) {
   const rows = $("config-body")?.querySelectorAll("[data-key]") || [];
   for (const row of rows) {
     if (row.dataset.key !== key) continue;
-    row.querySelector(".settings-edit")?.focus();
+    const edit = row.querySelector(".settings-edit");
+    const target = edit && !edit.closest("[hidden]") ? edit : row.querySelector(".list-row-toggle");
+    target?.focus();
     return;
   }
 }
@@ -433,10 +480,7 @@ async function submitConfigMutation(request, afterWrite, savedSummary = "Changes
   }
   if (!ownsSubmission()) return;
   if (readbackError) {
-    readbackStatus = {
-      saved: savedSummary,
-      error: readbackError?.message || String(readbackError),
-    };
+    readbackStatus = readbackFailure(savedSummary, readbackError);
   }
   editing = null;
   if (lastPayload) render(lastPayload);
@@ -456,15 +500,22 @@ async function fetchMachine(source) {
     fetchJson("/api/config/effective"),
     fetchHostResources(),
   ]);
-  return { ...file, effective, workspace_overrides: workspaceOverrides(effective), host };
+  return { ...file, effective, workspace_overrides: workspaceOverrides(effective), ...host };
 }
 
 
+/// The host's readings as this page holds them: a failed read keeps the last
+/// ones, with the time they were read, beside its cause.
+function hostState(host, error, held) {
+  if (error) return { host: held?.host || null, hostReadAt: held?.hostReadAt || 0, hostFailure: error };
+  return { host, hostReadAt: host ? Date.now() : 0, hostFailure: null };
+}
+
 async function fetchHostResources() {
   try {
-    return await fetchHostResourcePayload();
-  } catch {
-    return null;
+    return hostState(await fetchHostResourcePayload(), null);
+  } catch (error) {
+    return hostState(null, error, lastPayload);
   }
 }
 
@@ -496,7 +547,9 @@ const VERDICT_LABELS = { open: "Open", held: "Held", disabled: "Disabled", unkno
 function systemPanel(payload, ctx) {
   const rows = throttleRows(payload);
   const host = payload.host;
-  const verdict = hostVerdict(host);
+  const failure = payload.hostFailure;
+  // Readings kept from an earlier answer carry no verdict.
+  const verdict = failure ? { status: "unknown" } : hostVerdict(host);
   const { section, body } = settingsSection("Resource throttle", {
     state: {
       text: VERDICT_LABELS[verdict.status] || verdict.status,
@@ -505,7 +558,8 @@ function systemPanel(payload, ctx) {
   });
   // The header pill is the verdict; a line under it says why only when the
   // throttle is not simply open.
-  const detail = verdictDetail(host, verdict);
+  const detail = failure ? null : verdictDetail(host, verdict);
+  if (failure) body.appendChild(readFailureNote(failure, { readAt: payload.hostReadAt }));
   if (detail) body.appendChild(el("div", { class: `settings-note${verdict.status === "held" ? " bad" : ""}`, text: detail }));
   if (Object.keys(payload.workspace_overrides || {}).length) {
     body.appendChild(el("div", { class: "settings-note warn", text: "The workspace file overrides some of these keys; its value wins for this workspace's runtimes." }));
@@ -567,7 +621,12 @@ function describePressure(pressure) {
 
 /// One resource: its table row.
 function systemResource(resource, rows, payload, host, ctx) {
-  const reading = hostReading(host, resource);
+  let reading = hostReading(host, resource);
+  // A kept reading is never shown as current: no grade, no hold, and its time
+  // where the grade stands.
+  if (payload.hostFailure) {
+    reading = { ...reading, severity: "unknown", held: false, note: reading.known ? `read ${readTime(payload.hostReadAt)}` : "not read" };
+  }
   const high = rows[`${THROTTLE_PREFIX}${resource}_high_percent`];
   const resume = rows[`${THROTTLE_PREFIX}${resource}_resume_percent`];
   const fixed = FIXED_THROTTLE_MARKS[resource];
@@ -582,7 +641,7 @@ function systemResource(resource, rows, payload, host, ctx) {
     el("div", { class: "settings-key", text: resource, role: "cell" }),
     el("div", { class: `settings-table-cell settings-reading ${reading.severity}${reading.held ? " throttled" : ""}`, role: "cell" }, [
       el("span", { class: "settings-value", text: reading.known ? `${reading.reading.percent.toFixed(1)}%` : NO_VALUE }),
-      el("span", { class: "settings-table-note", text: reading.known ? reading.severity : reading.note }),
+      el("span", { class: "settings-table-note", text: reading.known && !payload.hostFailure ? reading.severity : reading.note }),
       reading.held ? el("span", { class: "host-resource-held", text: "held" }) : null,
     ]),
     markCell(high, 0),
@@ -648,6 +707,9 @@ function crewsPanel(payload) {
   const crews = payload.crews || [];
   const { section: panel, body } = settingsSection("Crews", { count: "" });
   panel.classList.add("config-crews");
+  // Keyed, so a re-read keeps the focus on a control under the list although
+  // a status line above the panel comes and goes.
+  panel.dataset.key = "crews-panel";
   const count = panel.querySelector(".settings-section-count");
   const list = el("div", { class: "config-crew-list" });
   const more = el("div", { class: "config-crew-more" });
@@ -669,7 +731,7 @@ function crewsPanel(payload) {
     count.textContent = crewQuery ? `${matches.length} of ${total}` : total;
     status.textContent = matches.length ? `Showing ${Math.min(crewLimit, matches.length)} of ${matches.length}${crewQuery ? " matching" : ""} crews` : "";
     renderCrewMore(more, status, matches.length, () => refresh(), (from) => refresh(from));
-    if (revealFrom != null) list.children[revealFrom]?.focus();
+    if (revealFrom != null) (list.children[revealFrom]?.querySelector(".list-row-toggle") || list.children[revealFrom])?.focus();
   };
   const lead = crews.length
     ? [settingsSearchField({
@@ -809,6 +871,7 @@ function crewRow(crew, payload) {
     node.appendChild(crewEditor(crew, payload, false));
     return node;
   }
+  if (phoneRows.matches) return crewPhoneRow(crew, payload, node.className);
   const identity = el("span", { class: "config-crew-identity" }, [
     el("span", { class: "config-key mono" }, [
       el("span", { text: crew.name }),
@@ -842,6 +905,49 @@ function crewRow(crew, payload) {
   node.appendChild(crewDetailToggle(node, crew.name));
   return node;
 }
+
+// The phone form: name and model, then the provider. A human crew names an
+// operator and has neither, so the facts say what it is.
+function crewPhoneRow(crew, payload, classes) {
+  const referenced = crew.referenced_by || [];
+  const human = !crew.provider && !crew.model;
+  const tags = crew.tags != null && String(crew.tags) !== "" ? displayCrewValue(crew.tags) : null;
+  const node = listRow({
+    key: `crew:${getWorkspace()}:${crew.name}`,
+    title: crew.name,
+    mono: true,
+    figure: crew.model ? el("span", { class: "mono", text: display(crew.model) }) : null,
+    facts: [
+      human ? "human crew" : displayCrewValue(crew.provider),
+      crew.enabled === false ? "disabled" : null,
+      crew.limit?.gated ? "gated" : null,
+    ],
+    body: [
+      crew.description ? el("div", { class: "list-row-work", text: crew.description }) : null,
+      crewEnvLine(crew.env),
+      crew.limit ? listPair("Limit", crewLimitCell(crew.limit)) : null,
+      crew.effort ? listPair("Effort", el("span", { text: display(crew.effort) })) : null,
+      tags ? listPair("Tags", el("span", { text: tags })) : null,
+      crew.source ? listPair("Source", settingsSource(crew.source, { set: settingsSourceIsSet(crew.source) })) : null,
+      referenced.length ? listPair("Used by", crewUsage(crew.name, referenced)) : null,
+      editable(payload) ? el("div", { class: "list-row-actions" }, [settingsEditButton(() => startEdit({ kind: "crew", name: crew.name }), `Edit crew ${crew.name}`)]) : null,
+    ],
+  });
+  node.classList.add(...classes.split(" "));
+  node.dataset.key = `crews.${crew.name}`;
+  return node;
+}
+
+// Crossing 760px changes every Settings page's layout: a phone folds sections
+// into section heads and takes the phone shape of crew rows. Redraw from the
+// held payload, which reads the width afresh. A displayed crew editor or key
+// drawer waits, as the host poll does: a rebuild would discard its focus, undo
+// history and IME input, and closing it redraws the page at the current width.
+// Retained topic-drawer state on a page that does not mount it (Crews) does
+// not defer the redraw.
+phoneRows.addEventListener("change", () => {
+  if (lastPayload && !displayedEditor()) render(lastPayload);
+});
 
 function crewDetailToggle(node, name) {
   const open = crewExpanded.has(name);

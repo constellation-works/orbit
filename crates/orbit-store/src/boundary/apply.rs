@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use super::{BoundaryDepth, TaskCommitBoundary, TaskCommitIntent};
+use crate::contract::TaskCommitJournalState;
 use crate::repository::task_bundle::{BundleWriteHold, COMMIT_LEASE_DIR, commit_lease_path};
 
 thread_local! {
@@ -170,12 +171,25 @@ impl TaskCommitBoundary {
     /// Whether an unsettled journal row's lease nobody holds: its committer
     /// is gone, whether it left a dead lease file or a host crash lost the
     /// lease's (unsynced) name while its decision survived.
+    ///
+    /// The rows are read before their leases are probed, and a live committer
+    /// may finish in between: it settles its row and then drops its lease. So
+    /// a lease that is not held counts only while its row, read again, is
+    /// still unsettled.
     pub(super) fn has_unowned_unsettled_commit(&self) -> Result<bool, OrbitError> {
         for record in self
             .store
             .unsettled_task_commit_journal(&self.workspace_id)?
         {
-            if probe_file_lock(&self.commit_lease(&record.task_id)?)? != FileLockProbe::Held {
+            #[cfg(test)]
+            unowned_checkpoint::run();
+            if probe_file_lock(&self.commit_lease(&record.task_id)?)? == FileLockProbe::Held {
+                continue;
+            }
+            if matches!(
+                self.store.task_commit_journal_state(&record.journal_id)?,
+                Some(TaskCommitJournalState::Prepared | TaskCommitJournalState::Committed)
+            ) {
                 return Ok(true);
             }
         }
@@ -347,6 +361,29 @@ pub(crate) mod publish_checkpoint {
     }
 
     /// Run `hook` once, in the next commit apply on this thread after publish.
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
+/// A hook run after the unowned-commit check has read the unsettled rows and
+/// before it probes a row's lease, so a test can let that commit finish in
+/// between.
+#[cfg(test)]
+pub(crate) mod unowned_checkpoint {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `hook` once, in the next such check on this thread that finds a row.
     pub(crate) fn set(hook: impl FnOnce() + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }

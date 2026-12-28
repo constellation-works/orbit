@@ -91,11 +91,10 @@ if (workspaces.length || checkouts.length) {
 }
 
 run_registry_isolation_test() {
-  local root scratch empty registered output status
-  root="$(cd "$(dirname "$0")/../.." && pwd)"
-  scratch="${ORBIT_SCRATCH_DIR:-$root/.orbit/tmp}"
-  mkdir -p "$scratch"
-  scratch="$(mktemp -d "$scratch/npm-smoke-registry.XXXXXX")"
+  local scratch empty registered output status
+  # The guards run this while docs/standards/check.sh walks the checkout, so the
+  # scratch directory stays out of it.
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/npm-smoke-registry.XXXXXX")"
   empty="$scratch/empty.json"
   registered="$scratch/registered.json"
   printf '%s\n' '{"workspaces":[],"checkouts":[]}' >"$empty"

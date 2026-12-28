@@ -193,24 +193,20 @@ impl CiSweepResolution {
         {
             return Ok(None);
         }
-        let mut checks = if identity.checks.is_empty() {
-            let Some(legacy) = legacy_check(&row.task, &identity) else {
-                return Ok(None);
-            };
-            vec![legacy]
-        } else {
-            // A cluster can contain multiple jobs or workflows. If any
-            // supplying run lacked scope, the others cannot retire it.
-            if !identity.sources.iter().all(|source| {
-                identity.checks.iter().any(|check| {
-                    source.run_id.parse() == Ok(check.run_id)
-                        && source.job_id.parse() == Ok(check.job_id)
-                })
-            }) {
-                return Ok(None);
-            }
-            identity.checks
-        };
+        if identity.checks.is_empty() {
+            return Ok(None);
+        }
+        // A cluster can contain multiple jobs or workflows. If any
+        // supplying run lacked scope, the others cannot retire it.
+        if !identity.sources.iter().all(|source| {
+            identity.checks.iter().any(|check| {
+                source.run_id.parse() == Ok(check.run_id)
+                    && source.job_id.parse() == Ok(check.job_id)
+            })
+        }) {
+            return Ok(None);
+        }
+        let mut checks = identity.checks;
         let mut observations = BTreeMap::new();
         for file in row
             .artifacts
@@ -350,46 +346,5 @@ pub(crate) fn ci_failure_check(row: &CiFailureRow) -> Option<CiFailureCheck> {
         run_id: run.run_id.as_u64()?,
         job_id: job.job_id.as_u64()?,
         created_at: run.created_at.as_deref()?.parse().ok()?,
-    })
-}
-
-/// Older typed identities kept the supplying run and job IDs, with their
-/// names in the original sweep brief. A single supplying job is unambiguous.
-// compat-until: 2027-01-08 (f3e480fcd1, ORB-34704)
-fn legacy_check(task: &Task, identity: &CiFailureIdentity) -> Option<CiFailureCheck> {
-    let [source] = identity.sources.as_slice() else {
-        return None;
-    };
-    let (_, brief) = task.description.split_once("\n## Failure\n\n")?;
-    let (summary, runs) = brief.split_once("\n## Runs exhibiting this failure\n")?;
-    let workflow = summary
-        .lines()
-        .next()?
-        .strip_prefix("- Workflow: `")?
-        .strip_suffix('`')?;
-    let runs = runs.split("\n## ").next()?;
-    let header = format!(" run `{}` (", source.run_id);
-    let (_, run) = runs.split_once(&header)?;
-    let (header, details) = run.split_once('\n')?;
-    let (event, branch) = header.split_once(" on `")?;
-    if !is_branch_event(event) {
-        return None;
-    }
-    let (branch, _) = branch.split_once("`)")?;
-    let job_id = format!("` (id `{}`): ", source.job_id);
-    let job = details
-        .lines()
-        .take_while(|line| !line.starts_with("- "))
-        .find_map(|line| {
-            let (name, _) = line.strip_prefix("  - failed job `")?.split_once(&job_id)?;
-            Some(name)
-        })?;
-    Some(CiFailureCheck {
-        branch: branch.into(),
-        workflow: workflow.into(),
-        job: job.into(),
-        run_id: source.run_id.parse().ok()?,
-        job_id: source.job_id.parse().ok()?,
-        created_at: task.created_at,
     })
 }

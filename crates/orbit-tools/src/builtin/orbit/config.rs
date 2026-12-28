@@ -17,9 +17,9 @@ impl Tool for OrbitConfigSetTool {
         ToolSchema {
             name: OrbitBuiltinAction::ConfigSet.tool_name().to_string(),
             description: "Set one configuration key in a workspace's config file. Needs an \
-                operator; a resident raises the call as an `orbit` act. `old_value` binds the \
-                call: it is refused as lapsed when the key changed. Act, resident and credential \
-                keys stay the operator's."
+                operator; a resident raises the call as an `orbit` act, which only the operator \
+                approves. `old_value` binds the call: it is refused as lapsed when the key \
+                changed. A key on the resident settings floor is refused."
                 .to_string(),
             parameters: vec![
                 tool_param("key", "Dotted configuration key.", "string", true),

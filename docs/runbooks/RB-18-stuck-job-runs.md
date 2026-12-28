@@ -140,7 +140,7 @@ In auto-fix, a permanent required-check evidence read failure, including a crede
 
 Permanent forge-read failures at other boundaries, including non-transport subprocess timeouts, remain failures. Eligible transient transport failures may use the [read-only recovery](./RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation).
 
-Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge request is sent. The same hold applies after a completion rebase without a merge request, when the read may need to reconcile a branch that already changed.
+Completion's primary read transport failures that outlast its bounded retries hold as `delivery_forge_observation_unavailable` before a merge request is sent. The same hold applies after a completion rebase or a local base-refresh merge without a merge request, when the read may need to reconcile a branch that already changed.
 
 In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
 
@@ -209,6 +209,7 @@ An `Agent:` line marked `blocked=stopped-descendant` (`.provider_processes[].blo
 `.drain_summary` is set for an auto **drain** (the coordinator loop that admits queued work) only, shown on the `Leaves:` line. A drain's own `.run.state` says the coordinator ran, not that its leaves shipped.
 
 - Leaf counts: `admitted`, `succeeded`, `failed`, `running`, and `cancelled`.
+- `held`: leaves that ended `held` with no task in review under a current hold, such as one the host manager stopped. The `held=` token appears only above zero.
 - `held_in_review`, `held_in_review_by_reason`, and `held_leaves`: leaves whose task is in review under a `delivery_*` hold or current completion hold, counted outside `succeeded` and `failed`. The `held_in_review=` token and `Held in review:` lines appear only above zero.
 - `failed_leaves`, and the backlog its last pass left `waiting`.
 - `capacity` (the `Capacity:` line): workspace `active_leaf_runs`, `inherited_leaf_runs` outside this coordinator, and `max_active_leaf_runs`, sampled before the last admission wave.
@@ -293,12 +294,14 @@ Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) 
 | `upgrade_paused` | `false` | `upgrade_quiesce`: an Orbit upgrade paused the leaf. |
 | `delivery_hold` | `false` | `delivery_stale_branch`: `worktree_setup` left a retained stale branch or untouched owner base checkout for inspection; `no_diff_expected_changed`: a tagged claim retained changes for operator correction. |
 | `provider_limit_hold` | `false` | `provider_limit`: a provider release recorded a usage-limit root cause. |
+| `git_object_link_hold` | `false` | `git_object_link_escape`: a `transient` release whose leaf recorded an external hard link in the executor's Git object store. |
 | `policy_decision_hold` | `false` | `unresolved_policy_decision`: failed `candidate` whose `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence. |
 | `baseline_red` | `false` | `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`. |
+| `complete_no_diff` | `false` | `final_recovery_completed`: failed `candidate` settlement with `evidence` `final_recovery` whose owning task history recorded an owner-verified `final_recovery_completed` transition for the claim's bound leaf run id. |
 | `failure` | `true` | Counted leaf failure. |
 | `unrecorded` | `true` | Legacy settlement recorded without typed accounting. |
 
-Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`.
+Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`. Unapplied, refused, escalated, or non-`complete_no_diff` `final_recovery` settlements have no matching `final_recovery_completed` history entry and stay counted as `failure`. Keep `accounting.counts_as_failure` as the typed failure test.
 
 ## A submitted run outlives its command
 

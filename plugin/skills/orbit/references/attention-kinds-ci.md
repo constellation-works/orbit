@@ -53,7 +53,7 @@ Provider diagnostics redact secrets and name the stalled phase:
 
 - `phase=auth`: `github.auth.status` timed out, failed, or unauthenticated (`auth_ms`). It also covers the sandboxed case above, with the message `Cannot identify the workspace GitHub repository (phase=auth)`: no provider tool ran, so there is no `auth_ms`.
 - `phase=list`: the initial `github.run.list` timed out or failed (`auth_ms`, `list_ms`).
-- `phase=history`: listing succeeded; enrichment reports `attempted`/`succeeded`/`failed`/`skipped_deadline`/`timed_out` with `auth_ms`/`list_ms`/`history_ms`. Incomplete history is not cached, so the next healthy read recovers at once.
+- `phase=history`: listing succeeded; enrichment reports `attempted`/`succeeded`/`failed`/`skipped_deadline`/`timed_out` with `auth_ms`/`list_ms`/`history_ms`. Incomplete history, including a failed request, is not cached, so the next healthy read recovers at once.
 
 Every `ci_red` item reports `detail.freshness`: `live` (fetched this read), `cached` (within the 60-second TTL, with `cached_at`/`cache_age_seconds`), or `stale_cached` (an expired same-`(base_branch, head_sha)` entry kept on failed refresh, with `cached_at`/`cache_age_seconds`, `refresh_incomplete: true`, and `source_unavailable`; resident past-TTL cache-only reads: `false`).
 

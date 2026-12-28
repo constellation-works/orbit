@@ -155,6 +155,11 @@ pub struct ToolContext {
     /// Who chose this call. Only a host that dispatches a deterministic step
     /// sets anything but [`ToolCaller::Agent`].
     pub caller: ToolCaller,
+    /// The call is one a task command of this process's own command line
+    /// made, so it may carry the options that command sends beside the tool's
+    /// fields. Only the application's command path sets it. A missing session
+    /// id never stands in for it, and tool input cannot set it.
+    pub from_task_command: bool,
     /// Filesystem policy engine used by Orbit-managed agent runtimes.
     pub policy_engine: Option<Arc<PolicyEngine>>,
     /// Active activity fsProfile name. Used by the CLI sandbox compiler and
@@ -228,6 +233,7 @@ impl std::fmt::Debug for ToolContext {
             )
             .field("proc_spawn_budget", &self.proc_spawn_budget)
             .field("caller", &self.caller)
+            .field("from_task_command", &self.from_task_command)
             .field("has_policy_engine", &self.policy_engine.is_some())
             .field("fs_profile", &self.fs_profile)
             .field("reservation_owner", &self.reservation_owner)

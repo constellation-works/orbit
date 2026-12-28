@@ -40,7 +40,6 @@ GRID_STACKS = (
     (TASK_DETAIL, ".decision-answered-list"),
     (TASK_DETAIL, ".decision-answers"),
     (TASK_DETAIL, ".decision-fields"),
-    (TASK_DETAIL, ".decision-requests"),
     (TASK_DETAIL, ".owed-criteria"),
     (TASK_DETAIL, ".why-stuck-rows"),
     (TASK_DETAIL, ".why-stuck-checks"),

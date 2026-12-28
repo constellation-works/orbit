@@ -4,7 +4,7 @@ type: design
 title: "Activity / Job — Design"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-20
+updated_date: 2026-12-25
 last_validated: 2026-12-09
 status: Draft
 feature: activity-job
@@ -67,8 +67,8 @@ The common `agent_loop` fields are:
   see §7.6a; only `agent_implement` declares it)
 - optional `response_correction` (`{max_rounds, min_remaining_seconds}`; bounds
   the fresh invocations a read-only activity may get to replace a reply that
-  says `success` and carries `error`, or a clean prose ending with no envelope,
-  inside its own wall-clock budget — see §7.6a; `task_pilot`
+  says `success` and carries `error`, or a clean ending with a missing or
+  malformed envelope, inside its own wall-clock budget — see §7.6a; `task_pilot`
   declare it)
 - `provider_denial_guidance` (default `false`; when `true`, every dispatch
   appends the engine's built-in provider CLI permission-denial text,
@@ -318,7 +318,7 @@ Job runs:
 
 Activities execute only through jobs (`orbit job run` and the workflow aliases under `orbit run`); there is no standalone activity runner [T20260426-0047]. `orbit job list` inspects the job catalog.
 
-Some module comments still describe older phase ordering; the authoritative behavior is the orbit-core call path in `crates/orbit-core/src/app/run/exec/entry.rs`.
+Some module comments still describe older phase ordering; the authoritative behavior is the orbit-core call path in `crates/orbit-core/src/app/run/pipeline/exec/entry.rs`.
 
 Seeded direct shipment workflows (`task_local_pipeline` and `task_pr_pipeline`) opt into recovery activities on specific steps. Most use `step_failure_recovery`; after [ORB-11281], the PR pipeline's `sync_base` checkpoint instead uses `pr_conflict_recovery`, and [ORB-11488] extends that same typed leaf to `complete_pr`. The completion path acts only when GitHub reports `DIRTY` under retained `completion: done` authority, or under `--auto-fix` repair authority: a review-only `auto_fix: true` run's leaf admission then also requires the conflict repair the watcher recorded in the pull request's auto-fix ledger for this run on the stopped rebase's original head, and that run keeps `completion: review`, so it never merges [ORB-35410]. It verifies that the task branch still equals the published SHA, fetches and pins the PR base, and invokes the existing `git_rebase` boundary. Only actual unmerged index entries produce `RecoverableVcsConflict`; the executor retries `complete_pr` once after recovery, recognizes the recovered pinned rewrite through the original published SHA, lease-pushes the same branch, and continues polling the same PR. A base advance after a certified recovery is chased as described below rather than refused. A changed remote task branch, exhausted recovery episode, missing completion authority, fetch/push/auth failure, protection or review/check refusal, or any other VCS diagnostic remains untyped and cannot invoke the agent. The typed recovery envelope carries the original and target base SHAs plus conflicting paths, bypasses ordinary retry, and permits one recovery-crew invocation followed by one executor-owned retry of the same deterministic step per conflict stop. After [ORB-14332] a multi-commit candidate whose rebase stops again on a later commit is not refused: the host continuation keeps the resolved progress, certifies nothing, and leaves the rebase stopped at the new pick; the retried step reports that stop as a new typed conflict pinned to the rebase's own `onto`, and the executor dispatches `pr_conflict_recovery` again, at most four rounds per failure and only while each retry reports a different stop (the stopped pick, a new base, or new paths), after which the step fails like any failed post-recovery attempt. Activity routing accepts a rendered `crew` after [ORB-10622], a `crew_config_key` that asks the host to resolve configuration, or the run's resolved crew when neither is present. [ORB-11242] adds one gate on top of that selection: a run whose input carries `allowed_crews` refuses to dispatch any activity whose *resolved* crew is outside it. An activity input that sets `required_provider` adds a second gate on the same resolved crew: a crew whose provider differs is refused before launch with an error naming both providers, and an empty `crew` alongside it refuses instead of falling back to the run's crew [ORB-37945]. Recovery activities and the task pilot name their crew source with `crew_config_key`: step-failure and PR conflict recovery draw from `workflow.purpose_crews.failure_recovery`, falling back to `workflow.medium_complexity_crews` while that pool is unset; the pilot draws from `workflow.purpose_crews.task_pilot`, falling back to `workflow.low_complexity_crews`; and final recovery draws from `workflow.purpose_crews.final_recovery` (its persisted `crew_config_key` keeps the spelling `workflow.final_recovery_crews`). Each draw keeps the pool's weights, skips disabled and provider-limited crews, and is frozen per key in run state; an empty complexity pool falls back to `workflow.default_crew` and the frozen record says so. A draw for an activity whose input carries the inspection fields (`inspection_revision` and `partition_index`, the task pilot) keeps only crews whose provider has a CLI runtime and whose executor declares `inspection_args`, passes to the next tier and then the default crew when a tier has none, fails with `inspection_crew_unavailable` before dispatch when the default cannot inspect, and names the filter in the frozen record's source [ORB-15792]; no provider is named in code. The retired `workflow.system_crew` key and an undefined `crew: system` resolve through the medium pool with a warning [ORB-15663]. The same allowlist gate applies to the resolved crew. Higher-level orchestration workflows do not enable recovery because replaying child dispatch or planning orchestration is not a safe leaf action.
 
@@ -1207,7 +1207,14 @@ Completion, response parsing and status peeking share bounded envelope discovery
 When the document stream will not parse — a wrapped tool writing to the same
 stdout, a stray warning line, prose before the final JSON answer — they scan
 the raw answer for a complete JSON envelope. Its structured fields alone supply
-the response result; no field is inferred from surrounding prose. Content
+the response result; no field is inferred from surrounding prose. When discovery
+finds no valid envelope and no abnormal provider ending, but a candidate begins
+as an Orbit response envelope with invalid JSON, the refusal keeps the
+`stdout does not contain an Orbit response envelope` prefix and appends the
+JSON syntax/EOF error and its line/column position from a closed static set
+without quoting agent text; the malformed text is never repaired or accepted,
+and truncated captures surface the same detail from a retained terminal
+assistant message unless a retained terminal `result` superseded it. Content
 validation still checks exit alignment and the response result separately from
 the completion frame, and the raw provider capture stays retained.
 
@@ -1279,12 +1286,14 @@ in `task_pr_pipeline`:
   `status: "success"` and carries an `error` object stays a parser refusal: neither
   the parser nor the provider schema changes, and the error is never dropped.
   An activity that declares `response_correction` may replace that reply, or a
-  clean turn that ended in prose with no envelope; that prose never supplies a
-  result. The
+  clean turn that ended in prose or a malformed response envelope with no valid
+  envelope; neither supplies a result. The
   projection records the request only when that exact refusal is the invocation's
   sole failure (clean exit, no failure frame from the provider, recognized or not,
   and no print-budget failure), so explicit `failed`/`timeout` replies and other malformed
-  replies never start one. A missing envelope also needs a non-empty assistant
+  replies never start one. A missing envelope (matching either the generic
+  refusal or the closed malformed-envelope diagnostic, never an abnormal wrapper
+  ending or quoted agent text) also needs a non-empty assistant
   message, and starts nothing when the parser named an abnormal wrapper ending, the
   capture was truncated, a sandbox write was denied, or the provider's stderr or
   terminal reports authentication, a usage limit, capacity, a refusal or a background
@@ -1500,11 +1509,16 @@ request usage. Their `content_block_start`, `content_block_delta` and
 frames repeat, so the runner drops these redundant content-block events before
 the bounded capture, discarding only complete, recognized ones; usage events and
 the terminal `result` stay intact. Oversized or malformed lines pass through
-unchanged. `normalize_cli_stdout` reduces the stream to its last `result` frame,
-the document `--output-format json` printed, before response,
-completion and usage projection. Assistant messages carry their own `usage`, and
-the `StructuredOutput` call quotes the envelope, so neither reaches the answer
-or the token totals; a stream with no `result` has no answer.
+unchanged. `project_cli_response` reduces the stream to its last `result` frame, the
+document `--output-format json` printed, for answer projection.
+`normalize_cli_stdout` (via `normalize_claude_stdout`) keeps every `result`
+frame when multiple `result` frames appear and at least one carries
+`model_usage_since_last_result`, so usage and trace projection sum each
+result's delta; otherwise it also keeps only the last `result` frame so
+cumulative `modelUsage` is read once. Assistant messages carry their own
+`usage`, and the `StructuredOutput` call quotes the envelope, so neither
+reaches the answer or the token totals; a stream with no `result` has no
+answer.
 
 **Status/error correlation.** The provider schema stays within Anthropic's
 structured-output subset: it has no top-level conditional and no per-status

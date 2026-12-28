@@ -7,13 +7,14 @@
 //! tool entry an approved act's apply uses, with no act request.
 //!
 //! Each read and run derives the item again for its own workspace and kind,
-//! so the operator acts on the live condition rather than a stale list. The
-//! run refuses a call other than the one the card showed, or an item that has
-//! cleared since the card was read, with nothing run.
+//! whatever its rank against the list caps, so the operator acts on the live
+//! condition rather than a stale list. The run refuses a call other than the
+//! one the card showed, or an item that has cleared since the card was read,
+//! with nothing run.
 
 use orbit_common::OrbitError;
 use orbit_tools::ToolExecutionKind;
-use orbit_types::tool::{AttentionEnvelope, AttentionKind, AttentionNext};
+use orbit_types::tool::{AttentionKind, AttentionNext};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -152,7 +153,21 @@ pub(super) fn run_next(core: &Core, press: AttentionNextPress<'_>) -> Result<Val
                 "this next step needs `{need}`; nothing ran"
             )));
         }
-        fields.insert(need.clone(), json!(value));
+        // A dotted need names a field of a nested input object.
+        let Some((object, field)) = need.split_once('.') else {
+            fields.insert(need.clone(), json!(value));
+            continue;
+        };
+        let Some(nested) = fields
+            .entry(object)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+        else {
+            return Err(OrbitError::InvalidInput(format!(
+                "the next step of `{item_id}` has no `{object}` object for `{need}`; nothing ran"
+            )));
+        };
+        nested.insert(field.into(), json!(value));
     }
     let output = rt.run_tool_command_with_session(
         &current_tool,
@@ -191,24 +206,12 @@ fn current_call(
             "unknown attention kind `{kind}`; nothing ran"
         )));
     }
-    let query = json!({
-        "kind": [kind],
-        "limit": 500,
-    });
     let session = operator_session(rt.base());
-    let raw = super::query::attention_query(rt, query, &session, None)?;
-    let envelope: AttentionEnvelope = serde_json::from_value(raw).map_err(|error| {
-        OrbitError::Execution(format!("decode fresh attention envelope: {error}"))
+    let item = super::query::attention_item(rt, kind, item_id, &session)?.ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "attention item `{item_id}` is no longer open in this workspace; nothing ran. Refresh Attention to read the current list"
+        ))
     })?;
-    let item = envelope
-        .items
-        .into_iter()
-        .find(|item| item.id == item_id)
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "attention item `{item_id}` is no longer open in this workspace; nothing ran. Refresh Attention to read the current list"
-            ))
-        })?;
     let next = match also {
         None => item.next,
         Some(index) => item.next.also.into_iter().nth(index).ok_or_else(|| {

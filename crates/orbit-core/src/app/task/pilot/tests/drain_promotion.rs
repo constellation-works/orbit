@@ -1160,6 +1160,7 @@ fn resident_promote_held_uses_current_holding_findings_at_task_update_boundary()
                 "utility_warnings": [{
                     "text": "The required source is unreadable.",
                     "holds_promotion": true,
+                    "hold": "footprint_unresolved",
                 }],
             }),
         ),
@@ -1644,16 +1645,24 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
 
 #[test]
 fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behaviour() {
+    if crate::runtime::run_isolated_test(
+        "app::task::pilot::tests::drain_promotion::stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behaviour",
+    ) {
+        return;
+    }
     let workspace = workspace(None);
     write_stable_tier_architecture_guide(&workspace);
     let runtime = &workspace.runtime;
 
-    // 1. Removing the tag releases the hold so the next drain promotes it.
+    // 1. Removing the tag while the hold stands requires an operator; once an
+    // operator removes it, the hold releases so the next drain promotes it.
     let tagged = stable_tier_tagged_proposal(runtime, &[]);
     assert!(matches!(
         task::pilot::pilot_admission_hold(runtime.host(), &tagged.id).expect("hold"),
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
+    assert_stable_tier_breaking_tag_removal_requires_operator(runtime);
+    assert_stable_tier_breaking_status_moves_require_operator(runtime);
     task::update_task_as_human(
         runtime,
         &tagged.id,
@@ -1864,5 +1873,351 @@ fn stable_tier_breaking_added_before_approval_lock_holds_drain_approval() {
             .expect("task")
             .status,
         TaskStatus::Proposed
+    );
+}
+
+fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
+    use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskPriority};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let task = stable_tier_tagged_proposal(runtime, &[]);
+    assert!(matches!(
+        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        Some(PilotAdmissionHold::StableTierBreaking(_))
+    ));
+
+    // Named agents and models outside a resident cycle cannot remove the tag
+    // while the hold stands; the whole update is refused atomically.
+    for (agent, model) in [
+        (Some("codex".to_string()), None),
+        (Some("claude".to_string()), None),
+        (None, Some("gpt-5.3-codex".to_string())),
+    ] {
+        let error = task::update_task_with_identity(
+            runtime,
+            &task.id,
+            TaskUpdateParams {
+                tags: Some(Vec::new()),
+                priority: Some(TaskPriority::High),
+                ..Default::default()
+            },
+            agent,
+            model,
+        )
+        .expect_err("agent identity must not remove stable-tier-breaking from a held proposal");
+        assert!(
+            matches!(error, orbit_common::OrbitError::CapabilityDenied(_)),
+            "{error}"
+        );
+        let stored = task::get_task(runtime.stored(), &task.id).expect("task");
+        assert_eq!(stored.tags, vec!["stable-tier-breaking"]);
+        assert_eq!(stored.priority, task.priority);
+        assert!(matches!(
+            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            Some(PilotAdmissionHold::StableTierBreaking(_))
+        ));
+    }
+
+    // The registered `orbit.task.update` tool surface refuses tag removal while
+    // the hold stands, whether an agent is named or omitted.
+    for (agent, model) in [(Some("codex".to_string()), None), (None, None)] {
+        let error = execute_tool_command_dispatch_with_session_context(
+            runtime,
+            "orbit.task.update",
+            json!({"id": task.id, "tags": []}),
+            agent,
+            model,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+        )
+        .expect_err("tool surface must not remove stable-tier-breaking from a held proposal");
+        assert!(
+            matches!(error, orbit_common::OrbitError::CapabilityDenied(_)),
+            "{error}"
+        );
+    }
+
+    // System writers cannot strip the tag while the hold stands either.
+    let system_error = task::update_task_as_system(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        None,
+    )
+    .expect_err("system writer must not remove stable-tier-breaking from a held proposal");
+    assert!(
+        matches!(system_error, orbit_common::OrbitError::CapabilityDenied(_)),
+        "{system_error}"
+    );
+    assert!(matches!(
+        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        Some(PilotAdmissionHold::StableTierBreaking(_))
+    ));
+
+    // Keeping `stable-tier-breaking` while editing other tags stays allowed.
+    let updated = task::update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec!["stable-tier-breaking".into(), "docs".into()]),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .expect("keeping stable-tier-breaking while adding another tag is allowed");
+    assert_eq!(updated.tags, vec!["stable-tier-breaking", "docs"]);
+    assert!(matches!(
+        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        Some(PilotAdmissionHold::StableTierBreaking(_))
+    ));
+
+    // A human operator can remove the tag via the CLI operator path and release
+    // the hold.
+    let cli_released = task::update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec!["docs".into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("operator CLI update must be able to remove stable-tier-breaking");
+    assert_eq!(cli_released.tags, vec!["docs"]);
+    assert!(
+        pilot::pilot_admission_hold(runtime.host(), &task.id)
+            .expect("hold after CLI operator tag removal")
+            .is_none()
+    );
+
+    // Once an operator signs off (so the hold no longer stands), or when a task
+    // is already in backlog or in a workspace with no stable-tier rule, an
+    // agent may edit tags freely.
+    let signed_off = stable_tier_tagged_proposal(runtime, &[]);
+    let sign_off = PilotAdmissionOperatorRecord::from_verdict(
+        PilotAdmissionVerdict::Clear,
+        "Owner sign-off granted.",
+    )
+    .expect("record");
+    record_pilot_admission_as_human(runtime, &signed_off.id, &sign_off, "human:daniel".into())
+        .expect("operator sign-off");
+    assert!(
+        pilot::pilot_admission_hold(runtime.host(), &signed_off.id)
+            .expect("hold after sign-off")
+            .is_none()
+    );
+    let after_sign_off = task::update_task_with_identity(
+        runtime,
+        &signed_off.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .expect("agent may remove tag once hold is resolved by operator sign-off");
+    assert!(after_sign_off.tags.is_empty());
+
+    let backlog_task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: "Already in backlog".into(),
+            description: "Not held.".into(),
+            acceptance_criteria: vec!["Done.".into()],
+            tags: vec!["stable-tier-breaking".into()],
+            context_files: vec!["file:README.md".into()],
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .expect("add backlog task");
+    let backlog_updated = task::update_task_with_identity(
+        runtime,
+        &backlog_task.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .expect("agent may remove tag on a non-held backlog task");
+    assert!(backlog_updated.tags.is_empty());
+
+    let no_rule_ws = super::persist::workspace(None);
+    let no_rule_task = stable_tier_tagged_proposal(&no_rule_ws.runtime, &[]);
+    let no_rule_updated = task::update_task_with_identity(
+        &no_rule_ws.runtime,
+        &no_rule_task.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .expect("agent may remove tag when workspace has no stable-tier sign-off rule");
+    assert!(no_rule_updated.tags.is_empty());
+}
+
+fn assert_stable_tier_breaking_status_moves_require_operator(runtime: &Run) {
+    use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionVerdict};
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let held = stable_tier_tagged_proposal(runtime, &[]);
+    let to_status = |status| TaskUpdateParams {
+        status: Some(status),
+        ..Default::default()
+    };
+    let tool_update = |input: Value, agent: Option<String>| {
+        execute_tool_command_dispatch_with_session_context(
+            runtime,
+            "orbit.task.update",
+            input,
+            agent,
+            None,
+            ToolEntryPoint::Mcp,
+            ToolSessionContext {
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+        )
+    };
+    let assert_refused = |result: Result<(), orbit_common::OrbitError>, route: &str| {
+        let error = result.expect_err(route);
+        assert!(
+            matches!(error, orbit_common::OrbitError::CapabilityDenied(_)),
+            "{route}: {error}"
+        );
+    };
+
+    // No non-operator writer moves a held proposal toward work: ordinary
+    // updates, the tool surface (whose `in-progress` is the start body), system
+    // writers and approval.
+    for (status, name) in [
+        (TaskStatus::Backlog, "backlog"),
+        (TaskStatus::InProgress, "in-progress"),
+        (TaskStatus::Someday, "someday"),
+        (TaskStatus::Blocked, "blocked"),
+    ] {
+        assert_refused(
+            task::update_task_with_identity(
+                runtime,
+                &held.id,
+                to_status(status),
+                Some("codex".into()),
+                None,
+            )
+            .map(drop),
+            name,
+        );
+        for agent in [Some("codex".to_string()), None] {
+            assert_refused(
+                tool_update(json!({"id": held.id, "status": name}), agent).map(drop),
+                name,
+            );
+        }
+        assert_refused(
+            task::update_task_as_system(runtime, &held.id, to_status(status), None).map(drop),
+            name,
+        );
+    }
+    // A caller that names nobody is no operator until its surface proves it.
+    for agent in [Some("codex".to_string()), None] {
+        let identity = task::TaskUpdateIdentity {
+            agent,
+            ..Default::default()
+        };
+        assert_refused(
+            task::approve_task_screened(runtime, &held.id, None, None, identity).map(drop),
+            "approve",
+        );
+    }
+    let stored = task::get_task(runtime.stored(), &held.id).expect("task");
+    assert_eq!(stored.status, TaskStatus::Proposed);
+
+    // Rejecting stays open, but reopening the rejected proposal, with or without
+    // its tag, is not a way around the hold.
+    task::update_task_with_identity(
+        runtime,
+        &held.id,
+        to_status(TaskStatus::Rejected),
+        Some("codex".into()),
+        None,
+    )
+    .expect("an agent may reject a held proposal");
+    for edit in [
+        to_status(TaskStatus::Backlog),
+        to_status(TaskStatus::InProgress),
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+    ] {
+        assert_refused(
+            task::update_task_with_identity(runtime, &held.id, edit, Some("codex".into()), None)
+                .map(drop),
+            "reopen rejected proposal",
+        );
+    }
+    let reopened = task::update_task_with_identity(
+        runtime,
+        &held.id,
+        to_status(TaskStatus::Backlog),
+        None,
+        None,
+    )
+    .expect("an operator may reopen it");
+    assert_eq!(reopened.status, TaskStatus::Backlog);
+
+    // Sign-off releases the hold, and an unheld proposal was never held.
+    let signed_off = stable_tier_tagged_proposal(runtime, &[]);
+    let sign_off = PilotAdmissionOperatorRecord::from_verdict(
+        PilotAdmissionVerdict::Clear,
+        "Owner sign-off granted.",
+    )
+    .expect("record");
+    record_pilot_admission_as_human(runtime, &signed_off.id, &sign_off, "human:daniel".into())
+        .expect("operator sign-off");
+    tool_update(
+        json!({"id": signed_off.id, "status": "backlog"}),
+        Some("codex".into()),
+    )
+    .expect("agent may approve after sign-off");
+    assert_eq!(
+        task::get_task(runtime.stored(), &signed_off.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog
+    );
+    let untagged = qualifying_task(runtime);
+    let approved = task::approve_task_screened(
+        runtime,
+        &untagged.id,
+        None,
+        None,
+        task::TaskUpdateIdentity {
+            operator: true,
+            ..Default::default()
+        },
+    )
+    .expect("operator approves a task with no hold");
+    assert_eq!(
+        task::get_task(runtime.stored(), &untagged.id)
+            .expect("task")
+            .status,
+        TaskStatus::Backlog,
+        "{:?}",
+        approved.warnings
     );
 }

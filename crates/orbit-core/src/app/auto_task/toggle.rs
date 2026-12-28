@@ -61,9 +61,7 @@ impl AutoTaskToggleOutcome {
         match self {
             Self::Written(definition) | Self::AlreadySet(definition) => Ok(definition),
             Self::Stale { .. } => Err(stale_auto_task_state()),
-            Self::NotFound => Err(OrbitError::InvalidInput(format!(
-                "no such auto-task '{name}'"
-            ))),
+            Self::NotFound => Err(super::read::auto_task_missing_without_roots(name)),
         }
     }
 }

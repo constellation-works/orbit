@@ -90,7 +90,14 @@ pub(super) fn write_settlement_checked(
     candidate: &Candidate,
     landing: &DeliveryLanding,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
-    write_settlement_as_checked(rt, candidate, landing, None, &[])
+    write_settlement_as_checked(
+        rt,
+        candidate,
+        landing,
+        None,
+        &[],
+        SettlementStage::PostMergeSweep,
+    )
 }
 
 /// [`write_settlement_checked`] recording `actor`. `pre_merge` is post-handoff
@@ -104,7 +111,15 @@ pub(super) fn write_settlement_as(
     actor: Option<&str>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_settlement_as_checked(rt, candidate, landing, actor, pre_merge).map_err(|error| {
+    write_settlement_as_checked(
+        rt,
+        candidate,
+        landing,
+        actor,
+        pre_merge,
+        SettlementStage::PostMerge,
+    )
+    .map_err(|error| {
         explain_missing_scope(
             rt,
             &candidate.task.id,
@@ -121,6 +136,7 @@ fn write_settlement_as_checked(
     landing: &DeliveryLanding,
     actor: Option<&str>,
     pre_merge: &[HeadObservedEvidence],
+    stage: SettlementStage,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
     match &candidate.revoked {
         Some(revoked) => write_revoked_handoff_settlement_checked(
@@ -162,6 +178,7 @@ fn write_settlement_as_checked(
                     backlog_delivery: candidate.backlog_delivery,
                 },
                 pre_merge,
+                stage,
             )
         }
     }
@@ -383,8 +400,16 @@ pub(super) fn write_external_merge_settlement_as(
     source: SettlementNote<'_>,
     pre_merge: &[HeadObservedEvidence],
 ) -> Result<ExternalMergeSettlement, OrbitError> {
-    write_external_merge_settlement_checked(rt, observed, landing, actor, source, pre_merge)
-        .map_err(|error| explain_missing_scope(rt, &observed.id, None, landing, error))
+    write_external_merge_settlement_checked(
+        rt,
+        observed,
+        landing,
+        actor,
+        source,
+        pre_merge,
+        SettlementStage::PostMerge,
+    )
+    .map_err(|error| explain_missing_scope(rt, &observed.id, None, landing, error))
 }
 
 fn write_external_merge_settlement_checked(
@@ -394,6 +419,7 @@ fn write_external_merge_settlement_checked(
     actor: Option<&str>,
     source: SettlementNote<'_>,
     pre_merge: &[HeadObservedEvidence],
+    stage: SettlementStage,
 ) -> Result<ExternalMergeSettlement, SweepMergeError> {
     let recorded = recorded_pre_merge(rt.stored(), &observed.id);
     let mut matching_pre_merge: Vec<ObservedEvidence> = Vec::new();
@@ -472,7 +498,7 @@ fn write_external_merge_settlement_checked(
                 task.clone(),
                 &TaskWorkspaceAuto(rt.stored()).live_leaf_task_ids()?,
                 &matching_pre_merge,
-                SettlementStage::PostMergeSweep,
+                stage,
             )
             .map_err(|reason| refusal::refused(id, &reason))?;
             let matches_landing = match current.backlog_delivery {

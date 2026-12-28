@@ -212,6 +212,9 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "url" => format!(
             "{message}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."
         ),
+        "crew_source" => format!(
+            "{message}. `crew_source` is not a projection field; it is returned when `fields` is omitted and records the task's crew assignment provenance. For projected crew data, select `crew`, `resolved_crew` or `crew_model`."
+        ),
         _ => message,
     }
 }

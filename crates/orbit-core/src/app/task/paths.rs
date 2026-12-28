@@ -7,8 +7,10 @@ use orbit_common::fs::selector::{
 use orbit_types::task::{
     CONTEXT_FILES_PRUNED_EVENT, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,
     ReadinessGapCode, Task, TaskHistoryEntry, TaskPilotState, TaskStatus, task_readiness,
+    unlinked_friction_mentions,
 };
 use orbit_types::workspace::WorkspacePaths;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
@@ -574,7 +576,41 @@ pub(crate) fn compute_task_add_warnings(context_files: &[String], task: &Task) -
         ));
     }
 
+    warnings.extend(unlinked_friction_warning(task));
     warnings
+}
+
+/// Say that `task` names frictions its landing will not resolve, since only a
+/// `resolves` relation does that. The shown update carries the task's existing
+/// relations because the list it sends replaces them.
+pub(crate) fn unlinked_friction_warning(task: &Task) -> Option<String> {
+    let texts = [task.title.as_str(), task.description.as_str()]
+        .into_iter()
+        .chain(task.acceptance_criteria.iter().map(String::as_str));
+    let unlinked = unlinked_friction_mentions(&task.relations, texts);
+    if unlinked.is_empty() {
+        return None;
+    }
+    let relations: Vec<Value> = task
+        .relations
+        .iter()
+        .map(|relation| json!(relation))
+        .chain(
+            unlinked
+                .iter()
+                .map(|id| json!({ "type": "resolves", "target": id })),
+        )
+        .collect();
+    let update = json!({ "id": task.id, "relations": relations });
+    let ids = unlinked.into_iter().collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "task '{}' names {ids} without a `resolves` relation, so landing it will not resolve \
+         what it names. To resolve a friction of this workspace when the task lands, add the \
+         relation with `orbit.task.update` (CLI: `orbit tool run orbit.task.update --input \
+         '{update}'`), leaving out any friction cited only as background. `relations` replaces \
+         the task's whole list",
+        task.id
+    ))
 }
 
 /// Whether readiness holds `task` on a blocking missing-context gap. The

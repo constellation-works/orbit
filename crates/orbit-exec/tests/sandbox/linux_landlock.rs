@@ -262,6 +262,130 @@ fn a_bounded_child_writes_only_inside_its_granted_roots() {
         .assert_withheld("HOST_SENTINEL");
 }
 
+/// `/proc` as a whole is absent from the plugin Landlock host grants: neither
+/// the child's own `/proc/self` / `/proc/<pid>` entry nor another process's
+/// non-ptrace-gated `/proc/<pid>` entries (`status`, `cmdline`) may be read,
+/// while the machine-wide `/proc` files in `RUNTIME_PROC_FILES` remain
+/// readable.
+#[test]
+fn a_bounded_child_cannot_read_proc_pid_entries() {
+    let fixture = Fixture::new();
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    // This process is spawned outside the confined child's Landlock domain.
+    // Its guard keeps it alive through the read and kills/reaps it on drop,
+    // including when an assertion fails.
+    let sentinel = orbit_common::test_env::spawn_unrelated_process();
+    let other_status_path = format!("/proc/{}/status", sentinel.pid());
+    let other_cmdline_path = format!("/proc/{}/cmdline", sentinel.pid());
+    let pid_field = format!("Pid:\t{}\n", sentinel.pid());
+    let proc_version = Path::new("/proc/version");
+
+    let grants = linux_landlock_boundary_grants(
+        &orbit_common::Env::capture(),
+        &fixture_request(&fixture),
+        &boundary,
+    )
+    .expect("compile boundary");
+    let assert_compiled_grants = || {
+        for denied in [
+            Path::new("/proc/self/stat"),
+            Path::new(&other_status_path),
+            Path::new(&other_cmdline_path),
+        ] {
+            assert!(
+                !grants_read(&grants, denied),
+                "plugin Landlock host grants must not expose `{}`: {grants:?}",
+                denied.display()
+            );
+        }
+        if proc_version.is_file() {
+            assert!(
+                grants_read(&grants, proc_version),
+                "machine-wide /proc/version must stay readable: {grants:?}"
+            );
+        }
+    };
+
+    let probe = probe_landlock();
+    if !probe.available || probe.abi < WRITE_LANDLOCK_ABI {
+        assert_compiled_grants();
+        println!(
+            "skipping: plugin Landlock /proc isolation check requires ABI {WRITE_LANDLOCK_ABI} or later ({})",
+            probe.detail
+        );
+        return;
+    }
+
+    // Confirm the unsandboxed parent can read the live sentinel's status and
+    // cmdline so a failure inside the boundary proves confinement, not missing
+    // procfs entries.
+    let status = fs::read_to_string(&other_status_path).expect("read unsandboxed sentinel status");
+    assert!(
+        status.contains(&pid_field),
+        "the unsandboxed read must identify the live sentinel"
+    );
+    let cmdline = fs::read(&other_cmdline_path).expect("read unsandboxed sentinel cmdline");
+    assert!(
+        !cmdline.is_empty(),
+        "the unsandboxed read must expose the live sentinel's cmdline"
+    );
+
+    // Prove `cat` and the workspace read grant work inside the boundary before
+    // asserting `/proc/<pid>` denials.
+    fixture.write("visible.txt", "CAT_OK");
+    spawn_bounded(&fixture, &boundary, "cat visible.txt").assert_returned("CAT_OK");
+    if proc_version.is_file() {
+        let expected_version =
+            fs::read_to_string(proc_version).expect("read unsandboxed /proc/version");
+        let version = spawn_bounded(&fixture, &boundary, "cat /proc/version");
+        assert!(
+            version.succeeded && version.stdout == expected_version,
+            "machine-wide /proc/version must remain readable inside the boundary: succeeded={} stdout={:?} stderr={:?}",
+            version.succeeded,
+            version.stdout,
+            version.stderr
+        );
+    }
+
+    // Own `/proc/self` and numeric `/proc/<pid>` entries must be refused.
+    for script in ["cat /proc/self/stat", "cat /proc/$$/stat"] {
+        let output = spawn_bounded(&fixture, &boundary, script);
+        assert!(
+            !output.succeeded && output.stdout.is_empty(),
+            "the confined child must not read its own /proc entry (`{script}`): succeeded={} stdout={:?} stderr={:?}",
+            output.succeeded,
+            output.stdout,
+            output.stderr
+        );
+    }
+
+    // Another process's non-ptrace-gated `/proc/<pid>` entries must be refused
+    // too.
+    let status_output = spawn_bounded(&fixture, &boundary, &format!("cat {other_status_path}"));
+    status_output.assert_withheld(&pid_field);
+    assert!(
+        !status_output.succeeded && status_output.stdout.is_empty(),
+        "the confined child must fail to read another process's status: succeeded={} stdout={:?} stderr={:?}",
+        status_output.succeeded,
+        status_output.stdout,
+        status_output.stderr
+    );
+
+    let cmdline_output = spawn_bounded(&fixture, &boundary, &format!("cat {other_cmdline_path}"));
+    assert!(
+        !cmdline_output.succeeded && cmdline_output.stdout.is_empty(),
+        "the confined child must fail to read another process's cmdline: succeeded={} stdout={:?} stderr={:?}",
+        cmdline_output.succeeded,
+        cmdline_output.stdout,
+        cmdline_output.stderr
+    );
+
+    assert_compiled_grants();
+}
+
 #[test]
 fn a_bounded_child_cannot_standalone_truncate_outside_write_roots() {
     let probe = probe_landlock();

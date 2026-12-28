@@ -93,9 +93,38 @@ A task parked in `someday` is the other case. Its worktree goes once the task ha
 
 ### How GC protects a failed candidate
 
-A failed leaf keeps its uncommitted candidate in its worktree. Once its task is settled, GC removes the worktree only after confirming the candidate is recoverable from the carry ref, the published branch, or a rescue patch. GC writes and verifies the patch first, pinning its base on a local ref so an unpublished HEAD survives branch deletion. See [dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
+A failed leaf keeps its uncommitted candidate in its worktree. Once its task
+is settled, a full sweep removes an ordinary dirty worktree only after
+confirming the candidate is recoverable from the carry ref, the published
+branch or a rescue patch. GC writes and verifies the patch first, pinning its
+base on a local ref so an unpublished HEAD survives branch deletion. An
+interrupted rebase uses a separate `rebase_ref` under
+`refs/orbit/rebase-recovery/`, preserving working files, index stages and the
+original branch tip instead of using those ordinary recovery sources. See
+[dirty worktrees of settled tasks](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks).
 
-Each kept worktree's declared build output is reclaimed on every sweep. `orbit run show <gc-run>` lists every kept worktree with its reason and `retained_bytes`.
+Full sweeps reclaim declared in-tree build output from each kept terminal
+worktree, except a kept interrupted rebase, whose output stays with its
+checkout. For output-only reclamation from one interrupted rebase, preview
+eligible declared paths for its run with `--run <id>`:
+
+```bash
+orbit gc worktrees --reclaim --run <id>
+```
+
+Without `--run`, the command considers all eligible terminal worktrees and
+eligible host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run while keeping
+the checkout and rebase state (`--target-only` is an alias for `--reclaim`):
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
+```
+
+See [RB-24](RB-24-worktree-reclaim.md#interrupted-rebases) for the full
+interrupted-rebase GC behavior.
+`orbit run show <gc-run>` lists every kept worktree with its reason and
+`retained_bytes`.
 
 ### How GC reclaims host validation output
 

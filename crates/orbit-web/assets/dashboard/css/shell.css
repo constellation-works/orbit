@@ -397,20 +397,29 @@
   .shell > .rail .tabs { gap: 1px; margin-top: var(--space-6); margin-bottom: var(--space-4); }
   .shell > .rail .rail-group + .rail-group > .rail-group-label { margin-top: var(--space-6); }
   .shell > .rail .rail-group-label { padding-bottom: var(--space-2); }
-  .shell > .rail .rail-foot { gap: var(--space-4); padding-top: var(--space-4); padding-bottom: var(--space-4); }
+  .shell > .rail .rail-foot {
+    gap: var(--space-4);
+    bottom: calc(-1 * var(--space-6));
+    margin-bottom: calc(-1 * var(--space-6));
+    padding-top: var(--space-4);
+    padding-bottom: var(--space-4);
+  }
 }
 /* Compact rail. fitRailSubtabRegion (router.js) adds `rail-compact` only when
-   the open destination's views would not otherwise all show: shorter
+   the largest destination's views would not otherwise all show: shorter
    destination and view rows without group headings, tighter pickers, a
    clock row without padding and a host block in two columns. Window heights where everything already fits
    keep the full-size rail above. */
 @media (min-width: 761px) {
-  .rail.rail-compact .tab { height: 26px; }
+  .rail.rail-compact .tab { height: 24px; }
   /* The group headings go; a wider gap still sets the groups apart. */
   .rail.rail-compact .rail-group-label { display: none; }
-  .rail.rail-compact .rail-group + .rail-group > .rail-group-label + .tab { margin-top: var(--space-12); }
-  .rail.rail-compact .rail-subtabs .subtab { height: 26px; }
-  .rail.rail-compact .rail-subtabs:not(.dimmed) { min-height: 53px; }
+  .rail.rail-compact .rail-group + .rail-group > .rail-group-label + .tab { margin-top: var(--space-8); }
+  .rail.rail-compact .rail-subtabs .subtab { height: 24px; }
+  .rail.rail-compact .rail-subtabs:not(.dimmed) { min-height: 49px; }
+  .rail.rail-compact .rail-host,
+  .rail.rail-compact .rail-workspace { gap: var(--space-4); }
+  .rail.rail-compact .rail-host:not(:empty) { margin-bottom: var(--space-4); }
   .rail.rail-compact .rail-host .workspace-select,
   .rail.rail-compact .rail-workspace .workspace-select { height: 30px; }
   .rail.rail-compact .rail-foot .clock-zone-btn { padding-block: var(--space-2); }
@@ -421,6 +430,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4) var(--space-10);
+    padding-block: var(--space-6);
   }
   .rail.rail-compact .host-block-head { grid-column: 1 / -1; }
   .rail.rail-compact .host-block .host-resource,
@@ -652,8 +662,9 @@
 /* Provider usage, set off from the host warning by a thin rule: one button per
    provider with its name, its worst window's value, a small meter and the
    weekly pressure in muted mono. Detail lives in the dialog it opens (see
-   .usage-dialog). A stale provider is dashed and dimmed, a gating-off one
-   dashed, and each says so in a flag. Where the list would not fit in the bar's
+   .usage-dialog). A stale provider is dashed, a gating-off one dashed too, and
+   each says so in a flag. Neither fades its text: opacity would drop it below
+   the 4.5:1 contrast of STD-07 R10. Where the list would not fit in the bar's
    spare room, one summary chip (the worst provider) replaces it
    and opens the dialog that lists every provider. */
 .host-resource-group:has(#host-warn:not([hidden])) .provider-usage-chips::before { content: ""; flex: none; align-self: center; width: 1px; height: 18px; background: var(--border-strong); }
@@ -675,7 +686,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .provider-usage-meter { flex: none; width: 28px; height: 4px; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .provider-usage-meter-fill { display: block; height: 100%; background: var(--meter); }
 .provider-usage-pressure, .provider-usage-count { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--fg-dim); font-variant-numeric: tabular-nums; }
-.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); opacity: 0.75; }
+.provider-usage.stale { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage.gating-off { border-style: dashed; border-color: var(--border-strong); }
 .provider-usage-flag { font-size: var(--text-xs); letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-dim); }
 .provider-usage-chips .provider-usage-summary { display: none; }
@@ -715,7 +726,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .usage-row-value { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 .usage-row.elevated .usage-row-name, .usage-row.elevated .usage-row-value { color: var(--warn-fg); }
 .usage-row.critical .usage-row-name, .usage-row.critical .usage-row-value { color: var(--danger-fg); }
-.usage-row.stale { opacity: 0.75; }
 .usage-meter { display: block; position: relative; height: 6px; margin-top: var(--space-6); border-radius: var(--radius-xs); background: var(--border-strong); }
 .usage-meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--status-done); }
 .usage-row.elevated .usage-meter-fill { background: var(--warn-fg); }
@@ -1049,6 +1059,10 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .topbar :is(#phone-search-open, #phone-search-close)::before {
     inset: calc(-1 * var(--phone-band) - 1px) -3px;
   }
+  /* Search and New task have 88px from the pickers to the screen's edge: each
+     takes half, so both targets are 44px wide as well. */
+  .topbar #phone-search-open::before { left: -7px; right: -5px; }
+  .topbar #task-create-open::before { left: -2px; right: -8px; }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }
 
@@ -1133,17 +1147,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .rail-count:empty { display: none; }
   .phone-nav .rail-count-full { position: absolute; clip-path: inset(50%); }
   .phone-nav .rail-count-compact { display: inline; }
+  /* An alert number stands beside its icon, at the icon's right edge and just
+     above its top, so the label and any volume count keep their slots. The
+     icon is centred in its grid area, so 50% is the icon's centre and the
+     10px offset clears its right edge (8.5px from the centre). */
   .phone-nav .rail-count.alert {
     position: absolute;
-    inset: var(--space-4) var(--space-4) auto auto;
+    grid-area: icon;
+    inset: calc(-1 * var(--space-2)) auto auto calc(50% + var(--space-10));
     line-height: 14px;
     padding: 0 var(--space-4);
   }
   .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
-  /* An alert normally shares the count grid area, so pin it to the icon row
-     only while a volume count is also visible. This keeps both values clear
-     without moving badges on their own. */
-  .phone-nav .tab:has(> .rail-count.alert:not([hidden]):not(:empty)):has(> .rail-count:not(.alert):not(:empty)) > .rail-count.alert { grid-area: icon; }
   .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
   .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
   .phone-nav .rail-drain-state.rail-drain-full .rail-count-full { position: static; clip-path: none; }
@@ -1153,6 +1168,20 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-nav .rail-drain:has(.rail-drain-state:not([hidden])) .rail-ico { color: var(--state-running); }
   .phone-nav .rail-drain:has(.rail-drain-state:is([data-drain-state="winding_down"], .held)) .rail-ico { color: var(--warn-fg); }
   .phone-nav .rail-drain:has(.rail-drain-state[data-drain-state="pulling"]) .rail-ico { color: var(--accent); }
+  /* Something inside the sheet needs a look (Health's failures): its count is
+     out of sight, so the slot that opens the sheet carries a dot. Attention's
+     count does not light it: For you says what of that waits. */
+  body:has(#phone-more-entries .rail-count.alert:not(#rail-count-attention, [hidden], :empty)) #phone-more-open::after {
+    content: "";
+    content: "" / "Something in More needs a look";
+    position: absolute;
+    top: var(--space-6);
+    left: calc(50% + var(--space-10));
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--danger-fg);
+  }
   .phone-nav .tab:focus-visible, .phone-more :focus-visible { outline-offset: -2px; }
   .shell:has(.tab-pane.active > main.dock-route):has(#side-dock[data-mode="drain"]) .phone-nav .tab[data-tab="tasks"] {
     background: transparent;
@@ -1187,7 +1216,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     padding: 0 var(--space-12);
     border-bottom: 1px solid var(--hair);
   }
-  .phone-more > header h2, .phone-health-heading { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .phone-more > header h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
   .phone-more > header .esc-close { height: 44px; }
   #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
   .phone-more .tab { min-height: 44px; }
@@ -1203,7 +1232,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     text-align: right;
     background: var(--bg);
   }
-  .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
   .phone-more .rail-subtabs {
     display: flex;
     flex-flow: row wrap;
@@ -1343,6 +1371,15 @@ main {
   .workspace-scope-note {
     white-space: normal;
   }
+}
+
+/* With the Events filters folded (filter-fold.js), the search and the fold
+   button take a row each, and the chips in the open fold are 44px high. */
+@media (max-width: 760px) {
+  #audit-events-controls > #audit-search { flex: 1 1 100%; height: 44px; }
+  #audit-scope-chips,
+  #audit-filter { flex-wrap: wrap; width: 100%; }
+  #audit-events-controls .chip:not(.filter-fold) { min-height: 44px; }
 }
 
 .tab-pane { display: none; animation: fadeIn 0.3s ease; }
@@ -1490,7 +1527,9 @@ a.exec-origin.remote-run-link { color: var(--accent); }
 .host-block.open { box-shadow: inset 0 0 0 2px var(--accent); }
 .host-block.elevated { border-color: var(--warn-line); background: var(--warn-wash); }
 .host-block.critical { border-color: var(--danger-line); background: var(--danger-wash); }
-.host-block.stale { border-style: dashed; border-color: var(--border-strong); opacity: 0.8; }
+/* Stale keeps full text contrast (STD-07 R10); the dashed border, muted dot
+   and stale verdict mark it instead of opacity. */
+.host-block.stale { border-style: dashed; border-color: var(--border-strong); }
 .host-block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); min-width: 0; }
 .host-block-kicker {
   font-size: var(--text-xs);
@@ -1624,7 +1663,8 @@ a.exec-origin.remote-run-link { color: var(--accent); }
 
 /* The Tasks chip uses a custom listbox for multi-workspace filtering. The
    rail workspace picker stays a native select with its browser popup. */
-.workspace-options { position: fixed; z-index: 100; left: 12px; bottom: auto; max-width: calc(100vw - 24px); max-height: 50vh; overflow: auto; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-control); box-shadow: 0 8px 24px var(--shadow); }
+/* An open menu is over the floating messages (tasks.css, 150). */
+.workspace-options { position: fixed; z-index: 152; left: 12px; bottom: auto; max-width: calc(100vw - 24px); max-height: 50vh; overflow: auto; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-control); box-shadow: 0 8px 24px var(--shadow); }
 .workspace-options[hidden] { display: none; }
 .workspace-options [role="option"] { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8); cursor: pointer; }
 .workspace-options [role="option"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

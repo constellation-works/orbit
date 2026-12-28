@@ -16,7 +16,7 @@ use super::{resident_mandate_ended, resident_mandate_from_artifact};
 use crate::app::run::get_job_run_backend;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
-use crate::app::task::update_task_with_identity;
+use crate::app::task::update_task_for_process;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -263,7 +263,7 @@ fn try_append_resident_checkpoint(
             "checkpoint requires a resident.checkpoint record",
         ));
     }
-    update_task_with_identity(
+    update_task_for_process(
         rt,
         task_id,
         TaskUpdateParams {

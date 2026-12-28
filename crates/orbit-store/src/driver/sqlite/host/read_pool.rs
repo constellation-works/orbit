@@ -71,7 +71,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use super::connection::{OBSERVED_STORE_NAME, register_sql_functions};
+use super::connection::{OBSERVED_STORE_NAME, WriterGuard, register_sql_functions};
 
 /// Maximum idle reader connections retained by the pool. Readers checked in
 /// beyond this are closed.
@@ -576,15 +576,15 @@ impl Drop for ReaderReservation {
 }
 
 /// RAII handle for a read connection: either a pooled reader (returned to
-/// the pool or the thread's reservation on drop) or, for in-memory stores, the writer connection's
-/// mutex guard. Derefs to [`rusqlite::Connection`].
+/// the pool or the thread's reservation on drop) or, for a store without a pool, the locked writer
+/// connection. Derefs to [`rusqlite::Connection`].
 pub(crate) enum ReadGuard<'a> {
     Pooled {
         conn: Option<Connection>,
         pool: &'a ReadPool,
         generation: u64,
     },
-    Writer(MutexGuard<'a, Connection>),
+    Writer(WriterGuard<'a>),
 }
 
 impl<'a> ReadGuard<'a> {

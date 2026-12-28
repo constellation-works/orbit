@@ -306,7 +306,7 @@ fn run_events_payload(
     ])
     .empty_message("no audit events recorded");
     for event in &events {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(format_timestamp(event.timestamp)),
             Cell::new(event.step_id.as_deref().unwrap_or("-")),

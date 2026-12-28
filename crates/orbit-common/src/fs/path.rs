@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
+use crate::fs::io;
 
 /// Worker-facing scratch directory under a checkout: `<root>/.orbit/tmp`.
 ///
@@ -80,7 +81,7 @@ pub fn orbit_scratch_dir(workspace_root: impl AsRef<Path>) -> PathBuf {
 /// Create `<workspace_root>/.orbit/tmp` and return its canonical path.
 pub fn ensure_orbit_scratch_dir(workspace_root: impl AsRef<Path>) -> Result<PathBuf, OrbitError> {
     let scratch = orbit_scratch_dir(workspace_root);
-    crate::fs::io::create_private_dir_all(&scratch).map_err(|error| {
+    io::create_private_dir_all(&scratch).map_err(|error| {
         OrbitError::Io(format!(
             "create scratch dir '{}': {error}",
             scratch.display()

@@ -300,8 +300,7 @@ pub(in crate::app::run::resume::source_repair) fn preserved_landing_review_head(
         return Err(disagrees("the definition places the review before PR open"));
     }
     if receipt.failed_step_id == "landing_push"
-        && !matches!(&job.steps[fail_idx].body, JobV2StepBody::Target(t)
-            if matches!(&t.spec, ActivityV2Spec::Deterministic(s) if s.action == "git_push"))
+        && job.steps[fail_idx].deterministic_action() != Some("git_push")
     {
         return Err(disagrees("landing_push is not the host git_push action"));
     }

@@ -4,7 +4,7 @@ summary: "Delivery automation operations [ORB-11330]"
 tags: [automation-triggers]
 last_validated: 2026-11-18
 created_date: 2026-09-05
-updated_date: 2026-12-19
+updated_date: 2026-12-24
 ---
 
 # Delivery automation operations [ORB-11330]
@@ -250,7 +250,7 @@ the reviewer read:
 | --- | --- |
 | `examined_paths` | Changed paths of the delivery that were read. |
 | `skipped_paths` | Changed paths not read, each `{path, reason}` with a nonblank reason. |
-| `verdict` | `"clean"`, or `{"findings": [<finding task IDs>]}` with at least one ID. |
+| `verdict` | `"clean"`, or `{"findings": [<finding task IDs>]}` with at least one entry. `delivery-code-review` enters a confirmed defect with no filed task ID as `unfiled: <path>: <defect>`. |
 | `rationale` | Why the verdict holds: at least 40 characters, different for each delivery. |
 
 Examined and skipped paths together must be exactly the paths `git diff

@@ -43,6 +43,8 @@ pub(crate) struct HostFleet {
     /// Holds the host health source, after the workspace has opened.
     pub(crate) stalled_doctor: Option<Gate>,
     pub(crate) fail_selector: Option<String>,
+    /// Workspace opens so far: one per workspace each read reaches.
+    pub(crate) opens: AtomicU64,
 }
 
 impl WorkspaceCatalog for HostFleet {
@@ -89,6 +91,7 @@ impl WorkspaceCatalog for HostFleet {
         {
             wait_for_release(&stalled.gate);
         }
+        self.opens.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(self.cost_ms.load(Ordering::Relaxed)));
         Ok(self.runtime.stored().clone())
     }
@@ -183,6 +186,7 @@ fn a_host_fleet_reads_within_the_budget_and_matches_each_workspace_alone() {
         stalled: None,
         stalled_doctor: None,
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog.clone());
 
@@ -280,6 +284,7 @@ fn a_stalled_workspace_in_a_batch_preserves_completed_items_and_degrades() {
         }),
         stalled_doctor: None,
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
     let session = ToolSessionContext {
@@ -340,6 +345,7 @@ fn a_stale_selector_in_a_candidate_batch_preserves_available_workspace() {
         stalled: None,
         stalled_doctor: None,
         fail_selector: Some("ws_stale".into()),
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
 
@@ -420,6 +426,7 @@ fn a_stalled_singleton_workspace_times_out_at_the_deadline_before_open_releases(
         }),
         stalled_doctor: None,
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
     let session = ToolSessionContext {
@@ -516,6 +523,7 @@ fn a_completed_singleton_workspace_within_deadline_returns_items_and_degradation
         stalled: None,
         stalled_doctor: None,
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
     let session = ToolSessionContext {
@@ -573,6 +581,7 @@ fn a_stalled_source_keeps_the_items_of_the_sources_that_finished() {
         stalled: None,
         stalled_doctor: Some(Arc::clone(&gate)),
         fail_selector: None,
+        opens: AtomicU64::new(0),
     });
     let runtime = orbit_core::runtime::with_workspace_catalog(home, catalog);
     let session = ToolSessionContext {

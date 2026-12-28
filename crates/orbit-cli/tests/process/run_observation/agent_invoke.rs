@@ -1,6 +1,7 @@
 //! Agent invocation observation through the built CLI and fake provider.
 
 use super::*;
+use crate::child_guard::ChildGuard;
 
 const AGENT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -128,7 +129,7 @@ fn run_logs_follow_emits_live_output_once_and_stops_at_terminal() {
         command.env_remove(name);
     });
     // Own the child before any assertion so every panic path reaps it.
-    let mut child = crate::child_guard::ChildGuard::new(
+    let mut child = ChildGuard::new(
         command
             .current_dir(&fixture.work)
             .env("HOME", &fixture.home)

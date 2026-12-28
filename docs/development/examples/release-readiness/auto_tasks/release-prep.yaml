@@ -76,15 +76,48 @@ template:
     `file:scripts/release/smoke-npm-install.sh`, and
     `file:scripts/plugins/smoke-plugin-install.sh` onto that canonical task,
     whether it is created or reused.
-    If one exists, update only that canonical task with the fresh candidate,
-    survey evidence, and breaking-change candidates, and keep its identity,
-    status and every other field. Add only what it lacks: the
-    `no-diff-expected` tag if missing, and each selector above that is missing
-    from its `context_files`. Keep its existing tags and selectors. Send
-    `context_files` as the deduplicated union of its existing selectors and the
-    full list above, because an update replaces the list: a task that still has
-    only the former four selectors must end with all fourteen plus its own.
-    Do not change it to done.
+    If one exists, update only that canonical task. Reuse changes its
+    `description` (the fresh candidate, survey evidence and breaking-change
+    candidates) and, when adding is safe, adds what it lacks: the
+    `no-diff-expected` tag and each selector above that is missing from its
+    `context_files`. It changes nothing else: keep the task's ID, status, crew,
+    crew source, existing tags, existing selectors and every other field. Do
+    not send `status` or `crew`, and do not change it to done.
+
+    Adding a tag or selector reclassifies the task, which can draw it a new
+    crew. Before adding, read its `status`, `complexity`, `crew` and
+    `crew_source` with `orbit.task.show`, and the workspace's type pools with
+    `orbit config get workflow.type_complexity_crews --json`. Adding is safe
+    when every condition of at least one rule below holds. `unset` means the
+    task names no crew, `empty` means the returned JSON object's `value` field
+    is `{}`, `*` matches any ending, and `<complexity>` is the task's own
+    complexity. A value you cannot read matches no rule.
+
+    ```yaml
+    adding_is_safe_when:
+    - status: [in-progress, review, blocked]
+    - crew: unset
+    - crew_source: [explicit, "purpose:*", "experiment:*", "redraw:*", "backfill:*"]
+    - type_pools: empty
+      crew_source: [default, "pool:<complexity>"]
+    ```
+
+    When adding is safe, send only the fields that lack something. An update
+    replaces each list, so send `tags` as the existing tags plus
+    `no-diff-expected`, and `context_files` as the deduplicated union of the
+    existing selectors and the full list above: a task that still has only the
+    former four selectors must end with all fourteen plus its own.
+
+    When adding is not safe and something is missing, send neither `tags` nor
+    `context_files`; still update the description. In this probe's
+    `execution_summary`, report that the readiness adapter will judge the
+    canonical task unavailable (`handoff-mismatch`), list what it lacks, and
+    give the operator's next step: run one `orbit task update <task ID>` that
+    passes `--crew <its current crew>` together with the complete
+    comma-separated `--tag` and `--context` lists. That keeps the crew and
+    records its source as `explicit`; the next pass then finds nothing
+    missing.
+
     Report the selected or newly-created
     task ID, and any pre-existing duplicate candidates, in this probe's
     `execution_summary`.
@@ -116,8 +149,8 @@ template:
   - The unfinished-work gate reports sorted blocking task IDs and exempts only open tasks carrying the exact auto-task:release-prep provenance tag.
   - A blocked or no-release pass changes no repository or release state and completes with evidence in execution_summary.
   - An eligible pass records the latest reachable v* tag, commit survey, candidate semver bump, and breaking-change candidates with exact evidence.
-  - An eligible pass creates or updates exactly one canonical Prepare v<X.Y.Z> release task carrying the release and no-diff-expected tags (on an existing task, adding only the missing tag and missing release selectors) and reports its task ID.
-  - The canonical release task carries the full release runbook context selectors (`file:CHANGELOG.md`, `file:Cargo.toml`, `file:Cargo.lock`, `file:desktop/Cargo.toml`, `file:desktop/Cargo.lock`, `file:npm/package.json`, `file:server.json`, `file:plugin/.claude-plugin/plugin.json`, `file:plugin/.codex-plugin/plugin.json`, `file:plugin/plugin.json`, `file:plugin/mcp.json`, `file:plugin/.mcp.json`, `file:scripts/release/smoke-npm-install.sh`, and `file:scripts/plugins/smoke-plugin-install.sh`), and a reused task keeps its identity and its own selectors.
+  - An eligible pass creates or updates exactly one canonical Prepare v<X.Y.Z> release task carrying the release and no-diff-expected tags and reports its task ID. On an existing task it changes only the description and, when adding is safe, the missing tag and release selectors; otherwise it reports what is missing and the operator's next step.
+  - The canonical release task carries the full release runbook context selectors (`file:CHANGELOG.md`, `file:Cargo.toml`, `file:Cargo.lock`, `file:desktop/Cargo.toml`, `file:desktop/Cargo.lock`, `file:npm/package.json`, `file:server.json`, `file:plugin/.claude-plugin/plugin.json`, `file:plugin/.codex-plugin/plugin.json`, `file:plugin/plugin.json`, `file:plugin/mcp.json`, `file:plugin/.mcp.json`, `file:scripts/release/smoke-npm-install.sh`, and `file:scripts/plugins/smoke-plugin-install.sh`), except a reused task whose selectors cannot be added without risking its crew; a reused task keeps its ID, status, crew, crew source and its own tags and selectors.
   - The canonical task stops before commits, tags, pushes, publishing, branch promotion, version bumps, or CHANGELOG edits, and points to RELEASING.md.
   - Repeated passes do not duplicate the open probe or the canonical release-preparation task.
   task_type: chore

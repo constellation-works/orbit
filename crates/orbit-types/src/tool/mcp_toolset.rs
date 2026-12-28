@@ -530,10 +530,12 @@ impl McpToolsetSelection {
 
     /// Whether a call to `name` selecting `action` is served: the action's
     /// toolset is enabled, or a grant names the tool or that action.
+    /// `action` is trimmed before both checks, matching family dispatch.
     pub fn enables_call(&self, rules: &McpToolRules, name: &str, action: Option<&str>) -> bool {
         if rules.action_toolsets.is_empty() {
             return self.enables_tool(rules.toolset, name);
         }
+        let action = action.map(str::trim);
         self.enables_tool(rules.toolset_for_action(action), name)
             || action.is_some_and(|action| {
                 self.explicit_tools

@@ -10,6 +10,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,6 +56,8 @@ def main():
     time.sleep(float(delay_line))
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # The test still holds this port (`ReservedPort`); bind beside it.
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
     phase("bind_start", port=local_port)
     try:
         listener.bind(("127.0.0.1", local_port))
@@ -172,6 +175,94 @@ impl Drop for StubDir {
     }
 }
 
+/// A loopback port for the stub's forward, held until the test drops it.
+///
+/// [`ssh_tunnel::ephemeral_port`] releases its number before the stub binds it,
+/// so another socket can take it in between. These sockets stay bound and never
+/// listen: nothing answers until the stub listens, and another loopback socket
+/// can bind beside them only if it sets `SO_REUSEPORT`, as the stub does.
+struct ReservedPort {
+    port: u16,
+    _loopback: OwnedFd,
+    _wildcard: Option<OwnedFd>,
+}
+
+impl ReservedPort {
+    fn new() -> Self {
+        // macOS lets a wildcard listener bind beside a loopback socket, so hold
+        // that address too, and let it pick the port.
+        let wildcard = cfg!(target_os = "macos").then(|| hold_port(Ipv4Addr::UNSPECIFIED, 0));
+        let picked = wildcard.as_ref().map_or(0, |&(_, port)| port);
+        let (loopback, port) = hold_port(Ipv4Addr::LOCALHOST, picked);
+        Self {
+            port,
+            _loopback: loopback,
+            _wildcard: wildcard.map(|(socket, _)| socket),
+        }
+    }
+}
+
+/// Bind a `SO_REUSEPORT` socket to `ip:port` without listening, and return it
+/// with the port it holds.
+///
+/// The wildcard socket takes the option after its bind: with it set beforehand,
+/// macOS may pick a port that a socket on another address already holds.
+fn hold_port(ip: Ipv4Addr, port: u16) -> (OwnedFd, u16) {
+    // SAFETY: `socket` takes no pointers.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+    assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: `F_SETFD` takes an integer and `fd` is open.
+    let status = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    assert_eq!(status, 0, "cloexec: {}", std::io::Error::last_os_error());
+    if !ip.is_unspecified() {
+        set_reuse_port(&socket);
+    }
+    // SAFETY: all-zero bytes are a valid `sockaddr_in`.
+    let mut address: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    address.sin_family = libc::AF_INET as libc::sa_family_t;
+    address.sin_addr.s_addr = u32::from(ip).to_be();
+    address.sin_port = port.to_be();
+    let mut length = size_of_val(&address) as libc::socklen_t;
+    // SAFETY: `address` is a live `sockaddr_in` of `length` bytes.
+    let status = unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) };
+    assert_eq!(status, 0, "bind: {}", std::io::Error::last_os_error());
+    if ip.is_unspecified() {
+        set_reuse_port(&socket);
+    }
+    // SAFETY: `address` and `length` are writable and describe each other.
+    let status = unsafe {
+        libc::getsockname(
+            socket.as_raw_fd(),
+            (&raw mut address).cast(),
+            &raw mut length,
+        )
+    };
+    assert_eq!(
+        status,
+        0,
+        "getsockname: {}",
+        std::io::Error::last_os_error()
+    );
+    (socket, u16::from_be(address.sin_port))
+}
+
+fn set_reuse_port(socket: &OwnedFd) {
+    let enabled: libc::c_int = 1;
+    // SAFETY: the option value is a live `c_int` of the length passed.
+    let status = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_REUSEPORT,
+            (&raw const enabled).cast(),
+            size_of_val(&enabled) as libc::socklen_t,
+        )
+    };
+    assert_eq!(status, 0, "reuseport: {}", std::io::Error::last_os_error());
+}
+
 #[test]
 fn delayed_forward_bind_attaches_without_a_second_ssh() {
     assert!(
@@ -198,7 +289,8 @@ fn delayed_forward_bind_attaches_without_a_second_ssh() {
     let hits_bg = Arc::clone(&hits);
     thread::spawn(move || serve_healthz(health, hits_bg));
 
-    let local_port = ssh_tunnel::ephemeral_port().expect("local forward port");
+    let reserved = ReservedPort::new();
+    let local_port = reserved.port;
     let spec = TunnelSpec {
         ssh_host: "stub-host".to_string(),
         local_port,
@@ -295,7 +387,8 @@ fn paced_status_fragments_cannot_outlive_the_readiness_budget() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind paced peer");
     let remote_port = listener.local_addr().expect("paced port").port();
     thread::spawn(move || serve_paced(listener, FRAGMENT, None));
-    let local_port = ssh_tunnel::ephemeral_port().expect("local forward port");
+    let reserved = ReservedPort::new();
+    let local_port = reserved.port;
     let spec = spec_for(
         &stub,
         local_port,
@@ -329,7 +422,8 @@ fn cancel_during_a_paced_status_reaps_the_ssh_child() {
     let remote_port = listener.local_addr().expect("paced port").port();
     let (started_tx, started_rx) = mpsc::channel();
     thread::spawn(move || serve_paced(listener, FRAGMENT, Some(started_tx)));
-    let local_port = ssh_tunnel::ephemeral_port().expect("local forward port");
+    let reserved = ReservedPort::new();
+    let local_port = reserved.port;
     let cancel = Arc::new(AtomicBool::new(false));
     let spec = spec_for(
         &stub,
@@ -414,7 +508,8 @@ fn oversized_status_line_is_refused_without_draining_the_flood() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind tunneled flood");
     let remote_port = listener.local_addr().expect("tunneled flood port").port();
     thread::spawn(move || serve_flood(listener, Arc::new(AtomicUsize::new(0))));
-    let local_port = ssh_tunnel::ephemeral_port().expect("local forward port");
+    let reserved = ReservedPort::new();
+    let local_port = reserved.port;
     let spec = spec_for(
         &stub,
         local_port,

@@ -10,14 +10,11 @@
 //! the task to the backlog with a note naming the timeout and that candidate.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    CHILD_TIMEOUT_ERROR_CODE, JobRun, JobV2Step, JobV2StepBody, RunCancellationProvenance,
-    TaskCancellationPolicy,
-};
+use orbit_types::workflow::{CHILD_TIMEOUT_ERROR_CODE, JobRun, JobV2Step, JobV2StepBody};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-use super::action::{CancellationRequest, cancellation_note};
+use super::action::CancellationRequest;
 use super::owner::signal_run_owner_confirmed;
 use super::types::JobRunCancelResult;
 use crate::app::task::EngineHostPort;
@@ -80,18 +77,16 @@ pub(super) fn keep_timed_out_candidate(rt: &Run, run: &JobRun, request: Cancella
         return;
     };
     let reason = format!("{reason}; {kept}");
-    let provenance = RunCancellationProvenance::new(request.actor, request.source, Some(&reason));
-    let note = cancellation_note(&provenance.actor, provenance.reason.as_deref());
+    let policy = super::action::task_cancellation_policy(CancellationRequest {
+        reason: Some(&reason),
+        ..request
+    });
     if let Err(error) =
         rt.stored()
             .stores()
             .jobs()
             .update_run_state(&run.run_id, &mut |_, state| {
-                state.task_cancellation_policy = Some(TaskCancellationPolicy {
-                    block: request.block_task,
-                    note: note.clone(),
-                    provenance: Some(provenance.clone()),
-                });
+                state.task_cancellation_policy = Some(policy.clone());
                 Ok(())
             })
     {

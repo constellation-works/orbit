@@ -45,7 +45,7 @@ Without `-s`, the object holds:
   unreadable.
 - `steps`: one entry per step, with `step_index`, `target_id`, `target_type`,
   `state`, `started_at`, `finished_at`, `duration_ms`, `lock_wait_ms`,
-  `exit_code`, `error_code`, `error_message`, `outcome` and
+  `exit_code`, `error_sentence`, `error_code`, `error_message`, `outcome` and
   `agent_response_json`, plus `agent_executions`, one per launch, with
   `provider`, `model`, `crew` and `reasoning_effort`. `steps_source` is
   `record` when the run record holds the steps, `audit` when rebuilt from the

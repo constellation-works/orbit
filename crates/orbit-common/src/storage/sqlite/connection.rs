@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::errors::{
-    is_readonly_or_access_sqlite_error, sqlite_error_detail, sqlite_operation_error,
-    sqlite_path_error,
+    is_lock_busy_sqlite_error, is_readonly_or_access_sqlite_error, sqlite_error_detail,
+    sqlite_operation_error, sqlite_path_error,
 };
 use super::hardening::{
     harden_read_only_sqlite_files, harden_sqlite_files, prepare_private_database_file,
@@ -17,6 +17,8 @@ use super::hardening::{
 use super::header::{database_uses_wal, try_lock_shared};
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
+use crate::fs::io as fs_io;
+use crate::fs::io::sqlite_synchronous;
 use crate::{OrbitError, StorageLayer};
 
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
@@ -205,11 +207,7 @@ fn apply_default_pragmas_inner(
         .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
     pragma::set(conn, "foreign_keys", &"ON")
         .map_err(|error| sqlite_operation_error(path, "enable foreign keys", &error))?;
-    if let Err(error) = pragma::set(
-        conn,
-        "synchronous",
-        &crate::fs::io::sqlite_synchronous("NORMAL"),
-    ) {
+    if let Err(error) = pragma::set(conn, "synchronous", &sqlite_synchronous("NORMAL")) {
         let mapped = sqlite_operation_error(path, "set synchronous=NORMAL", &error);
         if mapped.is_readonly_or_access_failure() {
             write_denied = true;
@@ -369,7 +367,7 @@ fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitErr
     }
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(super::errors::sqlite_store_error)?;
-    if first_read_is_denied_a_write(&connection) {
+    if first_read_is_denied_a_write(&connection)? {
         drop(connection);
         return open_observational(path);
     }
@@ -382,14 +380,20 @@ fn open_existing_with_currency(path: &Path) -> Result<OpenedConnection, OrbitErr
 
 /// Whether `connection`'s first read fails because SQLite may not write
 /// beside the database: the sidecars a WAL-mode read needs cannot be made,
-/// or the ones there cannot be initialized. Any other outcome, a busy
-/// database included, is left to the caller's own first query.
-fn first_read_is_denied_a_write(connection: &Connection) -> bool {
-    connection
-        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .is_err_and(|error| is_readonly_or_access_sqlite_error(&error))
+/// or the ones there cannot be initialized. A lock that outlasts the busy
+/// timeout fails the open here rather than waiting out the timeout again on
+/// the caller's first query; any other error is left to that query.
+fn first_read_is_denied_a_write(connection: &Connection) -> Result<bool, OrbitError> {
+    match connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+        row.get::<_, i64>(0)
+    }) {
+        Ok(_) => Ok(false),
+        Err(error) if is_readonly_or_access_sqlite_error(&error) => Ok(true),
+        Err(error) if is_lock_busy_sqlite_error(&error) => {
+            Err(super::errors::sqlite_store_error(error))
+        }
+        Err(_) => Ok(false),
+    }
 }
 
 /// [`open_existing_read_only`] for a named store: a database file that does
@@ -599,7 +603,7 @@ pub fn filesystem_is_read_only(path: &Path) -> Result<bool, OrbitError> {
         let error = std::io::Error::last_os_error();
         return Err(OrbitError::storage(
             StorageLayer::Store,
-            crate::fs::io::is_readonly_or_access_error(&error),
+            fs_io::is_readonly_or_access_error(&error),
             format!(
                 "cannot inspect SQLite filesystem for '{}': {error}",
                 path.to_string_lossy(),

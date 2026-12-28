@@ -13,7 +13,7 @@ Arguments:
 
 Options:
       --allow-non-loopback  Allow a bind address other hosts can reach
-      --role <ROLE>  Serve only one role's toolsets: operator, manager, resident, agent or reader
+      --role <ROLE>         Serve one role's toolsets: operator, manager, resident, agent or reader
       --toolset <TOOLSETS>  Also advertise these toolsets, beside the role's or default surface
   -h, --help                Print help (-h prints a summary)
 

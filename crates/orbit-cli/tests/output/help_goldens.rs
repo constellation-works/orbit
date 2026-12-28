@@ -64,6 +64,70 @@ fn search_reindex_rejects_query_filters_at_the_cli_boundary() {
     }
 }
 
+/// The goldens are piped, where clap strips every style, so color is forced
+/// here. The expected styles are read off each page's own `Options:` section.
+#[test]
+fn grouped_help_headings_and_names_are_styled_like_the_rest_of_the_page() {
+    let temp = tempdir().expect("tempdir");
+    let help = |args: &[&str], no_color: bool| {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("USERPROFILE", temp.path())
+            .env("TERM", "xterm")
+            .env("CLICOLOR_FORCE", "1")
+            .env_remove("NO_COLOR")
+            .args(args)
+            .arg("--help");
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let output = command.output().expect("run orbit");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("help is UTF-8")
+    };
+
+    for (args, title, name) in [
+        (&[][..], "Setup", "init"),
+        (&["run"][..], "Workflows", "auto"),
+        (&["task"][..], "Tasks", "add"),
+        (&["plugin"][..], "Install", "add"),
+    ] {
+        let page = help(args, false);
+        let (header, header_end) = page
+            .lines()
+            .find_map(|line| line.split_once("Options:"))
+            .expect("Options heading");
+        // The row is `  <literal>-h, --help<reset>  Print help`.
+        let (literal, literal_end) = page
+            .lines()
+            .find(|line| line.contains("Print help"))
+            .and_then(|line| line.trim_start().split_once("-h, --help"))
+            .and_then(|(start, rest)| Some((start, rest.split_once(' ')?.0)))
+            .expect("help flag row");
+        assert!(
+            !header.is_empty() && !literal.is_empty(),
+            "color was not forced:\n{page:?}"
+        );
+        for expected in [
+            format!("\n{header}{title}:{header_end}\n"),
+            format!("\n  {literal}{name}{literal_end}  "),
+        ] {
+            assert!(
+                page.contains(&expected),
+                "{args:?} lacks {expected:?}:\n{page:?}"
+            );
+        }
+
+        let plain = help(args, true);
+        assert!(!plain.contains('\u{1b}'), "{args:?}:\n{plain:?}");
+    }
+}
+
 fn collect_help_fixture_files(directory: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory)
         .unwrap_or_else(|err| panic!("list help fixtures {}: {err}", directory.display()))

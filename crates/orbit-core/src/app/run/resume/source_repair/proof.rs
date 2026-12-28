@@ -107,24 +107,14 @@ pub(crate) fn stopped_native_settlement_proof(
             .get("pr_open")
             .is_some_and(|pr| !pr.is_null())
     }) else {
-        // A completion rebase presupposes a publication. Losing its
-        // checkpoint must not downgrade settlement to a branch-name match.
+        // A completion rebase or base refresh presupposes a publication.
+        // Losing its checkpoint must not downgrade settlement to a branch-name match.
         if task::get_task_history(rt.stored(), &task.id)?
             .iter()
-            .any(|entry| {
-                entry.by == "system"
-                    && entry.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
-                    && entry
-                        .note
-                        .as_deref()
-                        .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                        .is_some_and(|note| {
-                            note["run_id"] == run_id && note["operation"] == "rebase"
-                        })
-            })
+            .any(|entry| completion_mutation_requires_publication_checkpoint(entry, run_id))
         {
             return Err(refuse(
-                "the completion rebase has no authenticated publication checkpoint. \
+                "the completion mutation has no authenticated publication checkpoint. \
                  Verify the exact head and its required checks before retrying settlement",
             ));
         }
@@ -134,8 +124,7 @@ pub(crate) fn stopped_native_settlement_proof(
     // publication and again when writing. Past claims do not change who
     // published the current native candidate.
     if !source.state.is_terminal()
-        || source.finished_at.is_none()
-        || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(&source)
         || state.run_id != run_id
         || state.job_id != source.job_id
     {
@@ -224,8 +213,7 @@ pub(crate) fn desktop_native_publication_proof(
     let source = show_job_run_observed(rt.stored(), run_id)?;
     if source.run_id != run_id
         || source.state != JobRunState::Success
-        || source.finished_at.is_none()
-        || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(&source)
         || source
             .executed_on
             .as_ref()
@@ -342,8 +330,7 @@ pub(super) fn authenticate_publication_chain_with(
                 && matches!(
                     &step.body,
                     JobV2StepBody::Target(t) if t.activity_name.as_deref() == Some("pr_open")
-                        && matches!(&t.spec, ActivityV2Spec::Deterministic(s)
-                            if s.action == "pr_open")
+                        && t.spec.deterministic_action() == Some("pr_open")
                 )
         });
         if !failed {
@@ -419,15 +406,8 @@ pub(super) fn authenticate_publication_chain_with(
     // recorded; any other move of the branch is still refused below.
     let single_source = [source_id.to_string()];
     let push_lineage = held_retry_lineage.unwrap_or(&single_source);
-    let loaded_history;
-    let history = match history {
-        Some(history) => history,
-        None => {
-            loaded_history = task::get_task_history(rt.stored(), task_id)?;
-            &loaded_history
-        }
-    };
-    let advanced = auto_fix_advanced_head(history, push_lineage, number, head);
+    let history = task::given_or_read_history(rt.stored(), task_id, history)?;
+    let advanced = auto_fix_advanced_head(&history, push_lineage, number, head)?;
     let head = advanced.as_str();
     // An incomplete before-landing review's failure handoff may have
     // pushed the reviewer's commit onto that head [ORB-25671]. Follow
@@ -518,7 +498,7 @@ pub(super) fn authenticate_publication_chain_with(
                     PublicationReads {
                         explicit: false,
                         held_retry_lineage,
-                        history: Some(history),
+                        history: Some(&history),
                         observational,
                     },
                 )?
@@ -615,6 +595,25 @@ pub(super) fn authenticate_publication_chain_with(
         completion_repair_tip,
         preserved_review_tip,
     })
+}
+
+fn completion_mutation_requires_publication_checkpoint(
+    entry: &TaskHistoryEntry,
+    run_id: &str,
+) -> bool {
+    entry.by == "system"
+        && entry.event == orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT
+        && entry
+            .note
+            .as_deref()
+            .and_then(|note| serde_json::from_str::<Value>(note).ok())
+            .is_some_and(|note| {
+                note["run_id"] == run_id
+                    && matches!(
+                        note["operation"].as_str(),
+                        Some("rebase" | "base_refresh_merge")
+                    )
+            })
 }
 
 /// Refuse unless a held completion retry's republication replaced exactly

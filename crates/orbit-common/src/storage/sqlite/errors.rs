@@ -3,12 +3,12 @@
 use std::io;
 use std::path::Path;
 
-use crate::{OrbitError, SqliteContention, StorageLayer};
+use crate::{OrbitError, SqliteContention, StorageLayer, fs};
 
 pub(super) fn sqlite_path_error(action: &str, path: &Path, error: io::Error) -> OrbitError {
     OrbitError::storage(
         StorageLayer::Store,
-        crate::fs::io::is_readonly_or_access_error(&error),
+        fs::io::is_readonly_or_access_error(&error),
         format!(
             "failed to {action} SQLite state '{}': {error}",
             path.display()

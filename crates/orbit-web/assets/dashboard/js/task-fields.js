@@ -1,6 +1,6 @@
 // Orbit dashboard task field editors, file and context rows, and complexity.
 
-import { captureWorkspaceVisit, el, openModalDialog, patchJson, copyText, copyWithFeedback, bindTaskLink, clockStamp, formatDateTime } from './common.js';
+import { captureWorkspaceVisit, el, openModalDialog, patchJson, copyText, copyWithFeedback, bindTaskLink, clockStamp, formatDateTime, writeFailureText } from './common.js';
 import { renderMarkdown, renderMarkdownInline } from './markdown.js';
 import { buildInlineFieldEditor } from './field-editor.js';
 import { onTaskRuntimeChange, taskContextContenders } from './task-runtime.js';
@@ -495,7 +495,7 @@ async function applyTaskComplexityChange(task, nextValue, context) {
     if (!visit.isCurrent()) return;
     taskState.complexityFeedback.set(taskDispatchIdentity(currentTask), {
       kind: "error",
-      text: `complexity update failed: ${error.message || String(error)}`,
+      text: writeFailureText(error, `complexity update failed: ${error.message || String(error)}`),
     });
     console.error(error);
   }

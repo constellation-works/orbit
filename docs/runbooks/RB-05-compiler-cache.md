@@ -8,7 +8,7 @@ tags: [operations, rust, cache, worktrees, sandbox, linux]
 paths: ["scripts/build/rustc-compiler-cache.sh", "scripts/build/compiler-cache.sh", "scripts/build/test-compiler-cache.sh", "scripts/build/test-compiler-cache-namespaces.sh", "scripts/build/bench-compiler-cache.sh", "scripts/dev/cross-revision-check.sh", "scripts/dev/test-cross-revision-check.sh", "scripts/ci/ci-workspace-cache.py", "scripts/ci/ci-rust-dependency-cache-key.py", "scripts/ci/test-ci-workspace-cache.py", ".cargo/config.toml", ".github/workflows/ci.yml"]
 related_features: [policy-sandbox, executors]
 related_artifacts: [ORB-11259, ORB-11755, ORB-11981]
-last_validated: 2026-11-12
+last_validated: 2026-12-24
 created_date: 2026-09-04
 ---
 
@@ -32,6 +32,7 @@ make compiler-cache-status
 - [When sccache is ineffective or slower](#when-sccache-is-ineffective-or-slower)
 - [What makes the cache miss](#what-makes-the-cache-miss)
 - [Measure the cache](#measure-the-cache)
+- [What host builds cost without the cache](#what-host-builds-cost-without-the-cache)
 - [Build on native Windows](#build-on-native-windows)
 - [Use a custom `CARGO_TARGET_DIR`](#use-a-custom-cargo_target_dir)
 - [Compare two revisions with the cache off](#compare-two-revisions-with-the-cache-off)
@@ -46,6 +47,13 @@ make compiler-cache-status
 
 The cache is **opt-in at the host**. The repository ships a rustc wrapper, `scripts/build/rustc-compiler-cache.sh`, that falls back to ordinary `rustc` whenever sccache is missing or the cache directory is not writable.
 
+Two rules decide where the cache applies:
+
+- **The cache is for worker sandboxes.** Every write-capable worker may write the whole folder `$HOME/.orbit/cache`. A build outside a sandbox therefore takes no compiled output from it: required validation, the post-sync check, the review gate's reruns and your own builds in a worktree run ordinary `rustc`. The wrapper recognises a sandbox by `$HOME/.orbit` being read-only.
+- **The program is the host's.** The wrapper takes `sccache` from `$CARGO_HOME/bin` (default `$HOME/.cargo/bin`), which workers may run and not write, or from `ORBIT_COMPILER_CACHE_BIN`. It never starts a program from `$HOME/.orbit/cache`, also not through a link, and does not search `PATH`. A worker's sandbox keeps `$HOME/.orbit/cache/bin` read-only.
+
+[What host builds cost without the cache](#what-host-builds-cost-without-the-cache) gives the measurement.
+
 It does **not** share `CARGO_TARGET_DIR`. Per-worktree test binaries and dirty-source fingerprints stay private.
 
 <a id="safety"></a>
@@ -54,7 +62,7 @@ It does **not** share `CARGO_TARGET_DIR`. Per-worktree test binaries and dirty-s
 
 - Do not enable a global host cache until `scripts/build/test-compiler-cache-namespaces.sh` passes on a host that can create Linux mount namespaces.
 - Do not point workers at one shared mutable Cargo target directory. That serializes `cargo` on `target/.cargo-lock`.
-- Do not install system packages unless the host has no other way to obtain `sccache`. `scripts/build/compiler-cache.sh setup --install` verifies the pinned SHA-256 digest before extracting a user-level binary into `$HOME/.orbit/cache/bin`.
+- Do not install system packages unless the host has no other way to obtain `sccache`. `scripts/build/compiler-cache.sh setup --install` verifies the pinned SHA-256 digest before extracting a user-level binary into `$CARGO_HOME/bin`.
 - Do not delete `$HOME/.orbit/cache/compiler` while workers are compiling.
 - Do not change live worker processes; new cargo invocations pick up the committed wrapper after the branch is present in their worktree.
 - Do not share one TCP sccache daemon across Linux mount namespaces that bind different sources at `/tmp/orbit-workspace`. That daemon compiles through the first namespace's mounts and the second fails with a missing rlib. The wrapper defaults prevent this (see [Daemon ownership](#daemon-ownership)).
@@ -64,6 +72,8 @@ It does **not** share `CARGO_TARGET_DIR`. Per-worktree test binaries and dirty-s
 ## Check that the cache works
 
 Treat the cache as effective only when `effective: enabled` and a subsequent `cargo` build reports sccache hits.
+
+Outside a worker's sandbox, status says `effective: off for builds started here` and tells under `worker sandboxes:` whether workers can use the cache. It asks no daemon there. With `ORBIT_COMPILER_CACHE=0`, status says `effective: disabled by ORBIT_COMPILER_CACHE=0` and asks no daemon either, inside or outside a sandbox. The steps below run inside a managed worker:
 
 1. Run `make compiler-cache-status`, the first command on this page, and look for `effective: enabled`.
 2. Run any cargo check, build or clippy.
@@ -110,18 +120,29 @@ Run setup host-side, outside a managed implementer sandbox: those workers must n
 
 ### What setup installs
 
-Setup creates `$HOME/.orbit/cache/compiler`. With `--install`, it fetches sccache `v0.17.0` and verifies the archive against its SHA-256 digest pinned in the script, using `sha256sum` or macOS `shasum`. Then it extracts only the expected binary into `$HOME/.orbit/cache/bin`.
+Setup creates `$HOME/.orbit/cache/compiler`. With `--install`, it fetches sccache `v0.17.0` and verifies the archive against its SHA-256 digest pinned in the script, using `sha256sum` or macOS `shasum`. Then it extracts only the expected binary into `$CARGO_HOME/bin`.
 
 - A mismatch fails without installing or replacing the binary.
 - The temporary download directory is removed on success or failure.
 - No apt packages.
-- The committed wrapper looks in `$HOME/.orbit/cache/bin` before `PATH`. The binary lives beside the cache data, not inside `SCCACHE_DIR`.
+- Setup refuses to install when `CARGO_HOME` lies in `$HOME/.orbit/cache`.
+
+### Replace a program from an earlier setup
+
+Earlier versions installed the program into `$HOME/.orbit/cache/bin`. This version no longer uses it, and setup and status name it when it is still there. An older checkout or worktree still uses it, and the workers' shared outputs, until you refresh that checkout. Do not move the program to the new place: install a verified copy, then delete the old one.
+
+```bash
+scripts/build/compiler-cache.sh setup --install
+rm "$HOME/.orbit/cache/bin/sccache"
+```
+
+Until then workers build with ordinary `rustc`.
 
 <a id="sandbox"></a>
 
 ### Check the sandbox grant
 
-Protected-path rules stay enforced: workspace `.orbit/**` (except the existing auto_tasks/routines/config/resources exceptions), `**/.env`, and dotenv globs. The cache grant is the host global `cache/` directory, not a workspace `.orbit/state` path and not a shared target dir.
+Protected-path rules stay enforced: workspace `.orbit/**` (except the existing auto_tasks/routines/config/resources exceptions), `**/.env`, and dotenv globs. The cache grant is the host global `cache/` directory without its `bin` folder, not a workspace `.orbit/state` path and not a shared target dir. Orbit creates `cache/bin` before a worker starts, so that the rule has a folder to protect. When `bin` is a link or a file, Orbit leaves out the whole grant and logs a warning; the worker then builds with ordinary `rustc`.
 
 Verify a Linux implementer profile can write the cache without widening reviewer. The workspace-relative fsProfile rules are unchanged, which `orbit doctor fs-access` shows (both report `modify: denied`):
 
@@ -148,7 +169,7 @@ When the cache is disabled, the namespace script prints one line and exits 0 bef
 test-compiler-cache-namespaces: not applicable: host compiler cache is disabled (...)
 ```
 
-The reason is `ORBIT_COMPILER_CACHE=0`, no sccache binary, or an unwritable `SCCACHE_DIR`. **That line is not a validation gap.** No compile on that host uses the shared cache, so there is no namespace hazard to test.
+The reason is `ORBIT_COMPILER_CACHE=0`, no usable sccache binary, or an unwritable `SCCACHE_DIR`. **That line is not a validation gap.** No compile on that host uses the shared cache, so there is no namespace hazard to test.
 
 It does not fail under `ORBIT_COMPILER_CACHE_REQUIRE_NS=1` either; the regression applies once the cache is enabled. With the cache enabled and namespaces unavailable, the script still prints `skip:`, or fails under `REQUIRE_NS=1`. A `skip:` line is not a pass.
 
@@ -223,10 +244,11 @@ Other optional host overrides also need their names in `[execution.env].pass` an
 | --- | --- |
 | `SCCACHE_DIR` | `$HOME/.orbit/cache/compiler` |
 | `SCCACHE_CACHE_SIZE` | `5G` (sccache LRU) |
-| `ORBIT_COMPILER_CACHE_BIN` | `$HOME/.orbit/cache/bin/sccache`, else `sccache` on `PATH` |
+| `ORBIT_COMPILER_CACHE_BIN` | `$CARGO_HOME/bin/sccache`. A path in `$HOME/.orbit/cache` is refused |
 | `ORBIT_COMPILER_CACHE=0` | Force ordinary rustc when admitted to the worker environment |
+| `ORBIT_COMPILER_CACHE=1` | Outside a sandbox: use the cache in `SCCACHE_DIR`, which must be set and lie outside `$HOME/.orbit/cache`. For measurements, with a folder and a daemon you remove afterwards |
 | `SCCACHE_CLIENT_SIDE` | Wrapper default `1`: compile in the rustc client; daemon is cache storage only |
-| `SCCACHE_SERVER_UDS` | Wrapper default `/tmp/orbit-sccache.sock` (private per Linux sandbox `/tmp`) |
+| `SCCACHE_SERVER_UDS` | Wrapper default `/tmp/orbit-sccache.sock` in a sandbox (private per Linux sandbox `/tmp`); `$SCCACHE_DIR/sccache.sock` outside |
 | `SCCACHE_SERVER_PORT` | Unset. Setting it disables the default UDS and uses TCP on the shared net |
 | `SCCACHE_BASEDIRS` | For the pinned sccache `v0.17.0`, inert for rustc. Rust path normalization comes from the wrapper's `STABLE_SRC`/`STABLE_TGT` argv/env rewrite and rustc cwd chdir when Linux Bubblewrap stable mounts alias the checkout |
 | `CARGO_INCREMENTAL=0` | Required for cacheable rustc; sccache `cannot_cache` incremental invocations |
@@ -236,15 +258,15 @@ Other optional host overrides also need their names in `[execution.env].pass` an
 
 ## Remove the cache
 
-Removal deletes `$HOME/.orbit/cache/compiler` only, leaving the binary in `$HOME/.orbit/cache/bin` and any `sccache` on `PATH`. Do not run it while workers are compiling.
+Removal deletes `$HOME/.orbit/cache/compiler` only, leaving the binary in `$CARGO_HOME/bin`. Do not run it while workers are compiling.
 
 ```bash
 scripts/build/compiler-cache.sh remove --yes
 ```
 
-If either binary remains, the wrapper can recreate a writable cache directory on its next invocation. Removing only the cache data is a reset, not a durable opt-out.
+While the binary remains, the wrapper in a worker recreates a writable cache directory on its next invocation. Removing only the cache data is a reset, not a durable opt-out.
 
-To keep caching disabled, use the [permission opt-out](#turn-it-off-by-permission). Or remove the installed binary, any `ORBIT_COMPILER_CACHE_BIN` override, and every `sccache` reachable on workers' `PATH`.
+To keep caching disabled, use the [permission opt-out](#turn-it-off-by-permission). Or remove the installed binary and any `ORBIT_COMPILER_CACHE_BIN` override.
 
 ## When sccache is ineffective or slower
 
@@ -365,6 +387,19 @@ The same-path pair runs sequentially in one checkout with identical `CARGO_TARGE
 The unnormalized pair retains distinct source and target paths as a miss control; only the stable-mount namespace checks demonstrate cross-worktree normalization. No workers share a mutable target directory.
 
 Nested implementer sandboxes cannot create a second user namespace; the bench's skip there is not a pass. Re-run the namespace script on the host.
+
+## What host builds cost without the cache
+
+Nothing measurable for a new worktree. On a 32-core Linux host, 2026-12-24, sccache 0.17.0, four cold runs of `cargo test -p orbit-cli --no-run` one after the other, each with an empty target directory of its own and a private cache:
+
+| Run | Checkout | Cache | Seconds | One-minute load before and after |
+| --- | --- | --- | --- | --- |
+| 1 | a | off | 289 | 15, 17 |
+| 2 | a | on, empty | 225 | 17, 16 |
+| 3 | b | on, filled by run 2 | 230 | 16, 13 |
+| 4 | b | off | 225 | 13, 7 |
+
+Runs 2 and 3 together had 0 cache hits in 624 cacheable compiles. The paths of the checkout and its target are part of the key, and only a sandbox has the stable mounts that make them equal. The host was shared, so the times carry its load. A rebuild at the same paths after emptying the target was not measured.
 
 <a id="windows"></a>
 
@@ -546,18 +581,19 @@ Hosted CI keeps no compiler-object cache. Its Rust build caches are `Swatinem/ru
 | Object | Owner | Path |
 | --- | --- | --- |
 | Host cache seam | Orbit global registry (`~/.orbit`), language-neutral | `$HOME/.orbit/cache/` |
-| Rust compiler cache | Operator opt-in via sccache | `$HOME/.orbit/cache/compiler/` |
+| Rust compiler cache, for worker sandboxes | Operator opt-in via sccache | `$HOME/.orbit/cache/compiler/` |
+| sccache program | Operator; workers run it and cannot write it | `$CARGO_HOME/bin/sccache` |
 | Rust CodeQL extractor toolchain and slots | `scripts/codeql-rust-local.sh` ([runbook](RB-04-codeql-local.md#host-toolchain-cache)) | `$HOME/.orbit/cache/codeql-rust-local/` |
 | rustc wrapper | Repository | `scripts/build/rustc-compiler-cache.sh` |
 | Cargo hook | Repository | `.cargo/config.toml` (`build.rustc-wrapper`); native Windows [overrides it off](#windows) |
 | Per-worktree build output | Each managed worktree | `$CARGO_TARGET_DIR` or `<worktree>/target/` |
 | Configured host validation output | Primary repository, keyed by canonical source checkout | `.orbit/state/host-validation-targets/<source-path-sha256>/` |
 
-Unavailable cache (missing binary, unwritable directory, `ORBIT_COMPILER_CACHE=0`) execs `rustc` with the original argv. Compilation stays correct; it is just uncached.
+Unavailable cache (missing binary, unwritable directory, a build outside a sandbox, `ORBIT_COMPILER_CACHE=0`) execs `rustc` with the original argv. Compilation stays correct; it is just uncached.
 
 ### How Linux sandboxes mount the checkout and target
 
-Linux implementer sandboxes grant `$HOME/.orbit/cache` as a narrow extra write root. For a managed worktree whose activity cwd lies within a writable policy root, Bubblewrap binds that cwd at `/tmp/orbit-workspace`. This condition selects the workspace alias only.
+Linux implementer sandboxes grant `$HOME/.orbit/cache` as a narrow extra write root and mount its `bin` folder read-only. For a managed worktree whose activity cwd lies within a writable policy root, Bubblewrap binds that cwd at `/tmp/orbit-workspace`. This condition selects the workspace alias only.
 
 The build alias is independent. Bubblewrap binds `<cwd>/target` at `/tmp/orbit-build` only when the resolved policy also grants write access to `<cwd>/target` and the target is a real directory.
 

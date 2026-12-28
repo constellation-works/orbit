@@ -31,6 +31,12 @@ impl TaskValues<'_> {
             Placeholder::TaskId => task.id.clone(),
             Placeholder::Title => task.title.trim().to_string(),
             Placeholder::Type => conventional_commit_type(task.task_type).to_string(),
+            // A task held for a person keeps its own text off the forge.
+            Placeholder::Description | Placeholder::AcceptanceCriteria
+                if self.pr_config.conventions.withholds_task_text(&task.tags) =>
+            {
+                String::new()
+            }
             Placeholder::Description => task.description.clone(),
             Placeholder::AcceptanceCriteria => {
                 render_acceptance_criteria(&task.acceptance_criteria)

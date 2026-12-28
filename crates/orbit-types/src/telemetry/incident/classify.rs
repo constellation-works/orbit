@@ -99,6 +99,19 @@ const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permiss
 /// diagnostic or another failure's text does not make that failure a denial.
 const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refused:";
 
+/// Wire prefixes of the documented `orbit.attention` authority and scope
+/// refusals in `orbit-common` (`attention_candidate_read_refusal`,
+/// `attention_scope_refusal`, and `attention_wait_grant_refusal`), which render
+/// via `OrbitError::RemoteTool` as `remote tool failed (<code>): {message}`.
+/// Match only at the start of the failure text (past dispatch wrappers): a
+/// refusal quoted inside another failure's message or `stderr tail:` does not
+/// make that failure a denial.
+const ATTENTION_WIRE_REFUSAL_PREFIXES: &[&str] = &[
+    "remote tool failed (candidate_read_not_permitted):",
+    "remote tool failed (scope_not_permitted):",
+    "remote tool failed (wait_grant_not_permitted):",
+];
+
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
 const COMPLETION_DEADLINE_REASON: &str =
@@ -185,6 +198,7 @@ pub fn classify_failure(
     }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
         || is_destination_capability_refusal(&message)
+        || is_attention_wire_refusal(&message)
     {
         return FailureClass::Denied;
     }
@@ -217,6 +231,28 @@ fn is_destination_capability_refusal(message: &str) -> bool {
         let Some(tail) =
             strip_dispatch_wrapper(rest).or_else(|| strip_action_refusal_wrapper(rest))
         else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when the failure is a documented `orbit.attention` authority or scope
+/// refusal as the primary error: it begins with
+/// `remote tool failed (<code>):` for one of the three `*_not_permitted` wire
+/// codes after stripping dispatch wrappers (`execution failed: `,
+/// `v2 job dispatch: `, and `deterministic action <name> failed: `), so a
+/// refusal quoted inside another failure's text does not match.
+fn is_attention_wire_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if ATTENTION_WIRE_REFUSAL_PREFIXES
+            .iter()
+            .any(|prefix| rest.starts_with(prefix))
+        {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
             return false;
         };
         rest = tail.trim_start();
@@ -436,10 +472,40 @@ fn is_delivery_outcome(message: &str) -> bool {
             .iter()
             .any(|marker| tail.contains(marker))
         }
+        // [ORB-41750] A completion.hold rule stopped the owner landing
+        // (`delivery_completion_held`, ORB-40893): the task stays in review
+        // for a person instead of failing. The hold was first rendered as
+        // `handoff_land: held for review: <hold>; the owner's landing
+        // stopped before merging anything, so the candidate stays in
+        // review for a person`; ORB-41828 shortened the reason to
+        // `handoff_land: the owner's landing stopped before merging, held
+        // for review by rule <rule>`. Accept either complete rendering
+        // (past the anchored refusal only), so a suffixless held-for-review
+        // mention, or a copy quoted inside another failure, stays
+        // unexpected.
+        fn is_completion_held(reason: &str) -> bool {
+            const HELD_FOR_REVIEW_PREFIX: &str = "handoff_land: held for review: ";
+            const OWNER_LANDING_HOLD_SUFFIX: &str = "; the owner's landing stopped before \
+                 merging anything, so the candidate stays in review for a person";
+            const SHORTENED_HELD_PREFIX: &str = concat!(
+                "handoff_land: the owner's landing stopped before merging, held for review ",
+                "by rule ",
+            );
+            let reason = reason.trim_end();
+            if let Some(hold) = reason.strip_prefix(HELD_FOR_REVIEW_PREFIX) {
+                return hold
+                    .strip_suffix(OWNER_LANDING_HOLD_SUFFIX)
+                    .is_some_and(|detail| !detail.trim().is_empty());
+            }
+            reason
+                .strip_prefix(SHORTENED_HELD_PREFIX)
+                .is_some_and(|rule| !rule.trim().is_empty())
+        }
         let is_required_check = reason.starts_with("handoff_land: pull request #")
             && reason.contains("cannot be merged (status check")
             && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
-        return is_required_check
+        return is_completion_held(reason)
+            || is_required_check
             || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
     let Some(reason) = refusal(message, "pr_complete") else {

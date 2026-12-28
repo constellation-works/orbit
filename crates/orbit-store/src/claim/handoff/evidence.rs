@@ -12,6 +12,8 @@ use super::TaskCoordination;
 use super::review::known_red_validation;
 use crate::claim::lifecycle::invalid;
 use crate::contract::*;
+use crate::driver::file::task_bundle::artifact_blob;
+use crate::repository::task_bundle;
 
 #[derive(serde::Deserialize)]
 struct NoDiffVerifierReport {
@@ -58,11 +60,7 @@ impl TaskCoordination {
             .boundary
             .bundle_path(task_id)?
             .join(orbit_types::task::TASK_ARTIFACTS_DIR_NAME);
-        let Some(bytes) =
-            crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
-                &artifacts_root,
-                &file.blob,
-            )?
+        let Some(bytes) = artifact_blob::read_contained_artifact_blob(&artifacts_root, &file.blob)?
         else {
             return Err(OrbitError::Io(format!(
                 "artifact blob '{}' is missing",
@@ -255,9 +253,9 @@ impl TaskCoordination {
                 .comments
                 .iter()
                 .cloned()
-                .map(crate::repository::task_bundle::task_comment_from_row)
+                .map(task_bundle::task_comment_from_row)
                 .collect::<Vec<_>>();
-            let task = crate::repository::task_bundle::task_from_bundle(bundle);
+            let task = task_bundle::task_from_bundle(bundle);
             if proof.schema_version != 1
                 || proof.task_id != handoff.task_id
                 || proof.covering_task_id != handoff.task_id

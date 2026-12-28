@@ -29,6 +29,10 @@ pub const FINAL_RECOVERY_CREWS_CONFIG_KEY: &str = "workflow.purpose_crews.final_
 /// as a task comment, so an unbounded rationale is refused rather than stored.
 pub const MAX_DECISION_TEXT_CHARS: usize = 8_000;
 
+/// What a person is asked when final recovery gave no usable answer.
+pub const LOOK_AT_THE_RUN: &str =
+    "Look at the stopped run, then decide whether the task should be tried again.";
+
 /// Longest `fault_evidence` kept; a longer one is cut at a character
 /// boundary and marked.
 pub const MAX_FAULT_EVIDENCE_CHARS: usize = 500;
@@ -305,10 +309,10 @@ impl FinalRecoveryDecision {
     fn malformed_escalation(error: &str) -> Self {
         Self::Escalate {
             diagnosis: format!("final recovery returned a malformed decision: {error}"),
-            human_action: "Inspect the failed run and its final-recovery output, then move the \
-                           task by hand."
-                .to_string(),
-            summary: None,
+            human_action: LOOK_AT_THE_RUN.to_string(),
+            summary: Some(
+                "The run stopped, and Orbit's own look at it gave no usable answer.".to_string(),
+            ),
             act: Some(FinalRecoveryAct::Reversible),
         }
     }

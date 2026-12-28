@@ -264,8 +264,8 @@ fn claimed_leaf_review_escalation_requeues_onto_a_new_claim() {
         .as_array()
         .unwrap_or_else(|| panic!("task show has no open decisions: {shown}"))
         .iter()
-        .find_map(|decision| decision["human_action"].as_str())
-        .unwrap_or_else(|| panic!("no human_action on a decision request: {shown}"))
+        .find_map(|decision| decision["operator_detail"].as_str())
+        .unwrap_or_else(|| panic!("no operator_detail on a decision request: {shown}"))
         .to_string();
     // [ORB-16727] The reviewed revision named an owner review-reset and a
     // follower `job resume`, whose new run had no claim and was refused by

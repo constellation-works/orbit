@@ -897,3 +897,42 @@ fn a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home
     assert_eq!(fx.run_state(&run), "cancelled");
     assert_eq!(pilot_runs(&fx), 1);
 }
+
+/// A brokered resident cycle holding `jobs` cannot invoke a pipeline with
+/// `default_input: true`: the broker applies the `orbit.routine.control` input
+/// floor before the tool host runs, admitting no run and taking no action key.
+#[cfg(unix)]
+#[test]
+fn a_resident_pipeline_invoke_with_default_input_is_refused() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_resident_pipeline_invoke_with_default_input_is_refused",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let task = blocked_task(&fx, "Default input refusal");
+    let mandate = fx.mandate(&task);
+    fx.grant(&mandate, &["jobs"]);
+    let cycle = fx.cycle_run(&mandate, "resident-default-input-refused");
+    fx.begin_cycle(&cycle, Utc::now());
+
+    let error = fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        fx.agent_call(
+            "orbit.pipeline.invoke",
+            json!({
+                "job_name": "task_pilot_pipeline",
+                "default_input": true,
+                "workspace": home_id,
+            }),
+        )
+        .unwrap_err()
+    });
+    assert!(error.contains("capability denied"), "{error}");
+    assert!(error.contains("orbit.routine.control"), "{error}");
+    assert_eq!(pilot_runs(&fx), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a floor-refused invoke takes no action key"
+    );
+}

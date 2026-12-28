@@ -71,6 +71,16 @@ pub mod recovery_authority {
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
+    use crate::driver::file::task_bundle;
+    use crate::driver::file::task_bundle::bundle_io::{
+        jsonl_append_fault, pending_drop_fault, pending_finish_checkpoint,
+    };
+    use crate::repository::job_run;
+    use crate::repository::retention::RETENTION_PAYLOAD_SCANS;
+    use crate::repository::task_bundle::{
+        CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS, LISTING_BUNDLE_READS,
+    };
+
     pub use crate::boundary::task_write_hold_hook::with_task_commit_write_hold;
     pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
@@ -133,70 +143,66 @@ pub mod test_support {
                     cell.set(cell.get().saturating_add(delta));
                 }
             }
-            crate::repository::task_bundle::CANONICAL_BUNDLE_READS
-                .with(|cell| add(cell, self.canonical_bundle_reads));
-            crate::repository::task_bundle::LIGHTWEIGHT_BUNDLE_READS
-                .with(|cell| add(cell, self.lightweight_bundle_reads));
-            crate::repository::task_bundle::LISTING_BUNDLE_READS
-                .with(|cell| add(cell, self.listing_bundle_reads));
-            crate::repository::job_run::add_job_run_diagnostic_deltas(
+            CANONICAL_BUNDLE_READS.with(|cell| add(cell, self.canonical_bundle_reads));
+            LIGHTWEIGHT_BUNDLE_READS.with(|cell| add(cell, self.lightweight_bundle_reads));
+            LISTING_BUNDLE_READS.with(|cell| add(cell, self.listing_bundle_reads));
+            job_run::add_job_run_diagnostic_deltas(
                 self.job_run_full_step_reads,
                 self.job_run_rows_hydrated,
             );
-            crate::repository::retention::RETENTION_PAYLOAD_SCANS
-                .with(|cell| add(cell, self.retention_payload_scans));
+            RETENTION_PAYLOAD_SCANS.with(|cell| add(cell, self.retention_payload_scans));
         }
     }
 
     /// Target path used to lock a task bundle directory.
     pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
-        crate::driver::file::task_bundle::bundle_lock_target(bundle_dir)
+        task_bundle::bundle_lock_target(bundle_dir)
     }
 
     /// Canonical (artifact-hashing) task-bundle reads on this thread.
     pub fn canonical_bundle_reads() -> u64 {
-        crate::repository::task_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
+        CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Lightweight task-bundle reads on this thread, listing or by id.
     pub fn lightweight_bundle_reads() -> u64 {
-        crate::repository::task_bundle::LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
+        LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Listing-path task-bundle reads on this thread.
     pub fn listing_bundle_reads() -> u64 {
-        crate::repository::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
+        LISTING_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Full job-run step hydrations (`read_steps` / `read_steps_for_runs`) on
     /// this thread.
     pub fn job_run_full_step_reads() -> u64 {
-        crate::repository::job_run::job_run_full_step_reads()
+        job_run::job_run_full_step_reads()
     }
 
     /// `JobRun` rows decoded on this thread.
     pub fn job_run_rows_hydrated() -> u64 {
-        crate::repository::job_run::job_run_rows_hydrated()
+        job_run::job_run_rows_hydrated()
     }
 
     /// Retention payload-measuring queries (size sums over a partition or
     /// the host store, page accounting by object) on this thread.
     pub fn retention_payload_scans() -> u64 {
-        crate::repository::retention::RETENTION_PAYLOAD_SCANS.with(std::cell::Cell::get)
+        RETENTION_PAYLOAD_SCANS.with(std::cell::Cell::get)
     }
 
     /// Arm the next JSONL append targeting `path` to fail right after
     /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
     /// uncommitted replacement row first.
     pub fn fail_next_jsonl_append_after_repair(path: std::path::PathBuf, partial_bytes: usize) {
-        crate::driver::file::task_bundle::bundle_io::jsonl_append_fault::set(path, partial_bytes);
+        jsonl_append_fault::set(path, partial_bytes);
     }
 
     /// Arm the next `PendingWriteGuard` drop on `bundle_dir` to skip abort
     /// recovery, simulating a process crash that leaves `.pending-write.yaml`
     /// on disk.
     pub fn abandon_next_pending_write(bundle_dir: std::path::PathBuf) {
-        crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
+        pending_drop_fault::set_abandon(bundle_dir);
     }
 
     /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
@@ -224,9 +230,7 @@ pub mod test_support {
         bundle_dir: std::path::PathBuf,
         hook: impl FnOnce() + 'static,
     ) {
-        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
-            bundle_dir, hook,
-        );
+        pending_finish_checkpoint::set(bundle_dir, hook);
     }
 
     /// Run `operation` with the next initial-artifact blob write during task

@@ -208,8 +208,10 @@ impl PullDrain<'_> {
     /// delivered like any other. Delivery reconciles against the owner's
     /// receipt: a claim the owner has already ended closes the record
     /// obsolete, and settling it fails the never-launched leaf so nothing can
-    /// start it. A claim the owner still holds keeps the settlement pending
-    /// (an operator revokes or recovers it on the owner to release the slot).
+    /// start it. A claim the owner still holds with no run bound refuses a
+    /// settlement naming the leaf, so the peer sends it again without a run;
+    /// one refused both ways stays pending (an operator revokes or recovers
+    /// the claim on the owner to release the slot).
     /// The refusal is returned either way, so this pass admits nothing
     /// further against an owner that is refusing.
     pub(super) fn close_refused_bind(

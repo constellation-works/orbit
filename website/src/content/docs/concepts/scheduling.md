@@ -53,7 +53,7 @@ A routine says **which job fires, and when**. It is one YAML file under
 
 ```yaml
 schemaVersion: 1
-name: ci_failure_sweep_myrepo
+name: ci-failure-sweep-myrepo
 enabled: true
 trigger:
   cron: "5 * * * *"
@@ -99,7 +99,8 @@ which the seeded task-pilot routine uses), when deliveries land on a branch
 | Enabled | `worktree-gc`, `task-pilot` |
 | Disabled | `act-council`, `ci-failure-sweep`, `dependabot-alert-sweep`, `resident-cycle`, `store-gc`, `task-publication` |
 
-A workspace initialized earlier keeps the `enabled` values it already has.
+Each seeded name ends in `-<workspace>`, such as `worktree-gc-myrepo`. A
+workspace initialized earlier keeps the `enabled` values it already has.
 
 ## Auto-task
 
@@ -158,10 +159,20 @@ overridden time keeps the override without another ship. See the
 
 Scheduling changes when work starts, not what it may do.
 
-- **It doesn't complete tasks.** Moving a task out of `review` takes
+- **It doesn't authorize completion.** A shipped task waits in `review` unless
+  you allow more:
   [`--complete`](/getting-started/workflows/#completing-work-with---complete)
-  on a run you start, or the owner's `workflow.distributed_completion = "done"`
-  policy for distributed handoffs.
-- **It doesn't approve `proposed` tasks,** with one exception you opt into:
-  the CI failure sweep routine, once enabled, promotes the repair tasks it
-  files after its pilot validates them.
+  on a run you start, `workflow.standing_drain.complete`, the owner's
+  `workflow.distributed_completion = "done"` policy for distributed handoffs,
+  or a resident you granted the
+  [`merge`](/reference/resident-authority/#rights) or
+  [`accept_shortfall`](/reference/resident-authority/#rights) right.
+  A tick does record a merge you make yourself: it marks a task `done` once its
+  delivery pull request is merged and nothing else holds it. A pull request you
+  opened by hand counts only after you
+  [link it](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened).
+- **It doesn't approve `proposed` tasks unless you opt in.** An enabled CI
+  failure sweep routine promotes the repair tasks it files after its pilot
+  validates them. The [standing drain](/how-to/standing-drain/) with
+  `workflow.standing_drain.approve_proposed`, and a resident you granted the
+  [`promote` right](/reference/resident-authority/#rights), can approve others.

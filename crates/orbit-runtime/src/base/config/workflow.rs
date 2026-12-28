@@ -1,6 +1,7 @@
 //! Workflow, validation, and operation configuration.
 
 use crate::base::Base;
+use crate::base::config::unlocked::UnlockedContextPaths;
 
 impl Base {
     pub fn pr_config(&self) -> &orbit_engine::PrConfig {
@@ -111,7 +112,7 @@ impl Base {
 
     /// `workflow.unlocked_context_paths` as admitted: the declared context
     /// a task's lock surface leaves out.
-    pub fn unlocked_context_paths(&self) -> &crate::base::config::unlocked::UnlockedContextPaths {
+    pub fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
         self.settings().unlocked_context_paths()
     }
 
@@ -119,6 +120,12 @@ impl Base {
     /// overlap is shared rather than blocking.
     pub fn footprint_lock_modes(&self) -> &orbit_common::fs::lock_mode::FootprintLockModes {
         self.settings().footprint_lock_modes()
+    }
+
+    /// `workflow.approval_hold_tags` as admitted: normalized tags whose
+    /// proposals no automatic promotion authority approves.
+    pub fn approval_hold_tags(&self) -> &[String] {
+        self.settings().approval_hold_tags()
     }
 
     /// `workflow.light_delivery_paths`: the paths a candidate may change

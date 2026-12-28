@@ -19,6 +19,8 @@ use orbit_registry::workspace_registry::{load_registry_from_read_only, registry_
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::registry_runtime::RegisteredRuntimeFactory;
+
 /// Where a call that addresses one task by id goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskIdRoute {
@@ -417,17 +419,13 @@ pub fn resolve_acts_host_workspace(
                 .into(),
         ));
     };
-    let selected = crate::registry_runtime::RegisteredRuntimeFactory::resolve_workspace_selector(
-        env,
-        global_root,
-        selector,
-    )
-    .map_err(|error| {
-        OrbitError::InvalidInput(format!(
-            "`acts.host_workspace` ('{selector}') does not resolve to an active local \
+    let selected = RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)
+        .map_err(|error| {
+            OrbitError::InvalidInput(format!(
+                "`acts.host_workspace` ('{selector}') does not resolve to an active local \
                  workspace on this host: {error}"
-        ))
-    })?;
+            ))
+        })?;
     if !checkout_owned_by_local_host(global_root, &selected)? {
         return Err(OrbitError::InvalidInput(format!(
             "`acts.host_workspace` ('{selector}') must name a workspace this machine owns, not a \

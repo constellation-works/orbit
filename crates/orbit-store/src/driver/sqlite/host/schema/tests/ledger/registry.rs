@@ -5,6 +5,8 @@ use std::path::Path;
 use crate::driver::sqlite::host::ledger::STORE_DATABASE;
 use crate::driver::sqlite::host::ledger::run_store_migrations;
 use crate::driver::sqlite::host::schema::MIGRATIONS;
+use crate::driver::sqlite::task_index::ledger::REGISTRY_DATABASE;
+use crate::driver::sqlite::task_index::schema;
 
 /// v36 attributes a legacy invocation only when exactly one workspace ever
 /// held its run id; a colliding or orphaned run id leaves it unattributed so
@@ -111,8 +113,8 @@ fn store_schema_prefix_goldens() {
 fn task_registry_schema_prefix_goldens() {
     check_schema_prefix_goldens(
         "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
-        &crate::driver::sqlite::task_index::ledger::REGISTRY_DATABASE,
-        crate::driver::sqlite::task_index::schema::MIGRATIONS,
+        &REGISTRY_DATABASE,
+        schema::MIGRATIONS,
         "src/driver/sqlite/task_index/schema/tests/registry_schema.golden",
     );
 }

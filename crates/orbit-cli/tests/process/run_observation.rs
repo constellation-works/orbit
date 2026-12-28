@@ -40,6 +40,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::child_guard::ChildGuard;
 use crate::{fixture_crew, git_repo};
 
 macro_rules! contract {
@@ -86,6 +88,33 @@ started_at, finished_at, duration_ms, error_code, error_message) \
 VALUES (?1, ?2, 0, ?3, ?4, 'failed', ?5, ?6, ?7, ?8, ?9)";
 
 type ContractRow = (&'static str, fn(&Fixture));
+
+/// Conditional rows award execution credit only after their assertions run:
+/// `Passed` records `qa-scenario-pass`, `Deferred` withholds credit without
+/// emitting a second line after a sanctioned sandbox deferral notice was
+/// already printed, and `Unavailable` writes a visible `test-note:` naming the
+/// missing prerequisite (not collected as a `SKIP:` notice that blocks
+/// sandbox deferral handoffs) and earns no credit.
+enum RowOutcome {
+    Passed,
+    Deferred,
+    Unavailable(String),
+}
+
+impl RowOutcome {
+    fn report(self, name: &str) {
+        match self {
+            Self::Passed => orbit_common::test_env::record_scenario_pass(name),
+            Self::Deferred => {}
+            Self::Unavailable(reason) => {
+                writeln!(std::io::stderr(), "test-note: {name}: {reason}")
+                    .expect("unavailable row");
+            }
+        }
+    }
+}
+
+type OutcomeRow = (&'static str, fn(&Fixture) -> RowOutcome);
 
 struct CalmHost;
 
@@ -653,6 +682,15 @@ fn run_rows(rows: &[ContractRow]) {
         tracing::info!(case = name, "CLI contract row");
         check(&Fixture::init());
         orbit_common::test_env::record_scenario_pass(name);
+    }
+}
+
+/// Like [`run_rows`], for rows that need a host prerequisite: a row reports
+/// `Unavailable` instead of returning silently, so it earns no pass marker.
+fn run_outcome_rows(rows: &[OutcomeRow]) {
+    for (name, check) in rows {
+        tracing::info!(case = name, "CLI contract row");
+        check(&Fixture::init()).report(name);
     }
 }
 
@@ -1520,7 +1558,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
-    let mut launcher = crate::child_guard::ChildGuard::new(cmd.spawn().unwrap());
+    let mut launcher = ChildGuard::new(cmd.spawn().unwrap());
     let log_text = || fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(30);
     let (rid, wpid) = loop {

@@ -20,9 +20,11 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRATCH = Path(os.environ.get("ORBIT_SCRATCH_DIR", REPO_ROOT / ".orbit/tmp"))
 
 # The script runs only on Linux, where it relies on util-linux flock(1), GNU
 # mv -T and GNU nproc. The cases stub uname to Linux, so another host must also
@@ -290,8 +292,7 @@ def stop_group(leader, anchor):
 
 class LocalCodeqlTests(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="codeql-local-test.", dir=SCRATCH)
+        self.temporary = tempfile.TemporaryDirectory(prefix="codeql-local-test.", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
         self.repo = self.root / "checkout with spaces"

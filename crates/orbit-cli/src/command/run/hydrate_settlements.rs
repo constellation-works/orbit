@@ -59,8 +59,7 @@ pub struct RunHydrateSettlementsArgs {
     #[arg(long)]
     pub since: Option<String>,
 
-    /// Also observe claims that already hold evidence, to confirm it or
-    /// report a conflict
+    /// Also observe claims with evidence, to confirm it or report a conflict
     #[arg(long)]
     pub recheck: bool,
 
@@ -110,7 +109,7 @@ impl RunHydrateSettlementsArgs {
         ])
         .empty_message("no settled claims selected");
         for row in &report.rows {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             table.add_row(vec![
                 Cell::new(&row.task_id),
                 Cell::new(&row.machine_id),

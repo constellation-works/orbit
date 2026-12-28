@@ -1,6 +1,7 @@
 //! Cancelled and timed-out jobs rerun from the conclusion when the log is unreadable.
 
 use super::*;
+use crate::pr_landing::auto_fix;
 
 const AWAIT_CANCELLED: &str = "\
 lint\tWait\tci-await: test concluded cancelled: https://github.com/orbit/test/actions/runs/700
@@ -33,7 +34,9 @@ fn complete_auto_fix(fx: &Fixture, host: &DeliveryHost) -> Res<Value> {
 
 fn assert_no_auto_fix(host: &DeliveryHost) {
     assert!(
-        pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty(),
+        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+            .unwrap()
+            .is_empty(),
         "a transient cancellation spends no auto-fix attempt: {:?}",
         host.history(TASK_ID)
     );
@@ -137,7 +140,12 @@ fn mixed_failure_and_cancelled_job_is_not_transient() {
                 "{error}"
             );
             assert!(fx.forge_lines("retry-sends").is_empty());
-            assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+            assert_eq!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }
@@ -153,7 +161,7 @@ fn exhausted_cancel_budget_names_the_jobs_and_skips_auto_fix() {
                 config["run_override"] = json!({"conclusion": "cancelled"});
                 config["log_404_jobs"] = json!([1000]);
             });
-            crate::pr_landing::auto_fix::seed_auto_fix_history(
+            auto_fix::seed_auto_fix_history(
                 &host,
                 "ci_check_rerun",
                 &json!({"head": fx.candidate, "run_id": 700, "pr_number": 42}),

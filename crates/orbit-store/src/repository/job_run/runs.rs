@@ -192,8 +192,8 @@ impl<Access> JobRunRepository<'_, Access> {
         Ok(runs)
     }
 
-    /// Bounded runs matching `query`, hydrating only matching steps for
-    /// `query.step_target_id` without decoding `agent_response_json`.
+    /// Bounded runs matching `query`, hydrating only the steps the query
+    /// matches, without decoding `agent_response_json`.
     pub fn list_with_step_target(
         &self,
         workspace_id: &str,
@@ -203,8 +203,8 @@ impl<Access> JobRunRepository<'_, Access> {
             .map(|page| page.runs)
     }
 
-    /// One bounded page of runs matching `query`, hydrating only matching steps
-    /// for `query.step_target_id` without decoding `agent_response_json`, plus a
+    /// One bounded page of runs matching `query`, hydrating only the steps
+    /// the query matches, without decoding `agent_response_json`, plus a
     /// keyset cursor when additional matching rows remain.
     pub fn list_with_step_target_page(
         &self,

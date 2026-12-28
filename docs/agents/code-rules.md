@@ -205,6 +205,36 @@ tier and state for every registered key. Regenerate the golden with
 A change to a built-in default value alone, or to resolution code that leaves
 the key set, tiers and states unchanged, does not trigger this declaration.
 
+## OrbitError variant companions
+
+`OrbitError` is `#[non_exhaustive]` in `crates/orbit-common/src/error/orbit_error/definition.rs`, which relaxes only matches in downstream crates. Inside `orbit-common`, three matches cover every variant with no wildcard arm, so a variant change fails to compile until each one is updated.
+
+When a plan adds, removes or renames an `OrbitError` variant in `crates/orbit-common/src/error/orbit_error/definition.rs`, declare these four `file:` selectors:
+
+- `crates/orbit-common/src/error/orbit_error/definition.rs` (the enum)
+- `crates/orbit-common/src/error/orbit_error/method.rs` (`with_message_suffix`)
+- `crates/orbit-common/src/error/classification.rs` (`wire_code`)
+- `crates/orbit-common/src/security/redaction/error.rs` (`redact_error_with`, under the `security/**` path class)
+
+When a plan changes only the payload fields of an existing variant:
+
+- declare `definition.rs` and `security/redaction/error.rs`;
+- declare `orbit_error/method.rs` when its `with_message_suffix` arm
+  destructures the changed field, or when a newly added field belongs to a
+  variant that arm names field by field without `..`: the pattern then fails
+  to compile (E0027, the pattern does not mention the new field), and the
+  reconstruction from it fails too (E0063, the initializer omits it), even
+  though the arm does not yet destructure the new field;
+- declare `classification.rs` when `wire_code`, `wire_details` or another
+  classifier in it changes, or when it constructs or destructures the changed
+  variant's fields: its constructors (e.g. `host_registry`, `not_found`,
+  `host_configuration`) build struct variants field by field, so a newly added
+  field breaks them (E0063) even when no classifier changes, and a destructure
+  that names every field without `..` (e.g. `host_configuration_details` for
+  `HostConfiguration`) breaks likewise (E0027).
+
+Body-only edits to error helpers, `Display` text or `From` conversions that leave variant names and payloads unchanged declare none of these companions from this rule.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in

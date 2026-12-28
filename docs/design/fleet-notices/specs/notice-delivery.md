@@ -187,6 +187,16 @@ The banner and Notices view share an in-flight read. Scheduled polls may reuse a
 up to 15 seconds to stay within the dashboard request budget; a non-poll refresh starts a
 fresh read.
 
+### Linked-task state
+
+An open notice with a linked task says where that task stands, on its banner line, on its row in the
+Notices view and in `orbit notice list`. The words come from the task's status, never from the
+notice's title or body: `work under way` (`in-progress`), `repair in review` (`review`),
+`task status unknown` when the owner cannot read the task, and otherwise `task <status>`. In the
+dashboard `repair in review` links to the task, where someone confirms the repair. An ended notice
+and a notice without a linked task show no state. The state is display only: the notice closes as
+[notice-record](./notice-record.md#effective-state) says.
+
 ## Attention kind
 
 `orbit attention` ([operator-attention](../../operator-attention/1_overview.md)) gains one record

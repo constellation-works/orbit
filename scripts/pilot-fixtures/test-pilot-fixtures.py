@@ -16,6 +16,9 @@ from unittest.mock import patch
 import run
 from suite import HERE, ROOT, comparison, expand, load_cases, majority, materialize, score
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 def verdict(task_id, **fields):
     return {
@@ -69,9 +72,7 @@ class OriginFixtures(unittest.TestCase):
         self.assertTrue(checked, "expected CodeQL guide-rule fixtures")
 
     def test_case_trees_are_pinnable_and_a_repeat_reuses_identical_source(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             for index, (origin, case) in enumerate(self.cases.items()):
                 with self.subTest(origin=origin):
                     path = Path(directory) / str(index)
@@ -154,7 +155,7 @@ class OperatorRunner(unittest.TestCase):
         self.assertEqual(inputs["crew_config_key"], "workflow.purpose_crews.task_pilot")
         self.assertEqual(inputs["partition"]["context_creation_selectors"]["task"],
                          ["file:docs/reference/label.md"])
-        with tempfile.TemporaryDirectory(dir=ROOT / ".orbit/tmp") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             job = Path(directory) / "job.yaml"
             run.write_job(job, inputs)
             document = run.yaml.safe_load(job.read_text(encoding="utf-8"))
@@ -163,9 +164,7 @@ class OperatorRunner(unittest.TestCase):
         ])
 
     def test_completed_run_uses_real_receipt_shape_and_counts_audit_evidence(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             ref = "a" * 64
             blob = root / "state/audit/blobs/aa" / ref

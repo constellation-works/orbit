@@ -9,6 +9,7 @@ use orbit_types::workflow::activity_job::{
 use std::path::Path;
 
 use crate::config_document;
+use crate::operation::ReviewTimingSetting;
 use crate::registry;
 
 // compat-until: 2026-09-14 (fa44a7107e0e, ORB-10801)
@@ -164,7 +165,7 @@ fn warn_deprecated_review_timing_value(document: &toml::Value, config_path: &Pat
     else {
         return;
     };
-    let Ok(timing) = crate::operation::ReviewTimingSetting::parse(raw) else {
+    let Ok(timing) = ReviewTimingSetting::parse(raw) else {
         return;
     };
     if !timing.is_deprecated() {

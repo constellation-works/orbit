@@ -131,6 +131,20 @@ fn each_submission_kind_carries_its_notices() {
         SubmissionKind::Ship { explicit: false },
     );
     assert_eq!(discovery.warnings(), [warnings[2].clone()]);
+
+    // A job start carries only the missing-environment warnings: no throttle,
+    // host-OS backlog, validation-env, required-validation or containment notice.
+    let job = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Job);
+    assert_eq!(job.warnings(), [warnings[2].clone()], "{job:#?}");
+    assert!(job.notes().is_empty(), "{job:#?}");
+    let job_receipt = receipt(&job);
+    assert_eq!(job_receipt["warning"], warnings[2], "{job_receipt}");
+    assert!(
+        job_receipt.get("resource_throttle").is_none()
+            && job_receipt.get("validation_env_warning").is_none()
+            && job_receipt.get("note").is_none(),
+        "a job receipt carries only missing-environment warnings: {job_receipt}"
+    );
 }
 
 fn a_validation_environment_warning_reaches_every_kind() {
@@ -185,6 +199,13 @@ fn a_validation_environment_warning_reaches_every_kind() {
             "{kind:?}: {receipt}"
         );
     }
+    // Validation-environment preflight warnings stay drain and ship only.
+    let job = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Job);
+    assert_eq!(job.validation_env_warning, None, "{job:#?}");
+    assert!(
+        !job.warnings().contains(&warning),
+        "job starts do not carry validation_env_warning: {job:#?}"
+    );
 }
 
 /// MCP returns the stop projection CLI and the dashboard return, inside its
@@ -691,12 +712,203 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
     );
 }
 
+/// Direct `orbit.pipeline.invoke` calls (both explicit `input` and
+/// `default_input: true`) carry unset `execution.env.pass` and crew `env`
+/// warnings in `warning` and omit `warning` when set, while a child admission
+/// (`submit_child_pipeline_run`) omits `warning`.
+fn job_invoke_tool_reports_unset_env_warnings_and_child_omits_them() {
+    const CREW_SOURCE: &str = "FIXTURE_TOOL_CREW_ENV_SOURCE";
+    const JOB_NAME: &str = "notice_tool_job";
+
+    let _credential = orbit_common::test_env::scoped([
+        ("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token")),
+        (UNSET_PASS, None),
+        (CREW_SOURCE, None),
+    ]);
+    let (root, _initial_runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let global = root.path().join("home/.orbit");
+    let workspace_dir = root.path().join("repo/.orbit");
+    std::fs::write(
+        global.join("config.toml"),
+        format!(
+            "[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\", \"{UNSET_PASS}\"]\n\n\
+             [workflow]\ndefault_crew = \"sol-credits\"\n\n\
+             [crews.sol-credits]\nprovider = \"codex\"\nmodel = \"gpt-6-sol\"\nenv = [\"OPENAI_API_KEY={CREW_SOURCE}\"]\n"
+        ),
+    )
+    .unwrap();
+    let jobs = global.join("resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    orbit_common::fs::io::atomic_write_text(
+        &jobs.join(format!("{JOB_NAME}.yaml")),
+        &format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {JOB_NAME}\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: nap\n      default_input:\n        seconds: 0\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"
+        ),
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace_dir).unwrap();
+    let workspace = runtime.base().workspace_id().unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+    let mut run_ids = Vec::new();
+
+    // 1. Explicit `input` form returns Tool receipt with both warnings.
+    let explicit = as_operator(
+        &runtime,
+        "orbit.pipeline.invoke",
+        json!({"job_name": JOB_NAME, "input": {}}),
+    );
+    let explicit_id = explicit["run_id"].as_str().expect("explicit run id");
+    run_ids.push(explicit_id.to_string());
+    assert_eq!(explicit["job_name"], JOB_NAME, "{explicit}");
+    assert!(explicit.get("note").is_none(), "{explicit}");
+    let explicit_warnings: Vec<&str> = explicit["warning"]
+        .as_str()
+        .expect("explicit invoke carries warning")
+        .lines()
+        .collect();
+    assert_eq!(explicit_warnings.len(), 2, "{explicit}");
+    assert!(
+        explicit_warnings[0].contains(UNSET_PASS)
+            && explicit_warnings[0].contains("execution.env.pass"),
+        "{explicit}"
+    );
+    assert!(
+        explicit_warnings[1].contains("sol-credits") && explicit_warnings[1].contains(CREW_SOURCE),
+        "{explicit}"
+    );
+
+    // 2. `default_input: true` form returns Compact receipt with identical warnings.
+    let default_input = orbit_core::test_support::EngineHost::new(&runtime)
+        .run_tool_with_context(
+            "orbit.pipeline.invoke",
+            json!({"workspace": workspace, "job_name": JOB_NAME, "default_input": true}),
+            orbit_tools::ToolContext {
+                session_context: orbit_types::tool::ToolSessionContext {
+                    transport: Some(orbit_types::tool::McpTransport::Local),
+                    origin_session_id: Some("job-notice-fixture".into()),
+                    effective_capabilities: std::collections::BTreeSet::from([
+                        orbit_types::tool::McpCapability::Operator,
+                    ]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .expect("default_input invoke");
+    let default_id = default_input["run_id"]
+        .as_str()
+        .expect("default_input run id");
+    run_ids.push(default_id.to_string());
+    assert_eq!(default_input["schema_version"], 1, "{default_input}");
+    assert_eq!(default_input["action"], "run", "{default_input}");
+    assert_eq!(default_input["kind"], "job", "{default_input}");
+    assert_eq!(default_input["name"], JOB_NAME, "{default_input}");
+    assert_eq!(
+        default_input["warning"], explicit["warning"],
+        "explicit and default_input forms emit identical warnings: {default_input}"
+    );
+
+    // 3. Child admission (`submit_child_pipeline_run`) omits `warning`.
+    let parent = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    let child = orbit_core::test_support::EngineHost::new(&runtime)
+        .run_tool_with_context(
+            "orbit.pipeline.invoke",
+            json!({"job_name": JOB_NAME, "input": {}}),
+            orbit_tools::ToolContext {
+                reservation_owner: Some(orbit_tools::ReservationOwnerContext {
+                    owner_run_id: parent,
+                    owner_metadata: Some(orbit_types::task::ReservationOwnerMetadata {
+                        pipeline_child_admission: Some(
+                            orbit_types::task::PipelineChildAdmissionMeta {
+                                action: "dispatch".to_string(),
+                                parent_step_id: None,
+                                blocking: false,
+                            },
+                        ),
+                        ..Default::default()
+                    }),
+                }),
+                session_context: orbit_types::tool::ToolSessionContext {
+                    effective_capabilities: std::collections::BTreeSet::from([
+                        orbit_types::tool::McpCapability::Operator,
+                    ]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .expect("child invoke");
+    let child_id = child["run_id"].as_str().expect("child run id");
+    run_ids.push(child_id.to_string());
+    assert!(
+        child.get("warning").is_none(),
+        "child invoke must omit warning: {child}"
+    );
+
+    // 4. Clean environment: `warning` is absent on both forms.
+    drop(_credential);
+    let _all_set = orbit_common::test_env::scoped([
+        ("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token")),
+        (UNSET_PASS, Some("fixture-pass-value")),
+        (CREW_SOURCE, Some("fixture-crew-value")),
+    ]);
+    let runtime = orbit_core::composition::from_roots(&global, &workspace_dir).unwrap();
+    let clean_explicit = as_operator(
+        &runtime,
+        "orbit.pipeline.invoke",
+        json!({"job_name": JOB_NAME, "input": {}}),
+    );
+    run_ids.push(
+        clean_explicit["run_id"]
+            .as_str()
+            .expect("clean explicit run id")
+            .to_string(),
+    );
+    assert!(
+        clean_explicit.get("warning").is_none(),
+        "clean explicit invoke omits warning: {clean_explicit}"
+    );
+    let clean_default = orbit_core::test_support::EngineHost::new(&runtime)
+        .run_tool_with_context(
+            "orbit.pipeline.invoke",
+            json!({"workspace": workspace, "job_name": JOB_NAME, "default_input": true}),
+            orbit_tools::ToolContext {
+                session_context: orbit_types::tool::ToolSessionContext {
+                    transport: Some(orbit_types::tool::McpTransport::Local),
+                    origin_session_id: Some("job-notice-fixture".into()),
+                    effective_capabilities: std::collections::BTreeSet::from([
+                        orbit_types::tool::McpCapability::Operator,
+                    ]),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .expect("clean default_input invoke");
+    run_ids.push(
+        clean_default["run_id"]
+            .as_str()
+            .expect("clean default run id")
+            .to_string(),
+    );
+    assert!(
+        clean_default.get("warning").is_none(),
+        "clean default_input invoke omits warning: {clean_default}"
+    );
+
+    owned.release_and_wait(&run_ids);
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     each_submission_kind_carries_its_notices_scenarios,
     each_submission_kind_carries_its_notices,
     a_validation_environment_warning_reaches_every_kind,
     an_mcp_stop_returns_the_shared_projection,
+    job_invoke_tool_reports_unset_env_warnings_and_child_omits_them,
     drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note,
     a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes,
     tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission,

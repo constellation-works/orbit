@@ -137,6 +137,7 @@ fn dashboard_task_close_cancels_waiting_and_queued_runs_and_fences_late_writes()
                     execution_summary: None,
                     comment: None,
                     note: None,
+                    status_decision: None,
                     agent: None,
                     model: None,
                     calling_run_id: Some(waiting.run_id.clone()),

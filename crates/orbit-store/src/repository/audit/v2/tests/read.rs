@@ -12,6 +12,7 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 
 use crate::Store;
 use crate::contract::{V2AuditEventFilter, V2AuditEventInsertParams, V2AuditEventTailPage};
+use crate::repository::audit::v2::query;
 use crate::repository::audit::v2::rendezvous::{
     clear_tail_snapshot_rendezvous, set_tail_snapshot_rendezvous,
 };
@@ -306,7 +307,7 @@ fn run_scoped_event_type_query_uses_run_index_instead_of_workspace_event_type_in
     assert_eq!(rows[0].event_id, "target-step");
 
     let explain = |filter: &V2AuditEventFilter| -> Vec<String> {
-        let (where_clause, params) = crate::repository::audit::v2::query::v2_filter_sql(filter);
+        let (where_clause, params) = query::v2_filter_sql(filter);
         let order = if filter.oldest_first { "ASC" } else { "DESC" };
         let sql = format!(
             "EXPLAIN QUERY PLAN SELECT id FROM v2_audit_events {where_clause} \

@@ -184,9 +184,14 @@ function outcomeCard(payload) {
   return card("Outcome by complexity", "all time", [legend, el("div", { class: "mx-outcomes" }, bars)], "mx-narrow");
 }
 
+/// What stands for a source whose read failed and left nothing to keep.
+export const NOT_READ = "Not read.";
+
 function panelStatus(title, payload, className) {
   if (!payload || payload.unavailable) {
-    return card(title, null, [emptyNote(payload?.unavailable || "Loading…")], className);
+    const status = card(title, null, [emptyNote(payload?.unavailable || "Loading…")], className);
+    if (payload?.unavailable === NOT_READ) status.dataset.notRead = "true";
+    return status;
   }
   return null;
 }
@@ -260,7 +265,7 @@ function defectLineageCard(payload, completions, lineageSeries) {
     items.push(panelTable(["Rate", "Value"], [["Defects per completed task", rate]]));
   }
   return card(title, null, items, "mx-narrow", completions?.unavailable
-    ? `Completion count unavailable. ${completions.unavailable}`
+    ? (completions.failure ? "Completion count not read." : `Completion count unavailable. ${completions.unavailable}`)
     : "Defects filed divided by tasks that reached done in the same window. No rate is available when no tasks reached done.");
 }
 

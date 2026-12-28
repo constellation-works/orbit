@@ -113,7 +113,7 @@ pub struct ServeArgs {
         conflicts_with = "mode"
     )]
     pub remote_surface: bool,
-    /// Serve the operator profile with operator authority for governed operations
+    /// Serve the operator profile, with authority for governed operations
     #[arg(long)]
     pub operator: bool,
     /// Bind sessions to a workspace: name, `ws_*` ID or checkout path

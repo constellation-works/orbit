@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::checks::{CheckRecovery, failed_checks};
+use crate::executor::automation::vcs::checks::{
+    CheckRecovery, failed_checks, log_hold_outcome, rerun_diagnostic,
+};
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
@@ -214,13 +216,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         };
         waiting.push_str(&self.unreported.timeout_note());
         if let Some(gap) = self.diagnostic["log_read_gap"]["reason"].as_str() {
+            let outcome = log_hold_outcome(self.context.automatic_retries_spent);
             return self.hold(
                 false,
                 DeliveryRefusal::ForgeObservationUnavailable,
                 &format!(
                     "pull request #{number} is waiting for failed-job logs after \
-                     {max_wait_seconds}s: {gap}; the owner will re-read the logs and \
-                     resume when evidence is available; the candidate stays in review"
+                     {max_wait_seconds}s: {gap}; {outcome}"
                 ),
             );
         }
@@ -348,7 +350,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
         self.recovery.failures.observe_passes(host, context, status);
-        crate::executor::automation::vcs::checks::rerun_diagnostic::observe_ci_rerun_head(
+        rerun_diagnostic::observe_ci_rerun_head(
             host,
             std::slice::from_ref(&context.task_id),
             &context.handoff_id,
@@ -367,6 +369,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             }
         }
         let diagnostic = &mut self.diagnostic;
+        if let Some(map) = diagnostic.as_object_mut() {
+            map.remove("log_read_gap");
+        }
         diagnostic["pr"] = diagnostics::status(status);
         diagnostic["base_suspicion"] = Value::Null;
         diagnostic["required_checks"] = json!({"state":"not_collected"});

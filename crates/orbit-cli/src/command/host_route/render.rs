@@ -5,9 +5,11 @@ use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-use crate::command::task::terminal_safe_text;
+use crate::command::task::review_reset::REVIEW_RESET_TEXT;
+use crate::command::task::{open_decisions_error_text, operation, reconcile_review};
 use crate::command::tool::{self};
-use crate::command::{Block, CommandOut, Payload};
+use crate::command::{Block, CommandOut, Payload, decision, task};
+use crate::output::notice;
 
 pub(super) enum Render {
     TaskShow { fields: Vec<String> },
@@ -36,10 +38,8 @@ fn with_host(mut value: Value, holder: &HostEntry) -> Value {
 
 pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
     match render {
-        Render::Notice { verb } => Ok(crate::output::notice::render_notice(verb, value).into()),
-        Render::DecisionRaise => {
-            crate::command::decision::render_routed_raise(with_host(value, holder))
-        }
+        Render::Notice { verb } => Ok(notice::render_notice(verb, value).into()),
+        Render::DecisionRaise => decision::render_routed_raise(with_host(value, holder)),
         Render::TaskShow { fields } => {
             // The CLI's single-field JSON is the bare value. A current host
             // keys a `fields` projection by field name, so unwrap that key;
@@ -71,9 +71,6 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
                 }
                 _ => field_lines(&value, &fields),
             };
-            // Routed text carries no styling of its own, so every control
-            // sequence in it came from stored task text.
-            let text = terminal_safe_text(&text);
             let doc = if fields.is_empty() {
                 with_host(value, holder)
             } else {
@@ -88,18 +85,16 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
         Render::ArtifactGet { out } => artifact_output(value, out, holder),
-        Render::ReviewReset => Ok(Payload::detail(
-            with_host(value, holder),
-            crate::command::task::review_reset::REVIEW_RESET_TEXT,
-        )
-        .into()),
+        Render::ReviewReset => {
+            Ok(Payload::detail(with_host(value, holder), REVIEW_RESET_TEXT).into())
+        }
         Render::Requeue => {
-            let text = crate::command::task::operation::requeue_text(&value);
+            let text = operation::requeue_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
         Render::Pilot => Ok(Payload::document(with_host(value, holder)).into()),
         Render::Reconcile => {
-            let text = crate::command::task::reconcile_review::reconciliation_text(&value);
+            let text = reconcile_review::reconciliation_text(&value);
             Ok(Payload::detail(with_host(value, holder), text).into())
         }
         Render::ToolRun(shape) => shape.render_tool_run_output(value),
@@ -159,30 +154,32 @@ fn task_summary(task: &Value, holder: &HostEntry) -> String {
         lines.push(format!("Tags: {}", tags.join(", ")));
     }
     if let Some(next) = task.get("next_step") {
-        lines.push(format!(
-            "Next: {}",
-            crate::command::task::next_step_text(next)
-        ));
+        lines.push(format!("Next: {}", task::next_step_text(next)));
     }
     if let Some(record) = task.get("final_recovery") {
         lines.push(format!(
             "Final Recovery: {}",
-            crate::command::task::final_recovery_text(record)
+            task::final_recovery_text(record)
         ));
     }
     if let Some(hold) = task.get("completion_hold") {
         lines.push(format!(
             "Completion Hold: {}",
-            crate::command::task::completion_hold_text(hold)
+            task::completion_hold_text(hold)
         ));
     }
     if let Some(owed) = task.get("owed_criteria") {
         lines.push("Owed After Deploy:".into());
         lines.extend(
-            crate::command::task::owed_criteria_lines(owed)
+            task::owed_criteria_lines(owed)
                 .into_iter()
                 .map(|line| format!("  {line}")),
         );
+    }
+    if let Some(object) = task.as_object()
+        && let Some(open_decisions) = open_decisions_error_text(object)
+    {
+        lines.push(format!("Open Decisions: {open_decisions}"));
     }
     lines.join("\n")
 }
@@ -225,5 +222,6 @@ fn artifact_output(value: Value, out: Option<PathBuf>, holder: &HostEntry) -> Co
             holder.name, holder.ssh
         )));
     };
-    Ok(Payload::detail(doc, content.to_string()).into())
+    // Stored bytes, not a view: a pipe or file gets them unchanged.
+    Ok(Payload::blocks(doc, vec![Block::content(content)]).into())
 }

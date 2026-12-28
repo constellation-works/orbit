@@ -368,7 +368,9 @@ impl Outcome {
                         .map(|source| source.as_str()),
                     "predicted_start_hours": model::forecast_quantiles(&mut self.starts[index]),
                     "predicted_start_rank": model::forecast_quantiles(&mut self.ranks[index]),
-                    "started_probability": scheduled.then(|| probability(started, available)).flatten(),
+                    "started_probability": scheduled
+                        .then(|| probability(started, available))
+                        .flatten(),
                     "completion_probability": scheduled
                         .then(|| probability(self.finished[index], available))
                         .flatten(),
@@ -388,7 +390,10 @@ impl Outcome {
             .then(|| self.followups.iter().flatten().sum::<f64>() / self.available as f64);
         let mut result = json!({
             "tasks": members.len(),
-            "drain_tasks": members.iter().filter(|index| items[**index].drain_hold.is_none()).count(),
+            "drain_tasks": members
+                .iter()
+                .filter(|index| items[**index].drain_hold.is_none())
+                .count(),
             "time_to_drain_hours": if full { drain.clone() } else { unknown.clone() },
             "tokens": if full { tokens.clone() } else { unknown.clone() },
             "usd": if full { usd.clone() } else { unknown },
@@ -434,7 +439,13 @@ impl Outcome {
                 "support": rework.regression_history_report(),
                 // Gaps that remain in the sampled pools of reported totals.
                 "bounded_gap": if rework_supported {
-                    rework.member_bounded_gap(&members.iter().copied().filter(|index| scenario.included[*index]).collect::<Vec<_>>())
+                    rework.member_bounded_gap(
+                        &members
+                            .iter()
+                            .copied()
+                            .filter(|index| scenario.included[*index])
+                            .collect::<Vec<_>>()
+                    )
                 } else {
                     Value::Null
                 },
@@ -458,9 +469,21 @@ impl Outcome {
                 result["pre_regression_baseline"] = baseline;
             }
             result["unavailable"] = json!({
-                "risk_unestimated": members.iter().any(|index| scenario.included[*index] && rework.probabilities[*index].is_none()),
-                "regression_history_missing": members.iter().any(|index| scenario.included[*index] && !rework.history_supported(*index)),
-                "regression_history_gaps": rework.member_gaps(&members.iter().copied().filter(|index| scenario.included[*index]).collect::<Vec<_>>()),
+                "risk_unestimated": members
+                    .iter()
+                    .any(|index| scenario.included[*index]
+                        && rework.probabilities[*index].is_none()),
+                "regression_history_missing": members
+                    .iter()
+                    .any(|index| scenario.included[*index]
+                        && !rework.history_supported(*index)),
+                "regression_history_gaps": rework.member_gaps(
+                    &members
+                        .iter()
+                        .copied()
+                        .filter(|index| scenario.included[*index])
+                        .collect::<Vec<_>>()
+                ),
                 "arrival_conflict_unknown": !arrivals_supported,
             });
             for metric in ["time_to_drain_hours", "tokens", "usd"] {

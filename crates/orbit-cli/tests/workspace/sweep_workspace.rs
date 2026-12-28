@@ -20,6 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo::SeededRepo;
 use crate::routine_runs::RoutineRuns;
 
 /// Registered names of the two fixture workspaces.
@@ -50,10 +51,10 @@ impl Fixture {
 
         let selected_repo = temp.path().join("selected");
         let other_repo = temp.path().join("other");
-        crate::git_repo::SeededRepo::new(&selected_repo)
+        SeededRepo::new(&selected_repo)
             .readme("# sweep workspace test\n")
             .build();
-        crate::git_repo::SeededRepo::new(&other_repo)
+        SeededRepo::new(&other_repo)
             .readme("# sweep workspace test\n")
             .build();
 
@@ -102,7 +103,7 @@ impl Fixture {
             .parent()
             .expect("fixture parent")
             .join(name);
-        crate::git_repo::SeededRepo::new(&repo)
+        SeededRepo::new(&repo)
             .readme("# sweep workspace test\n")
             .build();
         run_success(&repo, &self.home, &["workspace", "init", "--name", name]);

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::RegisteredRuntimeFactory;
 use super::model::{CliToolWorkspaceBinding, ResolvedWorkspaceSelection};
+use crate::registry::runtime;
 use crate::registry::runtime::selection::{
     CliWorkspaceTarget, RuntimeOpenInputs, bootstrap_workspace_root_hint, canonical_path,
     cli_tool_bind_inputs, cli_workspace_selector, inactive_cli_workspace,
@@ -125,7 +126,7 @@ impl RegisteredRuntimeFactory {
         let Some(selector) = cli_workspace_selector(input)? else {
             return Ok(CliToolWorkspaceBinding::default());
         };
-        crate::registry::runtime::refuse_cli_callback_workspace(env, global_root, tool, &selector)?;
+        runtime::refuse_cli_callback_workspace(env, global_root, tool, &selector)?;
         let (identity, registry) = cli_tool_bind_inputs(global_root, composition_snapshot)?;
         match resolve_cli_workspace_target(env, &registry, repo_root, &selector, identity.id())? {
             CliWorkspaceTarget::CurrentRuntime => Ok(CliToolWorkspaceBinding::default()),

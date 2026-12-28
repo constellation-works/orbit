@@ -215,8 +215,10 @@ pub(super) fn run_bounded(
 }
 
 /// Read `stream` without blocking, keeping at most `limit` bytes, until it ends
-/// or `stop` is set. A read on a non-blocking descriptor never parks the thread,
-/// so a terminal a descendant still holds open cannot outlast `stop`.
+/// or `stop` is set. Waiting on `poll(2)` readiness wakes as soon as bytes
+/// arrive (including small macOS PTY chunks) while waking every [`POLL`] to
+/// observe `stop`, so a terminal a descendant still holds open cannot outlast
+/// `stop`.
 #[cfg(unix)]
 fn spawn_drain<S>(
     mut stream: S,
@@ -239,6 +241,7 @@ where
     let thread = std::thread::spawn(move || {
         let mut capture = BoundedOutputCapture::new(limit);
         let mut buffer = [0u8; 8192];
+        let mut waited_ready = false;
         while !stop.load(Ordering::SeqCst) {
             match stream.read(&mut buffer) {
                 // A closed PTY slave reads as EIO on Linux and EOF elsewhere.
@@ -247,9 +250,25 @@ where
                     break;
                 }
                 Ok(read) => {
+                    waited_ready = false;
                     capture.push(&buffer[..read]);
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    if waited_ready {
+                        // Guard against a kernel reporting readiness (e.g.
+                        // POLLHUP without POLLIN) while read still returns
+                        // EAGAIN, so the drain thread never hot-spins.
+                        std::thread::sleep(POLL);
+                    }
+                    match wait_readable(stream.as_fd(), &stop) {
+                        Ok(true) => waited_ready = true,
+                        Ok(false) => break,
+                        Err(_) => {
+                            finished.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(_) => {
                     finished.store(true, Ordering::SeqCst);
@@ -260,6 +279,44 @@ where
         capture.into_bytes()
     });
     Ok(Drain { done, thread })
+}
+
+/// Wait until `fd` is readable (or reports hang-up or error), waking at most
+/// every [`POLL`] to observe `stop`. Returns `Ok(true)` when the descriptor is
+/// ready for a read attempt, `Ok(false)` when `stop` fired, or `Err` on a
+/// non-interrupt `poll` failure.
+#[cfg(unix)]
+fn wait_readable(
+    fd: std::os::fd::BorrowedFd<'_>,
+    stop: &std::sync::atomic::AtomicBool,
+) -> std::io::Result<bool> {
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::AsRawFd;
+    use std::sync::atomic::Ordering;
+
+    let timeout_ms = libc::c_int::try_from(POLL.as_millis()).unwrap_or(10);
+    while !stop.load(Ordering::SeqCst) {
+        let mut poll_fd = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `poll_fd` points to one initialized `pollfd` for the live
+        // descriptor borrowed by `fd`; `poll` waits at most `timeout_ms`
+        // without mutating unrelated descriptors.
+        let rc = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
+        if rc > 0 {
+            return Ok(true);
+        }
+        if rc == 0 {
+            continue;
+        }
+        let error = Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(false)
 }
 
 /// Open a pseudo-terminal pair: `(master, slave)`.

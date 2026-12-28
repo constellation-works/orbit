@@ -75,6 +75,7 @@ mod rebased_landing;
 mod receipt_retention;
 mod recovery;
 mod recovery_evidence;
+mod refused_bind;
 mod regression_attribution;
 mod requeue;
 mod resident_claim_recovery;
@@ -198,6 +199,7 @@ impl Pair {
             caller: machine.to_string(),
             calls: Mutex::default(),
             lose: Mutex::default(),
+            fail_next_bind: Mutex::default(),
             task_reads: Mutex::default(),
             task_reads_fail: Mutex::default(),
             task_reads_remote_error: Mutex::default(),
@@ -911,6 +913,9 @@ struct Wire {
     caller: String,
     calls: Mutex<Vec<(String, Value)>>,
     lose: Mutex<Vec<&'static str>>,
+    /// When set, the next bind fails with this error without the owner
+    /// handling it.
+    fail_next_bind: Mutex<Option<OrbitError>>,
     /// The selector of every task read, in order.
     task_reads: Mutex<Vec<String>>,
     /// When set, every task read fails at the transport with this error.
@@ -1050,6 +1055,14 @@ impl Wire {
         self.lose.lock().unwrap().push(tool);
     }
 
+    /// Refuse the next bind without the owner handling it, as an owner that
+    /// cannot read its claims at that moment does.
+    fn refuse_next_bind(&self) {
+        *self.fail_next_bind.lock().unwrap() = Some(OrbitError::InvalidInput(
+            "claim inspection unavailable until pending commit is recovered".into(),
+        ));
+    }
+
     /// The input of every call to `tool` that reached the owner.
     fn calls(&self, tool: &str) -> Vec<Value> {
         self.calls
@@ -1104,6 +1117,11 @@ impl DrainOwnerTransport for Wire {
                 "orbit/internal/drain/call",
                 &json!({"code": code, "message": message}),
             ));
+        }
+        if name == "orbit.drain.claim.bind"
+            && let Some(error) = self.fail_next_bind.lock().unwrap().take()
+        {
+            return Err(error);
         }
         if name == "orbit.drain.claim.settle" {
             // Operator stop/cancel may itself settle; release the hook lock

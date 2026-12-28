@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "architecture"))
 # The removed-label checks load the docs guards in-process; they import a docs sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
 import dependency_guard_fixture
+from guard_scratch import SCRATCH_ROOT
 import rust_source
 import self_test_inventory
 
@@ -27,25 +28,6 @@ SCRIPTS = Path(__file__).resolve().parent
 SCRIPTS_ROOT = SCRIPTS.parent
 CHECKOUT = SCRIPTS_ROOT.parent
 SCRIPT_GROUPS = sorted(path.name for path in SCRIPTS_ROOT.iterdir() if path.is_dir())
-
-
-def fixture_parent():
-    """Return the first temp directory outside the checkout.
-
-    Fixture trees are built in the system temp directory, never in the checkout.
-    docs/standards/check.sh walks the whole repository while this suite runs beside it;
-    a tree built under .orbit/tmp was removed mid-walk and failed that check. TMPDIR may
-    point inside the checkout (`TMPDIR=$PWD/.orbit/tmp`), so fall back to /tmp then.
-    Resolved, so paths compare with the resolved checkout where the temp directory is a
-    symlink (macOS)."""
-    for candidate in (tempfile.gettempdir(), "/tmp"):
-        resolved = Path(candidate).resolve()
-        if not resolved.is_relative_to(CHECKOUT):
-            return resolved
-    raise RuntimeError(f"no temporary directory outside the checkout {CHECKOUT}")
-
-
-FIXTURE_PARENT = fixture_parent()
 
 
 def script_path(name):
@@ -124,7 +106,7 @@ def bash32_reads(source):
 
 class GuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="ci-fast-guards-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.guard_calls = self.root / "guard-calls"
@@ -138,7 +120,7 @@ class GuardrailTests(unittest.TestCase):
         self.log = self.root / "cargo.log"
         self.metadata = self.root / "metadata.json"
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
-                        GIT_CEILING_DIRECTORIES=str(FIXTURE_PARENT),
+                        GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT),
                         GUARD_TEST_LOG=str(self.log), GUARD_TEST_METADATA=str(self.metadata),
                         GUARD_TEST_BIN=str(self.bin / "fixture-test-bin"),
                         GUARD_TEST_CALLS=str(self.guard_calls), GUARD_TEST_COUNTS=str(self.guard_counts))
@@ -335,6 +317,8 @@ else:
         shutil.copy2(SCRIPTS / "ci-self-test-inputs.sh", self.scripts / "ci")
         # The hosted core route selects self-tests with the real declarations.
         shutil.copy2(SCRIPTS / "self_test_inventory.py", self.scripts / "ci")
+        # The lanes take their TMPDIR from the real helper.
+        shutil.copy2(SCRIPTS / "guard_scratch.py", self.scripts / "ci")
         shutil.copy2(SCRIPTS_ROOT / "ci/check-ci-macos.sh", self.scripts / "ci/check-ci-macos.sh")
         # The lint wrapper is the environment under test, not a guard.
         shutil.copy2(SCRIPTS_ROOT / "ci/with-test-build-lint.sh", self.scripts / "ci/with-test-build-lint.sh")
@@ -406,7 +390,8 @@ jobs:
     def assert_self_tests(self, ran, mode="--guards", changed=None):
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
-        inputs match them, every other route runs all of them."""
+        inputs match them, every other route runs all of them. The static lane
+        always runs the pilot-fixture and .gitignore checks and no other self-test."""
         everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                       if path.is_file() and path.suffix in (".py", ".sh")
                       and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
@@ -416,6 +401,8 @@ jobs:
             selected = self_test_inventory.select_self_tests(changed)
             if selected is not None:
                 expected = {Path(relative).name for relative in selected} & everything
+        if mode == "--static":
+            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & everything
         self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
@@ -450,7 +437,7 @@ exec {shlex.quote(sys.executable)} "$@"
 
     def test_fixture_trees_are_built_outside_the_checkout(self):
         """docs/standards/check.sh walks the checkout while this suite runs beside it."""
-        self.assertFalse(FIXTURE_PARENT.is_relative_to(CHECKOUT), FIXTURE_PARENT)
+        self.assertFalse(SCRATCH_ROOT.is_relative_to(CHECKOUT), SCRATCH_ROOT)
         self.assertFalse(self.root.resolve().is_relative_to(CHECKOUT), self.root)
 
     def test_temporary_directory_inside_the_checkout_is_not_used_for_fixtures(self):
@@ -459,12 +446,30 @@ exec {shlex.quote(sys.executable)} "$@"
                  "spec = importlib.util.spec_from_file_location('suite', sys.argv[1])\n"
                  "suite = importlib.util.module_from_spec(spec)\n"
                  "spec.loader.exec_module(suite)\n"
-                 "print(suite.FIXTURE_PARENT)\n")
+                 "print(suite.SCRATCH_ROOT)\n")
         result = subprocess.run(
             [sys.executable, "-c", probe, str(Path(__file__).resolve())], cwd=SCRIPTS,
             env=dict(os.environ, TMPDIR=str(CHECKOUT)), capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(Path(result.stdout.strip()).is_relative_to(CHECKOUT), result.stdout)
+
+    def test_guard_lanes_get_a_temporary_directory_outside_the_checkout(self):
+        """docs/standards/check.sh walks the checkout beside every lane, so TMPDIR must not point into it."""
+        self.prepare_ci()
+        inside = self.root / ".orbit/tmp"
+        inside.mkdir(parents=True)
+        # One guard from the pool, one from the exclusive lane, and the waiting one.
+        members = ("architecture/check-stability.sh", "ci/test-ci-await-jobs.py", "ci/test-ci-download-verified.py")
+        for member in members:
+            self.write_executable(self.scripts / member,
+                                  '#!/bin/sh\nprintf "%s" "$TMPDIR" > "$GUARD_TEST_CALLS/${0##*/}"\n')
+        result = self.run_guard("ci-guardrails.sh", "--guards", env_overrides={"TMPDIR": str(inside)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for member in members:
+            with self.subTest(member=member):
+                used = Path((self.guard_calls / Path(member).name).read_text())
+                self.assertTrue(used.is_absolute(), used)
+                self.assertFalse(used.is_relative_to(self.root.resolve()), used)
 
     def test_selected_yaml_prerequisite_stops_before_cargo_and_guards(self):
         """Missing PyYAML must refuse before work, not skip mandatory fixtures."""
@@ -500,8 +505,9 @@ exec {shlex.quote(sys.executable)} "$@"
 
     def test_crates_only_guard_modes_check_yaml_before_the_body_history_generator(self):
         """The body-history generator runs for crates-only changes, so every guard
-        mode checks PyYAML before Cargo or any guard starts, while self-tests stay
-        unselected. --guards-core is the hosted CI guardrails route."""
+        mode checks PyYAML before Cargo or any guard starts. The static lane still
+        runs the pilot-fixture and .gitignore checks; other self-tests stay unselected.
+        --guards-core is the hosted CI guardrails route."""
         self.prepare_python_prerequisite()
         invocations = (
             ("--fast", {}),
@@ -524,6 +530,15 @@ exec {shlex.quote(sys.executable)} "$@"
                         self.assertEqual(history_check.read_text().split(), ["--check"],
                                          "the body-history check did not run")
                         self.assert_self_tests(False, mode=mode)
+                        if mode == "--static":
+                            self.assertEqual(
+                                [line for line in result.stdout.splitlines()
+                                 if "other self-tests were not run" in line],
+                                ["ci-guardrails: other self-tests were not run; "
+                                 "they run in make ci-fast and full CI"])
+                            self.assertNotIn("SKIPPED ", result.stdout)
+                        else:
+                            self.assertNotIn("other self-tests were not run", result.stdout)
                     else:
                         self.assertNotEqual(result.returncode, 0, result.stdout)
                         self.assertIn("PyYAML", result.stderr)
@@ -546,6 +561,44 @@ exec {shlex.quote(sys.executable)} "$@"
                 result = self.run_guard("ci-guardrails.sh", "--fast")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_self_tests(False)
+
+    def test_fast_selects_from_the_fork_point_when_the_base_moved(self):
+        """The delivery base can advance past the fork point while a pull request
+        is open. Commits that landed on it after the fork are not this change's
+        inputs: a change that touches no self-test input runs none, and a
+        self-test input the change touches itself still runs every one."""
+        self.prepare_ci()
+        self.init_ci_git()
+        candidate = self.git("rev-parse", "HEAD").stdout.strip()
+        # A self-test input lands on the base after the fork point.
+        self.git("checkout", "-q", self.base)
+        (self.scripts / "new-guard.sh").write_text("# landed on the base after the fork\n")
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "landed on the base")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("checkout", "-q", candidate)
+        self.assertFalse((self.scripts / "new-guard.sh").exists())
+        for mode, overrides in (("--fast", {}), ("--guards", {"CI_SELF_TESTS": "changed"}),
+                                ("--guards-core", {"CI_SELF_TESTS": "changed"})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_self_tests(False, mode)
+        # The change's own self-test input is selected from the fork point.
+        (self.scripts / "own-guard.sh").write_text("# this change's own self-test input\n")
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+
+    def test_base_without_a_merge_base_runs_every_self_test(self):
+        self.prepare_ci()
+        self.init_ci_git()
+        empty_tree = self.git("hash-object", "-w", "-t", "tree", os.devnull).stdout.strip()
+        self.env["CI_TEST_BASE"] = self.git("commit-tree", empty_tree, "-m", "unrelated history").stdout.strip()
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+        self.assertIn("cannot resolve changed inputs; running all self-tests", result.stderr)
 
     def test_fast_changed_inputs_run_every_self_test(self):
         paths = (
@@ -627,6 +680,31 @@ done
                 self.assertEqual((self.guard_counts / "test-release-promotion.py.count")
                                  .read_text().splitlines(), ["call"])
                 self.assert_self_tests(True, mode=mode, changed=["docs/runbooks/RB-15-release.md"])
+
+    def test_root_gitignore_change_runs_gitignore_fixture_in_hosted_and_local_routes(self):
+        """A root .gitignore-only change selects and runs the dotenv/bytecode fixture."""
+        self.prepare_ci()
+        self.init_ci_git()
+
+        # Compare only the .gitignore edit; the fixture's committed crates-only
+        # candidate is the selected delivery base for both invocations.
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        gitignore = self.root / ".gitignore"
+        gitignore.write_text(gitignore.read_text() + ".env\n")
+
+        for mode, overrides in (("--guards-core", {"CI_SELF_TESTS": "changed"}),
+                                ("--fast", {})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode,
+                                        env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                gitignore_fixture = self.guard_calls / "test-gitignore-bytecode.py"
+                self.assertTrue(gitignore_fixture.exists(),
+                                f"{mode} did not invoke the selected .gitignore fixture")
+                self.assertEqual(gitignore_fixture.read_text(), "\n")
+                self.assertEqual((self.guard_counts / "test-gitignore-bytecode.py.count")
+                                 .read_text().splitlines(), ["call"])
+                self.assert_self_tests(True, mode=mode, changed=[".gitignore"])
 
     def test_only_a_promotion_pull_request_moves_the_release_diff_guards_off_main(self):
         """A promoted release tag already passed on agent-main, so against main the two
@@ -786,16 +864,19 @@ done
                 self.assert_self_tests(True, mode)
 
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
-        """PR-mode runs the self-tests that read these two inputs.
+        """PR-mode runs the self-tests that read these inputs.
 
         server.json feeds the QA npm fixture, so the sweep runs full --check.
-        The release-readiness manifest feeds the adapter self-test.
+        The release-readiness manifest, release-prep example and RELEASING.md
+        feed the adapter self-test.
         """
         self.prepare_ci()
         self.init_ci_git()
         self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
         for path in ("server.json",
-                     "docs/development/examples/release-readiness/scripts/release-readiness.yaml"):
+                     "docs/development/examples/release-readiness/scripts/release-readiness.yaml",
+                     "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml",
+                     "RELEASING.md"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("# changed input\n")
@@ -1525,7 +1606,12 @@ sys.exit(3)
         fast = self.run_guard("ci-guardrails.sh", "--fast")
         self.assertEqual(fast.returncode, 0, fast.stderr)
         expected = {path.name for path in self.guard_calls.iterdir()
-                    if not path.name.startswith("test-") or path.name == "test-qa-full-sweep.py"}
+                    if not path.name.startswith("test-")
+                    or path.name in {
+                        "test-qa-full-sweep.py",
+                        "test-pilot-fixtures.py",
+                        "test-gitignore-bytecode.py",
+                    }}
         expected -= {"check-workflow-action-pins.sh", "check-desktop-ui.sh", "smoke-plugin-install.sh"}
         self.log.unlink()
         # A real production-string guard, not a stubbed failure. Check clean,
@@ -1553,6 +1639,11 @@ sys.exit(3)
                 # still ran. Excluded network/behavior/self-test stubs did not.
                 actual = {path.name for path in self.guard_calls.iterdir()}
                 self.assertEqual(actual, expected - {"check-public-artifact-ids.py"})
+                notes = [line for line in result.stdout.splitlines()
+                         if "other self-tests were not run" in line]
+                self.assertEqual(notes, [
+                    "ci-guardrails: other self-tests were not run; "
+                    "they run in make ci-fast and full CI"])
                 calls = [json.loads(line) for line in self.log.read_text().splitlines()]
                 self.assertEqual(calls, [["metadata", "--no-deps", "--format-version", "1", "--locked"]],
                                  "static mode must use only offline metadata, never build or format")
@@ -1847,6 +1938,33 @@ qa.main()
         result = self.run_guard("check-test-shell-waits.py")
         self.assertEqual(result.returncode, 1, result.stderr)
 
+    def test_shell_waits_ignore_nested_block_comment_tail(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-shell-waits.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-shell-waits-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        loop_stmt = 'let _ = "while [ ! -f ready ]; do sleep 0.1; done";'
+        for source in (
+            f"/* outer /* inner */ {loop_stmt} */\n",
+            f"/* outer /* a /* b */ c */ {loop_stmt} */\n",
+            f"/* outer /* inner */ // still commented\n{loop_stmt}\n*/\n",
+            f"/* unterminated /* inner */ {loop_stmt}\n",
+        ):
+            with self.subTest(clean=source):
+                fixture.write_text(source)
+                result = self.run_guard("check-test-shell-waits.py")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # An active string after the outer comment closes is still detected.
+        fixture.write_text(f"/* outer /* inner */ */\n{loop_stmt}\n")
+        result = self.run_guard("check-test-shell-waits.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:2:", result.stderr)
+        self.assertIn("shell sleep poll", result.stderr)
+        # A comment containing /*/ must not close before its matching */.
+        fixture.write_text(f"/*/*/ {loop_stmt} */\n")
+        result = self.run_guard("check-test-shell-waits.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_fast_allows_nonpolling_sleep_and_narrow_reasoned_exception(self):
         self.prepare_ci()
         shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-shell-waits.py", self.scripts / "test-guards")
@@ -1969,6 +2087,219 @@ qa.main()
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [7, 8, 13, 17])
+
+    def test_child_runner_replaces_binding_after_reassignment(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        reexec_exprs = (
+            "std::env::current_exe().unwrap()",
+            'env!("CARGO_BIN_EXE_orbit")',
+        )
+        for expr in reexec_exprs:
+            with self.subTest(case="reassigned_to_reexec", expr=expr):
+                fixture.write_text(
+                    "fn f() {\n"
+                    '    let mut command = std::process::Command::new("git");\n'
+                    f"    command = std::process::Command::new({expr});\n"
+                    "    command.output().unwrap();\n"
+                    "}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("fixture.rs:4:", result.stderr)
+                self.assertIn(".output()", result.stderr)
+            with self.subTest(case="reassigned_to_ordinary", expr=expr):
+                fixture.write_text(
+                    "fn f() {\n"
+                    f"    let mut command = std::process::Command::new({expr});\n"
+                    '    command = std::process::Command::new("git");\n'
+                    "    command.output().unwrap();\n"
+                    "}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Reassignment in an inner block (including without a trailing semicolon)
+        # updates the enclosing binding.
+        fixture.write_text(
+            "fn f(flag: bool) {\n"
+            '    let mut command = std::process::Command::new("git");\n'
+            "    if flag {\n"
+            "        command = std::process::Command::new(std::env::current_exe().unwrap())\n"
+            "    }\n"
+            "    command.output().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:6:", result.stderr)
+        # Shadowed inner reassignment, macro key-value arguments, and compound
+        # assignment do not overwrite the outer re-exec binding.
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            "    {\n"
+            "        let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            '        command = std::process::Command::new("git");\n'
+            "    }\n"
+            '    tracing::info!(command = "git");\n'
+            '    command += "ignored";\n'
+            "    command.output().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:9:", result.stderr)
+        # A wait inside the RHS still sees the previous binding before replacement.
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
+            "    let _ = command.output();\n"
+            '    command = std::process::Command::new("git");\n'
+            "    let _ = command.output();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [3])
+        # Executable-path locals also reflect reassignment.
+        fixture.write_text(
+            "fn f() {\n"
+            '    let mut exe = std::path::PathBuf::from("git");\n'
+            "    exe = std::env::current_exe().unwrap();\n"
+            "    std::process::Command::new(exe).status().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:4:", result.stderr)
+        fixture.write_text(
+            "fn f() {\n"
+            "    let mut exe = std::env::current_exe().unwrap();\n"
+            '    exe = std::path::PathBuf::from("git");\n'
+            "    std::process::Command::new(exe).status().unwrap();\n"
+            "}\n"
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_child_runner_keeps_reexec_across_conditional_reassignment(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        for expr in ("std::env::current_exe().unwrap()", 'env!("CARGO_BIN_EXE_orbit")'):
+            # (name, reexec initialiser, reexec value, ordinary value, wait)
+            bindings = (
+                ("command", f"std::process::Command::new({expr})", 'std::process::Command::new("git")',
+                 "command.output().unwrap();"),
+                ("exe", expr, 'std::path::PathBuf::from("git")',
+                 "std::process::Command::new(&exe).output().unwrap();"),
+            )
+            for name, reexec, ordinary, wait in bindings:
+                # Each body follows `let mut <name> = <initial>;` and precedes the wait.
+                rejected = {
+                    "if": (reexec, f"if flag {{ {name} = {ordinary}; }}"),
+                    "if_without_semicolon": (reexec, f"if flag {{ {name} = {ordinary} }}"),
+                    "nested_if": (reexec, f"if flag {{ if other {{ {name} = {ordinary}; }} }}"),
+                    "unsafe_condition": (reexec, f"if unsafe {{ check() }} {{ {name} = {ordinary}; }}"),
+                    "match_condition": (reexec, f"if let true = match flag {{ x => x }} {{ {name} = {ordinary}; }}"),
+                    "struct_pattern": (reexec, f"if let Flag {{ on }} = flag {{ {name} = {ordinary}; }}"),
+                    "shadowing_pattern": (reexec, f"if let {name} = {ordinary} {{}}"),
+                    "match_arm": (reexec, f"match flag {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "match_block_arm": (reexec, f"match flag {{ true => {{ {name} = {ordinary}; }} _ => {{}} }}"),
+                    "guarded_arm": (reexec, f"match flag {{ x if x => {name} = {ordinary}, _ => (), }}"),
+                    "early_return": (reexec, f"if flag {{ {name} = {ordinary}; return; }}"),
+                    "let_else": (reexec, f"let Some(_) = flag else {{ {name} = {ordinary}; return; }};"),
+                    "while": (reexec, f"while flag {{ {name} = {ordinary}; }}"),
+                    "for": (reexec, f"for _ in 0..count {{ {name} = {ordinary}; }}"),
+                    "loop": (reexec, f"loop {{ if flag {{ break; }} {name} = {ordinary}; }}"),
+                    "if_else_reexec_first": (ordinary, f"if flag {{ {name} = {reexec}; }} else {{ {name} = {ordinary}; }}"),
+                    "if_else_reexec_last": (ordinary, f"if flag {{ {name} = {ordinary}; }} else {{ {name} = {reexec}; }}"),
+                    "else_if": (ordinary, f"if a {{ {name} = {ordinary}; }} else if b {{ {name} = {reexec}; }} "
+                                          f"else {{ {name} = {ordinary}; }}"),
+                    "match_reexec_first": (ordinary, f"match flag {{ true => {name} = {reexec}, "
+                                                     f"false => {name} = {ordinary}, }}"),
+                    "one_branch_keeps_it": (reexec, f"if a {{ {name} = {ordinary}; }} else if b {{}} "
+                                                    f"else {{ {name} = {ordinary}; }}"),
+                    "condition_block_body": (reexec, f"if {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "condition_block_shadow": (reexec, f"if {{ let {name} = {ordinary}; flag }} {{}}"),
+                    "if_let_block_scrutinee": (reexec, f"if let true = {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "match_block_scrutinee": (reexec, f"match {{ flag }} {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "nested_match_block_scrutinee": (reexec, f"if let true = match {{ flag }} {{ x => x }} "
+                                                             f"{{ {name} = {ordinary}; }}"),
+                    "labeled_condition_block_body": (reexec, f"if 'cond: {{ break 'cond flag }} "
+                                                             f"{{ {name} = {ordinary}; }}"),
+                    "negated_condition_block_body": (reexec, f"if !{{ flag }} {{ {name} = {ordinary}; }}"),
+                    "while_block_condition_body": (reexec, f"while {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "for_block_iter_body": (reexec, f"for _ in {{ 0..count }} {{ {name} = {ordinary}; }}"),
+                    "numeric_comparison": (reexec, f"if count > 0 {{ {name} = {ordinary}; }}"),
+                    "numeric_equality": (reexec, f"if count == 0 {{ {name} = {ordinary}; }}"),
+                    "inclusive_range": (reexec, f"for _ in 0..=3 {{ {name} = {ordinary}; }}"),
+                    "char_equality": (reexec, f"if ch == 'a' {{ {name} = {ordinary}; }}"),
+                    "byte_char_equality": (reexec, f"if ch == b'a' {{ {name} = {ordinary}; }}"),
+                    "turbofish_scrutinee": (reexec, f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{}} }}"),
+                    "nested_turbofish_scrutinee": (reexec, f"match None::<Option<i32>> {{ Some(_) => {name} = {ordinary}, None => {{}} }}"),
+                    "const_block_turbofish_scrutinee": (reexec, f"match foo::<{{ 1 }}> {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "if_let_turbofish_scrutinee": (reexec, f"if let Some(_) = None::<i32> {{ {name} = {ordinary}; }}"),
+                    "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
+                    "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
+                }
+                accepted = {
+                    "unconditional": f"{name} = {ordinary};",
+                    "plain_block": f"{{ {name} = {ordinary}; }}",
+                    "after_branch": f"if flag {{}} {name} = {ordinary};",
+                    "every_if_branch": f"if flag {{ {name} = {ordinary}; }} else {{ {name} = {ordinary}; }}",
+                    "every_match_arm": f"match flag {{ true => {name} = {ordinary}, _ => {{ {name} = {ordinary}; }} }}",
+                    "if_condition_block": f"if {{ {name} = {ordinary}; flag }} {{}}",
+                    "if_condition_block_with_body": f"if {{ {name} = {ordinary}; flag }} {{ let _ = 1; }}",
+                    "if_let_block_scrutinee": f"if let true = {{ {name} = {ordinary}; flag }} {{}}",
+                    "match_block_scrutinee": f"match {{ {name} = {ordinary}; flag }} {{ true => {{}}, false => {{}} }}",
+                    "while_condition_block": f"while {{ {name} = {ordinary}; flag }} {{}}",
+                    "for_iter_block": f"for _ in {{ {name} = {ordinary}; 0..count }} {{}}",
+                    "labeled_condition_block": f"if 'cond: {{ {name} = {ordinary}; break 'cond flag }} {{}}",
+                    "comparison_block_operand": f"if count > {{ {name} = {ordinary}; limit }} {{}}",
+                    "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
+                    "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
+                }
+                for case, (initial, body) in rejected.items():
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            f"fn f() {{\n    let mut {name} = {initial};\n    {body}\n    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [4])
+                for case, body in accepted.items():
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            f"fn f() {{\n    let mut {name} = {reexec};\n    {body}\n    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                # A branch sees its own replacement, not a sibling branch's.
+                with self.subTest(case="inside_branches", name=name, expr=expr):
+                    fixture.write_text(
+                        f"fn f() {{\n    let mut {name} = {reexec};\n"
+                        f"    if flag {{\n        {name} = {ordinary};\n        {wait}\n        return;\n"
+                        f"    }} else {{\n        {wait}\n    }}\n}}\n"
+                    )
+                    result = self.run_guard("check-test-child-runners.py")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [8])
+                # Parameters and deferred initialisation have no tracked `let`.
+                for case, head in (("parameter", f"fn f(mut {name}: T) {{\n\n"),
+                                   ("deferred", f"fn f() {{\n    let {name};\n")):
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            head + f"    if flag {{ {name} = {reexec}; }} else {{ {name} = {ordinary}; }}\n"
+                            f"    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn("fixture.rs:4:", result.stderr)
 
     def test_durability_guard_checks_pragma_set_and_set_and_check(self):
         fixture = self.root / "crates/example/src/lib.rs"
@@ -3333,8 +3664,11 @@ class SelfTestSelectionTests(unittest.TestCase):
         ("Makefile",
          {"build/test-build-budget.sh", "release/test-make-install.py", "ci/test-ci-fast-guards.py"},
          ()),
+        (".gitignore", {"build/test-gitignore-bytecode.py"},
+         {"ci/test-pr-state-workflows.py", "architecture/test-check-dependency-direction.py"}),
         ("install.sh", {"release/test-installer-security.sh"}, ()),
-        ("RELEASING.md", {"release/test-release-promotion.py"}, ()),
+        ("RELEASING.md",
+         {"release/test-release-promotion.py", "release/test-release-readiness-adapter.py"}, ()),
         ("docs/runbooks/RB-15-release.md", {"release/test-release-promotion.py"}, ()),
         ("crates/orbit-core/assets/activities/task_pilot.yaml",
          {"pilot-fixtures/test-pilot-fixtures.py"}, ()),
@@ -3344,6 +3678,8 @@ class SelfTestSelectionTests(unittest.TestCase):
          {"release/test-check-npm-package.py", "release/test-mcp-registry-publish-workflow.sh",
           "qa/test-qa-full-sweep.py"}, ()),
         ("docs/development/examples/release-readiness/scripts/release-readiness.yaml",
+         {"release/test-release-readiness-adapter.py"}, ()),
+        ("docs/development/examples/release-readiness/auto_tasks/release-prep.yaml",
          {"release/test-release-readiness-adapter.py"}, ()),
         ("crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
          {"ci/test-pr-state-workflows.py"}, ()),
@@ -3398,7 +3734,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
     """Exercise the checker through its executable boundary in real Git repos."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doc-link-fixture-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.env = dict(os.environ)
@@ -3592,7 +3928,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
 
 class WorkflowActionPinGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.scripts = self.root / "scripts"
@@ -3819,13 +4155,14 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
             import yaml  # noqa: F401
         except ImportError:
             self.skipTest("PyYAML not installed; the guard skips locally without it")
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
         self.workflows = self.root / ".github/workflows"
         self.workflows.mkdir(parents=True)
         shutil.copy2(SCRIPTS_ROOT / "ci/check-workflow-yaml.py", self.root / "scripts/ci")
+        shutil.copy2(SCRIPTS_ROOT / "ci/smoke-publisher-step.sh", self.root / "scripts/ci")
 
     def write_workflow(self, name, run):
         (self.workflows / name).write_text(
@@ -3860,6 +4197,44 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("empty.yml: a workflow must be a mapping with a `jobs` mapping",
                       result.stderr)
+
+    def test_bad_npm_smoke_steps_report_errors_and_scan_later_workflows(self):
+        (self.workflows / "smoke-npm-install.yml").write_text(
+            "name: npm smoke\non: push\npermissions:\n  contents: read\n"
+            "jobs:\n  smoke:\n    steps: 7\n")
+        (self.workflows / "z-empty.yml").write_text("on: push\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("smoke-npm-install.yml: job smoke steps must be a sequence", result.stderr)
+        self.assertIn("z-empty.yml: a workflow must be a mapping with a `jobs` mapping",
+                      result.stderr)
+
+    def test_well_formed_npm_smoke_workflow_keeps_reviewed_publisher_pin(self):
+        import yaml
+
+        reviewed = (self.root / "scripts/ci/smoke-publisher-step.sh").read_text(encoding="utf-8")
+        workflow = {
+            "name": "npm smoke",
+            True: ["push"],
+            "permissions": {"contents": "read"},
+            "jobs": {
+                "smoke": {
+                    "name": "smoke",
+                    "runs-on": "ubuntu-latest",
+                    "strategy": {},
+                    "steps": [{
+                        "name": "Download and verify the pinned MCP publisher",
+                        "shell": "bash",
+                        "run": reviewed,
+                    }],
+                },
+            },
+        }
+        (self.workflows / "smoke-npm-install.yml").write_text(yaml.safe_dump(workflow))
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 workflow files parsed", result.stdout)
 
     def test_bad_homebrew_shapes_report_errors_and_scan_later_workflows(self):
         for name, body in (
@@ -3907,7 +4282,7 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
 
 class CargoDenyGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -4176,7 +4551,7 @@ class ErrorTranslationGuardTests(unittest.TestCase):
     def setUp(self):
         if not shutil.which("rg"):
             self.skipTest("ripgrep not installed")
-        self.temporary = tempfile.TemporaryDirectory(dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.script = self.root / "check-error-translation.sh"
@@ -4298,7 +4673,7 @@ class OrphanModuleTests(unittest.TestCase):
     """Run the public orphan guard against disposable Rust source trees."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="orphan-guard-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -4868,7 +5243,7 @@ class OrphanModuleTests(unittest.TestCase):
 
 class ScriptFailClosedTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=FIXTURE_PARENT)
+        temporary = tempfile.TemporaryDirectory(prefix="script-fail-closed-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5193,7 +5568,7 @@ class StabilityCheckTests(unittest.TestCase):
     """Drive scripts/architecture/check-stability.sh against recorded `cargo metadata`."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         make_script_groups(self.root / "scripts")
@@ -5257,7 +5632,7 @@ class DoctestFenceGuardTests(unittest.TestCase):
     """Script boundary for runnable fences in line and block doc comments."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="doctest-fences-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         guard = self.root / "scripts" / "docs/check-doctest-fences.sh"
@@ -5433,7 +5808,7 @@ class PythonPreflightTests(unittest.TestCase):
     """Drive scripts/ci/require-python.sh and the make gates with a stub python3."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="python-preflight-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
@@ -5531,7 +5906,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
     DOC = "docs/design/user-interface/1_overview.md"
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-labels-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6180,7 +6555,7 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
     DOC = "docs/design/orbit-core/1_overview.md"
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         scripts = self.root / "scripts"
@@ -6855,7 +7230,7 @@ class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):
     """Regress release-check, sync-plugin-skills stderr, and smoke-npm-install hygiene."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=FIXTURE_PARENT)
+        self.temporary = tempfile.TemporaryDirectory(prefix="release-smoke-reg-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

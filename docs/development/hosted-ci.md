@@ -150,7 +150,7 @@ After any change to this job layout, re-measure the 400-second budget over the l
 
 Because `CI guardrails` builds no workspace target, it carries the `sccache` and Bubblewrap setup needed by the compiler-cache namespace regression. Its shared Bubblewrap step calls `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated setup out of workflow YAML without changing its probes or bounds.
 
-On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base. A push runs every self-test.
+On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed since the merge base of the PR head and its base. Commits that landed on the base after the PR forked do not count. A push runs every self-test.
 
 `CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run. The Markdown reader declaration check scans Rust source and test files against `FILE_READERS` on every pull request: `CI guardrails` runs it for code changes and `Docs guards` runs it for docs-only changes. Local `make ci-guards` runs the same check.
 
@@ -165,7 +165,7 @@ The registration guard fails on a missing declaration (see [Declared self-test i
 Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
-- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
@@ -290,7 +290,7 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 | `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
 | `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
 | `.github/workflows/{ci,ci-macos,website-check,codeql}.yml`, `scripts/build-budget.py`, `scripts/ci-await-jobs.py`, `scripts/release/release-readiness-adapter.py`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | `orbit-engine` |
-| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/qa/full_sweep/`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
+| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/qa/full_sweep/`, `scripts/release/check_npm_package.py`, `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
 | `docs/config/01-environment.md`, `docs/development/qa.md`, `website/src/content/docs/reference/config.md`, `plugin/hooks/`, `server.json` | `orbit-cli` |
 | Guard baselines/allowlists (listed below), `scripts/qa/qa-full-sweep-inventory.json`, `plugin/evals/`, and the `scripts/ux-rules/` files above | None (`()`; runs `ALWAYS_RUN` alone) |
 
@@ -341,6 +341,8 @@ Keep this rule when adding a workflow-coupled `scripts/ci/ci-*.py` or `scripts/c
 Candidate validation scripts stay in the primary checkout so they validate the PR's code and tests. For candidate guards, desktop advisories, compiler cache, and CPU timing scripts, workflow steps select the grouped path (such as `scripts/ci/ci-guardrails.sh`) when present and otherwise fall back to the older flat path.
 
 `scripts/ci/test-pr-state-workflows.py` guards helper ownership and executes an old-head two-revision checkout fixture.
+
+Every checkout sets `persist-credentials: false`, so the job token stays out of `.git/config` while build and test steps run. No job here pushes or fetches from the remote after checkout, and the one authenticated push (`release.yml`'s tap update) passes its credential to that command only. `CheckoutCredentialTests` in `scripts/ci/test-pr-state-workflows.py` fails when a `ci.yml` checkout omits the key.
 
 Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
 
@@ -465,7 +467,7 @@ Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull
 Hosted CI keeps no shared compiler-object cache:
 
 - `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
-- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, using a fresh runner-local cache that nothing restores or saves.
+- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, which keeps its cache in a temporary folder.
 - `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
 
 ### Workspace output cache in Test build

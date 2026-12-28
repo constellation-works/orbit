@@ -372,7 +372,7 @@ pub fn prepare_workspace_frictions(
     if imported {
         return Ok(true);
     }
-    Ok(!crate::migrate::friction::legacy_import_pending(
+    Ok(!self::legacy_import_pending(
         store,
         workspace_id,
         files_root,

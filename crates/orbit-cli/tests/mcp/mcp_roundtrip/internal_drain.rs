@@ -409,17 +409,29 @@ fn follower_internal_transport_reconciles_lost_admission_and_fences_claims() {
     );
     let mut wrong_run = failure.clone();
     wrong_run["run_id"] = json!("leaf-2");
-    assert!(call(&follower, "orbit.drain.claim.settle", wrong_run).is_err());
+    // The refusal's kind crosses the wire, so a follower need not read its text.
+    let refused = call(&follower, "orbit.drain.claim.settle", wrong_run).unwrap_err();
+    assert!(
+        matches!(&refused, orbit_common::OrbitError::RemoteTool { payload, .. }
+            if payload["claim_refusal"] == "stale_claim"),
+        "{refused:?}"
+    );
     let settled = call(&follower, "orbit.drain.claim.settle", failure.clone()).unwrap();
     assert_eq!(settled["phase"], "failed");
     // A replay naming other evidence is refused, and the first record stands.
     let mut replay = failure.clone();
     replay["settlement"]["Fail"]["leaf_run"]["job_id"] = json!("task_claimed_local_pipeline");
+    // The follower matches the owner's refusal in the payload; the route's
+    // display message also names the owner's machine.
+    let mismatched = call(&follower, "orbit.drain.claim.settle", replay).unwrap_err();
     assert!(
-        call(&follower, "orbit.drain.claim.settle", replay)
-            .unwrap_err()
-            .to_string()
-            .contains("mutation_mismatch")
+        matches!(&mismatched, orbit_common::OrbitError::RemoteTool {
+            code: orbit_common::RemoteToolCode::InvalidInput,
+            message,
+            payload,
+        } if payload["message"] == "invalid input: mutation_mismatch"
+            && message.ends_with(": invalid input: mutation_mismatch")),
+        "{mismatched:?}"
     );
     assert_eq!(
         call(&follower, "orbit.drain.claim.settle", failure).unwrap(),

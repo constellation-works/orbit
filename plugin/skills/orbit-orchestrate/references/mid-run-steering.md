@@ -11,8 +11,10 @@ orbit task update <task-id> --comment "Please prioritize the existing acceptance
 
 For a claimed task, write to the owner's task record: the owner admits an
 operator's comment-only update during the execution claim, and the claimed leaf
-reads and records delivery through it. Other unscoped edits stay refused during
-the claim. Automation and agent comments are not steering.
+reads and records delivery through it. The operator is a person's own terminal,
+a command with `ORBIT_OPERATOR=1`, or a dashboard with an operator session
+(`orbit web serve --operator`). Any other comment and other unscoped edits stay
+refused during the claim. Automation and agent comments are not steering.
 
 The run carries outstanding operator comments, oldest first, in its next safe
 task-context prompt, each at most once per run. Verify with `orbit task show

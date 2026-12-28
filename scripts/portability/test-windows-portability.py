@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import tempfile
 import unittest
 
@@ -25,9 +26,7 @@ class PortabilityTests(unittest.TestCase):
                     self.check_tree({"src/lib.rs": attr + '\n' + INCIDENTS[1]}, 1)
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="windows-portability-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="windows-portability-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

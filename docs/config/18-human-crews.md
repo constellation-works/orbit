@@ -49,9 +49,14 @@ CLI or the dashboard rather than an agent.
   task.
 - For example, it can go from `proposed` straight to `done`. No plan, review, completion
   evidence or `--force` is needed, and a note is optional.
-- An agent-attributed `orbit.task.update`, one that passes `model`, cannot move the task
-  to `done`. `orbit.task.update` and MCP keep the normal lifecycle on the same task, so
-  assigning a human crew never lets an agent skip review.
+- Orbit counts a write as yours when it comes from your own terminal, from a command with
+  `ORBIT_OPERATOR=1`, or from a dashboard with an operator session
+  (`orbit web serve --operator`).
+- Any other caller cannot move the task to `done`, by a status or by an approval. That is an
+  agent, a plugin, a dashboard without an operator session, or a script that says nothing
+  about who runs it.
+- `orbit.task.update` and MCP keep the normal lifecycle on the same task, so assigning a
+  human crew never lets an agent skip review.
 
 Each move is recorded as a `forced` status entry. It names the actor, the from and to
 statuses, and the human crew in a note (`human-crew bypass`).
@@ -89,12 +94,16 @@ Filing warns, and never refuses, when the body lacks one of those parts or runs 
   `orbit config get crews.<name>.kind` answers `human`. For an agent crew, `kind` is
   absent.
 - The dashboard tags each human-crew task `for <name>`.
-- The **Waiting on you** chip, under **More** on the Tasks page, counts open human-crew
-  tasks and tasks with open decisions. It never counts a `done`, `archived`, `rejected` or
-  cancelled task.
-- The **My work** chip beside it (`#tasks?crew=mine`) keeps the open tasks of the
-  viewer's human crew. That is the only human crew, or else the one matching the OS user
-  that runs `orbit web serve`.
+- The **Waiting on you** chip counts open human-crew tasks and tasks with open decisions.
+  It never counts a `done`, `archived`, `rejected` or cancelled task. Above 760px it sits
+  under **More** on the Tasks page, beside the **My work** chip. At 760px and below there
+  are no chips and no **More**: it is a row in the Tasks filter menu, in its extra-filters
+  group, and that row shows the count.
+- The **My work** chip (`#tasks?crew=mine`) keeps the open tasks of the viewer's human
+  crew. The viewer's human crew is the only human crew when there is one, or else the one
+  matching the OS user that runs `orbit web serve`. Above 760px the chip sits under **More**
+  beside **Waiting on you**. At 760px and below it is the first row of the same
+  extra-filters group in the filter menu.
 
 The dashboard classifies each task by the task's own workspace. Task reads and write
 responses carry `human_crew` (`{name, description}`) for a task assigned to a human crew.

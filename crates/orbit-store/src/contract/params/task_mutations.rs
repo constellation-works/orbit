@@ -163,8 +163,10 @@ pub struct TaskHistoryUpdateParams {
     pub expected_status: Option<Vec<TaskStatus>>,
     /// Set only by `orbit-core` for a write it authorized as a human
     /// operator's. While an execution claim protects the task, the store
-    /// admits such a write only when its sole effect is appending exactly one
-    /// comment; every other unscoped write stays refused [ORB-16723].
+    /// admits such a write only when its sole effect is appending one operator
+    /// comment [ORB-16723], or one operator comment plus one typed
+    /// `post_deploy_recorded` entry for an owed criterion while the claim is
+    /// `handed_off` [ORB-40870]; every other unscoped write stays refused.
     pub operator_comment: bool,
     /// Attribution published in this write's own commit, so a transition that
     /// also records who did the work costs one durable commit, not two.

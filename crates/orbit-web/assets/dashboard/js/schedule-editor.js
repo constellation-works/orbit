@@ -347,6 +347,7 @@ function buildEditor({ key, title, note, kinds, fields, value, preview, save, on
   }
   const root = el("div", { class: "schedule-editor" });
   root.dataset.editing = "schedule";
+  root.dataset.formKey = key;
   // Each build owns a root, but the draft, pending flag and refusal live in the
   // shared `editor`. A repaint (paging or filtering back to this editor) builds
   // a newer root while an older save is still in flight, so completion

@@ -91,6 +91,18 @@
           },
           "description": "Exclude kinds."
         },
+        "awaits": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "operator",
+              "agent",
+              "held"
+            ]
+          },
+          "description": "Who settles: operator, agent or held."
+        },
         "severity": {
           "type": "string",
           "enum": [

@@ -3,7 +3,10 @@ use orbit_types::workflow::{
 };
 
 use super::types;
+use crate::activity_job::job_executor::execute;
 use crate::activity_job::job_executor::*;
+use crate::executor::automation::vcs;
+use crate::executor::automation::vcs::CompletionRecoveryChecks;
 
 /// Keys whose value names the provider, crew or model a step ran on.
 const MODEL_IDENTITY_KEYS: [&str; 13] = [
@@ -124,8 +127,7 @@ pub(super) fn final_recovery_input(
     }
     recovery::evidence::inject_final_recovery_evidence(ctx, &mut input)?;
     if let JobV2StepBody::Target(target) = &step.body {
-        let completion = matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
-            if spec.action == "pr_complete");
+        let completion = target.spec.deterministic_action() == Some("pr_complete");
         let rendered = render_input(
             target.default_input.as_ref(),
             &ctx.input,
@@ -137,20 +139,18 @@ pub(super) fn final_recovery_input(
                 format!("completion recovery input cannot be rendered: {error}")
             })?;
             if rendered.get("no_diff_expected").and_then(Value::as_bool) != Some(true) {
-                let checks = crate::executor::automation::vcs::completion_recovery_checks(
+                let checks = vcs::completion_recovery_checks(
                     ctx.host,
                     std::path::Path::new(&worktree.workspace_path),
                     rendered,
                     task_id,
                 )?;
                 let checks = match checks {
-                    crate::executor::automation::vcs::CompletionRecoveryChecks::Ready(checks) => {
-                        checks
-                    }
-                    crate::executor::automation::vcs::CompletionRecoveryChecks::BaseRed(reason) => {
+                    CompletionRecoveryChecks::Ready(checks) => checks,
+                    CompletionRecoveryChecks::BaseRed(reason) => {
                         return Ok(FinalRecoveryInput::BaseRed(reason));
                     }
-                    crate::executor::automation::vcs::CompletionRecoveryChecks::Wait(reason) => {
+                    CompletionRecoveryChecks::Wait(reason) => {
                         return Ok(FinalRecoveryInput::Wait(reason));
                     }
                 };
@@ -280,7 +280,7 @@ pub(super) fn refused_step_output(ctx: &ExecCtx<'_>, step: &JobV2Step) -> Value 
         return unwrap_step_output(output);
     }
     let mut keys = Vec::new();
-    crate::activity_job::job_executor::execute::collect_step_keys(step, &mut keys);
+    execute::collect_step_keys(step, &mut keys);
     let nested = keys
         .into_iter()
         .filter_map(|key| {

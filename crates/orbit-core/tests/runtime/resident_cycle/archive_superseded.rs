@@ -400,3 +400,48 @@ fn the_grant_recognises_archive_superseded() {
         "{granted}"
     );
 }
+
+/// A tag the workspace holds for a person keeps the archive with the operator,
+/// and a list without `security` does not hand that tag's tasks to a cycle.
+#[test]
+fn archiving_is_refused_for_the_configured_hold_tags_beside_the_fixed_ones() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::archive_superseded::archiving_is_refused_for_the_configured_hold_tags_beside_the_fixed_ones",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let config = CONFIG.replacen(
+        "[workflow]\n",
+        "[workflow]\napproval_hold_tags = [\"billing\"]\n",
+        1,
+    );
+    std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
+    fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    fx.jobs = JobRuns::shared(
+        fx.runtime.stored().sqlite_store().unwrap(),
+        fx.runtime.base().workspace_id().unwrap(),
+    );
+    let forge = Arc::new(LandingForge::default());
+    let (_, run) = live_cycle(&mut fx, &forge, &["archive_superseded"]);
+    let fix = commit_on(&fx, "main", "Fix the base build");
+    for tag in ["billing", "security"] {
+        let tagged = agent_task(
+            &fx,
+            TaskAddParams {
+                tags: vec![tag.into()],
+                ..Default::default()
+            },
+        );
+        assert_refused(
+            archive(
+                &fx,
+                &run,
+                &tagged,
+                json!({"archive_superseded": fix, "note": REASON}),
+            ),
+            &format!("it carries the `{tag}` tag"),
+        );
+        assert_eq!(status(&fx, &tagged), TaskStatus::Backlog, "{tag}");
+    }
+}

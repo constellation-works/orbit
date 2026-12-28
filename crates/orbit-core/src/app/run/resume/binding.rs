@@ -1,5 +1,5 @@
 use orbit_types::task::{ExecutionLocation, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{ActivityV2Spec, JobRunState, JobV2, JobV2StepBody, PipelineState};
+use orbit_types::workflow::{JobRunState, JobV2, PipelineState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,13 +68,7 @@ pub(super) fn review_checkpoints(job: &JobV2, state: &PipelineState) -> BTreeMap
         let Ok(index) = u32::try_from(index) else {
             break;
         };
-        let action = match &step.body {
-            JobV2StepBody::Target(target) => match &target.spec {
-                ActivityV2Spec::Deterministic(spec) => Some(spec.action.as_str()),
-                _ => None,
-            },
-            _ => None,
-        };
+        let action = step.deterministic_action();
         let status = state.step_states.get(&index);
         if action == Some("pr_complete") && status != Some(&JobRunState::Success) {
             return promoted;

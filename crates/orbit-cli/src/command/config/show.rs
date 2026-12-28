@@ -4,6 +4,7 @@ use orbit_core::app::config::{Command, Outcome, exec};
 
 use super::support::ConfigScopeArg;
 use crate::command::{CommandOut, ExecuteCore};
+use crate::output::config;
 use crate::output::config::ConfigShowDetail;
 
 #[derive(Args)]
@@ -32,6 +33,6 @@ impl ExecuteCore for ConfigShowArgs {
         } else {
             ConfigShowDetail::Summary
         };
-        Ok(crate::output::config::show_payload(*shown, detail).into())
+        Ok(config::show_payload(*shown, detail).into())
     }
 }

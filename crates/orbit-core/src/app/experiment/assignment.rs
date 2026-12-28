@@ -170,9 +170,7 @@ pub fn force_experiment_assignment(
                     .iter()
                     .find(|record| record.experiment.id == id)
                     .or_else(|| records.iter().find(|record| record.experiment.name == id))
-                    .ok_or_else(|| {
-                        OrbitError::InvalidInput(format!("no experiment `{id}` in this workspace"))
-                    })?;
+                    .ok_or_else(|| super::lifecycle::experiment_not_found(id))?;
                 if record.experiment.status != "running" {
                     return Err(OrbitError::InvalidInput(
                         "forced assignment requires a running experiment".into(),

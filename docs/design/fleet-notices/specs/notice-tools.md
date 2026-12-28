@@ -134,7 +134,10 @@ updates, corroborations, close).
 Flags mirror the inputs (`--kind`, `--scope`, `--title`, `--body` or
 `--body-file`, `--dedupe-key`, `--link <task>`, `--keep-after-done`, `--evidence type=value`,
 `--host`, `--expires-in <hours>`, `--expires-at`). `orbit notice list` renders a table with kind,
-scope, title, author class, age and time to expiry; `--json` gives the tool output. Help text
+scope, title, author class, age and time to expiry; `--json` gives the tool output. When a listed
+open notice has a linked task, a `TASK` column says where that task stands
+([notice-delivery](./notice-delivery.md#linked-task-state)), followed by its ID, and `-` on a row
+without one. Help text
 stands alone: no source paths and no internal task ids. When the limit omits notices, the CLI
 reports truncation on stderr, including in NDJSON mode.
 

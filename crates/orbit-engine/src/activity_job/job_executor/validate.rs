@@ -120,10 +120,7 @@ fn deterministic_target(step: &JobV2Step) -> Option<(&TargetStep, &str)> {
     let JobV2StepBody::Target(target) = &step.body else {
         return None;
     };
-    let ActivityV2Spec::Deterministic(spec) = &target.spec else {
-        return None;
-    };
-    Some((target, &spec.action))
+    Some((target, target.spec.deterministic_action()?))
 }
 
 pub fn validate_job(job: &JobV2) -> Result<(), DispatchError> {

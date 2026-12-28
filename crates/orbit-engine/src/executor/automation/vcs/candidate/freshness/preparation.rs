@@ -12,11 +12,13 @@ use super::divergence::remote_branch_sha;
 use super::rebase::prepare_pr_handoff_inner;
 use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recovered_rewrite};
 use crate::context::RuntimeHostRunSettings;
+use crate::context::dispatch_contract::DispatchError;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
 use crate::executor::automation::vcs::commit::handoff::{
     FailedHandoffPhase, HandoffContext, load_handoff_context, record_failed_handoff,
 };
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{GitDeadlineGuard, git_output};
 use crate::executor::automation::vcs::git::{commit_sha, rebase_in_progress};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
@@ -371,7 +373,7 @@ fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostRunSettings + ?S
     let new_base = required_input_string(&next, "base_sha")?;
     if next["base_ref"] != base_ref
         || new_base == old_base
-        || !crate::executor::automation::vcs::git::is_ancestor(
+        || !git::is_ancestor(
             &host.run_settings().execution.delivery,
             workspace,
             old_base,
@@ -441,9 +443,7 @@ fn persist<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
     mut payload: Value,
 ) -> Result<Value, OrbitError> {
     let run = required_input_string(&payload, "run_id")?.to_string();
-    let dispatch = |error: crate::context::dispatch_contract::DispatchError| {
-        OrbitError::Execution(error.to_string())
-    };
+    let dispatch = |error: DispatchError| OrbitError::Execution(error.to_string());
     let attempt = host
         .begin_rebase_recovery_attempt(
             &run,

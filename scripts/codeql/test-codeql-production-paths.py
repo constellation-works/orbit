@@ -10,6 +10,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 GIT_ENV_KEYS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
@@ -21,9 +24,7 @@ def clean_env():
 
 class ProductionPathsTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="codeql-path-fixture-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="codeql-path-fixture-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.write("scripts/codeql/check-codeql-production-paths.py", "")
@@ -198,6 +199,8 @@ class ProductionPathsTests(unittest.TestCase):
         # The guard pool sizes itself from the real budget query, so keep the real script.
         shutil.copy2(ROOT / "scripts/build-budget.py", self.root / "scripts/build-budget.py")
         shutil.copy2(ROOT / "scripts/ci/ci-guardrails.sh", self.root / "scripts/ci/ci-guardrails.sh")
+        # Both guard lanes take their TMPDIR from the real helper.
+        shutil.copy2(ROOT / "scripts/ci/guard_scratch.py", self.root / "scripts/ci/guard_scratch.py")
         # CI guardrails run the task-pilot offline suite, so its isolated copy
         # must include the fixture inputs and imported runner modules.
         shutil.copytree(ROOT / "scripts/pilot-fixtures",

@@ -26,7 +26,6 @@ use orbit_store::contract::{
 };
 use orbit_types::telemetry::{AuditEvent, AuditOwnerFinding, AuditOwnerResolution};
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
 
 use crate::stored::Stored;
@@ -274,8 +273,6 @@ fn owner_resolved_row(
 ) -> AuditEventInsertParams {
     let held = &reservation.reservation;
     AuditEventInsertParams {
-        execution_id: held.execution_id.clone(),
-        command: "tool".to_string(),
         subcommand: Some(held.entry_point.clone()),
         tool_name: Some(held.tool_name.clone()),
         target_type: Some("tool".to_string()),
@@ -285,27 +282,13 @@ fn owner_resolved_row(
         exit_code: i32::from(finding != AuditOwnerFinding::Made),
         duration_ms: 0,
         working_directory: String::new(),
-        arguments_json: None,
-        stdout_truncated: None,
-        stderr_truncated: None,
-        error_message: None,
         host: held.host.clone(),
         pid: held.pid,
-        session_id: None,
         workspace_id: held.workspace_id.clone(),
-        caller_machine_id: None,
-        caller_machine_name: None,
-        process_machine_id: None,
-        process_machine_name: None,
-        transport: None,
-        effective_capabilities: BTreeSet::new(),
-        origin_session_id: None,
-        mcp_call_id: None,
-        lease_id: None,
         task_id: held.task_id.clone(),
         job_run_id: held.job_run_id.clone(),
         activity_id: held.activity_id.clone(),
-        step_index: None,
+        ..AuditEventInsertParams::unattributed(held.execution_id.clone(), "tool")
     }
 }
 

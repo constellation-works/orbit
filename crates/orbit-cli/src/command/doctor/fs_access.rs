@@ -3,6 +3,7 @@ use orbit_core::Core;
 use orbit_core::app::doctor::{Command, exec};
 
 use crate::command::CommandOut;
+use crate::output::doctor;
 
 #[derive(Args)]
 pub struct FsAccessArgs {
@@ -22,5 +23,5 @@ pub(super) fn fs_access(core: &Core, profile: String, path: String) -> CommandOu
             path: path.clone(),
         },
     )?;
-    Ok(crate::output::doctor::fs_access_payload(&profile, &path, outcome).into())
+    Ok(doctor::fs_access_payload(&profile, &path, outcome).into())
 }

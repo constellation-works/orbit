@@ -14,7 +14,10 @@ use crate::executor::automation::vcs::checks::DeferredLogRead;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     self, AutoFix, defer_throttled_read, red_base_wait, stopped,
 };
-use crate::executor::automation::vcs::delivery::complete::mutation::observation_failure;
+use crate::executor::automation::vcs::delivery::complete::mutation::{
+    base_read_failure, observation_failure,
+};
+use crate::executor::automation::vcs::delivery::gate::LostBaseRead;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 
 /// The drive scope and budget of one poll, with whether its reads follow a
@@ -55,6 +58,24 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
             self.merge_requested,
             self.budget.observation_budget(),
             error,
+        )
+    }
+
+    /// The failure of a last base read that transport or quota lost.
+    pub(in crate::executor::automation::vcs::delivery::complete) fn base_read_error(
+        &self,
+        lost: LostBaseRead,
+    ) -> OrbitError
+    where
+        H: RunLifecycle,
+    {
+        base_read_failure(
+            self.scope.host,
+            self.scope.input,
+            self.scope.auto_fix.is_some(),
+            self.merge_requested,
+            self.budget.observation_budget(),
+            lost,
         )
     }
 

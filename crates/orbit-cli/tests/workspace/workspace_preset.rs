@@ -750,7 +750,8 @@ fn workspace_config_has_crew_env(work: &Path) -> bool {
 #[test]
 fn preset_and_seed_from_global_succeed_when_the_global_config_sets_a_crew_env() {
     let machine = Machine::new();
-    let setup = machine.repo("crew-env-setup");
+    let setup = machine.repos.join("crew-env-setup");
+    crate::git_repo::seal_lookup_boundary(&setup);
     let set_env = machine.run(
         &setup,
         &[

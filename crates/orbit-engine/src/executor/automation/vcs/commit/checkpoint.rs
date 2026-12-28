@@ -14,6 +14,7 @@ use super::tagged_no_diff;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::git_output;
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
@@ -296,12 +297,7 @@ pub(in crate::executor::automation::vcs) fn head_descends_from_pin(
     base_sha: &str,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
-    crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        base_sha,
-        head_sha,
-    )
+    git::is_ancestor(process_env, workspace_path, base_sha, head_sha)
 }
 
 /// Accept only the exact repair HEAD observed during final recovery, after its

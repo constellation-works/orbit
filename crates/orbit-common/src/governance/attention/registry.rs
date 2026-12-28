@@ -53,6 +53,12 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("act_failed"),
 ];
 
+const AWAITS: &[EnumValue] = &[
+    EnumValue::helped("operator", "an act only an operator or a person can do"),
+    EnumValue::helped("agent", "an agent or Orbit settles it"),
+    EnumValue::helped("held", "held on purpose"),
+];
+
 const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("low"),
     EnumValue::plain("medium"),
@@ -109,6 +115,13 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Exclude kinds (repeatable)",
         ),
         both(
+            "awaits",
+            ParamType::EnumList(AWAITS),
+            "Who settles: operator, agent or held.",
+            CliArgKind::flag("awaits"),
+            "Who the item waits for (repeatable)",
+        ),
+        both(
             "severity",
             ParamType::Enum(SEVERITIES),
             "Min severity.",
@@ -162,7 +175,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             ParamType::String,
             "Prior response cursor.",
             CliArgKind::flag("since"),
-            "Opaque cursor from a prior response; unusable tokens restart the list",
+            "Prior response's opaque cursor; a bad one restarts the list",
         ),
         both(
             "limit",

@@ -71,6 +71,11 @@ impl TestWorkspace {
         let output = self.run(args, "task JSON command");
         serde_json::from_slice(&output.stdout).expect("task JSON output")
     }
+
+    fn task_json_as_operator(&self, args: &[&str]) -> Value {
+        let output = self.run_as_operator(args, "operator task JSON command");
+        serde_json::from_slice(&output.stdout).expect("task JSON output")
+    }
 }
 
 /// [ORB-12245] `done` and `archived` are terminal on the governed surface.
@@ -88,7 +93,7 @@ fn update_status_reopens_terminal_tasks_only_with_an_explicit_force(workspace: &
         "the refusal must name the pair: {refusal}"
     );
 
-    let reopened = workspace.task_json(&[
+    let reopened = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "rejected", "--force", "--json",
     ]);
     assert_eq!(reopened["status"], json!("rejected"));
@@ -123,7 +128,7 @@ fn update_status_restores_an_archived_task_with_force(workspace: &TestWorkspace)
         "archived must not restore silently"
     );
 
-    let restored = workspace.task_json(&[
+    let restored = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "backlog", "--force", "--json",
     ]);
     assert_eq!(restored["status"], json!("backlog"));
@@ -227,7 +232,13 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
         "start",
     );
 
-    let refused = workspace.run_raw(&["task", "update", &id, "--discard-candidate"]);
+    let refused = crate::task_workspace::run_orbit(
+        &workspace.work,
+        &workspace.home,
+        &["task", "update", &id, "--discard-candidate"],
+        None,
+        true,
+    );
     assert!(
         !refused.status.success(),
         "an active run's candidate is not the operator's to discard"
@@ -246,7 +257,7 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
     assert_eq!(discards(&current), 0, "a refused discard records nothing");
 
     workspace.run(&["task", "update", &id, "--status", "blocked"], "block");
-    let requeued = workspace.task_json(&[
+    let requeued = workspace.task_json_as_operator(&[
         "task",
         "update",
         &id,

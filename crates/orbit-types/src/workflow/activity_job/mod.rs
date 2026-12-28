@@ -57,8 +57,9 @@ pub use script::{
     validate_script_env_pass, validate_script_interpreter, validate_script_spec,
 };
 pub use script::{
-    SCRIPT_GRANT_DIFF_MAX_BYTES, SCRIPT_GRANT_TASK_TAG, ScriptGrantCapabilities,
-    ScriptGrantRequest, script_file_diff, script_grant_diff,
+    SCRIPT_GRANT_DIFF_MAX_BYTES, SCRIPT_GRANT_SCRIPT_TAG_PREFIX, SCRIPT_GRANT_TASK_TAG,
+    ScriptGrantCapabilities, ScriptGrantRequest, script_file_diff, script_grant_diff,
+    script_grant_script_tag,
 };
 pub use tool_allowlist::{
     ActivityToolDenyPolicy, ActivityToolPolicyMode, ToolAllowlistError,

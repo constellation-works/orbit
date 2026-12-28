@@ -217,7 +217,7 @@
 }
 .runs-row .duration { color: var(--fg-dim); text-align: right; white-space: nowrap; }
 .runs-row .state { text-align: left; }
-.runs-row .long-run-flag {
+.long-run-flag {
   display: inline-flex;
   align-items: center;
   justify-content: center;

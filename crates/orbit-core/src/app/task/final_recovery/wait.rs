@@ -179,8 +179,13 @@ impl RecoveryWaitMaintenance for Run {
                 let summary = format!("Final recovery's wait for {} expired.", wait.after);
                 let history = wait_history(&row.history);
                 let publication = TaskJob(self).pipeline_wait_publication(&row.task)?;
-                let raise =
-                    RaisedDecision::review_wait_decision(publication, &summary, history, &row.task);
+                let raise = RaisedDecision::review_wait_decision(
+                    publication,
+                    &expired_wait_sentence(&wait.after),
+                    history,
+                    &row.task,
+                )
+                .with_finding(&summary);
                 let request =
                     super::persist::prepare_decision_request(self, &row.task, &raise, now, now)?;
                 self.stored().stores().task_records().update(
@@ -397,6 +402,16 @@ pub(crate) fn recovery_wait(
         &reads.wait_history_for_task(&task.id)?,
         Utc::now(),
     )
+}
+
+/// What an expired wait asks about, in plain words.
+fn expired_wait_sentence(after: &FinalRecoveryAfter) -> String {
+    let awaited = match after {
+        FinalRecoveryAfter::Task(id) => format!("task {id}"),
+        FinalRecoveryAfter::BaseGreen => "the base branch to pass its checks".to_string(),
+        FinalRecoveryAfter::Provider(name) => format!("{name} to be usable again"),
+    };
+    format!("This task waited for {awaited}, and the time for it ran out.")
 }
 
 pub(super) fn wait_history(history: &[TaskHistoryEntry]) -> Vec<String> {

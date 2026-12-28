@@ -14,7 +14,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::task::{Task, TaskDecision, TaskError, TaskHistoryEntry};
+use crate::task::{Task, TaskDecision, TaskError, TaskHistoryEntry, TaskStatus};
 
 /// The task field that holds the scheduled time.
 pub const NOT_BEFORE_FIELD: &str = "not_before";
@@ -110,9 +110,7 @@ pub fn schedule_overridden(history: &[TaskHistoryEntry], not_before: DateTime<Ut
 pub fn task_started_at(history: &[TaskHistoryEntry]) -> Option<DateTime<Utc>> {
     history
         .iter()
-        .filter(|entry| {
-            entry.to_status == Some(crate::task::TaskStatus::InProgress) || entry.event == "started"
-        })
+        .filter(|entry| entry.to_status == Some(TaskStatus::InProgress) || entry.event == "started")
         .map(|entry| entry.at)
         .min()
 }

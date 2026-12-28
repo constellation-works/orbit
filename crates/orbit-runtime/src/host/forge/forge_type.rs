@@ -389,6 +389,13 @@ pub trait TaskPrForge: Send + Sync {
         None
     }
 
+    /// The cached review-delivery observation for pull request `number` while
+    /// it is still fresh enough to answer a live read without calling the
+    /// forge. `None` when no fresh observation is cached.
+    fn fresh_review_delivery(&self, _repo_root: &Path, _number: u64) -> Option<ReviewDelivery> {
+        None
+    }
+
     /// Observe the branch's tip and whether its required check rollup is
     /// green there. `None` when this forge cannot tell.
     fn base_branch_checks(

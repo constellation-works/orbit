@@ -15,6 +15,7 @@ use super::machine::{
 };
 use super::resolve::{DEFAULT_FINAL_RECOVERY_CREWS, resolve_default_crew};
 use super::table::ConfigSnapshot;
+use crate::crew::auto_effort::AUTO_EFFORT_EXPLORE_SHARE;
 
 /// Admitted `workflow.mid_run_steering.*`: whether this workspace records
 /// steering watermarks, and the promotion gate's round budget.
@@ -326,7 +327,7 @@ impl ConfigSnapshot {
     pub fn auto_effort(&self) -> crate::AutoEffortPolicy {
         crate::AutoEffortPolicy::new(
             self.workflow_auto_effort_bands.clone(),
-            crate::crew::auto_effort::AUTO_EFFORT_EXPLORE_SHARE,
+            AUTO_EFFORT_EXPLORE_SHARE,
         )
     }
 
@@ -528,6 +529,11 @@ impl ConfigSnapshot {
                 .as_deref()
                 .and_then(|raw| ConventionTemplate::parse_branch("branch.name_template", raw).ok())
                 .unwrap_or(defaults.branch_name),
+            withheld_text_tags: if self.pr_publish_held_task_text {
+                Vec::new()
+            } else {
+                self.workflow_approval_hold_tags.clone()
+            },
         }
     }
 }

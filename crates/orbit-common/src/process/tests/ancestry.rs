@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::process::OwnedChild;
 use crate::process::ancestry::{self, ProcessTreeProcess};
+use crate::test_env::PsRun;
 
 struct DirectRusage {
     phys_footprint: u64,
@@ -21,11 +22,11 @@ fn a_child_is_in_the_process_tree_until_it_exits() {
     const TEST: &str = "process::tests::ancestry::a_child_is_in_the_process_tree_until_it_exits";
     let Some(tree) = ancestry::process_tree(std::process::id()) else {
         match crate::test_env::ps_stat(std::process::id()) {
-            crate::test_env::PsRun::Denied(reason) => {
+            PsRun::Denied(reason) => {
                 crate::test_env::report_ps_denied(TEST, &reason);
                 return;
             }
-            crate::test_env::PsRun::Ran(output) => panic!(
+            PsRun::Ran(output) => panic!(
                 "process tree is unreadable but ps ran (status {}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr)
@@ -78,11 +79,11 @@ fn a_child_is_in_the_process_tree_until_it_exits() {
         if current.is_none() {
             child.kill_and_reap();
             match crate::test_env::ps_stat(self_pid) {
-                crate::test_env::PsRun::Denied(reason) => {
+                PsRun::Denied(reason) => {
                     crate::test_env::report_ps_denied(TEST, &reason);
                     return;
                 }
-                crate::test_env::PsRun::Ran(_) => {
+                PsRun::Ran(_) => {
                     panic!("tree became unreadable after spawning a child, and ps was allowed")
                 }
             }
@@ -156,11 +157,11 @@ fn an_orphan_stays_in_the_session_tree_its_shell_led() {
     let mut tree = ancestry::SessionTree::new(self_pid);
     if tree.snapshot().is_none() {
         match crate::test_env::ps_stat(self_pid) {
-            crate::test_env::PsRun::Denied(reason) => {
+            PsRun::Denied(reason) => {
                 crate::test_env::report_ps_denied(TEST, &reason);
                 return;
             }
-            crate::test_env::PsRun::Ran(output) => panic!(
+            PsRun::Ran(output) => panic!(
                 "session tree is unreadable but ps ran (status {}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr)

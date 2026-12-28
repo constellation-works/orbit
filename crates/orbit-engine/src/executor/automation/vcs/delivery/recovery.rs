@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::input;
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, dependency_base, head_check_evidence,
 };
@@ -35,7 +36,7 @@ pub(crate) fn completion_recovery_checks<
     input: &Value,
     task_id: &str,
 ) -> Result<CompletionRecoveryChecks, String> {
-    let pr = crate::executor::automation::input::input_string_field(input, "pr_number")
+    let pr = input::input_string_field(input, "pr_number")
         .or_else(|| {
             host.get_task(task_id)
                 .ok()

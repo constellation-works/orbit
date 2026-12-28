@@ -50,6 +50,11 @@ fn unreadable_glob_subtree_does_not_abort_profile_and_sibling_match_stays_pinned
 #[cfg(unix)]
 #[test]
 fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "macos_compile::os_compilers_keep_workspace_grants_at_their_policy_paths",
+    ) {
+        return;
+    }
     use orbit_exec::{
         LinuxBwrapCommand, compile_linux_bwrap_scoped_argv, compile_macos_scoped_sandbox_profile,
     };
@@ -216,6 +221,11 @@ fn macos_compiler_refuses_a_relative_rule() {
 #[cfg(unix)]
 #[test]
 fn linux_cache_mount_requires_an_allowed_directory() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "macos_compile::linux_cache_mount_requires_an_allowed_directory",
+    ) {
+        return;
+    }
     use orbit_exec::{LINUX_STABLE_BUILD_MOUNT, compile_linux_bwrap_argv};
     use orbit_types::policy::ResolvedFsProfile;
     use std::fs;

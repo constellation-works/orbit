@@ -2,6 +2,8 @@ use orbit_types::workflow::JobRun;
 use orbit_types::workflow::PipelineState;
 use serde_json::Value;
 
+use crate::output::common::color;
+
 /// Summarize the persisted filing result, including exclusions on success.
 pub(super) fn security_alert_sweep_lines(run: &JobRun, state: Option<&PipelineState>) -> String {
     if run.job_id != "dependabot_alert_sweep_pipeline" {
@@ -45,8 +47,8 @@ pub(super) fn security_alert_sweep_lines(run: &JobRun, state: Option<&PipelineSt
         .join(", ");
     format!(
         "\n{} filed={filed} min_severity={floor} ({source})\n{} {}{}",
-        crate::output::common::color::bold("Security alerts:"),
-        crate::output::common::color::bold("Excluded below floor:"),
+        color::bold("Security alerts:"),
+        color::bold("Excluded below floor:"),
         excluded.len(),
         if alerts.is_empty() {
             String::new()

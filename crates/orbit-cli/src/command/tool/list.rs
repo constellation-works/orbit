@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use super::support::{format_required_tool_input_summary, tool_status};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
 use crate::output::common::color::Domain;
+use crate::output::common::table::Table;
 
 #[derive(Args)]
 pub struct ToolListArgs {
@@ -57,7 +59,7 @@ impl ExecuteCore for ToolListArgs {
         use crate::output::common::table::Column;
         // `orbit tool show <name>` prints the untruncated description and
         // input schema for any row truncated here.
-        let mut table = crate::output::common::table::Table::new(vec![
+        let mut table = Table::new(vec![
             Column::new("NAME").fixed(),
             Column::new("STATUS").fixed(),
             Column::new("BUILTIN").fixed(),
@@ -70,10 +72,10 @@ impl ExecuteCore for ToolListArgs {
             "no active tools (retry with --all to include inactive tools)"
         });
         for tool in &tools {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             table.add_row(vec![
                 Cell::new(&tool.name),
-                crate::output::common::color::cell(tool_status(tool), Domain::JobState),
+                color::cell(tool_status(tool), Domain::JobState),
                 Cell::new(if tool.builtin { "yes" } else { "no" }),
                 Cell::new(format_required_tool_input_summary(&tool.parameters)),
                 Cell::new(&tool.description),

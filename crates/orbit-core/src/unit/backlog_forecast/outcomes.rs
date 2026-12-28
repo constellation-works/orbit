@@ -45,15 +45,6 @@ pub(super) enum EpisodeOutcome {
 }
 
 impl EpisodeOutcome {
-    pub(super) fn key(self) -> &'static str {
-        match self {
-            Self::Delivered => "delivered",
-            Self::Blocked => "blocked",
-            Self::Failed => "failed",
-            Self::Abandoned => "abandoned",
-        }
-    }
-
     fn of(settled: TaskStatus) -> Option<Self> {
         match settled {
             TaskStatus::Review | TaskStatus::Done => Some(Self::Delivered),
@@ -61,6 +52,15 @@ impl EpisodeOutcome {
             TaskStatus::Backlog => Some(Self::Failed),
             TaskStatus::Rejected | TaskStatus::Archived => Some(Self::Abandoned),
             TaskStatus::InProgress => None,
+        }
+    }
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Delivered => "delivered",
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
+            Self::Abandoned => "abandoned",
         }
     }
 }

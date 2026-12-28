@@ -163,13 +163,14 @@ pub(crate) fn task_context_for_agent_input(
         );
     }
     if runtime.host().mid_run_steering().enabled
-        && let Some(steering) = task::steer_task_prompt(runtime, run_id, step_id, &task, &comments)
-            .map_err(|error| {
-                DispatchError::CliInvocationFailed(format!(
-                    "deliver steering for task `{task_id}` (run {run_id}, step `{step_id}`): \
+        && let Some(steering) =
+            task::steer_task_prompt(runtime, run_id, step_id, &task, &comments, &task_history)
+                .map_err(|error| {
+                    DispatchError::CliInvocationFailed(format!(
+                        "deliver steering for task `{task_id}` (run {run_id}, step `{step_id}`): \
                      {error}"
-                ))
-            })?
+                    ))
+                })?
     {
         // The block leads the task context, ahead of the frozen task.
         let mut steered = serde_json::Map::new();

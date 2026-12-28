@@ -26,14 +26,15 @@ use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    ActivityV2Spec, CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody,
-    PipelineState, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission,
-    SourceRepairBinding, SourceRepairLink,
+    CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState,
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission, SourceRepairBinding,
+    SourceRepairLink,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_finished_and_owner_stopped, run_owner_liveness};
+use crate::runtime::Stored;
 use crate::runtime::run_input::carried_task_ids;
 use admission::source_repair_definition;
 use admission::{
@@ -92,3 +93,18 @@ pub(crate) use published_owner::{
     read_owner_publication_binding, unbound_publication_on_record_with,
 };
 pub(crate) use resident::record_completion_core_quota_hold;
+
+/// The newest exact task pipeline delivery, without hydrating its steps.
+pub(in crate::app::run::resume::source_repair) fn newest_delivery(
+    rt: &Stored,
+    task: &Task,
+) -> Result<Option<JobRun>, OrbitError> {
+    let newest = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+        job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+        task_id: Some(task.id.clone()),
+        limit: Some(1),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    Ok(newest.into_iter().next())
+}

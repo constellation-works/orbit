@@ -841,3 +841,65 @@ fn a_record_naming_no_gate_is_refused_naming_the_gates_and_their_source() {
         );
     }
 }
+
+#[test]
+fn a_git_feature_note_alongside_a_sandbox_deferral_is_accepted_and_alone_is_refused() {
+    let prefix = orbit_types::workflow::GIT_FEATURE_NOTE_PREFIX;
+    let config_get_note = format!(
+        "{prefix} git version 2.43.0 lacks config get: \
+         proc_spawn_lockdown::direct_git_config_and_remote_reads_remain_available: \
+         exit status and output of [\"config\", \"get\", \"remote.origin.url\"] skipped"
+    );
+    let fsck_note = format!(
+        "{prefix} git version 2.43.0 lacks fsck ref-name checks: \
+         app::task::pilot::source::tests::source::\
+         legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks: \
+         the legacy dotfile fsck assertion skipped"
+    );
+
+    let record = derive(
+        summary_handoff(),
+        &summary(&[bwrap_notice(), config_get_note.clone(), fsck_note.clone()]),
+        refused_bwrap_probe(),
+    )
+    .expect("git-feature notes alongside a sanctioned Bubblewrap deferral must not fail derive");
+    assert_eq!(record.notices, vec![bwrap_notice()]);
+    assert_eq!(record.probe, refused_bwrap_probe());
+
+    let alone = derive(
+        summary_handoff(),
+        &summary(std::slice::from_ref(&config_get_note)),
+        refused_bwrap_probe(),
+    )
+    .expect_err("git-feature notes without any sandbox deferral are not a deferrable handoff");
+    assert!(alone.contains("lists no deferral notice"), "{alone}");
+
+    let with_skip = derive(
+        summary_handoff(),
+        &summary(&[
+            bwrap_notice(),
+            config_get_note.clone(),
+            "SKIP: sandbox denying ps".to_string(),
+        ]),
+        refused_bwrap_probe(),
+    )
+    .expect_err("an unrecognized SKIP beside a git-feature note must still be refused");
+    assert!(
+        with_skip.contains("not a Bubblewrap, Seatbelt or ps-denied deferral"),
+        "{with_skip}"
+    );
+
+    let with_other_note = derive(
+        summary_handoff(),
+        &summary(&[
+            bwrap_notice(),
+            "test-note: unrelated diagnostic".to_string(),
+        ]),
+        refused_bwrap_probe(),
+    )
+    .expect_err("an unrelated test-note must still be refused");
+    assert!(
+        with_other_note.contains("not a Bubblewrap, Seatbelt or ps-denied deferral"),
+        "{with_other_note}"
+    );
+}

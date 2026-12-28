@@ -22,6 +22,12 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::base::policy;
+use crate::base::policy::{
+    DECISION_ANSWER_OPERATION_ID, TASK_RECOVER_CLAIM_OPERATION_ID, TASK_REPILOT_OPERATION_ID,
+    TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID, WORKFLOW_LAND_OPERATION_ID,
+    WORKFLOW_REFRESH_OPERATION_ID, WORKFLOW_SHIP_OPERATION_ID,
+};
 use server::{AnchorSlot, BrokerServer};
 use socket::RunSocketDir;
 
@@ -60,7 +66,7 @@ const HOST_CREDENTIALED_READS: [&str; 9] = [
 /// broker submits it on the host, so the leaf's worker starts beside the
 /// cycle's read-only sandbox instead of inside it, where it could neither write
 /// its worktree nor start its own agent sandbox.
-pub const BROKERED_RESIDENT_SHIP_TOOL: &str = crate::base::policy::WORKFLOW_SHIP_OPERATION_ID;
+pub const BROKERED_RESIDENT_SHIP_TOOL: &str = WORKFLOW_SHIP_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle escalates through. The broker raises
 /// it on the host, because the raise takes a workspace-wide lock in `.orbit`,
@@ -69,12 +75,12 @@ pub const BROKERED_RESIDENT_RAISE_TOOL: &str = "orbit.decision.raise";
 
 /// The built-in a sandboxed resident cycle lands a delivery through. The broker
 /// runs it on the host, because the merge needs the host's `gh` credentials.
-pub const BROKERED_RESIDENT_LAND_TOOL: &str = crate::base::policy::WORKFLOW_LAND_OPERATION_ID;
+pub const BROKERED_RESIDENT_LAND_TOOL: &str = WORKFLOW_LAND_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle refreshes a delivery pull request
 /// through. The broker runs it on the host, because updating the PR branch
 /// needs the host's git/forge credentials.
-pub const BROKERED_RESIDENT_REFRESH_TOOL: &str = crate::base::policy::WORKFLOW_REFRESH_OPERATION_ID;
+pub const BROKERED_RESIDENT_REFRESH_TOOL: &str = WORKFLOW_REFRESH_OPERATION_ID;
 
 /// The built-in a resident cycle moves a task to `done` through. Only that move
 /// is brokered ([`is_brokered_resident_completion`]): the guard asks the forge,
@@ -84,28 +90,26 @@ pub const BROKERED_RESIDENT_TASK_UPDATE_TOOL: &str = "orbit.task.update";
 /// The built-in a sandboxed resident cycle re-pilots a task through. The broker
 /// submits it on the host for the same reason as a ship: the pilot's worker
 /// must start beside the cycle's read-only sandbox, not inside it.
-pub const BROKERED_RESIDENT_REPILOT_TOOL: &str = crate::base::policy::TASK_REPILOT_OPERATION_ID;
+pub const BROKERED_RESIDENT_REPILOT_TOOL: &str = TASK_REPILOT_OPERATION_ID;
 
 /// The built-in a sandboxed resident cycle requeues a held delivery through.
 /// The broker runs it on the host beside the cycle's read-only sandbox, where
 /// the held task's preserved candidate and its run state can be written.
-pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = crate::base::policy::TASK_REQUEUE_OPERATION_ID;
+pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = TASK_REQUEUE_OPERATION_ID;
 
 /// The built-in a resident cycle starts a recovery leaf through.
-pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str =
-    crate::base::policy::TASK_RESUME_DELIVERY_OPERATION_ID;
+pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str = TASK_RESUME_DELIVERY_OPERATION_ID;
 
 /// The built-in a resident cycle holding `recover` recovers an expired claim
 /// with no live run through. The broker runs it on the host, where the
 /// owner's claim journal and the task it fences are written.
-pub const BROKERED_RESIDENT_RECOVER_CLAIM_TOOL: &str =
-    crate::base::policy::TASK_RECOVER_CLAIM_OPERATION_ID;
+pub const BROKERED_RESIDENT_RECOVER_CLAIM_TOOL: &str = TASK_RECOVER_CLAIM_OPERATION_ID;
 
 /// The built-in a resident cycle answers a qualifying final-recovery triage
 /// request through. The broker runs it on the host, where the answer's task
 /// lock and its effects are written; the tool stays inactive for every other
 /// agent.
-pub const BROKERED_RESIDENT_ANSWER_TOOL: &str = crate::base::policy::DECISION_ANSWER_OPERATION_ID;
+pub const BROKERED_RESIDENT_ANSWER_TOOL: &str = DECISION_ANSWER_OPERATION_ID;
 
 /// Executes one authenticated request for the run a broker serves.
 ///
@@ -289,8 +293,8 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REFRESH_TOOL
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
-        || crate::base::policy::resident_workspace_write_right(tool).is_some()
-        || crate::base::policy::is_resident_act_route_operation(tool)
+        || policy::resident_workspace_write_right(tool).is_some()
+        || policy::is_resident_act_route_operation(tool)
         || tool == BROKERED_RESIDENT_RECOVER_CLAIM_TOOL
         || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }

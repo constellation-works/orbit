@@ -5,6 +5,7 @@ use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
 use super::canonical_footprint;
 use crate::claim::TaskCoordination;
+use crate::contract;
 use crate::contract::*;
 
 impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
@@ -13,6 +14,21 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
             return Err(OrbitError::InvalidInput(active_claim_reason(&claim)));
         }
         Ok(())
+    }
+
+    /// Like [`Self::refuse_unscoped_claim_write`], except a `handed_off` claim
+    /// is admitted and reported as `Ok(true)` (an unclaimed task is
+    /// `Ok(false)`). Any protecting claim in another phase keeps the ordinary
+    /// refusal [ORB-40870].
+    pub(crate) fn protecting_handed_off_claim_for_task(
+        &self,
+        task_id: &str,
+    ) -> Result<bool, OrbitError> {
+        match self.protecting_claim_for_task(task_id)? {
+            None => Ok(false),
+            Some(claim) if claim.phase == ExecutionClaimPhase::HandedOff => Ok(true),
+            Some(claim) => Err(OrbitError::InvalidInput(active_claim_reason(&claim))),
+        }
     }
 }
 
@@ -102,12 +118,12 @@ pub(crate) fn active_claim_reason(claim: &crate::contract::ExecutionClaim) -> St
         claim.task_id, claim.run_context.run_id
     );
     match claim.phase {
-        crate::contract::ExecutionClaimPhase::HandedOff => format!(
+        contract::ExecutionClaimPhase::HandedOff => format!(
             "active execution claim requires a claim-scoped mutation{identity}: its handoff \
              awaits the owner's completion authority; land it through that authority, or revoke \
              the handoff and recover the claim from the owner's operator console"
         ),
-        crate::contract::ExecutionClaimPhase::RepairPending => format!(
+        contract::ExecutionClaimPhase::RepairPending => format!(
             "active execution claim requires a claim-scoped mutation{identity}: its landing \
              stopped on its base and an automatic repair is pending; let the repair re-hand it \
              off, or recover the claim from the owner's operator console"

@@ -8,6 +8,7 @@ use orbit_core::app::doctor::{
 
 use super::command::DoctorCommand;
 use crate::command::CommandOut;
+use crate::output::doctor;
 use crate::output::doctor::DoctorReportFilter;
 
 impl DoctorCommand {
@@ -70,7 +71,7 @@ impl DoctorCommand {
             message: format!("The runtime did not open, so no other check ran: {bootstrap}"),
             remediation: Some(remediation.to_string()),
         };
-        Some(crate::output::doctor::report_output(
+        Some(doctor::report_output(
             misplaced.into_iter().chain([runtime]).collect(),
             self.report_filter(),
             self.check.as_deref(),
@@ -101,7 +102,7 @@ impl DoctorCommand {
         };
         let mut repaired_rows = Vec::new();
         let mut repaired = |repair: Repaired, started: std::time::Instant| {
-            crate::output::doctor::push_repaired(&mut repaired_rows, repair, started);
+            doctor::push_repaired(&mut repaired_rows, repair, started);
         };
         let Outcome::Report { cpu_source, rows } = exec(
             core,
@@ -127,6 +128,6 @@ impl DoctorCommand {
         }];
         results.extend(repaired_rows);
         results.extend(rows);
-        crate::output::doctor::report_output(results, self.report_filter(), self.check.as_deref())
+        doctor::report_output(results, self.report_filter(), self.check.as_deref())
     }
 }

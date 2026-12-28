@@ -1,7 +1,7 @@
 // Orbit dashboard — terminal-dark, manually refreshed SPA.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText } from './js/common.js';
+import { captureWorkspaceVisit, formatBigInt, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, onReconnect, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatClock, getClockZone, setClockZone, zoneName, setBadgeDescription, setRailCountText, setReadFailure } from './js/common.js';
 import { taskPilotWarningsFilter, buildChips, buildTasksHash, buildTasksFilterHash, applyTasksHashQuery, cacheCrewPayload, copyTaskIdWithNotice, refreshChips, refreshPinnedTask, renderTasks, syncTaskControls, wireQuickFilter, wireTaskPane } from './js/tasks.js';
 import { dropAggregateCrewsForOtherHosts, loadAggregateCrews } from './js/task-crew.js';
 import * as globalSearch from './js/global-search.js';
@@ -13,8 +13,10 @@ import { applyCodebaseHashQuery, buildCodebaseHash, fetchAndRenderCodebase, wire
 import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/scoreboard.js';
 import { fetchAndRenderAgents, getAgentsRole, placeholdAgentsAggregate, setAgentsRole, wireAgentControls } from './js/agents.js';
 import { fetchAndRenderReliability, wireReliabilityWindowSelector } from './js/reliability.js';
-import { openDoctor, peekDoctor, wireDoctorPanel } from './js/doctor.js';
-import { openAttention, wireAttentionPanel } from './js/attention.js';
+import { openDoctor, peekDoctor, refreshDoctor, wireDoctorPanel } from './js/doctor.js';
+import { openAttention, refreshAttention, wireAttentionPanel } from './js/attention.js';
+import { openForYou, refreshForYou, wireForYouPanel } from './js/for-you.js';
+import { forgetDecisionDetails } from './js/task-decision.js';
 import { initLogTail, fitLogPanelToViewport, noticesDockShown, residentsDockShown, setDockMode, setDockRouteShown } from './js/log-tail.js';
 import { initDockToggle, showDockBesideList } from './js/dock-toggle.js';
 import { initRailToggle } from './js/rail-toggle.js';
@@ -55,6 +57,7 @@ import {
   runDetailPollNeeded,
   setActiveRunDetail,
   setActiveRunDetailError,
+  setActiveRunDetailStale,
   setActiveRunEvents,
   setActiveRunEventsError,
   getActiveRunEventsOffset,
@@ -74,7 +77,7 @@ import {
   renderRunSteps,
   renderRunKnowledge,
   renderRunGantt,
-  renderRunEvents,
+  renderRunEvents, hasRunDetail
 } from './js/run-detail.js';
 
 const STATUS_ORDER = [
@@ -1095,6 +1098,11 @@ function activeRefreshJobs({ poll = false } = {}) {
     return jobs;
   }
 
+  if (activeTab === "for-you") {
+    add("For you", openForYou());
+    return jobs;
+  }
+
   if (activeTab === "attention") {
     add("Attention", openAttention());
     return jobs;
@@ -1320,6 +1328,9 @@ function runDetailPath(path) {
   return `${path}${path.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(replica)}`;
 }
 
+// When the run on screen was last read.
+let runDetailReadAt = 0;
+
 function fetchAndRenderRunDetail() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
@@ -1329,6 +1340,8 @@ function fetchAndRenderRunDetail() {
   return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}`)).then((data) => {
     if (!runDetailFetchCurrent("detail", token)) return;
     if (historyWorkspace() && data?.run) data.run.workspace_id = historyWorkspace();
+    setReadFailure($("run-detail-meta"), null);
+    runDetailReadAt = Date.now();
     setActiveRunDetail(data);
     renderRunDetailMeta();
     renderRunKnowledge();
@@ -1340,12 +1353,19 @@ function fetchAndRenderRunDetail() {
     // a failed read, and telling the operator the run is missing sends them
     // hunting for a run that is fine. A coded 404 names the host that holds
     // the run and why it cannot be shown here.
-    renderRunDetailEmpty(
-      e.status === 404
-        ? (e.code ? e.message : `Run not found: ${runId}`)
-        : `Unable to load run ${runId}: ${e.message}. Retrying automatically.`,
-    );
-    setActiveRunDetailError(`Unable to load steps: ${e.message}. Retrying automatically.`);
+    const missing = e.status === 404;
+    // A failed re-read keeps the run on screen and says how old it is.
+    if (!missing && hasRunDetail(runId)) {
+      setReadFailure($("run-detail-meta"), e, { readAt: runDetailReadAt });
+      setActiveRunDetailStale();
+      throw e;
+    }
+    setReadFailure($("run-detail-meta"), null);
+    if (missing) renderRunDetailEmpty(e.code ? e.message : `Run not found: ${runId}`);
+    else renderRunDetailEmpty("", { failure: e });
+    setActiveRunDetailError(missing
+      ? `No steps: ${e.code ? "this run cannot be shown here" : "the run was not found"}.`
+      : "No steps: the run was not read.");
     renderRunSteps();
     throw e;
   });
@@ -1364,8 +1384,8 @@ function fetchAndRenderRunEvents(offset = getActiveRunEventsOffset()) {
     renderRunEvents();
   }).catch((error) => {
     if (!runDetailFetchCurrent("events", token)) return;
-    setActiveRunEvents([]);
-    if (error.status !== 404) setActiveRunEventsError(error.message);
+    if (error.status === 404) setActiveRunEvents([]);
+    else setActiveRunEventsError(error);
     renderRunEvents();
     if (error.status !== 404) throw error;
   });
@@ -1384,7 +1404,7 @@ function fetchAndRenderRunRetries() {
   }).catch((error) => {
     if (!runDetailFetchCurrent("retries", token)) return;
     if (error.status === 404) setActiveRunRetries([]);
-    else setActiveRunRetriesError(error.message);
+    else setActiveRunRetriesError(error);
     renderRunGantt();
     if (error.status !== 404) throw error;
   });
@@ -1401,8 +1421,8 @@ function fetchAndRenderRunLogs() {
     renderRunSteps();
   }).catch((error) => {
     if (!runDetailFetchCurrent("logs", token)) return;
-    setActiveRunLogs([]);
-    if (error.status !== 404) setActiveRunLogsError(error.message);
+    if (error.status === 404) setActiveRunLogs([]);
+    else setActiveRunLogsError(error);
     renderRunSteps();
     if (error.status !== 404) throw error;
   });
@@ -1699,6 +1719,16 @@ wireReliabilityWindowSelector();
 wireWindowSelector("tools-window-selector", { windows: TOOLS_WINDOWS });
 wireDoctorPanel();
 wireAttentionPanel();
+wireForYouPanel();
+// A write got no answer and Orbit answers again: read what did arrive.
+onReconnect(() => {
+  forgetDecisionDetails();
+  void (activeTab === "for-you" ? refreshForYou() : refreshAttention());
+  // The tick only repaints Doctor's cached report, so an unconfirmed
+  // remediation that arrived before the drop would stay out of view.
+  if (activeTab === "diagnostics" && activeDiagSubtab === "doctor") void refreshDoctor();
+  refreshDashboardNow();
+});
 setScopeChangeListener(() => {
   persistScopeToUrl();
   syncWindowSelectors();

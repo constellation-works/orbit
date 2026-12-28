@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 use super::TaskPort;
 use crate::app::run::IMPLEMENTING_ACTIVITY;
 use crate::app::run::apply_script_grant_answer;
+use crate::app::run::catalog::{PrForgeCheck, tags_route_through_pr_pipeline};
 use crate::app::run::check_free_form_act;
 use crate::app::run::check_script_act;
-use crate::app::run::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
 use crate::app::run::free_form_act_card;
 use crate::app::run::free_form_checkout_git;
 use crate::app::run::free_form_cwd_in_own_checkout;
@@ -20,15 +20,15 @@ use crate::app::run::granted_tool_refusal;
 use crate::app::run::host_validation_gates;
 use crate::app::run::implementing_activity_disallow_list;
 use crate::app::run::live_task_pilot_run;
-use crate::app::run::pilot_submit::{
-    check_decision_task_pilot, check_explicit_task_pilot, submit_explicit_task_pilot_in_mode,
-};
 use crate::app::run::pipeline::submit_shipped_keyed_run;
 use crate::app::run::prepare_free_form_act;
 use crate::app::run::prepare_script_act;
 use crate::app::run::record::cancel_job_run_for_task_close;
 use crate::app::run::reserve_task_locks;
 use crate::app::run::script_act_card;
+use crate::app::run::submit::{
+    check_decision_task_pilot, check_explicit_task_pilot, submit_explicit_task_pilot_in_mode,
+};
 use crate::app::run::submit_keyed_pipeline_run;
 use crate::app::run::submit_resume_run;
 use crate::app::run::unliftable_required_tool_error;

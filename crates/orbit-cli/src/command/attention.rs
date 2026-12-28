@@ -8,6 +8,7 @@ use orbit_core::app::attention::{self, Command as AttentionAppCommand, Input, Ou
 
 use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
 use super::{CommandOut, ExecuteCore};
+use crate::output;
 
 /// The timing of `orbit attention wait`.
 pub struct AttentionWait {
@@ -97,8 +98,8 @@ impl ExecuteCore for AttentionCommand {
             None => AttentionAppCommand::Query(Input::new(self.query.input)),
         };
         match attention::exec(core, command)? {
-            Outcome::Envelope(value) => crate::output::attention::envelope_output(value),
-            Outcome::Waited(outcome) => crate::output::attention::wait_output(outcome),
+            Outcome::Envelope(value) => output::attention::envelope_output(value),
+            Outcome::Waited(outcome) => output::attention::wait_output(outcome),
             Outcome::NextPress(_) => Err(orbit_common::OrbitError::Execution(
                 "attention command answered with a dashboard press outcome".to_string(),
             )),

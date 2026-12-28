@@ -27,7 +27,7 @@ pub use dispatch::{
     execute_global_in_process_tool_dispatch,
     execute_global_in_process_tool_dispatch_with_audit_writer, refuse_plugin_child_cli_command,
     refuse_plugin_child_remote_callback, take_owed_audit_warning, take_tool_audit_recorded,
-    tool_suggestion_context, trusted_mcp_audit_context,
+    tool_suggestion_context,
 };
 #[cfg(unix)]
 pub(in crate::adapter) use dispatch::{ReportSource, store_invocation_report};

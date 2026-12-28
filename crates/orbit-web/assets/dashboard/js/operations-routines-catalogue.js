@@ -13,6 +13,7 @@
 // mid-query parks focus on its panel instead of an editing control.
 
 import { el } from './common.js';
+import { phoneRows } from './list-row.js';
 import { operationColumns, operationGroup } from './operations-shared.js';
 import { editorVisibleIn, focusEditorIn } from './operations-routines-editor.js';
 
@@ -37,7 +38,10 @@ export function createRoutineCatalogue({ payload, routines, workspaceId, renderR
   const count = el("span", { class: "routine-list-count", role: "status" });
   const groups = el("div", { id: "routine-list-groups" });
   search.setAttribute("aria-controls", groups.id);
-  catalogue.append(el("div", { class: "routine-list-toolbar" }, [label, search, clear, count]), renderTimeline(routines), groups);
+  // On a phone the routines come first and the next hour follows them.
+  const timeline = renderTimeline(routines);
+  catalogue.append(el("div", { class: "routine-list-toolbar" }, [label, search, clear, count]),
+    ...(phoneRows.matches ? [groups, timeline] : [timeline, groups]));
 
   const syncControls = () => {
     const editing = editorVisibleIn(groups);
@@ -84,7 +88,7 @@ export function createRoutineCatalogue({ payload, routines, workspaceId, renderR
         });
       }
       if (filtered.length) {
-        container.append(operationColumns(["", "Routine", "Cadence", "Next fire", "Last run"]));
+        if (!phoneRows.matches) container.append(operationColumns(["", "Routine", "Cadence", "Next fire", "Last run"]));
         for (const routine of filtered) container.appendChild(renderRow(payload, routine, workspaceId));
       } else {
         container.appendChild(el("p", { class: "routine-list-empty", text: `No ${kind} routines match. Clear or change the filter.` }));
@@ -108,6 +112,8 @@ export function createRoutineCatalogue({ payload, routines, workspaceId, renderR
     if (search.disabled) focusEditorIn(groups);
     else search.focus();
   });
+  // Closing a phone row hides its editor, which frees the list controls.
+  groups.addEventListener("click", (event) => { if (event.target.closest(".list-row-toggle")) syncControls(); });
   paintGroups();
   return catalogue;
 }

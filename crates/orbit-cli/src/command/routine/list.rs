@@ -1,12 +1,12 @@
 use clap::Args;
-use comfy_table::Cell;
 use orbit_cmd::registry_routines::{routine_statuses, routine_statuses_for_workspace};
 use orbit_core::app::routine::{FireField, RetiredRoutine, RoutineField, RoutineStatus};
 use serde_json::json;
 use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
-use crate::output::common::table::{Column, Table};
+use crate::output::common::render::detail_text;
+use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::timestamp::short_utc_str;
 
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
@@ -179,19 +179,25 @@ impl RoutineListArgs {
         eprintln!("host: {}", report.machine_name);
         for owned in &report.owner_only {
             eprintln!(
-                "owner-only [{}] ({}): {}",
-                owned.routine.source_workspace,
-                owned.routine.path.display(),
-                owned.reason
+                "{}",
+                detail_text(&format!(
+                    "owner-only [{}] ({}): {}",
+                    owned.routine.source_workspace,
+                    owned.routine.path.display(),
+                    owned.reason
+                ))
             );
         }
         for routine in &retired {
             eprintln!(
-                "{} [{}] ({}): {}",
-                label(routine),
-                routine.source_workspace,
-                routine.path.display(),
-                routine.reason
+                "{}",
+                detail_text(&format!(
+                    "{} [{}] ({}): {}",
+                    label(routine),
+                    routine.source_workspace,
+                    routine.path.display(),
+                    routine.reason
+                ))
             );
         }
         for error in &report.load_errors {
@@ -201,8 +207,11 @@ impl RoutineListArgs {
                 .map(|path| format!(" ({})", path.display()))
                 .unwrap_or_default();
             eprintln!(
-                "load error [{}]{}: {}",
-                error.source_workspace, path, error.message
+                "{}",
+                detail_text(&format!(
+                    "load error [{}]{}: {}",
+                    error.source_workspace, path, error.message
+                ))
             );
         }
         // The rows the table lists, in its order. Load errors are not rows;

@@ -28,7 +28,7 @@ use crate::runtime::base::path::declared_context::{DeclaredContextFiles, declare
 /// Done / Archived / Rejected tasks are intentionally skipped — they are
 /// historical records and re-saving them would mutate audit trails for tasks
 /// nobody is going to execute again.
-pub const CONTEXT_REPAIR_SWEEP_STATUSES: &[TaskStatus] = &[
+const CONTEXT_REPAIR_SWEEP_STATUSES: &[TaskStatus] = &[
     TaskStatus::Proposed,
     TaskStatus::Backlog,
     TaskStatus::Someday,
@@ -61,7 +61,7 @@ impl ContextFileRestoration {
 
 /// One task the context repair sweep reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextRepairCandidate {
+pub(crate) struct ContextRepairCandidate {
     pub status: TaskStatus,
     /// The task declares no usable context selector at all.
     pub empty_surface: bool,
@@ -82,7 +82,7 @@ pub struct ContextRepairCandidate {
 /// selectors whose target had disappeared is retired: a missing target is
 /// a valid declaration for work that will create it, and pruning it
 /// silently shrank the footprint the task's locks protect.
-pub fn sweep_context_repairs(
+pub(crate) fn sweep_context_repairs(
     rt: &Stored,
     statuses: &[TaskStatus],
     restore: bool,
@@ -138,7 +138,7 @@ pub fn plan_context_file_restore(
 /// The read of task and history happens under the same write lock as the
 /// write, so a concurrent edit cannot be overwritten by a restoration
 /// decided against an older snapshot.
-pub fn restore_pruned_context_files(
+pub(crate) fn restore_pruned_context_files(
     rt: &Stored,
     id: &str,
 ) -> Result<(Task, ContextFileRestoration), OrbitError> {
@@ -180,7 +180,7 @@ pub fn restore_pruned_context_files(
 ///
 /// Operator surfaces use it to separate "declares nothing" from "declares
 /// something unusable": the two need different repairs before admission.
-pub fn declared_context_surface(rt: &Base, task: &Task) -> DeclaredContextFiles {
+fn declared_context_surface(rt: &Base, task: &Task) -> DeclaredContextFiles {
     let workspace_root = context_workspace_root(&rt.paths().repo_root, None);
     declared_context_files(&task.context_files, &workspace_root)
 }

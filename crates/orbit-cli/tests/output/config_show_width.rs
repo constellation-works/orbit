@@ -2,10 +2,13 @@
 //! terminal the renderer wraps descriptions to the sink width, and in plain
 //! mode it keeps every line whole.
 
+use crate::output::config;
+use crate::output::config::ConfigShow;
+
 const DESCRIPTION: &str = "The crew dispatched when a task names no crew of its own, chosen from the configured crews and falling back only when that crew is empty or unset [allowed: any configured crew name]";
 
-fn sample_text() -> crate::output::config::ConfigShow {
-    let mut text = crate::output::config::ConfigShow::default();
+fn sample_text() -> ConfigShow {
+    let mut text = ConfigShow::default();
     text.push_str("orbit config — effective\n\n");
     text.push_str(&format!(
         "{:<28} how tasks are shipped, reviewed and landed by the delivery pipeline on this machine\n",
@@ -36,8 +39,8 @@ fn sample_text() -> crate::output::config::ConfigShow {
 
 /// A key row whose first trailing word is wider than the first line's remainder
 /// at a narrow width but fits whole on a continuation line.
-fn continuation_word_text() -> crate::output::config::ConfigShow {
-    let mut text = crate::output::config::ConfigShow::default();
+fn continuation_word_text() -> ConfigShow {
+    let mut text = ConfigShow::default();
     text.push_str(&format!("  {:<10}  {:<8}  ", "label", "value"));
     text.mark_trailing_column();
     text.push_str("alpha-beta-gamma-delta\n");
@@ -46,8 +49,8 @@ fn continuation_word_text() -> crate::output::config::ConfigShow {
 
 /// A key row whose description is made of double-width glyphs, so a line that
 /// fits by scalar count can still overflow the terminal.
-fn wide_glyph_text() -> crate::output::config::ConfigShow {
-    let mut text = crate::output::config::ConfigShow::default();
+fn wide_glyph_text() -> ConfigShow {
+    let mut text = ConfigShow::default();
     text.push_str(&format!("  {:<10}  {:<8}  ", "label", "value"));
     text.mark_trailing_column();
     text.push_str(&"字字字字字 ".repeat(6));
@@ -56,7 +59,7 @@ fn wide_glyph_text() -> crate::output::config::ConfigShow {
 }
 
 /// The text the child renders, chosen by `ORBIT_CONFIG_SHOW_RENDER_TEXT`.
-fn child_text() -> crate::output::config::ConfigShow {
+fn child_text() -> ConfigShow {
     match std::env::var("ORBIT_CONFIG_SHOW_RENDER_TEXT").as_deref() {
         Ok("continuation") => continuation_word_text(),
         Ok("wide") => wide_glyph_text(),
@@ -130,7 +133,7 @@ fn render_fixture_child() {
     render::emit(
         Payload::blocks(
             serde_json::json!({}),
-            vec![crate::output::config::config_show_block(child_text())],
+            vec![config::config_show_block(child_text())],
         )
         .into(),
         &sink,

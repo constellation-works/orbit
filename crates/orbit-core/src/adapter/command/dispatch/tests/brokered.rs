@@ -531,6 +531,64 @@ fn bound_runtime(fixture: &Fixture) -> (Run, String) {
     (runtime, partition)
 }
 
+#[test]
+fn brokered_task_add_inherits_the_authenticated_workspace() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &brokered_task_add_inherits_the_authenticated_workspace,
+    )) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let (runtime, _) = bound_runtime(&fixture);
+    let serve_bound = |run: PluginBrokerRun| {
+        let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
+        let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("broker");
+        broker.bind_anchor(PeerAnchor::Ancestor(
+            process_start_key(std::process::id()).expect("own start key"),
+        ));
+        Serving {
+            broker,
+            runtime: runtime.clone(),
+        }
+    };
+    let input = json!({
+        "title": "Broker workspace regression",
+        "description": "Verify the authenticated workspace default.",
+        "complexity": "low",
+        "acceptance_criteria": ["The call succeeds"]
+    });
+    let mut run = fixture.run(&["orbit.task.add"]);
+    run.workspace = Some("ws_run_own".to_string());
+    let serving = serve_bound(run);
+    let response = serving.call(request("orbit.task.add", input.clone(), &fixture.worktree));
+    assert_eq!(response["ok"], true, "{response}");
+    let id = response["output"]["id"].as_str().expect("created task id");
+    assert!(
+        task::get_task(runtime.stored(), id).is_ok(),
+        "task must exist in run workspace"
+    );
+
+    let mut other = input.clone();
+    other["workspace"] = json!("ws_run_other");
+    let mut cross = request("orbit.task.add", other, &fixture.worktree);
+    cross["workspace"] = json!("ws_run_other");
+    let response = serving.call(cross);
+    assert_eq!(
+        response["error"]["code"], "plugin_broker_refused",
+        "{response}"
+    );
+    drop(serving);
+
+    let serving = serve_bound(fixture.run(&["orbit.task.add"]));
+    let response = serving.call(request("orbit.task.add", input, &fixture.worktree));
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("missing `workspace`")),
+        "{response}"
+    );
+}
+
 /// F2026-11-238: the run records its logical id while the nested `orbit`
 /// forwards the store identity it resolved the caller's selector to, so the
 /// broker must treat every spelling of the run's own workspace alike and still

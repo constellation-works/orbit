@@ -383,7 +383,8 @@ function bindHostDetail() {
 }
 
 const listeners = new Set();
-/// Called with each fresh payload (or null when the poll failed).
+/// Called with each fresh payload, or with null and the failure when the poll
+/// failed. A reset sends null alone.
 export function onHostResources(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -413,15 +414,27 @@ export async function fetchHostResourcePayloadFor(hostName, { shareSelected = fa
     const response = await fetch(path, { signal: controller.signal });
     if (!response.ok) {
       let detail = `HTTP ${response.status}`;
+      let hasBodyError = false;
+      let remedy = null;
       try {
         const body = await response.json();
-        if (body && typeof body.error === 'string' && body.error) detail = body.error;
+        if (body && typeof body.error === 'string' && body.error) {
+          detail = body.error;
+          hasBodyError = true;
+        }
+        if (body && typeof body.remedy === 'string' && body.remedy) remedy = body.remedy;
       } catch (_) { /* a non-JSON failure keeps the status */ }
-      throw new Error(`Host resource API: ${detail}`);
+      const error = new Error(hasBodyError ? detail : `Host resource API: ${detail}`);
+      error.status = response.status;
+      if (remedy) error.remedy = remedy;
+      if (response.status === 404 && !hasBodyError) error.routeMissing = true;
+      throw error;
     }
     return await response.json();
   } catch (error) {
     if (controller.signal.aborted) throw new Error('Request timed out after 30 seconds');
+    // As `fetchJson` marks it: a transport failure is a TypeError.
+    error.networkFailure = error instanceof TypeError;
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -503,7 +516,7 @@ export function fetchAndRenderHostResources({ shareRecent = false } = {}) {
         lastPayload = null;
         renderHostResources(null);
         renderProviderUsage(null);
-        for (const listener of listeners) listener(null);
+        for (const listener of listeners) listener(null, error);
       }
       throw error;
     } finally {

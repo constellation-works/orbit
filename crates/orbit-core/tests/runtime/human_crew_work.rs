@@ -20,9 +20,11 @@ use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::Task;
 use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -124,6 +126,21 @@ impl HumanCrewFixture {
         orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.task.update", input)
     }
 
+    /// [`Self::update`] by a caller holding operator capability.
+    fn operator_update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {
+        orbit_core::adapter::command::execute_tool_command_with_session_context(
+            &self.runtime,
+            "orbit.task.update",
+            input,
+            None,
+            None,
+            ToolSessionContext {
+                effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                ..Default::default()
+            },
+        )
+    }
+
     fn prepare_pilot(&self, task_ids: Option<&[&str]>) -> Value {
         let mut input = json!({
             "workspace_path": self.repo.canonicalize().unwrap(),
@@ -185,6 +202,8 @@ fn an_agent_cannot_close_a_human_crew_task_and_an_operator_can() {
     );
 
     fx.update(json!({ "id": task, "status": "done" }))
+        .expect_err("a caller nothing identifies is not the operator");
+    fx.operator_update(json!({ "id": task, "status": "done" }))
         .expect("the operator closes it");
     assert_eq!(
         task::get_task(fx.runtime.stored(), &task).unwrap().status,
@@ -219,7 +238,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
             "cannot move from 'proposed' to 'done'",
         ),
         (
-            fx.update(json!({ "id": task, "status": "done" })),
+            fx.operator_update(json!({ "id": task, "status": "done" })),
             "'done' is reachable only from 'review'",
         ),
         (
@@ -614,7 +633,8 @@ fn crew_analytics_leave_human_crew_tasks_out() {
             .unwrap();
         fx.update(json!({ "id": task, "status": "review", "execution_summary": "Done." }))
             .unwrap();
-        fx.update(json!({ "id": task, "status": "done" })).unwrap();
+        fx.operator_update(json!({ "id": task, "status": "done" }))
+            .unwrap();
     }
     let export = orbit_core::app::agent::per_task_export(
         &fx.runtime,

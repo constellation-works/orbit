@@ -532,6 +532,9 @@ mod durability_syncs {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod unrelated_process_cancellation;
+
 use chrono::Utc;
 use fs2::FileExt;
 use orbit_common::ClaimRefusalKind;

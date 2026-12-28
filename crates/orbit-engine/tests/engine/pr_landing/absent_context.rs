@@ -36,7 +36,9 @@ fn absent_context_refreshes_once_before_normal_owner_completion() {
                 1
             );
             assert!(
-                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                    .unwrap()
+                    .is_empty(),
                 "no source repair runs"
             );
             assert_ne!(
@@ -136,7 +138,11 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
                     .count(),
                 1
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -176,7 +182,11 @@ fn workflow_source_bounds_are_checked_during_emission_proof() {
                             "{error}"
                         );
                         assert!(!fx.forge.join("mutations").exists());
-                        assert!(pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty());
+                        assert!(
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty()
+                        );
                     }
                 });
             }
@@ -549,7 +559,9 @@ fn unsupported_or_unproven_emission_never_updates_or_repairs() {
                         "no update/merge: {case}"
                     );
                     assert!(
-                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty(),
                         "no source agent: {case}"
                     );
                 });
@@ -784,7 +796,9 @@ fn transient_prerequisite_read_resumes_only_before_any_mutation() {
                         assert_eq!(reservations, 0, "{case}");
                     }
                     assert!(
-                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                        pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                            .unwrap()
+                            .is_empty(),
                         "{case}: no source agent"
                     );
                 });
@@ -890,7 +904,9 @@ fn reserved_refresh_observes_lost_unapplied_and_pending_outcomes_without_another
                             );
                         }
                         assert!(
-                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).is_empty(),
+                            pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                                .unwrap()
+                                .is_empty(),
                             "no code agent: {mode}"
                         );
                     }
@@ -996,8 +1012,26 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     "update\nmerge\n"
                 );
             });
+            // The scope checkout may keep the job token in the working copy
+            // or not. Both forms are set here, whatever ci.yml holds.
+            for with in [
+                json!({"token": "${{ secrets.GITHUB_TOKEN }}"}),
+                json!({"token": "${{ secrets.GITHUB_TOKEN }}", "persist-credentials": false}),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let mut source = ci();
+                    source["jobs"]["scope"]["steps"][0]["with"] = with.clone();
+                    let (fx, result) = full(row, &source);
+                    result.unwrap_or_else(|error| panic!("scope checkout {with}: {error}"));
+                    assert_eq!(
+                        fs::read_to_string(fx.forge.join("mutations")).unwrap(),
+                        "update\nmerge\n"
+                    );
+                });
+            }
             for case in [
                 "scope_script",
+                "scope_persist_credentials",
                 "scope_output",
                 "scope_condition",
                 "scope_failure",
@@ -1033,6 +1067,9 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
                     match case {
                         "scope_script" => {
                             scope["steps"][1]["run"] = json!("scripts/ci-change-scope.sh --docs")
+                        }
+                        "scope_persist_credentials" => {
+                            scope["steps"][0]["with"]["persist-credentials"] = json!(true)
                         }
                         "scope_output" => {
                             scope["outputs"]["mode"] = json!("${{ steps.foreign.outputs.mode }}")

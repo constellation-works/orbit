@@ -5,7 +5,8 @@
 //! a merged delivery PR or a recorded local landing moves the task to review
 //! with merge evidence, while an open, missing, or unreadable PR, a merge off
 //! the target branch or for another task, or a merge by a non-delivery author
-//! returns the task to backlog.
+//! returns the task to backlog. A stop that cancels a queued drain records the
+//! operator's reason in the cancelled run's provenance and audit.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -254,6 +255,83 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
             .unwrap();
         assert_eq!(policy.block, block);
         assert!(policy.note.contains(reason));
+    }
+}
+
+#[test]
+fn a_queued_drain_stop_records_the_operators_reason() {
+    if !super::dispatch_admission::isolated(
+        "drain_cancel::a_queued_drain_stop_records_the_operators_reason",
+    ) {
+        return;
+    }
+    for reason in [Some("close admissions"), None] {
+        let (_root, runtime) = setup_runtime(false);
+        let jobs = orbit_core::runtime::JobRuns::shared(
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
+        );
+        // A pending coordinator with no persisted state was never admitted: it is queued.
+        let run = jobs
+            .insert_job_run(
+                "workspace_auto_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({})),
+                None,
+            )
+            .unwrap();
+
+        let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
+            &runtime,
+            DrainAdmissionsStopRequest {
+                actor: "operator",
+                source: "fixture",
+                reason,
+                claim_token: None,
+                force: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(stopped.outcome, DrainAdmissionsStopOutcome::CancelledQueued);
+        assert_eq!(stopped.coordinators.len(), 1);
+        assert_eq!(
+            stopped.coordinators[0].outcome,
+            DrainAdmissionsStopOutcome::CancelledQueued
+        );
+        assert_eq!(
+            jobs.get_job_run(&run.run_id).unwrap().unwrap().state,
+            JobRunState::Cancelled
+        );
+
+        let provenance = jobs
+            .read_run_state(&run.run_id)
+            .unwrap()
+            .unwrap()
+            .task_cancellation_policy
+            .unwrap()
+            .provenance
+            .unwrap();
+        assert_eq!(provenance.actor, "operator");
+        assert_eq!(provenance.reason.as_deref(), reason);
+
+        let requests = orbit_core::app::audit::list_audit_events(
+            runtime.stored(),
+            None,
+            Some("pipeline.run.cancel.requested".into()),
+            None,
+            None,
+            100,
+        )
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| {
+            serde_json::from_str::<serde_json::Value>(row.arguments_json.as_deref()?).ok()
+        })
+        .filter(|arguments| arguments["run_id"].as_str() == Some(run.run_id.as_str()))
+        .collect::<Vec<_>>();
+        assert_eq!(requests.len(), 1, "one request cancels the queued run");
+        assert_eq!(requests[0]["reason"].as_str(), reason);
     }
 }
 

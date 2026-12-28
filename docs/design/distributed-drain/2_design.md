@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-13
+updated_date: 2026-12-26
 last_validated: 2026-12-13
 status: Draft
 feature: distributed-drain
@@ -746,6 +746,19 @@ generic blocked update carries no evidence (`failure settlement requires evidenc
 the settlement is persisted locally and retried; the owner holds the claim until settlement or
 recovery. TTL is not settlement.
 
+**A refused bind** ([ORB-42153]). A leaf whose bind the owner refuses is never launched, and the
+follower cannot tell whether the owner recorded an earlier send of that bind. It sends the
+settlement naming the leaf, which ends a bound claim. An owner with no run bound refuses that as
+`stale_claim`; for a leaf with no recorded start, the same delivery then sends the settlement once
+more without a run, which the owner takes only for an unbound claim from the same machine. If that
+unbound `Fail` or `Release` commits on the owner and its reply is lost, redelivery still sends the
+leaf's run first and the owner refuses replay with `mutation_mismatch` (the stored receipt records
+no run); for a leaf with no recorded start, the delivery resends without a run to replay that
+receipt cleanly instead of closing the admission obsolete. The follower reads `stale_claim` from
+the error answer's `claim_refusal` field and `mutation_mismatch` from the invalid-input refusal, so
+against an owner that does not send `claim_refusal` a first refusal stays pending. When both sends
+are refused (including a genuine payload mismatch), the first answer stands.
+
 **Settlement ownership** ([ORB-13663]). The admission record is the outbox, and no single process
 owns delivery:
 
@@ -1032,7 +1045,10 @@ Any other write to a protected task is refused with `active execution claim requ
 claim-scoped mutation`, naming the task and the claiming run. The one exception is a human
 operator's comment: a write through `orbit task update <id> --comment` or the dashboard comment
 path whose only effect is appending one comment. Orbit-core classifies it as an operator write
-from the entry point's authority; the store re-checks that the write appends exactly one comment
+from the entry point's authority: the command's resolved caller, or the dashboard's operator
+session (`orbit web serve --operator`). The label a comment carries grants nothing, so a comment
+from a dashboard without that session, or from a command nothing identifies, is refused like any
+other write. The store re-checks that the write appends exactly one comment
 and changes nothing else, inside the same fence. The comment joins the owner's comment log, so the
 claimed leaf's steering gate sees it ([mid-run steering](../mid-run-steering/2_design.md)), and
 the write changes no status, field, relation, tag, crew, footprint, artifact, creation grant or
@@ -1247,6 +1263,12 @@ ceiling. Other stops and stops after the automatic retry budget is exhausted use
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
+After an answered check rerun or branch update with no merge intent open, a transport failure on any
+verdict read (pull request status, pending check runs, required-check evidence, required-check
+policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the final
+base read before merge) records that same hold and waiting gate at once without retrying another
+pass; a rerun or branch update whose own request failed with an unknown outcome keeps the un-gated
+stop, except for a lost final base read, which holds behind the same waiting gate.
 The verdict's read of the base's required-check policy is one of these reads; a permission or
 not-found answer to it stops the landing without a waiting gate.
 Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the

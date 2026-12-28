@@ -51,7 +51,12 @@ fn candidate_guardrail_beside_dependency_record_reaches_auto_fix() {
                 "a candidate sibling must not wait on the dependency record: {error}"
             );
             assert!(fx.forge_lines("retry-sends").is_empty());
-            assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+            assert_eq!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }

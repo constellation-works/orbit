@@ -192,8 +192,9 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
     let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
     let action = requests
         .iter()
-        .find_map(|request| request.human_action.as_deref())
-        .expect("the refusal asks for an operator action");
+        .inspect(|request| assert_card_is_plain(request))
+        .find_map(|request| request.operator_detail.as_deref())
+        .expect("the refusal keeps the exact route");
     assert!(
         action.contains("--discard-candidate")
             && action.contains("no authenticated pull request")
@@ -322,7 +323,8 @@ pub(super) fn completion_retry_cannot_requeue_under_a_different_publication_owne
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].answers.len(), 1);
     assert!(requests[0].answers[0].option.is_none());
-    let action = requests[0].human_action.as_deref().unwrap();
+    assert_card_is_plain(&requests[0]);
+    let action = requests[0].operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&retry.run_id)
             && action.contains(&f.source.run_id)

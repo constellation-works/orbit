@@ -10,6 +10,7 @@ use clap::ValueEnum;
 use clap::error::ErrorKind;
 use std::ffi::OsString;
 
+use crate::output::common::json;
 use crate::output::common::sink::{FormatArg, OutputMode, OutputSink};
 
 /// The `--format` value and whether a legacy `--json`/`--ops` flag appears in
@@ -58,14 +59,15 @@ pub(crate) fn exit(
     if error.use_stderr() && error.kind() != ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
         let sink = OutputSink::from_process(env, requested, legacy_json);
         if matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson) {
-            let payload = crate::output::common::json::usage_error_payload(&message(&error));
-            if let Ok(rendered) = crate::output::common::json::render(&payload, sink.pretty_json())
-            {
+            let payload = json::usage_error_payload(&message(&error));
+            if let Ok(rendered) = json::render(&payload, sink.pretty_json()) {
+                orbit_common::observability::logging::discard_stderr_logs();
                 eprintln!("{rendered}");
                 orbit_common::observability::logging::exit(error.exit_code());
             }
         }
     }
+    orbit_common::observability::logging::release_stderr_logs();
     // `clap::Error::exit` leaves through `std::process::exit` and would skip
     // the JSONL flush.
     let _ = error.print();

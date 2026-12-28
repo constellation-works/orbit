@@ -26,6 +26,7 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - [Unused dependencies](#unused-dependencies)
 - [Portability guards](#portability-guards)
 - [CodeQL production paths](#codeql-production-paths)
+- [Workflow YAML and the npm smoke publisher step](#workflow-yaml-and-the-npm-smoke-publisher-step)
 - [Verified downloads in Linux CI](#verified-downloads-in-linux-ci)
 - [Where guard scripts live](#where-guard-scripts-live)
 
@@ -37,9 +38,12 @@ A guard is a script that checks the repository's files, not its behavior. Most r
 - test shell waits and test child runners;
 - dependency direction, including its shared clean fixture layout;
 - self-test registration and orphan modules;
+- workflow YAML parsing, the Homebrew shell-injection check and the npm smoke publisher step (`scripts/ci/check-workflow-yaml.py`);
 - vendored standards integrity (`docs/standards/check.sh`);
 - doc links and indexes, design-doc frontmatter paths, instruction word budgets and the skill mirror check;
-- the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`).
+- the body-history check (`python3 scripts/assets/update-auto-task-body-history.py --check`);
+- the pilot-fixture check (`scripts/pilot-fixtures/test-pilot-fixtures.py`), which fails when a fixture in `scripts/pilot-fixtures/cases.yaml` contradicts the pilot activity;
+- the `.gitignore` regression check (`scripts/build/test-gitignore-bytecode.py`), which fails when `scripts/build` Python bytecode or dotenv secret files (`.env`, `.env.local`, `.env.production` at the root or under a nested directory) stop being ignored or when `.env.example` becomes ignored, with global excludes disabled.
 
 The command uses the same bounded pool as `make ci-fast`. It names failing guards, returns a nonzero status on failure, and prints per-guard and total wall times.
 
@@ -49,7 +53,7 @@ It needs Python 3.11 or later, PyYAML, ripgrep and an installed Cargo toolchain 
 
 Cargo is used only for metadata, with `CARGO_NET_OFFLINE=true`. No compilation, formatting, Rust tests or network requests run. The QA inventory uses `--check --static`, to omit its fixture self-tests and explicitly request offline metadata.
 
-The networked workflow action-pin check, the Node UI behavior tests, scratch plugin installation and all fixture self-tests stay in `make ci-fast` and full CI.
+The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The other fixture self-tests stay there too. `make ci-guards` prints one line saying those self-tests were not run and that they run in `make ci-fast` and full CI.
 
 ### Body history in a shallow checkout
 
@@ -78,6 +82,7 @@ The MSRV compile check is timed on its own, separate from those scripts. Make pr
 Fixture self-tests run only when one of their inputs changes:
 
 - `scripts/`, `.github/`, `Makefile`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml` and `clippy.toml`;
+- `.gitignore`, an input to `test-gitignore-bytecode.py`;
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
@@ -85,9 +90,9 @@ Fixture self-tests run only when one of their inputs changes:
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
 - `AGENTS.md`, `CLAUDE.md`, `plugin/`, `npm/`, `.agents/` and `.claude-plugin/`;
 - `server.json`, the QA npm fixture's input;
-- `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, the adapter self-test's input.
+- `docs/development/examples/release-readiness/scripts/release-readiness.yaml` and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, the adapter self-test's inputs.
 
-Selection uses the same `CI_TEST_BASE` override and merge-base fallback as affected tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base or the diff, every self-test runs.
+Selection compares from the merge base of `HEAD` and the delivery base (`CI_TEST_BASE`, else `origin/agent-main` or `agent-main`). Commits that landed on the base after the fork point do not select self-tests. It includes committed, staged, unstaged, deleted and untracked paths. If Git cannot resolve the base, its merge base with `HEAD`, or the diff, every self-test runs.
 
 In `make ci-fast` and local `--guards`, any changed input runs every self-test. The hosted core guardrails (`--guards-core` on a pull request) narrow that per self-test, as below.
 
@@ -128,6 +133,17 @@ Some self-tests assert wall-clock time or timeouts, measure build-budget admissi
 The lane starts after formatting, beside the pool. Every other guard and self-test shares the pool.
 
 `test-ci-download-verified.py` spends nearly all of its wall time in fixed slow-child and hang delays. So it starts beside the pool, outside its window, and is reaped after the pool drains. Its helper deadlines run on an injected clock.
+
+### Scratch stays out of the checkout
+
+`docs/standards/check.sh` walks the whole checkout while the pool and the exclusive lane run. It fails when a directory vanishes during the walk. So no guard or self-test that runs beside it builds scratch in the checkout, not even under `.orbit/tmp`.
+
+- In Python, pass `dir=SCRATCH_ROOT` from `scripts/ci/guard_scratch.py`. It is the system temp directory, or `/tmp` when `TMPDIR` points inside the checkout.
+- In shell and Node, use `mktemp -d` or the system temp directory. `ci-guardrails.sh` sets `TMPDIR` to the same root in both lanes.
+
+`check-self-test-scratch.py` in `make ci-guards` reads the scripts the lanes launch and the test modules they load. It names the file and line of any scratch path in the checkout. It does not follow a path passed through a function parameter, or into a tool the self-test runs, so check those by hand.
+
+There are no exceptions today. A suite that needs scratch in the checkout has to run where the walk does not, as the hosted QA job does.
 
 ### Priority, and the overlap with the test build
 
@@ -285,6 +301,7 @@ Run `cargo fmt` after it.
 
 - **Dead-path check (blocking):** exits 1 and names the design doc and entry when any `paths:` entry matches zero tracked files, or when frontmatter YAML or `paths:` is malformed.
 - **Diff-scoped overlap notice (advisory):** against `--base`, `CI_TEST_BASE`, or the `agent-main` merge-base, prints one line per untouched `docs/design/*/2_design.md` whose `paths:` globs match a changed file (committed, staged, unstaged, deleted, renamed or untracked). Design docs already modified in the diff are omitted. Overlap notices do not change the exit code. When the default `agent-main` ref resolves but shares no ancestor with HEAD, it prints an overlap-coverage-unavailable notice naming the missing history instead of silently skipping the scan; the dead-path check still runs. An absent `agent-main` still skips overlap discovery silently.
+- **Website manifest:** [website-doc-paths.json](../../scripts/docs/website-doc-paths.json) maps tracked Markdown pages under `website/src/content/docs/` to non-empty lists of source globs. Repeated page keys, invalid JSON or entries, untracked or invalid page paths, and globs matching no tracked files block the guard. For the same diff and base, a `website-doc-paths:` notice identifies each untouched mapped page whose source changed; touching the page suppresses its notice. The manifest is optional in fixture repositories.
 - **Glob rules:** exact paths match directly, trailing `/` and `/**` match files beneath that directory prefix, and `*`, `**`, `?` and `[...]` match path segments without letting `*` cross `/`.
 
 ## Instruction word budgets
@@ -493,6 +510,10 @@ The checker also recognizes composite gates:
 These rules apply recursively to nested gates. Declarations inside a test-only module inherit its proof.
 
 Unsupported gates and unrecognized module layouts fail closed. In those cases, use a filename that CodeQL includes.
+
+## Workflow YAML and the npm smoke publisher step
+
+[check-workflow-yaml.py](../../scripts/ci/check-workflow-yaml.py) parses every workflow. It also compares the step in `smoke-npm-install.yml` that downloads, verifies and extracts the MCP publisher with its reviewed copy, [smoke-publisher-step.sh](../../scripts/ci/smoke-publisher-step.sh), and refuses any difference or a shell other than `bash`. The keys of the workflow, of job `smoke` and of the step must each be exactly the reviewed set, so an added `env`, `defaults` or `container` fails by name. A publisher bump edits the workflow and the copy together.
 
 ## Verified downloads in Linux CI
 

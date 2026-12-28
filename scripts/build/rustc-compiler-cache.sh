@@ -1,20 +1,122 @@
 #!/usr/bin/env bash
-# rustc wrapper that uses sccache when a host compiler cache is available.
+# rustc wrapper that uses sccache in Orbit's write-capable worker sandboxes.
 #
 # Cargo invokes this as: rustc-compiler-cache.sh <rustc> [args...]
 # It must never write to stdout (that stream is rustc's). Missing or unusable
 # cache degrades to ordinary rustc. [ORB-11259] [ORB-11755]
+#
+# Workers share one cache folder and may write all of it. So nothing in that
+# folder is ever started as a program, and a build outside a sandbox takes no
+# compiled output from it: it runs ordinary rustc.
+#
+# The other compiler-cache scripts source this file for the functions below, so
+# they follow the same rules. The file stays self-contained because tests and
+# benchmarks copy it alone into their trees.
 set -euo pipefail
+
+worker_cache_root() {
+  printf '%s\n' "${HOME:-}/.orbit/cache"
+}
+
+# Workers may read this folder and not write it.
+sccache_install_dir() {
+  printf '%s\n' "${CARGO_HOME:-${HOME:-}/.cargo}/bin"
+}
+
+# Print $1 with every link resolved; a tail that does not exist yet is kept.
+physical_path() {
+  local path="$1" tail="" name link hops=0
+  [[ "$path" == /* ]] || path="$PWD/$path"
+  while :; do
+    while [[ "$path" == */ && "$path" != / ]]; do path="${path%/}"; done
+    if [[ -L "$path" ]]; then
+      hops=$((hops + 1))
+      [[ "$hops" -le 40 ]] || return 1
+      link="$(readlink "$path")" || return 1
+      if [[ "$link" == /* ]]; then path="$link"; else path="${path%/*}/$link"; fi
+    elif [[ -d "$path" ]]; then
+      path="$(cd -P -- "$path" 2>/dev/null && pwd -P)" || return 1
+      printf '%s%s\n' "${path%/}" "$tail"
+      return 0
+    else
+      name="${path##*/}"
+      [[ "$name" != .. ]] || return 1
+      tail="/$name$tail"
+      path="${path%/*}"
+      [[ -n "$path" ]] || path=/
+    fi
+  done
+}
+
+# True when $1 is the workers' cache folder or lies in it, through any link. A
+# path that cannot be resolved counts as inside.
+in_worker_cache() {
+  local path root shared
+  shared="$(worker_cache_root)"
+  path="$(physical_path "$1")" || return 0
+  root="$(physical_path "$shared")" || return 0
+  while [[ -n "$path" ]]; do
+    if [[ "$path" == "$root" || "$path" -ef "$shared" ]]; then return 0; fi
+    path="${path%/*}"
+  done
+  return 1
+}
+
+# A worker sandbox leaves the Orbit folder read-only and grants only the cache
+# below it. The user who owns the folder can write it everywhere else.
+in_worker_sandbox() {
+  local probe="${HOME:-}/.orbit"
+  [[ -n "${HOME:-}" ]] || return 1
+  [[ -d "$probe" ]] || probe="$HOME"
+  [[ ! -w "$probe" ]]
+}
+
+resolve_sccache() {
+  local candidate
+  if [[ -n "${ORBIT_COMPILER_CACHE_BIN:-}" && -x "${ORBIT_COMPILER_CACHE_BIN}" ]]; then
+    candidate="${ORBIT_COMPILER_CACHE_BIN}"
+  else
+    candidate="$(sccache_install_dir)/sccache"
+  fi
+  [[ -f "$candidate" && -x "$candidate" ]] || return 1
+  ! in_worker_cache "$candidate" || return 1
+  printf '%s\n' "$candidate"
+}
+
+# Print the cache folder this build may use, or fail. ORBIT_COMPILER_CACHE=1
+# with an SCCACHE_DIR of its own turns the cache on outside a sandbox, for a
+# measurement.
+resolve_cache_dir() {
+  if in_worker_sandbox; then
+    printf '%s\n' "${SCCACHE_DIR:-$(worker_cache_root)/compiler}"
+  elif [[ "${ORBIT_COMPILER_CACHE:-}" == "1" && -n "${SCCACHE_DIR:-}" ]] \
+    && ! in_worker_cache "$SCCACHE_DIR"; then
+    printf '%s\n' "$SCCACHE_DIR"
+  else
+    return 1
+  fi
+}
+
+# The daemon socket for cache folder $1. A sandbox on Linux has a private /tmp,
+# so each one gets its own daemon. Outside, /tmp is shared with macOS workers, so
+# a measurement's daemon has its socket beside its own cache.
+default_server_uds() {
+  if [[ -n "${ORBIT_COMPILER_CACHE_SERVER_UDS:-}" ]]; then
+    printf '%s\n' "$ORBIT_COMPILER_CACHE_SERVER_UDS"
+  elif in_worker_sandbox; then
+    printf '/tmp/orbit-sccache.sock\n'
+  else
+    printf '%s/sccache.sock\n' "$1"
+  fi
+}
+
+# Sourced: the caller wants the functions only.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 # Tests may override these aliases to avoid sharing host-global /tmp paths.
 # Managed Linux sandboxes use the defaults below.
 STABLE_SRC="${ORBIT_COMPILER_CACHE_STABLE_SRC:-/tmp/orbit-workspace}"
 STABLE_TGT="${ORBIT_COMPILER_CACHE_STABLE_TGT:-/tmp/orbit-build}"
-# Per-namespace daemon socket. Linux Bubblewrap replaces /tmp with a private
-# tmpfs, so concurrent sandboxes that share the host network do not attach to
-# one TCP sccache daemon (that daemon would compile through another
-# namespace's stable mounts).
-DEFAULT_SERVER_UDS="${ORBIT_COMPILER_CACHE_SERVER_UDS:-/tmp/orbit-sccache.sock}"
 
 debug() {
   if [[ "${ORBIT_COMPILER_CACHE_DEBUG:-}" == "1" ]]; then
@@ -27,36 +129,18 @@ if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then
   exec "$@"
 fi
 
-home="${HOME:-}"
-default_dir=""
-if [[ -n "$home" ]]; then
-  default_dir="$home/.orbit/cache/compiler"
-fi
-cache_dir="${SCCACHE_DIR:-$default_dir}"
-
-resolve_sccache() {
-  if [[ -n "${ORBIT_COMPILER_CACHE_BIN:-}" && -x "${ORBIT_COMPILER_CACHE_BIN}" ]]; then
-    printf '%s\n' "${ORBIT_COMPILER_CACHE_BIN}"
-    return 0
-  fi
-  if [[ -n "$home" && -x "$home/.orbit/cache/bin/sccache" ]]; then
-    printf '%s\n' "$home/.orbit/cache/bin/sccache"
-    return 0
-  fi
-  if command -v sccache >/dev/null 2>&1; then
-    command -v sccache
-    return 0
-  fi
-  return 1
-}
-
-if ! cache_bin="$(resolve_sccache)"; then
-  debug "sccache not found; using rustc"
+if [[ -z "${HOME:-}" ]]; then
+  debug "HOME unset; using rustc"
   exec "$@"
 fi
 
-if [[ -z "$cache_dir" ]]; then
-  debug "no cache directory (HOME unset); using rustc"
+if ! cache_dir="$(resolve_cache_dir)"; then
+  debug "outside a worker sandbox; using rustc"
+  exec "$@"
+fi
+
+if ! cache_bin="$(resolve_sccache)"; then
+  debug "no sccache in $(sccache_install_dir); using rustc"
   exec "$@"
 fi
 
@@ -134,7 +218,9 @@ if [[ "$source_aliased" -eq 1 || "$target_aliased" -eq 1 ]]; then
   for arg in "$@"; do
     # The sentinel prevents command substitution from trimming input LF bytes.
     new="$(rewrite_value "$arg"; printf '\001')"
-    rewritten+=("${new%$'\001'}")
+    # Strip it first: Bash 3.2 keeps it when that happens inside the append.
+    new="${new%$'\001'}"
+    rewritten+=("$new")
   done
   set -- "${rewritten[@]}"
   # Bash 3.2 lacks array loading, and macOS env does not provide GNU env -0.
@@ -145,7 +231,8 @@ if [[ "$source_aliased" -eq 1 || "$target_aliased" -eq 1 ]]; then
   # absolute path would re-introduce unique prefixes into sccache's key.
   while IFS= read -r name; do
     case "$name" in
-      ""|PWD|OLDPWD) continue ;;
+      # Daemon endpoints are shared with the status command, not cache keys.
+      ""|PWD|OLDPWD|SCCACHE_SERVER_UDS|ORBIT_COMPILER_CACHE_SERVER_UDS) continue ;;
     esac
     value="${!name}"
     # Keep the sentinel through command substitution, then remove only it.
@@ -202,9 +289,12 @@ export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:-$STABLE_SRC:$STABLE_TGT:$repo_root:
 if [[ -z "${SCCACHE_CLIENT_SIDE+x}" ]]; then
   export SCCACHE_CLIENT_SIDE=1
 fi
-# Private /tmp UDS unless the operator picked a TCP port or socket explicitly.
+# A socket per namespace, unless the operator picked a TCP port or socket. Linux
+# sandboxes share the host network: one TCP daemon would compile through another
+# namespace's stable mounts.
 if [[ -z "${SCCACHE_SERVER_UDS:-}" && -z "${SCCACHE_SERVER_PORT:-}" ]]; then
-  export SCCACHE_SERVER_UDS="$DEFAULT_SERVER_UDS"
+  SCCACHE_SERVER_UDS="$(default_server_uds "$cache_dir")"
+  export SCCACHE_SERVER_UDS
 fi
 
 debug "enabled bin=$cache_bin dir=$cache_dir client_side=${SCCACHE_CLIENT_SIDE-} uds=${SCCACHE_SERVER_UDS-}"

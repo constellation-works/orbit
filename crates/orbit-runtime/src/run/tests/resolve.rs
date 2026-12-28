@@ -5,6 +5,8 @@ mod git_spawns {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
+    use crate::run::tests::lib;
+
     fn git(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .args(args)
@@ -91,7 +93,7 @@ mod git_spawns {
 
     #[test]
     fn linked_worktree_roots_resolve_without_spawning_git() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &linked_worktree_roots_resolve_without_spawning_git,
         )) {
             return;
@@ -151,7 +153,7 @@ mod git_spawns {
 
     #[test]
     fn ordinary_checkout_roots_still_spawn_no_git() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &ordinary_checkout_roots_still_spawn_no_git,
         )) {
             return;
@@ -242,7 +244,7 @@ mod git_spawns {
 
     #[test]
     fn submodule_gitfile_still_defers_to_git() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &submodule_gitfile_still_defers_to_git,
         )) {
             return;
@@ -291,7 +293,7 @@ mod git_spawns {
 
     #[test]
     fn location_override_forces_git_authority() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &location_override_forces_git_authority,
         )) {
             return;
@@ -348,9 +350,11 @@ mod invalid_config_path {
 
     use orbit_common::OrbitError;
 
+    use crate::run::tests::lib;
+
     #[test]
     fn invalid_runtime_config_names_home_redacted_path() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &invalid_runtime_config_names_home_redacted_path,
         )) {
             return;
@@ -385,7 +389,7 @@ mod invalid_config_path {
 
     #[test]
     fn unreadable_runtime_config_names_home_redacted_path() {
-        if crate::run::tests::lib::run_isolated_test(std::any::type_name_of_val(
+        if lib::run_isolated_test(std::any::type_name_of_val(
             &unreadable_runtime_config_names_home_redacted_path,
         )) {
             return;

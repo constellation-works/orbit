@@ -11,6 +11,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use super::v2::*;
+use crate::boundary::TaskCommitBoundary;
 use crate::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
 use crate::repository::task_bundle::LISTING_BUNDLE_READS;
 use crate::repository::task_bundle::RepairGate;
@@ -52,12 +53,8 @@ impl Fixture {
             TaskRegistryStore::open(&task_registry_path(self.temp.path())).expect("reopen");
         let store = crate::Store::open(&self.temp.path().join("orbit.db")).expect("open store");
         let boundary = Arc::new(
-            crate::boundary::TaskCommitBoundary::new(
-                store,
-                registry.clone(),
-                WORKSPACE.to_string(),
-            )
-            .expect("reopen commit boundary"),
+            TaskCommitBoundary::new(store, registry.clone(), WORKSPACE.to_string())
+                .expect("reopen commit boundary"),
         );
         TaskV2Store::with_commit_boundary(registry, WORKSPACE.to_string(), boundary)
     }

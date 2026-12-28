@@ -75,7 +75,7 @@ pub(in crate::app::task) struct TaskWriteOutput {
 }
 
 /// The CLI-only options of a request the CLI built; `None` for any other
-/// caller. The tool entry refuses the field from MCP.
+/// caller. The tool entry refuses the field from every other caller.
 fn cli_options<'a>(input: &'a Value, allowed: &[&str]) -> Result<Option<&'a Value>, OrbitError> {
     let Some(options) = input.get(TASK_CLI_OPTIONS_PARAM) else {
         return Ok(None);
@@ -263,8 +263,11 @@ pub(in crate::app::task) fn update(
                 &id,
                 params,
                 &screen,
-                caller.agent,
-                caller.model,
+                TaskUpdateIdentity {
+                    agent: caller.agent,
+                    model: caller.model,
+                    operator,
+                },
                 Some(note),
             )?;
             screened_write_response(runtime, &written, response_fields.as_ref())
@@ -318,8 +321,11 @@ pub(in crate::app::task) fn update(
                 &id,
                 params,
                 &screen,
-                caller.agent,
-                caller.model,
+                TaskUpdateIdentity {
+                    agent: caller.agent,
+                    model: caller.model,
+                    operator,
+                },
                 note,
             )?;
             screened_write_response(runtime, &written, response_fields.as_ref())
@@ -355,9 +361,13 @@ pub(in crate::app::task) fn update(
                     )));
                 }
             }
-            let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
-                task::pilot::resident_promotion_assessment(runtime, task)
-            })?;
+            let audit = ticket.task_update_audit(
+                runtime.stored(),
+                &current,
+                status,
+                tags.as_deref(),
+                &|task| task::pilot::resident_promotion_assessment(runtime, task),
+            )?;
             if let Some(audit) = audit {
                 reject_fields_for_approval_transition(input)?;
                 let response_fields = write_response_fields(input)?;
@@ -488,7 +498,7 @@ fn update_without_repilot(
 ) -> Result<TaskWriteOutput, OrbitError> {
     let manual_delivery = manual_delivery_bind(runtime, caller.session_context, input)?;
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
-        return cli_update(runtime, caller, input, options, manual_delivery);
+        return cli_update(runtime, caller, input, options, manual_delivery, operator);
     }
     let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
@@ -549,8 +559,11 @@ fn update_without_repilot(
                 params,
                 &screen,
                 optional_string(input, "note")?,
-                agent,
-                model,
+                TaskUpdateIdentity {
+                    agent,
+                    model,
+                    operator,
+                },
             )?;
             return screened_write_response(runtime, &written, response_fields.as_ref());
         }
@@ -566,8 +579,13 @@ fn update_without_repilot(
         },
     )?
     .params;
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator,
+    };
     let written =
-        task::update_task_screened_for_tool(runtime, &id, params, &screen, agent, model, note)?;
+        task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
@@ -581,6 +599,7 @@ fn cli_update(
     input: &Value,
     options: &Value,
     manual_delivery: Option<task::ManualDeliveryBind>,
+    operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let ToolCaller {
         agent,
@@ -591,6 +610,11 @@ fn cli_update(
     let id = required_string(input, &["id"], "id")?;
     let response_fields = write_response_fields(input)?;
     let note = optional_string(input, "note")?;
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator,
+    };
     if optional_bool_alias(options, &["approve"])?.unwrap_or(false) {
         reject_fields_for_approve(input)?;
         let written = task::approve_task_screened(
@@ -598,8 +622,7 @@ fn cli_update(
             &id,
             note,
             optional_string(input, "comment")?,
-            agent,
-            model,
+            identity,
         )?;
         return screened_write_response(runtime, &written, response_fields.as_ref());
     }
@@ -629,7 +652,7 @@ fn cli_update(
             reservation_owner,
         ),
         assembled.authority,
-        TaskUpdateIdentity { agent, model },
+        identity,
         note,
     )?;
     screened_write_response(runtime, &written, response_fields.as_ref())

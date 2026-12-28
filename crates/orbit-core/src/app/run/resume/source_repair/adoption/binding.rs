@@ -41,15 +41,8 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
     let admission: SourceRepairAdmission = serde_json::from_value(input[SOURCE_REPAIR_KEY].clone())
         .map_err(|error| refuse(format!("unreadable prior repair admission: {error}")))?;
     let binding = &admission.binding;
-    let loaded_entries;
-    let entries = match history {
-        Some(history) => history,
-        None => {
-            loaded_entries = task::get_task_history(rt.stored(), &task.id)?;
-            &loaded_entries
-        }
-    };
-    let reservations = orbit_types::workflow::source_repair_authorizations(entries)
+    let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
+    let reservations = orbit_types::workflow::source_repair_authorizations(&entries)
         .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))?;
     let matching = reservations
         .iter()
@@ -96,7 +89,7 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_adopted_binding_
     if source.state != JobRunState::Success
         && !admitted_task_matches(
             task,
-            entries,
+            &entries,
             &source.run_id,
             admission.authorized_at,
             &binding.task_digest,
@@ -343,22 +336,14 @@ fn admission_write_back_window<'a>(
     })
 }
 
-/// The crew a system `crew_assigned` entry inside `window` wrote back at
-/// admission, borrowed from the entry's typed decision.
+/// The crews and sources of a system `crew_assigned` entry whose typed decision
+/// carries no assignment cause and knows every field.
 ///
-/// The decision must record both before fields (known empty counts), move the
-/// source to `redraw:*` and carry no assignment cause. A provider-limit
-/// reassignment, an explicit pin, a backfill and an experiment overlay do not
-/// match. A note with no typed decision stays fail-closed.
-fn admission_write_back_restore<'a>(
-    entry: &'a TaskHistoryEntry,
-    window: Option<&AdmissionWriteBack<'_>>,
-) -> Option<WriteBackCrew<'a>> {
-    let window = window?;
+/// A note with no typed decision and an unknown before field stay fail-closed;
+/// a known empty before field restores as unset. Each caller decides which
+/// after crew and source it may undo.
+fn system_crew_write_back(entry: &TaskHistoryEntry) -> Option<WriteBackCrew<'_>> {
     if entry.by != "system" || entry.event != orbit_types::task::CREW_ASSIGNED_EVENT {
-        return None;
-    }
-    if entry.at < window.not_before || entry.at > window.not_after {
         return None;
     }
     let orbit_types::task::TaskDecision::CrewAssignment(recorded) = entry.decision.as_ref()? else {
@@ -367,16 +352,6 @@ fn admission_write_back_restore<'a>(
     if recorded.cause.is_some() {
         return None;
     }
-    let after_source = recorded.known_after_source()?;
-    if !matches!(after_source, orbit_types::task::CrewSource::Redraw(_)) {
-        return None;
-    }
-    let after_crew = recorded.known_after_crew()?;
-    if after_crew != window.crew {
-        return None;
-    }
-    // An unknown before field stays fail-closed; a known empty one restores
-    // as unset.
     use orbit_types::task::CrewAssignmentField::{BeforeCrew, BeforeSource};
     if !recorded.is_known(BeforeCrew) || !recorded.is_known(BeforeSource) {
         return None;
@@ -384,8 +359,30 @@ fn admission_write_back_restore<'a>(
     Some(WriteBackCrew {
         before_crew: recorded.before.crew.as_deref(),
         before_source: recorded.before.source.as_ref(),
-        after_crew,
-        after_source,
+        after_crew: recorded.known_after_crew()?,
+        after_source: recorded.known_after_source()?,
+    })
+}
+
+/// The crew a system `crew_assigned` entry inside `window` wrote back at
+/// admission, borrowed from the entry's typed decision.
+///
+/// The entry must pass [`system_crew_write_back`], move the source to
+/// `redraw:*` and name the admitted crew. A provider-limit reassignment, an
+/// explicit pin, a backfill and an experiment overlay do not match.
+fn admission_write_back_restore<'a>(
+    entry: &'a TaskHistoryEntry,
+    window: Option<&AdmissionWriteBack<'_>>,
+) -> Option<WriteBackCrew<'a>> {
+    let window = window?;
+    if entry.at < window.not_before || entry.at > window.not_after {
+        return None;
+    }
+    system_crew_write_back(entry).filter(|write_back| {
+        matches!(
+            write_back.after_source,
+            orbit_types::task::CrewSource::Redraw(_)
+        ) && write_back.after_crew == window.crew
     })
 }
 
@@ -393,41 +390,20 @@ fn admission_write_back_restore<'a>(
 /// undo without a repair link.
 ///
 /// Only recognized automatic draw sources are accepted; explicit run crews,
-/// other sources, caused assignments and unknown before fields fail closed.
+/// other sources and entries [`system_crew_write_back`] rejects fail closed.
 fn publication_write_back_restore(entry: &TaskHistoryEntry) -> Option<WriteBackCrew<'_>> {
-    if entry.by != "system" || entry.event != orbit_types::task::CREW_ASSIGNED_EVENT {
-        return None;
-    }
-    let orbit_types::task::TaskDecision::CrewAssignment(recorded) = entry.decision.as_ref()? else {
-        return None;
-    };
-    if recorded.cause.is_some() {
-        return None;
-    }
-    let after_source = recorded.known_after_source()?;
-    if !matches!(
-        after_source,
-        orbit_types::task::CrewSource::Experiment { .. }
-            | orbit_types::task::CrewSource::Redraw(
-                orbit_types::task::RedrawReason::ProviderLimit
-                    | orbit_types::task::RedrawReason::ProviderHold
-                    | orbit_types::task::RedrawReason::Allowlist
-                    | orbit_types::task::RedrawReason::UsagePressure
-                    | orbit_types::task::RedrawReason::Pool
-            )
-    ) {
-        return None;
-    }
-    let after_crew = recorded.known_after_crew()?;
-    use orbit_types::task::CrewAssignmentField::{BeforeCrew, BeforeSource};
-    if !recorded.is_known(BeforeCrew) || !recorded.is_known(BeforeSource) {
-        return None;
-    }
-    Some(WriteBackCrew {
-        before_crew: recorded.before.crew.as_deref(),
-        before_source: recorded.before.source.as_ref(),
-        after_crew,
-        after_source,
+    system_crew_write_back(entry).filter(|write_back| {
+        matches!(
+            write_back.after_source,
+            orbit_types::task::CrewSource::Experiment { .. }
+                | orbit_types::task::CrewSource::Redraw(
+                    orbit_types::task::RedrawReason::ProviderLimit
+                        | orbit_types::task::RedrawReason::ProviderHold
+                        | orbit_types::task::RedrawReason::Allowlist
+                        | orbit_types::task::RedrawReason::UsagePressure
+                        | orbit_types::task::RedrawReason::Pool
+                )
+        )
     })
 }
 

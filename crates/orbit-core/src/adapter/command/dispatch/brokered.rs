@@ -677,6 +677,7 @@ impl BrokerDispatch for RunDispatch {
         // The agent's sandbox is what the broker authenticated, so the call
         // runs with an agent's authority — never the host's.
         let session_context = ToolSessionContext {
+            workspace: run.workspace.clone(),
             workspace_id: run.workspace.clone(),
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             // One call: its authorization decision and audit row share it.

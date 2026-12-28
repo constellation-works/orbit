@@ -8,6 +8,7 @@ use std::path::Path;
 use super::answer::{MergeCapabilities, ReviewedMergeOutcome};
 use super::{DeliveryPin, PrMergeState, PullRequestStatus, ReadView, classify_pr_state};
 use crate::context::pr_observation::StatusQuery;
+use crate::executor::automation::vcs::operations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum MergeStrategy {
@@ -119,6 +120,27 @@ impl BatchMerge<'_> {
         self.refuse(&format!(
             "required-check evidence could not be judged ({reason})"
         ))
+    }
+
+    /// The hold for a last base read lost to transport or quota: nothing was
+    /// sent and no change was seen, so a later pass may read again. A local
+    /// quota refusal keeps its typed reset.
+    pub(in crate::executor::automation::vcs) fn unread_base(
+        &self,
+        detail: &str,
+        error: &OrbitError,
+    ) -> OrbitError {
+        let refusal = DeliveryRefusal::ForgeObservationUnavailable;
+        operations::process::carry_read_hold(
+            error
+                .private_vcs_failure()
+                .and_then(|failure| failure.read_throttle.as_ref()),
+            OrbitError::Execution(format!(
+                "{}: merge_batch_pr: {detail}; no merge was sent and the tasks stay in review",
+                refusal.error_code()
+            )),
+            refusal,
+        )
     }
 
     pub(in crate::executor::automation::vcs) fn require_mergeable(

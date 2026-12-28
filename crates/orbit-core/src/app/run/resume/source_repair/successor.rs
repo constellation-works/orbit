@@ -109,10 +109,7 @@ pub(super) fn refuse_active_task_deliveries(
         {
             continue;
         }
-        if !run.state.is_terminal()
-            || run.finished_at.is_none()
-            || run_owner_liveness(&run) != RunOwnerLiveness::Stopped
-        {
+        if !run.state.is_terminal() || !run_finished_and_owner_stopped(&run) {
             return Err(refuse(format!(
                 "active or unstopped delivery run '{}' exists for this task",
                 run.run_id
@@ -131,22 +128,7 @@ pub(super) fn refuse_unacknowledged_newer_deliveries(
     task_id: &str,
     admitted: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let runs = jobs
-        .list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(task_id.into()),
-            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
-            include_steps: false,
-            ..Default::default()
-        })?
-        .into_iter()
-        .filter(|run| Some(run.run_id.as_str()) != admitted)
-        .take(SUCCESSOR_CHAIN_WINDOW)
-        .collect::<Vec<_>>();
-    let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
-        return Err(refuse(
-            "newer executions exceed the bounded inspection window",
-        ));
-    };
+    let (runs, source_at) = bounded_newer_runs(jobs, task_id, &source.run_id, admitted)?;
     if runs[..source_at]
         .iter()
         .any(|run| orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id))
@@ -167,24 +149,8 @@ fn successor_chain(
     current: &JobRun,
     admitted: Option<&str>,
 ) -> Result<Vec<JobRun>, OrbitError> {
-    let runs = rt
-        .stores()
-        .jobs()
-        .list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(task.id.clone()),
-            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
-            include_steps: false,
-            ..Default::default()
-        })?
-        .into_iter()
-        .filter(|run| Some(run.run_id.as_str()) != admitted)
-        .take(SUCCESSOR_CHAIN_WINDOW)
-        .collect::<Vec<_>>();
-    let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
-        return Err(refuse(
-            "newer executions exceed the bounded inspection window",
-        ));
-    };
+    let (runs, source_at) =
+        bounded_newer_runs(rt.stores().jobs(), &task.id, &source.run_id, admitted)?;
     let Some(current_at) = runs.iter().position(|run| run.run_id == current.run_id) else {
         return Err(refuse(
             "newer execution makes publication association ambiguous",
@@ -215,6 +181,33 @@ fn successor_chain(
         .collect()
 }
 
+/// Read the task's newest step-free runs excluding `admitted`, retain up to
+/// [`SUCCESSOR_CHAIN_WINDOW`], and return the window with `source_run_id`'s index.
+fn bounded_newer_runs(
+    jobs: &orbit_runtime::JobRuns,
+    task_id: &str,
+    source_run_id: &str,
+    admitted: Option<&str>,
+) -> Result<(Vec<JobRun>, usize), OrbitError> {
+    let runs = jobs
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(task_id.into()),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
+            include_steps: false,
+            ..Default::default()
+        })?
+        .into_iter()
+        .filter(|run| Some(run.run_id.as_str()) != admitted)
+        .take(SUCCESSOR_CHAIN_WINDOW)
+        .collect::<Vec<_>>();
+    let Some(source_at) = runs.iter().position(|run| run.run_id == source_run_id) else {
+        return Err(refuse(
+            "newer executions exceed the bounded inspection window",
+        ));
+    };
+    Ok((runs, source_at))
+}
+
 /// One newer binding's acknowledged evidence, or the reason it cannot be
 /// set aside.
 pub(super) fn observe_successor_member(
@@ -229,8 +222,7 @@ pub(super) fn observe_successor_member(
             successor.state,
             JobRunState::Cancelled | JobRunState::Failed | JobRunState::Held
         )
-        || successor.finished_at.is_none()
-        || run_owner_liveness(successor) != RunOwnerLiveness::Stopped
+        || !run_finished_and_owner_stopped(successor)
         || successor.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
         || successor.executed_on != source.executed_on
         || successor.input.as_ref().is_none_or(|i| {
@@ -307,9 +299,8 @@ pub(super) fn observe_successor_member(
         .iter()
         .enumerate()
         .filter(|(_, step)| {
-            matches!(&step.body, JobV2StepBody::Target(t) if matches!(&t.spec,
-                ActivityV2Spec::Deterministic(s)
-                    if ["git_commit", "git_push", "pr_open"].contains(&s.action.as_str())))
+            step.deterministic_action()
+                .is_some_and(|action| ["git_commit", "git_push", "pr_open"].contains(&action))
         })
         .map(|(index, step)| (index as u32, step.id.as_str()))
         .collect::<Vec<_>>();
@@ -327,10 +318,7 @@ pub(super) fn observe_successor_member(
         let adoption = definition
             .steps
             .iter()
-            .position(|step| {
-                matches!(&step.body, JobV2StepBody::Target(t) if matches!(&t.spec,
-                        ActivityV2Spec::Deterministic(s) if s.action == "candidate_resume"))
-            })
+            .position(|step| step.deterministic_action() == Some("candidate_resume"))
             .ok_or_else(|| refuse(format!("newer {kind} execution has no adoption boundary")))?;
         let adoption_id = definition.steps[adoption].id.as_str();
         // Step rows are keyed by step id; a worker's job-level diagnostic

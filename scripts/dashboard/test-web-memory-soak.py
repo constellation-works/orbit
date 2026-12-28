@@ -12,6 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SOAK = ROOT / "scripts" / "dashboard/web-memory-soak.py"
@@ -116,10 +119,8 @@ class WebMemorySoakCliTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "soak startup uses Linux /proc")
     def test_unannounced_backend_is_stopped_and_reaped(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         for mode in ("silent", "partial", "invalid", "exited"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
                 work = Path(tmp)
                 for name in ("home", "repo", "root"):
                     (work / name).mkdir()
@@ -190,9 +191,7 @@ class WebMemorySoakCliTests(unittest.TestCase):
     def test_non_200_dashboard_response_is_a_named_failure(self):
         # urlopen raises for 4xx/5xx, so a failing route must surface as the
         # harness's own message with its status, never as a traceback.
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
             work = Path(tmp)
             for name in ("home", "repo", "root"):
                 (work / name).mkdir()

@@ -32,6 +32,8 @@ pub(super) const FAILED_AUDIT_TITLE: &str = "audit insert fails after the task c
 
 const NORMAL_TITLE: &str = "audit insert commits with the task";
 
+type TakeLockChannel = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
 fn committed_task_add_stays_success_when_its_audit_insert_fails() {
     let (_root, runtime, repo_root, database) = test_runtime();
     install_audit_failure(&database);
@@ -635,8 +637,7 @@ fn audit_insert_held_out_by_a_sqlite_writer_lock_is_retried() {
 /// lost to it and is retrying.
 struct FirstInsertLostTheLock {
     observed: Arc<AtomicBool>,
-    #[allow(clippy::type_complexity)]
-    take: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    take: Mutex<Option<TakeLockChannel>>,
     release: Mutex<std::sync::mpsc::Sender<()>>,
 }
 

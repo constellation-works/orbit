@@ -11,6 +11,8 @@ import tempfile
 import tomllib
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[1]
@@ -39,9 +41,7 @@ class LintAffectedSelectionTests(unittest.TestCase):
     """Exercise crate selection, wrapper invocation order, and base resolution."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="ci-lint-affected-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="ci-lint-affected-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         (self.root / "scripts/ci").mkdir(parents=True)
@@ -55,7 +55,7 @@ class LintAffectedSelectionTests(unittest.TestCase):
         self.env = clean_git_env()
         self.env.update(
             PATH=f"{self.bin}:{os.environ['PATH']}",
-            GIT_CEILING_DIRECTORIES=str(scratch),
+            GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT),
             GUARD_TEST_LOG=str(self.log),
             GUARD_TEST_METADATA=str(self.metadata),
             BUILD_BUDGET=str(self.bin / "build-budget"),
@@ -363,9 +363,7 @@ class LintAffectedRealCargoTests(unittest.TestCase):
     """Run real `make ci-lint-affected` with real Cargo, Clippy, and rustdoc."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="ci-lint-real-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="ci-lint-real-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
@@ -421,7 +419,7 @@ class LintAffectedRealCargoTests(unittest.TestCase):
 
         self.env = clean_git_env()
         self.env.update(
-            GIT_CEILING_DIRECTORIES=str(scratch),
+            GIT_CEILING_DIRECTORIES=str(SCRATCH_ROOT),
             CARGO_TARGET_DIR=str(self.root / "target"),
             CARGO_NET_OFFLINE="true",
             ORBIT_BUILD_BUDGET_DIR=str(self.root / "budget"),

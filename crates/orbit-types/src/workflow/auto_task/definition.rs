@@ -16,7 +16,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::plugin::is_full_commit_id;
 use crate::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
-use crate::workflow::automation::ScheduleGuard;
+use crate::workflow::automation::{
+    ConditionGuardMiss, ConditionTrigger, DeliveryTrigger, ScheduleGuard,
+};
 use crate::workflow::error::WorkflowError;
 
 /// Auto-task YAML schema version this binary reads and writes.
@@ -265,7 +267,7 @@ impl AutoTaskDefinition {
 pub enum AutoTaskSchedule {
     /// Verified landings, independent of task completion.
     Deliveries {
-        deliveries_landed: crate::workflow::automation::DeliveryTrigger,
+        deliveries_landed: DeliveryTrigger,
         /// Optional `when:` guard; a false guard keeps the coverage debt.
         #[serde(flatten)]
         guard: ScheduleGuard,
@@ -285,9 +287,7 @@ pub enum AutoTaskSchedule {
         guard: ScheduleGuard,
     },
     /// A CEL predicate over workspace state: one mint per subject edge.
-    Condition {
-        condition: crate::workflow::automation::ConditionTrigger,
-    },
+    Condition { condition: ConditionTrigger },
 }
 
 impl AutoTaskSchedule {
@@ -308,7 +308,7 @@ impl AutoTaskSchedule {
     }
 
     /// A delivery schedule with no guard.
-    pub fn deliveries(deliveries_landed: crate::workflow::automation::DeliveryTrigger) -> Self {
+    pub fn deliveries(deliveries_landed: DeliveryTrigger) -> Self {
         Self::Deliveries {
             deliveries_landed,
             guard: ScheduleGuard::default(),
@@ -391,10 +391,10 @@ impl<'de> Deserialize<'de> for AutoTaskSchedule {
 struct RawSchedule {
     cron: Option<String>,
     every_minutes: Option<u64>,
-    deliveries_landed: Option<crate::workflow::automation::DeliveryTrigger>,
-    condition: Option<crate::workflow::automation::ConditionTrigger>,
+    deliveries_landed: Option<DeliveryTrigger>,
+    condition: Option<ConditionTrigger>,
     when: Option<String>,
-    guard_miss: Option<crate::workflow::automation::ConditionGuardMiss>,
+    guard_miss: Option<ConditionGuardMiss>,
 }
 
 /// The task template instantiated on each fire. Provider-neutral: task fields

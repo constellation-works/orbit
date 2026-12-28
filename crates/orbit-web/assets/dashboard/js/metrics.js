@@ -18,7 +18,7 @@ import {
   el, syncNodes, fetchJson, getWindow, setWindow, persistScopeToUrl, syncWindowSelectors,
   notifyScopeChange, wireWindowSelector, requestPanel, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDateTime, formatClock, getClockZone,
-  DASHBOARD_WINDOWS, pinnedInfoHint,
+  DASHBOARD_WINDOWS, pinnedInfoHint, forgetPanelReadTime, readFailureCause,
 } from './common.js';
 import { linePath, svg } from './sparkline.js';
 import { fetchTokens, isCurrentTokensPayload, tokenSpendModel, tokensModel, tokensQuery, tokensTools } from './metrics-tokens.js';
@@ -26,8 +26,10 @@ import { TERMINAL_TIME_NOTE, availableCountViews, countViewHash, countViewsFromQ
 import { fetchTurns, isCurrentTurnsPayload, turnsModel, turnsQuery, turnsTools, turnsView } from './metrics-turns.js';
 import { diffModel, diffQuery, diffTools, diffView, fetchDiff, isCurrentDiffPayload } from './metrics-diff.js';
 import { fetchFriction, frictionModel, frictionQuery, frictionTools, frictionView, isCurrentFrictionPayload } from './metrics-friction.js';
-import { metricsPanelRows } from './metrics-panels.js';
+import { NOT_READ, metricsPanelRows } from './metrics-panels.js';
 import { recordRoutedHref } from './router.js';
+import { createFilterFold } from './filter-fold.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -131,7 +133,7 @@ async function fetchMetric(path, selectedWindow, notYet) {
     }
     return payload;
   } catch (error) {
-    return { unavailable: error.routeMissing && notYet ? notYet : error.message };
+    return { unavailable: error.routeMissing && notYet ? notYet : error.message, failure: error.routeMissing ? null : error };
   }
 }
 
@@ -177,12 +179,24 @@ export function fetchAndRenderMetrics() {
   }, (entries) => {
     if (selectedTrend !== view.trend) return;
     lastPayload ??= { windowKey: selectedWindow };
+    let failure = null;
+    let kept = false;
     for (const [key, payload] of entries) {
-      if (!TREND_SOURCES[key] || TREND_SOURCES[key].isCurrent(payload, selectedWindow)) {
+      if (TREND_SOURCES[key] && !TREND_SOURCES[key].isCurrent(payload, selectedWindow)) continue;
+      if (!payload.failure) {
         lastPayload[key] = checkedTrendWindow(payload, selectedWindow, key);
+        continue;
       }
+      // A failed re-read keeps the chart it had; the panel says why once.
+      failure ??= payload.failure;
+      const had = lastPayload[key];
+      if (!had || had.unavailable || had.query !== payload.query) lastPayload[key] = { ...payload, unavailable: NOT_READ };
+      else kept = true;
     }
     renderMetrics();
+    // With no chart kept (a new trend or filter), there is no read time to name.
+    if (failure && !kept) forgetPanelReadTime("metrics-body");
+    if (failure) throw failure;
   });
 }
 
@@ -215,9 +229,30 @@ export function renderMetrics() {
       trendState, p.windowKey, p.durations?.buckets, p.durations?.current, p.durations?.previous, p.durations?.unavailable,
       p.completions, p.defects, p.tokens, tokensQuery(p.windowKey), p.turns, turnsQuery(p.windowKey), turnsView,
       p.diff, diffQuery(p.windowKey), diffView, p.friction, frictionQuery(p.windowKey), frictionView,
+      window.matchMedia(PHONE_SHEET_QUERY).matches,
     ]),
-    ...metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES }).map(([key, node, data]) => keyed(node, key, data)),
+    ...panelRows(metricsPanelRows(view.trend, p, rerender, { originLabels: ORIGIN_LABELS, lineageSeries: LINEAGE_SERIES })),
   ]);
+  if (refocusOutcome) {
+    const pressed = body.querySelector('[aria-label="Run outcome"] .mx-seg-btn.on');
+    if (pressed) {
+      refocusOutcome = false;
+      if (document.activeElement === document.body) pressed.focus({ preventScroll: true });
+    }
+  }
+}
+
+// A card goes only when its own source was not read; the others stay.
+function panelRows(rows) {
+  const phone = window.matchMedia(PHONE_SHEET_QUERY).matches;
+  return rows.flatMap(([key, node, data]) => {
+    if (phone) {
+      node.querySelectorAll("[data-not-read]").forEach((card) => card.remove());
+      if (node.dataset.notRead || !node.children.length) return [];
+    }
+    // The width is part of the row: a trimmed one is not reused above a phone's.
+    return [keyed(node, key, [data, phone])];
+  });
 }
 
 function keyed(node, key, data) {
@@ -300,7 +335,7 @@ function bucketTitle(start, seconds, last) {
 // ---- trend section --------------------------------------------------------
 
 function segGroup(label, items, current, onPick) {
-  return el("div", { class: "mx-seg", role: "group", "aria-label": label }, items.map(([key, text]) => {
+  return el("div", { class: "mx-seg", role: "group", "aria-label": label, "data-key": `metrics-seg:${label}` }, items.map(([key, text]) => {
     const button = el("button", { class: key === current ? "mx-seg-btn on" : "mx-seg-btn", type: "button", text, "aria-pressed": key === current ? "true" : "false" });
     button.addEventListener("click", () => onPick(key));
     return button;
@@ -340,7 +375,23 @@ function trendTabs() {
     const active = list.querySelector(".active");
     if (active) list.scrollLeft = active.offsetLeft - list.offsetLeft;
   });
-  return list;
+  return el("div", { class: "mx-trend-choice" }, [list, trendSelect()]);
+}
+
+// The same choice as the tabs, for a phone: the strip does not fit there.
+function trendSelect() {
+  const pick = el("select", { class: "mx-select mx-trend-pick", "aria-label": "Trend", "aria-controls": "metrics-trend-view" },
+    TRENDS.map(([key, text]) => {
+      const option = el("option", { text });
+      option.value = key;
+      return option;
+    }));
+  pick.value = view.trend;
+  pick.addEventListener("change", () => {
+    pickTrend(pick.value);
+    $("metrics-body")?.querySelector(".mx-trend-pick")?.focus();
+  });
+  return pick;
 }
 
 function pickTrend(key) {
@@ -351,7 +402,8 @@ function pickTrend(key) {
     lastPayload = { windowKey: lastPayload.windowKey };
     rerender();
   }
-  fetchAndRenderMetrics();
+  // The panel says why a failed read failed.
+  fetchAndRenderMetrics().catch(console.error);
 }
 
 function activeTrendSource() {
@@ -409,6 +461,44 @@ function pickCountView(mode) {
   rerender();
 }
 
+// On a phone the trend's own choices fold behind one button; the window above
+// them stays in view, since every figure depends on it.
+let metricsFold = null;
+let refocusOutcome = false;
+
+// The info icon stays beside the button on a phone, and after the choices on a
+// wider screen.
+function foldChoices(choices, hint) {
+  const panel = $("metrics-panel");
+  if (!panel || !choices.length) return [...choices, hint];
+  if (!metricsFold) {
+    metricsFold = createFilterFold(panel);
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", rerender);
+  }
+  choices.forEach((choice, index) => {
+    choice.id = `metrics-choice-${index}`;
+    choice.dataset.foldRegion = "";
+  });
+  metricsFold.summarize(choices.flatMap(chosen));
+  const button = metricsFold.button(choices.map((choice) => choice.id));
+  return window.matchMedia(PHONE_SHEET_QUERY).matches ? [button, hint, ...choices] : [button, ...choices, hint];
+}
+
+// What one choice is set to, in its own words. A value that limits nothing is
+// left out.
+function chosen(choice) {
+  if (choice.tagName === "SELECT") {
+    // An option may carry a count or coverage in brackets; the name is enough.
+    return choice.value ? [choice.selectedOptions[0].textContent.replace(/ \(.*\)$/, "")] : [];
+  }
+  const tags = Array.from(choice.querySelectorAll(".chip .chip-label"), (tag) => `tag ${tag.textContent}`);
+  const buttons = Array.from(choice.querySelectorAll("[aria-pressed]"));
+  let pressed = buttons.filter((button) => button.getAttribute("aria-pressed") === "true").map((button) => button.textContent.trim());
+  // Every one of several pressed is the whole set, which limits nothing.
+  if (pressed.length > 1 && pressed.length === buttons.length) pressed = [];
+  return [...pressed.filter((words) => !/^all\b/i.test(words)), ...tags];
+}
+
 function trendSection() {
   const isDuration = view.trend === "duration";
   const isDefects = view.trend === "defects";
@@ -435,9 +525,11 @@ function trendSection() {
     view.shown[shownKey()] = { ...view.shown[shownKey()], ...Object.fromEntries(toggles.map((card) => [card.key, true])) };
     model = buildModel();
   }
-  const tools = el("div", { class: "mx-trend-tools" }, [
+  const choices = [
     isDuration ? segGroup("Run outcome", OUTCOMES, view.outcome, (key) => {
       if (key === view.outcome) return;
+      // The new answer clears the panel, so the pressed choice takes the focus back.
+      refocusOutcome = true;
       const query = new URLSearchParams(window.location.hash.split("?")[1] || "");
       query.set("outcome", key);
       view.hover = null;
@@ -451,17 +543,18 @@ function trendSection() {
     ...(isFriction ? frictionTools({ segGroup, windowKey: lastPayload.windowKey, payload: lastPayload.friction, rerender: () => { view.hover = null; rerender(); }, onChange: (payload) => applyTrend("friction", payload) }) : []),
     count ? segGroup("Count view", availableCountViews(count.seconds), count.mode, pickCountView) : null,
     segGroup("View", MODES, view.mode, (key) => { view.mode = key; view.hover = null; rerender(); }),
-    // What the trend counts sits behind an info icon, not in the working view.
-    pinnedInfoHint([
-      model.blurb,
-      isDuration ? (view.outcome === "succeeded"
-        ? "Counted: final implementation attempts in successful runs with a committed candidate. Failed, cancelled, no-diff and unknown outcomes are excluded."
-        : "Counted: all implementation attempts, including failed, cancelled, no-diff and unknown outcomes.") : null,
-    ].filter(Boolean).join("\n")),
-  ]);
+  ].filter(Boolean);
+  // What the trend counts sits behind an info icon, not in the working view.
+  const hint = pinnedInfoHint([
+    model.blurb,
+    isDuration ? (view.outcome === "succeeded"
+      ? "Counted: final implementation attempts in successful runs with a committed candidate. Failed, cancelled, no-diff and unknown outcomes are excluded."
+      : "Counted: all implementation attempts, including failed, cancelled, no-diff and unknown outcomes.") : null,
+  ].filter(Boolean).join("\n"));
+  const tools = el("div", { class: "mx-trend-tools" }, foldChoices(choices, hint));
   const panel = el("div", { class: "mx-trend-view", id: "metrics-trend-view", role: "tabpanel" }, [
     seriesCards(model.cards),
-    model.empty ? emptyTrend(model.empty) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
+    model.empty ? (saidByNote() ? null : emptyTrend(trendReadFailure(model.empty))) : (view.mode === "table" ? trendTable(model.table) : trendChart(model.chart)),
   ]);
   return el("section", { class: "card mx-card mx-trends", "aria-label": "Trends" }, [
     el("div", { class: "mx-trend-head" }, [trendTabs(), tools]),
@@ -548,6 +641,25 @@ function seriesCards(cards) {
       return button;
     })),
   ]);
+}
+
+// On a phone the panel's own note says a failed read, so nothing under it says
+// it again: the chart's box and the cards of what was not read are left out.
+function saidByNote() {
+  const key = { duration: "durations", completed: "completions", "tokens-total": "tokens" }[view.trend] || view.trend;
+  return window.matchMedia(PHONE_SHEET_QUERY).matches && lastPayload[key]?.unavailable === NOT_READ;
+}
+
+/// The empty state of the trend on screen, when its read failed: it was not
+/// read, which is no answer that the figure is unavailable. A host's own
+/// "unavailable" answer keeps its heading.
+function trendReadFailure(empty) {
+  const key = { duration: "durations", completed: "completions" }[view.trend] || view.trend;
+  const failure = lastPayload[key]?.failure;
+  if (!failure) return empty;
+  // The panel's note says why after a re-read; a filter's own read says it here.
+  const detail = empty.detail === NOT_READ ? "" : readFailureCause(failure);
+  return { title: NOT_READ, detail, noWiden: true };
 }
 
 function pendingTrend(title, blurb, payload) {

@@ -11,7 +11,6 @@ use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::{fork_point, refreshed_base_ref};
-use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReviewDecision;
 use crate::executor::automation::vcs::pr::{
@@ -21,6 +20,7 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::worktree::{
     commit_tree, commit_with_parents, find_origin_repository, revision_at,
 };
+use crate::executor::automation::vcs::{checks, operations};
 
 pub(in crate::executor::automation::vcs) enum RefreshStep {
     None,
@@ -38,6 +38,9 @@ pub(in crate::executor::automation::vcs) struct BaseRefreshOwner<'a> {
     pub(in crate::executor::automation::vcs) execution: &'a str,
     pub(in crate::executor::automation::vcs) candidate: &'a HandoffCandidate,
     pub(in crate::executor::automation::vcs) handoff_id: Option<&'a str>,
+    /// Called immediately after `PR_UPDATE_BRANCH` with whether the provider
+    /// answered the write (`true`) or failed with an unknown outcome (`false`).
+    pub(in crate::executor::automation::vcs) on_branch_update: Option<&'a dyn Fn(bool)>,
 }
 
 /// Called only with captured auto-fix or accepted landing authority. The
@@ -58,6 +61,7 @@ pub(in crate::executor::automation::vcs) fn recover<
         execution,
         candidate,
         handoff_id,
+        on_branch_update,
     } = owner;
     let primary = tasks.iter().min().ok_or_else(|| refused("no owner task"))?;
     let history = host.get_task_history(primary)?;
@@ -100,7 +104,7 @@ pub(in crate::executor::automation::vcs) fn recover<
             }
             return Ok(RefreshStep::Changed);
         }
-        crate::executor::automation::vcs::checks::verify_published_base_update(
+        checks::verify_published_base_update(
             &host.run_settings().execution.delivery,
             workspace,
             candidate,
@@ -233,11 +237,21 @@ pub(in crate::executor::automation::vcs) fn recover<
                     "handoff base-update reservation changed before mutation",
                 ));
             }
-            let _reply = host.run_private_vcs_operation(operations::PR_UPDATE_BRANCH, json!({"workspace_path":workspace,"pr":number,"expected_head_sha":request.head_sha}));
+            let reply = host.run_private_vcs_operation(
+                operations::PR_UPDATE_BRANCH,
+                json!({
+                    "workspace_path": workspace,
+                    "pr": number,
+                    "expected_head_sha": request.head_sha,
+                }),
+            );
+            if let Some(on_update) = on_branch_update {
+                on_update(reply.is_ok());
+            }
             // Even an error may be an applied write with a lost response.
             let observed = read_pr_status_before(host, workspace, &number, deadline_ms)?;
             if observed.head_sha.as_deref() != Some(&request.head_sha) {
-                crate::executor::automation::vcs::checks::verify_published_base_update(
+                checks::verify_published_base_update(
                     &host.run_settings().execution.delivery,
                     workspace,
                     candidate,

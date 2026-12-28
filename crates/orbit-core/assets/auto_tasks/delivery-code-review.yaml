@@ -21,6 +21,11 @@ template:
     `deliveries[]` entry lists its `commits` and the `task_ids` that landed them.
     File each confirmed finding with
     `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["delivery-code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
+    Before filing, check whether the file to fix is a copy that the workspace
+    guide, a header or a lock/checksum file marks as owned elsewhere. If so,
+    file no task to edit it: follow the guide's route for defects in it, or, if
+    the guide names none, record the defect only in its delivery examination and
+    the execution summary.
     A finding about security behaviour (redaction, authority, containment, a
     sandbox or a grant, or what is accepted as published) is filed with the tags
     `delivery-code-review` and `security-review`, before any pull request
@@ -28,10 +33,17 @@ template:
     provide, or a guard that is missing or weaker than the docs or design say it
     is. Search with `orbit.search` for an open task that already covers the gap;
     file one only when none exists. Its `title` names the change to make, not
-    the gap, because the title becomes the pull request's title. The pull
-    request body carries the task's description, acceptance criteria and
-    execution summary by default, so name the change there and keep the gap's
-    evidence in `context_files` and a task comment.
+    the gap, because the title becomes the pull request's title. The implementer
+    must also name the change made in the execution summary and agent-filled
+    pull request sections: the PR publishes both, and the commit may use the
+    summary. Keep gap details on the task. A workspace
+    may publish the task's description and acceptance criteria there too, so
+    they name the change without describing the gap. Keep the gap's evidence in `context_files` and this run's
+    `automation-coverage.json` `findings` entry, and point the description to
+    task `<this task ID>`, artifact `automation-coverage.json`. Where
+    `orbit.task.update` is granted (claimed runs lack it), also comment the
+    evidence on the filed task:
+    `orbit tool run orbit.task.update --input '{"id":"<filed task ID>","comment":"<gap evidence>","model":"<agent-family>"}'`.
     A defect in an unattributed neighbor commit, or one that predates the batch
     and was merely exposed by it, is filed without the `regression_from` relation
     and says so — never blame a bystander delivery. Name the culprit task and
@@ -86,7 +98,9 @@ template:
     `git diff --name-only --no-renames <before.commit> <after.commit>` lists for
     that delivery. Set `verdict` to `"clean"` or `{"findings": ["<finding task ID>"]}`
     and write a `rationale` of at least 40 characters, specific to that delivery,
-    saying why the verdict holds. Settlement refuses evidence whose paths do not
+    saying why the verdict holds. A confirmed defect with no filed task ID still
+    counts: put `unfiled: <path>: <defect>` in place of the ID, never `"clean"`.
+    Settlement refuses evidence whose paths do not
     match the frozen diff.
     Preserve the supplied schema_version and frozen identity. Batch/action IDs,
     consumer, epoch and input_digest are strings.

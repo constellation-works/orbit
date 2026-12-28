@@ -35,6 +35,7 @@ mod lent {
     use fs2::FileExt;
 
     use super::LENT_FENCE_ENV;
+    use crate::fs::generation;
     use crate::fs::generation::paths::{
         ADMISSION_LOCK, GENERATION_LOCK, validated_generation_record_path,
         validated_generation_root,
@@ -90,7 +91,7 @@ mod lent {
             let admission = borrow(admission, &validated, ADMISSION_LOCK)?;
             let generation = borrow(generation, &validated, GENERATION_LOCK)?;
             Some(GenerationUpdate {
-                bound: crate::fs::generation::quiesce_bound(env),
+                bound: generation::quiesce_bound(env),
                 root: validated.clone(),
                 generation,
                 admission,

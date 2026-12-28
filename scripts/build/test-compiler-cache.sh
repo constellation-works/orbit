@@ -16,7 +16,8 @@ fi
 TMP="$(cd "$(mktemp -d)" && pwd -P)"
 NS_REAL_HOME="$HOME"
 export NS_REAL_CARGO NS_REAL_HOME NS_REAL_PYTHON
-trap 'rm -rf "$TMP"' EXIT
+# A case that stages a worker's view leaves a read-only folder when it fails.
+trap 'chmod -R u+w "$TMP"; rm -rf "$TMP"' EXIT
 
 fail() {
   printf 'test-compiler-cache: FAIL: %s\n' "$*" >&2
@@ -84,7 +85,7 @@ mkdir -p "$HOME"
 unset SCCACHE_DIR SCCACHE_CACHE_SIZE ORBIT_COMPILER_CACHE_BIN RUSTC_WRAPPER ORBIT_COMPILER_CACHE
 unset SCCACHE_CLIENT_SIDE SCCACHE_SERVER_UDS SCCACHE_SERVER_PORT
 unset ORBIT_COMPILER_CACHE_STABLE_SRC ORBIT_COMPILER_CACHE_STABLE_TGT
-unset ORBIT_COMPILER_CACHE_SERVER_UDS
+unset ORBIT_COMPILER_CACHE_SERVER_UDS CARGO_HOME
 export ORBIT_COMPILER_CACHE_DEBUG=0
 # Isolate PATH so a host sccache cannot leak into fallback cases.
 export PATH="$TMP/bin:/usr/bin:/bin"
@@ -108,13 +109,78 @@ rm -f "$FAKE_RUSTC_LOG" "$FAKE_SCCACHE_LOG"
 [[ -f "$FAKE_RUSTC_LOG" ]] || fail "missing-sccache wrapper did not exec rustc"
 [[ ! -f "$FAKE_SCCACHE_LOG" ]] || fail "missing sccache must not exec sccache"
 
-# 3. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
-# bits, so the case cannot be staged there (containers and cloud sessions).
-mkdir -p "$HOME/.orbit/cache/compiler"
+# Which program the wrapper starts for the current environment.
 export ORBIT_COMPILER_CACHE_BIN="$TMP/sccache"
+mkdir -p "$HOME/.orbit/cache/compiler" "$HOME/.orbit/cache/bin" "$HOME/.cargo/bin"
+assert_starts() {
+  local want="$1" label="$2" got=rustc
+  export FAKE_SCCACHE_LOG="$TMP/starts-sccache.log" FAKE_RUSTC_LOG="$TMP/starts-rustc.log"
+  export FAKE_SCCACHE_ENV="$TMP/starts-sccache.env"
+  rm -f "$FAKE_SCCACHE_LOG" "$FAKE_RUSTC_LOG" "$FAKE_SCCACHE_ENV"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name starts
+  [[ -f "$FAKE_RUSTC_LOG" ]] || fail "$label: rustc did not run"
+  [[ ! -f "$FAKE_SCCACHE_LOG" ]] || got=sccache
+  assert_eq "$got" "$want" "$label"
+}
+
+# 3a. A build outside a worker sandbox runs rustc, although a program and the
+# workers' cache folder are there. It uses a cache only when a measurement names
+# one of its own, which lies outside the workers' folder however it is spelled.
+assert_starts rustc "build outside a sandbox"
+SCCACHE_DIR="$TMP/own-cache" assert_starts rustc "cache folder without the measurement setting"
+ORBIT_COMPILER_CACHE=1 assert_starts rustc "measurement setting without a cache folder"
+ln -s "$HOME/.orbit/cache" "$TMP/linked-cache"
+for dir in "$HOME/.orbit/cache/compiler" "$HOME/.orbit/cache/not-yet/there" \
+  "$HOME/.orbit/../.orbit/cache/compiler/" "$TMP/linked-cache/compiler" "$TMP/linked-cache/new"; do
+  ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$dir" assert_starts rustc "workers' cache folder as $dir"
+done
+ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$TMP/own-cache" assert_starts sccache "measurement with its own cache"
+grep -Fxq "SCCACHE_SERVER_UDS=$TMP/own-cache/sccache.sock" "$FAKE_SCCACHE_ENV" \
+  || fail "a build outside a sandbox must not default to the workers' /tmp socket"
+
+# 3b. The program comes from Cargo's bin folder or an explicit path, and never
+# from the workers' folder or from a link into it. PATH is not searched.
+export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$TMP/own-cache"
+cp "$TMP/sccache" "$HOME/.orbit/cache/bin/sccache"
+ln -s "$HOME/.orbit/cache/bin/sccache" "$TMP/linked-sccache"
+for bin in "$HOME/.orbit/cache/bin/sccache" "$TMP/linked-sccache" "$TMP/linked-cache/bin/sccache"; do
+  ORBIT_COMPILER_CACHE_BIN="$bin" assert_starts rustc "program in the workers' folder as $bin"
+done
+unset ORBIT_COMPILER_CACHE_BIN
+assert_starts rustc "program only in the workers' folder"
+cp "$TMP/sccache" "$TMP/bin/sccache"
+assert_starts rustc "program only on PATH"
+rm "$TMP/bin/sccache"
+cp "$TMP/sccache" "$HOME/.cargo/bin/sccache"
+assert_starts sccache "program in Cargo's bin folder"
+mkdir -p "$TMP/cargo-home/bin" "$TMP/linked-cargo-home"
+CARGO_HOME="$TMP/cargo-home" assert_starts rustc "empty CARGO_HOME"
+ln -s "$HOME/.orbit/cache/bin" "$TMP/linked-cargo-home/bin"
+CARGO_HOME="$TMP/linked-cargo-home" assert_starts rustc "CARGO_HOME linked into the workers' folder"
+rm "$HOME/.cargo/bin/sccache"
+unset ORBIT_COMPILER_CACHE SCCACHE_DIR
+export ORBIT_COMPILER_CACHE_BIN="$TMP/sccache"
+
+# 3c. A worker's view: the Orbit folder is read-only and the cache below it is
+# not. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
+# bits, so neither can be staged there (containers and cloud sessions).
 if [[ "$(id -u)" -eq 0 ]]; then
-  printf 'test-compiler-cache: skip unwritable-cache case (running as root)\n'
+  printf "test-compiler-cache: skip worker-view and unwritable-cache cases (running as root)\n"
 else
+  chmod a-w "$HOME/.orbit"
+  assert_starts sccache "write-capable worker"
+  grep -Fxq "SCCACHE_DIR=$HOME/.orbit/cache/compiler" "$FAKE_SCCACHE_ENV" || fail "a worker must use the shared cache folder"
+  grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker must default to a private /tmp UDS"
+  ORBIT_COMPILER_CACHE_BIN="$HOME/.orbit/cache/bin/sccache" assert_starts rustc "worker with a program in the shared folder"
+  rm -f "$FAKE_SCCACHE_LOG"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker.log"
+  grep -Fq 'effective:          enabled' "$TMP/status-worker.log" || fail "status in a worker must report the cache"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status in a worker must query its own daemon's stats"
+  grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker's status must query its private /tmp UDS"
+  rm -f "$FAKE_SCCACHE_LOG"
+  ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker-off.log"
+  grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-worker-off.log" || fail "an opted-out worker must report the opt-out"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "an opted-out worker's status must not query stats"
   chmod a-w "$HOME/.orbit/cache/compiler"
   export FAKE_SCCACHE_LOG="$TMP/sccache-unwritable.log"
   export FAKE_RUSTC_LOG="$TMP/rustc-unwritable.log"
@@ -123,7 +189,20 @@ else
   [[ -f "$FAKE_RUSTC_LOG" ]] || fail "unwritable cache did not exec rustc"
   [[ ! -f "$FAKE_SCCACHE_LOG" ]] || fail "unwritable cache must not exec sccache"
   chmod u+w "$HOME/.orbit/cache/compiler"
+  chmod u+w "$HOME/.orbit"
 fi
+
+# Status outside a sandbox says that builds there are not cached, starts no
+# daemon, and names a program left in the old place without running it.
+rm -f "$FAKE_SCCACHE_LOG"
+"$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-host.log"
+grep -Fq 'off for builds started here' "$TMP/status-host.log" || fail "status must say that builds here are not cached"
+grep -Fq "$HOME/.orbit/cache/bin/sccache is no longer used" "$TMP/status-host.log" || fail "status must name the old program"
+[[ "$(cat "$FAKE_SCCACHE_LOG" 2>/dev/null)" != *--show-stats* ]] || fail "status outside a sandbox must not start a daemon"
+rm "$HOME/.orbit/cache/bin/sccache"
+
+# The remaining cases need an enabled cache, not a worker: give them their own.
+export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$TMP/own-cache"
 
 # 4. Writable cache + sccache -> sccache then rustc, with per-namespace daemon defaults.
 export FAKE_SCCACHE_LOG="$TMP/sccache-hit.log"
@@ -139,7 +218,7 @@ sccache_rustc="$(head -n 1 "$FAKE_SCCACHE_LOG")"
 assert_eq "$(file_id "$sccache_rustc")" "$(file_id "$TMP/bin/rustc")" "sccache first arg should be the fake rustc"
 grep -E -q '^SCCACHE_DIR=/.+' "$FAKE_SCCACHE_ENV" || fail "wrapper must export SCCACHE_DIR"
 grep -E -q '^SCCACHE_CLIENT_SIDE=1$' "$FAKE_SCCACHE_ENV" || fail "wrapper must default SCCACHE_CLIENT_SIDE=1"
-grep -E -q '^SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock$' "$FAKE_SCCACHE_ENV" || fail "wrapper must default a private /tmp UDS"
+grep -E -q '^SCCACHE_SERVER_UDS=/.+' "$FAKE_SCCACHE_ENV" || fail "wrapper must default to a UDS"
 grep -E -q '^SCCACHE_SERVER_PORT=$' "$FAKE_SCCACHE_ENV" || fail "wrapper must not invent a TCP port when using UDS"
 
 # 5. Operator surfaces exist and do not require a host sccache.
@@ -155,8 +234,12 @@ assert_status_env() {
   done
 }
 cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+rm -f "$FAKE_SCCACHE_LOG"
 ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-disabled.log"
 grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-disabled.log" || fail "status must identify the opt-out"
+# The stub keeps only its last invocation, so this is the disabled call's own record.
+assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "disabled status must probe only the version, not the stats"
+rm -f "$FAKE_SCCACHE_LOG"
 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-default.log"
 assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status must query sccache stats"
 assert_status_env
@@ -181,6 +264,28 @@ grep -Fq "Max cache size $default_size" "$TMP/status-default.log" || fail "statu
   "$WRAPPER" "$TMP/bin/rustc" --crate-name explicit
   cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
   "$ROOT/scripts/build/compiler-cache.sh" status >/dev/null
+  assert_status_env
+)
+
+# A stable source alias must not change the endpoint used by status. The
+# override is under the checkout even when this suite's scratch is elsewhere.
+(
+  ln -s "$ROOT" "$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_STABLE_SRC="$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_SERVER_UDS="$ROOT/cache-override.sock"
+  unset SCCACHE_SERVER_UDS SCCACHE_SERVER_PORT
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$ORBIT_COMPILER_CACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve the socket override under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias.log"
+  assert_status_env
+  export SCCACHE_SERVER_UDS="$ROOT/explicit.sock"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_explicit_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$SCCACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve an explicit socket under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-explicit.log"
   assert_status_env
 )
 
@@ -224,7 +329,7 @@ EOF
     export FAKE_INSTALL_EXECUTED="$case_dir/executed"
     export FAKE_INSTALL_EXTRACTED="$case_dir/extracted"
     mkdir -p "$HOME" "$TMPDIR"
-    dest="$HOME/.orbit/cache/bin/sccache"
+    dest="$HOME/.cargo/bin/sccache"
     if [[ "$FAKE_INSTALL_MODE" == existing ]]; then
       mkdir -p "$(dirname "$dest")"
       cp "$install_fixture/archive/unexpected/sccache" "$dest"
@@ -242,6 +347,7 @@ EOF
     else
       [[ ! -e "$dest" ]] || fail "installer left a binary after failure"
     fi
+    [[ ! -e "$HOME/.orbit/cache/bin" ]] || fail "installer created a program folder that workers may write"
     [[ -z "$(find "$TMPDIR" -mindepth 1 -print -quit)" ]] || fail "installer leaked its download directory"
   done <<'EOF'
 Linux x86_64 fresh
@@ -251,6 +357,31 @@ Darwin arm64 fresh
 Linux x86_64 existing
 Linux x86_64 download-failure
 EOF
+  # A verified archive is installed into Cargo's bin folder, and a CARGO_HOME
+  # inside the workers' folder is refused before any download. The digest stub
+  # answers with the pinned value, which only the mismatch cases above compute.
+  pinned="$(awk -F'"' '/x86_64-unknown-linux-musl/ {getline; print $2; exit}' "$ROOT/scripts/build/compiler-cache.sh")"
+  [[ "$pinned" =~ ^[0-9a-f]{64}$ ]] || fail "cannot read the pinned digest"
+  member=sccache-v0.17.0-x86_64-unknown-linux-musl
+  mkdir -p "$install_fixture/archive/$member"
+  printf '#!/usr/bin/env bash\nprintf "installed fixture\\n"\n' >"$install_fixture/archive/$member/sccache"
+  chmod +x "$install_fixture/archive/$member/sccache"
+  rm "$install_fixture/bin/tar"
+  hash -r
+  tar -czf "$install_fixture/archive.tar.gz" -C "$install_fixture/archive" "$member"
+  printf '#!/usr/bin/env bash\nprintf "%%s  %%s\\n" %s "$1"\n' "$pinned" >"$install_fixture/bin/sha256sum"
+  chmod +x "$install_fixture/bin/sha256sum"
+  export HOME="$install_fixture/verified/home" TMPDIR="$install_fixture/verified/downloads"
+  export FAKE_INSTALL_OS=Linux FAKE_INSTALL_ARCH=x86_64 FAKE_INSTALL_MODE=verified
+  mkdir -p "$HOME" "$TMPDIR"
+  "$ROOT/scripts/build/compiler-cache.sh" setup --install >"$install_fixture/verified.log" 2>&1 \
+    || fail "verified install failed: $(cat "$install_fixture/verified.log")"
+  cmp "$install_fixture/archive/$member/sccache" "$HOME/.cargo/bin/sccache" || fail "verified program is not in Cargo's bin folder"
+  [[ ! -e "$HOME/.orbit/cache/bin" ]] || fail "setup created a program folder that workers may write"
+  if CARGO_HOME="$HOME/.orbit/cache/cargo" "$ROOT/scripts/build/compiler-cache.sh" setup --install >"$install_fixture/inside.log" 2>&1; then
+    fail "setup installed into the workers' folder"
+  fi
+  [[ ! -e "$HOME/.orbit/cache/cargo" ]] || fail "a refused install must leave nothing in the workers' folder"
 )
 
 # 6. When the Linux stable mounts alias this checkout, argv paths are rewritten
@@ -714,9 +845,13 @@ grep -Fq 'host compiler cache is disabled' "$ns_out" \
 ns_diagnostic_bin="$TMP/ns-diagnostic-bin"
 mkdir -p "$ns_diagnostic_bin"
 ln -s "$NS_REAL_PYTHON" "$ns_diagnostic_bin/python3"
-mkdir -p "$ROOT/.orbit/tmp"
-ns_fixture_root="$(mktemp -d "$ROOT/.orbit/tmp/compiler-cache-ns.XXXXXX")"
-trap 'rm -rf "$TMP" "$ns_fixture_root"' EXIT
+# The fixtures sit under another Cargo workspace, as they do when a benchmark runs
+# from a checkout, so the probe packages must declare their own. That host is a
+# stand-in: docs/standards/check.sh walks the real checkout beside this suite.
+ns_host_checkout="$TMP/ns-host-checkout"
+ns_fixture_root="$ns_host_checkout/.orbit/tmp/compiler-cache-ns"
+mkdir -p "$ns_fixture_root"
+printf '[workspace]\nmembers = []\n' > "$ns_host_checkout/Cargo.toml"
 cat > "$ns_diagnostic_bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == generate-lockfile ]]; then

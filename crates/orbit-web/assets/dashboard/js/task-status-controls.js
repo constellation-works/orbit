@@ -1,6 +1,6 @@
 // Orbit dashboard task status and crew controls: the status and crew selects, their forced-status confirmation and their apply functions.
 
-import { captureWorkspaceVisit, el, openModalDialog, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText } from './common.js';
+import { captureWorkspaceVisit, el, openModalDialog, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText, writeFailureText } from './common.js';
 import { taskState, rerender, statusOrder, statusTransitions, statusTransition, usesHumanCrewBypass, canMutateTask, refreshTasks, aggregateRefusalTitle, taskMutationPath, MUTATION_UNDO_WINDOW_MS, STATUS_LABELS, taskDispatchIdentity, isSelectedTask } from './task-shared.js';
 import { scheduleFeedbackExpiry, buildMutationFeedback, explicitCrewValue, hasStaleExplicitCrew, findConfiguredCrew, resolvedCrewName, defaultCrewOptionText, crewOptionTitle, aggregateCrewPayload, aggregateCrewUnavailable } from './task-crew.js';
 import { applyUpdatedTask, currentCrewTask, currentTaskRecord, loadTaskDetail, mergeTaskRecord } from './task-data.js';
@@ -257,7 +257,7 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
       detail = await loadTaskDetail(task, context);
     } catch (error) {
       if (!visit.isCurrent()) return;
-      refuse(`status update failed: ${error.message || String(error)}`);
+      refuse(writeFailureText(error, `status update failed: ${error.message || String(error)}`));
       return;
     }
     if (!visit.isCurrent()) return;
@@ -324,7 +324,7 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
       }
     } catch (error) {
       if (!visit.isCurrent()) return;
-      refuse(accepted ? `Status saved. ${error.message}` : `Status update failed: ${error.message}`);
+      refuse(accepted ? `Status saved. ${error.message}` : writeFailureText(error, `Status update failed: ${error.message}`));
       return;
     }
     if (visit.isCurrent()) rerender(context);
@@ -383,14 +383,14 @@ export async function applyTaskStatusChange(task, nextStatus, context) {
         if (!visit.isCurrent()) return;
         taskState.statusFeedback.set(taskDispatchIdentity(task), {
           kind: "error",
-          text: `status update failed: ${retryError.message || String(retryError)}`,
+          text: writeFailureText(retryError, `status update failed: ${retryError.message || String(retryError)}`),
         });
         console.error(retryError);
       }
     } else {
       taskState.statusFeedback.set(taskDispatchIdentity(task), {
         kind: "error",
-        text: `status update failed: ${error.message || String(error)}`,
+        text: writeFailureText(error, `status update failed: ${error.message || String(error)}`),
       });
       console.error(error);
     }
@@ -480,7 +480,7 @@ async function applyTaskCrewChange(task, nextValue, context) {
     if (!visit.isCurrent()) return;
     taskState.crewFeedback.set(taskDispatchIdentity(currentTask), {
       kind: "error",
-      text: `crew update failed: ${error.message || String(error)}`,
+      text: writeFailureText(error, `crew update failed: ${error.message || String(error)}`),
     });
     console.error(error);
   }

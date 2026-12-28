@@ -8,7 +8,8 @@ use orbit_common::governance::attention::page::{
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
-    AttentionHost, AttentionKind, AttentionWorkspace, McpCapability, ToolSessionContext,
+    AttentionHost, AttentionItem, AttentionKind, AttentionWorkspace, McpCapability,
+    ToolSessionContext,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::partial::ReadProgress;
-use super::{host, provider, runtime_source, source};
+use super::{awaited_party, host, provider, runtime_source, source};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -109,20 +110,23 @@ impl ResidentDueAttention<'_> {
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-            AttentionReadTimeouts {
+            AttentionReadBounds {
                 workspace_read_timeout: Duration::from_secs(
                     ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS,
                 ),
                 ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+                only_item: None,
             },
             now,
         )
     }
 }
 
-struct AttentionReadTimeouts {
+/// How far one read goes: its deadlines, and the one item a lookup wants.
+struct AttentionReadBounds<'a> {
     workspace_read_timeout: Duration,
     ci_source_timeout: Duration,
+    only_item: Option<&'a str>,
 }
 
 struct AttentionQueryExec<'a>(&'a Run);
@@ -141,9 +145,10 @@ impl AttentionQueryExec<'_> {
             session_context,
             resident_scope,
             source::ProviderRead::Live,
-            AttentionReadTimeouts {
+            AttentionReadBounds {
                 workspace_read_timeout,
                 ci_source_timeout,
+                only_item: None,
             },
             Utc::now(),
         )?;
@@ -158,13 +163,14 @@ impl AttentionQueryExec<'_> {
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
-        timeouts: AttentionReadTimeouts,
+        bounds: AttentionReadBounds<'_>,
         now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
-        let AttentionReadTimeouts {
+        let AttentionReadBounds {
             workspace_read_timeout,
             ci_source_timeout,
-        } = timeouts;
+            only_item,
+        } = bounds;
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
         let operator = resolved_caller_capabilities(runtime.base().env(), session_context)
@@ -423,7 +429,14 @@ impl AttentionQueryExec<'_> {
                 }
             };
             source_costs.insert(workspace.id.clone(), candidates.timings);
+            for item in &mut candidates.items {
+                item.awaits = awaited_party::attention_awaits(item);
+            }
             candidates.items.retain(|item| filter.matches(item));
+            // A lookup by id drops the rest first, so no cap can cut it.
+            candidates
+                .items
+                .retain(|item| only_item.is_none_or(|id| item.id == id));
             // A global notice is listed by every workspace read; keep the first.
             candidates.items.retain(|item| {
                 item.kind != AttentionKind::NoticeOpen || seen_notice_items.insert(item.id.clone())
@@ -455,6 +468,7 @@ impl AttentionQueryExec<'_> {
         }
         for selector in &foreign_hosts {
             degraded.push(AttentionDegraded {
+                awaits: Default::default(),
                 scope: format!("host:{selector}"),
                 kind: AttentionKind::HostUnhealthy.as_str().into(),
                 code: "source_unavailable".into(),
@@ -488,6 +502,9 @@ impl AttentionQueryExec<'_> {
             echoed.remove("wait_grant");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
+        for entry in &mut degraded {
+            entry.awaits = awaited_party::gap_awaits(entry);
+        }
         let response = if filter.candidate_read {
             attention_candidate_envelope(echoed, items, degraded, matching_before_cap, capped, now)
         } else {
@@ -754,6 +771,30 @@ pub(crate) fn attention_query(
     )
 }
 
+/// The open item of `kind` that `item_id` names in the call's own workspace,
+/// derived fresh: `None` only when no such item is open. Neither the
+/// per-workspace cap nor the public limit hides a low-ranked item.
+pub(super) fn attention_item(
+    runtime: &Run,
+    kind: &str,
+    item_id: &str,
+    session_context: &ToolSessionContext,
+) -> Result<Option<AttentionItem>, OrbitError> {
+    let response = AttentionQueryExec(runtime).envelope(
+        serde_json::json!({"kind": [kind]}),
+        session_context,
+        None,
+        source::ProviderRead::Live,
+        AttentionReadBounds {
+            workspace_read_timeout: Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+            ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+            only_item: Some(item_id),
+        },
+        Utc::now(),
+    )?;
+    Ok(response.items.into_iter().next())
+}
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn query_with_workspace_timeout_for_test(
@@ -795,7 +836,7 @@ pub fn query_with_timeouts_for_test(
 /// cursor or public limit applies; the cursor is minted empty and discarded.
 fn attention_candidate_envelope(
     filters: Value,
-    mut items: Vec<orbit_types::tool::AttentionItem>,
+    mut items: Vec<AttentionItem>,
     degraded: Vec<AttentionDegraded>,
     matching: usize,
     truncated: bool,

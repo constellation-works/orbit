@@ -316,8 +316,8 @@ spec:
       - Each `artifact` is its own `.json` path, never a `review-*` name and
         never shared; the host writes it, you never do.
       - Report `incomplete` with no open finding and an `escalation` naming the
-        checks. Add the prefix `Owner decision:` only when the owner must decide
-        something other than running the host checks.
+        checks. Start a line with `Owner decision:` only when the owner must decide
+        something besides running the host checks.
 
     Verdict
 

@@ -26,5 +26,6 @@ pub use kinds::{
 };
 pub use kinds::{FileLockHolderInfo, FileLockTimeout, is_readonly_or_access_error};
 pub(crate) use kinds::{describe_shared_holders, write_access_error_message};
+pub use orbit_error::guidance as not_found_guidance;
 pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

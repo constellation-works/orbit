@@ -7,8 +7,8 @@ mod projection;
 
 use orbit_agent::{
     Agent, AgentConfig, AgentRequest, AgentResponseStatus, ParsedStdout,
-    assign_recorded_tool_calls, latest_assistant_message, normalize_cli_stdout,
-    project_cli_response, provider_long_prompt_requests, recorded_tool_calls,
+    assign_recorded_tool_calls, is_missing_envelope_violation, latest_assistant_message,
+    normalize_cli_stdout, project_cli_response, provider_long_prompt_requests, recorded_tool_calls,
     response_envelope_json_schema, response_envelope_json_schema_arg,
 };
 use orbit_types::telemetry::TokenUsage;
@@ -1772,6 +1772,405 @@ fn success_examples_in_provider_prompts_match_the_response_schema() {
             validator.is_valid(&example),
             "{source} success example must satisfy the provider schema; example={example}"
         );
+    }
+}
+
+#[test]
+fn malformed_response_envelope_names_json_error_and_position_without_quoting_answer() {
+    let marker = "UNIQUE_AGENT_MARKER_DO_NOT_LEAK_7F3A";
+    let valid_envelope = format!(
+        r#"{{"schemaVersion":1,"status":"success","result":{{"summary":"{marker}"}},"error":null}}"#
+    );
+    let malformed_envelope = &valid_envelope[..valid_envelope.len() - 1];
+    let expected_column = malformed_envelope.len();
+    let expected_suffix = format!(
+        "stdout does not contain an Orbit response envelope: malformed JSON response envelope (EOF while parsing an object at line 1 column {expected_column})"
+    );
+
+    let muse_terminal = |answer: &str| {
+        json!({
+            "payload_type": "run.terminal.completed",
+            "payload": {"terminal": "completed", "text": answer},
+        })
+        .to_string()
+    };
+    let claude_terminal = |answer: &str| {
+        json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": answer,
+        })
+        .to_string()
+    };
+    let codex_terminal = |answer: &str| {
+        let raw = json!({
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": answer},
+        })
+        .to_string();
+        String::from_utf8(project_cli_response(Provider::Codex, raw.as_bytes()).into_owned())
+            .unwrap()
+    };
+    let muse_projected = |answer: &str| {
+        let raw = muse_terminal(answer);
+        String::from_utf8(project_cli_response(Provider::Muse, raw.as_bytes()).into_owned())
+            .unwrap()
+    };
+
+    for (label, malformed_stdout, valid_stdout) in [
+        (
+            "plain answer",
+            malformed_envelope.to_string(),
+            valid_envelope.clone(),
+        ),
+        (
+            "Muse terminal record (raw)",
+            muse_terminal(malformed_envelope),
+            muse_terminal(&valid_envelope),
+        ),
+        (
+            "Muse terminal record (projected)",
+            muse_projected(malformed_envelope),
+            muse_projected(&valid_envelope),
+        ),
+        (
+            "Claude terminal record",
+            claude_terminal(malformed_envelope),
+            claude_terminal(&valid_envelope),
+        ),
+        (
+            "Codex terminal record (projected)",
+            codex_terminal(malformed_envelope),
+            codex_terminal(&valid_envelope),
+        ),
+    ] {
+        let parsed = ParsedStdout::parse(&malformed_stdout);
+        assert!(
+            parsed.has_malformed_response_envelope(),
+            "{label}: expected malformed envelope flag"
+        );
+        assert_eq!(parsed.peek_response_status(), None, "{label}");
+        assert_eq!(parsed.peek_response_envelope(), None, "{label}");
+
+        let check_err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            check_err,
+            format!("agent protocol violation: {expected_suffix}"),
+            "{label}"
+        );
+        assert!(
+            !check_err.contains(marker),
+            "{label}: diagnostic leaked agent text: {check_err}"
+        );
+        assert!(
+            is_missing_envelope_violation(&check_err),
+            "{label}: malformed envelope must remain eligible for missing-envelope classification"
+        );
+
+        let parse_err = parsed
+            .parse_and_validate(&execution(malformed_stdout.clone()))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(parse_err, check_err, "{label}");
+
+        // Restoring the single missing brace makes the exact same capture valid.
+        let valid_parsed = ParsedStdout::parse(&valid_stdout);
+        valid_parsed
+            .response_envelope_protocol_check()
+            .unwrap_or_else(|err| panic!("{label}: restored envelope should pass check: {err}"));
+        let (envelope, status, _) = valid_parsed
+            .parse_and_validate(&execution(valid_stdout.clone()))
+            .unwrap_or_else(|err| panic!("{label}: restored envelope should parse: {err}"));
+        assert_eq!(status, AgentResponseStatus::Success, "{label}");
+        assert_eq!(envelope.result, Some(json!({"summary": marker})), "{label}");
+    }
+
+    // Key-order independence (e.g. `serde_json::json!` BTreeMap ordering) and
+    // other JSON syntax errors also omit agent text from the diagnostic.
+    let btree_valid = json!({
+        "schemaVersion": 1,
+        "status": "success",
+        "result": {"summary": marker},
+        "error": null,
+    })
+    .to_string();
+    let btree_malformed = &btree_valid[..btree_valid.len() - 1];
+    let other_cases = [
+        (
+            "BTreeMap key order missing final brace",
+            btree_malformed.to_string(),
+        ),
+        (
+            "unclosed string inside result",
+            format!(r#"{{"schemaVersion":1,"status":"success","result":{{"summary":"{marker}"#),
+        ),
+        (
+            "missing comma after schemaVersion",
+            format!(
+                r#"{{"schemaVersion":1 "status":"success","result":{{"summary":"{marker}"}}}}"#
+            ),
+        ),
+        (
+            "trailing comma in result",
+            format!(
+                r#"{{"schemaVersion":1,"status":"success","result":{{"summary":"{marker}",}}}}"#
+            ),
+        ),
+    ];
+    for (label, malformed) in other_cases {
+        let parsed = ParsedStdout::parse(&malformed);
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with(
+                "agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope ("
+            ),
+            "{label}: unexpected diagnostic: {err}"
+        );
+        assert!(
+            err.contains(" at line 1 column "),
+            "{label}: missing JSON error position: {err}"
+        );
+        assert!(
+            !err.contains(marker),
+            "{label}: diagnostic leaked agent marker: {err}"
+        );
+        assert!(is_missing_envelope_violation(&err), "{label}: {err}");
+    }
+}
+
+#[test]
+fn prose_empty_and_abnormal_endings_keep_their_own_missing_envelope_diagnostics() {
+    let generic = "agent protocol violation: stdout does not contain an Orbit response envelope";
+    assert!(is_missing_envelope_violation(generic));
+
+    for (label, stdout) in [
+        ("empty stdout", String::new()),
+        ("whitespace only", "   \n\t  ".to_string()),
+        ("plain prose", "I finished the work.".to_string()),
+        (
+            "prose with braces and schemaVersion mention",
+            r#"I updated {foo} to validate "schemaVersion": 1 and "status": "success"."#
+                .to_string(),
+        ),
+        (
+            "unrelated malformed json object",
+            r#"{"error":"connection reset" in logs"#.to_string(),
+        ),
+        (
+            "Claude wrapper with prose",
+            json!({"type": "result", "subtype": "success", "is_error": false, "result": "Done."})
+                .to_string(),
+        ),
+        (
+            "Claude wrapper with empty result",
+            json!({"type": "result", "subtype": "success", "is_error": false, "result": ""})
+                .to_string(),
+        ),
+    ] {
+        let parsed = ParsedStdout::parse(&stdout);
+        assert!(!parsed.has_malformed_response_envelope(), "{label}");
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, generic, "{label}");
+        let parse_err = parsed
+            .parse_and_validate(&execution(stdout.clone()))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(parse_err, generic, "{label}");
+    }
+
+    // An abnormal provider ending keeps its own diagnostic, even if its
+    // provider message contains malformed envelope-shaped JSON.
+    let abnormal = json!({
+        "type": "result",
+        "subtype": "error_max_turns",
+        "is_error": true,
+        "terminal_reason": "max_turns",
+        "result": r#"{"schemaVersion":1,"status":"success","result":{}"#,
+    })
+    .to_string();
+    let parsed = ParsedStdout::parse(&abnormal);
+    let check_err = parsed
+        .response_envelope_protocol_check()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        check_err.contains("the provider reported an abnormal terminal ending"),
+        "{check_err}"
+    );
+    assert!(
+        !check_err.contains("malformed JSON response envelope"),
+        "abnormal provider ending must take precedence over malformed JSON: {check_err}"
+    );
+    assert!(!is_missing_envelope_violation(&check_err), "{check_err}");
+    let (synthesized, status, _) = parsed
+        .parse_and_validate(&execution(abnormal.clone()))
+        .expect("exit-0 abnormal terminal still synthesizes failed envelope");
+    assert_eq!(status, AgentResponseStatus::Failed);
+    assert_eq!(
+        synthesized.error.as_ref().unwrap().code,
+        "AGENT_TERMINAL_ENDING"
+    );
+
+    // Quoted agent text or tampered suffixes must never match the predicate.
+    for rejected in [
+        "agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope (agent text at line 1 column 1)",
+        "agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope (EOF while parsing an object at line 1 column 50) trailing",
+        "agent protocol violation: invalid Orbit response envelope: stdout does not contain an Orbit response envelope: malformed JSON response envelope (EOF while parsing an object at line 1 column 50)",
+        "prefix agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope (EOF while parsing an object at line 1 column 50)",
+        "agent protocol violation: stdout does not contain an Orbit response envelope: the provider reported an abnormal terminal ending (is_error=true) and emitted no Orbit response envelope; provider message: malformed JSON response envelope (EOF while parsing an object at line 1 column 50)",
+    ] {
+        assert!(
+            !is_missing_envelope_violation(rejected),
+            "must not match quoted or tampered text: {rejected}"
+        );
+    }
+}
+
+/// A missing colon after the first recognized envelope key reports the serde
+/// syntax error and position for every key order (ORB-42224). The malformed
+/// input supplies no envelope or status.
+#[test]
+fn missing_colon_after_first_envelope_key_reports_syntax_error_for_every_key_order() {
+    let marker = "UNIQUE_AGENT_MARKER_DO_NOT_LEAK_4B1C";
+    for malformed in [
+        format!(r#"{{"schemaVersion" 1,"status":"success","result":{{"summary":"{marker}"}}}}"#),
+        format!(r#"{{"status" "success","schemaVersion":1,"result":{{"summary":"{marker}"}}}}"#),
+        format!(r#"{{"result" {{"summary":"{marker}"}},"schemaVersion":1,"status":"success"}}"#),
+        format!(
+            r#"{{"error" null,"schemaVersion":1,"status":"success","result":{{"summary":"{marker}"}}}}"#
+        ),
+        format!(
+            r#"{{"durationMs" 12,"schemaVersion":1,"status":"success","result":{{"summary":"{marker}"}}}}"#
+        ),
+    ] {
+        let column = serde_json::from_str::<Value>(&malformed)
+            .expect_err("fixture must be invalid JSON")
+            .column();
+        let parsed = ParsedStdout::parse(&malformed);
+        assert!(parsed.has_malformed_response_envelope(), "{malformed}");
+        assert_eq!(parsed.peek_response_status(), None, "{malformed}");
+        assert_eq!(parsed.peek_response_envelope(), None, "{malformed}");
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            format!(
+                "agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope (expected `:` at line 1 column {column})"
+            ),
+            "{malformed}"
+        );
+        assert!(!err.contains(marker), "diagnostic leaked agent text: {err}");
+        assert!(is_missing_envelope_violation(&err), "{err}");
+    }
+}
+
+/// Envelope key detection stays inside the malformed candidate (ORB-42224): an
+/// unrelated object keeps the generic refusal whether or not prose naming
+/// envelope fields follows its closing brace.
+#[test]
+fn unrelated_malformed_object_ignores_envelope_fields_after_its_end() {
+    let generic = "agent protocol violation: stdout does not contain an Orbit response envelope";
+    let object = r#"{"status":"ok",}"#;
+    let prose = r#"Note: the envelope sets "schemaVersion": 1 and "status": "success"."#;
+    for stdout in [object.to_string(), format!("{object}\n{prose}")] {
+        let parsed = ParsedStdout::parse(&stdout);
+        assert!(!parsed.has_malformed_response_envelope(), "{stdout}");
+        assert_eq!(parsed.peek_response_status(), None, "{stdout}");
+        assert_eq!(parsed.peek_response_envelope(), None, "{stdout}");
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, generic, "{stdout}");
+        let parse_err = parsed
+            .parse_and_validate(&execution(stdout.clone()))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(parse_err, generic, "{stdout}");
+    }
+}
+
+/// An extra `]` before `schemaVersion` must not close the malformed envelope's
+/// boundary scan early (ORB-42233): `result`-first and `status`-first orders
+/// report the JSON syntax error and position while supplying no envelope or
+/// status and leaking no agent text.
+#[test]
+fn extra_closing_bracket_before_schema_version_reports_malformed_envelope() {
+    let marker = "UNIQUE_AGENT_MARKER_DO_NOT_LEAK_9C2E";
+    for (label, malformed) in [
+        (
+            "result-first extra closing bracket",
+            format!(
+                r#"{{"result":{{"items":["{marker}"]]}},"schemaVersion":1,"status":"success"}}"#
+            ),
+        ),
+        (
+            "status-first extra closing bracket",
+            r#"{"status":"success","result":[]],"schemaVersion":1}"#.to_string(),
+        ),
+    ] {
+        let json_err = serde_json::from_str::<Value>(&malformed)
+            .expect_err("fixture must be invalid JSON")
+            .to_string();
+        let expected = format!(
+            "agent protocol violation: stdout does not contain an Orbit response envelope: malformed JSON response envelope ({json_err})"
+        );
+        let parsed = ParsedStdout::parse(&malformed);
+        assert!(parsed.has_malformed_response_envelope(), "{label}");
+        assert_eq!(parsed.peek_response_status(), None, "{label}");
+        assert_eq!(parsed.peek_response_envelope(), None, "{label}");
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, expected, "{label}");
+        assert!(
+            !err.contains(marker),
+            "{label}: diagnostic leaked agent text: {err}"
+        );
+        assert!(is_missing_envelope_violation(&err), "{label}: {err}");
+        let parse_err = parsed
+            .parse_and_validate(&execution(malformed.clone()))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(parse_err, expected, "{label}");
+    }
+}
+
+/// An unclosed `[` inside an unrelated malformed object must not extend the
+/// boundary scan past `}` into following prose (ORB-42233).
+#[test]
+fn unrelated_malformed_object_with_unclosed_bracket_ignores_trailing_prose() {
+    let generic = "agent protocol violation: stdout does not contain an Orbit response envelope";
+    let object = r#"{"status":"ok","items":[1}"#;
+    let prose = r#"Note: the envelope sets "schemaVersion": 1 and "status": "success"."#;
+    for stdout in [object.to_string(), format!("{object}\n{prose}")] {
+        let parsed = ParsedStdout::parse(&stdout);
+        assert!(!parsed.has_malformed_response_envelope(), "{stdout}");
+        assert_eq!(parsed.peek_response_status(), None, "{stdout}");
+        assert_eq!(parsed.peek_response_envelope(), None, "{stdout}");
+        let err = parsed
+            .response_envelope_protocol_check()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, generic, "{stdout}");
+        let parse_err = parsed
+            .parse_and_validate(&execution(stdout.clone()))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(parse_err, generic, "{stdout}");
     }
 }
 

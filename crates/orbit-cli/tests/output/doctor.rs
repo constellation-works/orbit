@@ -16,6 +16,7 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 
 use crate::git_repo::WorkCheckout;
+use crate::output::doctor;
 
 macro_rules! child_guard {
     ($name:ident) => {
@@ -1035,7 +1036,7 @@ fn render_fixture_child() {
             || en.message.clone(),
             |fx| format!("{} | Action: {fx}", en.message),
         );
-        let cells = [en.check_name.as_str(), st, det.as_str()].map(comfy_table::Cell::new);
+        let cells = [en.check_name.as_str(), st, det.as_str()];
         table.add_row(cells.to_vec());
     }
     let jrows = entries
@@ -1060,10 +1061,7 @@ fn render_fixture_child() {
     }
     writeln!(std::io::stdout(), "BEGIN_DOCTOR").expect("start");
     writeln!(std::io::stderr(), "BEGIN_DOCTOR_STDERR").expect("stderr start");
-    let blocks = vec![
-        Block::table(table),
-        crate::output::doctor::findings_block(entries),
-    ];
+    let blocks = vec![Block::table(table), doctor::findings_block(entries)];
     let payload = Payload::blocks(Value::Array(jrows), blocks).into();
     render::emit(payload, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stderr(), "END_DOCTOR_STDERR").expect("stderr end");

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::support::WaitArgs;
 use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
+use crate::output::common::render::detail_text;
 
 #[derive(Args)]
 #[command(
@@ -66,7 +67,7 @@ impl JobRunArgs {
                 input,
                 self.binding.as_deref(),
                 timeout_seconds,
-                |message| eprintln!("warning: {message}"),
+                |message| eprintln!("warning: {}", detail_text(&message)),
             ),
         )?
         .value;

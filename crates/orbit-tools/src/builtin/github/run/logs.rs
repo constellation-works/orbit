@@ -3,6 +3,8 @@ use orbit_common::protocol::tool_input;
 use serde_json::{Value, json};
 
 use crate::Tool;
+use crate::builtin::github;
+use crate::builtin::github::log_cache::LogCache;
 use crate::builtin::github::logs::{LogReadBounds, RunLogRequests, read_run_log_guarded};
 use crate::builtin::github::tool_param;
 
@@ -32,10 +34,9 @@ impl GithubRunLogsTool {
             .map(|param| param.name.as_str())
             .collect::<Vec<_>>();
         tool_input::reject_unknown_tool_fields(input, &fields)?;
-        let requests = RunLogRequests::from_input(input)?.with_log_cache(
-            crate::builtin::github::log_cache::LogCache::in_data_root(&ctx.env),
-        );
-        Ok(match crate::builtin::github::tool_workspace_dir(ctx) {
+        let requests =
+            RunLogRequests::from_input(input)?.with_log_cache(LogCache::in_data_root(&ctx.env));
+        Ok(match github::tool_workspace_dir(ctx) {
             Some(dir) => requests.in_directory(&dir),
             None => requests,
         })
@@ -44,7 +45,7 @@ impl GithubRunLogsTool {
 
 impl Tool for GithubRunLogsTool {
     fn schema(&self) -> orbit_types::tool::ToolSchema {
-        crate::builtin::github::gh_schema(
+        github::gh_schema(
             "github.run.logs",
             "Read a bounded excerpt of one GitHub Actions run's logs — failed steps by default, or the full log; latest attempt or `attempt` — plus runner checkout evidence. Source limits, step mapping and job-log recovery: the orbit skill's tool-surface-registry.md reference, section `GitHub run logs`.",
             vec![
@@ -56,7 +57,7 @@ impl Tool for GithubRunLogsTool {
                 ),
                 tool_param(
                     "job",
-                    "Numeric job ID to narrow the log to one job",
+                    "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
                     "string",
                     false,
                 ),
@@ -127,14 +128,10 @@ impl Tool for GithubRunLogsTool {
 
     fn execute(&self, ctx: &crate::ToolContext, input: Value) -> Result<Value, OrbitError> {
         let requests = self.requests(ctx, &input)?;
-        let max_bytes = crate::builtin::github::bounded_limit(
-            &input,
-            "max_bytes",
-            DEFAULT_MAX_BYTES,
-            MAX_MAX_BYTES,
-        )? as usize;
+        let max_bytes =
+            github::bounded_limit(&input, "max_bytes", DEFAULT_MAX_BYTES, MAX_MAX_BYTES)? as usize;
         let scope = requests.scope;
-        let admission = crate::builtin::github::quota_admission(ctx);
+        let admission = github::quota_admission(ctx);
         let read = read_run_log_guarded(
             &ctx.env,
             &requests,

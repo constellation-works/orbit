@@ -93,7 +93,7 @@ fn corrupt_audit_and_joined_step_timestamps_report_selected_columns() {
     );
 
     let query = JobRunStepTargetQuery {
-        step_target_id: "target".into(),
+        step_target_id: Some("target".into()),
         ..Default::default()
     };
     let rows = store

@@ -29,8 +29,10 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::RESIDENT_CYCLE_JOB;
 
+use crate::base::managed_env;
 use crate::base::policy::{
     OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID,
+    caller_envelope,
 };
 use crate::stored::Stored;
 
@@ -48,7 +50,7 @@ impl Stored {
                 "'{operation_id}' is missing from the governed operation registry"
             ))
         })?;
-        let envelope = CallerEnvelope::from_process_env(self.base().env(), session_context);
+        let envelope = caller_envelope(self.base().env(), session_context);
         let caller = CallerCapabilities::resolve(&envelope);
         self.decide_with_envelope(operation, envelope)?;
 
@@ -60,7 +62,7 @@ impl Stored {
 
     /// Routing hint for the nested client. Only the broker authenticates the run.
     pub fn env_names_resident_cycle(&self, env: &orbit_common::Env) -> bool {
-        crate::base::managed_env::managed_run_context_run_id_from_env(env)
+        managed_env::managed_run_context_run_id_from_env(env)
             .is_some_and(|run_id| self.is_resident_cycle_run(&run_id))
     }
 
@@ -73,10 +75,10 @@ impl Stored {
         let named = |value: Option<&std::ffi::OsStr>| {
             value
                 .and_then(std::ffi::OsStr::to_str)
-                .and_then(crate::base::managed_env::non_empty)
+                .and_then(managed_env::non_empty)
                 .is_some_and(|run_id| self.is_act_council_run(run_id))
         };
-        crate::base::managed_env::managed_dispatch_context_from_env(env)
+        managed_env::managed_dispatch_context_from_env(env)
             && (named(env.orbit_run_id()) || named(env.orbit_session_id()))
     }
 
@@ -142,8 +144,6 @@ impl Stored {
             }
         };
         let params = AuditEventInsertParams {
-            execution_id: audit_execution_id("authz"),
-            command: "authorization".to_string(),
             subcommand: Some(caller.provenance().to_string()),
             tool_name,
             target_type: Some("operation".to_string()),
@@ -184,8 +184,6 @@ impl Stored {
                 }
                 (!fields.is_empty()).then(|| serde_json::Value::Object(fields).to_string())
             },
-            stdout_truncated: None,
-            stderr_truncated: None,
             error_message,
             host: self
                 .base()
@@ -193,22 +191,9 @@ impl Stored {
                 .hostname()
                 .and_then(std::ffi::OsStr::to_str)
                 .map(ToOwned::to_owned),
-            pid: std::process::id(),
-            session_id: None,
-            workspace_id: None,
             caller_machine_id: caller.remote_caller_machine_id().map(ToOwned::to_owned),
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
             effective_capabilities: caller.grants().clone(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
-            task_id: None,
-            job_run_id: None,
-            activity_id: None,
-            step_index: None,
+            ..AuditEventInsertParams::unattributed(audit_execution_id("authz"), "authorization")
         };
 
         if let Err(error) = self.record_audit_event_with_invocation(
@@ -341,7 +326,7 @@ impl Stored {
     ) -> Result<(), OrbitError> {
         self.decide_with_envelope(
             operation,
-            CallerEnvelope::from_process_env(self.base().env(), session_context),
+            caller_envelope(self.base().env(), session_context),
         )
     }
 }

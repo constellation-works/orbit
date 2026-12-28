@@ -61,6 +61,16 @@ pub enum ActivityV2Spec {
     Deterministic(DeterministicSpec),
 }
 
+impl ActivityV2Spec {
+    /// The registered action name of a deterministic activity.
+    pub fn deterministic_action(&self) -> Option<&str> {
+        match self {
+            Self::Deterministic(spec) => Some(&spec.action),
+            Self::AgentLoop(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentLoopSpec {
     /// System prompt / instruction delivered to the agent loop.
@@ -212,7 +222,8 @@ pub struct AgentLoopSpec {
     pub incomplete_continuation: Option<IncompleteContinuationPolicy>,
     /// Bounded correction of a reply the response parser rejects, when its
     /// envelope says `success` and also carries an `error` object [ORB-22426]
-    /// or a clean turn ended in prose with no envelope [ORB-22427]. Absent,
+    /// or a clean turn ended in prose or a malformed reply with no valid
+    /// envelope on an untruncated stdout capture [ORB-22427] [ORB-42215]. Absent,
     /// that reply fails the step. Present, the runner may
     /// start a fresh invocation with the same crew, tools and sandbox, inside
     /// the unspent part of this activity's wall-clock budget, and only a newly

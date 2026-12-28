@@ -33,7 +33,10 @@ fn list_block(value: &Value, now: DateTime<Utc>) -> Block {
 }
 
 fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
-    let mut table = Table::new(vec![
+    let notices = || value["notices"].as_array().into_iter().flatten();
+    // Only a listing with a linked task to report carries the column.
+    let has_linked = notices().any(|notice| linked_state(notice).is_some());
+    let mut columns = vec![
         Column::new("ID").fixed(),
         Column::new("KIND"),
         Column::new("SCOPE"),
@@ -41,9 +44,12 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
         Column::new("AUTHOR"),
         Column::new("AGE"),
         Column::new("EXPIRES"),
-    ])
-    .empty_message("no notices");
-    for notice in value["notices"].as_array().into_iter().flatten() {
+    ];
+    if has_linked {
+        columns.push(Column::new("TASK").fixed().keep_when_uniform(true));
+    }
+    let mut table = Table::new(columns).empty_message("no notices");
+    for notice in notices() {
         let age = timestamp(&notice["opened_at"])
             .map(|at| span((now - at).num_seconds()))
             .unwrap_or_default();
@@ -53,7 +59,7 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
                 .unwrap_or_default(),
             other => other.unwrap_or_default().to_string(),
         };
-        table.add_row(vec![
+        let mut cells = vec![
             text(&notice["id"]),
             text(&notice["kind"]),
             text(&notice["scope"]),
@@ -61,7 +67,11 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
             text(&notice["author"]["class"]),
             age,
             expires,
-        ]);
+        ];
+        if has_linked {
+            cells.push(linked_state(notice).unwrap_or_else(|| "-".to_string()));
+        }
+        table.add_row(cells);
     }
     if let Some(degraded) = value["degraded"]
         .as_array()
@@ -74,6 +84,23 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
         table = table.trailing_notice(truncation_notice(value));
     }
     table
+}
+
+/// What an open notice says about its linked task, from the task's status
+/// alone, followed by the task's ID.
+fn linked_state(notice: &Value) -> Option<String> {
+    if notice["status"].as_str() != Some("open") {
+        return None;
+    }
+    let linked = &notice["linked_task"];
+    let id = linked["id"].as_str()?;
+    let label = match linked["status"].as_str()? {
+        "in-progress" => "work under way".to_string(),
+        "review" => "repair in review".to_string(),
+        "unknown" => "task status unknown".to_string(),
+        status => format!("task {status}"),
+    };
+    Some(format!("{label} {id}"))
 }
 
 fn truncation_notice(value: &Value) -> String {

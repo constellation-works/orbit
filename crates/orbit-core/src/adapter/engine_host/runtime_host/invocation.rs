@@ -57,20 +57,6 @@ pub(super) fn persist_invocation_trace(
     Ok(())
 }
 
-pub(super) fn resolved_agent_model_pair(
-    runtime: &Stored,
-    agent_cli: &str,
-) -> Option<orbit_types::identity::AgentModelPair> {
-    runtime.configured_agent_model_pair(agent_cli)
-}
-
-pub(super) fn invocation_records(
-    runtime: &Stored,
-    query: orbit_store::contract::InvocationQuery,
-) -> Result<Vec<orbit_store::contract::InvocationRecord>, orbit_common::OrbitError> {
-    runtime.invocation_records(query)
-}
-
 pub(super) fn record_provider_limit(
     runtime: &Stored,
     observation: &orbit_types::telemetry::ProviderLimitObservation,

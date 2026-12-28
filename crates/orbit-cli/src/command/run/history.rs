@@ -14,6 +14,7 @@ use super::format::{format_duration, format_history_role, format_timestamp, form
 use super::job::cli_job_run_to_json;
 use super::steps::RunRead;
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
 use crate::output::common::color::Domain;
 
 const DEFAULT_HISTORY_LIMIT: usize = 50;
@@ -189,7 +190,7 @@ pub(crate) fn run_history_payload(
     }
     let mut table = Table::new(columns).empty_message("no runs recorded");
     for ((index, cascaded), error) in rows.iter().zip(&errors) {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         let (run, state) = (&runs[*index], &states[*index]);
         let mut row = vec![
             Cell::new(&run.run_id),
@@ -208,7 +209,7 @@ pub(crate) fn run_history_payload(
                 task_ids.join(", ")
             }),
             Cell::new(run.attempt.to_string()),
-            crate::output::common::color::cell(&run.state.to_string(), Domain::JobState),
+            color::cell(&run.state.to_string(), Domain::JobState),
             Cell::new(format_timestamp(run.started_at)),
             Cell::new(format_timestamp(run.finished_at)),
             Cell::new(format_duration(run.duration_ms)),
@@ -270,7 +271,7 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
         .empty_message("no failures recorded")
         .keep_all_columns();
     for row in rows {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(row.task_id.as_deref().unwrap_or("-")),
             Cell::new(&row.run_id),

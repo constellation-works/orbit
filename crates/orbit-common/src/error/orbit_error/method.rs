@@ -312,6 +312,30 @@ impl OrbitError {
                 not_found_message(NotFoundKind::Task, id, Some(guidance))
             }
             Self::NotFound {
+                kind: NotFoundKind::Friction,
+                id,
+                guidance: None,
+            } => {
+                let guidance = if surface.search {
+                    "; see `orbit_search {\"kind\":\"friction\"}` for valid friction IDs"
+                } else {
+                    "; ask an operator to list valid friction IDs"
+                };
+                not_found_message(NotFoundKind::Friction, id, Some(guidance))
+            }
+            Self::NotFound {
+                kind: NotFoundKind::Job,
+                id,
+                guidance: None,
+            } => {
+                let guidance = if surface.run_list {
+                    "; see `orbit_run {\"action\":\"list\",\"view\":\"bounded\",\"include_catalog\":true,\"workspace\":\"<workspace>\"}` for valid job IDs"
+                } else {
+                    "; ask an operator to list valid job IDs"
+                };
+                not_found_message(NotFoundKind::Job, id, Some(guidance))
+            }
+            Self::NotFound {
                 kind: NotFoundKind::JobRun,
                 id,
                 guidance: None,
@@ -332,6 +356,22 @@ impl OrbitError {
                     run_guidance
                 };
                 not_found_message(NotFoundKind::JobRun, id, Some(guidance))
+            }
+            Self::NoticeRefused {
+                code: code @ NoticeRefusalCode::NotFound,
+                message,
+            } => format!(
+                "{code}: {}",
+                super::guidance::rewrite_notice_not_found_for_mcp(message, surface)
+            ),
+            Self::InvalidInput(message) => {
+                if let Some(rewritten) =
+                    super::guidance::rewrite_invalid_input_for_mcp(message, surface)
+                {
+                    format!("invalid input: {rewritten}")
+                } else {
+                    self.to_string()
+                }
             }
             Self::UnknownWorkspaceSelector(unknown) => {
                 let replacement = if surface.workspace_list {
@@ -380,4 +420,12 @@ pub struct McpErrorSurface {
     pub search: bool,
     /// Session advertises and can execute `orbit_workspace_list`.
     pub workspace_list: bool,
+    /// Session advertises and can execute `orbit_auto_task` with `action: "list"`.
+    pub auto_task_list: bool,
+    /// Session advertises and can execute `orbit_notice_list`.
+    pub notice_list: bool,
+    /// Session advertises and can execute `orbit_experiment_list`.
+    pub experiment_list: bool,
+    /// Session advertises and can execute `orbit_routine_control`.
+    pub routine_control: bool,
 }

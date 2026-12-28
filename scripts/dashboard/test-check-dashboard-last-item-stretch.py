@@ -44,7 +44,6 @@ class DashboardLastItemStretchTests(unittest.TestCase):
             ".decision-answered-list { display: grid; align-content: start; }\n"
             ".decision-answers { display: grid; align-content: start; }\n"
             ".decision-fields { display: grid; align-content: start; }\n"
-            ".decision-requests { display: grid; align-content: start; }\n"
             ".owed-criteria { display: grid; align-content: start; }\n"
             ".why-stuck-rows { display: grid; align-content: start; }\n"
             ".why-stuck-checks { display: grid; align-content: start; }\n"
@@ -477,7 +476,7 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         components.write_text(".card { padding: 12px; }\n.card .card-body { flex: 1; }\n", encoding="utf-8")
         original = self.task_detail.read_text(encoding="utf-8")
         self.task_detail.write_text(
-            original + ".decision-requests { align-content: stretch; grid-auto-rows: 1fr; }\n",
+            original + ".decision-fields { align-content: stretch; grid-auto-rows: 1fr; }\n",
             encoding="utf-8",
         )
         result = self.run_guard()
@@ -488,7 +487,7 @@ class DashboardLastItemStretchTests(unittest.TestCase):
     def test_rejects_flexible_rows_declared_apart_from_display_and_alignment(self):
         original = self.task_detail.read_text(encoding="utf-8")
         split_rows = (
-            ".decision-requests { grid-auto-rows: 1fr; min-height: 20rem; }\n",
+            ".decision-fields { grid-auto-rows: 1fr; min-height: 20rem; }\n",
             ".decision-answers { grid-template-rows: 1fr; min-height: 20rem; }\n",
         )
         for rule in split_rows:
@@ -499,7 +498,7 @@ class DashboardLastItemStretchTests(unittest.TestCase):
                 self.assertIn("fills a stacked grid row", result.stderr)
 
         self.task_detail.write_text(
-            original + ".decision-requests { grid-auto-rows: auto; min-height: 20rem; }\n",
+            original + ".decision-fields { grid-auto-rows: auto; min-height: 20rem; }\n",
             encoding="utf-8",
         )
         result = self.run_guard()

@@ -165,20 +165,15 @@ pub fn crew_source_environment_warnings(
             "{unit} (systemd user manager, {} and its Environment=/EnvironmentFile= drop-ins)",
             path.display()
         );
-        let (clock, clock_readable) = if unit == "orbit-sweep.service" {
-            clock_source_names(global_root, crews, &mut warnings)
-        } else {
-            (BTreeSet::new(), true)
-        };
         let sources = source_names(crews);
-        let held = if sources.iter().all(|source| clock.contains(source)) {
-            Some(clock)
-        } else {
-            linux_service_names(unit, &path).map(|mut held| {
-                held.extend(clock);
-                held
-            })
-        };
+        let (held, clock_readable) = service_source_names(
+            global_root,
+            crews,
+            &sources,
+            &mut warnings,
+            unit == "orbit-sweep.service",
+            || linux_service_names(unit, &path),
+        );
         report_service(
             &mut warnings,
             crews,
@@ -225,20 +220,15 @@ fn report_launchd_services(
         if !path.is_file() {
             continue;
         }
-        let (clock, clock_readable) = if label == "com.orbit.sweep" {
-            clock_source_names(global_root, crews, warnings)
-        } else {
-            (BTreeSet::new(), true)
-        };
         let sources = source_names(crews);
-        let held = if sources.iter().all(|source| clock.contains(source)) {
-            Some(clock)
-        } else {
-            observe(label).map(|mut held| {
-                held.extend(clock);
-                held
-            })
-        };
+        let (held, clock_readable) = service_source_names(
+            global_root,
+            crews,
+            &sources,
+            warnings,
+            label == "com.orbit.sweep",
+            || observe(label),
+        );
         let root = global_root.display();
         report_service(
             warnings,
@@ -263,6 +253,32 @@ fn report_launchd_services(
             ),
         );
     }
+}
+
+/// Combine clock evidence with the live service environment when available.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn service_source_names(
+    global_root: &Path,
+    crews: &[(String, Vec<CrewEnvVar>)],
+    sources: &[String],
+    warnings: &mut CrewSourceWarnings,
+    uses_clock: bool,
+    observe: impl FnOnce() -> Option<BTreeSet<String>>,
+) -> (Option<BTreeSet<String>>, bool) {
+    let (clock, clock_readable) = if uses_clock {
+        clock_source_names(global_root, crews, warnings)
+    } else {
+        (BTreeSet::new(), true)
+    };
+    let held = if sources.iter().all(|source| clock.contains(source)) {
+        Some(clock)
+    } else {
+        observe().map(|mut held| {
+            held.extend(clock);
+            held
+        })
+    };
+    (held, clock_readable)
 }
 
 /// Sort one managed service's findings: a source its environment lacks is

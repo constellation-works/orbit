@@ -82,7 +82,15 @@ An explicit list replaces the earlier layer's list; `[]` disables reclamation. `
 
 ## How scheduled and admission reclamation work
 
-The scheduled `worktree_gc_pipeline` reclaims every retained terminal worktree on each sweep, including failed, blocked and review candidates. Its age floor applies only to whole-worktree removal; retained terminal output can be reclaimed immediately.
+The scheduled `worktree_gc_pipeline` performs a full sweep, reclaiming declared
+output from every retained terminal worktree, including failed, blocked and
+review candidates, except a kept interrupted rebase. Its in-tree output stays
+with the checkout while that rebase worktree is retained. To reclaim only
+declared output from one kept interrupted rebase while keeping its checkout and
+rebase state, use the run-scoped preview and confirmation commands in
+[Interrupted rebases](#interrupted-rebases). The age floor applies only to
+whole-worktree removal; other retained terminal output can be reclaimed
+immediately.
 
 When `reclaim_below_free_mib` is set, actual admission checks free space beneath the state directory and visits oldest terminal worktrees with declared output first, stopping once the threshold is met.
 
@@ -203,17 +211,49 @@ The scheduled pipeline removes a dirty worktree only when all of these hold:
 
 The candidate is every tracked change and every untracked path Git does not ignore, snapshotted as one tree through a scratch index without modifying the worktree's own index or files.
 
-If a staged path differs from the working candidate, GC keeps the checkout with a refusal reason because one tree cannot preserve both versions. This check applies even when a published ref holds the working candidate. Staged paths matching the candidate stay rescuable alongside ordinary unstaged edits.
+For an ordinary dirty checkout, if a staged path differs from the working candidate, GC keeps the checkout with a refusal reason because one tree cannot preserve both versions. This check applies even when a published ref holds the working candidate. Staged paths matching the candidate stay rescuable alongside ordinary unstaged edits. Interrupted rebases use a separate recovery described below.
 
 ### Recovery sources checked in order
 
-GC checks three recovery sources in order:
+For ordinary dirty worktrees, GC checks three recovery sources in order:
 
 1. `carry_ref`: the run's durable carry ref on `origin` (`refs/orbit/candidates/<task>/<run>`), when its tree equals the snapshot.
 2. `published_branch`: the run's branch on `origin`, when its tree equals the snapshot.
 3. `rescue_patch`: a patch against the worktree's `HEAD`, written to `.orbit/state/rescue/worktree-gc/<run>-<tree>.patch` under the owning checkout.
 
 For `rescue_patch`, GC verifies that the patch rebuilds the exact snapshot tree. It then points `refs/orbit/rescue/worktree-gc/<run>-<tree>` at that `HEAD` in the owning repository before removing the worktree and run branch. That ref keeps an unpublished `HEAD` — and files that commit added that the patch does not repeat — reachable after the branch is gone and Git expires reflogs.
+
+### Interrupted rebases
+
+A detached worktree in a rebase is eligible only when Git's rebase metadata
+names a local branch and the same settlement and worker gates pass. A detached
+checkout without that metadata stays `skipped:branch_unknown`. On a full
+sweep, a kept interrupted rebase retains its ignored output, including while
+its task remains unsettled. For output-only reclamation, pass `--run <id>` to
+`orbit gc worktrees --reclaim` (`--target-only`) to preview eligible declared
+paths for that run while keeping its checkout and rebase state. Without
+`--run`, the command considers all eligible terminal worktrees and eligible
+host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run:
+
+```bash
+orbit gc worktrees --reclaim --run <id>
+```
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
+```
+
+With dirty rescue enabled, a full sweep that removes the worktree saves a
+separate `rebase_ref` under `refs/orbit/rebase-recovery/`, instead of using the
+ordinary dirty-worktree carry ref, published branch or rescue patch. The
+recovery commit's tree contains the working files, its first two parents
+retain the detached HEAD and original branch tip, and parents three through
+six contain index stages 0 through 3 as trees. This preserves unmerged
+versions and edits as well as the branch's unpublished commits. A dry run
+reports `would_remove` without creating the ref.
+
+Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
 
 ### Restore from a rescue patch and manage patch storage
 
@@ -227,9 +267,9 @@ For `rescue_patch`, GC verifies that the patch rebuilds the exact snapshot tree.
 
 The report's `recovery` names the `source`, its `location` (ref or patch file) and the `commit` (the ref's commit, or the commit the patch applies to).
 
-Before removal, GC reclaims declared output and takes the snapshot again. If anything changed, it keeps the worktree. Otherwise it removes the worktree with `git worktree remove --force`; ignored files go with it, as with a clean removal.
+Before removal, GC takes the snapshot again; for ordinary dirty worktrees it first reclaims declared output. If anything changed, it keeps the worktree. Otherwise it removes the worktree with `git worktree remove --force`; ignored files go with it, as with a clean removal.
 
-A candidate GC cannot capture exactly (a nested repository, submodule changes, or distinct staged and working versions) or whose patch exceeds a limit stays `skipped:dirty_rescue_candidate`, with `detail` giving the reason.
+A candidate GC cannot capture exactly (such as a nested repository or submodule changes), an ordinary candidate with distinct staged and working versions, or one whose patch exceeds a limit stays `skipped:dirty_rescue_candidate`, with `detail` giving the reason.
 
 Each sweep reports kept terminal worktrees with `retained_bytes` (the size they still occupy). `orbit run show <gc-run>` lists them (`Kept worktree:`) with the reason alongside each rescued removal (`Rescued worktree:`). A live run's worktree is never measured.
 

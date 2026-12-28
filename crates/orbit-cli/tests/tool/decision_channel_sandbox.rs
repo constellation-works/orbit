@@ -33,6 +33,7 @@ use tempfile::TempDir;
 
 use crate::confined_answer::defer_confined_answer;
 use crate::git_repo;
+use crate::plugin_cli_fixture::stderr_json;
 
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -797,7 +798,7 @@ fi
     }
     let refused = answer(&first);
     assert!(!refused.status.success(), "{}", text(&refused));
-    let refusal: Value = serde_json::from_slice(&refused.stderr).expect("refusal JSON");
+    let refusal = stderr_json(&refused);
     assert_eq!(refusal["code"], "plugin_unavailable", "{refusal}");
     let shown: Value =
         serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
@@ -960,7 +961,7 @@ fi
     // The answer is final: a second answer is refused and runs nothing.
     let again = answer(&first);
     assert!(!again.status.success(), "{}", text(&again));
-    let refusal: Value = serde_json::from_slice(&again.stderr).expect("refusal JSON");
+    let refusal = stderr_json(&again);
     assert_eq!(refusal["code"], "request_superseded", "{refusal}");
     assert_eq!(applied_calls().len(), 1);
 

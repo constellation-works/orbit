@@ -103,6 +103,8 @@ FILE_READERS = (
     (Path("scripts/ci/ci-test-affected.py"), ("orbit-core",)),
     (Path("scripts/release/release-readiness-adapter.py"), ("orbit-engine",)),
     (Path("docs/development/examples/release-readiness/scripts/release-readiness.yaml"), ("orbit-engine",)),
+    # The reuse test follows the rule this example instruction ships.
+    (Path("docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"), ("orbit-core",)),
     (Path(".github/workflows/ci.yml"), ("orbit-engine",)),
     (Path(".github/workflows/ci-macos.yml"), ("orbit-engine",)),
     (Path(".github/workflows/website-check.yml"), ("orbit-engine",)),
@@ -771,6 +773,10 @@ def write_summary(path, selection, tests_run, base=None, exit_code=None, notices
 # Keep every notice the required-command host judge refuses, including ones
 # from a passing test. Ordinary passing-test output stays in the full log.
 HOST_NOTICE_PREFIXES = ("SKIP:", "DEFERRED:", "skipping:", "skipping ")
+# A Git-version skip (`orbit_types::workflow::GIT_FEATURE_NOTE_PREFIX`). The host
+# judge does not refuse it, so a passing test's copy is relayed to the gate output
+# but never listed as a notice of the validation summary.
+GIT_FEATURE_NOTE_PREFIX = "test-note: git feature unavailable:"
 HOST_NOTICE_MARKERS = ("sandbox_apply: Operation not permitted",
                        "sandbox-exec cannot apply a profile",
                        "No permissions to create a new namespace",
@@ -901,12 +907,13 @@ def run_nextest(command, environment):
     """Retain the complete merged stream, relaying diagnostics and failed blocks.
 
     Nextest prints a status header before each captured test-output block.
-    Passing blocks are suppressed except for host-evidence notices; progress
-    headers and the summary delimit them and are always relayed. Returns the
-    exit status and the lines that lead with a host-notice prefix, bounded by
-    HOST_NOTICE_LIMIT and HOST_NOTICE_CHARS. When more notices were printed,
-    the last entry says how many are not listed: it is not a deferral, so a
-    reader that requires every notice to be one refuses the run.
+    Passing blocks are suppressed except for host-evidence notices and Git-feature
+    notes; progress headers and the summary delimit them and are always relayed.
+    Returns the exit status and the lines that lead with a host-notice prefix,
+    bounded by HOST_NOTICE_LIMIT and HOST_NOTICE_CHARS. A Git-feature note is
+    relayed but not returned. When more notices were printed, the last entry
+    says how many are not listed: it is not a deferral, so a reader that requires
+    every notice to be one refuses the run.
     """
     notices = []
     unlisted = 0
@@ -918,7 +925,7 @@ def run_nextest(command, environment):
         print(f"ci-test-affected: full nextest output: {log.name}", file=sys.stderr, flush=True)
         passing_block = False
         # Decided where a line starts and kept for the pieces that continue it.
-        relay_line = prefixed = False
+        relay_line = prefixed = noted = False
         with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as process:
             try:
@@ -945,10 +952,11 @@ def run_nextest(command, environment):
                             notices.append(text)
                         elif prefixed:
                             unlisted += 1
-                        relay_line = bool(status) or not passing_block or prefixed
+                        noted = plain.lstrip().startswith(GIT_FEATURE_NOTE_PREFIX)
+                        relay_line = bool(status) or not passing_block or prefixed or noted
                     marked = any(marker in plain for marker in HOST_NOTICE_MARKERS)
                     if relay_line or marked:
-                        print(plain if prefixed or marked else line, end="", file=sys.stderr, flush=True)
+                        print(plain if prefixed or noted or marked else line, end="", file=sys.stderr, flush=True)
                 exit_code = process.wait()
                 log.flush()
                 if unlisted:

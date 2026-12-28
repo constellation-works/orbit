@@ -62,12 +62,29 @@ or pushed, and a held owner landing under
 fast-forwarding; both leave the task in `review`. Under the `review` policy
 nothing is held: a person already approved it.
 
-The task gets a comment and a `completion_held` history entry such as
+The task gets a comment naming the rule, and a `completion_held` history entry
+whose note reads like
 `held for review: paths .github/workflows/** matched .github/workflows/ci.yml (rule ci-workflows)`;
 `orbit task show` prints `Completion Hold:` (JSON `completion_hold`), the
 dashboard shows it under **Held for review**, and the run's `complete_pr` step
 succeeds with the task in `held_task_ids`. Approve it like any review task:
 merge the PR, then `orbit task update <id> --approve`.
+
+A held claimed leaf (an owner landing under
+`workflow.distributed_completion = "done"`) ends its run `held`
+(`delivery_completion_held`), not `failed`. It is an exception only to that
+`--approve` advice: its handed-off claim stays open, so `--approve` and the
+dashboard approval are refused. Release it on the owner instead: after the
+merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
+refuses, run:
+
+```bash
+orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>
+```
+
+The claim ID is in the task's `pulled_by` history entry. Recovery to `done` does
+not check that anything merged, so merge or land first. Retrying the landing
+holds again until the candidate or the rules change; do not resume the held run.
 
 Unreadable changed files are held by any rule with `paths`. No-diff and
 already-landed completions have no diff, so only complexity, type and tag
@@ -175,11 +192,17 @@ path. If the evidence observed after a merge falls short of the anticipated
 evidence, the same post-merge hold applies.
 
 An operator's approval of the handoff (`review` policy or **Approve handoff**)
-is exempt from the unmet-criteria hold and writes no
-`unmet_criteria_met_by_pipeline` entry, while outstanding post-deploy
-measurements still hold completion in `review`. It also skips the Bubblewrap
-preflight, though the merge still waits for the forge to report the pull
-request mergeable and for any owed hosted check to pass.
+accepts a readable shortfall: it is exempt from the unmet-criteria hold and
+writes no `unmet_criteria_met_by_pipeline` entry, while outstanding
+post-deploy measurements still hold completion in `review`. It also skips
+the Bubblewrap preflight, though the merge still waits for the forge to
+report the pull request mergeable and for any owed hosted check to pass.
+
+It does not accept an unreadable newest report: approving a handoff whose
+newest report cannot be read says so on the approval (the report cannot be
+read, with the unreadability reason), the change may still land, and after
+the merge the task stays in `review` under an `unmet_criteria_held` entry
+naming the unreadable report until a person resolves it.
 
 Verify the readback and the effective layer:
 

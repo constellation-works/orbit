@@ -42,31 +42,35 @@ template:
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium|high|critical>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
       File a module's grouped medium and low findings as its single cleanup task with
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown listing every grouped finding>","acceptance_criteria":["<observable outcome>"],"complexity":"medium","tags":["code-review"],"context_files":["symbol:<evidence source path>#<name>:<kind>","file:<matching test path>"],"priority":"<low|medium>","type":"bug","relations":[{"type":"spawned_from","target":"<this task ID>"},{"type":"regression_from","target":"<culprit task ID>","regression":{"nature":"<nature>","escape":"<escape>","severity":"<severity>","sites":["<defect site selector>"]}}],"workspace":"<current workspace path>","model":"<agent-family>"}'`.
-      For either filing, inspect required tests and fixtures for native OS
-      dependencies. Name each required OS in the acceptance criterion and add
-      its matching `os:` tag when one OS is required. For example, a required
-      cancellation fixture using Linux procfs needs Linux in the criterion and
-      `os:linux`. A portable checker that only examines cfg strings needs no OS
-      tag. For multiple required OSes, split host-scoped validation tasks;
-      multiple `os:` tags admit any one host. Apply this to grouped filings too.
+      Criteria prove the fix, name affected tests and the workspace guide's
+      own pre-handoff checks; leave other required checks to the pull request.
+      Do not name blanket test or lint gates. Ask for a new test only when the
+      workspace's test rules admit it; never require a private-implementation
+      test those rules forbid. Inspect required tests and fixtures for native
+      OS dependencies, name each required OS in the criterion and add its
+      matching `os:` tag. For multiple OSes, split host-scoped validation
+      tasks; multiple tags admit any one host. Apply this to grouped filings.
       Derive canonical selectors from every evidenced source
       location, removing the line suffix: `symbol:<path>#<name>:<kind>` for
       the function, method or type that holds it (`<name>` qualified by its
       type for a member, e.g. `Store::claim:method`), or `file:<path>` when
       the defect is file-wide or the file has no symbols. Add the matching
-      regression-test location as `file:`. Use existing paths where possible; for a test file
-      that must be created, set `allow_missing_context: true` and identify that
-      intended path. Never file a finding without context selectors.
+      existing or admitted regression-test location as `file:` when part of
+      the fix. For a missing test the workspace rules admit, set
+      `allow_missing_context: true` and identify its path. Never file without
+      context selectors.
       Do not use direct lifecycle CLI subcommands; they skip agent provenance.
     - Fail open. A run whose two modules hold no confirmed findings is a
       successful no-op. Do not invent work to justify the run.
 
     ## Pin the commit
 
-    Fetch the workspace's integration branch and record the full 40-character
-    SHA of its tip. Partition, selection counts and every read use the tree as
-    it stands at that SHA (`git show <sha>:<path>` when the checkout has
-    moved), so later merges cannot shift a module under the review.
+    Do not fetch (`FETCH_HEAD` is read-only). Pin the worktree's base revision
+    via `git merge-base HEAD` with the existing integration branch ref
+    (`origin/<branch>` or `<branch>`) and record the full 40-character SHA.
+    Partition, selection counts and every read use the tree as it stands at
+    that SHA (`git show <sha>:<path>` when the checkout has moved), so later
+    merges cannot shift a module under the review.
 
     ## Partition the tree into modules
 
@@ -260,18 +264,12 @@ template:
 
     ## Findings that narrow a shared invariant
 
-    When a finding is a repair that narrows a shared invariant — what the host
-    will create, what URLs are accepted, what counts as first-party, or any
-    other predicate with more than one caller — search for every caller and
-    fixture of that predicate and name them in the filed task's description;
-    its acceptance criteria must require the same change to update all of
-    them together, not just the call site that produced the observed symptom.
-
-    A pull request that is green only against its own base is not evidence
-    the merged tree is green. When the finding shares an invariant with other
-    in-flight work, the filed task's acceptance criteria must require
-    comparing the per-commit suite on the integration branch against its
-    parent commit, not just a green check on the PR's own base.
+    When a finding narrows a shared invariant, name every caller and fixture
+    in the filed task and require one fix to update them together. Its
+    acceptance criteria name affected tests and the workspace guide's own
+    pre-handoff checks; leave other required checks to the pull request. Do
+    not require a full or per-commit suite unless the workspace guide
+    specifically requires that comparison for the affected change.
 
     ## Record the rotation and the cursor
 

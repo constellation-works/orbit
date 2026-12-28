@@ -7,10 +7,12 @@ use orbit_common::governance::search::SearchVerb;
 use orbit_core::Core;
 use orbit_core::app::search::SearchRequestProfile;
 use orbit_core::app::search::{self, Command as SearchAppCommand, Input, Outcome};
+use orbit_types::plugin::escape_terminal_control;
 use serde_json::Value;
 
 use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table;
 
 pub struct SearchCommand {
     pub query: Invocation<SearchVerb>,
@@ -149,7 +151,7 @@ fn render(value: &Value) -> CommandOut {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|note| Block::terminal_notice(format!("note: {note}")))
+        .map(|note| Block::terminal_notice(format!("note: {}", escape_terminal_control(note))))
         .collect();
     blocks.push(Block::table(search_table(results)));
     Ok(Payload::blocks(value.clone(), blocks)
@@ -157,7 +159,7 @@ fn render(value: &Value) -> CommandOut {
         .into())
 }
 
-fn search_table(results: &[Value]) -> crate::output::common::table::Table {
+fn search_table(results: &[Value]) -> table::Table {
     use crate::output::common::table::{Column, Table};
     // A federated query labels every hit; a single-workspace one labels none,
     // so the column appears exactly when it carries information [ORB-11027].

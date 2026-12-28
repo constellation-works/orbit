@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::projection::{job_run_task_ids, run_error_step};
+use super::stop_sentence::run_stop_sentence;
 use crate::app::port::JobPullSettlement;
 use crate::app::run::JobPullSettlementPort;
 use crate::app::run::log_best_effort;
@@ -104,24 +105,30 @@ pub struct RunFailureCause {
     pub step: Option<String>,
     /// That step's error message, if any.
     pub message: Option<String>,
+    /// What stopped the run, in words, when its recorded code says it.
+    pub sentence: Option<String>,
 }
 
 impl RunFailureCause {
-    /// The `orbit run show` root-cause item: `run_id`, `step`, `message`.
+    /// The `orbit run show` root-cause item: `run_id`, `step`, `sentence`,
+    /// `message`.
     pub fn to_leaf_json(&self) -> Value {
         json!({
             "run_id": self.run_id,
             "step": self.step,
+            "sentence": self.sentence,
             "message": self.message,
         })
     }
 
-    /// The dashboard's `failure_root`: `run_id`, `state`, `step`, `message`.
+    /// The dashboard's `failure_root`: `run_id`, `state`, `step`, `sentence`,
+    /// `message`.
     pub(crate) fn to_failure_root_json(&self) -> Value {
         json!({
             "run_id": self.run_id,
             "state": self.state.to_string(),
             "step": self.step,
+            "sentence": self.sentence,
             "message": self.message,
         })
     }
@@ -359,6 +366,7 @@ pub(crate) fn run_failure_cause(
         state: run.state,
         step,
         message,
+        sentence: run_stop_sentence(run),
     })
 }
 

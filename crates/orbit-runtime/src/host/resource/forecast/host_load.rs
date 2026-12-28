@@ -16,6 +16,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::{HostCapacity, HostLoad, SustainedCpu};
+#[cfg(target_os = "macos")]
+use crate::host::resource::platform::CPU_BASELINE_WINDOW;
 use crate::host::resource::{HostUsageReading, read_host_usage};
 
 #[cfg(feature = "test-support")]
@@ -66,7 +68,7 @@ impl HostLoadProbe {
     fn min_cpu_window(&self) -> Duration {
         #[cfg(target_os = "macos")]
         if self.proc_root == std::path::Path::new("/proc") {
-            return crate::host::resource::platform::CPU_BASELINE_WINDOW;
+            return CPU_BASELINE_WINDOW;
         }
         MIN_CPU_WINDOW
     }

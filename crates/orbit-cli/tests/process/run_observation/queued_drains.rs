@@ -5,6 +5,7 @@
 //! live drain alone.
 
 use super::*;
+use crate::child_guard::ChildGuard;
 
 const LIVE: &str = "jrun-queued-live";
 
@@ -618,7 +619,7 @@ fn queued_worker_starts_after_predecessor_exits() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut launcher = crate::child_guard::ChildGuard::spawn(&mut cmd).unwrap();
+    let mut launcher = ChildGuard::spawn(&mut cmd).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let successor = loop {
         let row: Option<String> = fixture.db().query_row(

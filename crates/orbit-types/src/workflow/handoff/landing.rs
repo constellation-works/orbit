@@ -297,6 +297,29 @@ impl LandingCompletedNote {
         serde_json::from_value(serde_json::Value::Object(object)).ok()
     }
 
+    /// Pull request number recorded in a [`LANDING_COMPLETED_EVENT`] entry's
+    /// structured JSON note (`/delivery/pr_number` or `/pull_request`), or
+    /// `None` for any other event or non-PR delivery.
+    pub fn pr_number_from_entry(entry: &TaskHistoryEntry) -> Option<String> {
+        if entry.event != LANDING_COMPLETED_EVENT {
+            return None;
+        }
+        let object = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(
+            entry.note.as_deref()?,
+        )
+        .ok()?;
+        let value = serde_json::Value::Object(object);
+        let candidate = value
+            .pointer("/delivery/pr_number")
+            .or_else(|| value.get("pull_request"))?;
+        let number = match candidate {
+            serde_json::Value::String(raw) => raw.trim().parse::<u64>().ok()?,
+            serde_json::Value::Number(raw) => raw.as_u64()?,
+            _ => return None,
+        };
+        (number > 0).then(|| number.to_string())
+    }
+
     /// The merge commit of a pull-request delivery.
     pub fn merge_commit(&self) -> Option<&str> {
         self.pull_request().map(|pr| pr.merge_commit.as_str())

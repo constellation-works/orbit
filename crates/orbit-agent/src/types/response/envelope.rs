@@ -4,6 +4,9 @@ use orbit_types::tool::ExecutionResult;
 use orbit_types::workflow::{AgentResponseEnvelope, AgentRunError};
 use serde_json::{Deserializer, Value};
 
+use super::malformed::{
+    MalformedEnvelope, matches_malformed_envelope_suffix, starts_like_response_envelope,
+};
 use super::protocol_schema::{RESPONSE_ENVELOPE_SCHEMA_VERSION, RESPONSE_ENVELOPE_STATUSES};
 use super::trace::extract_invocation_trace;
 use super::wrapper::wrapper_signals;
@@ -115,46 +118,36 @@ impl<'a> ParsedStdout<'a> {
         }
     }
 
-    fn json_documents(&self) -> Result<&[Value], OrbitError> {
-        self.documents
-            .as_ref()
-            .map(Vec::as_slice)
-            .map_err(|message| OrbitError::AgentProtocolViolation(message.clone()))
-    }
-
     pub fn peek_response_status(&self) -> Option<String> {
-        self.discover(response_candidate)
-            .unwrap_or_default()
+        self.discover_candidate()
+            .ok()
+            .and_then(CandidateDiscovery::into_found)
             .and_then(|candidate| candidate.get("status")?.as_str().map(str::to_owned))
     }
 
     pub fn peek_declared_response_failure(&self) -> Option<DeclaredResponseFailure> {
-        self.discover(response_candidate)
-            .unwrap_or_default()
+        self.discover_candidate()
+            .ok()
+            .and_then(CandidateDiscovery::into_found)
             .and_then(|candidate| declared_response_failure(&candidate))
     }
 
     /// The newest response envelope in the capture, unvalidated. For handing a
     /// rejected reply back to its author; it never supplies a step's result.
     pub fn peek_response_envelope(&self) -> Option<Value> {
-        self.discover(response_candidate).unwrap_or_default()
+        self.discover_candidate()
+            .ok()
+            .and_then(CandidateDiscovery::into_found)
     }
 
-    fn discover<T>(&self, inspect: impl Fn(&Value) -> Option<T>) -> Result<Option<T>, OrbitError> {
-        // A provider may interleave non-protocol chatter with its output — a
-        // wrapped tool writing to the same stdout, a warning line — which makes
-        // the stream unparseable as a whole even though the agent did terminate
-        // properly. Fall back to scanning the raw text so this gate tests for
-        // the termination signal, not for the tidiness of the stream around it.
-        // Response parsing and status peeking use this same bounded search:
-        // only a complete JSON object supplies fields, never surrounding prose.
-        // Documents and encoded/prose answers all select newest first.
-        match self.json_documents() {
-            Ok(documents) => {
-                discover_in_values(documents.iter().rev(), &mut Budget::production(), &inspect)
-            }
-            Err(_) => discover_in_string(self.raw, &mut Budget::production(), inspect),
-        }
+    /// Whether bounded discovery found no valid response envelope (without
+    /// exceeding a work limit) and saw a candidate that started as an Orbit
+    /// response envelope with invalid JSON.
+    pub fn has_malformed_response_envelope(&self) -> bool {
+        matches!(
+            self.discover_candidate(),
+            Ok(CandidateDiscovery::Malformed(_))
+        )
     }
 
     /// Content-blind check that a provider's stdout *terminated with* a well-formed
@@ -178,16 +171,61 @@ impl<'a> ParsedStdout<'a> {
         validate_envelope_frame(&self.response_candidate()?)
     }
 
-    fn response_candidate(&self) -> Result<Value, OrbitError> {
-        self.discover(response_candidate)?
-            .ok_or_else(|| OrbitError::AgentProtocolViolation(missing_envelope_message(self)))
-    }
-
     pub fn parse_and_validate(&self, exec_result: &ExecutionResult) -> ResponseParseResult {
         match parse_json_envelope(exec_result, self) {
             Ok(parsed) => Ok(parsed),
             Err(err) if is_discovery_limit_error(&err) => Err(err),
             Err(err) => synthesize_from_parsed(exec_result, self).ok_or(err),
+        }
+    }
+
+    fn json_documents(&self) -> Result<&[Value], OrbitError> {
+        self.documents
+            .as_ref()
+            .map(Vec::as_slice)
+            .map_err(|message| OrbitError::AgentProtocolViolation(message.clone()))
+    }
+
+    fn discover_candidate(&self) -> Result<CandidateDiscovery, OrbitError> {
+        // A provider may interleave non-protocol chatter with its output — a
+        // wrapped tool writing to the same stdout, a warning line — which makes
+        // the stream unparseable as a whole even though the agent did terminate
+        // properly. Fall back to scanning the raw text so this gate tests for
+        // the termination signal, not for the tidiness of the stream around it.
+        // Response parsing and status peeking use this same bounded search:
+        // only a complete JSON object supplies fields, never surrounding prose.
+        // Documents and encoded/prose answers all select newest first.
+        let mut budget = Budget::production();
+        let mut malformed = None;
+        let found = match self.json_documents() {
+            Ok(documents) => discover_in_values(
+                documents.iter().rev(),
+                &mut budget,
+                &response_candidate,
+                &mut malformed,
+            )?,
+            Err(_) => {
+                discover_in_string(self.raw, &mut budget, &response_candidate, &mut malformed)?
+            }
+        };
+        Ok(match found {
+            Some(candidate) => CandidateDiscovery::Found(candidate),
+            None => match malformed {
+                Some(malformed) => CandidateDiscovery::Malformed(malformed),
+                None => CandidateDiscovery::Absent,
+            },
+        })
+    }
+
+    fn response_candidate(&self) -> Result<Value, OrbitError> {
+        match self.discover_candidate()? {
+            CandidateDiscovery::Found(candidate) => Ok(candidate),
+            CandidateDiscovery::Malformed(malformed) => Err(OrbitError::AgentProtocolViolation(
+                missing_envelope_message(self, Some(&malformed)),
+            )),
+            CandidateDiscovery::Absent => Err(OrbitError::AgentProtocolViolation(
+                missing_envelope_message(self, None),
+            )),
         }
     }
 }
@@ -261,6 +299,21 @@ impl Budget {
     }
 }
 
+enum CandidateDiscovery {
+    Found(Value),
+    Malformed(MalformedEnvelope),
+    Absent,
+}
+
+impl CandidateDiscovery {
+    fn into_found(self) -> Option<Value> {
+        match self {
+            Self::Found(candidate) => Some(candidate),
+            Self::Malformed(_) | Self::Absent => None,
+        }
+    }
+}
+
 /// Is `parse_error` exactly the parser's refusal of an envelope that says
 /// `success` and carries an `error` object [ORB-22426]?
 ///
@@ -271,14 +324,22 @@ pub fn is_success_carrying_error_violation(parse_error: &str) -> bool {
             .to_string()
 }
 
-/// Is `parse_error` exactly the parser's generic refusal of a capture with no
-/// envelope [ORB-22427]?
+/// Is `parse_error` the parser's refusal of a capture with no valid envelope
+/// (absent or malformed JSON) [ORB-22427]?
 ///
-/// Exact equality: a refusal that names an abnormal provider ending, or quotes
-/// agent text, is not this one.
+/// Exact match on either the generic refusal or the closed malformed-envelope
+/// diagnostic grammar: a refusal that names an abnormal provider ending, or
+/// quotes agent text, is not this one.
 pub fn is_missing_envelope_violation(parse_error: &str) -> bool {
+    let generic =
+        OrbitError::AgentProtocolViolation(MISSING_ENVELOPE_MESSAGE.to_string()).to_string();
+    if parse_error == generic {
+        return true;
+    }
     parse_error
-        == OrbitError::AgentProtocolViolation(MISSING_ENVELOPE_MESSAGE.to_string()).to_string()
+        .strip_prefix(&generic)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .is_some_and(matches_malformed_envelope_suffix)
 }
 
 fn protocol_violation_message(error: OrbitError) -> String {
@@ -293,21 +354,28 @@ pub fn is_timeout(exec_result: &ExecutionResult) -> bool {
 }
 
 /// [ORB-10746] Explain *why* a run ended without an envelope when the
-/// provider's own wrapper says the ending was abnormal.
+/// provider's own wrapper says the ending was abnormal, or when a terminal
+/// candidate began as an Orbit response envelope with invalid JSON.
 ///
 /// A turn-limit or otherwise-errored ending exits 0 with no envelope, exactly
 /// like an agent that answered in prose, and used to be indistinguishable from
 /// it. This changes only the message: the decision to fail was already made by
-/// the caller, and no wrapper signal can reverse it.
-fn missing_envelope_message(parsed: &ParsedStdout<'_>) -> String {
-    let Some(diagnostic) = parsed
+/// the caller, and no wrapper signal or malformed candidate can reverse it.
+fn missing_envelope_message(
+    parsed: &ParsedStdout<'_>,
+    malformed: Option<&MalformedEnvelope>,
+) -> String {
+    if let Some(diagnostic) = parsed
         .json_documents()
         .ok()
         .and_then(|documents| wrapper_signals(documents).terminal_ending_diagnostic())
-    else {
-        return MISSING_ENVELOPE_MESSAGE.to_string();
-    };
-    format!("{MISSING_ENVELOPE_MESSAGE}: {diagnostic}")
+    {
+        return format!("{MISSING_ENVELOPE_MESSAGE}: {diagnostic}");
+    }
+    if let Some(malformed) = malformed {
+        return format!("{MISSING_ENVELOPE_MESSAGE}: {}", malformed.diagnostic());
+    }
+    MISSING_ENVELOPE_MESSAGE.to_string()
 }
 
 fn parse_json_documents(stdout: &str) -> Result<Vec<Value>, OrbitError> {
@@ -506,9 +574,9 @@ fn exit_zero_terminal_failure(
         return None;
     }
     let documents = parsed.json_documents().ok()?;
-    match parsed.discover(response_candidate) {
-        Ok(None) => {}
-        Ok(Some(_)) | Err(_) => return None,
+    match parsed.discover_candidate() {
+        Ok(CandidateDiscovery::Absent | CandidateDiscovery::Malformed(_)) => {}
+        Ok(CandidateDiscovery::Found(_)) | Err(_) => return None,
     }
     wrapper_signals(documents).terminal_ending_diagnostic()
 }
@@ -549,13 +617,14 @@ fn discover_in_values<'a, T, I, F>(
     values: I,
     budget: &mut Budget,
     inspect: &F,
+    malformed: &mut Option<MalformedEnvelope>,
 ) -> Result<Option<T>, OrbitError>
 where
     I: IntoIterator<Item = &'a Value>,
     F: Fn(&Value) -> Option<T>,
 {
     for value in values {
-        if let Some(found) = walk(value, budget, inspect)? {
+        if let Some(found) = walk(value, budget, inspect, malformed)? {
             return Ok(Some(found));
         }
     }
@@ -565,15 +634,21 @@ where
 fn discover_in_string<T, F>(
     raw: &str,
     budget: &mut Budget,
-    inspect: F,
+    inspect: &F,
+    malformed: &mut Option<MalformedEnvelope>,
 ) -> Result<Option<T>, OrbitError>
 where
     F: Fn(&Value) -> Option<T>,
 {
-    walk_string(raw, budget, &inspect)
+    walk_string(raw, budget, inspect, malformed)
 }
 
-fn walk<T, F>(value: &Value, budget: &mut Budget, inspect: &F) -> Result<Option<T>, OrbitError>
+fn walk<T, F>(
+    value: &Value,
+    budget: &mut Budget,
+    inspect: &F,
+    malformed: &mut Option<MalformedEnvelope>,
+) -> Result<Option<T>, OrbitError>
 where
     F: Fn(&Value) -> Option<T>,
 {
@@ -582,16 +657,16 @@ where
         return Ok(Some(found));
     }
     match value {
-        Value::String(raw) => walk_string(raw, budget, inspect),
+        Value::String(raw) => walk_string(raw, budget, inspect, malformed),
         Value::Array(items) => {
             for item in items.iter().rev() {
-                if let Some(found) = walk(item, budget, inspect)? {
+                if let Some(found) = walk(item, budget, inspect, malformed)? {
                     return Ok(Some(found));
                 }
             }
             Ok(None)
         }
-        Value::Object(map) => walk_object(map, budget, inspect),
+        Value::Object(map) => walk_object(map, budget, inspect, malformed),
         _ => Ok(None),
     }
 }
@@ -600,13 +675,14 @@ fn walk_object<T, F>(
     map: &serde_json::Map<String, Value>,
     budget: &mut Budget,
     inspect: &F,
+    malformed: &mut Option<MalformedEnvelope>,
 ) -> Result<Option<T>, OrbitError>
 where
     F: Fn(&Value) -> Option<T>,
 {
     for key in PREFERRED_OBJECT_KEYS {
         if let Some(child) = map.get(key)
-            && let Some(found) = walk(child, budget, inspect)?
+            && let Some(found) = walk(child, budget, inspect, malformed)?
         {
             return Ok(Some(found));
         }
@@ -616,21 +692,27 @@ where
         if PREFERRED_OBJECT_KEYS.contains(&key.as_str()) {
             continue;
         }
-        if let Some(found) = walk(child, budget, inspect)? {
+        if let Some(found) = walk(child, budget, inspect, malformed)? {
             return Ok(Some(found));
         }
     }
     Ok(None)
 }
 
-fn walk_string<T, F>(raw: &str, budget: &mut Budget, inspect: &F) -> Result<Option<T>, OrbitError>
+fn walk_string<T, F>(
+    raw: &str,
+    budget: &mut Budget,
+    inspect: &F,
+    malformed: &mut Option<MalformedEnvelope>,
+) -> Result<Option<T>, OrbitError>
 where
     F: Fn(&Value) -> Option<T>,
 {
     budget.parse()?;
-    if let Ok(nested) = serde_json::from_str::<Value>(raw) {
-        return walk(&nested, budget, inspect);
-    }
+    let whole_err = match serde_json::from_str::<Value>(raw) {
+        Ok(nested) => return walk(&nested, budget, inspect, malformed),
+        Err(err) => err,
+    };
 
     // Scan forward to respect JSON container boundaries, then use the same
     // newest-first traversal as stdout documents. Searching backwards for `{`
@@ -638,23 +720,46 @@ where
     // The shared parse budget bounds this collection; exhaustion must fail
     // before any earlier envelope can become authoritative.
     let mut documents = Vec::new();
+    let mut outer_malformed = None;
+    let mut local_malformed = None;
     let mut search_from = 0;
     while let Some(rel) = raw[search_from..].find('{') {
         let start = search_from + rel;
         budget.parse()?;
-        let mut stream = Deserializer::from_str(&raw[start..]).into_iter::<Value>();
+        let slice = &raw[start..];
+        let mut stream = Deserializer::from_str(slice).into_iter::<Value>();
         match stream.next() {
             Some(Ok(nested)) => {
                 let consumed = stream.byte_offset().max(1);
                 documents.push(nested);
                 search_from = start + consumed;
             }
-            Some(Err(_)) | None => {
+            Some(Err(err)) => {
+                if starts_like_response_envelope(slice) {
+                    if raw[..start].trim().is_empty() && outer_malformed.is_none() {
+                        outer_malformed = Some(MalformedEnvelope::from_serde_error(&whole_err));
+                    } else {
+                        local_malformed = Some(MalformedEnvelope::from_serde_error(&err));
+                    }
+                }
+                search_from = start + 1;
+            }
+            None => {
                 search_from = start + 1;
             }
         }
     }
-    discover_in_values(documents.iter().rev(), budget, inspect)
+    let mut nested_malformed = None;
+    let found = discover_in_values(
+        documents.iter().rev(),
+        budget,
+        inspect,
+        &mut nested_malformed,
+    )?;
+    if found.is_none() && malformed.is_none() {
+        *malformed = outer_malformed.or(local_malformed).or(nested_malformed);
+    }
+    Ok(found)
 }
 
 fn response_candidate(value: &Value) -> Option<Value> {

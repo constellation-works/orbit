@@ -29,9 +29,10 @@ use super::nested_operations::{
 use super::write_operations::{ADD, UPDATE};
 use crate::OrbitError;
 use crate::governance::operation::{
-    CliArgKind, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec, OperationSpec,
-    ParamSpec, ParamType, RETIRED_AGENT_FIELD, RetiredField, ToolOnlyRegistration, UnknownFields,
-    aliased, both, cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
+    CliArgKind, CliBinding, CliGroup, CliHelp, Description, Effect, EnumValue, NounSpec,
+    OperationSpec, ParamSpec, ParamType, RETIRED_AGENT_FIELD, Redaction, RetiredField,
+    ToolOnlyRegistration, UnknownFields, aliased, both, cli_only, defaulted, mcp_only,
+    operation_registry, preserve_empty,
 };
 use crate::protocol::tool_input::required_string;
 
@@ -365,7 +366,7 @@ const LIST: TaskOperation = TaskOperation {
             "ops",
             ParamType::Switch,
             CliArgKind::flag("ops"),
-            "Output signal-tier JSON (id, parent_id, title, type, status, priority, complexity)",
+            "Compact JSON: id, parent_id, title, type, status, priority, complexity",
         ),
         cli_only(
             "full",
@@ -500,11 +501,11 @@ const SHOW: TaskOperation = TaskOperation {
                 required: false,
                 preserve_empty: false,
                 default: None,
-                redact: crate::governance::operation::Redaction::None,
+                redact: Redaction::None,
                 mcp_description: Some(Description::Static(
                     "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination.",
                 )),
-                cli: Some(crate::governance::operation::CliBinding {
+                cli: Some(CliBinding {
                     kind: CliArgKind::Flag {
                         long: "fields",
                         delimiter: Some(','),

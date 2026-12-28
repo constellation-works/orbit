@@ -3,6 +3,7 @@
 import { el, fetchJson, getHost, getWorkspace, pinnedInfoHint, postJson, requestPanel, statusPill, relativeTime } from './common.js';
 import { conditionStateLabel, renderAutomation, renderCondition } from './automation.js';
 import { openAutoTaskCreate } from './auto-task-create.js';
+import { holdRowFocus, listPair, listRow, openListRow, phoneRows } from './list-row.js';
 import { autoTaskDraft, autoTaskScheduleEditor, closeEditors, editingIn, editorObserved, isOpen, openEditor, scheduleEditButton } from './schedule-editor.js';
 
 import {
@@ -53,16 +54,28 @@ const UNCONDITIONAL_MINT_WARNING = "Manual mint ignores this definition's schedu
 const AUTO_TASK_GROUP_LIMIT = 8;
 let autoTaskFilterQuery = "";
 const autoTaskRevealedGroups = new Set();
-const autoTaskDeleteOpen = new Set();
-const autoTaskDeleteReason = new Map();
+const autoTaskDeleteStates = new Map();
+
+function createAutoTaskDeleteState() {
+  return { reason: "", error: "", openTasks: null, paint: null };
+}
+
+function clearAutoTaskDeleteState(key, expectedState = null) {
+  const current = autoTaskDeleteStates.get(key);
+  if (!current || (expectedState && current !== expectedState)) return false;
+  current.paint = null;
+  autoTaskDeleteStates.delete(key);
+  return true;
+}
+
 registerOperationsReset(() => {
   $("auto-task-create-dialog")?.remove();
   $("auto-task-create-action")?.replaceChildren();
   closeEditors("auto-task");
   autoTaskFilterQuery = "";
   autoTaskRevealedGroups.clear();
-  autoTaskDeleteOpen.clear();
-  autoTaskDeleteReason.clear();
+  for (const state of autoTaskDeleteStates.values()) state.paint = null;
+  autoTaskDeleteStates.clear();
   // The rail count is the left workspace's until this one's read lands.
   setRailSubtabCount("rail-count-ops-auto-tasks", "");
 });
@@ -78,8 +91,51 @@ function autoTaskMatchesFilter(definition, query) {
   return haystack.includes(query);
 }
 
+// A phone row keeps an open editor or delete confirmation inside
+// `.list-row-detail`, and that panel is `[hidden]` while the row is collapsed.
+// List controls follow what is on screen, as Routines do for a trigger editor.
+function autoTaskNodeVisible(node, root) {
+  for (let parent = node.parentElement; parent && parent !== root; parent = parent.parentElement) {
+    if (parent.matches("details:not([open]), [hidden]")) return false;
+  }
+  return true;
+}
+
+function autoTaskDraftVisible(root = $("auto-tasks-body")) {
+  if (!root) return false;
+  const shown = (selector) => [...root.querySelectorAll(selector)].some((node) => autoTaskNodeVisible(node, root));
+  return (editingIn("auto-task") && shown(".schedule-editor"))
+    || (autoTaskDeleteStates.size > 0 && shown(".auto-task-delete-confirm"));
+}
+
 function autoTaskDraftOpen() {
-  return editingIn("auto-task") || autoTaskDeleteOpen.size > 0;
+  return autoTaskDraftVisible();
+}
+
+function syncAutoTaskListControls() {
+  const blocked = autoTaskDraftVisible();
+  const payload = operationsState.lastAutoTasks;
+  if (payload) renderCreateAction(payload);
+  const input = $("auto-tasks-filter-input");
+  if (input) {
+    input.disabled = blocked;
+    input.title = blocked ? "Close the open editor or confirmation to filter" : "";
+  }
+  const clear = input?.closest(".auto-tasks-filter")?.querySelector("button");
+  if (clear) clear.disabled = blocked;
+  const body = $("auto-tasks-body");
+  if (!body) return;
+  for (const button of body.querySelectorAll(".auto-tasks-reveal")) button.disabled = blocked;
+}
+
+// The row toggle flips `[hidden]` in its own click handler before this bubbles.
+let autoTaskRowToggleBound = false;
+function bindAutoTaskRowToggle(body) {
+  if (autoTaskRowToggleBound) return;
+  autoTaskRowToggleBound = true;
+  body.addEventListener("click", (event) => {
+    if (event.target.closest(".list-row-toggle")) syncAutoTaskListControls();
+  });
 }
 
 function renderCreateAction(payload) {
@@ -137,7 +193,7 @@ function autoTaskFilterBar(payload, total, matched, visible) {
     autoTaskFilterQuery = input.value;
     renderAutoTasks(payload);
   });
-  const status = el("span", {
+  const status = phoneRows.matches && !query ? null : el("span", {
     class: "auto-tasks-filter-status",
     text: query
       ? `${matched} of ${total} definitions match the filter`
@@ -145,7 +201,7 @@ function autoTaskFilterBar(payload, total, matched, visible) {
     role: "status",
     "aria-live": "polite",
   });
-  const children = [input, status];
+  const children = status ? [input, status] : [input];
   if (query) {
     const clear = el("button", { class: "operation-button secondary", text: "Clear filter" });
     clear.type = "button";
@@ -299,6 +355,10 @@ function autoTaskBadge(text, tone) {
   return el("span", { class: "badge mono", "data-tone": tone, text, title: text });
 }
 
+function autoTaskRowKey(definition) {
+  return `auto-task:${getWorkspace()}:${definition.name}`;
+}
+
 function autoTaskEditKey(definition) {
   return `auto-task-schedule:${getWorkspace()}:${definition.name}`;
 }
@@ -344,6 +404,17 @@ function autoTaskDeleteKey(definition) {
   return `auto-task-delete:${getWorkspace()}:${definition.name}`;
 }
 
+function syncAutoTaskDeleteButton(key) {
+  const body = $("auto-tasks-body");
+  if (!body) return;
+  const pending = pendingOperations.has(key);
+  for (const button of body.querySelectorAll("[data-auto-task-delete-key]")) {
+    if (button.dataset.autoTaskDeleteKey !== key) continue;
+    button.textContent = pending ? "Pending…" : "Delete";
+    button.disabled = Boolean(button.dataset.unavailable) || pending;
+  }
+}
+
 function autoTaskDeleteButton(payload, definition) {
   const selection = selectionSnapshot();
   const key = autoTaskDeleteKey(definition);
@@ -356,11 +427,17 @@ function autoTaskDeleteButton(payload, definition) {
     "aria-label": `Delete auto-task ${definition.name}`,
   });
   button.type = "button";
+  button.dataset.autoTaskDeleteKey = key;
+  if (reason) button.dataset.unavailable = "1";
   button.disabled = Boolean(reason) || pending;
   button.addEventListener("click", () => {
     if (reason || !selection.current() || pendingOperations.has(key)) return;
-    autoTaskDeleteOpen.clear();
-    autoTaskDeleteOpen.add(key);
+    for (const [openKey, openState] of autoTaskDeleteStates) {
+      if (openKey !== key && !pendingOperations.has(openKey)) clearAutoTaskDeleteState(openKey, openState);
+    }
+    if (!autoTaskDeleteStates.has(key)) {
+      autoTaskDeleteStates.set(key, createAutoTaskDeleteState());
+    }
     renderAutoTasks(operationsState.lastAutoTasks || payload, { force: true });
   });
   return explainUnavailable(button, reason);
@@ -376,46 +453,36 @@ function autoTaskDeletePlace() {
 
 function autoTaskDeleteConfirm(definition) {
   const key = autoTaskDeleteKey(definition);
-  if (!autoTaskDeleteOpen.has(key)) return null;
+  const state = autoTaskDeleteStates.get(key);
+  if (!state) return null;
   const selection = selectionSnapshot();
   const panel = el("div", {
     class: "auto-task-delete-confirm",
     role: "group",
     "aria-label": `Delete ${definition.name}`,
   });
+  panel.dataset.formKey = key;
   const reasonInput = el("textarea", { class: "schedule-input", "aria-label": "Reason (optional)" });
   reasonInput.rows = 2;
   reasonInput.placeholder = "Why this definition is being deleted";
-  reasonInput.value = autoTaskDeleteReason.get(key) || "";
+  reasonInput.value = state.reason;
   reasonInput.addEventListener("input", () => {
-    autoTaskDeleteReason.set(key, reasonInput.value);
+    state.reason = reasonInput.value;
   });
   const error = el("p", { class: "schedule-error", role: "alert" });
-  error.hidden = true;
   const refusal = el("div", { class: "auto-task-delete-refusal" });
-  refusal.hidden = true;
   const confirm = el("button", { class: "operation-button danger", text: "Delete" });
   confirm.type = "button";
   const cancel = el("button", { class: "operation-button secondary", text: "Cancel" });
   cancel.type = "button";
 
-  const setBusy = (busy) => {
-    for (const control of panel.querySelectorAll("button")) control.disabled = busy;
-  };
-  const showError = (message) => {
-    refusal.hidden = true;
-    error.hidden = false;
-    error.textContent = message || "Delete failed";
-    feedback("auto-task-operation-feedback", "error", error.textContent);
-  };
   const submit = async (force) => {
-    if (!selection.current() || pendingOperations.has(key)) return;
-    const reason = reasonInput.value.trim();
+    if (!selection.current() || pendingOperations.has(key) || autoTaskDeleteStates.get(key) !== state) return;
+    const reason = state.reason.trim();
     pendingOperations.add(key);
-    setBusy(true);
-    error.hidden = true;
-    refusal.hidden = true;
-    refusal.textContent = "";
+    state.error = "";
+    state.openTasks = null;
+    state.paint?.();
     feedback("auto-task-operation-feedback", "pending", `Deleting ${definition.name}…`);
     try {
       const result = await postJson("/api/auto-tasks/delete", {
@@ -423,10 +490,9 @@ function autoTaskDeleteConfirm(definition) {
         reason: reason || null,
         force,
       });
-      if (!selection.current()) return;
-      autoTaskDeleteOpen.delete(key);
-      autoTaskDeleteReason.delete(key);
       pendingOperations.delete(key);
+      if (!selection.current() || autoTaskDeleteStates.get(key) !== state) return;
+      clearAutoTaskDeleteState(key, state);
       feedback("auto-task-operation-feedback", "success", result.message || `Deleted ${definition.name}.`);
       try {
         await fetchAndRenderAutoTasks();
@@ -437,38 +503,64 @@ function autoTaskDeleteConfirm(definition) {
       }
     } catch (failure) {
       pendingOperations.delete(key);
-      setBusy(false);
-      if (!selection.current()) return;
+      if (!selection.current() || autoTaskDeleteStates.get(key) !== state) return;
       const openTasks = failure.code === "open_minted_tasks" && Array.isArray(failure.body?.open_tasks)
-        ? failure.body.open_tasks.filter(Boolean)
+        ? failure.body.open_tasks.filter(Boolean).map(String)
         : null;
       if (openTasks && openTasks.length) {
-        error.hidden = true;
-        refusal.hidden = false;
-        refusal.textContent = "";
-        refusal.setAttribute("role", "alert");
-        refusal.append(el("p", {
-          text: `${definition.name} still has open minted tasks. Delete removes the definition while those tasks stay open.`,
-        }));
-        const list = el("ul", { class: "auto-task-delete-open-tasks" });
-        for (const id of openTasks) list.append(el("li", {}, [taskLink(String(id), selection.workspace)]));
-        refusal.append(list);
-        const anyway = el("button", { class: "operation-button danger", text: "Delete anyway" });
-        anyway.type = "button";
-        anyway.addEventListener("click", () => submit(true));
-        refusal.append(anyway);
+        state.error = "";
+        state.openTasks = openTasks;
+        state.paint?.();
         feedback("auto-task-operation-feedback", "error", failure.message || "Delete refused while a minted task is open");
         return;
       }
-      showError(failure.message);
+      state.openTasks = null;
+      state.error = failure.message || "Delete failed";
+      state.paint?.();
+      feedback("auto-task-operation-feedback", "error", state.error);
     } finally {
       pendingOperations.delete(key);
+      syncAutoTaskDeleteButton(key);
     }
   };
+
+  // Each rebuild owns a new panel, while the reason, error and refusal live in
+  // `state`. Retargeting `state.paint` here ensures an in-flight delete settles
+  // into the live panel rather than a detached node from before a repaint.
+  const paint = () => {
+    const busy = pendingOperations.has(key);
+    const hasOpenTasks = Array.isArray(state.openTasks) && state.openTasks.length > 0;
+    const hasError = !hasOpenTasks && Boolean(state.error);
+    error.hidden = !hasError;
+    error.textContent = hasError ? state.error : "";
+    refusal.hidden = !hasOpenTasks;
+    refusal.replaceChildren();
+    if (hasOpenTasks) {
+      refusal.setAttribute("role", "alert");
+      refusal.append(el("p", {
+        text: `${definition.name} still has open minted tasks. Delete removes the definition while those tasks stay open.`,
+      }));
+      const list = el("ul", { class: "auto-task-delete-open-tasks" });
+      for (const id of state.openTasks) list.append(el("li", {}, [taskLink(id, selection.workspace)]));
+      refusal.append(list);
+      const anyway = el("button", { class: "operation-button danger", text: "Delete anyway" });
+      anyway.type = "button";
+      anyway.disabled = busy;
+      anyway.addEventListener("click", () => submit(true));
+      refusal.append(anyway);
+    } else {
+      refusal.removeAttribute("role");
+    }
+    reasonInput.disabled = busy;
+    confirm.disabled = busy;
+    cancel.disabled = busy;
+    syncAutoTaskDeleteButton(key);
+  };
+
   confirm.addEventListener("click", () => submit(false));
   cancel.addEventListener("click", () => {
-    autoTaskDeleteOpen.delete(key);
-    autoTaskDeleteReason.delete(key);
+    if (pendingOperations.has(key)) return;
+    clearAutoTaskDeleteState(key, state);
     if (operationsState.lastAutoTasks) renderAutoTasks(operationsState.lastAutoTasks, { force: true });
   });
   panel.append(
@@ -489,7 +581,20 @@ function autoTaskDeleteConfirm(definition) {
     refusal,
     el("div", { class: "schedule-editor-controls" }, [confirm, cancel]),
   );
+  state.paint = paint;
+  paint();
   return panel;
+}
+
+// Put the focus in a delete confirmation's reason field once it is on screen,
+// unless the reader is already in a form, whose control must keep it.
+function focusDeleteReason(confirm) {
+  const reason = confirm.querySelector("textarea");
+  if (!reason) return;
+  requestAnimationFrame(() => {
+    if (!reason.isConnected || reason.disabled || !reason.checkVisibility() || document.activeElement?.closest("[data-form-key]")) return;
+    reason.focus({ preventScroll: true });
+  });
 }
 
 function autoTaskRow(payload, definition, workspaceId) {
@@ -527,6 +632,11 @@ function autoTaskRow(payload, definition, workspaceId) {
     }
   }
   const next = definition.next_evaluation;
+  const triggerSub = [schedule.cron && cronLabel !== schedule.cron ? schedule.cron : null, definition.condition ? conditionStateLabel(definition.condition) : null, definition.dedupe === "always" ? "always fire" : "skip if open"].filter(Boolean).join(" · ");
+  const templateText = [template.crew && `crew ${template.crew}`, template.priority && `priority ${template.priority}`, template.complexity && `complexity ${template.complexity}`, `→ ${template.status || "backlog"}`].filter(Boolean).join(" · ");
+  if (phoneRows.matches) {
+    return autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, triggerSub, templateText, lastMinted, duplicate });
+  }
   const nextCell = next?.state === "scheduled" && next.at
     ? whenCell("Next mint", next.at)
     : operationCell("Next mint", [el("span", { class: `operation-cell-main${on ? "" : " muted"}`, text: nextEvaluationText(next, null, definition.schedule) })]);
@@ -547,7 +657,7 @@ function autoTaskRow(payload, definition, workspaceId) {
       ], "operation-cell-identity"),
       operationCell("Trigger", [
         el("span", { class: "operation-cell-main", text: cronLabel || scheduleLabel }),
-        el("span", { class: "operation-cell-sub", text: [schedule.cron && cronLabel !== schedule.cron ? schedule.cron : null, definition.condition ? conditionStateLabel(definition.condition) : null, definition.dedupe === "always" ? "always fire" : "skip if open"].filter(Boolean).join(" · ") }),
+        el("span", { class: "operation-cell-sub", text: triggerSub }),
         autoTaskEditButton(payload, definition),
       ]),
       nextCell,
@@ -568,7 +678,7 @@ function autoTaskRow(payload, definition, workspaceId) {
         field("Last minted task", lastMintedText(definition)),
         field("Next evaluation", nextEvaluationText(definition.next_evaluation, null, definition.schedule)),
         field("Open duplicate", duplicate),
-        field("Template", [template.crew && `crew ${template.crew}`, template.priority && `priority ${template.priority}`, template.complexity && `complexity ${template.complexity}`, `→ ${template.status || "backlog"}`].filter(Boolean).join(" · ")),
+        field("Template", templateText),
       ]),
       renderAutomation(definition.automation, `${detailsKey}:automation`, { kind: "auto-task", name: definition.name, workspace: getWorkspace() }),
       renderCondition(definition.condition, `${detailsKey}:condition`, { kind: "auto-task", name: definition.name }),
@@ -584,10 +694,62 @@ function autoTaskRow(payload, definition, workspaceId) {
   const confirm = autoTaskDeleteConfirm(definition);
   if (confirm) {
     card.insertBefore(confirm, card.lastChild);
-    const field = confirm.querySelector("textarea");
-    if (field) requestAnimationFrame(() => { if (field.isConnected && document.activeElement !== field) field.focus({ preventScroll: true }); });
+    focusDeleteReason(confirm);
   }
   return card;
+}
+
+// What stands at the right of a row: when the definition next mints, unless it
+// will not, because it is off or stalled.
+function nextMintFigure(definition, on) {
+  if (!on) return el("span", { class: "muted", text: "off" });
+  if (definition.condition?.stall) return el("span", { class: "list-row-failed", text: "stalled" });
+  const next = definition.next_evaluation;
+  if (next?.state === "scheduled" && next.at) return relativeTime(next.at);
+  return (next?.state || "").replaceAll("_", " ");
+}
+
+// The phone form of a definition: name and next mint, then trigger, priority and
+// `off`. Everything the wide row and its Details hold is in the opened row.
+function autoTaskPhoneRow(payload, definition, { on, cronLabel, scheduleLabel, triggerSub, templateText, lastMinted, duplicate }) {
+  const detailsKey = `auto-task:${definition.name}`;
+  const template = definition.template || {};
+  const next = definition.next_evaluation;
+  const stall = definition.condition?.stall;
+  const editor = autoTaskEditor(definition);
+  const confirm = autoTaskDeleteConfirm(definition);
+  if (confirm) focusDeleteReason(confirm);
+  const nextMint = on && stall
+    ? el("span", { text: "Stalled" })
+    : next?.state === "scheduled" && next.at
+      ? el("span", { class: "mono", text: `${relativeTime(next.at) || ""} · ${clockHm(next.at)}`, title: time(next.at) })
+      : el("span", { text: nextEvaluationText(next, null, definition.schedule) });
+  return listRow({
+    key: autoTaskRowKey(definition),
+    title: definition.name,
+    figure: nextMintFigure(definition, on),
+    facts: [cronLabel || scheduleLabel, template.priority],
+    alert: stall ? el("p", { class: "list-row-alert", text: `Stalled ${time(stall.at)}: ${stall.detail}. Nothing fires until the stall is cleared.` }) : null,
+    body: [
+      el("div", { class: "list-row-work", text: definition.template_summary || template.title || "" }),
+      listPair("Enabled", autoTaskToggleButton(payload, definition)),
+      listPair("Trigger", [el("span", { class: "list-row-text", text: [cronLabel || scheduleLabel, triggerSub].filter(Boolean).join(" · ") }), autoTaskEditButton(payload, definition)]),
+      editor,
+      cronLabel ? listPair("Schedule", el("span", { text: scheduleLabel })) : null,
+      listPair("Next mint", nextMint),
+      listPair("Last minted", lastMinted),
+      listPair("Last check", el("span", { text: lastEvaluationText(definition) })),
+      listPair("Open duplicate", el("span", { text: duplicate })),
+      listPair("Template", el("span", { text: templateText })),
+      definition.orbit_default ? listPair("Source", orbitDefaultBadge()) : null,
+      renderAutomation(definition.automation, `${detailsKey}:automation`, { kind: "auto-task", name: definition.name, workspace: getWorkspace() }),
+      renderCondition(definition.condition, `${detailsKey}:condition`, { kind: "auto-task", name: definition.name }),
+      definition.description ? el("p", { class: "operation-description", text: definition.description }) : null,
+      el("p", { class: "operation-control-note operation-mint-warning", text: payload.unconditional_mint_warning || UNCONDITIONAL_MINT_WARNING }),
+      el("div", { class: "auto-task-actions" }, [autoTaskMintButton(payload, definition), autoTaskDeleteButton(payload, definition)]),
+      confirm,
+    ],
+  });
 }
 
 const AUTO_TASKS_INFO = "Enabled definitions create tasks automatically when their trigger is due. Definitions are stored in .orbit/auto_tasks/ and evaluated on the host sweep clock. Toggle enables or disables a definition; Mint now bypasses its schedule, enabled flag and duplicate checks.";
@@ -645,13 +807,14 @@ export function renderAutoTasks(payload, { force = false } = {}) {
   operationsState.lastAutoTasks = payload;
   const body = $("auto-tasks-body");
   if (!body) return;
+  bindAutoTaskRowToggle(body);
   renderCreateAction(payload);
-  // An open schedule editor or delete confirmation holds a draft: leave the
-  // rows alone until it closes. Success clears the confirmation first, so the
-  // refresh that follows still repaints.
-  const scheduleDraft = editingIn("auto-task") && body.querySelector(".schedule-editor");
-  const deleteDraft = autoTaskDeleteOpen.size > 0 && body.querySelector(".auto-task-delete-confirm");
-  if (!force && (scheduleDraft || deleteDraft)) return;
+  // A visible schedule editor or delete confirmation holds a draft on screen.
+  // Leave those rows alone until it closes. A phone row hides the same draft
+  // inside `.list-row-detail[hidden]`; that one is not on screen, so a refresh
+  // may repaint and rebuild it from module state. Success clears the
+  // confirmation first, so the refresh that follows still repaints.
+  if (!force && autoTaskDraftVisible(body)) return;
   const currentFilter = $("auto-tasks-filter-input");
   const preserveFilterFocus = currentFilter && document.activeElement === currentFilter;
   let filterSelection = null;
@@ -666,6 +829,8 @@ export function renderAutoTasks(payload, { force = false } = {}) {
       }
     } catch { /* search inputs may not support selection */ }
   }
+  const restoreRowFocus = holdRowFocus(body);
+  for (const state of autoTaskDeleteStates.values()) state.paint = null;
   body.textContent = "";
   const workspace = selectedWorkspace();
   const readable = Boolean(workspace) && !workspaceSelectionReason();
@@ -687,15 +852,23 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     const held = definitions.filter(heldByOpenInstance).length;
     const enabledOpen = definitions.filter((definition) => definition.open_duplicate && autoTaskOn(definition)).length;
     const nextMint = enabled
+      .filter((definition) => !phoneRows.matches || !definition.condition?.stall)
       .map((definition) => definition.next_evaluation?.state === "scheduled" ? new Date(definition.next_evaluation.at || NaN).getTime() : NaN)
       .filter(Number.isFinite)
       .sort((a, b) => a - b)[0];
-    body.appendChild(el("div", { class: "operation-summary auto-tasks-summary" }, [
-      operationStat("", "Definitions", definitions.length),
-      operationStat("active", "Enabled", enabled.length),
-      operationStat("accent", "Next mint", nextMint ? relativeTime(nextMint) : "—", nextMint ? clockHm(nextMint) : "no scheduled definition"),
-      operationStat(held ? "warn" : "", "Open duplicates", duplicates, openDuplicateNote(duplicates, held, enabledOpen)),
-    ]));
+    // The four figures are one line on a phone.
+    body.appendChild(phoneRows.matches
+      ? el("p", { class: "operation-control-note auto-tasks-summary-line", text: [
+        `${enabled.length} of ${definitions.length} on`,
+        nextMint ? `next ${relativeTime(nextMint)}` : null,
+        duplicates ? `${duplicates} open duplicate${duplicates === 1 ? "" : "s"}` : null,
+      ].filter(Boolean).join(" · ") })
+      : el("div", { class: "operation-summary auto-tasks-summary" }, [
+        operationStat("", "Definitions", definitions.length),
+        operationStat("active", "Enabled", enabled.length),
+        operationStat("accent", "Next mint", nextMint ? relativeTime(nextMint) : "—", nextMint ? clockHm(nextMint) : "no scheduled definition"),
+        operationStat(held ? "warn" : "", "Open duplicates", duplicates, openDuplicateNote(duplicates, held, enabledOpen)),
+      ]));
     const schedulerNote = el("p", { class: "operation-control-note auto-tasks-scheduler-note" });
     schedulerNote.id = "auto-tasks-scheduler-note";
     body.appendChild(schedulerNote);
@@ -734,7 +907,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
           ? [hint, `showing ${visible.length} of ${members.length}`].filter(Boolean).join(" · ")
           : hint;
       const group = operationGroup(tone, title, count, detail);
-      if (visible.length) group.appendChild(operationColumns(columns));
+      if (visible.length && !phoneRows.matches) group.appendChild(operationColumns(columns));
       for (const definition of visible) group.appendChild(autoTaskRow(payload, definition, workspace.id));
       if (!query) {
         const reveal = autoTaskGroupReveal(payload, title, matched.length, visible.length);
@@ -758,6 +931,7 @@ export function renderAutoTasks(payload, { force = false } = {}) {
     count.title = count.textContent;
   }
   setRailSubtabCount("rail-count-ops-auto-tasks", readable && definitions.length ? `${enabledCount}/${definitions.length}` : "");
+  restoreRowFocus();
   if (preserveFilterFocus) {
     const input = $("auto-tasks-filter-input");
     if (input) {
@@ -770,7 +944,23 @@ export function renderAutoTasks(payload, { force = false } = {}) {
       }
     }
   }
+  syncAutoTaskListControls();
 }
+
+function openEditedAutoTaskRows(payload) {
+  if (!getWorkspace()) return;
+  for (const definition of payload.definitions || []) {
+    if (isOpen(autoTaskEditKey(definition)) || autoTaskDeleteStates.has(autoTaskDeleteKey(definition))) {
+      openListRow(autoTaskRowKey(definition));
+    }
+  }
+}
+
+phoneRows.addEventListener("change", () => {
+  if (!operationsState.lastAutoTasks) return;
+  if (phoneRows.matches) openEditedAutoTaskRows(operationsState.lastAutoTasks);
+  renderAutoTasks(operationsState.lastAutoTasks, { force: true });
+});
 
 function operationCountId(bodyId) {
   return bodyId === "clock-body" ? "clock-host" : bodyId.replace("-body", "-count");

@@ -179,6 +179,30 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
     }
 }
 
+/// A worker's update reaches its owner as the worker's. It comments on its
+/// task, and leaves the choice to skip review to an operator.
+fn a_claimed_worker_edits_its_task_without_an_operators_tags() {
+    let leaf = ReviewedLeaf::admit();
+    let update = |fields: Value| {
+        let mut input = fields;
+        input["id"] = json!(leaf.task);
+        orbit_core::adapter::tool_execution::run_tool(&leaf.bound, "orbit.task.update", input)
+    };
+    let owner = leaf.pair.wire.owner.stored();
+
+    update(json!({"comment": "Halfway there."})).expect("a worker comments on its task");
+    update(json!({"tags": ["skip-review"]})).expect_err("a worker does not skip its review");
+
+    let task = task::get_task(owner, &leaf.task).unwrap();
+    assert!(!task.tags.iter().any(|tag| tag == "skip-review"));
+    let comments = task::get_task_comments(owner, &leaf.task).unwrap();
+    assert!(
+        comments
+            .iter()
+            .any(|comment| comment.message == "Halfway there.")
+    );
+}
+
 fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
     let leaf = ReviewedLeaf::admit();
     let add = |relations: Value| {
@@ -674,6 +698,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             status: orbit_types::task::TaskStatus::InProgress,
             expected_status: orbit_types::task::TaskStatus::InProgress,
             note: Some("activity host note".into()),
+            status_decision: None,
             execution_summary: Some("activity host summary".into()),
             comment: None,
             calling_run_id: None,
@@ -1014,5 +1039,6 @@ crate::scenario_table!(
     agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist,
     a_worker_update_persists_redacted_text_and_a_task_scoped_audit,
     a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes,
-    claim_evidence_is_searchable_without_reindex
+    claim_evidence_is_searchable_without_reindex,
+    a_claimed_worker_edits_its_task_without_an_operators_tags
 );

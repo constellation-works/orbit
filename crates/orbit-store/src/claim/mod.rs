@@ -16,6 +16,7 @@ mod selection;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
+use crate::repository::task_index::TaskRegistryStore;
 
 pub(crate) use admission::active_claim_reason;
 pub use admission::{AdmissionCall, admission_refusal};
@@ -24,6 +25,8 @@ pub(crate) use admission::{
     ValidationHold, canonical_footprint, claim_decodes, reset_claim_decodes,
 };
 pub(crate) use commit_check::COMMIT_CHECKS;
+#[cfg(test)]
+pub(crate) use lifecycle::claim_read_checkpoint;
 #[cfg(test)]
 pub(crate) use lifecycle::codec::CLAIM;
 pub(crate) use lifecycle::{coverage_witness, reject_reserved_artifact, review_report_history};
@@ -45,7 +48,7 @@ impl TaskCoordination {
     /// Open the commit boundary and execution claims of one partition.
     pub fn open(
         store: crate::Store,
-        registry: crate::repository::task_index::TaskRegistryStore,
+        registry: TaskRegistryStore,
         workspace_id: String,
     ) -> Result<Self, orbit_common::OrbitError> {
         Ok(Self::new(Arc::new(TaskCommitBoundary::new_with_checks(

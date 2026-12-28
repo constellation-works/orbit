@@ -14,7 +14,7 @@ The [task-pilot origin suite](../../scripts/pilot-fixtures/cases.yaml) gives eac
 
 ## What runs in CI, and what needs a live host
 
-The CI guard runs the offline checks, with Python 3.11 or later, PyYAML and Git. A change to the suite, the pilot activity or the origin-case spec selects these checks in pull-request CI.
+The offline checks need Python 3.11 or later, PyYAML and Git. `make ci-guards` runs them before handoff. A change to the suite, the pilot activity or the origin-case spec also selects them in pull-request CI.
 
 Live runs need the matching Orbit build and the configured pilot providers on the operator host.
 

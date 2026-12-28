@@ -2,6 +2,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use crate::fs::path;
+
 #[cfg(unix)]
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
@@ -428,7 +430,7 @@ fn validated_private_file_path(path: &Path) -> io::Result<PathBuf> {
             format!("path '{}' has no file name", path.display()),
         )
     })?;
-    let parent = crate::fs::path::parent_dir_or_current(path).ok_or_else(|| {
+    let parent = path::parent_dir_or_current(path).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("path '{}' has no parent directory", path.display()),

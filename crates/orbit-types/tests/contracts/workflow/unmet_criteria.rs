@@ -241,6 +241,37 @@ fn a_binary_id_is_matched_whole_before_the_test_path() {
             "orbit-web::other_api friction_writes::shared_reads",
             false,
         ),
+        (
+            NAMED_TEST,
+            "orbit-cli::bin/orbit friction_writes::shared_reads",
+            false,
+        ),
+        (
+            "store::contracts migration::roundtrip",
+            "store::other migration::roundtrip",
+            false,
+        ),
+        // An earlier test path before the space is not a binary ID.
+        (
+            NAMED_TEST,
+            "friction_writes::shared_writes friction_writes::shared_reads pass on base CI",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::http_api friction_writes::shared_writes friction_writes::shared_reads pass",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "orbit-web::http_api::friction_writes::shared_writes friction_writes::shared_reads",
+            true,
+        ),
+        (
+            NAMED_TEST,
+            "After OrbitError::Io. friction_writes::shared_reads passes",
+            true,
+        ),
         // A module segment that equals a binary name is not a binary ID.
         (
             "cli friction_writes::shared_reads",

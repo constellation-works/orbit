@@ -123,8 +123,8 @@ The drain checks freshness under the approval lock. It compares against the exac
 
 - The pilot's OS routing tag, selectors, complexity and automatic crew redraw permit approval.
 - Later tag, crew, assignment provenance, relation or configured material edits withhold it.
-- The `no-auto-approve` and `no-drain` opt-outs always win.
-- A proposal carrying `no-diff-expected` may omit `context_files` and assessed complexity (its alias `no-diff-needed` waives neither unless assessed), and non-routine callers (`--approve-proposed` drains and reused CI failure sweep owners) still pilot it unless `no-pilot`, `no-auto-approve` or `no-drain` holds it. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), `no-pilot`, and the `no-auto-approve`/`no-drain` opt-outs are independent holds and still apply.
+- The `no-auto-approve` and `no-drain` opt-outs always win, and so does a tag listed in [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person).
+- A proposal carrying `no-diff-expected` may omit `context_files` and assessed complexity (its alias `no-diff-needed` waives neither unless assessed), and non-routine callers (`--approve-proposed` drains and reused CI failure sweep owners) still pilot it unless `no-pilot`, `no-auto-approve` or `no-drain` holds it. An open plugin decision (`decision_pending`), assignment to a human crew (`human_crew`), `no-pilot`, the `no-auto-approve`/`no-drain` opt-outs and a listed hold tag are independent holds and still apply.
 - Replayed writes use their recorded audit, not the task's current values. A pending approval from an older audit without that record needs a new assessment.
 - Approval preserves routing and native-host admission holds.
 

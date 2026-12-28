@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use super::tree::TreeSampler;
 use crate::app::run::finalize_v2_pipeline_run;
 use crate::app::run::pipeline::V2RunFinalizationOptions;
-use crate::app::run::pipeline::worker::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
+use crate::app::run::record::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use crate::app::run::watchdog_diagnostic_step;
 use crate::runtime::Run;
 use crate::runtime::host_resource::read_host_usage;

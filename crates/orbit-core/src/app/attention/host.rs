@@ -14,7 +14,8 @@ use orbit_types::tool::{
 };
 use serde_json::json;
 
-use super::source::attention_reason;
+use super::awaited_party::is_sign_in_check;
+use super::source::{attention_reason_full, attention_reason_parts};
 use crate::runtime::Run;
 
 /// Checks kept in `detail.checks`; the fingerprint still covers every row.
@@ -60,7 +61,8 @@ fn doctor_item(
 ) -> AttentionItem {
     let kind = AttentionKind::HostUnhealthy;
     let first = &failing[0];
-    let reason = attention_reason(&format!("{}: {}", first.check, first.message));
+    let (reason, reason_full) =
+        attention_reason_parts(&format!("{}: {}", first.check, first.message));
     let mut state = failing
         .iter()
         .map(|check| json!([check.check, check.status]))
@@ -71,7 +73,7 @@ fn doctor_item(
         summary: first
             .remediation
             .as_deref()
-            .map(attention_reason)
+            .map(attention_reason_full)
             .unwrap_or_else(|| "Run orbit doctor and fix the failing checks".into()),
         tool: None,
         input: None,
@@ -89,6 +91,7 @@ fn doctor_item(
     let mut item = AttentionItem {
         id: cursor::attention_item_id(kind, &host.machine_id, &workspace.id, &json!("doctor")),
         kind,
+        awaits: Default::default(),
         severity: doctor_severity(&failing, owner),
         workspace: workspace.clone(),
         host: host.clone(),
@@ -98,12 +101,16 @@ fn doctor_item(
         age_seconds: None,
         expires_at: None,
         reason,
+        reason_full,
         detail: json!({
             "cause": "doctor",
             "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
             "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
+            "sign_in_needed": failing.iter().any(|check| is_sign_in_check(&check.check)),
         }),
         next,
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!(state));
@@ -125,6 +132,7 @@ pub(super) fn host_capability_degraded(
     host: &AttentionHost,
 ) -> orbit_types::tool::AttentionDegraded {
     orbit_types::tool::AttentionDegraded {
+        awaits: Default::default(),
         scope: format!("host:{}", host.name),
         kind: AttentionKind::HostUnhealthy.as_str().into(),
         code: "capability".into(),

@@ -578,6 +578,14 @@ The rule runs at `orbit plugin validate`, registration (against a synthetic work
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,
 `plugins/.grants`, another plugin's tree, workspace control files or Git hooks.
 
+*Links.* A `read` or `write` root may be reached through a symbolic link made where the
+plugin cannot write. The broker follows the path one link at a time, continuing with each
+link's target, and asks at every link whether the folder holding it is plugin-writable (the
+plugin's state or a granted write root; for a `write` root also the workspace). Such a link
+must resolve, and both it and the root it grants must stay inside that folder. A path
+through more than 40 links, the Linux lookup bound, is refused, and so a loop is. A `write`
+root below the workspace or the plugin's state may pass through no link at all.
+
 **Exact-file write admission.** `permissions.fs.write_files` requests writes to
 existing regular files, separately from directory roots in `fs.write`. It uses the
 same templates, `fs` consent (including scoped `fs=<root>` grants), digest binding,
@@ -872,7 +880,9 @@ normally fd 3. Both entry points authenticate the descriptor and enforce the rec
 install. `ORBIT_PLUGIN` and the retired `ORBIT_PLUGIN_CALLBACK` token are not the current gate.
 A confined backend's nested `orbit` runs no host-run tool itself: it hands the call to the
 host that spawned the backend, which decides, runs and audits it (**The host runs a confined
-backend's calls**, below).
+backend's calls**, below). The call stays the backend's: the host's own terminal,
+`ORBIT_OPERATOR` and session decide none of it, so a task write on this route never has an
+operator's authority, and its artifacts carry no operator stamp.
 
 **The session carries the caller's ceiling.** One plugin is reachable from callers with
 different allowlists, so a name-only gate would admit the whole manifest list [ORB-12801].

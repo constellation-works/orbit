@@ -11,7 +11,7 @@ use orbit_types::workflow::ResourceThrottle;
 use serde_json::Value;
 
 use super::format::{WaitingTaskFormatter, waiting_reason};
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::command::{Block, CommandOut, ExecuteCore, Payload, host};
 
 const DEFAULT_LIMIT: usize = 50;
 
@@ -35,7 +35,7 @@ pub struct ReadinessCommand {
     /// Leaf concurrency to evaluate (default: the live drain's ceiling, else 5)
     #[arg(long, value_name = "N")]
     pub concurrency: Option<u32>,
-    /// Maximum tasks to explain, including an explicit selection (1-500).
+    /// Most tasks to explain, selected ones included (1-500).
     #[arg(long, default_value_t = DEFAULT_LIMIT, value_name = "N")]
     pub limit: usize,
     /// Evaluate as if the drain were restricted to these configured crews
@@ -120,7 +120,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
         "Snapshot only — eligible does not guarantee a task will start. Active leaf runs: {}/{}; free slots: {}.",
         capacity["active_leaf_runs"], capacity["max_active_leaf_runs"], capacity["free_slots"],
     )];
-    lines.extend(crate::command::host::acknowledged_host_lines(payload));
+    lines.extend(host::acknowledged_host_lines(payload));
     for warning in payload["crew_pool_warnings"]
         .as_array()
         .into_iter()

@@ -15,10 +15,10 @@ use super::snapshot::desktop_task_snapshot;
 use super::validation::{bounded_text, criteria, invalid};
 use crate::app::port::TaskResident;
 use crate::app::task;
+use crate::app::task::TaskFieldWriter;
 use crate::app::task::TaskRecords;
 use crate::app::task::current_task_write_provenance;
 use crate::app::task::pilot::pilot_requirement_edit_history;
-use crate::app::task::task_field_writer;
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
@@ -47,7 +47,17 @@ pub fn desktop_task_write(
     if matches!(&request.operation, DesktopTaskOperation::Create { .. }) {
         let (task_id, replayed) =
             task::create_desktop_proposed_task(rt, request, agent, model, session)?;
-        return desktop_write_result(rt, &task_id, replayed, None, session);
+        let mut result = desktop_write_result(rt, &task_id, replayed, None, session)?;
+        let created = task::get_task(rt.stored(), &task_id).map_err(|error| {
+            OrbitError::DesktopWriteAccepted {
+                task_id: task_id.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        result
+            .warnings
+            .extend(task::unlinked_friction_warning(&created));
+        return Ok(result);
     }
     rt.stored().ensure_coordination_task_write_permitted()?;
     task::validate_request_id(&request.request_id)?;
@@ -196,11 +206,8 @@ pub fn desktop_task_write(
                     if let Some(v) = &f.acceptance_criteria {
                         criteria(v)?;
                     }
-                    // Desktop edits carry no operator-decision grant. An
-                    // attributed agent identity is still refused if a later
-                    // edit adds a light-delivery tag [ORB-16872].
-                    let writer =
-                        task_field_writer(false, agent.as_deref(), model.as_deref(), &actor);
+                    // Desktop edits carry no operator-decision grant, so they
+                    // are held to an agent's field rules [ORB-16872].
                     let validated = task::validate_and_normalize_task_field_edits(
                         rt,
                         &id,
@@ -213,7 +220,7 @@ pub fn desktop_task_write(
                             crew: f.crew.clone().map(Some),
                             ..Default::default()
                         },
-                        writer,
+                        TaskFieldWriter::Agent,
                     )?;
                     crew_source = validated.crew_source;
                     let v = validated.params;
@@ -337,6 +344,7 @@ pub(in crate::app::task) fn desktop_write_result(
         Ok(DesktopTaskWriteResult {
             snapshot: desktop_task_snapshot(rt, id, session)?,
             replayed,
+            warnings: Vec::new(),
         })
     };
     refresh().map_err(|error: OrbitError| OrbitError::DesktopWriteAccepted {

@@ -12,7 +12,7 @@
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
 //!   `--plan`, `--ref` and `--status`, and `update`'s `--approve`, `--force`,
 //!   `--discard-candidate` and `--artifact`. The CLI surface table carries
-//!   them in [`TASK_CLI_OPTIONS_PARAM`], which only a process-local caller
+//!   them in [`TASK_CLI_OPTIONS_PARAM`], which only the task command itself
 //!   may send. `add`'s `--source-task` keeps its CLI-only binding but shares
 //!   its semantics with the `source_task_id` tool field, which the CLI sends
 //!   through the same options object.
@@ -31,10 +31,11 @@ use crate::governance::operation::{
     RetiredField, UnknownFields, both, cli_only, cli_required, defaulted, free_text, mcp_only,
     preserve_empty, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The hidden wire field that carries `orbit task add` and `orbit task update`
-/// options no tool field expresses. The task handlers honour it only for a
-/// process-local caller; an MCP session that sends it is refused.
+/// options no tool field expresses. The tool entry admits it only from those
+/// commands; every other caller that sends it is refused.
 pub const TASK_CLI_OPTIONS_PARAM: &str = "cli_options";
 
 /// The statuses `orbit task add --status` offers.
@@ -93,7 +94,7 @@ const HOLD_REASON_FLAG: ParamSpec = preserve_empty(cli_only(
     "hold_reason",
     ParamType::String,
     flag_named("hold-reason", "REASON"),
-    "Reason to keep the task out of automatic drains. Use with --hold-until",
+    "Why automatic drains must skip the task. Use with --hold-until",
 ));
 
 const HOLD_UNTIL_FLAG: ParamSpec = preserve_empty(cli_only(
@@ -206,7 +207,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             mcp_only(
                 "workspace",
                 ParamType::String,
-                crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+                WORKSPACE_SELECTOR_DESCRIPTION,
             ),
             free_text(both(
                 "acceptance_criteria",
@@ -280,7 +281,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                     ParamType::Enum(TASK_PRIORITY_VALUES),
                     "Priority (default: medium).",
                     CliArgKind::flag("priority"),
-                    "Priority level",
+                    "Priority",
                 ),
                 "medium",
             ),
@@ -309,7 +310,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Execution crew.",
                 CliArgKind::flag("crew"),
-                "Crew to run the task (default: the complexity pool, else the default crew)",
+                "Crew for the task (default: complexity pool, else default crew)",
             ),
             both(
                 "orchestrator",
@@ -588,14 +589,14 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 ParamType::Enum(TASK_UPDATE_STATUS_VALUES),
                 "Status.",
                 CliArgKind::flag("status"),
-                "New status; any is accepted on human-crew tasks",
+                "New status; human-crew tasks accept any",
             ),
             free_text(both(
                 "note",
                 ParamType::String,
                 "Status-change note; requires `status`. Otherwise use `comment`.",
                 CliArgKind::flag("note"),
-                "Note recorded on the status history entry (with `--status` or `--approve`)",
+                "Note for the status history entry (with `--status` or `--approve`)",
             )),
             both(
                 "priority",
@@ -666,7 +667,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Crew (empty redraws).",
                 CliArgKind::flag("crew"),
-                "Named crew to use when running this task (empty string draws a fresh one)",
+                "Named crew to run this task (empty string draws a fresh one)",
             )),
             preserve_empty(both(
                 "orchestrator",
@@ -737,7 +738,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "discard_candidate",
                 ParamType::Switch,
                 CliArgKind::flag("discard-candidate"),
-                "Discard the last failed run's candidate; pair with `--status backlog`",
+                "Drop a failed candidate (operator only); with `--status backlog`",
             ),
             both(
                 "delivery_pr",
@@ -757,7 +758,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "force",
                 ParamType::Switch,
                 CliArgKind::flag("force"),
-                "Apply `--status` even when the lifecycle refuses it (recorded as `forced`)",
+                "Apply a refused `--status` (operator only; recorded as `forced`)",
             ),
             CLI_OPTIONS_PARAM,
         ],

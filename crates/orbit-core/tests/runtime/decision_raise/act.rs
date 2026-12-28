@@ -735,13 +735,20 @@ fn approvals(fx: &Fixture, request_id: &str) -> Vec<(String, String)> {
 
 fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
     let fx = Fixture::new();
-    let holder = fx.task("Withdraw and stand down", "dk");
-    let target = fx.task("Design part", "sol");
+    let holder = fx.task("File work and stand down", "dk");
     let raised = raise_acts(
         &fx,
         &holder,
         json!([
-            rejects(&target),
+            act(
+                "orbit.auto_task",
+                json!({
+                    "action": "add",
+                    "name": "weekly-chore",
+                    "schedule": {"every_minutes": 60},
+                    "template": {"title": "Recurring work"},
+                }),
+            ),
             act(
                 "orbit.config.set",
                 json!({

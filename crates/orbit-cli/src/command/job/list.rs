@@ -8,6 +8,7 @@ use super::support::{
     format_last_run, job_catalog_filter, job_catalog_target_summary, job_catalog_to_signal_json,
 };
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
 use crate::output::common::color::Domain;
 
 #[derive(Args)]
@@ -56,14 +57,14 @@ impl ExecuteCore for JobListArgs {
         ])
         .empty_message("no jobs matching the given filters");
         for (job, last_run) in &jobs_with_runs {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             let (target_type, target_id) = job_catalog_target_summary(job);
             table.add_row(vec![
                 Cell::new(&job.job_id),
                 Cell::new(job.kind().to_string()),
                 Cell::new(target_type),
                 Cell::new(target_id),
-                crate::output::common::color::cell(&job.state().to_string(), Domain::JobState),
+                color::cell(&job.state().to_string(), Domain::JobState),
                 Cell::new(format_last_run(last_run.as_ref())),
             ]);
         }

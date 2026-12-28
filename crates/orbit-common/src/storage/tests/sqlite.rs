@@ -1,3 +1,8 @@
+#[cfg(unix)]
+use crate::fs::io;
+use crate::storage::sqlite;
+use crate::storage::sqlite::pragma;
+
 /// The permission change goes to the descriptor that was type-checked, so a
 /// final component swapped for a symlink after the open cannot redirect it.
 #[cfg(unix)]
@@ -21,7 +26,7 @@ fn private_permission_hardening_follows_the_opened_file_across_a_swap() {
             .expect("make fixture permissive");
     }
 
-    let opened = crate::fs::io::open_sqlite_permission_handle_no_follow(&sidecar);
+    let opened = io::open_sqlite_permission_handle_no_follow(&sidecar);
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
         let error = opened.expect_err("unsupported online repair refuses before mutation");
@@ -35,7 +40,7 @@ fn private_permission_hardening_follows_the_opened_file_across_a_swap() {
         let opened = opened.expect("pin sidecar without a data descriptor");
         std::fs::rename(&sidecar, &moved).expect("move the opened file away");
         std::os::unix::fs::symlink(&target, &sidecar).expect("swap in a symlink");
-        match crate::fs::io::set_private_permissions_for_sqlite_handle(&opened, false) {
+        match io::set_private_permissions_for_sqlite_handle(&opened, false) {
             Ok(()) => assert_eq!(mode(&moved), 0o600, "the pinned file is hardened"),
             Err(error) => {
                 assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
@@ -44,7 +49,7 @@ fn private_permission_hardening_follows_the_opened_file_across_a_swap() {
         }
         assert_eq!(mode(&target), 0o644, "the swapped-in target is untouched");
 
-        let error = crate::fs::io::open_sqlite_permission_handle_no_follow(&sidecar)
+        let error = io::open_sqlite_permission_handle_no_follow(&sidecar)
             .expect_err("a no-follow open must refuse the swapped-in symlink");
         assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{error}");
         assert_eq!(mode(&target), 0o644, "a refused open changes nothing");
@@ -58,12 +63,11 @@ fn private_permission_hardening_follows_the_opened_file_across_a_swap() {
 fn default_pragmas_keep_temp_store_in_memory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("store.db");
-    let opened = crate::storage::sqlite::open_private(&path).expect("open");
-    let temp_store: i64 = crate::storage::sqlite::pragma::get(&opened.connection, "temp_store")
-        .expect("read temp_store");
+    let opened = sqlite::open_private(&path).expect("open");
+    let temp_store: i64 = pragma::get(&opened.connection, "temp_store").expect("read temp_store");
     assert_eq!(temp_store, 2, "MEMORY");
-    let journal: String = crate::storage::sqlite::pragma::get(&opened.connection, "journal_mode")
-        .expect("read journal_mode");
+    let journal: String =
+        pragma::get(&opened.connection, "journal_mode").expect("read journal_mode");
     assert!(
         journal.eq_ignore_ascii_case("wal"),
         "a private open still requests WAL, got {journal}"

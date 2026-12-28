@@ -85,7 +85,7 @@ pub(super) fn ensure_human_crew_for_init(
                 Some(name) => format!("Human crew name for your own work [{name}]: "),
                 None => "Human crew name for your own work: ".to_string(),
             };
-            let stderr = crate::output::common::sink::stderr();
+            let stderr = sink::stderr();
             let mut output = stderr.lock();
             return collect_human_crew_name(
                 &prompt,

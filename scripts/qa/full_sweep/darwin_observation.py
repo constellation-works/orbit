@@ -96,7 +96,12 @@ def darwin_cmdline(pid):
         argc = struct.unpack_from("=i", raw, 0)[0]
         rest = raw[4:]
         rest = rest[rest.find(b"\0"):].lstrip(b"\0")
-        return b" ".join(rest.split(b"\0")[:max(argc, 0)]).decode(errors="replace").strip()[:240]
+        words = [word.decode(errors="replace") for word in rest.split(b"\0")[:max(argc, 0)]]
+        # A long interpreter path keeps only its end, so it cannot push the
+        # arguments that identify a worker past the length cut.
+        if words and len(words[0]) > 160:
+            words[0] = "..." + words[0][-157:]
+        return " ".join(words).strip()[:240]
     except (OSError, AttributeError, struct.error):
         return ""
 
@@ -189,6 +194,27 @@ def darwin_snapshot(with_cmdline=True):
             if info is not None:
                 found[pid] = info
     return found
+
+def darwin_group_states(pgrp):
+    # {pid: state} of every process listed in group pgrp, read through the
+    # short info that stays readable for other users' processes. A listed
+    # zombie (or one already gone) answers ESRCH and reads "Z". None when the
+    # listing or any member read failed: an incomplete group is unknown.
+    lib = _libproc_handle()
+    if lib is None:
+        return None
+    pids = (ctypes.c_int * 4096)()
+    got = lib.proc_listpids(2, pgrp, pids, ctypes.sizeof(pids))
+    if got <= 0 or got >= ctypes.sizeof(pids):
+        return None
+    states = {}
+    for pid in pids[:got // 4]:
+        if pid > 0:
+            info = _darwin_short_info(pid)
+            if info is False:
+                return None
+            states[pid] = "Z" if info is None else info["state"]
+    return states
 """
 
 # How this harness observes and signals a process. The supervisor program and

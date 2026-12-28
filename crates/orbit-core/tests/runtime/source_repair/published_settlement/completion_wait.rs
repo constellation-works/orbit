@@ -19,6 +19,14 @@ enum PreSendFailure {
     BaseMoved,
 }
 
+#[derive(Clone, Copy)]
+enum PriorMutation {
+    Operation(&'static str),
+    MissingOperation,
+    Malformed,
+    Missing,
+}
+
 struct CompletionForge {
     merge: Mutex<MergedPullRequest>,
     answer: PathBuf,
@@ -245,26 +253,53 @@ pub(super) fn assert_settled_once(rt: &Run, f: &Fixture, reservation: &str, stat
 }
 
 pub(super) fn the_operator_can_merge_during_the_exact_owners_check_wait() {
-    land_during_check_wait(false, None);
+    land_during_check_wait(false, None, None, false);
+}
+
+pub(super) fn the_operator_can_merge_after_a_local_base_refresh() {
+    land_during_check_wait(
+        false,
+        None,
+        Some(PriorMutation::Operation("base_refresh_merge")),
+        false,
+    );
+}
+
+pub(super) fn operator_landing_fails_closed_on_unproven_mutation_history() {
+    for history in [
+        PriorMutation::Operation("merge"),
+        PriorMutation::Operation("auto_merge"),
+        PriorMutation::Operation("unknown"),
+        PriorMutation::MissingOperation,
+        PriorMutation::Malformed,
+        PriorMutation::Missing,
+    ] {
+        land_during_check_wait(false, None, Some(history), true);
+    }
 }
 
 pub(super) fn a_lost_operator_merge_reply_reconciles_without_a_second_request() {
-    land_during_check_wait(true, None);
+    land_during_check_wait(true, None, None, false);
 }
 
 pub(super) fn an_unsent_operator_merge_can_be_retried() {
-    land_during_check_wait(false, Some(PreSendFailure::NotSent));
+    land_during_check_wait(false, Some(PreSendFailure::NotSent), None, false);
 }
 
 pub(super) fn a_quota_refused_operator_merge_is_unsent_and_retryable() {
-    land_during_check_wait(false, Some(PreSendFailure::QuotaRefused));
+    land_during_check_wait(false, Some(PreSendFailure::QuotaRefused), None, false);
 }
 
 pub(super) fn a_base_moved_before_the_operator_merge_leaves_it_retryable() {
-    land_during_check_wait(false, Some(PreSendFailure::BaseMoved));
+    land_during_check_wait(false, Some(PreSendFailure::BaseMoved), None, false);
 }
 
-fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSendFailure>) {
+fn land_during_check_wait(
+    lose_merge_reply: bool,
+    fail_before_send: Option<PreSendFailure>,
+    prior_mutation: Option<PriorMutation>,
+    expect_refusal: bool,
+) {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
     let orbit_common::process::identity::ProbeOutcome::Token(token) =
         orbit_common::process::identity::probe_process_start_identity(std::process::id())
@@ -422,38 +457,88 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
                 .unwrap_err();
                 assert!(restarted.to_string().contains("timed out"), "{restarted}");
             }
-            let first = task::land_task_pull_request(&wait_runtime, &id, Some("operator"));
-            if lose_merge_reply {
-                assert!(first.unwrap_err().to_string().contains("reply was lost"));
-                let unknown = task::land_task_pull_request(&wait_runtime, &id, None).unwrap_err();
+            if let Some(prior_mutation) = prior_mutation {
+                let note = match prior_mutation {
+                    PriorMutation::Operation(operation) => Some(
+                        json!({
+                            "run_id": run_id,
+                            "operation": operation,
+                            "pr_number": "17",
+                        })
+                        .to_string(),
+                    ),
+                    PriorMutation::MissingOperation => Some(
+                        json!({
+                            "run_id": run_id,
+                            "pr_number": "17",
+                        })
+                        .to_string(),
+                    ),
+                    PriorMutation::Malformed => Some("{not json".to_owned()),
+                    PriorMutation::Missing => None,
+                };
+                orbit_core::test_support::EngineHost::new(&wait_runtime)
+                    .apply_task_automation_update(
+                        &id,
+                        orbit_engine::TaskAutomationUpdate {
+                            append_history: vec![
+                                TaskHistoryEntry::new(
+                                    Utc::now(),
+                                    "system",
+                                    orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT,
+                                )
+                                .with_note(note),
+                            ],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            if expect_refusal {
+                let refused = task::land_task_pull_request(&wait_runtime, &id, Some("operator"))
+                    .unwrap_err()
+                    .to_string();
                 assert!(
-                    unknown
-                        .to_string()
-                        .contains("previous merge is unconfirmed")
+                    refused.contains("a previous merge request may still be in flight"),
+                    "{refused}"
                 );
-                set_pr_answer(&forge.answer, |answer| {
-                    answer["mergeStateStatus"] = json!("CLEAN");
-                });
-                let retry =
-                    orbit_core::test_support::EngineHost::new(&wait_runtime).with_run_id(&run_id);
-                assert!(retry.pending_operator_merge(&id, "17").unwrap().is_some());
-                let still_observing = execute_deterministic_action(
-                    &retry,
-                    "pr_complete",
-                    &json!({}),
-                    &retry_input,
-                    false,
-                    &HashMap::new(),
-                    None,
-                )
-                .unwrap_err();
-                assert!(
-                    still_observing.to_string().contains("timed out"),
-                    "{still_observing}"
-                );
+                assert_eq!(forge.merge_calls.load(Ordering::SeqCst), 0);
                 forge.confirm_merge();
             } else {
-                assert_eq!(first.unwrap().status, TaskStatus::Review);
+                let first = task::land_task_pull_request(&wait_runtime, &id, Some("operator"));
+                if lose_merge_reply {
+                    assert!(first.unwrap_err().to_string().contains("reply was lost"));
+                    let unknown =
+                        task::land_task_pull_request(&wait_runtime, &id, None).unwrap_err();
+                    assert!(
+                        unknown
+                            .to_string()
+                            .contains("previous merge is unconfirmed")
+                    );
+                    set_pr_answer(&forge.answer, |answer| {
+                        answer["mergeStateStatus"] = json!("CLEAN");
+                    });
+                    let retry = orbit_core::test_support::EngineHost::new(&wait_runtime)
+                        .with_run_id(&run_id);
+                    assert!(retry.pending_operator_merge(&id, "17").unwrap().is_some());
+                    let still_observing = execute_deterministic_action(
+                        &retry,
+                        "pr_complete",
+                        &json!({}),
+                        &retry_input,
+                        false,
+                        &HashMap::new(),
+                        None,
+                    )
+                    .unwrap_err();
+                    assert!(
+                        still_observing.to_string().contains("timed out"),
+                        "{still_observing}"
+                    );
+                    forge.confirm_merge();
+                } else {
+                    assert_eq!(first.unwrap().status, TaskStatus::Review);
+                }
             }
             let landed = task::land_task_pull_request(&wait_runtime, &id, None).unwrap();
             assert_eq!(landed.status, TaskStatus::Review);
@@ -473,7 +558,10 @@ fn land_during_check_wait(lose_merge_reply: bool, fail_before_send: Option<PreSe
                     .unwrap()
                     .is_empty()
             );
-            assert_eq!(forge.merge_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                forge.merge_calls.load(Ordering::SeqCst),
+                usize::from(!expect_refusal)
+            );
         },
         || {
             execute_deterministic_action(

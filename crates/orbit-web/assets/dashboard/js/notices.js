@@ -12,10 +12,13 @@
 // closed" heading. The server leaves residents' status lines out of this
 // payload; the Residents tab shows each on its mandate's row. A row scans as
 // severity, title, scope and age or expiry; its body opens from the row,
-// and Close asks for its reason only once chosen. Posting is a modal dialog
-// with title, severity and body up front. `#notices` opens this tab.
+// and Close asks for its reason only once chosen. An open notice with a linked
+// task also shows that task's state, on its banner line and on its row. Posting
+// is a modal dialog with title, severity and body up front. `#notices` opens
+// this tab.
 
 import { bindTaskLink, captureWorkspaceVisit, el, enableRovingRows, fetchJson, formatDateTime, getHost, getHostRevision, getServingHost, getWorkspace, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange, pinnedInfoHint, requestJson, requestPanel, setBadgeDescription, syncNodes } from './common.js';
+import { PHONE_SHEET_QUERY } from './task-shared.js';
 
 const $ = (id) => document.getElementById(id);
 const text = (value) => (typeof value === "string" ? value : "");
@@ -164,6 +167,45 @@ function expiryLabel(notice, now = Date.now()) {
   return `expires in ${Math.floor(seconds / 86400)}d`;
 }
 
+// What an open notice says about its linked task, from the task's status alone;
+// any status not named here reads as `task <status>`.
+const LINKED_STATE_LABELS = {
+  "in-progress": "work under way",
+  review: "repair in review",
+  unknown: "task status unknown",
+};
+
+function linkedState(notice) {
+  const status = text(notice?.linked_task?.status);
+  if (notice?.status !== "open" || !status) return null;
+  return { status, label: LINKED_STATE_LABELS[status] || `task ${status}` };
+}
+
+// The linked task may live in another workspace than the one shown.
+function bindLinkedTask(link, linked) {
+  const workspace = text(linked.workspace_id);
+  return bindTaskLink(link, linked.id, workspace ? { workspace } : {});
+}
+
+// A repair in review links to its task, which waits for someone to confirm it.
+function linkedStatePill(notice) {
+  const state = linkedState(notice);
+  if (!state) return null;
+  const inReview = state.status === "review";
+  const pill = el(inReview ? "a" : "span", { class: "pill notice-linked-state", text: state.label });
+  pill.dataset.status = state.status;
+  if (inReview) {
+    bindLinkedTask(pill, notice.linked_task);
+    pill.setAttribute("aria-label", `${state.label}: task ${notice.linked_task.id}`);
+  }
+  return pill;
+}
+
+// A task's status changes without a new notice revision, so rows hash it too.
+function linkedKey(notice) {
+  return [text(notice?.linked_task?.id), text(notice?.linked_task?.workspace_id), linkedState(notice)?.status || ""];
+}
+
 function noticeKindPill(kind) {
   const tone = { warn: "warning", incident: "danger", maintenance: "warning", partial: "unknown" }[kind];
   return el("span", { class: "pill", "data-tone": tone, text: kind || "notice" });
@@ -224,18 +266,80 @@ function hideNoticeBanner() {
 // cannot restore them, and a failed read for the new scope shows none of them.
 onWorkspaceChange(() => {
   setDockNoticeCount(0);
+  bannerPayload = null;
   hideNoticeBanner();
 });
+
+// On a phone each banner row is one line until it is opened. A row stays as the
+// reader left it while the same notice is shown; another one starts folded.
+const openedBanner = new Set();
+const phoneBanner = window.matchMedia(PHONE_SHEET_QUERY);
+let bannerPayload = null;
+phoneBanner.addEventListener("change", () => {
+  if (bannerPayload) paintBanner(bannerPayload);
+});
+
+// Wide, a row is its severity, title, facts and links on one wrapping line. On
+// a phone the severity and title are one button and the rest follows it once
+// opened, so no link stands inside a button.
+function bannerRow(key, attrs, kind, title, facts, links) {
+  const meta = el("span", { class: "notice-banner-meta", text: facts });
+  if (!phoneBanner.matches) {
+    const row = el("div", attrs, [
+      noticeKindPill(kind), el("span", { class: "notice-banner-title", text: title }), meta, ...links,
+    ]);
+    row.dataset.key = key;
+    return row;
+  }
+  const open = openedBanner.has(key);
+  const detail = el("div", { class: "notice-banner-detail", id: `${key}-detail` }, [meta, ...links]);
+  detail.hidden = !open;
+  const button = el("button", {
+    class: "notice-banner-toggle", type: "button", "aria-expanded": String(open), "aria-controls": detail.id,
+  }, [
+    noticeKindPill(kind),
+    el("span", { class: "notice-banner-title", text: title }),
+    el("span", { class: "notice-banner-mark", "aria-hidden": "true" }),
+  ]);
+  button.addEventListener("click", () => {
+    const next = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(next));
+    detail.hidden = !next;
+    if (next) openedBanner.add(key);
+    else openedBanner.delete(key);
+  });
+  const row = el("div", attrs, [button, detail]);
+  row.dataset.key = key;
+  return row;
+}
 
 export function renderNoticeBanner(payload) {
   const banner = $("notice-banner");
   if (!banner) return;
   if (!admitBannerPaint(payload)) return;
+  setDockNoticeCount(Array.isArray(payload?.open) ? payload.open.length : 0, degradedReasons(payload));
+  bannerPayload = payload;
+  paintBanner(payload);
+}
+
+// For you leaves out of its own line what the banner shows, so it hears of a paint.
+let bannerListener = null;
+export function onBannerPaint(listener) {
+  bannerListener = listener;
+}
+
+function paintBanner(payload) {
+  paintBannerRows(payload);
+  bannerListener?.();
+}
+
+function paintBannerRows(payload) {
+  const banner = $("notice-banner");
   const reasons = degradedReasons(payload);
   const openCount = Array.isArray(payload?.open) ? payload.open.length : 0;
-  setDockNoticeCount(openCount, reasons);
   const notices = Array.isArray(payload?.banner) ? payload.banner : [];
   if (!notices.length && !reasons.length) {
+    openedBanner.clear();
     hideNoticeBanner();
     return;
   }
@@ -244,19 +348,30 @@ export function renderNoticeBanner(payload) {
   // Notices link opens the complete list, including informational notices.
   const lead = notices.find((notice) => notice.kind === "incident") || notices[0];
   const rows = lead ? [lead].map((notice) => {
-    const row = el("div", { class: `notice-banner-row notice-${text(notice.kind)}` }, [
-      noticeKindPill(text(notice.kind)),
-      el("span", { class: "notice-banner-title", text: text(notice.title) }),
-      el("span", { class: "notice-banner-meta", text: [text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)].filter(Boolean).join(" · ") }),
-      noticeLink(notice, openCount),
-    ]);
-    row.dataset.key = `banner-${text(notice.id)}`;
-    row.dataset.hash = JSON.stringify([notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now), openCount]);
+    const row = bannerRow(
+      `banner-${text(notice.id)}`,
+      { class: `notice-banner-row notice-${text(notice.kind)}` },
+      text(notice.kind),
+      text(notice.title),
+      [text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)].filter(Boolean).join(" · "),
+      [linkedStatePill(notice), noticeLink(notice, openCount)],
+    );
+    row.dataset.hash = JSON.stringify([phoneBanner.matches, notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now), openCount, linkedKey(notice)]);
     return row;
   }) : [];
   if (reasons.length) rows.unshift(coverageBannerRow(reasons, notices.length > 0));
+  for (const key of openedBanner) {
+    if (!rows.some((row) => row.dataset.key === key)) openedBanner.delete(key);
+  }
   banner.hidden = false;
+  const held = banner.contains(document.activeElement)
+    ? document.activeElement.closest(".notice-banner-row")?.dataset.key : null;
   syncNodes(banner, rows);
+  // A rebuilt row whose links changed may not get the focus back by position.
+  if (held && document.activeElement === document.body) {
+    Array.from(banner.children).find((row) => row.dataset.key === held)
+      ?.querySelector(".notice-banner-toggle")?.focus({ preventScroll: true });
+  }
 }
 
 export async function fetchAndRenderNoticeBanner({ shareRecent = false, read = null } = {}) {
@@ -318,14 +433,15 @@ function coverageBannerRow(reasons, hasNotices) {
   const lead = coverageLead(hasNotices);
   const link = el("a", { class: "notice-banner-link", text: "Notices" });
   link.href = "#notices";
-  const row = el("div", { class: "notice-banner-row notice-coverage-banner", role: "status" }, [
-    noticeKindPill("partial"),
-    el("span", { class: "notice-banner-title", text: lead }),
-    el("span", { class: "notice-banner-meta", text: reasons.join(" · ") }),
-    link,
-  ]);
-  row.dataset.key = "banner-coverage";
-  row.dataset.hash = JSON.stringify([lead, ...reasons]);
+  const row = bannerRow(
+    "banner-coverage",
+    { class: "notice-banner-row notice-coverage-banner", role: "status" },
+    "partial",
+    lead,
+    reasons.join(" · "),
+    [link],
+  );
+  row.dataset.hash = JSON.stringify([phoneBanner.matches, lead, ...reasons]);
   return row;
 }
 
@@ -392,7 +508,7 @@ function factList(notice) {
   const linked = text(notice?.linked_task?.id);
   if (linked) {
     const link = el("a", { text: `Task ${linked}` });
-    bindTaskLink(link, linked);
+    bindLinkedTask(link, notice.linked_task);
     list.append(link);
   }
   return list;
@@ -556,6 +672,7 @@ function noticeRow(notice, canWrite, now) {
     toggle,
     el("span", { class: "notice-scope", text: text(notice.scope) || "workspace" }),
     el("span", { class: "notice-when", text: when }),
+    linkedStatePill(notice),
   ]);
   makeRowDisclosure(main, toggle, {
     expanded,
@@ -580,6 +697,7 @@ function noticeRow(notice, canWrite, now) {
   row.dataset.hash = JSON.stringify([
     notice.revision, notice.status, notice.title, notice.body, notice.scope, kind, when, endedText(notice),
     canWrite, expanded, askingReason, askingReason ? [closing.error, closing.pending] : null,
+    linkedKey(notice),
   ]);
   return row;
 }

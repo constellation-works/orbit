@@ -28,8 +28,9 @@ Use **edit** on a row to change only when the routine fires. **Save** stays
 off until the draft differs, and a refused value keeps the draft open with
 the error.
 
-The **Next hour** strip shows each routine due in the next hour, in three
-kinds:
+The **Next hour** strip shows each routine due in the next hour. On a phone it
+follows the routine list and draws no names, and the sweep clock follows it
+unless the clock is not healthy. The strip draws three kinds:
 
 - A solid mark is an enabled routine's slot that will fire.
 - A dashed mark is the slot of an enabled routine with a `when` guard. It

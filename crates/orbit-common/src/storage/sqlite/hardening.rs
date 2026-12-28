@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::errors::sqlite_path_error;
 use crate::OrbitError;
+use crate::fs::io as fs_io;
 
 /// Resolve a SQLite file path through its existing parent and reject traversal
 /// and final-component symlinks before any SQLite or database-file permission
@@ -78,7 +79,7 @@ pub(super) fn validated_sqlite_path(path: &Path) -> Result<PathBuf, OrbitError> 
 /// On Unix, directories created by this call are `0o700`; existing ancestors
 /// are deliberately left unchanged.
 pub fn create_private_dir_all(path: &Path) -> Result<(), OrbitError> {
-    crate::fs::io::create_private_dir_all(path)
+    fs_io::create_private_dir_all(path)
         .map_err(|error| sqlite_path_error("create private directory", path, error))
 }
 
@@ -87,7 +88,7 @@ pub(super) fn prepare_private_database_file(path: &Path) -> Result<(), OrbitErro
     // not stage and fsync a new inode on every ordinary connection open.
     match fs::symlink_metadata(path) {
         Ok(_) => {
-            return crate::fs::io::set_private_file_permissions(path)
+            return fs_io::set_private_file_permissions(path)
                 .map_err(|error| sqlite_path_error("harden", path, error));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -96,10 +97,10 @@ pub(super) fn prepare_private_database_file(path: &Path) -> Result<(), OrbitErro
     // Close the staging data descriptor before publishing this inode at the
     // database path. A concurrent constructor can only open the published
     // path after that close; the losing publication never replaces its inode.
-    match crate::fs::io::write_new_private_text(path, "") {
+    match fs_io::write_new_private_text(path, "") {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            crate::fs::io::set_private_file_permissions(path)
+            fs_io::set_private_file_permissions(path)
                 .map_err(|error| sqlite_path_error("harden", path, error))
         }
         Err(error) => Err(sqlite_path_error("create", path, error)),
@@ -118,7 +119,7 @@ pub(super) fn harden_sqlite_files(path: &Path) -> Result<(), OrbitError> {
 }
 
 fn harden_existing_file(path: &Path) -> Result<(), OrbitError> {
-    match crate::fs::io::set_private_file_permissions(path) {
+    match fs_io::set_private_file_permissions(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(sqlite_path_error("harden", path, error)),
@@ -135,7 +136,7 @@ pub(super) fn harden_read_only_sqlite_files(path: &Path) -> Result<(), OrbitErro
 
 #[cfg(unix)]
 fn harden_existing_read_only_file(path: &Path) -> Result<(), OrbitError> {
-    match crate::fs::io::set_read_only_private_file_permissions(path) {
+    match fs_io::set_read_only_private_file_permissions(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(sqlite_path_error("harden", path, error)),

@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::HostEnvironment;
+use crate::executor::automation::ci::log_signature;
 use crate::executor::automation::vcs::checks::failure::CheckFailureClass;
-use crate::executor::automation::vcs::checks::jobs::{job_label, unsuccessful};
+use crate::executor::automation::vcs::checks::jobs;
+use crate::executor::automation::vcs::checks::jobs::{AwaitedStop, job_label, unsuccessful};
 use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::{CiRerunDiagnostic, CiRerunStage};
 use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiJobConclusion};
@@ -38,7 +40,7 @@ pub(super) fn try_conclusion_transient<H: HostEnvironment + ?Sized>(
         if !unsuccessful(job) {
             continue;
         }
-        if crate::executor::automation::vcs::checks::jobs::concluded_stopped(job).is_some() {
+        if jobs::concluded_stopped(job).is_some() {
             stopped.push(job);
         } else if job.conclusion.value() == Some(&CiJobConclusion::Failure) {
             failures.push(job);
@@ -71,28 +73,17 @@ pub(super) fn try_conclusion_transient<H: HostEnvironment + ?Sized>(
         diagnostic.job_id = Some(id);
         let log = job_log(host, workspace, run, id, job, Some(deadline_ms))?;
         diagnostic.stage = CiRerunStage::Classification;
-        let Some(signal) =
-            crate::executor::automation::vcs::checks::jobs::exclusive_awaited_stop(&log)
-        else {
+        let Some(signal) = jobs::exclusive_awaited_stop(&log) else {
             return Ok(None);
         };
-        let signature = crate::executor::automation::ci::log_signature::error_signature(
-            &log,
-            crate::executor::automation::vcs::checks::jobs::failed_step(job),
-        );
+        let signature = log_signature::error_signature(&log, jobs::failed_step(job));
         if signature.step_fallback {
             return Ok(None);
         }
         match signal {
-            crate::executor::automation::vcs::checks::jobs::AwaitedStop::Timeout => {
-                saw_timeout = true
-            }
-            crate::executor::automation::vcs::checks::jobs::AwaitedStop::Cancelled => {
-                needs_cancelled = true
-            }
-            crate::executor::automation::vcs::checks::jobs::AwaitedStop::TimedOut => {
-                needs_timed_out = true
-            }
+            AwaitedStop::Timeout => saw_timeout = true,
+            AwaitedStop::Cancelled => needs_cancelled = true,
+            AwaitedStop::TimedOut => needs_timed_out = true,
         }
         roots.push(CiRerunRoot {
             job_id: id,
@@ -117,12 +108,12 @@ pub(super) fn try_conclusion_transient<H: HostEnvironment + ?Sized>(
 }
 
 pub(super) fn conclusion_root(job: &CiCommitJobEvidence) -> Option<CiRerunRoot> {
-    let conclusion = crate::executor::automation::vcs::checks::jobs::concluded_stopped(job)?;
+    let conclusion = jobs::concluded_stopped(job)?;
     Some(CiRerunRoot {
         job_id: job.job_id.number()?,
         check: job_label(job),
         classification: CheckFailureClass::Transient.as_str().into(),
-        signature: crate::executor::automation::vcs::checks::jobs::conclusion_signature(conclusion),
+        signature: jobs::conclusion_signature(conclusion),
     })
 }
 

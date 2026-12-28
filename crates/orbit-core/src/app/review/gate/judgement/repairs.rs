@@ -43,9 +43,16 @@ impl Judgement {
             .filter(|finding| finding.disposition == FindingDisposition::Repaired)
             .map(|finding| finding.id.clone())
             .collect::<Vec<_>>();
+        // The commit is published with the branch, and its message opens with
+        // the review's summary. A withheld task's keeps the generic subject.
+        let summary = if context.withholds_task_text(runtime) {
+            ""
+        } else {
+            &self.summary
+        };
         let message = reviewer_repair_message(
             &context.tasks,
-            &self.summary,
+            summary,
             &finding_ids,
             &changed,
             &attempt.attempt_id,

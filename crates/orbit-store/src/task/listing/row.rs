@@ -11,9 +11,12 @@ use super::listing_status_checkpoint;
 use crate::contract::{
     TaskCandidates, TaskListFilter, TaskListHydration, TaskPage, TaskResidualFilter, TaskRow,
 };
+use crate::driver::file::task_bundle;
+use crate::driver::file::task_bundle::bundle_io;
 use crate::repository::task_bundle::{
     TaskBundleV2, task_and_events_from_bundle, task_comment_from_row, task_history_from_events,
 };
+use crate::repository::task_index::ID_CHUNK;
 use crate::task::TaskV2Store;
 
 impl TaskV2Store {
@@ -171,8 +174,7 @@ impl TaskV2Store {
         let mut status_by_id = self
             .registry
             .task_status_index_for(&self.workspace_id, &targets)?;
-        let whole_workspace =
-            targets.is_empty() || targets.len() > crate::repository::task_index::ID_CHUNK;
+        let whole_workspace = targets.is_empty() || targets.len() > ID_CHUNK;
         // Archives whose writer still holds the bundle and whose index row
         // still carries the pre-archive status keep that projection without
         // reading history (which would wait for the writer). Once the index
@@ -368,9 +370,7 @@ impl TaskV2Store {
                 return false;
             }
         };
-        let events = match crate::driver::file::task_bundle::bundle_io::read_committed_events_at(
-            &binding.canonical_path,
-        ) {
+        let events = match bundle_io::read_committed_events_at(&binding.canonical_path) {
             Ok(events) => events,
             Err(error) => {
                 orbit_common::tracing::warn!(
@@ -396,6 +396,6 @@ impl TaskV2Store {
             Ok(Some(binding)) => binding,
             _ => return false,
         };
-        crate::driver::file::task_bundle::bundle_writer_holds(&binding.canonical_path)
+        task_bundle::bundle_writer_holds(&binding.canonical_path)
     }
 }

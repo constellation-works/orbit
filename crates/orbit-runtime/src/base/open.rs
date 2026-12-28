@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::{Base, RuntimeConfigLoader};
 use crate::base::actor::ActorIdentity;
 use crate::base::binding::WorkspaceRuntimeBinding;
+use crate::base::config::unlocked::UnlockedContextPaths;
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -202,6 +203,7 @@ impl Base {
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
+                approval_hold_tags: runtime_config.snapshot.workflow_approval_hold_tags.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels
@@ -228,7 +230,7 @@ impl Base {
                 experiments: runtime_config.snapshot.experiments(),
             },
             PathPolicySettings {
-                unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths::new(
+                unlocked_context_paths: UnlockedContextPaths::new(
                     &runtime_config.snapshot.workflow_unlocked_context_paths,
                 )?,
                 footprint_lock_modes,

@@ -2,6 +2,7 @@ use clap::{Args, Command, ValueEnum};
 use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
+use crate::output::common::pipe;
 
 /// Generate a static shell completion script for Orbit's command tree.
 #[derive(Args)]
@@ -25,7 +26,7 @@ impl CompletionCommand {
                 // failure (spec §5): exit 0 silently. Any other write
                 // failure still reports a diagnostic.
                 if let Err(error) = output.write_all(&script) {
-                    if crate::output::common::pipe::is_broken_pipe(&error) {
+                    if pipe::is_broken_pipe(&error) {
                         return Ok(());
                     }
                     return Err(orbit_common::OrbitError::Execution(format!(
@@ -33,7 +34,7 @@ impl CompletionCommand {
                     )));
                 }
                 if let Err(error) = output.flush() {
-                    if crate::output::common::pipe::is_broken_pipe(&error) {
+                    if pipe::is_broken_pipe(&error) {
                         return Ok(());
                     }
                     return Err(orbit_common::OrbitError::Execution(format!(

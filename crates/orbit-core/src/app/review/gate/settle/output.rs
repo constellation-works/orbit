@@ -124,7 +124,8 @@ pub(super) fn settled_outcome(
     }
     apply_mutation_proposals(runtime, context, &certificate)?;
     let published = published_head(runtime.stored(), context)?;
-    let mut output = passed_output(&certificate, published.as_deref());
+    let withhold_text = context.withholds_task_text(runtime.stored());
+    let mut output = passed_output(&certificate, published.as_deref(), withhold_text);
     if context.claimed {
         output["handoff_evidence"] =
             serde_json::to_value(handoff_evidence(runtime.stored(), context, &certificate)?)
@@ -281,14 +282,18 @@ fn published_head(runtime: &Stored, context: &GateContext) -> Result<Option<Stri
 /// What the PR steps read from an accept. `reviewer_fixed` gates the owner
 /// revalidation and push of a head the pull request does not publish yet,
 /// whose paths are checked from `implementation_head_sha`; `review_fixes` is
-/// the PR body section.
+/// the PR body section, without the reviewer's own words when `withhold_text`.
 ///
 /// With the published head supplied, that head is `implementation_head_sha` and
 /// `reviewer_fixed` holds whenever the reviewed head differs from it, so an
 /// earlier attempt's reviewer commit that this attempt only accepted is still
 /// validated and pushed. Without it, the reviewed candidate and this attempt's
 /// own repair commits decide.
-fn passed_output(certificate: &ReviewCertificate, published_head: Option<&str>) -> Value {
+fn passed_output(
+    certificate: &ReviewCertificate,
+    published_head: Option<&str>,
+    withhold_text: bool,
+) -> Value {
     let (implementation_head, unpublished) = match published_head {
         Some(published) => (published, published != certificate.final_candidate.commit),
         None => (
@@ -312,7 +317,7 @@ fn passed_output(certificate: &ReviewCertificate, published_head: Option<&str>) 
         "implementation_commits": certificate.implementation_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
         "repair_commits": certificate.repair_commits.iter().map(|c| &c.commit).collect::<Vec<_>>(),
         "reviewer_fixed": unpublished,
-        "review_fixes": review_fixes_section(certificate).unwrap_or_default(),
+        "review_fixes": review_fixes_section(certificate, withhold_text).unwrap_or_default(),
         "owed_hosted_checks": certificate
             .owner_owed_evidence
             .iter()

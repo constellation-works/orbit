@@ -1,6 +1,6 @@
 //! Attribution and correlation of the source records behind the intervention count.
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use orbit_types::identity::{RecordActor, RecordActorKind};
 use orbit_types::task::{TaskComment, TaskDecision, TaskHistoryEntry, TaskWriteSurface};
 use orbit_types::workflow::ResidentComment;
@@ -12,9 +12,6 @@ use super::window::DecisionAnswers;
 use crate::app::resident::control::{
     RESIDENT_CONTROL_EVENT, ResidentControlAction, decode_control,
 };
-use crate::app::task;
-
-const REQUEUE_COMMENT_WINDOW: Duration = Duration::seconds(5);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -146,7 +143,6 @@ impl Interventions {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Link<'a> {
     Operation(&'a str),
-    RequeueReason(&'a str),
 }
 
 struct Candidate<'a> {
@@ -162,18 +158,7 @@ impl<'a> Candidate<'a> {
             }
             Ok(_) => return None,
             Err(_) if answers.is_answer_comment(comment) => return None,
-            Err(_) => {
-                let link = operation_link(comment.operation_id.as_deref()).or_else(|| {
-                    if task::is_requeue_record(comment) {
-                        return comment
-                            .message
-                            .split_once(": ")
-                            .map(|(_, reason)| Link::RequeueReason(reason));
-                    }
-                    None
-                });
-                ("comment", link)
-            }
+            Err(_) => ("comment", operation_link(comment.operation_id.as_deref())),
         };
         let actor = comment.actor.as_deref();
         let surface = actor.and_then(|actor| actor.write_surface);
@@ -221,13 +206,7 @@ impl<'a> Candidate<'a> {
             Some(control) => control.action.as_str(),
             None => history_kind(entry, answers)?,
         };
-        let link = operation_link(entry.operation_id.as_deref()).or_else(|| {
-            (entry.event == "operator_requeued")
-                .then_some(entry.note.as_deref()?)?
-                .strip_prefix("requeued")?
-                .split_once(": ")
-                .map(|(_, reason)| Link::RequeueReason(reason))
-        });
+        let link = operation_link(entry.operation_id.as_deref());
         let actor = entry.actor.as_deref();
         let surface = history_surface(entry);
         let attribution = match history_attribution(entry) {
@@ -338,21 +317,10 @@ fn link_comments(candidates: &mut [Candidate<'_>]) {
     }
     let mut matches = vec![None; candidates.len()];
     let mut action_matches = vec![0; candidates.len()];
-    for ((_, link), (comments, actions)) in by_link {
+    for ((_, _link), (comments, actions)) in by_link {
         for comment_index in comments {
             let comment = &candidates[comment_index].event;
-            let nearby_actions = match link {
-                Link::Operation(_) => &actions[..],
-                Link::RequeueReason(_) => {
-                    let closest =
-                        actions.partition_point(|&index| candidates[index].event.at < comment.at);
-                    let farthest = actions.partition_point(|&index| {
-                        candidates[index].event.at - comment.at <= REQUEUE_COMMENT_WINDOW
-                    });
-                    &actions[closest..farthest]
-                }
-            };
-            let mut matching_actions = nearby_actions
+            let mut matching_actions = actions
                 .iter()
                 .copied()
                 .filter(|&index| compatible_writers(comment, &candidates[index].event));

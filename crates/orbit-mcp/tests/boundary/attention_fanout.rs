@@ -323,6 +323,75 @@ fn older_destination_retries_unknown_candidate_field() {
     assert!(calls[1].1.get("candidate_read").is_none());
 }
 
+/// A host that predates `awaits` sends items without it: they read as
+/// `operator`, and the filter is applied here instead of being sent to it.
+#[test]
+fn an_item_from_an_older_host_waits_for_the_operator() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    let older = item("pilot_warning", OWNER_MACHINE, "ORB-1", "fp_1");
+    let mut newer = item("friction_untriaged", OWNER_MACHINE, "ORB-2", "fp_2");
+    newer["awaits"] = json!("agent");
+    fleet.set(
+        OWNER_MACHINE,
+        Behaviour::Answer(candidate_read(vec![older, newer])),
+    );
+    let mux = mux(&fleet, Duration::from_secs(20));
+
+    for (awaits, kind) in [
+        ("operator", "pilot_warning"),
+        ("agent", "friction_untriaged"),
+    ] {
+        let response = attention(&mux, json!({"all": true, "awaits": [awaits]}));
+        assert_eq!(kinds(&response), [kind], "{response}");
+        assert_eq!(response["items"][0]["awaits"], awaits, "{response}");
+    }
+    let hops = fleet.hops.lock().unwrap();
+    assert!(hops.iter().all(|(_, call)| call.get("awaits").is_none()));
+}
+
+/// A gap from a host that predates `awaits`, and a host that does not answer,
+/// could hide an operator item.
+#[test]
+fn a_gap_that_does_not_say_could_hide_an_operator_item() {
+    let fleet = Fleet::default();
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    let gap = |kind: &str| {
+        json!({"scope": "workspace:ws_orbit", "kind": kind,
+               "code": "source_unavailable", "message": "unread"})
+    };
+    let mut newer = gap("run_failed");
+    newer["awaits"] = json!("agent");
+    let mut body = candidate_read(vec![]);
+    body["degraded"] = json!([gap("claim_stale"), newer]);
+    fleet.set(OWNER_MACHINE, Behaviour::Answer(body));
+    let mux = mux(&fleet, Duration::from_secs(20));
+    let parties = |response: &Value| {
+        response["degraded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| format!("{} {}", entry["kind"], entry["awaits"]))
+            .collect::<Vec<_>>()
+    };
+
+    let answered = attention(&mux, json!({"all": true}));
+    let mut said = parties(&answered);
+    said.sort();
+    assert_eq!(
+        said,
+        [r#""claim_stale" "operator""#, r#""run_failed" "agent""#],
+        "{answered}"
+    );
+    fleet.set(OWNER_MACHINE, Behaviour::Down);
+    let silent = attention(&mux, json!({"all": true}));
+    assert_eq!(
+        parties(&silent),
+        [r#""host_unhealthy" "operator""#],
+        "{silent}"
+    );
+}
+
 /// A host that goes unreachable and comes back must not re-inject what the
 /// caller already saw: the cursor minted while `degraded` was non-empty
 /// carries the seen hashes forward (attention-cursor rule 4).

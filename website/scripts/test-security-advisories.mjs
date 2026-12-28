@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   deriveAffectedComponent,
   fetchPublishedAdvisoriesFromGitHub,
+  formatIsoDate,
   loadSecurityAdvisories,
   normalizeAdvisory,
   normalizeAndSortAdvisories,
@@ -217,6 +218,7 @@ try {
   assert.equal(netFallback.length, 1);
   assert.equal(netFallback[0].ghsaId, 'GHSA-5555-6666-7777');
   assert.match(warnings.at(-1), /ECONNREFUSED/u);
+  assert.match(warnings.at(-1), /using last-good generated snapshot fetched 2026-12-07\.$/u);
 
   // HTTP 403 rate limit -> falls back to last-good snapshot
   const rateFallback = await loadSecurityAdvisories({
@@ -274,8 +276,43 @@ try {
       }),
     /0 published advisories while previous snapshot held 1/u,
   );
+
+  // No snapshot at all (snapshotPath: null) -> the same one-line error, not a crash
+  await assert.rejects(
+    () =>
+      loadSecurityAdvisories({
+        snapshotPath: null,
+        fetchFn: async () => makeResponse([], { status: 403, statusText: 'Forbidden' }),
+      }),
+    /Failed to load Orbit security advisories: GitHub advisories API returned HTTP 403 Forbidden$/u,
+  );
 } finally {
   await rm(tempDir, { recursive: true, force: true });
+}
+
+// 3b. No snapshotPath given: the tracked list is found without a path. The build bundles it into
+// the module chunk, so this must not depend on where the module file sits.
+{
+  const tracked = JSON.parse(
+    await readFile(new URL('../src/data/security-advisories.json', import.meta.url), 'utf8'),
+  );
+  const warnings = [];
+  const bundled = await loadSecurityAdvisories({
+    logger: { warn: (msg) => warnings.push(msg) },
+    fetchFn: async () => {
+      throw new Error('GitHub advisories API returned HTTP 403 rate limit exceeded');
+    },
+  });
+  assert.ok(bundled.length > 0, 'The tracked list must hold advisories for the fallback');
+  assert.deepEqual(
+    bundled.map((a) => a.ghsaId).sort(),
+    tracked.advisories.map((a) => a.ghsa_id).sort(),
+    'With no path given, the fallback must be the tracked list',
+  );
+  assert.equal(
+    warnings.at(-1),
+    `[security-advisories] Live fetch failed (GitHub advisories API returned HTTP 403 rate limit exceeded); using last-good generated snapshot fetched ${formatIsoDate(tracked.fetchedAt)}.`,
+  );
 }
 
 // 4. Atom feed rendering & XML escaping

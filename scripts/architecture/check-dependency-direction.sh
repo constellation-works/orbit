@@ -2203,7 +2203,7 @@ fi
 # The drain, pull settlement and admission adapters are bound in app::port.
 # Existing run commands query or dispatch the higher drain units directly.
 # The app root also re-exports the distributed command types for surfaces.
-run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submission.rs'
+run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submit/submission.rs'
 for lower_module in "${task_flows[@]}" unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path '' "$run_drain_commands"; then
     echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"

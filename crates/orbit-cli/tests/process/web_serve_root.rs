@@ -25,6 +25,7 @@ use std::time::Duration;
 use tempfile::tempdir;
 
 use crate::bound_server::{Announcement, BoundServer};
+use crate::git_repo::SeededRepo;
 
 const STARTUP_DEADLINE: Duration = Duration::from_secs(15);
 
@@ -38,11 +39,11 @@ fn web_serve_honors_an_explicit_root_over_the_global_registry() {
     std::fs::create_dir_all(&home).expect("create home");
     std::fs::create_dir_all(&custom_repo).expect("create custom repo");
     std::fs::create_dir_all(&home_repo).expect("create home repo");
-    crate::git_repo::SeededRepo::new(&custom_repo)
+    SeededRepo::new(&custom_repo)
         .identity("fixture", "fixture@example.com")
         .no_commit()
         .build();
-    crate::git_repo::SeededRepo::new(&home_repo)
+    SeededRepo::new(&home_repo)
         .identity("fixture", "fixture@example.com")
         .no_commit()
         .build();
@@ -112,7 +113,7 @@ fn web_serve_without_an_explicit_root_still_serves_the_global_registry() {
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&home).expect("create home");
     std::fs::create_dir_all(&repo).expect("create repo");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .identity("fixture", "fixture@example.com")
         .no_commit()
         .build();
@@ -156,7 +157,7 @@ fn web_serve_keeps_replica_role_and_owner_when_its_checkout_is_missing() {
     std::fs::create_dir_all(&home).expect("create home");
     for repo in [&owner_repo, &replica_repo] {
         std::fs::create_dir_all(repo).expect("create repo");
-        crate::git_repo::SeededRepo::new(repo)
+        SeededRepo::new(repo)
             .identity("fixture", "fixture@example.com")
             .no_commit()
             .build();
@@ -234,7 +235,7 @@ fn web_serve_approved_hosts_announce_reachable_api_and_health_urls() {
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&home).expect("create home");
     std::fs::create_dir_all(&repo).expect("create repo");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .identity("fixture", "fixture@example.com")
         .no_commit()
         .build();
@@ -283,7 +284,7 @@ fn web_serve_rejects_hosts_outside_the_host_gate() {
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&home).expect("create home");
     std::fs::create_dir_all(&repo).expect("create repo");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .identity("fixture", "fixture@example.com")
         .no_commit()
         .build();

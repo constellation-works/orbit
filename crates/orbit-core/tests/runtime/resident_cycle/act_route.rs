@@ -1,8 +1,8 @@
 //! A resident cycle raises a configuration change, an auto-task definition
 //! and store GC as `orbit` acts through `orbit.decision` action `raise`.
-//! Under `[acts] machine_approval = "on"` the act council releases a config
-//! change or an auto-task definition at the `orbit` threshold, and Orbit runs
-//! the call itself as `act:council`; store GC runs on the operator's approval.
+//! Under `[acts] machine_approval = "on"` the act council releases an auto-task
+//! definition at the `orbit` threshold, and Orbit runs the call itself as
+//! `act:council`; a config change and store GC run on the operator's approval.
 
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
@@ -13,7 +13,7 @@ use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::{Dispatch, PluginBrokerHandle};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::{
-    ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, DecisionActState, DecisionRequestState,
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_JOB, DecisionActState, DecisionRequest, DecisionRequestState,
 };
 use orbit_types::tool::McpTransport;
 
@@ -192,10 +192,32 @@ fn released_as_act_council(fx: &Fixture, label: &str, act: Value) {
     );
 }
 
+/// The operator's own approval of `request`.
+fn answer_as_operator(fx: &Fixture, request: &str) -> Box<DecisionRequest> {
+    fx.with_tool_env(&[("ORBIT_OPERATOR", Some("1"))], || {
+        let operator = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
+            ActorIdentity::human("human:operator"),
+        );
+        let fields = json!({"id": request, "answer": "1"})
+            .as_object()
+            .unwrap()
+            .clone();
+        task::exec(
+            &core_for_command(operator),
+            Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+        )
+        .and_then(|outcome| outcome.into_decision_request())
+        .unwrap()
+    })
+}
+
+/// A cycle raises a setting change as an act the card gives to the operator,
+/// whose approval writes the key.
 #[test]
-fn a_cycle_raised_config_set_is_released_by_the_council() {
+fn a_cycle_raised_config_set_runs_on_the_operators_approval() {
     if !crate::dispatch_admission::isolated(
-        "resident_cycle::act_route::a_cycle_raised_config_set_is_released_by_the_council",
+        "resident_cycle::act_route::a_cycle_raised_config_set_runs_on_the_operators_approval",
     ) {
         return;
     }
@@ -206,8 +228,16 @@ fn a_cycle_raised_config_set_is_released_by_the_council() {
         "input": {"key": "workflow.default_crew", "value": "\"gem\"", "old_value": "\"sol\""},
         "reason": "Route new work to the free crew.",
     });
-    released_as_act_council(&fx, "config", act);
-    let written = std::fs::read_to_string(fx.repo.join(".orbit/config.toml")).unwrap();
+    let config = fx.repo.join(".orbit/config.toml");
+    let before = std::fs::read_to_string(&config).unwrap();
+    let (_holder, request) = raise_from_cycle(&fx, "config", act);
+    let shown = task::decision_request_shown(&fx.runtime, &request, None).unwrap();
+    let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
+    assert_eq!(card["approval"], "operator", "{card}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+
+    answer_as_operator(&fx, &request);
+    let written = std::fs::read_to_string(&config).unwrap();
     assert!(written.contains("default_crew = \"gem\""), "{written}");
 }
 
@@ -236,6 +266,7 @@ fn a_cycle_raised_auto_task_add_and_update_are_released_by_the_council() {
         .unwrap()
         .expect("the approved add applied");
     assert_eq!(added.description, "Added by the council");
+    assert_eq!(added.created_by.as_deref(), Some(ACT_COUNCIL_ACTOR));
 
     let update = json!({
         "kind": "orbit",
@@ -252,12 +283,11 @@ fn a_cycle_raised_auto_task_add_and_update_are_released_by_the_council() {
         .unwrap()
         .unwrap();
     assert_eq!(updated.description, "Updated by the council");
+    assert_eq!(updated.updated_by.as_deref(), Some(ACT_COUNCIL_ACTOR));
 }
 
-/// A cycle raises store GC as an act the card gives to the council. The
-/// council's own release of it fails at apply today: the act runs inside the
-/// ballot's managed run, where `orbit.pipeline.invoke` admits only a
-/// host-authorized child admission. The operator's approval runs it.
+/// A cycle raises store GC as an act the card gives to the operator, whose
+/// approval runs it.
 #[test]
 fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
     if !crate::dispatch_admission::isolated(
@@ -280,25 +310,10 @@ fn a_cycle_raised_store_gc_runs_on_the_operators_approval() {
     let (_holder, request) = raise_from_cycle(&fx, "store-gc", act);
     let shown = task::decision_request_shown(&fx.runtime, &request, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
-    assert_eq!(card["approval"], "single", "{card}");
+    assert_eq!(card["approval"], "operator", "{card}");
     assert_eq!(store_gc_runs(), 0, "a raise runs nothing");
 
-    let answered = fx.with_tool_env(&[("ORBIT_OPERATOR", Some("1"))], || {
-        let operator = orbit_core::runtime::with_actor(
-            orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap(),
-            ActorIdentity::human("human:operator"),
-        );
-        let fields = json!({"id": request, "answer": "1"})
-            .as_object()
-            .unwrap()
-            .clone();
-        task::exec(
-            &core_for_command(operator),
-            Command::Decision(DecisionVerb::Answer, Input::new(fields)),
-        )
-        .and_then(|outcome| outcome.into_decision_request())
-        .unwrap()
-    });
+    let answered = answer_as_operator(&fx, &request);
     let rows = &answered
         .resolution
         .as_ref()

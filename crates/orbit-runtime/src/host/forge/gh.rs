@@ -54,6 +54,10 @@ impl TaskPrForge for GhTaskPrForge {
         self.review_deliveries.cached(repo_root, number)
     }
 
+    fn fresh_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+        self.review_deliveries.fresh(repo_root, number)
+    }
+
     fn base_branch_checks(
         &self,
         repo_root: &Path,

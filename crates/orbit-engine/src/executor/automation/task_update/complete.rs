@@ -19,12 +19,13 @@
 //! carries no diff of its own.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskStatus};
+use orbit_types::task::{Task, TaskDecision, TaskStatus};
 use orbit_types::workflow::{MetByPipelineRecord, ObservedEvidence};
 use serde_json::{Value, json};
 
 use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use crate::executor::automation::vcs;
 use crate::executor::automation::vcs::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold, record_met_by_pipeline,
     record_unmet_criteria_hold, unmet_criteria_settlement,
@@ -48,6 +49,7 @@ pub fn task_complete<H: RunLifecycle + HostEnvironment + ?Sized>(
         run_id,
         &task_ids,
         &authorization_note(input, run_id),
+        None,
         &[],
     )
 }
@@ -66,6 +68,7 @@ pub(in crate::executor::automation) fn complete_tasks<
     run_id: &str,
     task_ids: &[String],
     authorization: &str,
+    status_decision: Option<TaskDecision>,
     observed: &[ObservedEvidence],
 ) -> Result<Value, OrbitError> {
     // Validate the whole batch before mutating any task: a refusal for a
@@ -158,8 +161,9 @@ pub(in crate::executor::automation) fn complete_tasks<
                 execution_summary: None,
                 comment: None,
                 note: Some(authorization.to_string()),
+                status_decision: status_decision.clone(),
                 agent: None,
-                model: crate::executor::automation::vcs::ship_done_attribution(task),
+                model: vcs::ship_done_attribution(task),
                 calling_run_id: Some(run_id.to_string()),
             },
         )?;

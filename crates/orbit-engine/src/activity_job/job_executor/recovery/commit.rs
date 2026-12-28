@@ -48,7 +48,7 @@ pub(super) fn commit_recovery_repair_for_retry(
     review_follows: bool,
     recovery_model: Option<&str>,
 ) -> Result<(), RecoveryCommitRefusal> {
-    if !matches!(deterministic_action(step), Some(action) if action != "git_commit") {
+    if !matches!(step.deterministic_action(), Some(action) if action != "git_commit") {
         return Ok(());
     }
     commit_recovery_repair_after_commit(step, ctx, recovery, bound, review_follows, recovery_model)
@@ -185,16 +185,6 @@ fn stopped_rebase(
         }
     }
     Ok(in_progress && !git_output(process_env, root, &["ls-files", "--unmerged"])?.is_empty())
-}
-
-fn deterministic_action(step: &JobV2Step) -> Option<&str> {
-    match &step.body {
-        JobV2StepBody::Target(TargetStep {
-            spec: ActivityV2Spec::Deterministic(spec),
-            ..
-        }) => Some(spec.action.as_str()),
-        _ => None,
-    }
 }
 
 /// Adopt only file edits to the exact checkout, branch and candidate the
