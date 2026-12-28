@@ -120,7 +120,8 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     stopped_handoff,
-    stopped_handoff_settles_a_deleted_branch_after_two_operator_updates
+    stopped_handoff_settles_a_deleted_branch_after_two_operator_updates,
+    stopped_handoff_verification_read_failures_stay_unexpected_execution_errors
 );
 
 crate::scenario_table!(
@@ -2389,13 +2390,56 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
             let mut st = fx.forge.0.lock().unwrap();
             (st.recent[0].head_sha, st.recent[0].merge_commit) = (head.clone(), merge.clone());
         }
-        let result = fx.settle_all();
         if foreign {
+            use orbit_types::telemetry::AuditEventStatus;
+            use orbit_types::telemetry::incident::{FailureClass, classify_failure};
+
+            let (result, sweep_codes) = capture_sweep_refusal_codes(|| fx.settle_all());
             assert!(result.is_empty(), "foreign: settles nothing");
-            let error = fx.settle_err(&handoff.task, "foreign refuses");
-            assert!(error.contains("reconcile_review"), "{error}");
+            assert_eq!(
+                sweep_codes,
+                vec![(
+                    handoff.task.clone(),
+                    task::MergeSettlementRefusalCode::UnverifiedMergedHead
+                        .as_str()
+                        .to_string(),
+                )],
+                "sweep must still classify a proven mismatch as UnverifiedMergedHead"
+            );
+
+            let err = task::settle_externally_merged_task(&fx.runtime, &handoff.task)
+                .expect_err("foreign refuses");
+            let error = err.to_string();
+            assert!(
+                matches!(err, OrbitError::InvalidInput(_)),
+                "proven mismatch must return a typed input refusal: {err:?}"
+            );
+            assert_eq!(
+                classify_failure(
+                    "task settle-merged",
+                    AuditEventStatus::Failure,
+                    Some(&error),
+                ),
+                FailureClass::Expected,
+                "proven mismatch must classify as Expected: {error}"
+            );
+            assert_eq!(
+                error.matches("execution failed:").count(),
+                0,
+                "typed refusal should not carry execution failed: {error}"
+            );
+            has_all(
+                &error,
+                &[
+                    "reconcile_review is required",
+                    "is not a two-parent base merge of candidate",
+                ],
+                "foreign refusal names mismatch and recovery",
+            );
             review_handed_off(&fx, &handoff, "foreign stays review and handed off");
-            // Replay real refusal on a review task to exercise the public attention projection.
+            // Replay real refusal on an unclaimed review task to exercise the
+            // public attention projection (an active handed_off claim blocks
+            // unscoped history writes until ORB-40319 lands).
             let att = fx.add_task("Refusal projection", Review, &[]);
             let refusal = task::MergeSettlementRefusal {
                 code: task::MergeSettlementRefusalCode::UnverifiedMergedHead,
@@ -2442,6 +2486,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "{item}"
             );
         } else {
+            let result = fx.settle_all();
             assert_eq!(result.len(), 1, "stopped settles one");
             fx.assert_done(&handoff.task, "stopped done");
             fx.assert_phase(&handoff.claim_id, Landed, "stopped landed");
@@ -2488,6 +2533,195 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "legacy reader"
             );
         }
+    }
+}
+
+/// Capture `(task_id, code)` pairs logged by `orbit.core.external_merge`
+/// refusal warnings during a sweep.
+fn capture_sweep_refusal_codes<T>(run: impl FnOnce() -> T) -> (T, Vec<(String, String)>) {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    #[derive(Default)]
+    struct Fields {
+        task_id: Option<String>,
+        code: Option<String>,
+    }
+
+    impl Visit for Fields {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            match field.name() {
+                "task_id" => self.task_id = Some(value.to_string()),
+                "code" => self.code = Some(value.to_string()),
+                _ => {}
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            let rendered = format!("{value:?}");
+            let trimmed = rendered.trim_matches('"');
+            match field.name() {
+                "task_id" if self.task_id.is_none() => self.task_id = Some(trimmed.to_string()),
+                "code" if self.code.is_none() => self.code = Some(trimmed.to_string()),
+                _ => {}
+            }
+        }
+    }
+
+    struct Capture(Arc<Mutex<Vec<(String, String)>>>);
+
+    impl<S: tracing::Subscriber> Layer<S> for Capture {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() != "orbit.core.external_merge" {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if let (Some(task_id), Some(code)) = (fields.task_id, fields.code) {
+                self.0.lock().unwrap().push((task_id, code));
+            }
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Capture(Arc::clone(&captured)));
+    let result = tracing::subscriber::with_default(subscriber, run);
+    let codes = captured.lock().unwrap().clone();
+    (result, codes)
+}
+
+fn stopped_handoff_verification_read_failures_stay_unexpected_execution_errors() {
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::telemetry::incident::{FailureClass, classify_failure};
+
+    const CFG: &str =
+        "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
+
+    let assert_unexpected_execution = |fx: &Fixture, handoff: &Handoff, case: &str| {
+        let err = task::settle_externally_merged_task(&fx.runtime, &handoff.task).expect_err(case);
+        let text = err.to_string();
+        assert!(
+            matches!(err, OrbitError::Execution(_)),
+            "{case}: read/fetch failure must remain Execution: {err:?}"
+        );
+        assert_eq!(
+            classify_failure("task settle-merged", AuditEventStatus::Failure, Some(&text)),
+            FailureClass::Unexpected,
+            "{case}: read/fetch failure must stay Unexpected: {text}"
+        );
+        assert_eq!(
+            text.matches("execution failed:").count(),
+            1,
+            "{case}: message must say execution failed at most once: {text}"
+        );
+        review_handed_off(fx, handoff, case);
+    };
+
+    // 1. Base-branch fetch failure (broken origin) stays Execution / Unexpected
+    //    and is not classified as UnverifiedMergedHead in the sweep.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4941, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let missing_remote = fx._root.path().join("missing-remote.git");
+        settlement_git(
+            &repo,
+            &["remote", "add", "origin", missing_remote.to_str().unwrap()],
+        );
+        fx.merge(4941, &handoff.task, "alice", LANDING);
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "broken origin: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "broken origin must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "base fetch failure");
+    }
+
+    // 2. Missing PR head object on remote (head fetch yields nothing, so
+    //    rev-list cannot read the commit) stays Execution / Unexpected.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4942, Authority::Stopped);
+        let repo = fx.runtime.base().paths().repo_root.clone();
+        let acc = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id).unwrap();
+        let cand = &acc.handoff.candidate;
+        let remote = fx._root.path().join("remote-no-head.git");
+        let rstr = remote.to_str().unwrap().to_string();
+        settlement_git(&repo, &["clone", "-q", "--bare", ".", &rstr]);
+        let base = commit_tree(
+            &remote,
+            &tree_of(&remote, LANDING),
+            &[LANDING],
+            "base advance",
+        );
+        update_ref(&remote, &format!("refs/heads/{LANDING}"), &base);
+        let tree = settlement_git(
+            &remote,
+            &["merge-tree", "--write-tree", &cand.candidate.commit, &base],
+        );
+        let head = commit_tree(
+            &remote,
+            &tree,
+            &[&cand.candidate.commit, &base],
+            "unfetched head",
+        );
+        let merge = commit_tree(
+            &remote,
+            &tree_of(&remote, &head),
+            &[LANDING],
+            "external merge",
+        );
+        update_ref(&remote, &format!("refs/heads/{LANDING}"), &merge);
+        // Delete the source branch and omit refs/pull/4942/head so the owner
+        // cannot fetch `head` while `origin/release-landing` still fetches.
+        settlement_git(
+            &remote,
+            &[
+                "update-ref",
+                "-d",
+                &format!("refs/heads/{}", cand.source_branch),
+            ],
+        );
+        settlement_git(&repo, &["remote", "add", "origin", &rstr]);
+        fx.merge(4942, &handoff.task, "alice", LANDING);
+        {
+            let mut st = fx.forge.0.lock().unwrap();
+            (st.recent[0].head_sha, st.recent[0].merge_commit) = (head, merge);
+        }
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "unfetched head: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "unfetched head must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "unfetched head read failure");
+    }
+
+    // 3. Forge read failure (forge unavailable, or incomplete forge merge
+    //    metadata with missing head/merge commit) stays Execution / Unexpected.
+    {
+        let fx = Fixture::with_config(CFG);
+        let handoff = fx.handed_off(4943, Authority::Stopped);
+        fx.merge(4943, &handoff.task, "alice", LANDING);
+
+        fx.set_forge_down(true);
+        assert_unexpected_execution(&fx, &handoff, "forge read error");
+        fx.set_forge_down(false);
+
+        {
+            let mut st = fx.forge.0.lock().unwrap();
+            st.recent[0].head_sha.clear();
+        }
+        let (settled, codes) = capture_sweep_refusal_codes(|| fx.settle_all());
+        assert!(settled.is_empty(), "missing head_sha: sweep empty");
+        assert!(
+            codes.is_empty(),
+            "missing head_sha must not emit UnverifiedMergedHead: {codes:?}"
+        );
+        assert_unexpected_execution(&fx, &handoff, "forge missing head_sha");
     }
 }
 
