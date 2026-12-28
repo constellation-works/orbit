@@ -55,6 +55,13 @@ checkout, and only with digest-pinned validation evidence for each command the
 owner requires; when the owner's required command list is empty, no validation
 evidence is needed, and the handoff is accepted with no validation logs.
 
+A nonempty required-command list admits the same empty-logs acceptance when the
+owner confirms its copy of the task still carries `skip-validation` and judges
+the candidate light delivery for that tag — every path it changes since its
+synchronized base matches `workflow.light_delivery_paths`. That judgement waives
+only the validation logs: the owner pull-request and candidate checks still
+apply.
+
 alongside the settlement, a follower also reports attribution-only metadata for
 the bound leaf run (`crew`, `crew_model`, `branch`, `worktree_path`,
 `reasoning_effort`, and completed `invocations` with tokens, cost, duration and
