@@ -37,6 +37,12 @@ pub enum Query<'a> {
         number: &'a str,
         deadline_ms: u64,
     },
+    /// PR status fields plus GraphQL rollup only, deferring any REST fallback.
+    HoldStatus {
+        workspace: &'a Path,
+        number: &'a str,
+        deadline_ms: Option<u64>,
+    },
     /// Includes the caller's policy, base, deadline and final-pass options.
     RequiredChecks(Value),
     /// The check runs reported on one commit.
