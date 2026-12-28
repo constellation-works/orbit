@@ -353,11 +353,12 @@ fn task_list_all_refusal_names_status_omission_and_search() {
         .success();
 }
 
-/// `orbit.task.list` filters by key or title through `search`. Its refusal of
-/// `query` (the `orbit.search` name) and of the `q` shorthand names `search` and
-/// `orbit.search` instead of listing the valid fields, and `q` is not suggested
-/// as `query`. `search` itself still lists, and an unrelated unknown field keeps
-/// the generic refusal with no `query` hint.
+/// `orbit.task.list` filters by key or title through the bounded view. Its
+/// refusal of `query` (the `orbit.search` name) and of the `q` shorthand names
+/// `view: "bounded"` with `workspace` and `search`, plus `orbit.search` for
+/// full-text search, instead of listing the valid fields; `q` is not suggested
+/// as `query`. A default `search` still lists, and an unrelated unknown field
+/// keeps the generic refusal with no `query` hint.
 #[test]
 fn task_list_query_refusal_names_search_and_orbit_search() {
     let root = tempfile::tempdir().expect("fixture");
@@ -395,7 +396,9 @@ fn task_list_query_refusal_names_search_and_orbit_search() {
             "{message}"
         );
         assert!(
-            message.contains("use `search` for key or title filtering"),
+            message.contains(
+                "use `view: \"bounded\"` with `workspace` and `search` for key or title filtering"
+            ),
             "{message}"
         );
         assert!(
@@ -439,6 +442,74 @@ fn task_list_query_refusal_names_search_and_orbit_search() {
         "{message}"
     );
     assert!(!message.contains("does not accept"), "{message}");
+}
+
+/// A populated list follows the key/title route that the `query` refusal names.
+/// The bounded view with `workspace` and `search` returns the matching task and
+/// excludes the nonmatching one, and the refusal names that route.
+#[test]
+fn task_list_query_refusal_route_filters_a_populated_list() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "task-list-key-route"])
+        .assert()
+        .success();
+
+    let mut ids = Vec::new();
+    for title in ["Pinecone index refresh", "Quartz cache warmup"] {
+        let added = tool_stdout_json(
+            &work,
+            &home,
+            &[
+                "orbit.task.add",
+                "--input",
+                &json!({
+                    "title": title,
+                    "description": "Fixture task for the key/title list route.",
+                    "complexity": "low",
+                })
+                .to_string(),
+            ],
+        );
+        ids.push(added["id"].as_str().expect("added task ID").to_string());
+    }
+
+    let refusal = run_tool(
+        &work,
+        &home,
+        &[
+            "orbit.task.list",
+            "--input",
+            &json!({"query": "Pinecone"}).to_string(),
+            "--json",
+        ],
+    );
+    assert!(
+        refusal.contains("`view: \"bounded\"` with `workspace` and `search`"),
+        "{refusal}"
+    );
+
+    let listed = tool_stdout_json(
+        &work,
+        &home,
+        &[
+            "orbit.task.list",
+            "--input",
+            &json!({
+                "view": "bounded",
+                "workspace": "task-list-key-route",
+                "search": "Pinecone",
+            })
+            .to_string(),
+        ],
+    );
+    assert_eq!(listed["total"], 1, "{listed}");
+    assert_eq!(listed["items"][0]["id"], ids[0], "{listed}");
+    assert!(!listed.to_string().contains(&ids[1]), "{listed}");
 }
 
 /// `orbit.pipeline.wait` takes `run_ids` and `timeout_seconds`. The singular
