@@ -2,16 +2,15 @@
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{
-    JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY, SuccessfulCheckpoint,
-    is_claimed_run, pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
-    run_completion,
+    HeldStepCause, JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY,
+    SuccessfulCheckpoint, github_quota_reset_text, is_claimed_run,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
 };
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::activity_job::cli_runner::task_ids_from_input;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
-use crate::context::TaskAutomationUpdate;
 use crate::executor::automation::vcs;
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -502,7 +501,7 @@ fn completion_quota_refusal(
     if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
         // Without the authenticated record this is an ordinary observation
         // hold: a resume reads the forge and applies every gate again.
-        let reset = quota_reset_text(hold.reset_epoch_seconds);
+        let reset = github_quota_reset_text(hold.reset_epoch_seconds);
         return DispatchError::DeliveryRefused {
             cause: None,
             action: "pr_complete".into(),
@@ -518,16 +517,18 @@ fn completion_quota_refusal(
 /// Hold an owner-local run whose `pr_open` pull request lookup the local
 /// GraphQL quota guard refused: the candidate was not judged and the reset is
 /// known. A claimed leaf keeps the failure, which its owner settles.
+/// The run is not settled yet, so finalization writes the task comment.
 pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
     match error {
         DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
             message,
         } if !is_claimed_run(&ctx.input) => {
-            let reset = quota_reset_text(reset_epoch_seconds);
-            record_pr_open_quota_hold_comment(ctx, &reset);
+            let reset = github_quota_reset_text(reset_epoch_seconds);
             DispatchError::DeliveryRefused {
-                cause: None,
+                cause: Some(HeldStepCause::PrOpenGraphqlQuota {
+                    reset_epoch_seconds,
+                }),
                 action: "pr_open".into(),
                 refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
                 message: format!(
@@ -543,77 +544,6 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
         }
         other => other,
     }
-}
-
-/// Record the held-handoff task comment only when a local `pr_open` quota
-/// refusal reaches a top-level step and stops the run.
-fn record_pr_open_quota_hold_comment(ctx: &ExecCtx<'_>, reset: &str) {
-    match ctx.terminal_run_state() {
-        Ok(None) => {}
-        Ok(Some(_)) => return,
-        Err(error) => {
-            tracing::warn!(
-                run_id = ctx.run_id,
-                %error,
-                "run state unreadable; pr_open quota hold comment not recorded",
-            );
-            return;
-        }
-    }
-    let operation_id = format!("pr-open-quota-hold:{}", ctx.run_id);
-    let message = format!(
-        "Pull request handoff is held because the pull request could not be read; \
-         `graphql` reads may resume at {reset}; after the reset, run `orbit job resume {}`.",
-        ctx.run_id
-    );
-    for task_id in task_ids_from_input(&ctx.input) {
-        let comments = match ctx.host.get_task_comments(&task_id) {
-            Ok(comments) => comments,
-            Err(error) => {
-                tracing::warn!(
-                    run_id = ctx.run_id,
-                    task_id,
-                    %error,
-                    "pr_open quota hold comment not checked",
-                );
-                continue;
-            }
-        };
-        if comments
-            .iter()
-            .any(|comment| comment.operation_id.as_deref() == Some(operation_id.as_str()))
-        {
-            continue;
-        }
-        if let Err(error) = ctx.host.apply_task_automation_update(
-            &task_id,
-            TaskAutomationUpdate {
-                append_comments: vec![orbit_types::task::TaskComment {
-                    actor: None,
-                    at: chrono::Utc::now(),
-                    by: "system".to_string(),
-                    message: message.clone(),
-                    operation_id: Some(operation_id.clone()),
-                }],
-                ..TaskAutomationUpdate::default()
-            },
-        ) {
-            tracing::warn!(
-                run_id = ctx.run_id,
-                task_id,
-                %error,
-                "pr_open quota hold comment not recorded",
-            );
-        }
-    }
-}
-
-/// A quota reset as RFC 3339, or the raw epoch seconds when out of range.
-fn quota_reset_text(reset_epoch_seconds: u64) -> String {
-    i64::try_from(reset_epoch_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }
 
 /// Whether a quota refusal the host declined to record may still hold the run.

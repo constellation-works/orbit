@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::task::{Task, TaskComment, TaskStatus};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, github_quota_reset_text};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -382,7 +382,7 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             .read_throttle
             .as_ref()
             .and_then(|throttle| throttle.reset_epoch_seconds)
-            .map(quota_reset_text)
+            .map(github_quota_reset_text)
         {
             Some(reset) => format!(
                 "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
@@ -441,14 +441,6 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
         )?;
     }
     Ok(())
-}
-
-/// A quota reset as RFC 3339, or the raw epoch seconds when out of range.
-fn quota_reset_text(reset_epoch_seconds: u64) -> String {
-    i64::try_from(reset_epoch_seconds)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }
 
 /// The operator recipe inside `error`, starting at its typed marker.

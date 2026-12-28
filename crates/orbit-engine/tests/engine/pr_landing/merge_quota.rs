@@ -4,7 +4,7 @@ use orbit_common::PrivateVcsFailureClass;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{
-    DeliveryRefusal, HeldFailure, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    DeliveryRefusal, HeldFailure, HeldStepCause, PR_COMPLETION_MUTATION_STARTED_EVENT,
     PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT,
     UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
     pr_completion_has_mutation_provenance,
@@ -23,6 +23,17 @@ enum PrList {
     Claimed,
     ClaimedAfterRecovery,
     OtherFailure,
+}
+
+/// The run has not settled when its job returns, so a held run's comment is
+/// finalization's to write.
+fn assert_no_hold_comment(comments: &[TaskComment]) {
+    assert!(
+        comments
+            .iter()
+            .all(|c| !c.message.contains("is held") && !c.message.contains("resume")),
+        "{comments:?}"
+    );
 }
 
 #[test]
@@ -175,7 +186,10 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     PrList::Owner | PrList::OwnerAfterRecovery => {
                         let Err(
                             error @ DispatchError::DeliveryRefused {
-                                action, refusal, ..
+                                action,
+                                refusal,
+                                cause,
+                                ..
                             },
                         ) = &result
                         else {
@@ -190,6 +204,12 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                                 DeliveryRefusal::ForgeObservationUnavailable
                             )),
                             "{message}"
+                        );
+                        assert_eq!(
+                            *cause,
+                            Some(HeldStepCause::PrOpenGraphqlQuota {
+                                reset_epoch_seconds: reset
+                            })
                         );
                         let reset =
                             chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
@@ -239,14 +259,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         assert!(!ran("test_failure"));
                         assert_eq!(ran("test_recovery"), recovery);
                         assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-                        assert!(
-                            comments.iter().any(|c| {
-                                c.message.contains("is held")
-                                    && c.message.contains(&reset)
-                                    && c.message.contains(&format!("orbit job resume {RUN_ID}"))
-                            }),
-                            "{comments:?}"
-                        );
+                        assert_no_hold_comment(&comments);
                         assert!(
                             comments.iter().any(|c| {
                                 c.message
@@ -451,18 +464,14 @@ fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
                     "{comments:?}"
                 );
 
+                assert_no_hold_comment(&comments);
+
                 if sibling_succeeds {
                     assert!(
                         result.as_ref().is_ok_and(|outcome| outcome.success),
                         "{result:?}"
                     );
                     assert_eq!(finished("handoff").0, "success");
-                    assert!(
-                        comments.iter().all(
-                            |c| !c.message.contains("is held") && !c.message.contains("resume")
-                        ),
-                        "{comments:?}"
-                    );
                     continue;
                 }
                 let Err(
@@ -478,14 +487,6 @@ fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
                 let held = error.to_string();
                 assert!(held.contains(reset), "{held}");
                 assert!(held.contains(&resume), "{held}");
-                assert!(
-                    comments.iter().any(|c| {
-                        c.message.contains("is held")
-                            && c.message.contains(reset)
-                            && c.message.contains(&resume)
-                    }),
-                    "{comments:?}"
-                );
                 assert_eq!(
                     finished("handoff"),
                     (
@@ -649,12 +650,7 @@ fn nested_recovery_quota(test: &str, sibling_succeeds: bool) {
             );
             assert!(locked(&host.scripted_inputs).contains_key("test_recovery"));
             assert!(!message.contains("attempt held"), "{message}");
-            assert!(
-                comments
-                    .iter()
-                    .all(|c| !c.message.contains("is held") && !c.message.contains("resume")),
-                "{comments:?}"
-            );
+            assert_no_hold_comment(&comments);
         } else {
             let Err(
                 error @ DispatchError::DeliveryRefused {
@@ -670,14 +666,7 @@ fn nested_recovery_quota(test: &str, sibling_succeeds: bool) {
                 held.contains(&reset_text) && held.contains(&format!("orbit job resume {RUN_ID}")),
                 "{held}"
             );
-            assert!(
-                comments.iter().any(|c| {
-                    c.message.contains("is held")
-                        && c.message.contains(&reset_text)
-                        && c.message.contains(&format!("orbit job resume {RUN_ID}"))
-                }),
-                "{comments:?}"
-            );
+            assert_no_hold_comment(&comments);
             assert!(
                 events.iter().any(|event| matches!(
                     &event.kind,
