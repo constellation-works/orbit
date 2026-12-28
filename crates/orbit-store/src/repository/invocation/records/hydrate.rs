@@ -170,7 +170,6 @@ pub(super) fn map_invocation_accounting_fact(
         duration_ms: u64::try_from(row.get::<_, i64>(10)?).unwrap_or(0),
         follower_reported: false,
         follower_machine_id: None,
-        local_machine_id: row.get(15)?,
     })
 }
 

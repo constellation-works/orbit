@@ -156,9 +156,6 @@ pub struct InvocationAccountingFact {
     /// Machine that reported this follower invocation, if known.
     #[serde(default)]
     pub follower_machine_id: Option<String>,
-    /// Machine recorded for a local job run, when available.
-    #[serde(default)]
-    pub local_machine_id: Option<String>,
 }
 
 /// One invocation's spend as a provider budget reads it from the host ledger

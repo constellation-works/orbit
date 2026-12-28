@@ -267,7 +267,6 @@ fn invocation(
         duration_ms,
         follower_reported: false,
         follower_machine_id: None,
-        local_machine_id: None,
     }
 }
 
