@@ -172,6 +172,7 @@ fn pr_auto_fix_ledger_tells_an_unreadable_out_of_run_start_from_another_event() 
     let [(note, start), _] = recorded_starts();
     let foreign = TaskDecision::RunTransition {
         run_id: "jrun-resumed".into(),
+        failure: None,
     };
     assert!(matches!(
         PrAutoFixOutOfRunStart::from_entry(&out_of_run_entry(Some(note), Some(foreign))),
@@ -272,6 +273,7 @@ fn pr_auto_fix_ledger_reads_an_attempt_from_its_decision_or_a_legacy_note() {
 fn pr_auto_fix_ledger_finds_no_attempt_in_an_unreadable_note_or_another_decision() {
     let foreign = TaskDecision::RunTransition {
         run_id: "run-a".into(),
+        failure: None,
     };
     let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
     let mut other_event = recorded_attempt(&attempt(1, "h1", "run-a"), true);

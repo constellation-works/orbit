@@ -848,6 +848,7 @@ fn cancelled_review_update(
         )),
         status_decision: Some(TaskDecision::RunTransition {
             run_id: run.run_id.clone(),
+            failure: None,
         }),
         ..TaskAutomationUpdate::default()
     })
