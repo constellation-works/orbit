@@ -26,7 +26,8 @@ use orbit_engine::{
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::automation::DirectLandingRequest;
 use orbit_types::workflow::handoff::{
-    HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT,
+    HandoffArtifactRef, HandoffDelivery, LANDING_WAITING_FOR_BASE_EVENT, LandingWaitGate,
+    OwnerLandingRefusal,
 };
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT,
@@ -664,6 +665,10 @@ impl_test_host! {
                 }
                 "ci.current_gates" => {
                     if !s.gates.is_empty() {
+                        if s.gates.front() == Some(&json!("budget_expired")) {
+                            pop_keep_last(&mut s.gates);
+                            return Err(budget_expired());
+                        }
                         return pop_or_auth(&mut s.gates);
                     }
                     Ok(json!({"gates_passed":true,"required":[],"missing":[]}))
@@ -3891,6 +3896,77 @@ scenario_family! {
         uncertain_merge_recovery_uses_preflight_bubblewrap_only_for_verified_head,
         a_base_that_moves_before_the_owner_merge_refuses_it,
         a_final_base_read_deadline_expiry_holds_budget_expired_not_stale,
+        a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping,
+}
+
+/// A completion deadline expiring in `refresh_base` or `wait_for_current_gates`
+/// propagates to `settle_failure` and holds behind `ForgeObservationUnavailable`
+/// instead of being converted by `stop_on` into an unheld `OrbitError::Execution`.
+fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping() {
+    // 1. refresh_base: expired non-skipped base-update reservation.
+    let (_sb, forge, head, base) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    let expired = PrBaseUpdateReservation {
+        execution: "handoff-0".into(),
+        repository: forge.context.candidate.repository.clone(),
+        pr_number: "42".into(),
+        head_sha: head,
+        head_branch: forge.context.candidate.source_branch.clone(),
+        base_branch: forge.context.candidate.base_branch.clone(),
+        base_sha: base,
+        deadline_ms: 1,
+        evidence: json!({"cause": "absent_emission"}),
+    };
+    forge.history.lock().unwrap().push(history_row(
+        "system",
+        PR_BASE_UPDATE_RESERVED_EVENT,
+        Some(serde_json::to_string(&expired).unwrap()),
+    ));
+    let error = land_now(&forge).expect_err("refresh_base expiry holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "refresh_base: expected ForgeObservationUnavailable hold, got {error:?}"
+    );
+    let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
+    assert_eq!(
+        refusal.waiting_gate,
+        Some(LandingWaitGate::ForgeObservationUnavailable)
+    );
+    assert_eq!(refusal.observation["completion_budget_expired"], true);
+    forge.assert_none(&["pr.merge"], "refresh_base expiry");
+
+    // 2. wait_for_current_gates: adopted branch update hits expired ci.current_gates.
+    let (remote, _sb, forge, cand, _) = published_forge(false, false);
+    let updated = provider_update(remote.path(), &cand, UpdateShape::CleanMerge);
+    forge.with_state(|s| {
+        s.head = updated.clone();
+        s.gates = vec![json!("budget_expired")].into();
+    });
+    forge.job(&updated, passed(1, 11));
+    let error = land_now(&forge).expect_err("wait_for_current_gates expiry holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "wait_for_current_gates: expected ForgeObservationUnavailable hold, got {error:?}"
+    );
+    let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
+    assert_eq!(
+        refusal.waiting_gate,
+        Some(LandingWaitGate::ForgeObservationUnavailable)
+    );
+    assert_eq!(refusal.observation["completion_budget_expired"], true);
+    forge.assert_none(&["pr.merge"], "wait_for_current_gates expiry");
 }
 
 /// The owner's merge rereads the base the verdict judged. A retarget or a
