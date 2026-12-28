@@ -5,6 +5,7 @@ use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::task::TaskVerb;
+use orbit_core::app::task::complete_task_show;
 use orbit_mcp::McpSessionAuthority;
 use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
@@ -284,7 +285,14 @@ pub(super) fn deliver(
         ..ToolSessionContext::default()
     };
     orbit_core::app::tool::stamp_native_record_session(env, &mut session);
-    let answer = orbit_mcp::McpHost::call_tool(&client, &call.name, input, session);
+    let send = |input| orbit_mcp::McpHost::call_tool(&client, &call.name, input, session.clone());
+    let mut answer = send(input.clone());
+    // `task show` prints the whole record, which the tool's default bounds.
+    if let Render::TaskShow { fields } = &call.render
+        && fields.is_empty()
+    {
+        answer = answer.and_then(|value| complete_task_show(value, &input, send));
+    }
     Ok(Preflight::Remote(
         answer.and_then(|value| render(call.render, value, holder)),
     ))

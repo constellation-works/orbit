@@ -29,13 +29,13 @@ fn advisory_findings_are_approved_and_reach_the_worker() {
     assert_eq!(workspace.record(&drain)["approved"], json!([task.id]));
     assert!(held_reason(&workspace.select(&drain), &task).is_none());
 
-    // Task show and the implementer's brief retain the same compact receipt.
-    // Its artifact keeps advisory findings accessible without spending the
-    // brief's comment budget on the full assessment.
+    // Task show's comments and the implementer's brief retain the same compact
+    // receipt. Its artifact keeps advisory findings accessible without spending
+    // the brief's comment budget on the full assessment.
     let shown = orbit_core::adapter::tool_execution::run_tool(
         &workspace.runtime,
         "orbit.task.show",
-        json!({"id": task.id}),
+        json!({"id": task.id, "fields": ["comments"]}),
     )
     .unwrap();
     let comment = serde_json::from_value(

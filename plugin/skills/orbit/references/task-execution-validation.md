@@ -72,10 +72,14 @@ refused.
 `scope` must equal the task's current scope exactly: `title`,
 `description`, `acceptance_criteria`, `plan`, `context_files`, `tags`,
 `relations`, `required_tools`, `type` and `comments`, where each comment is
-reduced to `at`, `by` and `message`. Drop the receipt ids (`operation_id`)
-that `orbit.task.show` adds to comments; a comment with any extra field is
-refused. `criteria_evidence` is an array of non-empty strings, one per
-acceptance criterion in order, never objects.
+reduced to `at`, `by` and `message`.
+
+Read comments with `orbit.task.show` and `fields: ["comments"]`, which keeps
+each stored `message`. Drop the receipt ids (`operation_id`) it adds; a comment
+with any extra field is refused.
+
+`criteria_evidence` is an array of non-empty strings, one per acceptance
+criterion in order, never objects.
 
 Each `validation[]` entry
 flattens `command`, `outcome`, `role` and `log_artifact` as siblings.

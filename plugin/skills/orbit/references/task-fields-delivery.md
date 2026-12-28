@@ -69,7 +69,19 @@ run's task in `review` (`rule`, `field`, `pattern`, `matched`, `run_id`, and
 `matched_task_id` when another task of its bundle matched), while the task is
 still in that review; otherwise `null`. Approve the task to finish it.
 
-Show without a projection returns the full task. A projection returns only
+Show without a projection returns the full task. Over MCP and `orbit tool run`,
+that default bounds two sidecars:
+
+- `history` holds the newest 20 rows, and `history_omitted` counts the rows left
+  out. Read all of them with `fields: ["history"]`.
+- A task-pilot receipt comment whose `pilot` object names an
+  `assessment_artifact` carries the pilot summary as its `message`. Read the
+  stored receipt text with `fields: ["comments"]`.
+
+Put `fields` in the tool input: the runner's `--fields` flag only filters the
+bounded answer. `orbit task show` prints the whole record.
+
+A projection returns only
 the requested fields, and its shape depends on the surface and on whether
 the names came from `fields` or from the `field` alias:
 

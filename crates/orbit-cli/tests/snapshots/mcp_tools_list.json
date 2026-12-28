@@ -868,7 +868,7 @@
           "items": {
             "type": "string"
           },
-          "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = full task. `snapshot: true`: snapshot fields (`revision`, `task`); omit = snapshot envelope. Rejects `view`, claimed pagination."
+          "description": "`delivery` alone (`field: \"delivery\"`)."
         },
         "field": {
           "type": "string",
