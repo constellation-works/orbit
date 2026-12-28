@@ -19,21 +19,6 @@ pub const CONTEXT_FILES_WIDENED_EVENT: &str = "context_files_widened";
 /// task because its published candidate does not need them.
 pub const RECOVERY_CONTEXT_RECONCILED_EVENT: &str = "recovery_context_reconciled";
 
-/// The selectors a [`RECOVERY_CONTEXT_RECONCILED_EVENT`] entry released, or
-/// `None` for another event or an unreadable note.
-#[must_use]
-pub fn released_recovery_selectors(entry: &TaskHistoryEntry) -> Option<Vec<String>> {
-    if entry.event != RECOVERY_CONTEXT_RECONCILED_EVENT {
-        return None;
-    }
-    let note: serde_json::Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-    note.get("selectors")?
-        .as_array()?
-        .iter()
-        .map(|selector| selector.as_str().map(str::to_string))
-        .collect()
-}
-
 /// The kind of agent step whose change a widening covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,4 +85,19 @@ impl ContextFilesWidening {
     fn from_legacy_note(note: &str) -> Option<Self> {
         serde_json::from_str(note).ok()
     }
+}
+
+/// The selectors a [`RECOVERY_CONTEXT_RECONCILED_EVENT`] entry released, or
+/// `None` for another event or an unreadable note.
+#[must_use]
+pub fn released_recovery_selectors(entry: &TaskHistoryEntry) -> Option<Vec<String>> {
+    if entry.event != RECOVERY_CONTEXT_RECONCILED_EVENT {
+        return None;
+    }
+    let note: serde_json::Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
+    note.get("selectors")?
+        .as_array()?
+        .iter()
+        .map(|selector| selector.as_str().map(str::to_string))
+        .collect()
 }
