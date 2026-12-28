@@ -26,7 +26,7 @@ Per-host `.orbit/` config is untracked, so these settings can drift.
 the owner's, and `orbit doctor` reports the same as `pull-gates`. Each claim
 captures the owner's two command lists. It does not capture
 `pr.required_fields`, which claimed leaves read from this replica's
-`.orbit/config.toml`.
+`<workspace>/.orbit/config.toml`.
 
 Older records report less:
 
