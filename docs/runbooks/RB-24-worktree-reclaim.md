@@ -82,14 +82,15 @@ An explicit list replaces the earlier layer's list; `[]` disables reclamation. `
 
 ## How scheduled and admission reclamation work
 
-The scheduled `worktree_gc_pipeline` reclaims declared output from every
-retained terminal worktree on each full sweep, including failed, blocked and
+The scheduled `worktree_gc_pipeline` performs a full sweep, reclaiming declared
+output from every retained terminal worktree, including failed, blocked and
 review candidates, except a kept interrupted rebase. Its in-tree output stays
-with the checkout while that rebase worktree is retained. Explicit
-`orbit gc worktrees --reclaim` is output-only and still reclaims eligible
-declared paths from an interrupted-rebase worktree while keeping the checkout.
-The age floor applies only to whole-worktree removal; other retained terminal
-output can be reclaimed immediately.
+with the checkout while that rebase worktree is retained. To reclaim only
+declared output from one kept interrupted rebase while keeping its checkout and
+rebase state, use the run-scoped preview and confirmation commands in
+[Interrupted rebases](#interrupted-rebases). The age floor applies only to
+whole-worktree removal; other retained terminal output can be reclaimed
+immediately.
 
 When `reclaim_below_free_mib` is set, actual admission checks free space beneath the state directory and visits oldest terminal worktrees with declared output first, stopping once the threshold is met.
 
@@ -228,13 +229,19 @@ A detached worktree in a rebase is eligible only when Git's rebase metadata
 names a local branch and the same settlement and worker gates pass. A detached
 checkout without that metadata stays `skipped:branch_unknown`. On a full
 sweep, a kept interrupted rebase retains its ignored output, including while
-its task remains unsettled. For output-only reclamation,
-`orbit gc worktrees --reclaim` (`--target-only`) previews eligible declared
-paths from that worktree while keeping the checkout and rebase state. Add
-`--confirm` to apply the output-only reclamation:
+its task remains unsettled. For output-only reclamation, pass `--run <id>` to
+`orbit gc worktrees --reclaim` (`--target-only`) to preview eligible declared
+paths for that run while keeping its checkout and rebase state. Without
+`--run`, the command considers all eligible terminal worktrees and eligible
+host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run:
 
 ```bash
-orbit gc worktrees --reclaim --confirm
+orbit gc worktrees --reclaim --run <id>
+```
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
 ```
 
 With dirty rescue enabled, a full sweep that removes the worktree saves a
