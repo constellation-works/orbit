@@ -90,6 +90,14 @@ pub(in crate::api) fn abbreviate_home(path: &Path, home: Option<&Path>) -> Strin
         if let Ok(rest) = path.strip_prefix(home) {
             return format!("~/{}", rest.display());
         }
+        if let Ok(resolved_home) = home.canonicalize() {
+            if path == resolved_home {
+                return "~".to_string();
+            }
+            if let Ok(rest) = path.strip_prefix(&resolved_home) {
+                return format!("~/{}", rest.display());
+            }
+        }
     }
     path.display().to_string()
 }

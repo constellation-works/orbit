@@ -4,7 +4,8 @@ use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
     DeliveryRefusal, POST_HANDOFF_EVIDENCE_FIELD, PR_COMPLETION_MUTATION_STARTED_EVENT,
-    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
+    RunCompletion, is_claimed_run, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -61,9 +62,11 @@ enum CompletionHistory {
 /// authenticated retry, holds the run as
 /// [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
 /// requested on the forge, so the held run can read again once the forge
-/// answers. A merge or auto-merge mutation in this invocation or recorded
-/// write-ahead merge-mutation provenance keeps the failure, as does every other
-/// failure class.
+/// answers. An exhausted local `graphql` refusal of a read-only `gh pr view`
+/// with a nonzero reset holds immediately under the same no-merge-provenance
+/// rule, since quota exhaustion outlasts the short retry. A merge or auto-merge
+/// mutation in this invocation or recorded write-ahead merge-mutation
+/// provenance keeps the failure, as does every other failure class.
 pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -75,7 +78,28 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     let Some(failure) = error.private_vcs_failure() else {
         return error;
     };
-    if mutated || failure.class != PrivateVcsFailureClass::TransientObservation {
+    if mutated {
+        return error;
+    }
+    if failure.class == PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused
+        && failure
+            .read_throttle
+            .as_ref()
+            .and_then(|throttle| throttle.reset_epoch_seconds)
+            .is_some_and(|reset| reset > 0)
+    {
+        return match completion_history(host, input) {
+            Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
+                OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    message: forge_observation_hold_message(&error.to_string()),
+                }
+            }
+            Ok(CompletionHistory::Mutated) | Err(_) => error,
+        };
+    }
+    if failure.class != PrivateVcsFailureClass::TransientObservation {
         return error;
     }
     match completion_history(host, input) {
@@ -96,6 +120,40 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
         }
         Ok(CompletionHistory::Mutated) | Err(_) => error,
     }
+}
+
+/// Keep an exhausted local core read after a repair as a forge observation
+/// hold. Merge provenance and unreadable history remain failures.
+pub(super) fn repaired_quota_failure<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    error: OrbitError,
+) -> OrbitError {
+    if run_completion(input) != Some(RunCompletion::Done) || is_claimed_run(input) {
+        return error;
+    }
+    let Some(throttle) = error
+        .private_vcs_failure()
+        .and_then(|failure| failure.read_throttle.as_ref())
+    else {
+        return error;
+    };
+    if !throttle
+        .local_core_hold
+        .as_ref()
+        .is_some_and(|hold| hold.fallback.is_none())
+        || !matches!(
+            completion_history(host, input),
+            Ok(CompletionHistory::Repaired)
+        )
+    {
+        return error;
+    }
+    operations::process::carry_read_hold(
+        Some(throttle),
+        OrbitError::Execution(forge_observation_hold_message(&error.to_string())),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    )
 }
 
 /// [ORB-21766] A transient required-checks read failure routed through

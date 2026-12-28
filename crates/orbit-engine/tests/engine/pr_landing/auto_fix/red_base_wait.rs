@@ -29,13 +29,27 @@ fn full_read(reads: &BTreeMap<usize, Vec<String>>, poll: usize) -> bool {
 /// A pull request whose required `test` fails exactly as it does on the fork
 /// point and on a newer base tip.
 fn held_on_red_base(row: &std::path::Path) -> (Rc<Fixture>, Rc<DeliveryHost>, String) {
+    held_on_red_checks(row, "failure", &["test"])
+}
+
+/// [`held_on_red_base`] with every check in `failed` failing on the head, the
+/// fork point and the tip. `script` is the forge's word for that head.
+fn held_on_red_checks(
+    row: &std::path::Path,
+    script: &str,
+    failed: &[&str],
+) -> (Rc<Fixture>, Rc<DeliveryHost>, String) {
+    let jobs = failed
+        .iter()
+        .map(|name| (*name, "failure"))
+        .collect::<Vec<_>>();
     let (fx, host) = opened_review(row);
     fs::write(fx.forge.join("serve-base-checks"), "").unwrap();
-    plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
-    plant_commit_ci(&fx, &fx.local_tip(BASE), 21, "failure", SHARED);
+    plant_paired_commit_ci(&fx, &fx.candidate, 11, &jobs, SHARED);
+    plant_paired_commit_ci(&fx, &fx.local_tip(BASE), 21, &jobs, SHARED);
     let tip = land_on_base(&fx, "still red");
-    plant_commit_ci(&fx, &tip, 31, "failure", SHARED);
-    fx.script_checks(&["failure"]);
+    plant_paired_commit_ci(&fx, &tip, 31, &jobs, SHARED);
+    fx.script_checks(&[script]);
     (Rc::new(fx), Rc::new(host), tip)
 }
 
@@ -49,10 +63,22 @@ fn complete_recording_waits(
     let waits = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = Rc::clone(&waits);
     let clock = Rc::new(Cell::new(1_000_000_u64));
-    let result = complete_with_retry_probe(host, input, &clock, move |millis, _| {
-        recorded.borrow_mut().push(millis / 1000);
-        on_wait(recorded.borrow().len());
-    });
+    let sampled = Rc::clone(&clock);
+    let result = orbit_engine::test_support::with_prerequisite_clock(
+        move || sampled.get(),
+        |_, _| {},
+        || {
+            orbit_engine::test_support::with_vcs_retry_wait(
+                move |duration| {
+                    let millis = u64::try_from(duration.as_millis()).unwrap();
+                    clock.set(clock.get() + millis);
+                    recorded.borrow_mut().push(millis / 1000);
+                    on_wait(recorded.borrow().len());
+                },
+                || action(host, "pr_complete", input),
+            )
+        },
+    );
     let waits = waits.borrow().clone();
     (result.map_err(|error| error.to_string()), waits)
 }
@@ -93,6 +119,29 @@ fn an_unchanged_red_base_costs_one_core_read_per_poll() {
                 assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
                 assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
                 assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+#[test]
+fn red_base_reread_caps_an_off_boundary_backoff() {
+    isolated(
+        "auto_fix::red_base_wait::red_base_reread_caps_an_off_boundary_backoff",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, _) = held_on_red_base(row);
+                let input = waited_auto_fix_input(&fx, 750, Some(110));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                assert!(result.expect_err("base remains red").contains("base_red"));
+                assert_eq!(waits, [110, 110, 110, 120, 120, 120, 20, 40]);
+                let reads = ci_reads(&fx);
+                assert!(full_read(&reads, 1));
+                assert!(full_read(&reads, 2));
+                for poll in 3..=7 {
+                    assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                }
+                assert!(full_read(&reads, 8), "{reads:?}");
             });
         },
     );
@@ -239,6 +288,277 @@ fn unchanged_pending_checks_back_off_in_completion() {
                 assert_eq!(output["merge"]["merged"], true, "{case}");
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
             }
+        },
+    );
+}
+
+fn check_runs_queries(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
+    let mut queries = BTreeMap::<usize, Vec<String>>::new();
+    for line in fs::read_to_string(fx.forge.join("check-runs-queries"))
+        .unwrap_or_default()
+        .lines()
+    {
+        let (poll, endpoint) = line.split_once(' ').unwrap();
+        queries
+            .entry(poll.parse().unwrap())
+            .or_default()
+            .push(endpoint.to_string());
+    }
+    queries
+}
+
+/// Write a check listing whose first page holds 100 unrelated passing checks.
+/// The `(name, conclusion)` checks follow, on page 2 of an unfiltered read.
+fn write_multipage_checks(fx: &Fixture, sha: &str, file_name: &str, checks: &[(&str, &str)]) {
+    let mut jobs = Vec::with_capacity(100 + checks.len());
+    for idx in 0..100 {
+        jobs.push(json!({
+            "id": 1000 + idx,
+            "name": format!("other-{idx:03}"),
+            "status": "completed",
+            "conclusion": "success",
+        }));
+    }
+    for (idx, (name, conclusion)) in checks.iter().enumerate() {
+        jobs.push(json!({
+            "id": 31 + idx,
+            "name": name,
+            "status": "completed",
+            "conclusion": conclusion,
+        }));
+    }
+    let dir = fx.forge.join("commit-ci").join(sha);
+    fs::write(
+        dir.join(file_name),
+        serde_json::to_vec(&json!({ "total_count": jobs.len(), "jobs": jobs })).unwrap(),
+    )
+    .unwrap();
+}
+
+/// A base commit with 101 check runs (and `test` on page 2 if unfiltered)
+/// still costs one core read per unchanged hold poll because the sight filters
+/// by `check_name` and refuses to paginate past page 1.
+#[test]
+fn multi_page_base_checks_keep_one_core_read_per_poll() {
+    isolated(
+        "auto_fix::red_base_wait::multi_page_base_checks_keep_one_core_read_per_poll",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &[("test", "failure")]);
+                let input = waited_auto_fix_input(&fx, 900, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                assert_eq!(
+                    waits,
+                    [30, 30, 30, 60, 120, 120, 120, 120, 30, 30, 60, 120, 30],
+                    "backoff matches the single-page hold"
+                );
+                let reads = ci_reads(&fx);
+                let queries = check_runs_queries(&fx);
+                for poll in 1..=waits.len() {
+                    if matches!(poll, 1 | 2 | 9) {
+                        assert!(full_read(&reads, poll), "poll {poll}: {reads:?}");
+                    } else {
+                        assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                        let poll_queries = &queries[&poll];
+                        assert_eq!(poll_queries.len(), 1, "poll {poll}: {poll_queries:?}");
+                        assert!(
+                            poll_queries[0].contains("check_name=test"),
+                            "poll {poll}: {poll_queries:?}"
+                        );
+                        assert!(
+                            !poll_queries[0].contains("page=2"),
+                            "poll {poll}: {poll_queries:?}"
+                        );
+                    }
+                }
+                assert!(
+                    queries
+                        .values()
+                        .flatten()
+                        .all(|endpoint| !endpoint.contains("page=2")),
+                    "no page 2 requested: {queries:?}"
+                );
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+/// One name filter cannot cover two failed checks, so a hold on both reads
+/// every page of a long listing. It still waits without the full evidence.
+#[test]
+fn several_failed_checks_read_every_base_page_and_keep_the_cheap_wait() {
+    isolated(
+        "auto_fix::red_base_wait::several_failed_checks_read_every_base_page_and_keep_the_cheap_wait",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_checks(row, "paired_failure", &["test", "lint"]);
+                let failed = [("test", "failure"), ("lint", "failure")];
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &failed);
+                let input = waited_auto_fix_input(&fx, 300, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                let reads = ci_reads(&fx);
+                let queries = check_runs_queries(&fx);
+                assert!(waits.len() > 3, "{waits:?}");
+                for poll in 3..=waits.len() {
+                    assert_eq!(
+                        reads[&poll],
+                        ["check-runs", "check-runs"],
+                        "poll {poll}: {reads:?}"
+                    );
+                    assert!(
+                        queries[&poll][1].ends_with("&page=2"),
+                        "poll {poll}: {queries:?}"
+                    );
+                }
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+            });
+        },
+    );
+}
+
+/// When `test` sits on page 2 of a 101-check base commit and turns green during
+/// a hold, the next single-page `check_name=test` probe sees it pass and runs
+/// fresh full evidence before refreshing the base and landing.
+#[test]
+fn green_check_on_base_page_two_is_read_in_full_and_refreshes() {
+    isolated(
+        "auto_fix::red_base_wait::green_check_on_base_page_two_is_read_in_full_and_refreshes",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &[("test", "failure")]);
+                write_multipage_checks(&fx, &tip, "checks-from-5.json", &[("test", "success")]);
+                stage_commit_jobs(&fx, &tip, 5, Some(&[("test", "success")]));
+                fx.script_checks(&[
+                    "failure", "failure", "failure", "failure", "failure", "success",
+                ]);
+                let input = waited_auto_fix_input(&fx, 300, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let output = result.unwrap_or_else(|error| panic!("{error}"));
+                assert_eq!(waits[..4], [30, 30, 30, 60]);
+                let reads = ci_reads(&fx);
+                let queries = check_runs_queries(&fx);
+                for poll in [3, 4] {
+                    assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                    assert_eq!(queries[&poll].len(), 1, "poll {poll}: {queries:?}");
+                    assert!(
+                        queries[&poll][0].contains("check_name=test"),
+                        "poll {poll}: {queries:?}"
+                    );
+                }
+                assert!(full_read(&reads, 5), "{reads:?}");
+                assert!(
+                    queries
+                        .values()
+                        .flatten()
+                        .all(|endpoint| !endpoint.contains("page=2")),
+                    "no page 2 requested: {queries:?}"
+                );
+                let refreshed = fx.remote_tip(BRANCH);
+                assert_ne!(refreshed, fx.candidate, "the head is refreshed");
+                assert_eq!(output["merge"]["head_sha"], refreshed);
+            });
+        },
+    );
+}
+
+/// When `pr view` omits `statusCheckRollup` and GraphQL's rollup query fails
+/// (forcing `rest_rollup` on full status reads), steady hold polls skip the
+/// REST head rollup and still cost one core read on the base tip.
+#[test]
+fn rest_rollup_fallback_keeps_one_core_read_during_steady_hold() {
+    isolated(
+        "auto_fix::red_base_wait::rest_rollup_fallback_keeps_one_core_read_during_steady_hold",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                fs::write(fx.forge.join("omit-rollup"), "").unwrap();
+                fs::write(fx.forge.join("rollup-graphql-fault"), "").unwrap();
+                let input = waited_auto_fix_input(&fx, 900, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                assert_eq!(
+                    waits,
+                    [30, 30, 30, 60, 120, 120, 120, 120, 30, 30, 60, 120, 30],
+                    "backoff continues while GraphQL defers the head rollup"
+                );
+                let reads = ci_reads(&fx);
+                let queries = check_runs_queries(&fx);
+                for poll in 1..=waits.len() {
+                    if matches!(poll, 1 | 2 | 9) {
+                        assert!(full_read(&reads, poll), "poll {poll}: {reads:?}");
+                        assert!(
+                            reads[&poll].iter().any(|kind| kind == "status"),
+                            "poll {poll} ran full rest_rollup: {reads:?}"
+                        );
+                    } else {
+                        assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                        assert_eq!(queries[&poll].len(), 1, "poll {poll}: {queries:?}");
+                        assert!(
+                            queries[&poll][0].contains(&format!("/commits/{tip}/check-runs")),
+                            "poll {poll} checked only the base tip: {:?}",
+                            queries[&poll]
+                        );
+                    }
+                }
+                assert!(repair_attempts(&host).is_empty());
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+/// With GraphQL rollup faults active throughout the wait, a green base tip
+/// breaks out of the hold and runs a fresh full status read (including
+/// `rest_rollup`) and CI evidence read before refreshing the base and landing.
+#[test]
+fn rest_rollup_fallback_reads_fresh_full_evidence_before_refresh() {
+    isolated(
+        "auto_fix::red_base_wait::rest_rollup_fallback_reads_fresh_full_evidence_before_refresh",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, _tip) = held_on_red_base(row);
+                fs::write(fx.forge.join("omit-rollup"), "").unwrap();
+                fs::write(fx.forge.join("rollup-graphql-fault"), "").unwrap();
+                fx.script_checks(&[
+                    "failure", "failure", "failure", "failure", "failure", "failure", "success",
+                ]);
+                let changing = Rc::clone(&fx);
+                let input = waited_auto_fix_input(&fx, 300, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, move |wait| {
+                    if wait == 4 {
+                        let fixed = land_on_base(&changing, "fix the base");
+                        plant_commit_ci(&changing, &fixed, 41, "success", "");
+                    }
+                });
+                let output = result.unwrap_or_else(|error| panic!("{error}"));
+                assert_eq!(waits[..4], [30, 30, 30, 60]);
+                let reads = ci_reads(&fx);
+                for poll in [3, 4] {
+                    assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                }
+                // Poll 5's hold probe sees the new base tip (reads=5) and defers
+                // to a fresh full PR status + CI evidence read (reads=6).
+                assert!(full_read(&reads, 6), "{reads:?}");
+                assert!(
+                    reads[&6].iter().any(|kind| kind == "status"),
+                    "recovery ran full rest_rollup: {reads:?}"
+                );
+                let refreshed = fx.remote_tip(BRANCH);
+                assert_ne!(refreshed, fx.candidate, "the head is refreshed");
+                assert_eq!(output["merge"]["head_sha"], refreshed);
+            });
         },
     );
 }

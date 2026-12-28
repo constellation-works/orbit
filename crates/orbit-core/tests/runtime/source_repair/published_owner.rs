@@ -2196,3 +2196,345 @@ pub(super) fn unrecorded_publication_move_is_refused() {
         "the unauthenticated move is refused: {refused}"
     );
 }
+
+/// Run a resume that needs an editor until its footprint wait runs out: it
+/// adopts the publication's branch, commits nothing and ends `held` through
+/// the real task cleanup. Returns the run and the base it was set up on.
+fn hold_resume_before_a_commit(f: &Fixture, holder: &str) -> (String, String) {
+    let (run, setup) = next_with(
+        f,
+        json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
+    );
+    let resumed = f.action(
+        "candidate_resume",
+        json!({
+            "job_run_id": run.run_id,
+            "task_ids": [f.task],
+            "workspace_path": setup["workspace_path"],
+            "base_sha": setup["base_sha"],
+            "prior_job_run_id": setup["prior_job_run_id"],
+        }),
+    );
+    assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+    assert_eq!(resumed["source_run_id"], f.source.run_id);
+    assert_eq!(resumed["reused_branch"], f.branch);
+    checkpoint(f, &run.run_id, 6, "resume_candidate", resumed);
+    let refused = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .acquire_deferred_footprint(&run.run_id, "agent_implement")
+        .unwrap_err();
+    assert!(refused.to_string().contains(holder), "{refused}");
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .complete_job_run_step(
+            &run.run_id,
+            &orbit_store::contract::JobRunStepParams {
+                step_index: 7,
+                target_type: orbit_types::workflow::JobTargetType::Activity,
+                target_id: "implement_one".into(),
+                state: JobRunState::Held,
+                started_at: Utc::now(),
+                finished_at: Utc::now(),
+                duration_ms: Some(1),
+                exit_code: None,
+                lock_wait_ms: None,
+                agent_response_json: None,
+                error_code: Some(orbit_types::workflow::FOOTPRINT_UNAVAILABLE_ERROR_CODE.into()),
+                error_message: Some(refused.to_string()),
+            },
+        )
+        .unwrap();
+    RunLifecycle::finalize_job_run(
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &run.run_id,
+        JobRunState::Held,
+        Utc::now(),
+        Some(1),
+    )
+    .unwrap();
+    let mut stopped =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id).unwrap();
+    assert_eq!(stopped.state, JobRunState::Held);
+    stopped.pid = None;
+    save_run(f, &stopped);
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Backlog
+    );
+    (run.run_id, setup["base_sha"].as_str().unwrap().to_string())
+}
+
+/// A resume that needs an editor renames its own branch, still at its base,
+/// onto the publication's branch and only then waits for the footprint. When
+/// that wait runs out it has committed nothing, and the next run must still
+/// adopt the same branch and pull request. Twice in a row, too. Every other
+/// move of the branch stays refused [ORB-42769].
+pub(super) fn footprint_held_resume_before_a_commit_keeps_the_pull_request() {
+    let mut f = Fixture::drained();
+    publication(&mut f);
+    requeue(&mut f);
+    // The base moves under the published change, so resuming it needs an editor.
+    git(&f.repo, &["checkout", "main"]);
+    std::fs::write(f.repo.join("source.txt"), "conflicting base change\n").unwrap();
+    git(&f.repo, &["add", "source.txt"]);
+    git(
+        &f.repo,
+        &["commit", "-qm", "conflict with the published change"],
+    );
+    git(&f.repo, &["push", "origin", "main"]);
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Overlapping work in review".into(),
+            description: "Changes the same file".into(),
+            acceptance_criteria: vec!["Observable".into()],
+            plan: "Fixture".into(),
+            context_files: vec!["file:source.txt".into()],
+            complexity: orbit_types::task::TaskComplexity::Medium,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let set_status = |id: &str, status| {
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                id,
+                TaskAutomationUpdate {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    set_status(&holder, TaskStatus::Review);
+    let local_ref = format!("refs/heads/{}", f.branch);
+
+    let (first, base) = hold_resume_before_a_commit(&f, &holder);
+    assert_eq!(
+        git(&f.repo, &["rev-parse", &local_ref]),
+        base,
+        "the held run left the publication's branch at its own base"
+    );
+    let (second, _) = hold_resume_before_a_commit(&f, &holder);
+
+    set_status(&holder, TaskStatus::Done);
+    let (run, setup) = next_with(
+        &f,
+        json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
+    );
+    let input = json!({
+        "job_run_id": run.run_id,
+        "task_ids": [f.task],
+        "workspace_path": setup["workspace_path"],
+        "base_sha": setup["base_sha"],
+        "prior_job_run_id": setup["prior_job_run_id"],
+    });
+    let held_tip = git(&f.repo, &["rev-parse", &local_ref]);
+    let stray = git(
+        &f.repo,
+        &[
+            "commit-tree",
+            &format!("{held_tip}^{{tree}}"),
+            "-p",
+            &held_tip,
+            "-m",
+            "unrecorded work",
+        ],
+    );
+
+    // A local tip no held run recorded as its base.
+    git(&f.repo, &["update-ref", &local_ref, &stray]);
+    let error = f.action_error("candidate_resume", input.clone());
+    assert!(error.contains("retained local branch moved"), "{error}");
+    git(&f.repo, &["update-ref", &local_ref, &held_tip]);
+
+    // Held runs that recorded a commit of their own, which is not this tip.
+    let read_state = |id: &str| {
+        orbit_core::app::run::read_run_state(f.runtime.stored(), id)
+            .unwrap()
+            .unwrap()
+    };
+    let write_state = |id: &str, state: &PipelineState| {
+        orbit_core::app::run::write_run_state(f.runtime.stored(), id, state).unwrap()
+    };
+    let recorded = [&first, &second].map(|id| (id, read_state(id)));
+    for (id, state) in &recorded {
+        let mut committed = state.clone();
+        committed.record_pipeline_output("commit", json!({"commit_sha": stray}));
+        write_state(id, &committed);
+    }
+    let error = f.action_error("candidate_resume", input.clone());
+    assert!(error.contains("retained local branch moved"), "{error}");
+    for (id, state) in &recorded {
+        write_state(id, state);
+    }
+
+    // A published branch that no longer names the published head.
+    git(
+        &f.repo,
+        &["push", "-qf", "origin", &format!("{stray}:{local_ref}")],
+    );
+    let error = f.action_error("candidate_resume", input.clone());
+    assert!(error.contains("source repair refused"), "{error}");
+    git(
+        &f.repo,
+        &["push", "-qf", "origin", &format!("{}:{local_ref}", f.head)],
+    );
+
+    let resumed = f.action("candidate_resume", input);
+    assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+    assert_eq!(resumed["source_run_id"], f.source.run_id);
+    assert_eq!(resumed["reused_branch"], f.branch);
+    assert_eq!(resumed["prior_pull_request"], "17");
+    checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .acquire_deferred_footprint(&run.run_id, "agent_implement")
+        .expect("the footprint is free");
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    std::fs::write(
+        checkout.join("source.txt"),
+        "conflicting base change\ncomplete published candidate 17\n",
+    )
+    .unwrap();
+    let commit = f.action(
+        "git_commit",
+        json!({
+            "job_run_id": run.run_id,
+            "scope": "all",
+            "workspace_path": checkout,
+            "base_sha": setup["base_sha"],
+            "base_ref": setup["base_ref"],
+        }),
+    );
+    assert_eq!(commit["committed"], true);
+    let pushed = f.action(
+        "git_push",
+        json!({
+            "job_run_id": run.run_id,
+            "workspace_path": checkout,
+            "branch": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"],
+        }),
+    );
+    assert_eq!(pushed["remote_sha_before"], f.head);
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefOid"] = json!(git(&checkout, &["rev-parse", "HEAD"]));
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let opened = f.action(
+        "pr_open",
+        json!({
+            "job_run_id": run.run_id,
+            "workspace_path": checkout,
+            "completed_task_ids": [f.task],
+            "head": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"],
+            "base_sha": setup["base_sha"],
+        }),
+    );
+    assert_eq!(opened["pr_reused"], true);
+    assert_eq!(opened["pr_number"], "17");
+}
+
+/// A refused source repair holds its run, and nothing resumes it. A task the
+/// run left `in-progress` is blocked under the refusal so that it is seen; a
+/// task already in another status keeps it [ORB-42769]. That block waits for
+/// the operator, so the recovery backstop does not own it as it owns the block
+/// of an ordinary failed run [ORB-43161].
+pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
+    let refusal = orbit_types::workflow::DeliveryRefusal::SourceRepairDecision.error_code();
+    for (before, ends, code, after, recoverable) in [
+        (
+            TaskStatus::InProgress,
+            JobRunState::Held,
+            refusal,
+            TaskStatus::Blocked,
+            false,
+        ),
+        (
+            TaskStatus::Backlog,
+            JobRunState::Held,
+            refusal,
+            TaskStatus::Backlog,
+            false,
+        ),
+        (
+            TaskStatus::InProgress,
+            JobRunState::Failed,
+            "STEP_FAILED",
+            TaskStatus::Blocked,
+            true,
+        ),
+    ] {
+        let mut f = Fixture::drained();
+        publication(&mut f);
+        requeue(&mut f);
+        let (run, _) = next(&f);
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(before),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .complete_job_run_step(
+                &run.run_id,
+                &orbit_store::contract::JobRunStepParams {
+                    step_index: 6,
+                    target_type: orbit_types::workflow::JobTargetType::Activity,
+                    target_id: "resume_candidate".into(),
+                    state: ends,
+                    started_at: Utc::now(),
+                    finished_at: Utc::now(),
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    lock_wait_ms: None,
+                    agent_response_json: None,
+                    error_code: Some(code.into()),
+                    error_message: Some("retained local branch moved".into()),
+                },
+            )
+            .unwrap();
+        RunLifecycle::finalize_job_run(
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &run.run_id,
+            ends,
+            Utc::now(),
+            Some(1),
+        )
+        .unwrap();
+        assert_eq!(
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id)
+                .unwrap()
+                .state,
+            ends
+        );
+        assert_eq!(
+            task::get_task(f.runtime.stored(), &f.task).unwrap().status,
+            after,
+            "from {before:?}"
+        );
+        let noted = task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry.note.as_deref().is_some_and(|note| {
+                    note.contains(&run.run_id) && note.contains("retained local branch moved")
+                })
+            });
+        assert_eq!(noted, after == TaskStatus::Blocked, "from {before:?}");
+        let episode = task::blocked_recovery_view(f.runtime.stored(), Utc::now())
+            .unwrap()
+            .into_iter()
+            .find(|view| view.episode.task_id == f.task);
+        assert_eq!(
+            episode.map(|view| view.disposition),
+            recoverable.then_some(task::EpisodeDisposition::Eligible),
+            "from {before:?} with {code}"
+        );
+    }
+}

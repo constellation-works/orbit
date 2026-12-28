@@ -33,6 +33,10 @@ function spans(tree, source) {
             uses.push([start, end]);
         } else if (type === "macro_definition" || splitMacroDefinition(node)) {
             macros.push([start, end]);
+        } else if (type === "token_tree") {
+            for (const nested of nestedMacroDefinition(node)) {
+                macros.push(nested);
+            }
         }
         if (start < end && (parentType === "source_file" || parentType === "declaration_list") &&
             type !== "attribute_item" && type !== "inner_attribute_item" && !node.hasError) {
@@ -54,6 +58,43 @@ function splitMacroDefinition(node) {
     return node.type === "macro_invocation" && node.hasError &&
         node.childForFieldName("macro")?.text === "macro_rules" &&
         node.namedChildren.some((child) => child.isError && child.namedChild(0)?.type === "identifier");
+}
+
+function nestedMacroDefinition(node) {
+    // Macro invocation bodies are token trees, so a macro_rules! nested in one
+    // has no macro_definition node. Recognize each direct token sequence while
+    // the outer visit still walks nested token trees recursively.
+    const children = node.children;
+    const found = [];
+    const next = (index) => {
+        let cursor = index + 1;
+        while (cursor < children.length &&
+            (children[cursor].type === "line_comment" || children[cursor].type === "block_comment")) {
+            cursor++;
+        }
+        return cursor;
+    };
+    for (let index = 0; index < children.length; index++) {
+        const keyword = children[index];
+        if (keyword.type !== "identifier" || keyword.text !== "macro_rules") {
+            continue;
+        }
+        const bangIndex = next(index);
+        const nameIndex = next(bangIndex);
+        const bodyIndex = next(nameIndex);
+        // The grammar gives the contextual keywords `union` and `default`
+        // and the primitive type names (`u32`, `str`, ...) their own token
+        // types; rustc accepts each of them as a macro name.
+        const nameType = children[nameIndex]?.type;
+        if (children[bangIndex]?.type === "!" &&
+            (nameType === "identifier" || nameType === "union" || nameType === "default" ||
+                nameType === "primitive_type") &&
+            children[bodyIndex]?.type === "token_tree") {
+            found.push([keyword.startIndex, children[bodyIndex].endIndex]);
+            index = bodyIndex;
+        }
+    }
+    return found;
 }
 
 async function main() {

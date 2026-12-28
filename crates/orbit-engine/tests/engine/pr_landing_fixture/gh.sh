@@ -319,8 +319,13 @@ status() {
         unreported_null) rollup_json=null ;;
         malformed_rollup) rollup_json='{"unexpected":true}' ;;
     esac
-    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":%s,"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","autoMergeRequest":null,"mergeCommit":null,"url":"%s"}\n' \
-        "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup_json" "$pr_head" "$reported_head" "$pr_base" "$url"
+    if [ -f "$forge/omit-rollup" ]; then
+        printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","autoMergeRequest":null,"mergeCommit":null,"url":"%s"}\n' \
+            "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$pr_head" "$reported_head" "$pr_base" "$url"
+    else
+        printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":%s,"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","autoMergeRequest":null,"mergeCommit":null,"url":"%s"}\n' \
+            "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup_json" "$pr_head" "$reported_head" "$pr_base" "$url"
+    fi
 }
 create() {
     attempt=$(awk '$0 == "pr create" { n++ } END { print n }' "$forge/calls")
@@ -836,6 +841,10 @@ if [ -f "$forge/gates" ]; then
 fi
 case "$1 ${2:-}" in
     "pr list")
+        if [ -f "$forge/pr-list-failure" ]; then
+            cat "$forge/pr-list-failure" >&2
+            exit 1
+        fi
         # An unfiltered listing (the one that asks for `body`) can be planted
         # so a delivery's earlier pull requests are visible. Head lookups stay
         # on the single pull request this substitute creates.
@@ -1068,10 +1077,48 @@ PYVIEW
         sha=${sha%%/*}
         if [ -f "$forge/serve-base-checks" ] && [ -f "$forge/commit-ci/$sha/jobs.json" ]; then
             ci_read "${2%%\?*}"
+            printf '%s %s\n' "$(cat "$forge/reads" 2>/dev/null || echo 0)" "$2" >> "$forge/check-runs-queries"
             dir="$forge/commit-ci/$sha"
-            jq -c --arg sha "$sha" \
-                '{total_count: .total_count, check_runs: [.jobs[] | {id, name, status, conclusion, head_sha: $sha}]}' \
-                "$(staged_answer "$dir" checks "$(staged_answer "$dir" jobs "$dir/jobs.json")")"
+            answer=$(staged_answer "$dir" checks "$(staged_answer "$dir" jobs "$dir/jobs.json")")
+            raw=$(python3 - "$sha" "$2" "$answer" <<'PYCHECKS'
+import json, sys, urllib.parse
+sha, endpoint, path = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, encoding="utf-8") as handle:
+    data = json.load(handle)
+query = urllib.parse.parse_qs(urllib.parse.urlsplit(endpoint).query)
+check_name = query.get("check_name", [None])[0]
+per_page = int(query.get("per_page", ["30"])[0])
+page = int(query.get("page", ["1"])[0])
+jobs = [
+    {
+        "id": job.get("id"),
+        "name": job.get("name"),
+        "status": job.get("status"),
+        "conclusion": job.get("conclusion"),
+        "head_sha": sha,
+    }
+    for job in data.get("jobs", [])
+]
+if check_name is not None:
+    jobs = [job for job in jobs if job.get("name") == check_name]
+    total = len(jobs)
+else:
+    total = data.get("total_count", len(jobs))
+start = max(page - 1, 0) * per_page
+print(json.dumps({"total_count": total, "check_runs": jobs[start:start + per_page]}))
+PYCHECKS
+)
+            jq_expr=""
+            previous=""
+            for arg in "$@"; do
+                if [ "$previous" = --jq ]; then jq_expr="$arg"; break; fi
+                previous=$arg
+            done
+            if [ -n "$jq_expr" ]; then
+                printf '%s\n' "$raw" | jq -c "$jq_expr"
+            else
+                printf '%s\n' "$raw"
+            fi
             exit
         fi
         if [ -f "$forge/stale-check-runs-pending" ]; then
@@ -1116,8 +1163,11 @@ PYVIEW
                 printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"completed","conclusion":"success"}]}\n' "$reported_head" ;;
         esac ;;
     "api repos/{owner}/{repo}/commits/"*"/status"*)
+        if [ -f "$forge/serve-base-checks" ]; then ci_read "${2%%\?*}"; fi
         printf '{"sha":"%s","total_count":0,"statuses":[]}\n' "$(head_sha)" ;;
-    "api repos/{owner}/{repo}/actions/runs"*) echo '{"total_count":0,"workflow_runs":[]}' ;;
+    "api repos/{owner}/{repo}/actions/runs"*)
+        if [ -f "$forge/serve-base-checks" ]; then ci_read "${2%%\?*}"; fi
+        echo '{"total_count":0,"workflow_runs":[]}' ;;
     "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
     "api --method") commit_ci_api "$@" ;;
     "run view") commit_ci_log "$@" ;;

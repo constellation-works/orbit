@@ -80,7 +80,8 @@ use crate::unit::statistics::SplitMix64;
 /// median absolute log error rises by at most `P50_ABS_ERROR_TOLERANCE`
 /// (0.06) or mean p50 pinball loss does not worsen, while keeping cohorts
 /// that degrade error without improving calibration withheld [ORB-35104].
-pub(super) const MODEL_VERSION: u32 = 26;
+/// Model 27 samples provider cost or, when absent, derived cost.
+pub(super) const MODEL_VERSION: u32 = 27;
 
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.
@@ -120,7 +121,7 @@ pub(super) struct Delivery {
     /// `None` when an invocation ran a model the token normalization does
     /// not cover.
     pub(super) tokens: Option<f64>,
-    /// `None` when an invocation recorded no valid provider cost.
+    /// `None` when an invocation has neither provider nor derived cost.
     pub(super) usd: Option<f64>,
 }
 
@@ -266,7 +267,7 @@ impl Resolved {
         !self.samples.is_empty() && self.token_samples.is_empty()
     }
 
-    /// No delivery in its history recorded a provider cost throughout.
+    /// No delivery in its history has cost for every invocation.
     pub(super) fn uncosted(&self) -> bool {
         !self.samples.is_empty() && self.cost_samples.is_empty()
     }
@@ -277,7 +278,7 @@ impl Resolved {
         self.token_samples.len()
     }
 
-    /// Measured provider-cost support in the resolved pool.
+    /// Provider or derived cost support in the resolved pool.
     pub(super) fn cost_sample_count(&self) -> usize {
         self.cost_samples.len()
     }

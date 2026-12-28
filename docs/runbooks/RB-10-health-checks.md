@@ -104,6 +104,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `host-labels` | This host's capability labels (`machine.labels` plus its OS) | Always `info`; when `machine.labels` is empty the row carries the remediation to declare it |
 | `host-shutdown` | Scheduled host shutdown or reboot mode and time (Linux logind `/run/systemd/shutdown/scheduled`) | `warning` inside the 180-minute hold window (unattended admissions pause); `ok` with no schedule or past 180 minutes (still naming the time). See [scheduled shutdown](./RB-42-host-shutdown-and-pressure.md#scheduled-host-shutdown-or-reboot). |
 | `env-pass` | Operator-added `execution.env.pass` names and crew `env` sources missing from the judged environment (names only, never values) | `warning` naming unset variables and excluded crews; a second `env-pass-unverified` `warning` row for sources this process cannot check; `ok` otherwise. Export in a login shell or service, add to `~/.orbit/clock.env` (mode 600), or drop from `pass` ([details](#env-pass-and-claude-worker-token)). |
+| `env-pass-dropped` | Provider credentials the global `execution.env.pass` lists and this workspace's config file leaves out (names only, never values) | `ok` when no routed crew loses one; `warning` naming the crews, variables, config file and key to set; `skipped` when crew routing cannot be resolved. Add the name to the workspace's `pass`, or list the provider in `execution.env.login_auth` ([details](#env-pass-dropped)). |
 | `claude-worker-token` | macOS Claude worker credentials in `execution.env.pass`, crew `env`, and `~/.orbit/clock.env` (names only, never values) | `skipped` off macOS or without a routed `claude` crew; `warning` naming missing or mismatched credentials; `ok` otherwise. Add to `pass` and `clock.env` (mode 600); see [details](#env-pass-and-claude-worker-token). |
 | `validation-env` | Required-validation PATH source, login-shell probe/fallback, `python3`/`git`/`make` shadowing, and agent-lane differences (including `cargo`) | `skipped` when `workflow.required_validation_commands` is empty; `warning` on probe/preflight/fallback, shadowing or lane mismatch; `ok` otherwise. Fix shell startup or `workflow.validation_env` ([details](#validation-env)). |
 | `mid-run-steering` | Resolved `workflow.mid_run_steering.enabled` and `max_rounds` ([mid-run steering](../config/24-workflow-budgets-and-pilot.md#deliver-operator-comments-mid-run)) | Always `ok`, reporting the current values (including default off). Enable with `orbit config set workflow.mid_run_steering.enabled true`. |
@@ -111,7 +112,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
 | `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor`. |
-| `plugin-files` | Enabled plugins whose grant records no digest of their files, and programs outside a plugin's folder that changed since they were granted; these plugins keep running | `skipped` when no plugin is installed or inside an agent sandbox; `ok` when everything matches; `warning` naming each plugin. If you made or expected the change, run `orbit plugin enable <name>`, then rerun `orbit doctor`. |
+| `plugin-files` | Enabled plugins whose grant records no digest of their files, and programs outside a plugin's folder that changed since they were granted or cannot be read; these plugins keep running | `skipped` when no plugin is installed or inside an agent sandbox; `ok` when everything matches; `warning` naming each plugin. If you made or expected the change, run `orbit plugin enable <name>`, then rerun `orbit doctor`. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
 | `browser-kit`, `browser-kit-libraries`, `browser-kit-node`, `browser-kit-backlog` | Host headless browser kit, Linux Chromium libraries, `node` on login-shell and scheduler PATH, and waiting `ui` backlog tasks | `info` when no kit is installed; `ok` when kit, libraries and `node` resolve; `warning` on kit/library/`node` issues or blocked `ui` tasks. Run `orbit config browser-kit install` ([details](#browser-kit-checks)). |
@@ -206,6 +207,14 @@ Advisory `review.before_landing_hosts` entries (naming this owner or repeating w
 - **Unverified sources.** A process inside an agent sandbox, such as a resident cycle, cannot read the service environment or `clock.env`, so its own miss is evidence about that process only. A name or crew source it cannot check, and a service whose live environment or `clock.env` is unreadable, appears in a separate `env-pass-unverified` row (`warning`, names only, prefixed `unverified, not known absent`), never as absent. A source verified absent for its launch environment stays in the `env-pass` warning. `orbit attention` carries both rows by check name; confirm an unverified one with `orbit doctor --check env-pass` from the owner's login shell.
 - **Manual starts.** CLI, dashboard and MCP jobs on the owner use non-empty process values first, then admitted defaults from `~/.orbit/clock.env`. A name supplied by either source does not warn or appear as unset on the run. A separate crew process check can still flag a source missing from the shell.
 - **Timer starts:** clock-started runs read `clock.env` and do not warn for those names. Both `ok` and `warning` rows name the judged environment.
+
+#### `env-pass-dropped`
+
+A workspace config file never inherits the global `pass` list, so a credential set and listed for the host can still reach no agent of one workspace. The CLI then falls back to whatever login it saved, and an expired one fails the run as `provider_unavailable`.
+
+`env-pass-dropped` warns on Linux and macOS when a routed crew uses the provider of a dropped name. It does not warn for a provider in the effective `execution.env.login_auth`, or a crew whose `env` supplies its own credential. See [the config reference](../config/10-execution.md#when-a-workspace-file-drops-a-provider-credential) for the names it checks and the fix.
+
+#### `claude-worker-token`
 
 On macOS, `claude-worker-token` checks routed `claude` crews. Shared-login crews need `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`) in effective `execution.env.pass`. When the sweep clock is installed, `~/.orbit/clock.env` must hold one that `pass` admits (`clock.env` holding only an omitted name warns as a mismatch).
 
@@ -323,7 +332,7 @@ Two cases refuse before either config file is changed or backed up:
 
 To clear an after-landing refusal:
 
-1. Set the consumer state with `orbit auto-task toggle delivery-code-review on` or `off`.
+1. Set the consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Delete `operation.review_policy` from the file manually, then rerun `orbit doctor --fix-retired-config-keys`.
 
@@ -564,7 +573,7 @@ Point uptime monitoring at `/healthz?detailed=true`.
 
 ## Check the host clock
 
-Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit routine init --install-clock`. Check the native clock unit separately from routine due state:
+Routines are Orbit's scheduling surface; install or refresh the OS sweep clock with `orbit clock install`. Check the native clock unit separately from routine due state:
 
 ```sh
 orbit clock status
@@ -620,7 +629,7 @@ A successful `orbit clock tick --json` has the same values as `timing`, in milli
 | `ok` | Unit invokes this binary (canonical path and version match), Linux `orbit-sweep.timer` is enabled and active, or macOS `com.orbit.sweep` is loaded with a fresh sweep log | None |
 | `warning` | Different path with matching `--version`, missing/unrunnable program, stale `orbit sweep` alias, inspection error, disabled/inactive Linux timer, unloaded macOS agent, missing/stale `~/.orbit/logs/sweep.log`, or ticks waiting behind another live binary generation | Run `orbit clock enable` for an unarmed/paused/stale-log clock, or `orbit clock repair` for unit drift |
 | `ERROR` | Unit's program reports a different version (row names unit, both paths and both versions), or upgrade admission refused ticks while breaking-migration processes live | Run `orbit clock repair` (or repoint the package-manager binary), or let blocking Orbit processes finish |
-| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit routine init --install-clock` when needed |
+| `skipped` | No `launchd` plist or `systemd` user service is installed | Install with `orbit clock install` when needed |
 
 On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval plus the 300-second tick deadline. While log rotation briefly removes the active file, doctor accepts the newest rotated archive within that window. No prior log or a stale archive still warns.
 
@@ -630,7 +639,7 @@ On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval 
 
 `orbit clock repair` rewrites a unit whose program path, invocation or recovery settings drifted to this binary and re-registers it with `launchd` or `systemd`. It leaves an already-matching unit untouched, never resumes a paused clock (use `orbit clock enable` for that), and exits nonzero if the manager refuses to reload.
 
-A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock pause` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
+A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock disable` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
@@ -646,7 +655,7 @@ A healthy enabled Linux clock has an active timer with a finite next trigger. An
 1. Read the printed diagnostic, then run `orbit clock enable`. It rewrites stale unit files, restarts the timer even if enabled, resumes a paused clock, and verifies schedulability (`orbit clock repair` never resumes).
 2. If post-activation verification fails, inspect the `systemctl --user status` and `journalctl --user` commands named in the error instead of repeating `enable`.
 
-If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock pause` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
+If a disabled systemd timer is still active, `orbit clock status` reports `unhealthy` with `running: true` and its next trigger, and the dashboard offers **Pause clock**. Run `orbit clock disable` (which verifies an inactive timer with no future trigger, failing if ambiguous or unavailable), or `orbit clock enable` to re-arm it.
 
 ### Fix an unhealthy clock on macOS (`launchd`) and stuck routines
 
@@ -655,7 +664,7 @@ On macOS, `launchd` keeps reporting a loaded agent long after its program breaks
 - the plist's program fails the 3-second version probe (with process-group cleanup);
 - `launchctl print gui/<uid>/com.orbit.sweep` shows a nonzero `last exit code` or `penalty box` under `properties`, or cannot be read.
 
-Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock pause` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
+Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock disable` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
 
 Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records each missed past-grace slot as a skipped fire ([why a slot was skipped](#why-a-routine-slot-was-skipped)). `routine-freshness` warns past 3× an enabled routine's interval.
 

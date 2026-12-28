@@ -5,9 +5,9 @@ Registered hosts route federated MCP, pull drains and replica worktree GC. Reach
 Usage: orbit host [OPTIONS] <COMMAND>
 
 Commands:
-  add      Register a remote host, reading its identity from the host over SSH
   list     List this host and every registered host with live reachability, version and protocol
   show     Show one host and what on this machine routes to it
+  add      Register a remote host, reading its identity from the host over SSH
   rename   Rename a registered host
   offline  Mark a registered host as intentionally offline
   online   Clear a registered host's offline acknowledgement

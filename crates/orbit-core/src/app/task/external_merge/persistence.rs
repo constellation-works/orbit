@@ -161,16 +161,27 @@ fn write_settlement_as_checked(
             let observed;
             // A manually linked delivery passes the same independent gates:
             // the link names the delivery, it never stands for its review.
+            // So does a pull request a requeue preserved: its run stopped
+            // before it saw the required checks pass [ORB-42822].
+            let requeued = candidate.backlog_delivery.is_some();
             let pre_merge = if candidate.interrupted_completion
+                || requeued
                 || landing.replacement.is_some()
                 || landing.manual_link.is_some()
             {
+                // The sweep carries the indexed envelope of a backlog task. Its
+                // review certificate binds the description it leaves out.
+                let task = task::get_task(rt.stored(), &candidate.task.id)?;
                 observed = super::interrupted::merged_landing_evidence(
                     rt,
-                    &candidate.task,
+                    &task,
                     &landing.merged,
                     landing.replacement.as_ref(),
-                    &super::interrupted::approve_action(&candidate.task.id),
+                    &if requeued {
+                        super::interrupted::leave_backlog_action(&candidate.task.id)
+                    } else {
+                        super::interrupted::approve_action(&candidate.task.id)
+                    },
                 )
                 .map_err(|error| {
                     classify_merged_refusal(&candidate.task.id, &landing.merged, error)
@@ -454,10 +465,8 @@ fn write_external_merge_settlement_checked(
                 ),
             ));
         }
-        if (task.status != TaskStatus::Backlog
-            || matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_))))
-            && task.updated_at != observed.updated_at
-        {
+        // The evidence was read without the lock, for this version only.
+        if task.updated_at != observed.updated_at {
             return Err(refusal::refused(
                 id,
                 "the task changed after the merge was matched",
@@ -504,7 +513,10 @@ fn write_external_merge_settlement_checked(
                     None => false,
                 },
                 Some(BacklogDelivery::FailureHandoff(_)) => {
-                    delivery_target_branch(rt.stored(), &task) == landing.base_branch
+                    let handoff = delivery.and_then(|d| d.handoff.as_ref());
+                    handoff.is_some()
+                        && task::handoff_receipt(rt, &task)?.as_ref() == handoff
+                        && delivery_target_branch(rt.stored(), &task) == landing.base_branch
                 }
                 None => false,
             };

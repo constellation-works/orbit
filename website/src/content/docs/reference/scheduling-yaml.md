@@ -22,12 +22,12 @@ A name uses lowercase letters, digits, `-` and `_`, starting with a letter or di
 `enabled: false` keeps the file and its history. From the CLI:
 
 ```bash
-orbit auto-task toggle <name> off   # disable an auto-task; on enables it
+orbit auto-task disable <name>   # `enable` turns it back on
 orbit routine disable <name>        # disable a routine; enable reverses it
 orbit routine pause <name>          # this machine only, not in the file; resume clears it
 ```
 
-`orbit workspace init` seeds the shipped definitions. The `worktree-gc` and `task-pilot` routines start enabled, and the rest start disabled, including the `host-health` auto-task. A seeded routine is named `<stem>-<workspace>`; `orbit routine list` prints the names. `orbit workspace sync` refreshes a seeded file without turning a routine on. It does turn off a `host-health` auto-task that no operator has configured; `orbit auto-task toggle host-health on` turns it on and keeps it on.
+`orbit workspace init` seeds the shipped definitions. The `worktree-gc` and `task-pilot` routines start enabled, and the rest start disabled, including the `host-health` auto-task. A seeded routine is named `<stem>-<workspace>`; `orbit routine list` prints the names. `orbit workspace sync` refreshes a seeded file without turning a routine on. It does turn off a `host-health` auto-task that no operator has configured; `orbit auto-task enable host-health` turns it on and keeps it on.
 
 A replica checkout schedules only a cron routine whose target is the worktree-GC or store-GC job. A delivery, state or condition trigger stays with the owner, even on those jobs.
 
@@ -175,7 +175,7 @@ dedupe: skip_if_open
 Each subject is armed or fired. An armed subject fires when `when` has stayed true for `for_minutes`. A fired subject stays fired until `rearm` is true. A value that cannot be read, such as a `tasks['<ID>']` that does not exist, is unknown, not false: it never fires, never re-arms and restarts the hold.
 
 - **Once.** A fire is recorded before its task or run is created, so a crash or a second clock cannot file it twice.
-- **Enabling.** Enabling, or changing `when`, `rearm`, `for_minutes`, `scope`, the template or the job, marks subjects that are already true as fired without firing them, unless `on_enable: fire_existing`. An auto-task that would match more than `max_matches` subjects is refused; `orbit auto-task toggle <name> on --dry-run` shows the count. Such a routine stalls as `too_many_matches`.
+- **Enabling.** Enabling, or changing `when`, `rearm`, `for_minutes`, `scope`, the template or the job, marks subjects that are already true as fired without firing them, unless `on_enable: fire_existing`. An auto-task that would match more than `max_matches` subjects is refused; `orbit auto-task enable <name> --dry-run` shows the count. Such a routine stalls as `too_many_matches`.
 - **Caps.** A fire past an hourly or daily cap, or inside a subject's cooldown, waits and fires when the cap allows.
 - **Stalls.** A definition stalls as `oscillating` when a subject has fired three times in an hour, as `match_storm` when one pass finds more than `max_matches` new matches, and as `loop_suspected` when a fire's subject is itself at chain depth 5. A stalled definition fires nothing until you run `orbit automation clear-stall <name> --reason <text>`.
 - **Dedupe.** A condition auto-task with `skip_if_open` waits while a task it filed is open, then files.

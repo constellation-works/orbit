@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
-use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
+use super::mutation::{
+    ensure_all_tasks_no_diff_expected, repaired_quota_failure, resolve_pr_number,
+};
 use super::observation::Observation;
 use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
@@ -173,7 +175,9 @@ where
                 hold_check: hold_check.as_ref(),
                 exact_review_required: exact_review_required || resuming_unsent_merge,
             },
-        )? {
+        )
+        .map_err(|error| repaired_quota_failure(host, input, error))?
+        {
             Delivery::Held(hold) => {
                 record_completion_hold(host, &task_ids, &hold)?;
                 return held_without_merge(

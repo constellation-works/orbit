@@ -1724,7 +1724,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
                     ] {
                         assert!(message.contains(part), "{body}");
                     }
-                    for part in ["--window", "orbit agents", "orbit_agents_", "orbit.agents."] {
+                    for part in ["--window", "orbit agent ", "orbit_agents_", "orbit.agents."] {
                         assert!(!message.contains(part), "{body}");
                     }
                 }

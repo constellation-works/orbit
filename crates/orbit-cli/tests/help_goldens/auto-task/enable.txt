@@ -1,0 +1,17 @@
+Enable a definition
+
+Usage: orbit auto-task enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Definition name
+
+Options:
+      --dry-run  For a condition definition: preview the effect without enabling it
+  -h, --help     Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

@@ -357,7 +357,7 @@ fn task_list_all_refusal_names_status_omission_and_search() {
 /// refusal of `query` (the `orbit.search` name) and of the `q` shorthand names
 /// `view: "bounded"` with `workspace` and `search`, plus `orbit.search` for
 /// full-text search, instead of listing the valid fields; `q` is not suggested
-/// as `query`. A default `search` still lists, and an unrelated unknown field
+/// as `query`. The bounded search route works, and an unrelated unknown field
 /// keeps the generic refusal with no `query` hint.
 #[test]
 fn task_list_query_refusal_names_search_and_orbit_search() {
@@ -414,7 +414,12 @@ fn task_list_query_refusal_names_search_and_orbit_search() {
         &[
             "orbit.task.list",
             "--input",
-            &json!({"search": "foo"}).to_string(),
+            &json!({
+                "view": "bounded",
+                "workspace": "task-list-query-hint",
+                "search": "foo"
+            })
+            .to_string(),
         ],
     );
 
@@ -1611,4 +1616,87 @@ fn automation_explain_task_id_suggests_subject() {
             "{tool} must keep suggesting '{suggestion}' for `task_id`: {message}"
         );
     }
+}
+
+/// `orbit.attention` accepts `workspace` as a string or array filter and
+/// routes both through `RuntimeNeed::HostReadOnly`, never failing at
+/// `SelectedWorkspace` bootstrap or treating a string filter differently.
+#[test]
+fn orbit_attention_string_workspace_routes_through_host_read_only() {
+    let root = tempfile::tempdir_in(non_workspace_parent()).expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    std::fs::create_dir_all(&elsewhere).expect("fixture elsewhere");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "attention-ws"])
+        .assert()
+        .success();
+
+    for (dir, selector) in [
+        (&work, "missing-remote"),
+        (&work, "attention-ws"),
+        (&elsewhere, "missing-remote"),
+    ] {
+        let string_out = orbit_command(dir, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args([
+                "tool",
+                "run",
+                "orbit.attention",
+                "--input",
+                &json!({"workspace": selector}).to_string(),
+            ])
+            .output()
+            .expect("run orbit.attention with string workspace");
+        let array_out = orbit_command(dir, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args([
+                "tool",
+                "run",
+                "orbit.attention",
+                "--input",
+                &json!({"workspace": [selector]}).to_string(),
+            ])
+            .output()
+            .expect("run orbit.attention with array workspace");
+
+        assert_eq!(
+            string_out.status.code(),
+            array_out.status.code(),
+            "string and array workspace filters must exit identically for {selector} in {}\nstring stderr: {}\narray stderr: {}",
+            dir.display(),
+            String::from_utf8_lossy(&string_out.stderr),
+            String::from_utf8_lossy(&array_out.stderr),
+        );
+        if string_out.status.success() {
+            let mut string_json: Value =
+                serde_json::from_slice(&string_out.stdout).expect("string workspace JSON");
+            let mut array_json: Value =
+                serde_json::from_slice(&array_out.stdout).expect("array workspace JSON");
+            for field in ["generated_at", "cursor"] {
+                string_json.as_object_mut().expect("object").remove(field);
+                array_json.as_object_mut().expect("object").remove(field);
+            }
+            assert_eq!(
+                string_json,
+                array_json,
+                "string and array workspace filters must route identically for {selector} in {}",
+                dir.display(),
+            );
+        } else {
+            assert_eq!(
+                string_out.stderr,
+                array_out.stderr,
+                "string and array workspace filters must report the same refusal for {selector} in {}",
+                dir.display(),
+            );
+        }
+    }
+    assert!(
+        !elsewhere.join(".orbit").exists(),
+        "HostReadOnly attention run must not initialize an unregistered cwd"
+    );
 }

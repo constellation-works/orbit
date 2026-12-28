@@ -173,9 +173,9 @@ impl OrbitError {
             // [ORB-15088] Retryable, unlike `internal_error`: a pull follower
             // retries an owner read that lost only to a lock-wait deadline and
             // never mistakes it for a failure of its candidate.
-            OrbitError::FileLockTimeout(_) | OrbitError::SqliteContention(_) => {
-                LOCK_BUSY_ERROR_CODE
-            }
+            OrbitError::FileLockTimeout(_)
+            | OrbitError::SqliteContention(_)
+            | OrbitError::StorageLockBusy { .. } => LOCK_BUSY_ERROR_CODE,
             OrbitError::WorkspaceError(_) => "workspace_error",
             OrbitError::WorkspaceRebindHostStoreRequired { .. } => {
                 "workspace_rebind_host_store_required"
@@ -183,7 +183,6 @@ impl OrbitError {
             OrbitError::Io(_) => "io_error",
             OrbitError::Migration(_) => "migration_failed",
             OrbitError::StorageAccessDenied { .. } => "storage_access_denied",
-            OrbitError::StorageLockBusy { layer, .. } => layer.error_code(),
             OrbitError::CallbackWorkspaceOutsideSandbox(_) => "callback_workspace_outside_sandbox",
             OrbitError::WorkerContainmentUnavailable { .. } => "worker_containment_unavailable",
             OrbitError::TmpGcActiveRuns { .. } => "tmp_gc_active_runs",
@@ -510,6 +509,7 @@ impl OrbitError {
                 message: message.into(),
                 did_you_mean,
                 unknown_config_key: false,
+                unknown_crew: None,
             }
         }
     }
@@ -909,8 +909,9 @@ impl OrbitError {
 /// `database table is locked`, which a store error quotes; the text of a
 /// `SQLITE_BUSY` that carried no message (`The database file is locked`);
 /// the `code=DatabaseBusy` / `code=DatabaseLocked` markers a store error's
-/// detail carries; or the display of [`OrbitError::SqliteContention`] or
-/// [`OrbitError::FileLockTimeout`].
+/// detail carries; or the display of [`OrbitError::SqliteContention`],
+/// [`OrbitError::FileLockTimeout`] (bare or prefixed), or a saturated SQLite
+/// reader pool (`database readers stayed busy`).
 ///
 /// The one place such text is recognised, so the patterns change together
 /// with the displays they match.
@@ -924,8 +925,11 @@ pub fn is_lock_busy_message(message: &str) -> bool {
         || message.contains("code=databaselocked")
         // `OrbitError::SqliteContention`.
         || message.contains("remained locked during")
-        // `FileLockTimeout`: "timed out after {ms}ms acquiring {label} lock '{path}'".
-        || (message.starts_with("timed out after ")
+        // `ReadPool::readers_busy`.
+        || message.contains("database readers stayed busy")
+        // `FileLockTimeout`: "timed out after {ms}ms acquiring {label} lock '{path}'",
+        // bare or wrapped with a layer prefix such as "store error: ".
+        || (message.contains("timed out after ")
             && message.contains("ms acquiring ")
             && message.contains(" lock '"))
 }

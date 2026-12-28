@@ -198,8 +198,8 @@ Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
 unknown settings; delete them from `config.toml`.
 
 ```bash
-orbit log tail -n 120
-orbit log tail --level warn --since 1h
+orbit log -n 120
+orbit log --level warn --since 1h
 ```
 
 For a host-level incident, see

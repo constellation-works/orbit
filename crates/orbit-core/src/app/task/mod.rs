@@ -267,7 +267,7 @@ pub(crate) use handoff_claim::{
 };
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
-    authoritative_recovery_outcome, effective_actor_label,
+    authoritative_recovery_outcome, effective_actor_label, require_person_writer,
 };
 pub(crate) use helpers::{
     authored_role_value, build_task_comments, crew_assigned_history, describe_optional_field_value,
@@ -430,7 +430,7 @@ pub(crate) use records::{
     record_deferred_branch_observation, verify_worker_claim, worker_claim_steering,
 };
 pub(crate) use requeue::{
-    CandidateRequeue, authenticate_published_backlog_return,
+    CandidateRequeue, HandoffReceipt, authenticate_published_backlog_return,
     authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
     is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
     rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,

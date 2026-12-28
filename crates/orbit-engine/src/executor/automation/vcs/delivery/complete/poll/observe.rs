@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use super::context::PollContext;
-use super::red_base_watch::RedBaseHold;
+use super::red_base_watch::{HoldPoll, RedBaseHold};
 use super::state::{DispatchFlow, ObserveFlow, ObservedPoll, PollDriver, RecoveryFlow};
 use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{CompletionPollWait, HostEnvironment, Recovery, ReviewGate, RunLifecycle};
@@ -29,6 +29,7 @@ use crate::executor::automation::vcs::delivery::gate::{
 };
 use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollObservation;
 use crate::executor::automation::vcs::delivery::workflow_failure;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::StatusQuery;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{
@@ -84,7 +85,16 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
-        self.budget.sleep_unless_changed(seen);
+        let limit_ms = if base_red_reason.is_some() {
+            self.checks
+                .red_base_hold
+                .as_ref()
+                .map(|hold| now_ms().map(|now| hold.reread_at_ms().saturating_sub(now)))
+                .transpose()?
+        } else {
+            None
+        };
+        self.budget.sleep_unless_changed(seen, limit_ms);
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
@@ -164,7 +174,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 head_sha,
                 base_branch,
             },
-            &mut || self.budget.sleep_unless_changed(seen),
+            &mut || self.budget.sleep_unless_changed(seen, None),
         )?;
         if self.merge.operator_merge_pending {
             self.checks.pending_check_wait = None;
@@ -555,26 +565,47 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 self.wait_for_pending_checks(&status, Some(&seen))?;
                 continue;
             }
-            let status = self.read_poll_status()?;
-            if self.merge.operator_merge_pending
-                && !matches!(
-                    classify_pr_state(&status),
-                    PrMergeState::Merged | PrMergeState::Closed | PrMergeState::Contradictory(_)
-                )
-            {
-                self.pin
-                    .ensure_pinned_candidate(&status, self.scope.pr_number)?;
-                self.wait_for_next_poll(None)?;
-                continue;
-            }
-            // Look before the full read, so the evidence is never older than
-            // the sight a later poll compares with.
-            let sight = self.red_base_sight(&status);
-            if let Some((reason, seen)) = self.unchanged_red_base(&status, sight.as_ref())? {
-                self.wait_unless_changed(Some(&reason), Some(&seen))?;
-                continue;
-            }
-            self.checks.red_base_hold = None;
+            let (status, sight) = match self.poll_red_base_hold()? {
+                HoldPoll::Unchanged { reason, seen } => {
+                    self.wait_unless_changed(Some(&reason), Some(&seen))?;
+                    continue;
+                }
+                HoldPoll::ReadFull { status, sight } => {
+                    self.checks.red_base_hold = None;
+                    let status = match status {
+                        Some(status) => *status,
+                        None => self.read_poll_status()?,
+                    };
+                    (status, sight)
+                }
+                HoldPoll::Inactive => {
+                    let status = self.read_poll_status()?;
+                    if self.merge.operator_merge_pending
+                        && !matches!(
+                            classify_pr_state(&status),
+                            PrMergeState::Merged
+                                | PrMergeState::Closed
+                                | PrMergeState::Contradictory(_)
+                        )
+                    {
+                        self.pin
+                            .ensure_pinned_candidate(&status, self.scope.pr_number)?;
+                        self.wait_for_next_poll(None)?;
+                        continue;
+                    }
+                    // Look before the full read, so the evidence is never older
+                    // than the sight a later poll compares with.
+                    let sight = self.red_base_sight(&status);
+                    if let Some((reason, seen)) =
+                        self.unchanged_red_base(&status, sight.as_ref())?
+                    {
+                        self.wait_unless_changed(Some(&reason), Some(&seen))?;
+                        continue;
+                    }
+                    self.checks.red_base_hold = None;
+                    (status, sight)
+                }
+            };
             let mut observed = match self.observe_poll(status)? {
                 ObserveFlow::ContinuePoll => continue,
                 ObserveFlow::Ready(observed) => *observed,
@@ -597,6 +628,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     .pending_check_target(&observed.status, &owed)
             })
             .flatten();
+            let hold_observation = sight.as_ref().map(|sight| {
+                PendingPollObservation::from_status(&observed.status, Some(sight.tip.clone()), &[])
+            });
             match self.dispatch_state(observed)? {
                 DispatchFlow::ContinuePoll => {
                     self.checks.pending_check_wait = None;
@@ -613,7 +647,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     self.checks.pending_check_wait = None;
                     self.checks.red_base_hold = base_red_reason
                         .clone()
-                        .map(|reason| RedBaseHold::new(reason, sight))
+                        .map(|reason| RedBaseHold::new(reason, sight, hold_observation))
                         .transpose()?;
                     self.wait_for_next_poll(base_red_reason.as_deref())?;
                 }

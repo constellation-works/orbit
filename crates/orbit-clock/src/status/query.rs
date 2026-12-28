@@ -60,7 +60,11 @@ pub(crate) fn clock_status_with(
                 if disabled_running {
                     (
                         schedulable,
-                        Some("systemd timer is disabled but still active; run `orbit clock pause` to stop scheduled sweeps".to_string()),
+                        Some(
+                            "systemd timer is disabled but still active; run `orbit clock disable` \
+                             to stop scheduled sweeps"
+                                .to_string(),
+                        ),
                     )
                 } else if !enabled {
                     (false, None)

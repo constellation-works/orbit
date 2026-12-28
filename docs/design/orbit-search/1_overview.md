@@ -5,7 +5,7 @@ title: "Task Search — Overview"
 id: DS-05
 owner: codex
 created_date: 2026-05-09
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped
@@ -66,7 +66,11 @@ chunks per requested result; partial matches beyond that window are not offered
 when filters reject the window. Frictions retain case-insensitive substring
 matching, requiring adjacent words. Empty multi-word results and partial results carry one short
 next-step sentence in `notes`; the full matching rules live in the orbit skill's search reference
-([ORB-26665] moved them out of the note).
+([ORB-26665] moved them out of the note). An empty multi-word
+default search can carry the default-status-filter hint ahead of that sentence.
+The hint is given when the request widened to every status would match at the
+same `limit` and `offset`, so the task probe keeps the requested limit: it sizes
+the OR window.
 Federation interleaves per-workspace rankings and attributes each hit.
 The `decision` kind does not use this index. It scans closed decision-request
 projections, newest first, and matches answered requests by default ([ORB-30030]).

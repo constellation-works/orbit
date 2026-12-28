@@ -200,9 +200,10 @@ pub(super) fn workspace_search(
                 task: Some(task_hidden_statuses().to_vec()),
                 ..SearchStatusFilters::default()
             };
+            // Keep the requested limit: it sizes the partial-match scan, so
+            // a smaller probe would miss hits `all` returns.
             let hidden_ctx = BranchContext {
                 status_filters: &hidden_task_filters,
-                limit: 1,
                 ..branch_context
             };
             if !super::candidate::task_branch(rt.stored(), hidden_ctx)?.is_empty() {
@@ -213,7 +214,7 @@ pub(super) fn workspace_search(
             && params.kind.includes_frictions()
             && !has_path
             && !listing
-            && super::friction::friction_has_hidden_match(rt.stored(), branch_context, scope)?
+            && super::friction::friction_widened_page_has_match(rt.stored(), branch_context, scope)?
         {
             hidden_defaults.push("open frictions only");
         }

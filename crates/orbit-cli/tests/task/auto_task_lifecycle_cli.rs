@@ -345,7 +345,7 @@ fn auto_task_restore_manifest_failure_leaves_no_definition_and_allows_retry() {
     let original = fs::read(&path).unwrap();
     operator_json(
         &fixture,
-        &["auto-task", "delete", "friction-curation", "--json"],
+        &["auto-task", "remove", "friction-curation", "--json"],
     );
     let manifest = path.parent().unwrap().join(".orbit-managed-assets.json");
     let saved_manifest = fs::read(&manifest).unwrap();
@@ -1434,7 +1434,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 /// A review task that closed without accepted coverage once left its consumer
 /// `admitted` forever: reset and recover refused it as executing and nothing
 /// reported it. Its task being terminal is what makes it not executing.
-fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
+fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() -> bool {
     use chrono::Utc;
     use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
@@ -1541,6 +1541,12 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         !doctor_row()["message"].as_str().unwrap().contains("wedged"),
         "an open action is not wedged"
     );
+
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_lifecycle_cli::retired_coverage_and_closed_actions",
+    ) {
+        return false;
+    }
 
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "rejected", "--force", "--json",
@@ -1718,6 +1724,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         history.len() + 1
     );
     assert!(git(&fixture, &["for-each-ref", "--format=%(refname)", &pin]).is_empty());
+    true
 }
 
 /// The auto-task defaults seeded into every workspace stay inert, declare a
@@ -2059,15 +2066,19 @@ fn retired_coverage_and_closed_actions() {
     for (name, check) in [
         (
             "auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage",
-            auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage as fn(),
+            (|| {
+                auto_task_add_and_schedule_update_reject_retired_integrated_qa_coverage();
+                true
+            }) as fn() -> bool,
         ),
         (
             "auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled",
-            auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled as fn(),
+            auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled as fn() -> bool,
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
-        check();
-        orbit_common::test_env::record_scenario_pass(name);
+        if check() {
+            orbit_common::test_env::record_scenario_pass(name);
+        }
     }
 }

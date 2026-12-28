@@ -14,7 +14,7 @@ use super::{PUBLISHED_OWNER_REQUEUED_EVENT, PreservedPublication, PublishedResum
 use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::read_run_state;
-use crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws;
+use crate::app::run::resume::source_repair::adoption::task_matches_preserved_publication;
 use crate::app::run::resume::source_repair::newest_delivery;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
 use crate::app::run::resume::source_repair::*;
@@ -111,6 +111,17 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
     run: &JobRun,
     observational: bool,
 ) -> Result<Option<String>, OrbitError> {
+    Ok(footprint_held_adoption(rt, run, observational)?.map(|binding| binding.source_run_id))
+}
+
+/// The authenticated adoption of a footprint-held resumed delivery that
+/// recorded no push or pull request of its own
+/// ([`footprint_held_adopted_source`]).
+pub(in crate::app::run::resume::source_repair) fn footprint_held_adoption(
+    rt: &Host,
+    run: &JobRun,
+    observational: bool,
+) -> Result<Option<SourceRepairBinding>, OrbitError> {
     if !footprint_held(run) {
         return Ok(None);
     }
@@ -126,8 +137,7 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
     Ok(
         read_owner_publication_binding_with(rt, &run.run_id, false, observational, None)
             .ok()
-            .flatten()
-            .map(|binding| binding.source_run_id),
+            .flatten(),
     )
 }
 
@@ -325,7 +335,7 @@ pub(crate) fn published_resume(
     // separate authorization window [ORB-36057].
     if record.schema_version != 1
         || record.failure_handoff
-        || !task_matches_before_crew_redraws(
+        || !task_matches_preserved_publication(
             &task::get_task(rt.stored(), &task.id)?,
             &entries,
             preserved_at,

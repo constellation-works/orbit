@@ -84,7 +84,7 @@ Fixture self-tests run only when one of their inputs changes:
 - `scripts/`, `.github/`, `Makefile`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml` and `clippy.toml`;
 - `.gitignore`, an input to `test-gitignore-bytecode.py`;
 - the root Cargo manifest and lockfile, and `.config/nextest.toml`;
-- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`;
+- `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml` and `crates/orbit-engine/src/executor/automation/vcs/`;
 - `install.sh`, `RELEASING.md`, and `docs/runbooks/RB-15-release.md`, an input to `test-release-promotion.py`;
 - `docs/standards/`;
 - `scripts/pilot-fixtures/`, `crates/orbit-core/assets/activities/task_pilot.yaml` and `docs/design/task-pilot/specs/instruction-core.md`;
@@ -100,7 +100,7 @@ The QA sweep inventory check still runs for crates-only changes, because it read
 
 #### Declared self-test inputs
 
-`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Every suite claims `scripts/*`, so a script change still runs all of them.
+`SELF_TEST_INPUTS` in `scripts/ci/self_test_inventory.py` declares, for each guarded `scripts/*/test-*` suite, the repository paths it reads as Bash `case` globs (`*` also matches `/`). A declaration covers the suite, its helpers and every script it runs against the checkout. Most suites claim `scripts/*`; `architecture/test-check-dependency-direction.py` declares its specific script inputs and the VCS directory tree instead.
 
 On a pull request, `--guards-core` passes the changed self-test inputs to `self_test_inventory.py --select`. It runs the self-tests whose declarations match at least one of them, and prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Every self-test runs when:
 
@@ -325,6 +325,8 @@ A budget entry for a file that is no longer measured fails, so a removed or reti
 - the user-interface design docs;
 - `docs/agents/dashboard-map.md`;
 - the website or the shipped skills.
+
+It takes JavaScript strings from the parser bundled with Node, through [dashboard-js-strings.cjs](../../scripts/docs/dashboard-js-strings.cjs). A missing `node` or a source that does not parse fails the guard.
 
 It reads removed, added and remaining labels by one rule. So a label the dashboard still renders elsewhere is not a removal, and one left only in a comment, a class list or a property name is.
 

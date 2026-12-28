@@ -249,6 +249,20 @@ pub fn file_view(runtime: &Base, scope: ConfigScope) -> Result<JsonValue, OrbitE
             "config file '{}': {reason}",
             redact_home_dir(&file.path.display().to_string())
         )),
+        OrbitError::InvalidInputDiagnostic {
+            message,
+            did_you_mean,
+            unknown_config_key,
+            unknown_crew,
+        } => OrbitError::InvalidInputDiagnostic {
+            message: format!(
+                "config file '{}': {message}",
+                redact_home_dir(&file.path.display().to_string())
+            ),
+            did_you_mean,
+            unknown_config_key,
+            unknown_crew,
+        },
         other => other,
     };
     let store = runtime

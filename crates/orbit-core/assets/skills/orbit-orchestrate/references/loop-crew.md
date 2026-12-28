@@ -8,7 +8,7 @@ reason for a deliberate exception. Do not silently remap tasks or undo an
 operator's crew change. Reuse existing authorization instead of asking again.
 
 To compare the implementer models behind candidate crews, use
-`orbit agents scorecard --role implementers` for model-and-effort scorecards, or
+`orbit agent scorecard --role implementers` for model-and-effort scorecards, or
 the dashboard Rank view (`GET /api/agents/rank`; see
 [model ranking](model-ranking.md)), which pools each model's crews and effort
 levels, awards tie bands only on a qualified board, and leaves sparse or

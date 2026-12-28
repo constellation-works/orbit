@@ -1,4 +1,4 @@
-//! `orbit log tail` — column-formatted reader for the unified JSONL tracing
+//! `orbit log` — column-formatted reader for the unified JSONL tracing
 //! feed at `~/.orbit/state/logs/orbit.jsonl` (or wherever `--path` /
 //! `ORBIT_LOG_PATH` points). Renders the v2-terminal-console mockup's four
 //! columns: timestamp, source, code, message. Designed for human eyes by
@@ -70,7 +70,7 @@ impl ExecuteCore for TailArgs {
             },
         )?
         else {
-            unreachable!("log tail returned an unrelated outcome");
+            unreachable!("log returned an unrelated outcome");
         };
         // A follow tail is unbounded, so its records cannot be collected into a
         // document before the first one is written. It is handed back as a
@@ -94,7 +94,7 @@ impl ExecuteCore for TailArgs {
                     let color = sink.color_allowed();
                     match run_tail(path, &args, &filters, color, writer, ready) {
                         Ok(()) => Ok(()),
-                        // The reader closing the pipe is how `orbit log tail -f |
+                        // The reader closing the pipe is how `orbit log -f |
                         // head` ends, not a failure to report (spec §5).
                         Err(err) if pipe::is_broken_pipe(&err) => Ok(()),
                         Err(err) => Err(io_to_orbit(err)),

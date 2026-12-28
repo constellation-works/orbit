@@ -1124,3 +1124,109 @@ fn default_status_filter_note_reports_hidden_matches_with_surface_hint() {
         "CLI note rewrite must not alter quoted query text: {quoted_note}"
     );
 }
+
+/// The hint must cover what `all: true` would return for the same request: a
+/// partial task hit ranked past a one-result scan, and a later friction page.
+#[test]
+fn default_status_filter_note_probes_the_requested_page() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args(&["--operator"]);
+
+    // Twenty untagged tasks outrank the tagged one, so it sits 21st among the
+    // partial chunks: inside a ten-result scan, outside a one-result scan.
+    for _ in 0..20 {
+        client.call_tool_ok(
+            "orbit_task_add",
+            json!({
+                "title": "rankalpha rankbeta", "description": "Unrelated fixture",
+                "complexity": "low", "model": "codex"
+            }),
+        );
+    }
+    let archived = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "rankalpha padding padding padding", "description": "Unrelated fixture",
+            "tags": ["ranked-probe"], "complexity": "low", "model": "codex"
+        }),
+    );
+    let archived_id = archived["id"].as_str().unwrap();
+    orbit_ok(
+        workspace
+            .cmd()
+            .args(["task", "update", archived_id, "--status", "archived"]),
+    );
+
+    let query = json!({
+        "kind": "task", "query": "rankalpha rankbeta rankgamma", "tag": ["ranked-probe"]
+    });
+    let mut widened = query.clone();
+    widened["all"] = json!(true);
+    let widened = client.call_tool_ok("orbit_search", widened);
+    assert_eq!(widened["results"][0]["id"], archived_id, "{widened}");
+    let found = client.call_tool_ok("orbit_search", query.clone());
+    assert_eq!(found["results"], json!([]));
+    assert!(
+        has_status_note(&found, "open tasks only"),
+        "task hint missing: {found}"
+    );
+    let mut explicit = query;
+    explicit["status"] = json!(["task:open"]);
+    let explicit = client.call_tool_ok("orbit_search", explicit);
+    assert!(!has_status_note(&explicit, "open tasks only"), "{explicit}");
+
+    // One open and one resolved record: the second page exists only when
+    // widened, while neither status subset alone reaches it.
+    let add = |client: &mut McpClient| {
+        client.call_tool_ok(
+            "orbit_friction",
+            json!({"action": "add", "body": "paged friction needle", "model": "codex"}),
+        )
+    };
+    add(&mut client);
+    let resolved = add(&mut client);
+    orbit_ok(
+        workspace
+            .cmd()
+            .args(["friction", "resolve", resolved["id"].as_str().unwrap()]),
+    );
+
+    let query = json!({
+        "kind": "friction", "query": "paged friction needle", "scope": "shared",
+        "limit": 1, "offset": 1
+    });
+    let mut widened = query.clone();
+    widened["all"] = json!(true);
+    let widened = client.call_tool_ok("orbit_search", widened);
+    assert_eq!(widened["results"].as_array().unwrap().len(), 1, "{widened}");
+    let found = client.call_tool_ok("orbit_search", query.clone());
+    assert_eq!(found["results"], json!([]));
+    assert!(
+        has_status_note(&found, "open frictions only"),
+        "friction hint missing: {found}"
+    );
+    let mut explicit = query.clone();
+    explicit["status"] = json!(["friction:open"]);
+    let explicit = client.call_tool_ok("orbit_search", explicit);
+    assert!(
+        !has_status_note(&explicit, "open frictions only"),
+        "{explicit}"
+    );
+    // Past the last widened page, widening would reveal nothing.
+    let mut past_end = query;
+    past_end["offset"] = json!(2);
+    let past_end = client.call_tool_ok("orbit_search", past_end);
+    assert!(
+        !has_status_note(&past_end, "open frictions only"),
+        "{past_end}"
+    );
+}
+
+fn has_status_note(response: &Value, hidden: &str) -> bool {
+    let expected = format!("default status filter ({hidden})");
+    response["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|note| note.as_str().unwrap().contains(&expected))
+}

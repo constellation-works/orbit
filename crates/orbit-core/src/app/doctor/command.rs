@@ -85,6 +85,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::many("env-pass", |probe| {
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
     }),
+    DoctorProbe::one("env-pass-dropped", |probe| {
+        super::dropped_credential::doctor_check_dropped_credentials(probe.runtime.base(), probe.env)
+    }),
     DoctorProbe::one("claude-worker-token", |probe| {
         super::worker_token::doctor_check_claude_worker_token(probe.runtime.base())
     }),
@@ -448,14 +451,14 @@ pub(super) fn check(
     }
 }
 
-/// `orbit auto-task toggle <name> off` as its call: the checked toggle,
+/// `orbit auto-task disable <name>` as its call: the checked toggle,
 /// bound to the definition being enabled now.
 pub(super) fn auto_task_off_call(
     runtime: &crate::runtime::Base,
     name: &str,
 ) -> Option<RemediationCall> {
     Some(RemediationCall {
-        command: format!("orbit auto-task toggle {name} off"),
+        command: format!("orbit auto-task disable {name}"),
         tool: "orbit.auto_task".to_string(),
         input: serde_json::json!({
             "action": "update",

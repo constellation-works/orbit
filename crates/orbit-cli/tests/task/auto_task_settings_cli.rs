@@ -283,7 +283,7 @@ fn bundled_auto_task_settings_stay_outside_the_body_and_survive_a_body_refresh()
     let dir = path.parent().unwrap().to_path_buf();
     let bundled = fs::read(&path).unwrap();
 
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
     fixture.json(&[
         "auto-task",
         "update",
@@ -956,7 +956,7 @@ fn stale_run_failure_contract_holds_job_step_and_automation_mints() {
     assert_eq!(tasks_for(&fixture, "unrelated-scan").len(), 2);
 
     set_deliveries(&fixture, "unrelated-scan", UNRELATED_TRIGGER);
-    fixture.json(&["auto-task", "toggle", "unrelated-scan", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "unrelated-scan", "--json"]);
     git(&fixture, &["checkout", "-b", "unrelated-delivery"]);
     commit_file(&fixture, "unrelated-baseline.txt", "baseline\n");
     crate::auto_task_lifecycle_cli::publish_origin_if_configured(&fixture);
@@ -1635,7 +1635,7 @@ fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
 
     // 1. Managed previous copy + settings-table overrides refreshes and keeps
     //    every operator setting on the upgraded body and next minted task.
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
     fixture.json(&[
         "auto-task",
         "update",
@@ -1907,7 +1907,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     let restore_command = forked["restore_command"].as_str().unwrap();
     assert_eq!(
         restore_command,
-        "orbit auto-task delete doc-duties && orbit auto-task restore doc-duties"
+        "orbit auto-task remove doc-duties && orbit auto-task restore doc-duties"
     );
 
     // A second edit of the already-forked definition stays silent.
@@ -1950,7 +1950,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
             .split_whitespace()
             .collect();
         let mut command = fixture.command(&args);
-        if args.get(1) == Some(&"delete") {
+        if args.get(1) == Some(&"remove") {
             command.env("ORBIT_OPERATOR", "1");
         }
         command.assert().success();
@@ -1981,7 +1981,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert!(
         text_fork.contains(
-            "orbit auto-task delete security-review && orbit auto-task restore security-review"
+            "orbit auto-task remove security-review && orbit auto-task restore security-review"
         ),
         "{text_fork}"
     );
@@ -2014,7 +2014,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert_eq!(
         tool_fork["forked"]["restore_command"],
-        "orbit auto-task delete code-review && orbit auto-task restore code-review"
+        "orbit auto-task remove code-review && orbit auto-task restore code-review"
     );
     let tool_second = auto_task_tool(
         &fixture,

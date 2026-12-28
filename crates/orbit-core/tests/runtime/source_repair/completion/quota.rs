@@ -12,15 +12,39 @@ use orbit_types::task::{
 use orbit_types::workflow::{
     DeliveryRefusal, JobTargetType, PR_COMPLETION_MUTATION_STARTED_EVENT,
     PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, REVIEW_GATE_ARTIFACT,
-    TASK_PR_PIPELINE_JOB,
+    SOURCE_REPAIR_KEY, SOURCE_REPAIR_RESERVED, TASK_PR_PIPELINE_JOB,
 };
 
 use super::*;
 
-fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
-    let (mut f, checkout) = fixture_with_auto_fix(exercise_dispatch);
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Log;
+
+    fn make_writer(&'a self) -> Log {
+        self.clone()
+    }
+}
+
+/// A published candidate whose forge answers quota probes from files, with the
+/// account key the local guard records reads under.
+fn quota_fixture(auto_fix: bool) -> (Fixture, PathBuf, String) {
+    let (mut f, checkout) = fixture_with_auto_fix(auto_fix);
     configure_review(&mut f, &checkout);
-    let calls = if exercise_dispatch {
+    let calls = if auto_fix {
         super::prerequisite::prerequisite_forge(&f)
     } else {
         tail_forge(&f, "success")
@@ -47,26 +71,41 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
             .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
     );
     f.runtime = orbit_core::test_support::with_runtime_env(f.runtime.clone(), env.clone());
-    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
     let account = orbit_tools::github_quota::inherited_account_key(&env);
+    (f, calls, account)
+}
+
+/// Run the completion tail while the local guard holds an exhausted `core`
+/// window for `account` that ends at `reset`.
+fn throttled_tail(
+    f: &Fixture,
+    account: &str,
+    reset: u64,
+) -> Result<orbit_engine::JobOutcome, orbit_engine::DispatchError> {
+    use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+    let store = GithubQuotaStore::new(f._root.path().join("quota-records"));
+    let policy = GithubQuotaPolicy::default();
+    store.record_throttle(
+        &policy,
+        account,
+        github_quota::RESOURCE_CORE,
+        &orbit_common::ProviderReadThrottle {
+            reset_epoch_seconds: Some(reset),
+            principal: Some("user ID 42".into()),
+            ..Default::default()
+        },
+        reset - 600,
+    );
+    github_quota::with_scoped_guard(store, policy, || run_tail(f)).0
+}
+
+fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
+    let (mut f, calls, account) = quota_fixture(exercise_dispatch);
+    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
     let now = u64::try_from(Utc::now().timestamp()).unwrap();
     let refusal;
     if exercise_dispatch {
-        use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
-        let store = GithubQuotaStore::new(root.join("quota-records"));
-        let policy = GithubQuotaPolicy::default();
-        store.record_throttle(
-            &policy,
-            &account,
-            github_quota::RESOURCE_CORE,
-            &orbit_common::ProviderReadThrottle {
-                reset_epoch_seconds: Some(now + 600),
-                principal: Some("user ID 42".into()),
-                ..Default::default()
-            },
-            now,
-        );
-        let (result, _) = github_quota::with_scoped_guard(store, policy, || run_tail(&f));
+        let result = throttled_tail(&f, &account, now + 600);
         assert!(
             matches!(
                 result,
@@ -563,4 +602,71 @@ pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
         task::get_task(f.runtime.stored(), &f.task).unwrap().status,
         TaskStatus::Review
     );
+}
+
+/// A quota refusal the host will not authenticate still holds an unrepaired or
+/// source-repair run, names the declining guard and stores no quota record.
+pub(crate) fn declined_quota_record_holds_the_run_without_a_record() {
+    for guard in ["source_repair_run", "credential_not_bound"] {
+        let (mut f, _, account) = quota_fixture(false);
+        if guard == "source_repair_run" {
+            f.source.input.as_mut().unwrap()[SOURCE_REPAIR_KEY] = json!({});
+            published_owner::save_run(&f, &f.source);
+            let reserved = TaskHistoryEntry::new(Utc::now(), "system", SOURCE_REPAIR_RESERVED);
+            f.runtime
+                .stored()
+                .stores()
+                .task_history()
+                .update_task_history(
+                    &f.task,
+                    TaskHistoryUpdateParams {
+                        actor: "system".into(),
+                        append_history: vec![reserved],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        } else {
+            std::fs::remove_file(f._root.path().join("quota-token")).unwrap();
+        }
+        let reset = u64::try_from(Utc::now().timestamp()).unwrap() + 600;
+        let log = Log::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .finish();
+
+        let result =
+            tracing::subscriber::with_default(subscriber, || throttled_tail(&f, &account, reset));
+
+        let Err(orbit_engine::DispatchError::DeliveryRefused {
+            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+            message,
+            ..
+        }) = result
+        else {
+            panic!("{guard}: {result:?}");
+        };
+        let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0).unwrap();
+        // GitHub's own refusal names the reset, in UTC with a `Z`.
+        let reset = reset.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert!(message.contains(&reset), "{guard}: {message}");
+        let record = f
+            .runtime
+            .stored()
+            .recovery_authority()
+            .unwrap()
+            .completion_core_quota_hold(&f.source.run_id)
+            .unwrap();
+        assert_eq!(record, None, "{guard}");
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            log.lines().any(|line| {
+                line.contains("WARN")
+                    && line.contains("completion quota record declined")
+                    && line.contains(&format!("guard=\"{guard}\""))
+            }),
+            "{guard}: {log}"
+        );
+    }
 }

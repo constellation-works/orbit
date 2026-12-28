@@ -993,7 +993,10 @@ guard_pool_started=$SECONDS
       SourceStyleRules.test_doc_lines_after_a_foreign_block_stay_attached \
       SourceStyleRules.test_fix_does_not_merge_a_moved_test_mod_into_a_run_with_a_trailing_doc \
       SourceStyleDiffGate.test_method_chain_after_a_multiline_const_initializer_is_not_an_item \
-      SourceStyleDiffGate.test_operator_after_a_const_block_is_part_of_the_initializer
+      SourceStyleDiffGate.test_operator_after_a_const_block_is_part_of_the_initializer \
+      SourceStyleDiffGate.test_nested_macro_rules_exemption_works_in_gate \
+      SourceStyleDiffGate.test_sibling_nested_macro_rules_exemption_works_in_gate \
+      SourceStyleDiffGate.test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate
   else
     run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
   fi

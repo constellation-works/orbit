@@ -6,7 +6,7 @@
 //! promotion on warning findings ([`crate::app::task::pilot::held_pilot_warnings`], the predicate
 //! every promotion authority shares) waits for an operator to submit triage.
 //! The dashboard's Triage action submits this lane on demand; the same
-//! submission is available as `orbit job run escalation_triage_pipeline`.
+//! submission is available as `orbit run job escalation_triage_pipeline`.
 //! `prepare_escalation_triage` draws a crew for it from
 //! `workflow.purpose_crews.pilot_warning_triage` (else the hard tier), and
 //! the `triage_escalation` agent records one

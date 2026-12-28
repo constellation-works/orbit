@@ -1,4 +1,4 @@
-//! The audit app: `orbit audit`, `orbit log tail`, and the dashboard's audit
+//! The audit app: `orbit audit`, `orbit log`, and the dashboard's audit
 //! listing, summary, incident and denial read models.
 //!
 //! Tier: composing. Names: run.
@@ -142,14 +142,14 @@ pub enum Command {
     FailureIncidents(FailureIncidentQuery),
     /// Look up an unscoped audit event by its row ID.
     EventById(i64),
-    /// Resolve the unified JSONL log feed path for `orbit log tail`.
+    /// Resolve the unified JSONL log feed path for `orbit log`.
     LogTail {
         /// Explicit `--path` override, if supplied.
         path: Option<PathBuf>,
     },
 }
 
-/// An admitted `orbit log tail` stream: carries the resolved log path and
+/// An admitted `orbit log` stream: carries the resolved log path and
 /// keeps the command's invocation audit row open until the stream terminates.
 pub struct LogTailSession {
     path: PathBuf,
@@ -432,7 +432,9 @@ fn owner_note(note: &str) -> Result<String, OrbitError> {
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     match command {
         Command::LogTail { path } => {
-            let operation = Operation::command("log", "tail").target(Some("log_feed"), None);
+            let operation = Operation::command("log", "")
+                .without_recorded_subcommand()
+                .target(Some("log_feed"), None);
             let (resolved, audit) =
                 exec::start_stream(core, operation, || resolve_log_path(core, path.as_deref()))?;
             Ok(Outcome::LogTail(Box::new(LogTailSession {

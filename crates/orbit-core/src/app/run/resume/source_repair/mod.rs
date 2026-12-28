@@ -56,9 +56,9 @@ use observation::{
 };
 use proof::authenticate_publication_chain_with;
 use published_owner::{
-    footprint_held_adopted_source_with, owner_source_identity, published_owner_requeue_record_with,
-    read_owner_publication_binding_with, require_current_requeue_source,
-    stopped_failed_requeue_source_with,
+    footprint_held_adopted_source_with, footprint_held_adoption, owner_source_identity,
+    published_owner_requeue_record_with, read_owner_publication_binding_with,
+    require_current_requeue_source, stopped_failed_requeue_source_with,
 };
 use reconciliation::{source_repair_linked_run, source_repair_reservation_digests};
 use requeue_route::RefusedRecovery;

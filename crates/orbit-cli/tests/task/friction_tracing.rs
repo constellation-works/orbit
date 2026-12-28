@@ -203,7 +203,6 @@ fn friction_add_default_log_keeps_event_off_stderr_and_in_feed() {
     let tail_output = fixture
         .command(&[
             "log",
-            "tail",
             "--target",
             "orbit.friction.reported",
             "--format",

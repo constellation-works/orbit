@@ -1,10 +1,10 @@
 Score agents by model and recorded effort
 
-Usage: orbit agents [OPTIONS] <COMMAND>
+Usage: orbit agent [OPTIONS] <COMMAND>
 
 Commands:
-  scorecard    Show one role's scorecard rows by model and recorded effort
   show         Show one row's terms and the tasks behind each count
+  scorecard    Show one role's scorecard rows by model and recorded effort
   ci-failures  List required-check failures on candidate heads by cause
 
 Options:

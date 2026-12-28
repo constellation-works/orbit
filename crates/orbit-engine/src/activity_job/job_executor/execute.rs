@@ -2,11 +2,14 @@
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{
-    JobRunState, PipelineState, RunCompletion, SuccessfulCheckpoint, run_completion,
+    HeldStepCause, JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY,
+    SuccessfulCheckpoint, github_quota_reset_text, is_claimed_run,
+    pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance, run_completion,
 };
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::activity_job::cli_runner::task_ids_from_input;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
 use crate::executor::automation::vcs;
 
@@ -495,7 +498,84 @@ fn completion_quota_refusal(
             "completion quota hold could not be authenticated",
         ),
     }
+    if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
+        // Without the authenticated record this is an ordinary observation
+        // hold: a resume reads the forge and applies every gate again.
+        let reset = github_quota_reset_text(hold.reset_epoch_seconds);
+        return DispatchError::DeliveryRefused {
+            cause: None,
+            action: "pr_complete".into(),
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message: vcs::forge_observation_hold_message(&format!(
+                "{message}; `core` reads may resume at {reset}"
+            )),
+        };
+    }
     unadmitted_completion_quota(hold, message)
+}
+
+/// Hold an owner-local run whose `pr_open` pull request lookup the local
+/// GraphQL quota guard refused: the candidate was not judged and the reset is
+/// known. A claimed leaf keeps the failure, which its owner settles.
+/// The run is not settled yet, so finalization writes the task comment.
+pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
+    match error {
+        DispatchError::PrOpenGraphqlQuota {
+            reset_epoch_seconds,
+            delivery_task_ids,
+            message,
+        } if !is_claimed_run(&ctx.input) => {
+            let reset = github_quota_reset_text(reset_epoch_seconds);
+            DispatchError::DeliveryRefused {
+                cause: Some(HeldStepCause::PrOpenGraphqlQuota {
+                    reset_epoch_seconds,
+                    delivery_task_ids,
+                }),
+                action: "pr_open".into(),
+                refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                message: format!(
+                    "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
+                     resume at {reset}; the run is held and the task stays in progress; after the \
+                     reset, `orbit job resume {}` looks for an open pull request again before \
+                     creating one",
+                    orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+                        .error_code(),
+                    ctx.run_id,
+                ),
+            }
+        }
+        other => other,
+    }
+}
+
+/// Whether a quota refusal the host declined to record may still hold the run.
+/// A claimed leaf, a recorded or possibly sent merge or auto-merge request and
+/// an unreadable history stay failures, as does a repaired publication unless
+/// this run is itself a source repair.
+fn declined_quota_can_hold(ctx: &ExecCtx<'_>) -> bool {
+    if is_claimed_run(&ctx.input) {
+        return false;
+    }
+    let source_repair = ctx.input.get(SOURCE_REPAIR_KEY).is_some();
+    let task_ids = task_ids_from_input(&ctx.input);
+    !task_ids.is_empty()
+        && task_ids
+            .iter()
+            .all(|task_id| match ctx.host.get_task_history(task_id) {
+                Ok(history) => {
+                    !pr_completion_has_merge_provenance(&history)
+                        && (source_repair || !pr_completion_has_mutation_provenance(&history))
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = ctx.run_id,
+                        task_id,
+                        %error,
+                        "task history unreadable; the quota refusal stays a failure",
+                    );
+                    false
+                }
+            })
 }
 
 fn unadmitted_completion_quota(

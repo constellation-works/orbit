@@ -219,11 +219,16 @@ pub(in crate::app::run::resume::source_repair) fn admitted_repair_crew(
 /// the walk. An operator assignment, a caused reassignment, another redraw
 /// reason outside the automatic admission set and a write-back whose before
 /// fields were not recorded are left in place, so the digest still differs.
-/// Meaning, tools and complexity are never undone.
+/// Tools and complexity are never undone.
+///
+/// Two more changes leave the published delivery as it was and are undone the
+/// same way [ORB-42822]: admission releasing recovery-added selectors the
+/// published candidate does not need, and a tag write that only sets or
+/// removes the `no-drain` hold. Any other change of meaning still differs.
 ///
 /// An ordinary published requeue has no `source_repair_linked` entry, so
 /// this walk does not use the repair run's admission window.
-pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redraws(
+pub(in crate::app::run::resume::source_repair) fn task_matches_preserved_publication(
     task: &Task,
     entries: &[TaskHistoryEntry],
     since: chrono::DateTime<Utc>,
@@ -232,7 +237,7 @@ pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redra
     match_task_before_admission_crew_changes(task, entries, since, expected, None, true)
 }
 
-/// [`task_matches_before_crew_redraws`], also undoing `write_back` when this
+/// [`task_matches_preserved_publication`], also undoing `write_back` when this
 /// repair run's admission wrote the crew back after the reservation.
 ///
 /// The digest definition stays [`task_digest`]. Only the in-memory crew and
@@ -244,7 +249,8 @@ pub(in crate::app::run::resume::source_repair) fn task_matches_before_crew_redra
 /// reservation, a write tied to another run, and every other digest field
 /// still refuse.
 ///
-/// `reconcile_publication_write_back` additionally undoes a system
+/// `reconcile_publication_write_back` additionally undoes released recovery
+/// selectors, a `no-drain` hold, and a system
 /// `crew_assigned` of an automatic admission source with no assignment cause and
 /// known before fields, without that repair-run window. Ordinary published
 /// adoption sets it. A repair run leaves it unset, so a write outside
@@ -261,7 +267,44 @@ fn match_task_before_admission_crew_changes(
     if task_digest(&earlier)? == expected {
         return Ok(true);
     }
-    for entry in entries.iter().rev().filter(|entry| entry.at >= since) {
+    for (index, entry) in entries
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, entry)| entry.at >= since)
+    {
+        if reconcile_publication_write_back {
+            if entry.by == "system"
+                && let Some(released) = orbit_types::task::released_recovery_selectors(entry)
+            {
+                // Only what a recovery had added and nobody took over since
+                // can go back; any other removal changed the task's scope.
+                let outstanding =
+                    orbit_types::task::outstanding_recovery_selectors(&entries[..index]);
+                if outstanding.is_none_or(|added| {
+                    released.iter().any(|selector| {
+                        !added.contains_key(selector) || earlier.context_files.contains(selector)
+                    })
+                }) {
+                    return Ok(false);
+                }
+                earlier.context_files.extend(released);
+                if task_digest(&earlier)? == expected {
+                    return Ok(true);
+                }
+                continue;
+            }
+            if let Some(change) = drain_hold_change(entry) {
+                if tag_set(&earlier.tags) != tag_set(&change.tags) {
+                    return Ok(false);
+                }
+                earlier.tags = change.previous;
+                if task_digest(&earlier)? == expected {
+                    return Ok(true);
+                }
+                continue;
+            }
+        }
         if entry.event == orbit_types::task::CREW_REDRAWN_EVENT {
             let Some((source, from, to)) = source_keeping_crew_redraw(entry) else {
                 return Ok(false);
@@ -299,6 +342,20 @@ fn match_task_before_admission_crew_changes(
         }
     }
     Ok(false)
+}
+
+fn tag_set(tags: &[String]) -> BTreeSet<&str> {
+    tags.iter().map(String::as_str).collect()
+}
+
+/// A tag write whose only effect is to set or remove the `no-drain` hold. It
+/// decides when the task may start, never what it delivers.
+fn drain_hold_change(entry: &TaskHistoryEntry) -> Option<orbit_types::task::TagsChanged> {
+    let change = orbit_types::task::TagsChanged::from_entry(entry).ok()??;
+    tag_set(&change.previous)
+        .symmetric_difference(&tag_set(&change.tags))
+        .eq([&orbit_types::task::NO_DRAIN_TAG])
+        .then_some(change)
 }
 
 /// The admission window of this repair run, when its link and selected crew

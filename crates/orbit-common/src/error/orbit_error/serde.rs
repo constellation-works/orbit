@@ -1,9 +1,37 @@
 use serde::Serialize;
+use std::borrow::Cow;
 
 use super::definition::PR_READER_STATUS_ONLY_MESSAGE;
 use super::{OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 use crate::error::*;
 use crate::governance::authorization::AuthorizationDenial;
+
+pub(super) fn default_not_found_guidance(kind: NotFoundKind, id: &str) -> Cow<'static, str> {
+    match kind {
+        NotFoundKind::Task => Cow::Borrowed("; see `orbit task list` for valid task IDs"),
+        NotFoundKind::Friction => {
+            Cow::Borrowed("; see `orbit friction list` for valid friction IDs")
+        }
+        NotFoundKind::JobRun => {
+            if orbit_types::task::is_valid_orb_task_id(id) {
+                Cow::Owned(format!(
+                    "; see `orbit run history` for valid run IDs, or use `orbit task show {id} \
+                     --fields delivery` for a task's delivery run"
+                ))
+            } else {
+                Cow::Borrowed("; see `orbit run history` for valid run IDs")
+            }
+        }
+        NotFoundKind::Job => Cow::Borrowed("; see `orbit job list` for valid job IDs"),
+        NotFoundKind::Tool => {
+            Cow::Borrowed("; see `orbit tool list` or MCP `tools/list` for valid tool names")
+        }
+        NotFoundKind::Workspace => {
+            Cow::Borrowed("; see `orbit workspace list` for registered workspaces")
+        }
+        _ => Cow::Borrowed(""),
+    }
+}
 
 pub(super) fn not_found_message(kind: NotFoundKind, id: &str, guidance: Option<&str>) -> String {
     // This synthetic partition represents an initialized data root without a
@@ -20,26 +48,9 @@ pub(super) fn not_found_message(kind: NotFoundKind, id: &str, guidance: Option<&
 
     // Explicit guidance (for example a spelling suggestion or an artifact's
     // owning task) is more specific than the default listing.
-    let default_guidance;
-    let guidance = guidance.unwrap_or(match kind {
-        NotFoundKind::Task => "; see `orbit task list` for valid task IDs",
-        NotFoundKind::Friction => "; see `orbit friction list` for valid friction IDs",
-        NotFoundKind::JobRun => {
-            if orbit_types::task::is_valid_orb_task_id(id) {
-                default_guidance = format!(
-                    "; see `orbit run history` for valid run IDs, or use `orbit task show {id} \
-                     --fields delivery` for a task's delivery run"
-                );
-                &default_guidance
-            } else {
-                "; see `orbit run history` for valid run IDs"
-            }
-        }
-        NotFoundKind::Job => "; see `orbit job list` for valid job IDs",
-        NotFoundKind::Tool => "; see `orbit tool list` or MCP `tools/list` for valid tool names",
-        NotFoundKind::Workspace => "; see `orbit workspace list` for registered workspaces",
-        _ => "",
-    });
+    let guidance = guidance
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| default_not_found_guidance(kind, id));
     format!("{kind} not found: {id}{guidance}")
 }
 

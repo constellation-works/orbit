@@ -279,6 +279,12 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
             )
             .unwrap()
     );
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_listing_cli::listing_reports_last_fire_from_a_delivery_admission",
+    ) {
+        return;
+    }
+
     fixture.json_as_operator(&[
         "task", "update", &older_id, "--status", "rejected", "--force", "--json",
     ]);
@@ -825,7 +831,7 @@ fn doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere
     };
     let row = doctor("automation-consumers");
     let call = &row["call"];
-    let command = format!("orbit auto-task toggle {CONSUMER} off");
+    let command = format!("orbit auto-task disable {CONSUMER}");
     assert_eq!(call["command"], command, "{row}");
     assert!(
         row["remediation"]
@@ -841,6 +847,12 @@ fn doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere
     assert_eq!(input["enabled"], false);
     assert_eq!(input["expected_enabled"], true);
     assert!(input["workspace"].as_str().is_some_and(|id| !id.is_empty()));
+
+    if crate::confined_answer::defer_confined_answer(
+        "auto_task_listing_cli::doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere",
+    ) {
+        return;
+    }
 
     // The call runs as written and leaves nothing to remediate.
     fixture

@@ -114,6 +114,7 @@ mod delivery_holds;
 mod desktop_review_verdict;
 mod dispatch_admission;
 mod distributed_drain;
+mod doctor_dropped_credential;
 mod drain_approval;
 mod drain_cancel;
 mod drain_crew_pools;

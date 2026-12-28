@@ -32,7 +32,7 @@ Adding a second definition would split that sign-off, so the owner adds one `com
 
 1. Copy `docs/development/examples/release-readiness/scripts/release-readiness.yaml` to `.orbit/resources/scripts/release-readiness.yaml` and grant it with `orbit script grant release-readiness`. The grant binds the manifest and adapter digests, so changing either makes the grant stale until granted again; Orbit never widens a grant itself.
 2. Copy `auto_tasks/security-review.yaml` and `auto_tasks/release-prep.yaml` to `.orbit/auto_tasks/`. When either name already holds an owner copy, compare first and keep any owner edits.
-3. Enable each auto-task deliberately with `orbit auto-task toggle`.
+3. Enable each auto-task deliberately with `orbit auto-task enable`.
 4. Add the `completion` block below to the native `.orbit/auto_tasks/qa-full-sweep.yaml`, leaving everything else unchanged. A definition's digest changes when its body does, so a running job keeps the frozen definition it started with.
 5. Bind each step in a job with `require_result: release-readiness/v1`, such as `target: auto-task:qa-full-sweep`. The step ID (such as `full-qa-sweep`) is a display name and may differ from the definition name; the target must name the real definition.
 

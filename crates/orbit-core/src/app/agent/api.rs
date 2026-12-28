@@ -20,7 +20,7 @@ impl AgentDetailSurface {
         let role = role.as_str();
         match self {
             Self::Cli => {
-                format!("list rows with orbit agents scorecard --role {role} or widen --window")
+                format!("list rows with orbit agent scorecard --role {role} or widen --window")
             }
             Self::ToolRun => format!(
                 "list rows with orbit.agents.scorecard (role {role}) or widen the window field"

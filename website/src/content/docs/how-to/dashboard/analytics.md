@@ -86,7 +86,7 @@ orbit codebase show path/to/file.rs
 orbit codebase related path/to/file.rs
 ```
 
-Flags are in the [CLI reference](/reference/cli/#analytics).
+Flags are in the [CLI reference](/reference/cli/#observe).
 
 ### Resources
 
@@ -106,7 +106,7 @@ finishes. Forecast admission for a window is `off`, `shadow`, or `enforce`
 
 From a terminal, `orbit run profiles` prints the profiles, and
 `orbit run profiles --accuracy` compares recorded forecasts with what the
-host measured. See the [CLI reference](/reference/cli/#run-inspection).
+host measured. See the [CLI reference](/reference/cli/#workflows).
 
 ### Forecast
 
@@ -275,9 +275,9 @@ units, ranks, and fleet average: Gate ranks gate reviewers against gate work,
 Sweep ranks sweep jobs against sweep work, and All ranks both populations
 together against their combined fleet.
 
-From a terminal, `orbit agents scorecard --role <role>` ranks one role over
+From a terminal, `orbit agent scorecard --role <role>` ranks one role over
 its own `--window` (`30d` by default), and
-`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`
+`orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`
 lists that row's tasks, using its model and effort and the scorecard's window.
 The HTTP API defaults to **All** when `reviews=` is omitted, so it ranks
 gate and sweep work together unless narrowed to **Gate** or **Sweep**.
@@ -327,7 +327,7 @@ on confirmation. If Orbit refuses the start, the draft stays saved and open
 in the form. Once an experiment has started, its definition can no longer be
 edited.
 
-Orbit checks the definition as `orbit experiment create`, `update`, and
+Orbit checks the definition as `orbit experiment add`, `update`, and
 `start` do, and shows each message next to the field it names. Starting is
 refused while `experiments.enabled` is false or three experiments are already
 running.

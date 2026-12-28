@@ -45,6 +45,7 @@ pub struct Charge {
     pub model: Option<String>,
     /// The charged job run, when one is known.
     pub run_id: Option<String>,
+    pub(super) accounting_run_id: Option<String>,
     /// When the problem was recorded.
     pub at: DateTime<Utc>,
     /// The time of the owner's unit of work, which decides the window the
@@ -85,6 +86,7 @@ pub struct Credit {
     pub crew: Option<String>,
     pub model: Option<String>,
     pub run_id: Option<String>,
+    pub(super) accounting_run_id: Option<String>,
     /// Unit landed credit; retained for consumers of the scan's credits.
     pub weight: i64,
     /// When the task was done.
@@ -120,6 +122,7 @@ impl Draft<'_> {
             crew,
             model,
             run_id,
+            accounting_run_id: None,
             at: self.at,
             anchor,
             detail: self.detail,
@@ -166,6 +169,7 @@ impl Draft<'_> {
             runner.run_id,
             anchor,
         );
+        charge.accounting_run_id = runner.accounting_run_id;
         charge.reported_effort = runner.reported_effort;
         charge
     }
@@ -185,6 +189,7 @@ impl Draft<'_> {
             runner.run_id,
             anchor,
         );
+        charge.accounting_run_id = runner.accounting_run_id;
         charge.reported_effort = runner.reported_effort;
         charge
     }
@@ -194,10 +199,12 @@ impl Draft<'_> {
         let Some(review) = review else {
             return self.not_scored("no_review");
         };
-        let run_id = self
+        let runner = self
             .task
             .attempt_at(review.at)
-            .and_then(|index| self.task.attempts[index].runner.run_id.clone());
+            .map(|index| &self.task.attempts[index].runner);
+        let run_id = runner.and_then(|runner| runner.run_id.clone());
+        let accounting_run_id = runner.and_then(|runner| runner.accounting_run_id.clone());
         let after = self
             .task
             .reviews
@@ -212,6 +219,7 @@ impl Draft<'_> {
             run_id,
             review.at,
         );
+        charge.accounting_run_id = accounting_run_id;
         charge.activity_id.clone_from(&review.activity_id);
         charge.after = after;
         charge
@@ -256,6 +264,7 @@ pub(super) fn attribute(
                 crew: attempt.runner.crew.clone(),
                 model: attempt.runner.model.clone(),
                 run_id: attempt.runner.run_id.clone(),
+                accounting_run_id: attempt.runner.accounting_run_id.clone(),
                 weight: 1,
                 at: task.landed_at,
                 anchor: attempt.start,
@@ -437,6 +446,7 @@ fn pilot_charges(graded: &Graded) -> impl Iterator<Item = Charge> + '_ {
             crew: run.and_then(|run| run.crew.clone()),
             model: run.and_then(|run| run.model.clone()),
             run_id: graded.run_id(),
+            accounting_run_id: None,
             at: contest.at,
             anchor: graded.at,
             detail: costly_charge_detail(path, contest),
@@ -483,7 +493,10 @@ pub(super) fn strip(facts: &AgentFacts, window: WindowBounds) -> Value {
                 let effort = super::effort::main_invocation_effort(
                     facts,
                     super::effort::MainInvocationUnit {
-                        run_id: charge.run_id.as_deref(),
+                        run_id: charge
+                            .accounting_run_id
+                            .as_deref()
+                            .or(charge.run_id.as_deref()),
                         activity,
                         task_id: Some(&charge.task_id),
                         model: charge.model.as_deref(),
