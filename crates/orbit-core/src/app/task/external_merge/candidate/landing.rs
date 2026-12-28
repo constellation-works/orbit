@@ -56,10 +56,7 @@ pub(in crate::app::task::external_merge) fn settlement_authors(
 
 /// Every PR Orbit recorded for `task`, whether or not it may settle: those
 /// on the task and those its accepted handoffs and kept claims delivered.
-pub(in crate::app::task::external_merge) fn recorded_pull_requests(
-    rt: &Stored,
-    task: &Task,
-) -> BTreeSet<u64> {
+pub(crate) fn recorded_pull_requests(rt: &Stored, task: &Task) -> BTreeSet<u64> {
     let claims = rt
         .stores()
         .tasks()
@@ -142,10 +139,11 @@ pub(in crate::app::task::external_merge) fn delivery_merge_checked(
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
         let task = task::get_task(rt.stored(), &task.id)?;
-        let Some(owner_revision) = owner_publication_revision(rt, &task, None)? else {
+        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
             return Ok(None);
         };
-        let Some(proof) = port::TaskJob(rt).stopped_publication_identity(&task)? else {
+        let Some(owner_revision) = owner_publication_revision(rt, &task, Some(&proof.publisher))?
+        else {
             return Ok(None);
         };
         return Ok(matching

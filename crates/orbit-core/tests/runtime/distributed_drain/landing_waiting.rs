@@ -3,6 +3,8 @@
 use chrono::TimeDelta;
 use orbit_core::app::task;
 use orbit_core::unit::landing;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::LandingWaitGate;
 
 use super::*;
@@ -16,8 +18,31 @@ struct WaitingOwner {
 
 impl WaitingOwner {
     fn new() -> Self {
+        Self::with_prior_pr(None)
+    }
+
+    fn with_prior_pr(prior_pr: Option<u64>) -> Self {
         let mut pair =
             Pair::with_owner_config("[workflow]\ndistributed_completion = \"done\"\n", &[None]);
+        if let Some(number) = prior_pr {
+            let task_id = pair.tasks[0].clone();
+            orbit_core::test_support::EngineHost::new(&pair.wire.owner)
+                .apply_task_automation_update(
+                    &task_id,
+                    orbit_engine::TaskAutomationUpdate {
+                        external_refs: vec![
+                            orbit_types::task::ExternalRef::try_new(
+                                orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM.into(),
+                                number.to_string(),
+                                Some(format!("https://github.com/owner/repository/pull/{number}")),
+                            )
+                            .unwrap(),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
         let workers = LandingWorkers::new();
         let jobs = pair.wire.owner.base().global_root().join("resources/jobs");
         std::fs::create_dir_all(&jobs).unwrap();
@@ -139,12 +164,12 @@ impl WaitingOwner {
             .remove(0)
     }
 
-    /// Run the public landing action against the current forge phase. It must
-    /// refuse, leaving the stopped attempt production recorded.
-    fn land_refused(&self, context: &str) {
+    /// Run the public landing action against the current forge phase, returning
+    /// its result for assertions.
+    fn land_once(&self) -> Result<Value, orbit_common::OrbitError> {
         let run_id = self.attempt().job_run_id.expect("dispatched landing run");
         self.owner.own_landing_worker(&run_id);
-        let result = orbit_engine::test_support::with_vcs_retry_wait(
+        orbit_engine::test_support::with_vcs_retry_wait(
             |_| {},
             || {
                 orbit_engine::execute_deterministic_action(
@@ -158,7 +183,13 @@ impl WaitingOwner {
                     None,
                 )
             },
-        );
+        )
+    }
+
+    /// Run the public landing action against the current forge phase. It must
+    /// refuse, leaving the stopped attempt production recorded.
+    fn land_refused(&self, context: &str) {
+        let result = self.land_once();
         assert!(
             result.is_err(),
             "{context}: the public landing action refuses"
@@ -769,6 +800,152 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     assert!(dispatched[0].submitted, "{dispatched:?}");
 }
 
+fn handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch() {
+    // Case 1: earlier recorded delivery PR #17 already merged into `main`
+    // (the handoff's landing branch). Landing stops without merging #42 and
+    // names #17 and the operator's next step.
+    {
+        let owner = WaitingOwner::with_prior_pr(Some(17));
+        owner.phase("green");
+        std::fs::write(
+            owner.forge.join("prior_pr.json"),
+            serde_json::to_vec(&json!({
+                "number": 17,
+                "state": "MERGED",
+                "isDraft": false,
+                "mergedAt": "2026-11-08T00:00:00Z",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": format!("orbit/{}-earlier", owner.task),
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = owner
+            .land_once()
+            .expect_err("earlier merged PR must stop handoff landing")
+            .to_string();
+        assert!(
+            error.contains("#17") && error.contains("orbit task recover-claim"),
+            "stop error must name #17 and the operator's next step: {error}"
+        );
+        assert!(
+            !owner.forge.join("merged").exists(),
+            "handoff PR #42 must not be merged when #17 already merged"
+        );
+        let attempt = owner.attempt();
+        assert_eq!(attempt.state, LandingAttemptState::Stopped);
+        let evidence: Value = serde_json::from_str(attempt.evidence.as_deref().unwrap()).unwrap();
+        assert_eq!(evidence["repairable"], json!(false), "{evidence}");
+        assert!(evidence["waiting_gate"].is_null(), "{evidence}");
+        assert_eq!(
+            evidence["observation"]["earlier_merged_pull_request"]["number"],
+            json!(17),
+            "{evidence}"
+        );
+        let reason = evidence["reason"]["value"].as_str().unwrap();
+        assert!(
+            reason.contains("#17") && reason.contains("orbit task recover-claim"),
+            "recorded stop reason must name #17 and next step: {reason}"
+        );
+        assert_eq!(
+            task::get_task(owner.owner.pair.wire.owner.stored(), &owner.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review
+        );
+        owner
+            .owner
+            .finish_landing_worker(attempt.job_run_id.as_deref().unwrap(), JobRunState::Failed);
+    }
+
+    // Case 2: earlier PR #17 is open, closed without merge, or merged into
+    // another branch (`release`), or no earlier PR exists: handoff #42 lands.
+    for (case, prior_state) in [
+        ("none", None),
+        (
+            "open",
+            Some(json!({
+                "number": 17,
+                "state": "OPEN",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+        (
+            "closed_unmerged",
+            Some(json!({
+                "number": 17,
+                "state": "CLOSED",
+                "isDraft": false,
+                "mergedAt": null,
+                "mergeStateStatus": "UNKNOWN",
+                "reviewDecision": "",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "main",
+                "mergeCommit": null,
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+        (
+            "merged_other_branch",
+            Some(json!({
+                "number": 17,
+                "state": "MERGED",
+                "isDraft": false,
+                "mergedAt": "2026-11-08T00:00:00Z",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "APPROVED",
+                "headRefName": "orbit/earlier",
+                "headRefOid": "1111111111111111111111111111111111111111",
+                "baseRefName": "release",
+                "mergeCommit": {"oid": "2222222222222222222222222222222222222222"},
+                "url": "https://github.com/owner/repository/pull/17",
+                "statusCheckRollup": []
+            })),
+        ),
+    ] {
+        let owner = WaitingOwner::with_prior_pr(prior_state.as_ref().map(|_| 17));
+        owner.phase("green");
+        if let Some(prior) = prior_state {
+            std::fs::write(
+                owner.forge.join("prior_pr.json"),
+                serde_json::to_vec(&prior).unwrap(),
+            )
+            .unwrap();
+        }
+        owner
+            .land_once()
+            .unwrap_or_else(|err| panic!("{case}: handoff must still land, got {err}"));
+        assert!(
+            owner.forge.join("merged").exists(),
+            "{case}: handoff PR #42 must be merged"
+        );
+        assert_eq!(
+            task::get_task(owner.owner.pair.wire.owner.stored(), &owner.task)
+                .unwrap()
+                .status,
+            TaskStatus::Done,
+            "{case}: task settles to done"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn install_waiting_forge() {
     use std::os::unix::fs::PermissionsExt;
@@ -820,7 +997,12 @@ if p == 'transient_status' and a[:2] == ['pr','view']:
     sys.stderr.write('error connecting to api.github.com: tls: handshake timeout\n')
     sys.exit(1)
 if a[:2] == ['pr','view']:
-    out = pr
+    prior_path = f / 'prior_pr.json'
+    if prior_path.exists() and len(a) > 2:
+        prior = json.loads(prior_path.read_text())
+        out = prior if str(prior['number']) == a[2].lstrip('#') else pr
+    else:
+        out = pr
 elif any(x.endswith('/pulls/42/merge') for x in a):
     (f / 'merged').write_text('owner requested merge')
     out = {'merged':True,'sha':head,'message':'merged'}
@@ -889,5 +1071,6 @@ crate::scenario_table!(
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
     a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
     a_final_base_read_lost_to_the_network_waits_and_retries,
-    an_invalidated_pending_landing_does_not_starve_later_landings
+    an_invalidated_pending_landing_does_not_starve_later_landings,
+    handoff_stops_when_an_earlier_recorded_pr_already_merged_into_landing_branch
 );

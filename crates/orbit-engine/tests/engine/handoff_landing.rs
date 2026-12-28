@@ -1347,6 +1347,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
+            earlier_recorded_pull_requests: Vec::new(),
         },
         steps: Mutex::default(),
         intents: Mutex::default(),

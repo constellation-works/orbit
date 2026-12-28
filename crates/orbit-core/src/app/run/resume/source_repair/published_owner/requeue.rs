@@ -99,7 +99,7 @@ impl TaskPort<'_> {
 /// lookups judge that source instead [ORB-24993]. The adoption is
 /// authenticated as recorded ([`super::read_owner_publication_binding`]);
 /// anything unproven answers `None` and keeps the ordinary refusal.
-pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source(
+pub(crate) fn footprint_held_adopted_source(
     rt: &Host,
     run: &JobRun,
 ) -> Result<Option<String>, OrbitError> {

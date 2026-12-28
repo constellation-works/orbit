@@ -151,6 +151,279 @@ fn requeued_publisher() -> Fixture {
     f
 }
 
+fn footprint_held_requeued_publisher() -> (Fixture, String) {
+    use orbit_engine::Dispatch;
+    let f = requeued_publisher();
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Overlapping work in review".into(),
+            description: "Changes the same file".into(),
+            acceptance_criteria: vec!["Observable".into()],
+            plan: "Fixture".into(),
+            context_files: vec!["file:source.txt".into()],
+            complexity: orbit_types::task::TaskComplexity::Medium,
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let set_status = |id: &str, status| {
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                id,
+                TaskAutomationUpdate {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    set_status(&holder, TaskStatus::Review);
+    set_status(&f.task, TaskStatus::InProgress);
+
+    let (held, setup) = published_owner::next_with(
+        &f,
+        json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
+    );
+    let resumed = f.action(
+        "candidate_resume",
+        json!({
+            "job_run_id": held.run_id,
+            "task_ids": [f.task],
+            "workspace_path": setup["workspace_path"],
+            "base_sha": setup["base_sha"],
+            "prior_job_run_id": setup["prior_job_run_id"],
+        }),
+    );
+    assert_eq!(resumed["outcome"], "resumed_carried");
+    assert_eq!(resumed["source_run_id"], f.source.run_id);
+    // `completion::fixture_with_auto_fix` inserts `validate` and `review_gate_settle`
+    // before `resume_candidate`, placing it at index 8.
+    published_owner::checkpoint(&f, &held.run_id, 8, "resume_candidate", resumed);
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    let commit = f.action(
+        "git_commit",
+        json!({
+            "job_run_id": held.run_id,
+            "scope": "all",
+            "workspace_path": checkout,
+            "base_sha": setup["base_sha"],
+            "base_ref": setup["base_ref"],
+        }),
+    );
+    assert_eq!(commit["committed"], true);
+    published_owner::checkpoint(&f, &held.run_id, 1, "commit", commit);
+
+    let refused = orbit_core::test_support::EngineHost::new(&f.runtime)
+        .acquire_deferred_footprint(&held.run_id, "agent_review_repair")
+        .unwrap_err();
+    assert!(refused.to_string().contains(&holder), "{refused}");
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .complete_job_run_step(
+            &held.run_id,
+            &orbit_store::contract::JobRunStepParams {
+                step_index: 10,
+                target_type: orbit_types::workflow::JobTargetType::Activity,
+                target_id: "complete_pr".into(),
+                state: JobRunState::Held,
+                started_at: Utc::now(),
+                finished_at: Utc::now(),
+                duration_ms: Some(1),
+                exit_code: None,
+                lock_wait_ms: None,
+                agent_response_json: None,
+                error_code: Some(orbit_types::workflow::FOOTPRINT_UNAVAILABLE_ERROR_CODE.into()),
+                error_message: Some(refused.to_string()),
+            },
+        )
+        .unwrap();
+    RunLifecycle::finalize_job_run(
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &held.run_id,
+        JobRunState::Held,
+        Utc::now(),
+        Some(1),
+    )
+    .unwrap();
+    let mut stopped =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &held.run_id).unwrap();
+    assert_eq!(stopped.state, JobRunState::Held);
+    stopped.pid = None;
+    published_owner::save_run(&f, &stopped);
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(task.status, TaskStatus::Backlog);
+    assert_eq!(
+        task.job_run_id.as_deref(),
+        Some(held.run_id.as_str()),
+        "the footprint requeue leaves the task bound to the held run"
+    );
+    assert!(
+        task::get_task_history(f.runtime.stored(), &f.task)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.event == "footprint_unavailable_requeued")
+    );
+    (f, held.run_id)
+}
+
+fn footprint_held_publication_settles_through_both_entry_points() {
+    for automatic in [false, true] {
+        let (f, held_run_id) = footprint_held_requeued_publisher();
+        let unmerged = runtime_with_merge(&f, None, None);
+        assert!(task::settle_externally_merged_task(&unmerged, &f.task).is_err());
+        assert!(
+            task::settle_externally_merged_tasks(&unmerged)
+                .unwrap()
+                .is_empty()
+        );
+
+        let merge = external_merge(&f);
+        let runtime = runtime_with_merge(&f, Some(merge.clone()), None);
+        let count = || {
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
+                .unwrap()
+                .len()
+        };
+        let before = count();
+        let settled = if automatic {
+            let mut settled = task::settle_externally_merged_tasks(&runtime).unwrap();
+            assert_eq!(settled.len(), 1);
+            settled.pop().unwrap()
+        } else {
+            task::settle_externally_merged_task(&runtime, &f.task).unwrap()
+        };
+        assert_eq!(settled.task_id, f.task);
+        assert_eq!(settled.previous_status, TaskStatus::Backlog);
+        assert_eq!(settled.pr_number, merge.pull.number);
+        assert_eq!(settled.base_branch, merge.base_branch);
+        assert_eq!(settled.merge_commit, merge.merge_commit);
+        assert_eq!(count(), before, "settlement starts no new execution");
+        let task = task::get_task(runtime.stored(), &f.task).unwrap();
+        assert_eq!(task.status, TaskStatus::Done);
+        assert_eq!(task.github_pr_number(), Some("17"));
+        assert_eq!(task.job_run_id.as_deref(), Some(held_run_id.as_str()));
+        let history = task::get_task_history(runtime.stored(), &f.task).unwrap();
+        let entry = history
+            .iter()
+            .find(|entry| entry.event == orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT)
+            .unwrap();
+        assert!(entry.note.as_ref().unwrap().contains(&merge.merge_commit));
+    }
+}
+
+fn footprint_held_publication_keeps_all_refusals() {
+    for case in [
+        "other_branch",
+        "wrong_head",
+        "discard",
+        "successor",
+        "live_run",
+        "claim_claimed",
+        "claim_running",
+        "claim_repair_pending",
+        "owed_post_deploy",
+        "other_host_held",
+        "other_host_source",
+        "multi_task_held",
+        "multi_task_source",
+    ] {
+        let (f, held_run_id) = footprint_held_requeued_publisher();
+        let mut merge = external_merge(&f);
+        match case {
+            "other_branch" => merge.base_branch = "release".into(),
+            "wrong_head" => merge.head_sha = f.base.clone(),
+            "discard" => append_history(&f, CANDIDATE_DISCARDED_EVENT, None),
+            "successor" | "live_run" => {
+                let mut successor = orbit_core::test_support::EngineHost::new(&f.runtime)
+                    .insert_job_run(
+                        "task_pr_pipeline",
+                        1,
+                        Utc::now(),
+                        Some(json!({"task_ids": [f.task]})),
+                        None,
+                    )
+                    .unwrap();
+                if case == "successor" {
+                    successor.state = JobRunState::Success;
+                    successor.finished_at = Some(Utc::now());
+                    published_owner::save_run(&f, &successor);
+                }
+            }
+            "claim_claimed" => external_merge_fixture::Fixture::insert_claim(
+                &f.runtime,
+                &f.task,
+                "jrun-late-claim",
+                "claimed",
+            ),
+            "claim_running" => external_merge_fixture::Fixture::insert_claim(
+                &f.runtime,
+                &f.task,
+                "jrun-late-claim",
+                "running",
+            ),
+            "claim_repair_pending" => external_merge_fixture::Fixture::insert_claim(
+                &f.runtime,
+                &f.task,
+                "jrun-late-claim",
+                "repair_pending",
+            ),
+            "owed_post_deploy" => append_history(
+                &f,
+                POST_DEPLOY_OWED_EVENT,
+                Some(
+                    json!({
+                        "run_id": f.source.run_id,
+                        "criteria": [{
+                            "criterion": 1,
+                            "host": "deployment",
+                            "command": "measure",
+                            "target": "pass",
+                        }],
+                    })
+                    .to_string(),
+                ),
+            ),
+            "other_host_held" | "other_host_source" => {
+                let target_id = if case == "other_host_held" {
+                    held_run_id.as_str()
+                } else {
+                    f.source.run_id.as_str()
+                };
+                // `job_run().put` preserves `executed_on_json` on conflict as immutable
+                // provenance, so update the column directly to simulate another host's run.
+                let other_host = serde_json::to_string(&orbit_types::task::ExecutionLocation {
+                    machine_id: "hm_other_host".into(),
+                    machine_name: None,
+                })
+                .unwrap();
+                rusqlite::Connection::open(f.runtime.base().global_root().join("orbit.db"))
+                    .unwrap()
+                    .execute(
+                        "UPDATE job_runs SET executed_on_json = ?1 WHERE run_id = ?2",
+                        rusqlite::params![other_host, target_id],
+                    )
+                    .unwrap();
+            }
+            "multi_task_held" | "multi_task_source" => {
+                let target_id = if case == "multi_task_held" {
+                    held_run_id.as_str()
+                } else {
+                    f.source.run_id.as_str()
+                };
+                let mut run =
+                    orbit_core::app::run::show_job_run_observed(f.runtime.stored(), target_id)
+                        .unwrap();
+                run.input = Some(json!({"task_ids": [f.task, "ORB-99999"]}));
+                published_owner::save_run(&f, &run);
+            }
+            _ => unreachable!(),
+        }
+        assert_refused(&runtime_with_merge(&f, Some(merge), None), &f.task, case);
+    }
+}
+
 fn external_merge(f: &Fixture) -> MergedPullRequest {
     // Produce the recorded commit on the original landing branch.
     git(&f.repo, &["checkout", "-q", "main"]);
@@ -601,6 +874,8 @@ crate::scenario_table!(
     reviewer_binding_is_required_for_external_settlement,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
+    footprint_held_publication_settles_through_both_entry_points,
+    footprint_held_publication_keeps_all_refusals,
     local_base_refresh_without_publication_checkpoint_stays_unsettled,
     the_operator_can_merge_during_the_exact_owners_check_wait,
     the_operator_can_merge_after_a_local_base_refresh,

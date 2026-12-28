@@ -3,17 +3,20 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
+use serde_json::{Value, json};
 use std::path::Path;
 
 use super::intent::LandingView;
-use super::record::stop;
+use super::record::{stop, stop_pr};
 use super::run::LandingPass;
 use crate::context::RuntimeHostRunSettings;
-use crate::context::{HandoffLandingContext, ReviewGate, VcsEnvironment};
+use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::claim::observe_accepted_revision;
 use crate::executor::automation::vcs::checks::verify_published_base_update;
-use crate::executor::automation::vcs::pr::DeliveryPin;
-use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
+use crate::executor::automation::vcs::pr::answer::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
+use crate::executor::automation::vcs::pr::{DeliveryPin, PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::worktree::{
     commit_at, is_contained_in, names_commit, refresh_from_origin,
 };
@@ -225,4 +228,93 @@ pub(super) fn pin_for(candidate: &HandoffCandidate) -> DeliveryPin {
         &candidate.base_branch,
         &candidate.candidate.commit,
     )
+}
+
+/// Refuse to land when an earlier recorded delivery pull request of this task
+/// has already merged into `candidate.landing_branch`.
+///
+/// Open, closed-without-merge, and merged-into-another-branch pull requests do
+/// not stop landing. When one has already merged into the landing branch, this
+/// records a non-repairable stop naming that pull request and the operator's
+/// next step before any merge or branch mutation runs.
+pub(super) fn ensure_no_earlier_merged_pr<H: ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    diagnostic: &Value,
+    deadline_ms: Option<u64>,
+) -> Result<(), OrbitError> {
+    if context.earlier_recorded_pull_requests.is_empty() {
+        return Ok(());
+    }
+    let current_pr = match context.candidate.delivery {
+        HandoffDelivery::PullRequest { number } => Some(number),
+        _ => None,
+    };
+    let landing_branch = context.candidate.landing_branch.as_str();
+    let expected_repo_prefix = (!context.candidate.repository.is_empty())
+        .then(|| format!("https://github.com/{}/pull/", context.candidate.repository));
+    for &prior_pr in context.earlier_recorded_pull_requests.iter().rev() {
+        if Some(prior_pr) == current_pr {
+            continue;
+        }
+        let selector = prior_pr.to_string();
+        let status = match deadline_ms {
+            Some(deadline) => {
+                read_pr_status_before(host, &context.workspace_path, &selector, deadline)?
+            }
+            None => read_pr_status(host, &context.workspace_path, &selector)?,
+        };
+        if status.number.is_some_and(|reported| reported != prior_pr) {
+            continue;
+        }
+        if let (Some(prefix), Some(url)) = (&expected_repo_prefix, status.url.as_deref())
+            && !url.eq_ignore_ascii_case(&format!("{prefix}{prior_pr}"))
+        {
+            continue;
+        }
+        let state = classify_pr_state(&status);
+        if !matches!(state, PrMergeState::Merged)
+            || status.base_branch.as_deref() != Some(landing_branch)
+        {
+            continue;
+        }
+        let merge_commit_clause = status
+            .merge_commit
+            .as_deref()
+            .map(|sha| format!(" as {sha}"))
+            .unwrap_or_default();
+        let reason = match current_pr {
+            Some(number) => format!(
+                "earlier recorded delivery pull request #{prior_pr} already merged into \
+                 {landing_branch}{merge_commit_clause}, so pull request #{number} was not \
+                 landed; inspect #{prior_pr} and #{number}, close #{number} if superseded, \
+                 and recover the claim with `orbit task recover-claim {} --phase handed_off \
+                 --status done --reason <reason> --request <key>` (or `--status blocked` to \
+                 follow up)",
+                context.claim_id
+            ),
+            None => format!(
+                "earlier recorded delivery pull request #{prior_pr} already merged into \
+                 {landing_branch}{merge_commit_clause}, so this handoff was not landed; \
+                 inspect #{prior_pr} and recover the claim with `orbit task recover-claim {} \
+                 --phase handed_off --status done --reason <reason> --request <key>` (or \
+                 `--status blocked` to follow up)",
+                context.claim_id
+            ),
+        };
+        let mut observation = diagnostic.clone();
+        if let Some(map) = observation.as_object_mut() {
+            map.insert(
+                "earlier_merged_pull_request".to_string(),
+                json!({
+                    "number": prior_pr,
+                    "base_branch": landing_branch,
+                    "head_sha": status.head_sha,
+                    "merge_commit": status.merge_commit,
+                }),
+            );
+        }
+        return Err(stop_pr(host, context, &observation, false, &reason)?);
+    }
+    Ok(())
 }
