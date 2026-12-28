@@ -267,11 +267,27 @@ fn match_task_before_admission_crew_changes(
     if task_digest(&earlier)? == expected {
         return Ok(true);
     }
-    for entry in entries.iter().rev().filter(|entry| entry.at >= since) {
+    for (index, entry) in entries
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, entry)| entry.at >= since)
+    {
         if reconcile_publication_write_back {
             if entry.by == "system"
                 && let Some(released) = orbit_types::task::released_recovery_selectors(entry)
             {
+                // Only what a recovery had added and nobody took over since
+                // can go back; any other removal changed the task's scope.
+                let outstanding =
+                    orbit_types::task::outstanding_recovery_selectors(&entries[..index]);
+                if outstanding.is_none_or(|added| {
+                    released.iter().any(|selector| {
+                        !added.contains_key(selector) || earlier.context_files.contains(selector)
+                    })
+                }) {
+                    return Ok(false);
+                }
                 earlier.context_files.extend(released);
                 if task_digest(&earlier)? == expected {
                     return Ok(true);

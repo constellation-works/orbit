@@ -8,6 +8,9 @@
 //! [`ContextFilesWidening`] naming the step that introduced the paths. Its note
 //! is the same record as JSON, for people and older binaries.
 
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::task::{TaskDecision, TaskHistoryEntry};
@@ -100,4 +103,34 @@ pub fn released_recovery_selectors(entry: &TaskHistoryEntry) -> Option<Vec<Strin
         .iter()
         .map(|selector| selector.as_str().map(str::to_string))
         .collect()
+}
+
+/// The selectors a failed step's recovery added that no later entry of
+/// `history` took over or released, each with the run and the time of its
+/// last addition. Only Orbit's own entries count. `None` when one of them
+/// cannot be read, since it could name any selector.
+#[must_use]
+pub fn outstanding_recovery_selectors(
+    history: &[TaskHistoryEntry],
+) -> Option<BTreeMap<String, (String, DateTime<Utc>)>> {
+    let mut outstanding = BTreeMap::new();
+    for entry in history.iter().filter(|entry| entry.by == "system") {
+        if entry.event == CONTEXT_FILES_WIDENED_EVENT {
+            let widening = ContextFilesWidening::from_entry(entry)?;
+            let recovery = widening.step == ContextWideningStep::Recovery
+                && widening.activity == "step_failure_recovery";
+            for selector in widening.selectors {
+                if recovery {
+                    outstanding.insert(selector, (widening.run_id.clone(), entry.at));
+                } else {
+                    outstanding.remove(&selector);
+                }
+            }
+        } else if entry.event == RECOVERY_CONTEXT_RECONCILED_EVENT {
+            for selector in released_recovery_selectors(entry)? {
+                outstanding.remove(&selector);
+            }
+        }
+    }
+    Some(outstanding)
 }

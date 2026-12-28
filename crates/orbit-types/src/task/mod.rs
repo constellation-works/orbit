@@ -46,7 +46,7 @@ pub use context::{
     CONTEXT_FILES_WIDENED_EVENT, ContextCreationGrant, ContextCreationHistoryEvent,
     ContextCreationState, ContextFilesWidening, ContextWideningStep, LegacyContextPruningRecord,
     MAX_CONTEXT_CREATION_SELECTORS, RECOVERY_CONTEXT_RECONCILED_EVENT, context_files_sha256,
-    released_recovery_selectors,
+    outstanding_recovery_selectors, released_recovery_selectors,
 };
 pub use decision::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,

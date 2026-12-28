@@ -150,20 +150,20 @@ fn write_settlement_as_checked(
             let observed;
             // A manually linked delivery passes the same independent gates:
             // the link names the delivery, it never stands for its review.
-            // So does a publication a requeue preserved: its run stopped
+            // So does a pull request a requeue preserved: its run stopped
             // before it saw the required checks pass [ORB-42822].
-            let requeued = matches!(
-                candidate.backlog_delivery,
-                Some(BacklogDelivery::OwnerPublication(_))
-            );
+            let requeued = candidate.backlog_delivery.is_some();
             let pre_merge = if candidate.interrupted_completion
                 || requeued
                 || landing.replacement.is_some()
                 || landing.manual_link.is_some()
             {
+                // The sweep carries the indexed envelope of a backlog task. Its
+                // review certificate binds the description it leaves out.
+                let task = task::get_task(rt.stored(), &candidate.task.id)?;
                 observed = super::interrupted::merged_landing_evidence(
                     rt,
-                    &candidate.task,
+                    &task,
                     &landing.merged,
                     landing.replacement.as_ref(),
                     &if requeued {

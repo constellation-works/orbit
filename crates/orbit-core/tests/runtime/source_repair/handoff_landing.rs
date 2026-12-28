@@ -760,7 +760,7 @@ fn a_competing_decision_during_the_merge_settles_from_the_merge() {
 }
 
 fn requeued_failure_handoff_settles_after_external_merge() {
-    let (mut f, _) = escalated_handoff_fixture(None, None);
+    let (mut f, _) = escalated_handoff_fixture(Some(false), None);
     let forge = install_forge(&mut f);
     as_owner(&mut f);
     let request = raise_block_triage(&f);
@@ -777,6 +777,99 @@ fn requeued_failure_handoff_settles_after_external_merge() {
     assert_eq!(settled[0].merge_commit, MERGE);
     assert_status(&f, TaskStatus::Done, "settled");
     assert!(!history(&f).iter().any(|e| e.event == "forced"));
+}
+
+/// The workspace reviews before landing, and the run was handed over before
+/// its review: the merge does not stand in for it.
+fn requeued_failure_handoff_without_its_required_review_stays_open() {
+    let (mut f, _) = escalated_handoff_fixture(None, None);
+    let forge = install_forge(&mut f);
+    as_owner(&mut f);
+    let request = raise_block_triage(&f);
+    choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+    forge.merge();
+    let error = settle(&f).unwrap_err().to_string();
+    assert!(
+        error.contains("the required review does not cover the merged head"),
+        "{error}"
+    );
+    assert!(sweep(&f).is_empty());
+    assert_status(&f, TaskStatus::Backlog, "unreviewed");
+}
+
+/// A requeue preserves the pull request a failed run handed over, never a
+/// proof of its checks. Only a merge of the recorded head, with its required
+/// checks passed and no open decision, settles the task.
+fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
+    let cases: [(&str, fn(&mut ForgeState), &str); 6] = [
+        (
+            "failed",
+            |state| {
+                let checks = state.merged_checks.as_mut().unwrap();
+                checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
+            },
+            "required checks",
+        ),
+        (
+            "pending",
+            |state| {
+                let checks = state.merged_checks.as_mut().unwrap();
+                checks.pending_required_checks = std::mem::take(&mut checks.passed_required_checks);
+            },
+            "required checks",
+        ),
+        (
+            "unread policy",
+            |state| state.merged_checks.as_mut().unwrap().requires_status_checks = None,
+            "required checks",
+        ),
+        (
+            "no evidence",
+            |state| state.merged_checks = None,
+            "required checks",
+        ),
+        (
+            "another head",
+            |state| {
+                let other = "0".repeat(40);
+                state.merged_checks.as_mut().unwrap().head_sha = other.clone();
+                state.merged.as_mut().unwrap().head_sha = other;
+            },
+            "could not be verified",
+        ),
+        (
+            "another branch",
+            |state| {
+                let merged = state.merged.as_mut().unwrap();
+                merged.pull.head_branch.push_str("-other");
+            },
+            "is merged",
+        ),
+    ];
+    for (case, change, reason) in cases {
+        let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+        let forge = install_forge(&mut f);
+        as_owner(&mut f);
+        let request = raise_block_triage(&f);
+        choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+        forge.merge();
+        let (merged, checks) = {
+            let state = forge.state();
+            (state.merged.clone(), state.merged_checks.clone())
+        };
+        change(&mut forge.state());
+        let error = settle(&f).expect_err(case).to_string();
+        assert!(error.contains(reason), "{case}: {error}");
+        assert!(sweep(&f).is_empty(), "{case}");
+        assert_status(&f, TaskStatus::Backlog, case);
+        {
+            let mut state = forge.state();
+            state.merged = merged;
+            state.merged_checks = checks;
+        }
+        settle(&f).unwrap_or_else(|error| panic!("{case}, repaired: {error}"));
+        assert_status(&f, TaskStatus::Done, case);
+    }
 }
 
 fn required_review_hides_land_for_an_unreviewed_handoff() {
@@ -1966,6 +2059,8 @@ crate::scenario_table!(
     handoff_decision_refuses_unreported_inconclusive_or_unreadable_checks,
     a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
+    requeued_failure_handoff_needs_its_head_and_checks_to_settle,
+    requeued_failure_handoff_without_its_required_review_stays_open,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
     periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting,

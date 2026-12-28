@@ -14,5 +14,5 @@ pub use creation::{
 pub use pruning::{CONTEXT_FILES_PRUNED_EVENT, LegacyContextPruningRecord};
 pub use widening::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep,
-    RECOVERY_CONTEXT_RECONCILED_EVENT, released_recovery_selectors,
+    RECOVERY_CONTEXT_RECONCILED_EVENT, outstanding_recovery_selectors, released_recovery_selectors,
 };

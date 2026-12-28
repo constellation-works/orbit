@@ -552,6 +552,28 @@ fn a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold() {
     }
 }
 
+/// Only selectors a recorded recovery had added can be put back. An entry
+/// that claims to release one the task always had hides no change of scope.
+fn a_release_of_a_selector_no_recovery_added_hides_no_change() {
+    let f = requeued_publisher();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let removed = task.context_files.first().expect("a selector").clone();
+    let kept: Vec<_> = task.context_files.into_iter().skip(1).collect();
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({"id": f.task, "context_files": kept}),
+    )
+    .unwrap();
+    append_history(
+        &f,
+        orbit_types::task::RECOVERY_CONTEXT_RECONCILED_EVENT,
+        Some(json!({"selectors": [removed]}).to_string()),
+    );
+    let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+    assert_refused(&runtime, &f.task, "a release without its widening");
+}
+
 /// A resumed delivery pushes the branch its first run opened. The shared
 /// fixture names another branch in the first run, which no pull request shows.
 fn record_one_pushed_branch(f: &Fixture) {
@@ -988,4 +1010,5 @@ crate::scenario_table!(
     a_requeued_publication_needs_its_required_checks_to_settle,
     a_twice_requeued_publication_settles_only_at_its_last_published_head,
     a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
+    a_release_of_a_selector_no_recovery_added_hides_no_change,
 );
