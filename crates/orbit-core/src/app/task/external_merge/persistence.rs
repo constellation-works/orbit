@@ -150,7 +150,14 @@ fn write_settlement_as_checked(
             let observed;
             // A manually linked delivery passes the same independent gates:
             // the link names the delivery, it never stands for its review.
+            // So does a publication a requeue preserved: its run stopped
+            // before it saw the required checks pass [ORB-42822].
+            let requeued = matches!(
+                candidate.backlog_delivery,
+                Some(BacklogDelivery::OwnerPublication(_))
+            );
             let pre_merge = if candidate.interrupted_completion
+                || requeued
                 || landing.replacement.is_some()
                 || landing.manual_link.is_some()
             {
@@ -159,7 +166,11 @@ fn write_settlement_as_checked(
                     &candidate.task,
                     &landing.merged,
                     landing.replacement.as_ref(),
-                    &super::interrupted::approve_action(&candidate.task.id),
+                    &if requeued {
+                        super::interrupted::leave_backlog_action(&candidate.task.id)
+                    } else {
+                        super::interrupted::approve_action(&candidate.task.id)
+                    },
                 )
                 .map_err(|error| {
                     classify_merged_refusal(&candidate.task.id, &landing.merged, error)
