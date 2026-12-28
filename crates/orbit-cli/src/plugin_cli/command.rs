@@ -109,8 +109,16 @@ fn group_command(group: &PluginCliGroup) -> Command {
         ))
         .subcommand_required(true)
         .arg_required_else_help(true);
-    for verb in &group.verbs {
-        command = command.subcommand(verb_command(verb));
+    // Flat help follows display order, which clap assigns sequentially as
+    // subcommands are appended. Append reads before mutating verbs (each in
+    // manifest order) with explicit orders, so a flat page lists reads first
+    // instead of declaration order — matching the grouped Read/Change
+    // sections used above ten verbs.
+    let mut ordered: Vec<&PluginCliVerb> = Vec::with_capacity(group.verbs.len());
+    ordered.extend(group.verbs.iter().filter(|verb| !verb.mutating));
+    ordered.extend(group.verbs.iter().filter(|verb| verb.mutating));
+    for (index, verb) in ordered.into_iter().enumerate() {
+        command = command.subcommand(verb_command(verb).display_order(index));
     }
     command
 }
