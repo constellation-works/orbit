@@ -1048,7 +1048,8 @@ fn a_live_session_refreshes_definition_admission_and_membership() {
         let added = installed.join(kind).join("added.yaml");
         std::fs::write(&added, "[invalid definition").expect("add invalid wildcard member");
         assert_surface(&mut client, false);
-        std::fs::rename(&added, added.with_extension("disabled")).expect("remove wildcard member");
+        // Removed, not renamed: any leftover file is one the grant does not cover.
+        std::fs::remove_file(&added).expect("remove wildcard member");
         assert_surface(&mut client, true);
     }
     let literal = installed.join("literal/probe.yaml");
@@ -1153,6 +1154,11 @@ fn a_live_session_refreshes_an_external_ref_schema_edit() {
         .replace("\"subject\"", "\"topic\"")
         .replace("What to echo.", "What to reply about.");
     std::fs::write(&installed_schema, &edited_schema).expect("edit installed $ref schema");
+    // The edited files are not the granted ones, so the tool leaves the live
+    // session until the host grants them again.
+    let names = advertised_tool_names(&mut client);
+    assert_advertised_rows(&names, &[("refcache_echo", false)]);
+    run_orbit(&workspace, &["plugin", "enable", "refcache"]);
 
     let tool = advertised_tool(&mut client);
     let properties = &tool["inputSchema"]["properties"];
@@ -1169,6 +1175,7 @@ fn a_live_session_refreshes_an_external_ref_schema_edit() {
     assert_eq!(output["echo"]["input"]["topic"], "hello");
 
     std::fs::write(&installed_schema, original_schema).expect("restore $ref schema");
+    run_orbit(&workspace, &["plugin", "enable", "refcache"]);
     let tool = advertised_tool(&mut client);
     let properties = &tool["inputSchema"]["properties"];
     assert_eq!(

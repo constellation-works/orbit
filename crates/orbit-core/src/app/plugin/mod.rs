@@ -57,7 +57,7 @@ pub(crate) use crate::runtime::plugin::definitions::{
 };
 pub(crate) use decision_apply::TaskPort;
 pub(crate) use inspect::{
-    PluginDoctorResult, PluginValidationReport, validate_plugin_dir,
+    PluginDoctorResult, PluginValidationReport, plugin_file_doctor, validate_plugin_dir,
     validate_plugin_dir_for_workspace,
 };
 pub(crate) use install::install_plugin_reporting_enable;
@@ -100,7 +100,8 @@ pub use crate::adapter::command::{
 pub use conformance::{PluginTestOptions, PluginTestReport, PluginTestValidationGate};
 pub use inspect::{PluginSummary, PluginSummaryJsonProfile, plugin_summary_json};
 pub use install::{
-    PluginAddOptions, PluginPermissionChange, PluginUpgradeOptions, PluginUpgradeResult,
+    PluginAddOptions, PluginCodeChange, PluginPermissionChange, PluginUpgradeOptions,
+    PluginUpgradeResult,
 };
 pub use lifecycle::{
     PluginEnableOptions, PluginMigrateRequest, PluginRemoveOptions, load_sidecar_manifest,
@@ -129,11 +130,12 @@ pub use secret::{list_plugin_secrets, remove_plugin_secret, set_plugin_secret};
 /// What `orbit plugin add --enable` produced, kept alongside the install
 /// summary rather than collapsed into it, so the CLI can render seeded
 /// schedules, linked skills and warnings the same way `orbit plugin enable`
-/// does. `seeded`, `skills` and `warnings` are empty when `--enable` was not
-/// set.
+/// does. `code_change` is set when it replaced different files. `seeded`,
+/// `skills` and `warnings` are empty when `--enable` was not set.
 #[derive(Debug, Clone)]
 pub struct PluginAddResult {
     pub summary: PluginSummary,
+    pub code_change: Option<PluginCodeChange>,
     pub seeded: Vec<PluginSeedOutcome>,
     pub skills: Vec<PluginSkillLink>,
     pub warnings: Vec<String>,
