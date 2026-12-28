@@ -1429,7 +1429,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     assert_refusal(human_update_error, true, "human update_task_screened");
 
     let human_approve_error =
-        task::approve_task_screened(&runtime, &proposed.id, None, None, Default::default())
+        task::approve_task_screened(&runtime, &proposed.id, None, None, None, Default::default())
             .expect_err("human approve_task_screened must be refused");
     assert_refusal(human_approve_error, true, "human approve_task_screened");
 

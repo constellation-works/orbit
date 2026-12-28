@@ -1441,6 +1441,34 @@ pub(crate) fn update_ref(repo: &Path, name: &str, value: &str) {
     settlement_git(repo, &["update-ref", name, value]);
 }
 
+/// Land a commit naming `task` on the runtime's base branch as last fetched,
+/// the evidence an ordinary close from review looks for.
+pub(crate) fn land_commit_naming(runtime: &Run, task: &str) {
+    let repo = &runtime.base().paths().repo_root;
+    let base = runtime.base().workspace_base_branch();
+    let base = base.strip_prefix("origin/").unwrap_or(base);
+    let parent = [
+        format!("refs/remotes/origin/{base}"),
+        format!("refs/heads/{base}"),
+    ]
+    .into_iter()
+    .find(|name| {
+        let args = ["for-each-ref", name];
+        !settlement_git(repo, &args).is_empty()
+    });
+    let tree = match &parent {
+        Some(parent) => tree_of(repo, parent),
+        None => settlement_git(repo, &["hash-object", "-w", "-t", "tree", "/dev/null"]),
+    };
+    let parents = parent
+        .iter()
+        .map(|name| settlement_git(repo, &["rev-parse", name]))
+        .collect::<Vec<_>>();
+    let parents = parents.iter().map(String::as_str).collect::<Vec<_>>();
+    let commit = commit_tree(repo, &tree, &parents, &format!("fix: deliver [{task}]"));
+    update_ref(repo, &format!("refs/remotes/origin/{base}"), &commit);
+}
+
 pub(crate) fn mergeability_land(
     answers: &[MergeabilityAnswer],
     repeat: MergeabilityAnswer,

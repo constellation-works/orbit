@@ -280,6 +280,7 @@ pub(in crate::api) async fn update_task_action(
         execution_summary: body.execution_summary,
         comment: body.comment,
         status,
+        lands_nothing: body.lands_nothing,
         force,
         priority: body.priority,
         complexity: body.complexity,

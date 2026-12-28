@@ -142,6 +142,13 @@ pub fn desktop_task_write(
         None
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
+    // What landed is read before the lock too.
+    let landing = match &request.operation {
+        DesktopTaskOperation::Review { complete: true, .. } => {
+            Some(task::task_landing(rt, &task::get_task(rt.stored(), &id)?)?)
+        }
+        _ => None,
+    };
     let mut outcome = None;
     rt.stored()
         .stores()
@@ -266,6 +273,13 @@ pub fn desktop_task_write(
                             .and_then(|pr| pr.completion_refusal.as_deref())
                         {
                             return Err(invalid(reason));
+                        }
+                        if let Some(landing) = &landing {
+                            task::refuse_unlanded(
+                                &id,
+                                landing,
+                                "record the verdict without `complete`",
+                            )?;
                         }
                         status = Some(TaskStatus::Done);
                         // Committed with the receipt, so a replay retries

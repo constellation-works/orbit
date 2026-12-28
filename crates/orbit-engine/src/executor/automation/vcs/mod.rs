@@ -39,7 +39,8 @@ pub(crate) use commit::{
     persist_uncommitted_diff_artifact, record_repairs,
 };
 pub use commit::{
-    capture_uncommitted_diff, compose_squash_merge_message, validate_claim_new_paths,
+    capture_uncommitted_diff, compose_squash_merge_message, delivery_commit,
+    validate_claim_new_paths,
 };
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};

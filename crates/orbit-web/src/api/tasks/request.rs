@@ -14,6 +14,9 @@ use crate::api::bad_request;
 pub(in crate::api) struct ApproveBody {
     #[serde(default)]
     pub(super) note: Option<String>,
+    /// Why a task in review closes although nothing landed for it.
+    #[serde(default)]
+    pub(super) lands_nothing: Option<String>,
     #[serde(default)]
     pub(super) comment: Option<String>,
 }
@@ -165,6 +168,9 @@ pub(in crate::api) struct UpdateTaskBody {
     pub(super) note: Option<String>,
     #[serde(default)]
     pub(super) status: Option<TaskStatus>,
+    /// Why a move from review to `done` closes a task nothing landed for.
+    #[serde(default)]
+    pub(super) lands_nothing: Option<String>,
     /// Human override of the lifecycle table for this write's `status`, the
     /// dashboard's equivalent of `orbit task update --force` (ORB-12445). Only
     /// meaningful with `status`; alone it is a 400, matching the CLI flag's

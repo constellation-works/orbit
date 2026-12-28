@@ -58,6 +58,10 @@ pub(super) struct TaskUpdateContext {
     /// The write comes from the agent-callable tool surface, whose approval
     /// of a proposal is narrower than an operator's.
     pub(super) tool_surface: bool,
+    /// A close from review as done must show a landing or state a reason.
+    /// Set by the entry points a person or an agent closes a task through;
+    /// Orbit's own completions and answered decisions carry their evidence.
+    pub(super) asks_landing: bool,
 }
 
 /// What an applied update established for its caller.
@@ -238,6 +242,7 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
             operator_decision_authority: operator,
             unproven_caller: !operator,
             guard_work_start: true,
+            asks_landing: true,
             ..Default::default()
         },
     )
@@ -378,6 +383,7 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
             status_authority: StatusAuthority::Forced,
             operator_decision_authority: operator,
             unproven_caller: !operator,
+            asks_landing: true,
             ..Default::default()
         },
     )
@@ -429,6 +435,7 @@ pub(crate) fn update_task_with_owner(
             status_authority: StatusAuthority::Lifecycle,
             unproven_caller,
             tool_surface: true,
+            asks_landing: true,
             ..Default::default()
         },
     )
