@@ -203,7 +203,7 @@ A repair run that GitHub quota holds at `pr_open` has already pushed its repair 
 Do not edit checkpoints or task history to get past these checks. Once the run has stopped, the operator reconciles the pull request in one of two ways:
 
 - **Keep the pushed repair.** Review the pull request and its required checks, merge it on GitHub, then run `orbit task settle-merged <task-id>` in the owning workspace. The task can still be `in-progress`, and the [settlement conditions](../runbooks/RB-33-settle-merged-delivery-prs.md#what-a-task-needs-before-it-settles) apply. Settlement does not compare the merged head with the held run's validation, so your review is what vouches for it.
-- **Start over.** Run `orbit task requeue <task-id> --discard-candidate --reason '<why>'`, which accepts this `in-progress` task. It returns the task to `backlog` and closes its undelivered Orbit pull request. The next run implements fresh, without the pushed repair. If the reply says `discard_closure: incomplete`, close the pull request yourself.
+- **Start over.** Run `orbit task requeue <task-id> --discard-candidate --reason '<why>'`, which accepts this `in-progress` task, returns it to `backlog`, and attempts to close its undelivered Orbit pull request. The next run implements fresh, without the pushed repair. If the reply says `discard_closure: incomplete`, close the pull request yourself.
 
 A run that held before it pushed left the published head unchanged. If it also held at or before candidate adoption and left no uncommitted work, inspecting an older publishing run that did not end `success` can set it aside as [superseded](../runbooks/RB-51-source-repair-recovery-checks.md#held-before-producing-source).
 
