@@ -181,6 +181,22 @@ assert_status_unusable() {
   assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "$label: status must invoke only --version"
 }
 
+# Fresh relative measurement paths use the writable current directory without
+# status creating the cache. Both spellings must query the configured daemon.
+mkdir -p "$TMP/status-relative"
+for relative_dir in fresh-cache ./fresh-cache; do
+  export FAKE_SCCACHE_LOG="$TMP/status-relative-sccache.log"
+  (
+    cd "$TMP/status-relative"
+    ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$relative_dir" SCCACHE_SERVER_UDS="$TMP/status.sock" \
+      "$ROOT/scripts/build/compiler-cache.sh" status > "$TMP/status-relative.log"
+  )
+  grep -Fq 'effective:          enabled' "$TMP/status-relative.log" \
+    || fail "$relative_dir: status must report the cache enabled"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "$relative_dir: status must query stats"
+  [[ ! -e "$TMP/status-relative/fresh-cache" ]] || fail "$relative_dir: status created the cache"
+done
+
 # 3c. A worker's view: the Orbit folder is read-only and the cache below it is
 # not. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
 # bits, so neither can be staged there (containers and cloud sessions).
