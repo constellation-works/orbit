@@ -2,6 +2,8 @@
 
 Holds whose next step is a check, a repair, a forge observation or the source branch. The codes, the reading steps and the meaning of *green* are in [run-debugging-delivery-holds.md](run-debugging-delivery-holds.md).
 
+For completion's primary observation, an exhausted local `graphql` quota guard refusal of read-only `gh pr view` is a separate immediate `delivery_forge_observation_unavailable` hold when no merge or auto-merge request was sent in this invocation or task history. It skips the authenticated completion retry. The hold message names the quota reset time; resuming before then hits the quota guard and holds again, so resume after the reset to continue completion.
+
 ## Check, repair and source holds
 
 | Code | Decision | Next step |
