@@ -2,7 +2,7 @@
 type: context
 summary: A project needs neither a detailed blueprint nor a finish line; explore, adjust, shed and repeat until it takes the right shape.
 created_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-28
 ---
 
 # L08. You do not need a detailed blueprint

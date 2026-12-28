@@ -2,7 +2,7 @@
 type: context
 summary: Humans consolidate knowledge in the mind and agents consolidate it in written artifacts, so maintained documentation is what agents stand on to decide well.
 created_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-28
 ---
 
 # L07. The codebase is living documentation
