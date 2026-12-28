@@ -66,7 +66,8 @@ never relabeled under a selected name it did not project. A `fields` array in th
 
 Task writes (add/update/reject) return the record without append-heavy `comments` and `history`; naming those fields
 here requests them from the tool. A present `audit_warning` is retained because it reports a committed write whose audit
-row could not be saved.
+row could not be saved. With `--fields` it stays a top-level key beside the selected fields, including for a single
+`field` write (`{"status": ..., "audit_warning": ...}`, or only `audit_warning` when the selection omits the field).
 
 ### NDJSON output for lists
 
