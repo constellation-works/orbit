@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 
 use crate::host::plugin::broker::{BrokerDispatch, BrokerRequest};
@@ -46,4 +47,21 @@ pub(super) fn short_tempdir() -> tempfile::TempDir {
         .prefix("obk")
         .tempdir_in("/tmp")
         .expect("short broker test root")
+}
+
+/// Read one frame, as a fake peer on either end of the socket does.
+pub(super) fn read_frame(reader: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut header = [0u8; 4];
+    reader.read_exact(&mut header)?;
+    let mut body = vec![0u8; u32::from_be_bytes(header) as usize];
+    reader.read_exact(&mut body)?;
+    Ok(body)
+}
+
+/// Write one frame, as a fake peer on either end of the socket does.
+pub(super) fn write_frame(writer: &mut impl Write, body: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(body.len()).expect("test frame fits a length prefix");
+    writer.write_all(&length.to_be_bytes())?;
+    writer.write_all(body)?;
+    writer.flush()
 }

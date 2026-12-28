@@ -12,7 +12,6 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::process::ancestry::process_start_key;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
 use orbit_store::contract::{ReviewInvocationRecord, ReviewReserveRequest};
 use orbit_tools::OwnerCoordinator;
@@ -45,8 +44,8 @@ use crate::app::audit::list_audit_events;
 use crate::app::review::ledger::{record_invocation, reserve};
 use crate::runtime::Run;
 use crate::runtime::plugin::broker::EntryPoint::Cli;
+use crate::runtime::plugin::broker::PluginBroker;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest};
-use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
 pub(super) const FOLLOWER: &str = "hm_follower";
 
@@ -320,9 +319,7 @@ impl Fixture {
         let run = self.run(activity);
         let dispatch = Arc::new(RunDispatch::new(self.runtime.clone(), run.clone()));
         let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).unwrap(),
-        ));
+        broker.bind_own_process().unwrap();
         broker
     }
 

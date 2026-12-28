@@ -10,7 +10,6 @@
 //! with its reason, and nothing refused reaches the owner.
 
 use chrono::Utc;
-use orbit_common::process::ancestry::process_start_key;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
 use orbit_store::contract::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, AdmissionTaskSummary,
@@ -44,9 +43,7 @@ use crate::composition::tests::fixture::{admission_receipt, admission_request};
 use crate::runtime::Run;
 use crate::runtime::plugin::broker::ForwardCallError::{BrokerAudit, CallerAudit};
 use crate::runtime::plugin::broker::forward_call_with_status;
-use crate::runtime::plugin::broker::{
-    BrokerDispatch, BrokerRequest, EntryPoint, PeerAnchor, PluginBroker,
-};
+use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint, PluginBroker};
 
 const SHOW: &str = "orbit.task.show";
 
@@ -250,9 +247,7 @@ impl Leaf {
     pub(super) fn serve_run(&self, runtime: &Run, run: PluginBrokerRun) -> PluginBroker {
         let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run.clone()));
         let broker = PluginBroker::start(&self.global_root, &run.run_id, dispatch).unwrap();
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).unwrap(),
-        ));
+        broker.bind_own_process().unwrap();
         broker
     }
 

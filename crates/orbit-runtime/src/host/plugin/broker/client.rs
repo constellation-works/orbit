@@ -3,19 +3,13 @@
 //! audit rows; the caller records listener refusals and unusable responses,
 //! without reserving: only the process that executes a call reserves for it.
 
+use cw_sandbox::broker::{self, ExchangeError, Timing};
 use orbit_common::{OrbitError, RemoteToolCode};
 use serde_json::{Value, json};
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::protocol::{
-    BUSY, FrameError, MAX_REQUEST_BYTES, RequestKind, SCHEMA_VERSION, is_listener_code, read_frame,
-    write_frame,
-};
+use super::protocol::{BUSY, MAX_REQUEST_BYTES, RequestKind, SCHEMA_VERSION, is_listener_code};
 use crate::base::policy::is_resident_drain_observation_call;
 use crate::host::plugin::{HOST_CALL_WAIT, sandbox_mask};
 use crate::stored::ReportConnect;
@@ -54,19 +48,6 @@ const BRIEF_REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 const WAIT_CHECK_MIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 const BUDGET_EXHAUSTED: &str = "Review delivery read budget exhausted";
-
-/// Structured cause carried inside `io::Error` when this client's own
-/// exchange deadline expires during connect, write, or read.
-#[derive(Debug)]
-struct ExchangeDeadlineElapsed(&'static str);
-
-impl std::fmt::Display for ExchangeDeadlineElapsed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl std::error::Error for ExchangeDeadlineElapsed {}
 
 /// How long one [`exchange`] may wait: to connect, and in all, connect, send,
 /// queue and answer together.
@@ -128,74 +109,6 @@ pub enum PipelineWaitCheck {
     Busy(OrbitError),
 }
 
-/// A broker socket whose every read and write is bounded by one exchange
-/// deadline, so partial progress cannot restart the clock. Without a deadline
-/// it defers to the socket timeouts set once up front.
-struct ExchangeStream {
-    stream: UnixStream,
-    deadline: Instant,
-}
-
-impl ExchangeStream {
-    /// The time left, or a timeout error once the deadline has passed.
-    fn remaining(&self) -> io::Result<Duration> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(deadline_elapsed("broker exchange deadline elapsed"));
-        }
-        Ok(remaining)
-    }
-
-    /// Report a socket timeout under a deadline as the deadline elapsing.
-    fn bounded<T>(&self, result: io::Result<T>) -> io::Result<T> {
-        match result {
-            Ok(value) => {
-                self.remaining()?;
-                Ok(value)
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Err(deadline_elapsed("broker exchange deadline elapsed"))
-            }
-            Err(error) => Err(error),
-        }
-    }
-}
-
-impl Read for ExchangeStream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let remaining = self.remaining()?;
-        if let Err(error) = self.stream.set_read_timeout(Some(remaining)) {
-            if !cfg!(target_os = "macos") || error.raw_os_error() != Some(libc::EINVAL) {
-                return Err(error);
-            }
-            // Darwin rejects SO_RCVTIMEO after the peer closes, even with
-            // a reply still queued. Drain only immediately available bytes
-            // so a stale socket timeout cannot extend the shared deadline.
-            self.stream.set_nonblocking(true)?;
-        }
-        let result = self.stream.read(buf);
-        self.bounded(result)
-    }
-}
-
-impl Write for ExchangeStream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let remaining = self.remaining()?;
-        self.stream.set_write_timeout(Some(remaining))?;
-        let result = self.stream.write(buf);
-        self.bounded(result)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
-    }
-}
-
 /// A sent request whose answer was lost or unusable. The client cannot tell
 /// a read from a write: if the call changes anything, the host may already
 /// have made the change, so the error says to check before calling again and
@@ -250,18 +163,6 @@ fn unavailable(message: impl Into<String>) -> OrbitError {
 /// budget it was.
 fn budget_exhausted(spent: &str) -> ForwardCallError {
     ForwardCallError::CallerAudit(unavailable(spent))
-}
-
-/// This client's own deadline passed; `what` names the one that did.
-fn deadline_elapsed(what: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, ExchangeDeadlineElapsed(what))
-}
-
-fn is_deadline_elapsed(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::TimedOut
-        && error
-            .get_ref()
-            .is_some_and(|source| source.is::<ExchangeDeadlineElapsed>())
 }
 
 /// Refuse a plugin call that has no broker to go to from inside a masked agent
@@ -479,31 +380,6 @@ fn exchange(
         return Err(budget_exhausted(spent));
     }
     let deadline = Instant::now() + timeout;
-    let connect_deadline = deadline.min(Instant::now() + budget.connect);
-    let stream = connect(socket, connect_deadline).map_err(|error| {
-        if caller_deadline_binding && is_deadline_elapsed(&error) && deadline <= Instant::now() {
-            budget_exhausted(spent)
-        } else {
-            ForwardCallError::CallerAudit(unavailable(format!("connect to plugin broker: {error}")))
-        }
-    })?;
-    verify_server_uid(&stream).map_err(|error| {
-        ForwardCallError::CallerAudit(unavailable(format!(
-            "verify plugin broker server uid: {error}"
-        )))
-    })?;
-    if deadline <= Instant::now() {
-        return Err(budget_exhausted(spent));
-    }
-    stream
-        .set_read_timeout(Some(timeout))
-        .and_then(|()| stream.set_write_timeout(Some(timeout)))
-        .map_err(|error| {
-            ForwardCallError::CallerAudit(unavailable(format!(
-                "set plugin broker timeout: {error}"
-            )))
-        })?;
-    let mut stream = ExchangeStream { stream, deadline };
 
     let mut request = json!({
         "schema_version": SCHEMA_VERSION,
@@ -530,39 +406,57 @@ fn exchange(
             format!("plugin broker request exceeds {MAX_REQUEST_BYTES} bytes"),
         )));
     }
-    // A full broker can answer `busy` and close without reading our request.
-    // A concurrent write may see EPIPE after that answer is already queued;
-    // read it before treating the connection as unavailable.
-    //
     // What the caller knows depends on whether the whole request left: a
     // send that failed part-way leaves the broker a truncated frame it
     // cannot dispatch, so nothing ran. Once the full frame is sent, only a
     // well-formed answer says what happened; a listener refusal (`busy`
     // included) is one, and anything else leaves the outcome unknown.
-    let sent = write_frame(&mut stream, &body);
-    let unanswered = |cause: String| match &sent {
-        Ok(()) => outcome_unknown(tool, call_key, cause),
-        Err(send_error) => ForwardCallError::CallerAudit(unavailable(format!(
-            "send plugin broker request: {send_error}; {cause}"
-        ))),
+    let unanswered = |request_sent: bool, cause: String| {
+        if request_sent {
+            outcome_unknown(tool, call_key, cause)
+        } else {
+            ForwardCallError::CallerAudit(unavailable(format!(
+                "send plugin broker request: {cause}"
+            )))
+        }
     };
-    let send_deadline_elapsed = matches!(&sent, Err(error) if is_deadline_elapsed(error));
-    let body = read_frame(&mut stream, RESPONSE_BYTES).map_err(|error| match error {
-        FrameError::TooLarge { declared } => unanswered(format!(
-            "plugin broker response declares {declared} bytes, over {RESPONSE_BYTES}"
-        )),
+    let timing = Timing::new(timeout, RESPONSE_BYTES)
+        .deadline(deadline)
+        .connect(budget.connect);
+    let answer = broker::exchange(socket, &body, timing).map_err(|error| {
         // Only a review-delivery read carries a caller deadline, and it
         // changes nothing, so a lost answer to it is a spent budget and never
-        // an unknown change.
-        FrameError::Io(error)
-            if caller_deadline_binding
-                && (send_deadline_elapsed || is_deadline_elapsed(&error)) =>
-        {
-            budget_exhausted(spent)
+        // an unknown change. A connect can also end at its own limit, before
+        // that deadline: that is a stuck broker, not the caller's budget.
+        let connect_limit = matches!(error, ExchangeError::Connect(_)) && Instant::now() < deadline;
+        if caller_deadline_binding && error.timed_out() && !connect_limit {
+            return budget_exhausted(spent);
         }
-        FrameError::Io(error) => unanswered(format!("read plugin broker response: {error}")),
+        let request_sent = error.request_sent();
+        match error {
+            ExchangeError::DeadlineSpent => budget_exhausted(spent),
+            ExchangeError::Connect(error) => ForwardCallError::CallerAudit(unavailable(format!(
+                "connect to plugin broker: {error}"
+            ))),
+            ExchangeError::ServerIdentity(error) => ForwardCallError::CallerAudit(unavailable(
+                format!("verify plugin broker server uid: {error}"),
+            )),
+            ExchangeError::Send { send, read } => unanswered(
+                request_sent,
+                format!("{send}; read plugin broker response: {read}"),
+            ),
+            ExchangeError::Read(error) => unanswered(
+                request_sent,
+                format!("read plugin broker response: {error}"),
+            ),
+            ExchangeError::ResponseTooLarge { declared, .. } => unanswered(
+                request_sent,
+                format!("plugin broker response declares {declared} bytes, over {RESPONSE_BYTES}"),
+            ),
+        }
     })?;
-    let response: Value = serde_json::from_slice(&body)
+    let unanswered = |cause: String| unanswered(answer.request_sent, cause);
+    let response: Value = serde_json::from_slice(&answer.body)
         .map_err(|error| unanswered(format!("invalid plugin broker response: {error}")))?;
     if response["schema_version"].as_u64() != Some(SCHEMA_VERSION) {
         return Err(unanswered(
@@ -652,169 +546,5 @@ fn exchange(
         None => Err(unanswered(
             "plugin broker response omitted status".to_string(),
         )),
-    }
-}
-
-// Linux returns EAGAIN when a Unix listener's queue is full, without a
-// pending connection to poll. Retry with fresh nonblocking sockets until the
-// connect deadline; other platforms may report EINPROGRESS instead.
-fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
-    let bytes = path.as_os_str().as_bytes();
-    // SAFETY: zero is a valid initial representation of sockaddr_un.
-    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    if bytes.contains(&0) || bytes.len() >= address.sun_path.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid broker socket path",
-        ));
-    }
-    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-    #[cfg(target_os = "macos")]
-    {
-        address.sun_len = std::mem::size_of_val(&address) as u8;
-    }
-    for (dst, src) in address.sun_path.iter_mut().zip(bytes) {
-        *dst = *src as libc::c_char;
-    }
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(deadline_elapsed("broker connect deadline elapsed"));
-        }
-        // Linux sets close-on-exec atomically to avoid leaking the socket into children.
-        #[cfg(target_os = "linux")]
-        let socket_type = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
-        #[cfg(target_os = "macos")]
-        let socket_type = libc::SOCK_STREAM;
-        // SAFETY: socket returns a new owned descriptor or -1.
-        let fd = unsafe { libc::socket(libc::AF_UNIX, socket_type, 0) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: fd is newly owned and is transferred exactly once.
-        let stream = unsafe { UnixStream::from_raw_fd(fd) };
-        #[cfg(target_os = "macos")]
-        {
-            // SAFETY: fd is live, and F_SETFD takes an integer flag.
-            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        stream.set_nonblocking(true)?;
-        // SAFETY: address is initialized and its full size is valid for AF_UNIX.
-        let rc = unsafe {
-            libc::connect(
-                fd,
-                (&raw const address).cast(),
-                std::mem::size_of_val(&address) as libc::socklen_t,
-            )
-        };
-        if rc == 0 {
-            if Instant::now() >= deadline {
-                return Err(deadline_elapsed("broker connect deadline elapsed"));
-            }
-            stream.set_nonblocking(false)?;
-            return Ok(stream);
-        }
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::EINPROGRESS) {
-            loop {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return Err(deadline_elapsed("broker connect deadline elapsed"));
-                }
-                let mut pollfd = libc::pollfd {
-                    fd,
-                    events: libc::POLLOUT,
-                    revents: 0,
-                };
-                let ms = remaining
-                    .as_millis()
-                    .saturating_add(1)
-                    .min(i32::MAX as u128) as i32;
-                // SAFETY: pollfd is a valid single-element poll array.
-                let ready = unsafe { libc::poll(&raw mut pollfd, 1, ms) };
-                if ready < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(error);
-                }
-                if ready == 0 {
-                    continue;
-                }
-                if let Some(error) = stream.take_error()? {
-                    return Err(error);
-                }
-                if Instant::now() >= deadline {
-                    return Err(deadline_elapsed("broker connect deadline elapsed"));
-                }
-                stream.set_nonblocking(false)?;
-                return Ok(stream);
-            }
-        }
-        if error.kind() != io::ErrorKind::WouldBlock && error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-        std::thread::sleep(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(10)),
-        );
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn verify_server_uid(stream: &UnixStream) -> io::Result<()> {
-    let mut credentials = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut size = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: both pointers address a live `ucred` and its length for this call.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut credentials).cast(),
-            &raw mut size,
-        )
-    };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if size as usize != std::mem::size_of::<libc::ucred>() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid server credentials",
-        ));
-    }
-    // SAFETY: `geteuid` reads only this process's credentials.
-    require_same_uid(credentials.uid, unsafe { libc::geteuid() })
-}
-
-#[cfg(target_os = "macos")]
-fn verify_server_uid(stream: &UnixStream) -> io::Result<()> {
-    let mut uid = 0;
-    let mut gid = 0;
-    // SAFETY: `getpeereid` fills the two live output integers.
-    if unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `geteuid` reads only this process's credentials.
-    require_same_uid(uid, unsafe { libc::geteuid() })
-}
-
-pub(super) fn require_same_uid(server: libc::uid_t, caller: libc::uid_t) -> io::Result<()> {
-    if server == caller {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "server UID differs from caller",
-        ))
     }
 }

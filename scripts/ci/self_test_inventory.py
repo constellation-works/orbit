@@ -51,6 +51,7 @@ SELF_TEST_INPUTS = {
     "architecture/test-check-dependency-direction.py": SCRIPTS,
     "architecture/test-check-too-many-arguments.py": (*SCRIPTS, *TOOLCHAIN),
     # Also runs the checker over the real workspace manifests.
+    "architecture/test-check-sandbox-test-support.py": (*SCRIPTS, *TOOLCHAIN),
     "architecture/test-check-unused-dependencies.py": (*SCRIPTS, *TOOLCHAIN),
     "architecture/test-report-runtime-layers.py": SCRIPTS,
     "assets/test-auto-task-body-history.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),

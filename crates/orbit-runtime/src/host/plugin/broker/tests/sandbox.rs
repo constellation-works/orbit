@@ -28,9 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use super::broker::EchoDispatch;
+use super::broker::{EchoDispatch, read_frame, write_frame};
 use crate::host::plugin::broker::PluginBroker;
-use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
 
 const CLIENT_TEST: &str = "host::plugin::broker::tests::sandbox::broker_client";
 
@@ -284,7 +283,7 @@ fn request_outcome(stream: &mut UnixStream) -> String {
     // A refusing broker may close before the request is written; the read
     // below still tells the two outcomes apart.
     let _ = write_frame(stream, request.as_bytes());
-    match read_frame(stream, MAX_REQUEST_BYTES) {
+    match read_frame(stream) {
         Ok(body) => serde_json::from_slice::<Value>(&body)
             .ok()
             .and_then(|reply| match reply["ok"].as_bool() {

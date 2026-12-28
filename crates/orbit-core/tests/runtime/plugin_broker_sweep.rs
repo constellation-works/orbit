@@ -5,6 +5,7 @@
 
 use orbit_runtime::host::plugin::broker::sweep_orphaned;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +37,10 @@ fn the_sweep_removes_only_run_directories_whose_owner_is_confirmed_gone() {
         .tempdir_in("/tmp")
         .expect("tempdir");
     let root = temp.path().canonicalize().expect("canonical root");
+    // The broker root as Orbit creates it; one others can enter is not swept.
+    let broker_root = root.join("state/plugin-broker");
+    fs::create_dir_all(&broker_root).expect("create broker root");
+    fs::set_permissions(&broker_root, fs::Permissions::from_mode(0o700)).expect("private root");
     let gone = reaped_pid();
 
     let (removed, _a) = run_dir(&root, "gone", &format!("{gone} 1\n"));

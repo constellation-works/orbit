@@ -6,7 +6,6 @@
 mod call_key;
 
 use orbit_common::OrbitError;
-use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_env::ScopedEnv;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
 use orbit_tools::plugin::BrokeredCaller;
@@ -38,7 +37,7 @@ use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::runtime::Run;
 use crate::runtime::plugin::broker::{
-    BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
+    BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PluginBroker,
 };
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 use crate::runtime::run_input::ORBIT_MANAGED_RUN_CONTEXT_ENV;
@@ -407,9 +406,7 @@ fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
     let runtime = fixture.runtime();
     let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
-    broker.bind_anchor(PeerAnchor::Ancestor(
-        process_start_key(std::process::id()).expect("own start key"),
-    ));
+    broker.bind_own_process().expect("anchor this process");
     Serving { broker, runtime }
 }
 
@@ -543,9 +540,7 @@ fn brokered_task_add_inherits_the_authenticated_workspace() {
     let serve_bound = |run: PluginBrokerRun| {
         let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
         let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("broker");
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).expect("own start key"),
-        ));
+        broker.bind_own_process().expect("anchor this process");
         Serving {
             broker,
             runtime: runtime.clone(),
@@ -608,9 +603,7 @@ fn the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else()
         let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
         let broker =
             PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
-        broker.bind_anchor(PeerAnchor::Ancestor(
-            process_start_key(std::process::id()).expect("own start key"),
-        ));
+        broker.bind_own_process().expect("anchor this process");
         Serving {
             broker,
             runtime: runtime.clone(),
@@ -1255,9 +1248,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
         orbit_dir: fixture.workspace_root.clone(),
     });
     let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
-    broker.bind_anchor(PeerAnchor::Ancestor(
-        process_start_key(std::process::id()).expect("own start key"),
-    ));
+    broker.bind_own_process().expect("anchor this process");
     let serving = Serving {
         broker,
         runtime: runtime.clone(),

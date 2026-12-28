@@ -23,6 +23,9 @@ test-support = ["orbit-tools/test-support"]
 once_cell.workspace = true
 blake3.workspace = true
 chrono.workspace = true
+# The plugin broker's socket, server and client transport. Pinned to the
+# version orbit-exec names, so one build holds one copy of the sandbox code.
+cw-sandbox = "=0.2.0"
 fs2.workspace = true
 orbit-common = { path = "../orbit-common" }
 orbit-config = { path = "../orbit-config" }

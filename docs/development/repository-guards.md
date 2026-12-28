@@ -422,6 +422,10 @@ Several regressions also execute the registered tests: escaped or spaced attribu
 
 Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Keep a dependency that only fixes the version of a crate another dependency brings in in `VERSION_ONLY`, with a reason; its manifest must declare an exact version (`=x.y.z`). Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
 
+## Test-only sandbox feature
+
+[check-sandbox-test-support.py](../../scripts/architecture/check-sandbox-test-support.py) fails when the `test-support` feature of `cw-sandbox` is on in a build without dev-dependencies. With that feature the plugin broker can accept a peer by its parent process alone, which is weaker than a sandbox's PID namespace. The check follows features through every normal, build and target dependency and every `[features]` entry, starting from each crate's default features. It also fails when a crate outside the workspace depends on `cw-sandbox`, because it cannot see that crate's features. It reads manifests and `Cargo.lock` only. Self-test: `python3 scripts/architecture/test-check-sandbox-test-support.py`.
+
 ## Portability guards
 
 Three lexical guards stand in for compiling on another platform.
