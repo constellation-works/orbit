@@ -177,8 +177,11 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
             for block in blocks {
                 match block {
                     Block::Text(text) => println!("{}", detail_text(&text)),
-                    Block::Content(text) if sink.is_tty() => println!("{}", detail_text(&text)),
-                    Block::Content(text) => println!("{text}"),
+                    Block::Content(text) if sink.is_tty() => {
+                        let text = text.strip_suffix('\n').unwrap_or(&text);
+                        println!("{}", detail_text(text));
+                    }
+                    Block::Content(text) => write_content(&text)?,
                     Block::Prose(text) => println!("{}", sink.wrap_prose(&detail_text(&text))),
                     Block::Notice(text) | Block::TerminalNotice(text) => {
                         eprintln!("{}", sink.wrap_prose(&detail_text(&text)));
@@ -209,6 +212,21 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
         View::Document => emit_json(&doc, true),
         // Handled before mode dispatch; a stream is mode-independent.
         View::Stream(_) => Ok(()),
+    }
+}
+
+/// Write stored content without changing its bytes when stdout is redirected.
+fn write_content(text: &str) -> Result<(), OrbitError> {
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_all(text.as_bytes()) {
+        Ok(()) => {}
+        Err(err) if pipe::is_broken_pipe(&err) => return Ok(()),
+        Err(err) => return Err(write_error(err)),
+    }
+    match stdout.flush() {
+        Ok(()) => Ok(()),
+        Err(err) if pipe::is_broken_pipe(&err) => Ok(()),
+        Err(err) => Err(write_error(err)),
     }
 }
 

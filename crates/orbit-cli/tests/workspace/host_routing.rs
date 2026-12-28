@@ -1372,7 +1372,7 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
     let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
-    let cases: [(&str, &str, &[u8]); 3] = [
+    let cases: [(&str, &str, &[u8]); 5] = [
         // A CRLF, an escape byte and a joined emoji: a pipe gets all three as
         // stored.
         (
@@ -1380,6 +1380,8 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
             "text/plain",
             "h\u{e9}llo\r\n\x1b[31m\u{1f469}\u{200d}\u{1f4bb}\n".as_bytes(),
         ),
+        ("notes/no-final-lf.txt", "text/plain", b"abc"),
+        ("notes/empty.txt", "text/plain", b""),
         ("shots/pixel.png", "image/png", png),
         (
             "blobs/data.bin",
@@ -1453,15 +1455,39 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
         );
     }
 
+    for (path, _, content) in cases
+        .iter()
+        .filter(|(_, media_type, _)| *media_type == "text/plain")
+    {
+        let get = cmd!("task artifact get {remote} {path}");
+        let held = expect_ok(routed.bravo_in(&routed.bravo.repo(), &get), &strs(&get));
+        assert_eq!(held.stdout, *content, "local {path} prints as stored");
+        let forwarded = routed.ok_with(&get, &[]);
+        assert_eq!(forwarded.stdout, *content, "routed {path} prints as stored");
+        if *path == "notes/readme.txt" {
+            let terminal = routed.fleet.orbit_on_terminal(
+                &routed.bravo.home,
+                &routed.bravo.repo(),
+                &strs(&get),
+                80,
+            );
+            let terminal = String::from_utf8_lossy(&terminal.stdout);
+            assert!(
+                terminal.contains("\\u{1b}[31m"),
+                "terminal content escapes stored control characters: {terminal:?}"
+            );
+        }
+    }
     let text = cmd!("task artifact get {remote} notes/readme.txt");
-    let printed = routed.ok_with(&text, &[]);
-    assert_eq!(printed.stdout, cases[0].2, "routed text prints as stored");
     let doc = routed.json(&[&text[..], &["--json".to_string()]].concat());
     assert_eq!(doc["size"], cases[0].2.len(), "text size is stored size");
     assert_eq!(doc["presentation"], "text");
     assert_eq!(doc["written_to"], Value::Null);
 
-    for (path, _, _) in &cases[1..] {
+    for (path, _, _) in cases
+        .iter()
+        .filter(|(_, media_type, _)| *media_type != "text/plain")
+    {
         let message = routed.refused_as(
             &cmd!("task artifact get {remote} {path} --json"),
             "invalid_input",
