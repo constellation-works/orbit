@@ -112,6 +112,10 @@ SELF_TEST_INPUTS = {
     "history/test-agent-corpus.py": SCRIPTS,
     "mcp/test-smoke-claude-mcp.py": SCRIPTS,
     "pilot-fixtures/test-pilot-fixtures.py": (*SCRIPTS, *TASK_PILOT),
+    "plugins/test-parent-declaration-check.py": (
+        *SCRIPTS, "crates/orbit-core/assets/skills/orbit/references/task-authoring-new-files-rust.md",
+        "plugin/skills/orbit/references/task-authoring-new-files-rust.md",
+    ),
     "plugins/test-validate-agent-plugin.sh": (*SCRIPTS, "plugin/*", "npm/*", ".claude-plugin/*"),
     "plugins/test-validate-codex-plugin.sh": (*SCRIPTS, "plugin/*", ".agents/*"),
     "portability/test-linux-gated-test-items.py": (*SCRIPTS, *TOOLCHAIN),
