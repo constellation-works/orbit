@@ -66,6 +66,7 @@ A task settles only when all of these hold:
 
 - It is `blocked`, `in-progress` or `review`, or `backlog` after a requeue preserved the current failure-handoff candidate or owner publication.
   - For a backlog task, the specification must still match and only the preserved pull request can settle it.
+    Two changes after the requeue do not count: Orbit releasing file locks that a recovery step had added and the pull request does not need, and setting or removing the `no-drain` hold. Any other change to the tags, the text or the files does.
   - A preserved owner publication must merge at its exact published head into the original landing branch, with no later discard or successor delivery.
 - The owning worker settles a merge it observes while running. Settlement by the clock or an operator requires that the writer has stopped and that no other live run or unsettled execution claim carries the task. For handoffs with revoked completion authority, see [After revoking a claimed handoff](#after-revoking-a-claimed-handoff).
 - One of its delivery pull requests is merged into the task's target branch. [Which pull requests count](#which-pull-requests-count) lists the rules.
