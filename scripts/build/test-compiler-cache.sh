@@ -197,6 +197,38 @@ for relative_dir in fresh-cache ./fresh-cache; do
   [[ ! -e "$TMP/status-relative/fresh-cache" ]] || fail "$relative_dir: status created the cache"
 done
 
+# A cache path that starts with a dash is a path, not an option: status reports
+# it enabled without creating it, then the wrapper creates it and runs sccache.
+for dash_dir in -fresh -nested/sub; do
+  export FAKE_SCCACHE_LOG="$TMP/status-dash-sccache.log"
+  rm -f "$FAKE_SCCACHE_LOG"
+  (
+    cd "$TMP/status-relative"
+    export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$dash_dir" SCCACHE_SERVER_UDS="$TMP/status.sock"
+    "$ROOT/scripts/build/compiler-cache.sh" status > "$TMP/status-dash.log"
+    grep -Fq 'effective:          enabled' "$TMP/status-dash.log" \
+      || fail "$dash_dir: status must report the cache enabled"
+    assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "$dash_dir: status must query stats"
+    [[ ! -e "./$dash_dir" ]] || fail "$dash_dir: status created the cache"
+    assert_starts sccache "wrapper with a cache folder at $dash_dir"
+    [[ -d "./$dash_dir" ]] || fail "$dash_dir: wrapper must create the cache"
+  )
+done
+
+# A dangling link, or a path below one, cannot become a folder: status reports
+# the fallback the wrapper takes.
+ln -s "$TMP/status-relative/absent" "$TMP/status-relative/broken-link"
+for broken_dir in broken-link ./broken-link broken-link/ broken-link/sub "$TMP/status-relative/broken-link"; do
+  (
+    cd "$TMP/status-relative"
+    export ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$broken_dir"
+    export FAKE_SCCACHE_LOG="$TMP/status-broken-sccache.log"
+    assert_status_unusable "dangling link as $broken_dir"
+    assert_starts rustc "wrapper with a dangling link as $broken_dir"
+    [[ ! -e absent ]] || fail "$broken_dir: the link target was created"
+  )
+done
+
 # 3c. A worker's view: the Orbit folder is read-only and the cache below it is
 # not. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
 # bits, so neither can be staged there (containers and cloud sessions).
@@ -226,6 +258,13 @@ else
   [[ ! -f "$FAKE_SCCACHE_LOG" ]] || fail "unwritable cache must not exec sccache"
   assert_status_unusable "worker with an unwritable cache"
   chmod u+w "$HOME/.orbit/cache/compiler"
+  # A worker whose default cache folder is a dangling link.
+  mv "$HOME/.orbit/cache/compiler" "$TMP/default-cache-aside"
+  ln -s "$TMP/absent-default-cache" "$HOME/.orbit/cache/compiler"
+  assert_status_unusable "worker with a dangling default cache link"
+  assert_starts rustc "worker with a dangling default cache link"
+  rm "$HOME/.orbit/cache/compiler"
+  mv "$TMP/default-cache-aside" "$HOME/.orbit/cache/compiler"
   chmod u+w "$HOME/.orbit"
   # A measurement outside a sandbox whose SCCACHE_DIR cannot be written.
   unwritable_measure="$TMP/unwritable-measure-cache"

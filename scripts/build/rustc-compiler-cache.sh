@@ -145,7 +145,7 @@ if ! cache_bin="$(resolve_sccache)"; then
 fi
 
 if [[ ! -d "$cache_dir" ]]; then
-  if ! mkdir -p "$cache_dir" 2>/dev/null; then
+  if ! mkdir -p -- "$cache_dir" 2>/dev/null; then
     debug "cannot create $cache_dir; using rustc"
     exec "$@"
   fi

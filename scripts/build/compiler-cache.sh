@@ -136,8 +136,11 @@ cmd_status() {
       cache_usable=true
     elif [[ ! -e "$dir" ]]; then
       ancestor="$dir"
-      while [[ ! -e "$ancestor" ]]; do
-        ancestor="$(dirname "$ancestor")"
+      # A trailing slash makes -L follow the link instead of testing it.
+      while [[ "$ancestor" == */ && "$ancestor" != / ]]; do ancestor="${ancestor%/}"; done
+      # Stop at a dangling link: mkdir -p cannot create it or anything below it.
+      while [[ ! -e "$ancestor" && ! -L "$ancestor" ]]; do
+        ancestor="$(dirname -- "$ancestor")"
       done
       [[ -d "$ancestor" && -w "$ancestor" ]] && cache_usable=true
     fi
