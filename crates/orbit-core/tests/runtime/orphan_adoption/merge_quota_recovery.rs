@@ -165,6 +165,7 @@ fn held_merges_recover_one_at_a_time_oldest_first_after_the_reset() {
     let mut mismatched = history_entry(MERGE_QUOTA_RECOVERY_EVENT, legacy_recovery(&newest, reset));
     mismatched.decision = Some(TaskDecision::RunTransition {
         run_id: LEGACY_RESUME.into(),
+        failure: None,
     });
     append_history(
         &fx.runtime,

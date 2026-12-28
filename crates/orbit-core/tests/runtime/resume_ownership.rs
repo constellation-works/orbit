@@ -745,6 +745,7 @@ fn resume_handoff_admission_cases() {
                     status_decision: (note_kind == "typed").then(|| {
                         orbit_types::task::TaskDecision::RunTransition {
                             run_id: source.clone(),
+                            failure: None,
                         }
                     }),
                     ..Default::default()
@@ -1057,6 +1058,7 @@ fn resume_coupling_decodes_typed_and_legacy_history_and_governs_cleanup_ownershi
                 Some(valid_note),
                 Some(TaskDecision::RunTransition {
                     run_id: "retry".into(),
+                    failure: None,
                 }),
             )],
         ),

@@ -183,6 +183,7 @@ fn expire_forge_hold(
             status_note: Some(note),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run.run_id.clone(),
+                failure: None,
             }),
             ..TaskAutomationUpdate::default()
         };

@@ -1005,7 +1005,8 @@ fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
     assert_eq!(
         decision,
         Some(orbit_types::task::TaskDecision::RunTransition {
-            run_id: RUN_ID.to_string()
+            run_id: RUN_ID.to_string(),
+            failure: None,
         })
     );
     let comment = host.comments(TASK_ID).last().unwrap().message.clone();

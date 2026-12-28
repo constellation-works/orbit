@@ -343,6 +343,7 @@ pub(super) fn preserve_validation_environment_candidate<
             status_note: Some(note.clone()),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
+                failure: None,
             }),
             append_comments: vec![TaskComment {
                 actor: None,

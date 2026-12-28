@@ -78,8 +78,8 @@ pub use decision::{
     FindingEvidence, FindingRejection, FindingVerdict, FindingVerification, FreeFormAct,
     JobStepInvocation, LandingRepairEvidence, LandingRepairLink, LandingRepairLinkStatus,
     MAX_DECISION_ACTS, MAX_LANDING_REPAIR_CAUSE_CHARS, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM,
-    MODEL_ANSWER_VETO, MachineApproval, ModelAnswerCitation, ModelAnswerConfirmation,
-    ModelAnswerEnablement, ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct,
+    MODEL_ANSWER_VETO, MachineApproval, MissingLauncher, ModelAnswerCitation,
+    ModelAnswerConfirmation, ModelAnswerEnablement, ModelCitedPrecedent, ORBIT_ACT_KIND, OrbitAct,
     PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
     PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict, PluginApply,
     PrecedentCitation, PrecedentSource, PublicationHistoryError, PublicationProofContainer,
@@ -88,12 +88,13 @@ pub use decision::{
     PublicationSettlingObservation, PullRequestDeliveryEvidence, RESIDENT_AUTHORITY_GRANT,
     RESIDENT_AUTHORITY_REJECT, REVIEW_SETTLED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery,
     RecordedReviewFinding, RecordedReviewSettlement, RejectionReason, ReviewSettlementGate,
-    SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, ScriptAct, TaskDecision,
-    UnknownTaskDecision, VerdictConfidence, VerdictSource, VerifierVerdict, agent_decision_answers,
-    agent_decision_options_in_answer_order, bounded_landing_repair_cause,
+    RunFailureBlock, SCRIPT_ACT_KIND, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, ScriptAct,
+    TaskDecision, UnknownTaskDecision, VerdictConfidence, VerdictSource, VerifierVerdict,
+    agent_decision_answers, agent_decision_options_in_answer_order, bounded_landing_repair_cause,
     correlate_landing_repairs, current_candidate_identity, decision_answer_line,
     decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
-    normalize_agent_decision_topic, paired_final_recovery_entry, recorded_review_settlements,
+    missing_launcher_in, missing_launcher_message, normalize_agent_decision_topic,
+    paired_final_recovery_entry, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
 pub use error::TaskError;

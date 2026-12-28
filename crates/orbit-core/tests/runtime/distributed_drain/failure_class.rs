@@ -1103,6 +1103,7 @@ fn legacy_complete_no_diff_settlement_accounting_reads_owner_history() {
         TaskHistoryEntry::new(Utc::now(), "human:fixture", "final_recovery_completed")
             .with_decision(Some(TaskDecision::RunTransition {
                 run_id: ctx.leaf.clone(),
+                failure: None,
             })),
     );
     assert_acct(
@@ -1119,6 +1120,7 @@ fn legacy_complete_no_diff_settlement_accounting_reads_owner_history() {
         TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_completed").with_decision(
             Some(TaskDecision::RunTransition {
                 run_id: "jrun-other-leaf".into(),
+                failure: None,
             }),
         ),
     );
@@ -1207,6 +1209,7 @@ fn legacy_complete_no_diff_settlement_accounting_reads_owner_history() {
         TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_completed").with_decision(
             Some(TaskDecision::RunTransition {
                 run_id: typed_ctx.leaf.clone(),
+                failure: None,
             }),
         ),
     );
