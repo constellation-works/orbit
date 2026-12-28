@@ -81,10 +81,11 @@ impl ReviewHistory {
     ) -> Result<Self, OrbitError> {
         let mut by_run: BTreeMap<&str, Vec<&InvocationSpend>> = BTreeMap::new();
         for spend in spends {
-            if spend
-                .task_ids
-                .iter()
-                .any(|id| task_ids.contains(id.as_str()))
+            if !spend.follower_reported
+                && spend
+                    .task_ids
+                    .iter()
+                    .any(|id| task_ids.contains(id.as_str()))
             {
                 by_run.entry(&spend.job_run_id).or_default().push(spend);
             }
