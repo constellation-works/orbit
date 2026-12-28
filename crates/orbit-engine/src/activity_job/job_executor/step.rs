@@ -7,7 +7,9 @@ pub(super) fn run_step(step: &JobV2Step, ctx: &ExecCtx<'_>) -> Result<StepOutcom
     if step_skipped_by_when(step, ctx)? {
         return Ok(skipped_step_outcome());
     }
-    run_admitted_step(step, ctx)
+    // A nested step's error need not stop the job (an `any` or `quorum` join
+    // may pass without it), so it is audited as raised, never as a run hold.
+    run_audited_step(step, ctx, std::convert::identity)
 }
 
 /// What a step its `when:` skipped returns: a successful no-op with a null
@@ -53,10 +55,21 @@ pub(super) fn step_skipped_by_when(
     Ok(true)
 }
 
-/// Run a step whose `when:` admitted it (or that has none).
+/// Run a top-level step whose `when:` admitted it (or that has none). Its error
+/// stops the job, so a `pr_open` quota refusal that reaches it holds the run.
 pub(super) fn run_admitted_step(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
+) -> Result<StepOutcome, DispatchError> {
+    run_audited_step(step, ctx, |error| execute::pr_open_quota_hold(ctx, error))
+}
+
+/// Run a step between its `StepStarted` and `StepFinished` events. `settle`
+/// types the step's error before it is audited and returned.
+fn run_audited_step(
+    step: &JobV2Step,
+    ctx: &ExecCtx<'_>,
+    settle: impl FnOnce(DispatchError) -> DispatchError,
 ) -> Result<StepOutcome, DispatchError> {
     ctx.ensure_run_not_terminal()?;
     let step_event_id = emit_job_event(
@@ -78,7 +91,7 @@ pub(super) fn run_admitted_step(
         });
 
     ctx.audit.pop_parent_lossy();
-    let result = result.map_err(|error| execute::pr_open_quota_hold(ctx, error));
+    let result = result.map_err(settle);
     let (outcome_str, error_message) = match &result {
         Ok(StepOutcome { success: true, .. }) => ("success", None),
         Ok(StepOutcome { message, .. }) => ("failed", message.clone()),
