@@ -309,19 +309,19 @@ fn same_pr_publication_retains_each_refused_observation() {
     f.assert_original();
 }
 
-struct Publication {
-    f: Fixture,
-    id: String,
+pub(super) struct Publication {
+    pub(super) f: Fixture,
+    pub(super) id: String,
     checkout: PathBuf,
     candidate: String,
-    state: orbit_types::workflow::PipelineState,
-    input: Value,
+    pub(super) state: orbit_types::workflow::PipelineState,
+    pub(super) input: Value,
     old: Value,
-    current: Value,
+    pub(super) current: Value,
 }
 
 impl Publication {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with_worker(|_, _, _| {})
     }
 
@@ -390,7 +390,7 @@ impl Publication {
         }
     }
 
-    fn open(&self) -> Result<Value, orbit_common::OrbitError> {
+    pub(super) fn open(&self) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&self.f.runtime).with_run_id(&self.id),
             "pr_open",
@@ -402,7 +402,7 @@ impl Publication {
         )
     }
 
-    fn evidence(&self) -> Vec<Value> {
+    pub(super) fn evidence(&self) -> Vec<Value> {
         task::get_task_history(self.f.runtime.stored(), &self.f.task)
             .unwrap()
             .into_iter()
@@ -414,7 +414,7 @@ impl Publication {
             .collect()
     }
 
-    fn last_evidence(&self) -> Value {
+    pub(super) fn last_evidence(&self) -> Value {
         let history = task::get_task_history(self.f.runtime.stored(), &self.f.task).unwrap();
         let entry = history
             .iter()
@@ -427,7 +427,7 @@ impl Publication {
         serde_json::from_str(entry.note.as_deref().unwrap()).unwrap()
     }
 
-    fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
+    pub(super) fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
         assert_eq!(
             orbit_core::app::run::read_run_state(self.f.runtime.stored(), &self.id)
                 .unwrap()
