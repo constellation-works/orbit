@@ -2,10 +2,11 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_AUTO_FIX_ADMITTED_EVENT,
     PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
-    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixClaim,
-    PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError, PrLedgerError,
-    decide_pr_auto_fix, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
-    pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
+    PR_AUTO_FIX_PUSHED_EVENT, PR_CHECKS_RETRIGGER_EVENT, PrAutoFixAttempt, PrAutoFixBlocker,
+    PrAutoFixClaim, PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError,
+    PrChecksRetrigger, PrLedgerError, decide_pr_auto_fix, decide_pr_auto_fix_settled,
+    pr_auto_fix_attempts, pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts,
+    pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 
@@ -303,7 +304,7 @@ fn pr_auto_fix_ledger_finds_no_attempt_in_an_unreadable_note_or_another_decision
 #[test]
 fn pr_auto_fix_ledger_refuses_an_unreadable_note_by_event_and_time() {
     type Reader = fn(&[TaskHistoryEntry], &str) -> Result<usize, PrLedgerError>;
-    let readers: [(&str, &str, Reader); 5] = [
+    let readers: [(&str, &str, Reader); 6] = [
         (PR_AUTO_FIX_ADMITTED_EVENT, ADMITTED_NOTE, |history, pr| {
             pr_auto_fix_attempts(history, pr).map(|read| read.len())
         }),
@@ -331,6 +332,17 @@ fn pr_auto_fix_ledger_refuses_an_unreadable_note_by_event_and_time() {
                     read += MergeQuotaRecoveryRecord::from_ledger_entry(entry)?
                         .iter()
                         .count();
+                }
+                Ok(read)
+            },
+        ),
+        (
+            PR_CHECKS_RETRIGGER_EVENT,
+            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":null}"#,
+            |history, _| {
+                let mut read = 0;
+                for entry in history {
+                    read += PrChecksRetrigger::from_ledger_entry(entry)?.iter().count();
                 }
                 Ok(read)
             },
@@ -417,4 +429,115 @@ fn pr_auto_fix_ledger_attempt_survives_a_reader_that_does_not_know_it() {
     assert!(matches!(loaded[1].decision, Some(TaskDecision::Unknown(_))));
     let read: PrAutoFixAttempt = serde_json::from_str(loaded[1].note.as_deref().unwrap()).unwrap();
     assert_eq!(read, first, "the note alone still holds the attempt");
+}
+
+fn retrigger_entry(note: Option<&str>, decision: Option<TaskDecision>) -> TaskHistoryEntry {
+    TaskHistoryEntry {
+        event: PR_CHECKS_RETRIGGER_EVENT.into(),
+        ..out_of_run_entry(note, decision)
+    }
+}
+
+#[test]
+fn pr_checks_retrigger_ledger_reads_decision_or_legacy_note_and_survives_unknown_kind() {
+    let cases = [
+        (
+            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":null}"#,
+            PrChecksRetrigger {
+                pr_number: "7".into(),
+                head_sha: "h1".into(),
+                requested_at_ms: 1_700_000_000_000,
+                run_id: None,
+            },
+        ),
+        (
+            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":"run-a"}"#,
+            PrChecksRetrigger {
+                pr_number: "7".into(),
+                head_sha: "h1".into(),
+                requested_at_ms: 1_700_000_000_000,
+                run_id: Some("run-a".into()),
+            },
+        ),
+    ];
+
+    for (note, record) in &cases {
+        assert_eq!(
+            serde_json::to_string(record).unwrap(),
+            *note,
+            "the record serializes to the exact legacy note bytes"
+        );
+        let legacy: TaskHistoryEntry = serde_json::from_value(json!({
+            "at": "2026-12-20T00:00:00Z",
+            "by": "system",
+            "event": "pr_checks_retrigger_requested",
+            "note": note,
+        }))
+        .unwrap();
+        assert_eq!(
+            PrChecksRetrigger::from_ledger_entry(&legacy).unwrap(),
+            Some(record.clone())
+        );
+
+        let disagreeing =
+            r#"{"pr_number":"99","head_sha":"other","requested_at_ms":1,"run_id":"other"}"#;
+        for beside in [Some(*note), Some(disagreeing), Some("not json"), None] {
+            let typed = retrigger_entry(
+                beside,
+                Some(TaskDecision::PrChecksRetrigger(record.clone())),
+            );
+            assert_eq!(
+                PrChecksRetrigger::from_ledger_entry(&typed).unwrap(),
+                Some(record.clone()),
+                "matching decision wins over note {beside:?}"
+            );
+        }
+
+        // Unknown kind preserves the entry unchanged and still exposes the note.
+        let written = serde_json::to_value(retrigger_entry(
+            Some(note),
+            Some(TaskDecision::PrChecksRetrigger(record.clone())),
+        ))
+        .unwrap();
+        assert_eq!(written["note"], *note);
+        let mut expected: Value = serde_json::from_str(note).unwrap();
+        expected["kind"] = json!("pr_checks_retrigger");
+        assert_eq!(written["decision"], expected);
+
+        let mut unknown = written;
+        unknown["decision"]["kind"] = json!("pr_checks_retrigger_unknown");
+        let loaded: Vec<TaskHistoryEntry> = serde_json::from_value(json!([unknown])).unwrap();
+        assert!(matches!(loaded[0].decision, Some(TaskDecision::Unknown(_))));
+        let from_note: PrChecksRetrigger =
+            serde_json::from_str(loaded[0].note.as_deref().unwrap()).unwrap();
+        assert_eq!(&from_note, record);
+    }
+
+    let (note, record) = &cases[0];
+    let foreign = TaskDecision::RunTransition {
+        run_id: "run-a".into(),
+        failure: None,
+    };
+    let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
+    let mut other_event = retrigger_entry(
+        Some(note),
+        Some(TaskDecision::PrChecksRetrigger(record.clone())),
+    );
+    other_event.event = PR_AUTO_FIX_ADMITTED_EVENT.into();
+    for entry in [
+        retrigger_entry(Some(note), Some(foreign)),
+        retrigger_entry(Some(note), Some(unknown)),
+        other_event,
+    ] {
+        assert_eq!(PrChecksRetrigger::from_ledger_entry(&entry).unwrap(), None);
+    }
+
+    for bad_note in [
+        None,
+        Some("{"),
+        Some(r#"{"pr_number":"7","head_sha":"h1"}"#),
+    ] {
+        let entry = retrigger_entry(bad_note, None);
+        PrChecksRetrigger::from_ledger_entry(&entry).unwrap_err();
+    }
 }

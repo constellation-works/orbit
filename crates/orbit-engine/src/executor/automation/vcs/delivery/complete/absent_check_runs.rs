@@ -21,9 +21,8 @@
 //! workflow run for the head at all.
 
 use orbit_common::OrbitError;
-use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::DeliveryRefusal;
-use serde::{Deserialize, Serialize};
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+use orbit_types::workflow::{DeliveryRefusal, PR_CHECKS_RETRIGGER_EVENT, PrChecksRetrigger};
 use serde_json::json;
 use std::path::Path;
 
@@ -39,19 +38,6 @@ pub(super) const ABSENT_CHECK_RUN_GRACE_SECONDS: u64 = 5 * 60;
 /// How long after the re-trigger a required check run may still start
 /// before completion holds.
 pub(super) const RETRIGGER_WAIT_SECONDS: u64 = 5 * 60;
-
-/// Task event recording one check re-trigger for a pull request head,
-/// written before the forge is asked.
-pub(super) const CHECKS_RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
-
-/// The history note of [`CHECKS_RETRIGGER_EVENT`].
-#[derive(Debug, Serialize, Deserialize)]
-struct RetriggerRecord {
-    pr_number: String,
-    head_sha: String,
-    requested_at_ms: u64,
-    run_id: Option<String>,
-}
 
 /// One completion attempt's view of the absent-check-run state.
 #[derive(Default)]
@@ -103,7 +89,7 @@ impl AbsentCheckRuns {
         if poll.waited_seconds.saturating_sub(since) < ABSENT_CHECK_RUN_GRACE_SECONDS {
             return Ok(());
         }
-        let record = RetriggerRecord {
+        let record = PrChecksRetrigger {
             pr_number: poll.pr_number.to_owned(),
             head_sha: head.to_owned(),
             requested_at_ms: now_ms,
@@ -179,24 +165,22 @@ pub(super) struct AbsentCheckRunPoll<'a> {
 }
 
 /// The re-trigger already recorded for `head` of pull request `pr` on any
-/// of `task_ids`.
+/// of `task_ids`. An unreadable entry fails the completion before any forge
+/// request is made.
 fn recorded_retrigger<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
     pr: &str,
     head: &str,
-) -> Result<Option<RetriggerRecord>, OrbitError> {
+) -> Result<Option<PrChecksRetrigger>, OrbitError> {
     for task in task_ids {
-        let found = host
-            .get_task_history(task)?
-            .iter()
-            .filter(|entry| entry.event == CHECKS_RETRIGGER_EVENT)
-            .filter_map(|entry| {
-                serde_json::from_str::<RetriggerRecord>(entry.note.as_deref()?).ok()
-            })
-            .find(|record| record.pr_number == pr && record.head_sha == head);
-        if found.is_some() {
-            return Ok(found);
+        for entry in host.get_task_history(task)? {
+            match PrChecksRetrigger::from_ledger_entry(&entry)? {
+                Some(record) if record.pr_number == pr && record.head_sha == head => {
+                    return Ok(Some(record));
+                }
+                Some(_) | None => {}
+            }
         }
     }
     Ok(None)
@@ -207,7 +191,7 @@ fn recorded_retrigger<H: RunLifecycle + ?Sized>(
 fn record_retrigger<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
-    record: &RetriggerRecord,
+    record: &PrChecksRetrigger,
 ) -> Result<(), OrbitError> {
     if task_ids.is_empty() {
         return Err(OrbitError::Execution(format!(
@@ -222,8 +206,9 @@ fn record_retrigger<H: RunLifecycle + ?Sized>(
             task,
             TaskAutomationUpdate {
                 append_history: vec![
-                    TaskHistoryEntry::new(chrono::Utc::now(), "system", CHECKS_RETRIGGER_EVENT)
-                        .with_note(Some(note.clone())),
+                    TaskHistoryEntry::new(chrono::Utc::now(), "system", PR_CHECKS_RETRIGGER_EVENT)
+                        .with_note(Some(note.clone()))
+                        .with_decision(Some(TaskDecision::PrChecksRetrigger(record.clone()))),
                 ],
                 ..TaskAutomationUpdate::default()
             },
