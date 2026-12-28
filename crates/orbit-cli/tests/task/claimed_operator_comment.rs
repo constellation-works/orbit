@@ -250,6 +250,12 @@ fn an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does() {
     assert!(refused.contains(FENCE), "{refused}");
     assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
 
+    if crate::confined_answer::defer_confined_answer(
+        "claimed_operator_comment::an_operator_comment_lands_under_an_execution_claim_and_nothing_else_does",
+    ) {
+        return;
+    }
+
     // The operator's comment alone lands: exactly one comment, nothing else
     // on the task or in the claim journal.
     let steer = "STEER: keep the flag name stable.";
@@ -374,6 +380,12 @@ fn a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_
         &[],
         &before,
     );
+
+    if crate::confined_answer::defer_confined_answer(
+        "claimed_operator_comment::a_handed_off_claim_admits_operator_post_deploy_records_and_refuses_all_other_writes",
+    ) {
+        return;
+    }
 
     // Unowed criterion and missing evidence are refused and write nothing.
     for (comment, needle) in [

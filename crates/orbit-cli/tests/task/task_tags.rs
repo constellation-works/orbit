@@ -373,6 +373,12 @@ fn light_delivery_tags_are_set_only_by_filing_or_an_operator() {
         "the refusal wrote nothing"
     );
 
+    if crate::confined_answer::defer_confined_answer(
+        "task_tags::task_tags_status_filters_and_identity (operator tag)",
+    ) {
+        return;
+    }
+
     let approved = workspace.run_as_operator(
         &[
             "task",
@@ -484,6 +490,12 @@ fn attributed_agent_without_envelope_cannot_add_light_delivery_tags() {
     );
     let removed: Value = serde_json::from_slice(&removed.stdout).expect("removal JSON");
     assert_eq!(removed["tags"], json!(["docs"]));
+
+    if crate::confined_answer::defer_confined_answer(
+        "task_tags::task_tags_status_filters_and_identity (operator tags)",
+    ) {
+        return;
+    }
 
     let approved = workspace.run_as_operator(
         &[

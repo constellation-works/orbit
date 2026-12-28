@@ -16,6 +16,7 @@ use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
+use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
 
 const CHECK_RUNS_LABEL: &str = "commit check runs";
@@ -32,7 +33,8 @@ const COMMIT_CHECK_RUNS_FIELDS: &str = concat!(
 );
 
 /// Latest check runs on `commit` in one REST call (paginating only when
-/// `total_count` exceeds 100).
+/// `total_count` exceeds 100 and `single_page` is not set). When `check_name`
+/// is supplied, GitHub filters to check runs with that exact name.
 pub(in crate::executor::automation::vcs::operations) fn ci_commit_check_runs(
     process_env: &dyn VcsEnvironment,
     input: &Value,
@@ -44,17 +46,36 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_check_runs(
             "private automation VCS commit check runs requires a full commit id, not '{commit}'"
         )));
     }
+    let single_page = input["single_page"] == true;
+    let check_name = match input.get("check_name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) if !name.trim().is_empty() => Some(name.trim()),
+        Some(_) => {
+            return Err(OrbitError::InvalidInput(
+                "private automation VCS commit check runs requires a non-empty string check_name"
+                    .to_string(),
+            ));
+        }
+    };
+    let page_limit = if single_page {
+        1
+    } else {
+        CHECK_RUNS_PAGE_LIMIT
+    };
+    let name_param = match check_name {
+        Some(name) => format!("&check_name={}", encoded(name)),
+        None => String::new(),
+    };
     let mut collected = Vec::new();
-    for page in 1..=CHECK_RUNS_PAGE_LIMIT {
-        let endpoint = if page == 1 {
-            format!(
-                "repos/{{owner}}/{{repo}}/commits/{commit}/check-runs?filter=latest&per_page=100"
-            )
+    for page in 1..=page_limit {
+        let page_param = if page == 1 {
+            String::new()
         } else {
-            format!(
-                "repos/{{owner}}/{{repo}}/commits/{commit}/check-runs?filter=latest&per_page=100&page={page}"
-            )
+            format!("&page={page}")
         };
+        let endpoint = format!(
+            "repos/{{owner}}/{{repo}}/commits/{commit}/check-runs?filter=latest&per_page=100{name_param}{page_param}"
+        );
         let args = vec![
             "api".to_string(),
             endpoint,
@@ -107,7 +128,7 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_check_runs(
                 "check_runs": collected,
             }));
         }
-        if page == CHECK_RUNS_PAGE_LIMIT {
+        if page == page_limit {
             break;
         }
     }
