@@ -53,6 +53,18 @@ struct RiskinessScanWindow {
     window_days: u64,
 }
 
+/// One historical delivery to insert: when it completed, on which
+/// model/provider, and what its single invocation measured.
+pub(super) struct CompletedDelivery<'a> {
+    pub(super) at: DateTime<Utc>,
+    pub(super) complexity: TaskComplexity,
+    pub(super) model: &'a str,
+    pub(super) provider: Option<&'a str>,
+    pub(super) usd: Option<f64>,
+    pub(super) hours: u64,
+    pub(super) tokens: u64,
+}
+
 fn enable_preparation_routine(fixture: &Fixture) {
     let routines = fixture.work.join("routines");
     std::fs::create_dir_all(&routines).unwrap();
@@ -545,7 +557,28 @@ fn completed_delivery_with_tokens(
     hours: u64,
     tokens: u64,
 ) -> String {
-    let id = dated_done_task(fixture, at, complexity, &[], &[]);
+    completed_delivery_with_provider_tokens(
+        fixture,
+        CompletedDelivery {
+            at,
+            complexity,
+            model,
+            provider: None,
+            usd,
+            hours,
+            tokens,
+        },
+    )
+}
+
+/// Insert `delivery` on its explicit provider. A `claude` provider reporting
+/// an unpriced model keeps normalized tokens (its exclusive input basis
+/// needs no price row) while its derived cost stays unknown.
+pub(super) fn completed_delivery_with_provider_tokens(
+    fixture: &Fixture,
+    delivery: CompletedDelivery<'_>,
+) -> String {
+    let id = dated_done_task(fixture, delivery.at, delivery.complexity, &[], &[]);
     fixture
         .runtime
         .stored()
@@ -555,16 +588,16 @@ fn completed_delivery_with_tokens(
             account: None,
             activity_id: "implement_one".into(),
             agent: "codex".into(),
-            provider: None,
-            model: Some(model.into()),
+            provider: delivery.provider.map(Into::into),
+            model: Some(delivery.model.into()),
             task_ids: vec![id.clone()],
             trace: InvocationTrace {
-                duration_ms: hours * 3_600_000,
+                duration_ms: delivery.hours * 3_600_000,
                 usage: TokenUsage {
-                    input: tokens,
+                    input: delivery.tokens,
                     ..Default::default()
                 },
-                provider_cost_usd: usd,
+                provider_cost_usd: delivery.usd,
                 ..Default::default()
             },
         })
@@ -578,7 +611,7 @@ fn completed_delivery_with_tokens(
             tx.connection()
                 .execute(
                     "UPDATE invocations SET ts = ?1 WHERE job_run_id = ?2",
-                    (at.to_rfc3339(), format!("delivery-{id}")),
+                    (delivery.at.to_rfc3339(), format!("delivery-{id}")),
                 )
                 .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
             Ok(())
@@ -968,9 +1001,13 @@ fn arrivals_preserve_missing_metrics_without_losing_duration() {
         || {
             // Two distinct history pools keep the initial tasks fully covered:
             // only the workspace-wide arrival stream can sample the gap.
-            // Priced token usage now supplies derived cost; an unpriced or
-            // unmeasured invocation cannot supply normalized tokens either.
-            for (missing_tokens, missing_usd) in [(true, false), (true, true), (false, false)] {
+            // Known tokens with unknown cost is still reachable: a `claude`
+            // provider keeps normalized tokens for an unpriced model (its
+            // exclusive basis needs no price row), while no provider or
+            // derived cost supplies USD.
+            for (missing_tokens, missing_usd) in
+                [(true, false), (false, true), (true, true), (false, false)]
+            {
                 let fixture = Fixture::new();
                 let at = Utc::now() - Duration::days(2);
                 let donor = completed_delivery(
@@ -984,17 +1021,24 @@ fn arrivals_preserve_missing_metrics_without_losing_duration() {
                 super::backlog_rework::edit_task(&fixture, &donor, |task| {
                     task.tags.push("no-diff-expected".into())
                 });
-                let donor = completed_delivery(
+                let (model, provider) = if missing_tokens {
+                    ("unpriced-fixture-model", None)
+                } else if missing_usd {
+                    ("claude-unpriced", Some("claude"))
+                } else {
+                    ("gpt-6.1-sol", None)
+                };
+                let donor = completed_delivery_with_provider_tokens(
                     &fixture,
-                    at,
-                    TaskComplexity::Low,
-                    if missing_tokens {
-                        "unpriced-fixture-model"
-                    } else {
-                        "gpt-6.1-sol"
+                    CompletedDelivery {
+                        at,
+                        complexity: TaskComplexity::Low,
+                        model,
+                        provider,
+                        usd: if missing_usd { None } else { Some(10.0) },
+                        hours: 24,
+                        tokens: 100,
                     },
-                    if missing_usd { None } else { Some(10.0) },
-                    24,
                 );
                 super::backlog_rework::edit_task(&fixture, &donor, |task| {
                     task.tags.push("no-diff-expected".into())
