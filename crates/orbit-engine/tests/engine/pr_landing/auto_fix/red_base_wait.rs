@@ -49,10 +49,22 @@ fn complete_recording_waits(
     let waits = Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = Rc::clone(&waits);
     let clock = Rc::new(Cell::new(1_000_000_u64));
-    let result = complete_with_retry_probe(host, input, &clock, move |millis, _| {
-        recorded.borrow_mut().push(millis / 1000);
-        on_wait(recorded.borrow().len());
-    });
+    let sampled = Rc::clone(&clock);
+    let result = orbit_engine::test_support::with_prerequisite_clock(
+        move || sampled.get(),
+        |_, _| {},
+        || {
+            orbit_engine::test_support::with_vcs_retry_wait(
+                move |duration| {
+                    let millis = u64::try_from(duration.as_millis()).unwrap();
+                    clock.set(clock.get() + millis);
+                    recorded.borrow_mut().push(millis / 1000);
+                    on_wait(recorded.borrow().len());
+                },
+                || action(host, "pr_complete", input),
+            )
+        },
+    );
     let waits = waits.borrow().clone();
     (result.map_err(|error| error.to_string()), waits)
 }
@@ -93,6 +105,29 @@ fn an_unchanged_red_base_costs_one_core_read_per_poll() {
                 assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
                 assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
                 assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+#[test]
+fn red_base_reread_caps_an_off_boundary_backoff() {
+    isolated(
+        "auto_fix::red_base_wait::red_base_reread_caps_an_off_boundary_backoff",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, _) = held_on_red_base(row);
+                let input = waited_auto_fix_input(&fx, 750, Some(110));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                assert!(result.expect_err("base remains red").contains("base_red"));
+                assert_eq!(waits, [110, 110, 110, 120, 120, 120, 20, 40]);
+                let reads = ci_reads(&fx);
+                assert!(full_read(&reads, 1));
+                assert!(full_read(&reads, 2));
+                for poll in 3..=7 {
+                    assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                }
+                assert!(full_read(&reads, 8), "{reads:?}");
             });
         },
     );

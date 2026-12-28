@@ -14,12 +14,14 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use crate::app::agent::fact::fact_run_key;
 use crate::app::agent::fact::{
     Attempt, Finding, FindingState, RegressionLink, RejectOutcome, Review, TaskFacts,
 };
 use crate::app::agent::role::pilot::{Graded, grade_all};
 use crate::app::agent::{
-    AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_scorecard, attribution,
+    AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_attribution, agent_scorecard,
+    attribution,
 };
 use crate::app::codebase::{PilotAssessment, PilotEvidence, PilotRun};
 
@@ -264,6 +266,7 @@ fn invocation(
         activity_id: Some(activity_id.into()),
         duration_ms,
         follower_reported: false,
+        follower_machine_id: None,
     }
 }
 
@@ -1056,6 +1059,59 @@ fn reviewer_rows_keep_each_settlements_own_effort() {
                 "{case}: {label}: {payload}"
             );
         }
+    }
+}
+
+#[test]
+fn follower_review_effort_is_used_for_scorecard_and_attribution() {
+    use orbit_types::identity::ReasoningEffort::{High, Low};
+
+    let now = Utc::now();
+    let start = now - chrono::Duration::hours(1);
+    for collision in [false, true] {
+        let mut reported = invocation(
+            1,
+            ("leaf-run", "reviewed-task"),
+            ("review", "rev-model"),
+            Some(identity("crew", Some(High))),
+            10_000,
+            plus_minutes(start, 19),
+        );
+        reported.follower_reported = true;
+        reported.follower_machine_id = Some("follower-machine".into());
+        let mut attempt = implementer_attempt(start, now, "impl", "impl-model", Some("leaf-run"));
+        attempt.runner.accounting_run_id = Some(fact_run_key(&reported));
+        let mut review = settlement("review", plus_minutes(start, 20));
+        review.verdict = ReviewVerdict::Incomplete;
+        let task = TaskFacts {
+            attempts: vec![attempt],
+            final_attempt: Some(0),
+            reviews: vec![review],
+            ..minimal_task("reviewed-task", start)
+        };
+        let mut invocations = vec![reported];
+        if collision {
+            invocations.push(invocation(
+                2,
+                ("leaf-run", "reviewed-task"),
+                ("review", "rev-model"),
+                Some(identity("crew", Some(Low))),
+                20_000,
+                plus_minutes(start, 19),
+            ));
+        }
+        let facts = scan_facts(now, vec![task], invocations, Vec::new(), Vec::new());
+        assert_eq!(facts.charges[0].run_id.as_deref(), Some("leaf-run"));
+        let card = role_scorecard(&facts, AgentRole::Reviewers);
+        let row = labelled_row(&card, "rev-model @ high");
+        assert_eq!(row["units"], 1, "{card}");
+        assert_eq!(row["counts"]["incomplete_reviews"], 1, "{card}");
+        let strip = agent_attribution(&facts, &week_query(1), Duration::ZERO);
+        assert_eq!(
+            strip["charged"]["reviewers"][0]["label"], "rev-model @ high",
+            "{strip}"
+        );
+        assert_eq!(strip["charged"]["reviewers"][0]["problems"], 1, "{strip}");
     }
 }
 

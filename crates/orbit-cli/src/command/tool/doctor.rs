@@ -92,7 +92,10 @@ pub(super) fn execute_tool_doctor(core: &Core, name: Option<&str>) -> CommandOut
             color::text("All tools healthy.", Role::Ok)
         )));
     } else {
-        eprintln!("\n{} issue(s) found.", issues);
+        blocks.push(Block::notice(format!(
+            "\n{}",
+            color::text(&format!("{issues} issue(s) found."), Role::Warn)
+        )));
     }
 
     Ok(Payload::blocks(serde_json::Value::Array(records), blocks).into())

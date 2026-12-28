@@ -6,6 +6,7 @@ use orbit_agent::{
     provider_capacity_exhausted, provider_content_refusal, provider_invocation_diagnostic,
     provider_quota_exceeded, provider_usage_limit,
 };
+use orbit_common::security::child_env::DroppedPassCredentials;
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use orbit_types::workflow::{
@@ -53,6 +54,8 @@ pub(super) struct CompletionFailureInput<'a> {
     pub(super) sandbox_write_diagnostic: &'a Option<String>,
     pub(super) print_timeout: Option<Duration>,
     pub(super) envelope: &'a EnvelopeFacts,
+    /// The credentials of this provider the workspace's config file drops.
+    pub(super) dropped_credentials: Option<&'a DroppedPassCredentials>,
 }
 
 pub(super) struct CompletionFailure {
@@ -86,6 +89,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         sandbox_write_diagnostic,
         print_timeout,
         envelope,
+        dropped_credentials,
     } = input;
     let ProviderTerminal {
         auth_error: provider_auth_error,
@@ -112,6 +116,16 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
     // [ORB-14695] The usage limit the failure reports, with the provider's
     // own words, for the host's provider-limit store.
     let mut failure_class = None;
+    // An authentication failure where the workspace drops the provider's
+    // credential names that cause after the provider's own words.
+    let auth_detail = |detail: &str| match dropped_credentials {
+        Some(dropped) => format!(
+            "{detail} (likely cause: {}. {})",
+            dropped.cause(),
+            dropped.fix()
+        ),
+        None => detail.to_string(),
+    };
     let mut declared_failure_evidence = None;
     let mut observed_limit: Option<(ProviderLimitFailure, String)> = None;
     let mut limit_failure = |text: &str, prefix: &str| {
@@ -171,7 +185,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         Some(provider_failure_text(
             ProviderFailureClass::Unavailable,
             provider.as_str(),
-            &bounded_diagnostic(diagnostic, redaction),
+            &auth_detail(&bounded_diagnostic(diagnostic, redaction)),
         ))
     } else if let Some(limit) = provider_limit.as_deref() {
         // A timed usage limit takes precedence over a billing diagnostic
@@ -334,7 +348,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             Some(provider_failure_text(
                 ProviderFailureClass::Unavailable,
                 provider.as_str(),
-                &diagnostic,
+                &auth_detail(&diagnostic),
             ))
         } else if let Some(limit) = frames::provider_reported(
             provider.as_str(),

@@ -61,9 +61,11 @@ enum CompletionHistory {
 /// authenticated retry, holds the run as
 /// [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
 /// requested on the forge, so the held run can read again once the forge
-/// answers. A merge or auto-merge mutation in this invocation or recorded
-/// write-ahead merge-mutation provenance keeps the failure, as does every other
-/// failure class.
+/// answers. An exhausted local `graphql` refusal of a read-only `gh pr view`
+/// with a nonzero reset holds immediately under the same no-merge-provenance
+/// rule, since quota exhaustion outlasts the short retry. A merge or auto-merge
+/// mutation in this invocation or recorded write-ahead merge-mutation
+/// provenance keeps the failure, as does every other failure class.
 pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
@@ -75,7 +77,28 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     let Some(failure) = error.private_vcs_failure() else {
         return error;
     };
-    if mutated || failure.class != PrivateVcsFailureClass::TransientObservation {
+    if mutated {
+        return error;
+    }
+    if failure.class == PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused
+        && failure
+            .read_throttle
+            .as_ref()
+            .and_then(|throttle| throttle.reset_epoch_seconds)
+            .is_some_and(|reset| reset > 0)
+    {
+        return match completion_history(host, input) {
+            Ok(CompletionHistory::ReadOnly | CompletionHistory::Repaired) => {
+                OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    message: forge_observation_hold_message(&error.to_string()),
+                }
+            }
+            Ok(CompletionHistory::Mutated) | Err(_) => error,
+        };
+    }
+    if failure.class != PrivateVcsFailureClass::TransientObservation {
         return error;
     }
     match completion_history(host, input) {

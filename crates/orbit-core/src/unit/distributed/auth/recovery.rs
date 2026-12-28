@@ -107,6 +107,7 @@ pub(crate) fn pull_auth_incident(
             |probe| probe.relogin_hint.clone(),
         ),
     };
+    let relogin_hint = naming_dropped_credential(rt.base(), &provider, &crew.env, relogin_hint);
     Ok(Some(PullAuthRecovery {
         exclusion: PullAuthExclusion {
             provider: provider.clone(),
@@ -341,6 +342,29 @@ pub(crate) fn account_relogin_hint(rt: &Base, account: &str) -> String {
             "Renew the credential crew `{account}` runs on: the variables its \
              `[crews.{account}] env` passes ({entries}) on this host."
         )
+    }
+}
+
+/// `hint` led by the cause, when this workspace's config file drops the
+/// credential of `provider` that the global config passes: the usual hint to
+/// set it and list it would read as already done.
+pub(crate) fn naming_dropped_credential(
+    rt: &Base,
+    provider: &str,
+    crew_env: &[orbit_types::identity::CrewEnvVar],
+    hint: String,
+) -> String {
+    match rt
+        .execution_env_policy()
+        .dropped_credentials()
+        .and_then(|dropped| dropped.for_provider(provider, crew_env))
+    {
+        Some(dropped) => format!(
+            "Likely cause: {}. {} Otherwise: {hint}",
+            dropped.cause(),
+            dropped.fix()
+        ),
+        None => hint,
     }
 }
 

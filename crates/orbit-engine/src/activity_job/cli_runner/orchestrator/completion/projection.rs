@@ -390,6 +390,11 @@ where
         );
         trace
     });
+    let dropped_credentials = host
+        .run_settings()
+        .dropped_credentials
+        .as_ref()
+        .and_then(|dropped| dropped.for_provider(&provider, &spec.crew_env));
     let failure::CompletionFailure {
         message,
         failure_class,
@@ -424,6 +429,7 @@ where
         sandbox_write_diagnostic: &sandbox_write_diagnostic,
         print_timeout,
         envelope: &envelope,
+        dropped_credentials: dropped_credentials.as_ref(),
     });
     let account = spec.crew_account.as_deref();
     audit.emit_lossy(

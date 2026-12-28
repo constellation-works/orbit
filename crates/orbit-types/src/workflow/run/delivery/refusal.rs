@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Why an auto-fix attempt left a delivery step held.
+/// Why a delivery step was left held, when its refusal does not say enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeldStepCause {
@@ -10,6 +10,14 @@ pub enum HeldStepCause {
     AutoFixStopped,
     /// Recovery ran but did not repair the failing head.
     UnrepairedCheckRepair,
+    /// The local quota guard refused `pr_open`'s pull request lookup. Carries
+    /// the reset to run finalization. Never stored: a binary that predates it
+    /// could not read the step back.
+    #[serde(skip)]
+    PrOpenGraphqlQuota {
+        /// When `graphql` reads may resume, in Unix seconds.
+        reset_epoch_seconds: u64,
+    },
 }
 
 /// A deliberate delivery refusal that parks a run. Only the raising boundary
@@ -314,4 +322,13 @@ impl DeliveryRefusal {
             }
         }
     }
+}
+
+/// A GitHub quota reset as RFC 3339, or the raw epoch seconds when out of range.
+#[must_use]
+pub fn github_quota_reset_text(reset_epoch_seconds: u64) -> String {
+    i64::try_from(reset_epoch_seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }

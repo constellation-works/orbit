@@ -1,7 +1,9 @@
 use chrono::Utc;
 use std::sync::Arc;
 
-use crate::host::resource::forecast::{ForecastSeries, HostLoad, HostLoadForecast, MemoryTerms};
+use crate::host::resource::forecast::{
+    ForecastSeries, HostLoad, HostLoadForecast, MemoryScenarios, MemoryTerms,
+};
 use crate::host::resource::profile::{
     BaseClass, ProfileBounds, ProfileKey, ProfilePeak, ProfileQuantile, ResourceProfile,
     build_profiles,
@@ -62,7 +64,7 @@ fn forecast_fit_checks_only_minutes_inside_the_profile_horizon() {
         reservations: vec![],
         cpu: series.clone(),
         memory: series,
-        memory_terms: vec![MemoryTerms::default(); 2],
+        memory_terms: vec![MemoryScenarios::new(MemoryTerms::default()); 2],
         profiles: Arc::new(build_profiles(
             &[],
             &Default::default(),

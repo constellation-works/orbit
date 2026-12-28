@@ -87,7 +87,7 @@ pub(super) enum HoldPoll {
     /// Leave the cheap hold and read full evidence. `status` is reused only
     /// when its GraphQL rollup was complete without REST fallback.
     ReadFull {
-        status: Option<PullRequestStatus>,
+        status: Option<Box<PullRequestStatus>>,
         sight: Option<RedBaseSight>,
     },
 }
@@ -119,10 +119,12 @@ impl RedBaseHold {
         })
     }
 
+    pub(super) fn reread_at_ms(&self) -> u64 {
+        self.read_at_ms.saturating_add(REREAD_AFTER_MS)
+    }
+
     fn can_probe(&self, merge_requested: bool) -> Result<bool, OrbitError> {
-        Ok(self.sight.is_some()
-            && !merge_requested
-            && now_ms()?.saturating_sub(self.read_at_ms) < REREAD_AFTER_MS)
+        Ok(self.sight.is_some() && !merge_requested && now_ms()? < self.reread_at_ms())
     }
 }
 
@@ -170,7 +172,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if self.merge.requested()
             || hold.sight.as_ref() != Some(sight)
             || sight.tip_passes(&sight.failed_names)
-            || now_ms()?.saturating_sub(hold.read_at_ms) >= REREAD_AFTER_MS
+            || now_ms()? >= hold.reread_at_ms()
         {
             return Ok(None);
         }
@@ -252,7 +254,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             }),
             HoldStatus::Ready(status) => {
                 if !hold_sight.metadata_matches(&status) {
-                    let reusable = status.status_checks.is_some().then_some(status);
+                    let reusable = status.status_checks.is_some().then(|| Box::new(status));
                     return Ok(HoldPoll::ReadFull {
                         status: reusable,
                         sight: None,
@@ -271,13 +273,13 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     || failed_names != hold_sight.failed_names
                 {
                     return Ok(HoldPoll::ReadFull {
-                        status: Some(status),
+                        status: Some(Box::new(status)),
                         sight: None,
                     });
                 }
                 let Some((tip, tip_checks)) = self.read_base_tip_checks(&failed_names) else {
                     return Ok(HoldPoll::ReadFull {
-                        status: Some(status),
+                        status: Some(Box::new(status)),
                         sight: None,
                     });
                 };
@@ -296,7 +298,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 };
                 if &sight != hold_sight || sight.tip_passes(&sight.failed_names) {
                     return Ok(HoldPoll::ReadFull {
-                        status: Some(status),
+                        status: Some(Box::new(status)),
                         sight: Some(sight),
                     });
                 }

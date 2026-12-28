@@ -669,18 +669,26 @@ class Server:
     def announcement(self, timeout: float) -> str:
         deadline = time.monotonic() + timeout
         pending = bytearray()
+        # What had been read while the deadline was still open. The timeout
+        # names it, so bytes written too late cannot pass as received.
+        received = b""
         with selectors.DefaultSelector() as selector:
             selector.register(self.process.stdout, selectors.EVENT_READ)
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise RuntimeError(f"dashboard did not announce its address: timed out after {timeout:g}s")
+                    raise RuntimeError(
+                        f"dashboard did not announce its address: timed out after {timeout:g}s "
+                        f"(received {received!r})"
+                    )
                 # Read available bytes, never readline(): even a partial line
                 # must obey the deadline. Also notice an exited leader whose
                 # descendant still holds the pipe open.
                 if selector.select(min(remaining, 0.1)):
                     chunk = os.read(self.process.stdout.fileno(), 4096)
                     pending.extend(chunk)
+                    if time.monotonic() < deadline:
+                        received = bytes(pending)
                     if b"\n" in pending:
                         return pending.split(b"\n", 1)[0].decode("utf-8", errors="replace")
                     if not chunk:

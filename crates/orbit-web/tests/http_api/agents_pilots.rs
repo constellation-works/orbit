@@ -1555,6 +1555,73 @@ pilot_test_bare!(pilots_settle_held_warnings_from_history, |world| {
     );
 });
 
+pilot_test_bare!(
+    pilot_prefetch_ignores_colliding_follower_invocations,
+    |world| {
+        let run = "jrun-collision-c1";
+        let task = add_with_status(
+            &world.fixture,
+            "pilot collision",
+            &[],
+            vec![],
+            TaskStatus::Proposed,
+        );
+        pilot_run(
+            &world.fixture,
+            run,
+            "warden",
+            "local-model",
+            world.now - Duration::minutes(40),
+            world.now - Duration::minutes(30),
+        );
+        world.trace(
+            (run, "pilot"),
+            ("fixture", Some("local-model")),
+            vec![task.clone()],
+            None,
+            InvocationTrace {
+                usage: TokenUsage {
+                    input: 100,
+                    output: 20,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        world.rcpt_with(
+            &task,
+            world.now - Duration::minutes(35),
+            run,
+            "file:README.md",
+            json!({"mode": "full"}),
+        );
+        let payload = json!({
+            "machine_id": "follower", "run_id": run, "task_id": task,
+            "recorded_at": world.now.to_rfc3339(),
+            "invocations": [{
+                "ts": world.now - Duration::minutes(1), "activity_id": "pilot",
+                "model": "follower-model", "input_tokens": 9000, "output_tokens": 1000
+            }]
+        });
+        let store = world.fixture.runtime.stored().sqlite_store().unwrap();
+        let connection = store.connection();
+        connection.lock().unwrap().execute(
+        "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, 'distributed-leaf-invocations-v1', 'claim-collision', ?2, 'fixture', ?3)",
+        ("ws_http_fixture", payload.to_string(), world.now.to_rfc3339()),
+    ).unwrap();
+        let card = world.card("30d");
+        assert_eq!(card["pilot_modes"]["full"]["total_tokens"], 120, "{card}");
+        assert!(
+            card["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["model"] == "local-model"),
+            "{card}"
+        );
+    }
+);
+
 // Re-check and full pilot runs are reported apart [ORB-21124].
 pilot_test_bare!(pilots_report_recheck_and_full_runs_apart, |world| {
     let (full_r, rec_r, again_r) = (
