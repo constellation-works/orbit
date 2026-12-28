@@ -77,45 +77,6 @@ impl ObservedCheckPolicy {
         self.is_required(check) && !self.failed_for_another_app(status, check)
     }
 
-    /// Whether the required-checks read accounts for the failed `check` as
-    /// another app's optional check: every required check of that name passed,
-    /// and the optional ones that failed cover all failures the status read
-    /// shows under it. Anything less leaves the failure gating.
-    fn failed_for_another_app(&self, status: &PullRequestStatus, check: &StatusCheck) -> bool {
-        let Self::BranchRules {
-            required_checks,
-            configured,
-        } = self
-        else {
-            return false;
-        };
-        if check.app_id.is_some() || !has_failed(check) {
-            return false;
-        }
-        let (required, optional): (Vec<_>, Vec<_>) = required_checks
-            .contexts
-            .iter()
-            .filter(|context| same_rollup_entry(context, check))
-            .partition(|context| self.is_required(context));
-        let passed = |context: &StatusCheck| context.owed_state == Some(CheckState::Passed);
-        !required.is_empty()
-            && required.iter().all(|context| passed(context))
-            && configured
-                .iter()
-                .filter(|gate| check.matches_name(&gate.context))
-                .all(|gate| required.iter().any(|context| context.proves(gate)))
-            && status
-                .status_checks
-                .iter()
-                .flatten()
-                .filter(|row| has_failed(row) && same_rollup_entry(row, check))
-                .count()
-                <= optional
-                    .iter()
-                    .filter(|context| has_failed(context))
-                    .count()
-    }
-
     /// Failed checks that actually gate owner landing: policy-required and
     /// review-owed failures only. When branch policy was not collected or the
     /// base requires no status checks, every failed check stays gating.
@@ -298,6 +259,45 @@ impl ObservedCheckPolicy {
             "review_owed": diagnostics::collection(&review_owed_entries, Clone::clone),
             "optional": diagnostics::collection(&optional_entries, Clone::clone),
         })
+    }
+
+    /// Whether the required-checks read accounts for the failed `check` as
+    /// another app's optional check: every required check of that name passed,
+    /// and the optional ones that failed cover all failures the status read
+    /// shows under it. Anything less leaves the failure gating.
+    fn failed_for_another_app(&self, status: &PullRequestStatus, check: &StatusCheck) -> bool {
+        let Self::BranchRules {
+            required_checks,
+            configured,
+        } = self
+        else {
+            return false;
+        };
+        if check.app_id.is_some() || !has_failed(check) {
+            return false;
+        }
+        let (required, optional): (Vec<_>, Vec<_>) = required_checks
+            .contexts
+            .iter()
+            .filter(|context| same_rollup_entry(context, check))
+            .partition(|context| self.is_required(context));
+        let passed = |context: &StatusCheck| context.owed_state == Some(CheckState::Passed);
+        !required.is_empty()
+            && required.iter().all(|context| passed(context))
+            && configured
+                .iter()
+                .filter(|gate| check.matches_name(&gate.context))
+                .all(|gate| required.iter().any(|context| context.proves(gate)))
+            && status
+                .status_checks
+                .iter()
+                .flatten()
+                .filter(|row| has_failed(row) && same_rollup_entry(row, check))
+                .count()
+                <= optional
+                    .iter()
+                    .filter(|context| has_failed(context))
+                    .count()
     }
 }
 
