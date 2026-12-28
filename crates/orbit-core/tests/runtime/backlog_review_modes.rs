@@ -1009,6 +1009,49 @@ fn colliding_follower_review_does_not_borrow_owner_mode() {
     );
 }
 
+fn follower_and_owner_attempts_keep_mixed_task_unknown() {
+    let fixture = Fixture::new();
+    let runtime = fixture.runtime("before_landing");
+    let task = done_task(&runtime, "Mixed follower and owner delivery");
+    // Owner retry carrying verified before_landing evidence.
+    record_attempt(&runtime, &task, ReviewTiming::BeforeLanding, 1);
+    // Follower attempt on a distinct run; its spend survives release.
+    let follower_run = "follower-run-mixed-attempt";
+    let now = Utc::now();
+    let payload = json!({"machine_id":"follower", "run_id":follower_run, "task_id":task,
+        "recorded_at":now.to_rfc3339(), "invocations":[{"ts":now - Duration::hours(3),
+        "activity_id":"agent_review_repair", "input_tokens":100,
+        "duration_ms":3_600_000, "provider_cost_usd":5.0}]});
+    let store = runtime.stored().sqlite_store().unwrap();
+    let connection = store.connection();
+    connection.lock().unwrap().execute(
+        "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, 'distributed-leaf-invocations-v1', 'mixed-attempt', ?2, 'fixture', ?3)",
+        ("ws_forecast_modes", payload.to_string(), now.to_rfc3339()),
+    ).unwrap();
+    let spends = runtime.stored().invocation_spend(None).unwrap();
+    assert!(
+        spends.iter().any(|spend| spend.follower_reported
+            && spend.job_run_id == follower_run
+            && spend.task_ids.contains(&task)),
+        "fixture follower spend for {task}: {spends:?}"
+    );
+    pending(&runtime, TaskComplexity::Medium, "sample");
+    let result = forecast(&runtime);
+    assert_eq!(result["inputs"]["history_deliveries"], 1, "{result}");
+    assert_eq!(
+        result["inputs"]["history_review_modes"]["unknown"], 1,
+        "mixed follower+owner task must stay unknown: {result}"
+    );
+    assert!(
+        result["inputs"]["history_review_modes"]["before_landing"].is_null(),
+        "mixed task must not classify as before_landing: {result}"
+    );
+    assert_eq!(result["coverage"]["history_review_mode_unknown"], 1);
+    // Both attempts' spend is retained: owner $1 + follower $5.
+    let prediction = &result["forecast"]["task_predictions"][0];
+    assert_eq!(prediction["usd"]["p90"], 6.0, "{prediction}");
+}
+
 crate::scenario_table!(
     review_modes,
     colliding_follower_review_does_not_borrow_owner_mode,
@@ -1018,4 +1061,5 @@ crate::scenario_table!(
     thin_cells_preserve_mode_before_borrowing_pooled_history,
     historical_uncertainty_and_running_admission_remain_explicit,
     unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown,
+    follower_and_owner_attempts_keep_mixed_task_unknown,
 );
