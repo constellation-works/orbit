@@ -1,12 +1,12 @@
-//! Pending-check poll cadence for landing and the review-left check watch.
+//! Poll cadence for completion, landing and the review-left check watch.
 //!
 //! The configured poll interval is the base. While every required check stays
-//! pending and the observation is unchanged, each later sleep doubles until
-//! the cap: 120 seconds, or the base when the base is already longer, and
-//! never above the existing 10-minute poll maximum. A check-status, head,
-//! base-tip or review-decision change, and any wait that is not a pending
-//! check wait, sleeps the base interval again. A sleep is never longer than
-//! the time remaining until the caller's deadline.
+//! pending, or completion waits on a red base, and the observation is
+//! unchanged, each later sleep doubles until the cap: 120 seconds, or the base
+//! when the base is already longer, and never above the existing 10-minute
+//! poll maximum. A check-status, head, base-tip or review-decision change, and
+//! any other wait, sleeps the base interval again. A sleep is never longer
+//! than the time remaining until the caller's deadline.
 
 use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, ReviewDecision};
 use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;

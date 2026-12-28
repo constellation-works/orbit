@@ -385,6 +385,22 @@ commit_ci_response() {
     done
     cat "$answer"
 }
+# One CI read, with the number of status reads made before it.
+ci_read() {
+    printf '%s %s\n' "$(cat "$forge/reads" 2>/dev/null || echo 0)" "$1" >> "$forge/ci-reads"
+}
+# The file `$1/$2-from-<n>.json` with the highest <n> reached by the status
+# reads, or `$3` before the first.
+staged_answer() {
+    staged=$3
+    reads=$(cat "$forge/reads" 2>/dev/null || echo 0)
+    poll=1
+    while [ "$poll" -le "$reads" ]; do
+        [ -f "$1/$2-from-$poll.json" ] && staged="$1/$2-from-$poll.json"
+        poll=$((poll + 1))
+    done
+    printf '%s\n' "$staged"
+}
 # Jobs and logs planted per commit under `$forge/commit-ci/<sha>/`.
 commit_ci_api() {
     if [ ! -d "$forge/commit-ci" ]; then
@@ -392,6 +408,7 @@ commit_ci_api() {
         exit 2
     fi
     path="${4:-}"
+    ci_read "$path"
     case "$path" in
         repos/*/actions/runs)
             sha=""
@@ -424,13 +441,7 @@ commit_ci_api() {
             fi
             # `jobs-from-<n>.json` replaces the answer from status read <n>
             # on; one holding `unreadable` refuses the listing.
-            answer="$found/jobs.json"
-            reads=$(cat "$forge/reads" 2>/dev/null || echo 0)
-            poll=1
-            while [ "$poll" -le "$reads" ]; do
-                [ -f "$found/jobs-from-$poll.json" ] && answer="$found/jobs-from-$poll.json"
-                poll=$((poll + 1))
-            done
+            answer=$(staged_answer "$found" jobs "$found/jobs.json")
             if [ "$(cat "$answer")" = unreadable ]; then
                 echo "fake gh: jobs for run $run unavailable" >&2
                 exit 2
@@ -1051,6 +1062,18 @@ PYVIEW
             echo '[]'
         fi ;;
     "api repos/{owner}/{repo}/commits/"*"/check-runs"*)
+        # A planted commit answers for itself once a test serves base checks:
+        # `checks-from-<n>.json`, or its jobs listing.
+        sha=${2#*/commits/}
+        sha=${sha%%/*}
+        if [ -f "$forge/serve-base-checks" ] && [ -f "$forge/commit-ci/$sha/jobs.json" ]; then
+            ci_read "${2%%\?*}"
+            dir="$forge/commit-ci/$sha"
+            jq -c --arg sha "$sha" \
+                '{total_count: .total_count, check_runs: [.jobs[] | {id, name, status, conclusion, head_sha: $sha}]}' \
+                "$(staged_answer "$dir" checks "$(staged_answer "$dir" jobs "$dir/jobs.json")")"
+            exit
+        fi
         if [ -f "$forge/stale-check-runs-pending" ]; then
             reported_head=$(cat "$forge/stale-check-runs-head")
             printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","status":"in_progress","conclusion":null}]}\n' "$reported_head"

@@ -19,6 +19,7 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
+use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollCadence;
 use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
@@ -211,6 +212,7 @@ where
             deadline_ms: completion_deadline_ms,
             waited_seconds,
             waited_before: waited_seconds,
+            cadence: PendingPollCadence::new(poll_interval_seconds),
         },
         pin,
         refresh: RefreshState::default(),
