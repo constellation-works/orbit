@@ -402,6 +402,29 @@ SIBLING_NESTED_MACRO_RULES = (
     "    first!() + second!() + crate::a::b::ITEM\n"
     "}\n"
 )
+# A single nested definition whose name is a contextual keyword rustc accepts
+# as a macro name; `@NAME@` is replaced with `union` or `default` by the test.
+CONTEXTUAL_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! @NAME@ {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    @NAME@!() + crate::a::b::ITEM\n"
+    "}\n"
+)
 
 
 def run_git(root, *args):
@@ -1905,6 +1928,21 @@ class SourceStyleDiffGate(unittest.TestCase):
             if ": R28: " in line
         ]
         self.assertEqual(reported, ["src/nested.rs:21"], result.stderr)
+
+    def test_contextual_keyword_nested_macro_rules_exemption_works_in_gate(self):
+        for name in ("union", "default"):
+            with self.subTest(macro_name=name):
+                root, base = make_repo(self)
+                source = CONTEXTUAL_NESTED_MACRO_RULES.replace("@NAME@", name)
+                commit(root, {"src/nested.rs": source}, f"add a nested {name} macro")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                reported = [
+                    line.split(": R28:", 1)[0]
+                    for line in result.stderr.splitlines()
+                    if ": R28: " in line
+                ]
+                self.assertEqual(reported, ["src/nested.rs:18"], result.stderr)
 
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
