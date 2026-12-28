@@ -136,7 +136,7 @@ cmd_status() {
       cache_usable=true
     elif [[ ! -e "$dir" ]]; then
       ancestor="$dir"
-      while [[ ! -e "$ancestor" && "$ancestor" == */* ]]; do
+      while [[ ! -e "$ancestor" ]]; do
         ancestor="$(dirname "$ancestor")"
       done
       [[ -d "$ancestor" && -w "$ancestor" ]] && cache_usable=true
