@@ -55,6 +55,8 @@ def startup_mode_action(mode: str) -> str:
     For ``partial``, every byte of ``PARTIAL_ANNOUNCEMENT`` is written to
     stdout before ``entered_path`` is recorded, so an announcement timeout
     between release and a completed write cannot leave a ``partial`` marker.
+    The marker does not show that the reader got the bytes before its
+    deadline; ``assert_startup_mode`` takes that from the timeout message.
     """
     if mode == "partial":
         return (
@@ -87,7 +89,9 @@ def assert_startup_mode(mode: str, stderr: str, entered: str | None) -> None:
     release (or before the partial write completes) leaves it absent. A
     timeout is the correct failure only for ``silent``/``partial`` (with the
     marker present); it must never stand in for an invalid announcement or a
-    child exit (STD-04 §R5).
+    child exit (STD-04 §R5). The backend can still finish writing after the
+    deadline and before it is stopped, so ``partial`` also requires the
+    timeout to name every intended byte as received by the reader.
     """
     if entered != mode:
         raise AssertionError(
@@ -96,6 +100,10 @@ def assert_startup_mode(mode: str, stderr: str, entered: str | None) -> None:
     if mode in ("silent", "partial"):
         if "timed out" not in stderr:
             raise AssertionError(f"mode {mode!r} did not time out; stderr: {stderr!r}")
+        if mode == "partial" and f"(received {PARTIAL_ANNOUNCEMENT!r})" not in stderr:
+            raise AssertionError(
+                f"partial bytes not received before the timeout; stderr: {stderr!r}"
+            )
     elif mode == "invalid":
         if "'not an announcement'" not in stderr or "timed out" in stderr:
             raise AssertionError(
@@ -267,9 +275,9 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     # marker was written after release (and after the partial
                     # write completes for partial) and its stderr names the
                     # timeout, invalid line, or exit it produced. A deadline
-                    # that fired before release (or before the partial write
-                    # completed) leaves no marker and a timeout message, which
-                    # the helper rejects for partial/invalid/exited instead of
+                    # that fired before release leaves no marker, and one that
+                    # fired before the reader got every partial byte does not
+                    # name them, so the helper rejects the timeout instead of
                     # passing vacuously.
                     entered_mode = entered.read_text() if entered.exists() else None
                     assert_startup_mode(mode, stderr, entered_mode)
@@ -460,7 +468,9 @@ class ServerOwnershipTests(unittest.TestCase):
         class _Interrupted(Exception):
             pass
 
-        def announcement_stderr(pipe_bytes, returncode, timeout, *, before_announcement=None):
+        def announcement_stderr(
+            pipe_bytes, returncode, timeout, *, before_announcement=None, before_shutdown=None
+        ):
             read_fd, write_fd = os.pipe()
             try:
                 if before_announcement is not None:
@@ -475,6 +485,8 @@ class ServerOwnershipTests(unittest.TestCase):
                     try:
                         line = server.announcement(timeout=timeout)
                     except RuntimeError as error:
+                        if before_shutdown is not None:
+                            before_shutdown(write_fd, fake.stdout.fileno())
                         return f"web-memory-soak: {error}"
                     # Server.__init__ rejects a line with no http:// address.
                     self.assertNotIn("http://", line)
@@ -601,6 +613,26 @@ class ServerOwnershipTests(unittest.TestCase):
             entered_mode = entered.read_text() if entered.exists() else None
             self.assertEqual(entered_mode, "partial")
             assert_startup_mode("partial", partial_stderr, entered_mode)
+
+        with self.subTest(ordering="partial write after deadline"), tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as tmp:
+            entered = Path(tmp) / "entered"
+            unread = []
+
+            def write_late(write_fd, read_fd):
+                def write(fd, data):
+                    self.assertEqual(fd, 1)
+                    return os.write(write_fd, data)
+
+                with self.assertRaises(_Paused):
+                    run_partial_action(entered, write)
+                unread.append(os.read(read_fd, 4096))
+
+            late_stderr = announcement_stderr(b"", None, timeout=0.3, before_shutdown=write_late)
+            self.assertEqual(unread, [PARTIAL_ANNOUNCEMENT])
+            self.assertIn("timed out after 0.3s", late_stderr)
+            self.assertEqual(entered.read_text(), "partial")
+            with self.assertRaisesRegex(AssertionError, "not received before the timeout"):
+                assert_startup_mode("partial", late_stderr, entered.read_text())
 
         with self.subTest(ordering="invalid announcement"):
             invalid_stderr = announcement_stderr(b"not an announcement\n", None, timeout=5)
