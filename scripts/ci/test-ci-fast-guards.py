@@ -798,9 +798,16 @@ done
         for mode in modes:
             result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assert_self_tests(True, mode)
+            self.assert_self_tests(True, mode, changed=["scripts/new-guard.sh"])
             if mode != "--guards-core":
                 self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").read_text().split(), ["--check"])
+        target.unlink()
+        with (self.scripts / "architecture/check-dependency-direction.sh").open("a") as guard:
+            guard.write("\n# changed guard input\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core", changed=["scripts/architecture/check-dependency-direction.sh"])
+        self.assertTrue((self.guard_calls / "test-check-dependency-direction.py").exists())
 
     def test_dashboard_allowlist_selects_core_owner_and_preserves_fallback(self):
         self.prepare_ci()
@@ -819,7 +826,7 @@ done
         (self.scripts / "other-input").touch()
         result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assert_self_tests(True, "--guards-core")
+        self.assert_self_tests(True, "--guards-core", changed=["scripts/other-input"])
         (self.scripts / "other-input").unlink()
         result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -828,8 +835,8 @@ done
     def test_unit_test_baseline_alone_selects_no_self_test_and_keeps_its_guard(self):
         """On the hosted core and QA routes, a change to the unit-test baseline
         (with Rust files) runs the always-run inventory check and no self-test;
-        the QA fixture runs its inventory check only. Any other self-test input
-        in the same change restores the full selection, and unsplit --guards
+        the QA fixture runs its inventory check only. Another self-test input
+        in the same change selects its readers, and unsplit --guards
         keeps the conservative route for the baseline alone."""
         self.prepare_ci()
         self.init_ci_git()
@@ -856,13 +863,13 @@ done
         result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True, "--guards-core")
-        # Another self-test input in the same change keeps the full selection.
+        # Another self-test input in the same change selects its readers.
         (self.scripts / "other-input").touch()
         for mode in ("--guards-core", "--guards-qa"):
             with self.subTest(mode=mode, mixed=True):
                 result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assert_self_tests(True, mode)
+                self.assert_self_tests(True, mode, changed=["scripts/other-input"])
 
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
         """PR-mode runs the self-tests that read these inputs.
@@ -3704,9 +3711,22 @@ class SelfTestSelectionTests(unittest.TestCase):
     # (changed path, self-tests it must select, self-tests it must not select).
     # One row per self-test input class of ci-self-test-inputs.sh. EVERY means
     # the path selects every declared self-test.
+    DEPENDENCY_DIRECTION = "architecture/test-check-dependency-direction.py"
     TABLE = (
-        ("scripts/ci/ci-await-jobs.py", EVERY, ()),
-        ("scripts/pilot-fixtures/cases.yaml", EVERY, ()),
+        ("scripts/ci/ci-await-jobs.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        ("scripts/docs/check-doc-links.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        ("scripts/pilot-fixtures/cases.yaml", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        *((path, {"architecture/test-check-dependency-direction.py"}, ()) for path in (
+            "scripts/architecture/test-check-dependency-direction.py",
+            "scripts/architecture/check-dependency-direction.sh",
+            "scripts/architecture/dependency_guard_fixture.py",
+            "scripts/architecture/dependency_guard_batches.py",
+            "scripts/architecture/app_order.py",
+            "scripts/architecture/rust_source.py",
+            "scripts/architecture/check-architecture-ratchet.py",
+            "scripts/ci/guard_scratch.py",
+            "crates/orbit-engine/src/executor/automation/vcs/new/module.rs",
+        )),
         (".github/workflows/ci.yml",
          {"ci/test-ci-download-verified.py", "ci/test-pr-state-workflows.py",
           "ci/test-ci-fast-guards.py", "ci/test-ci-test-affected.py",

@@ -11,8 +11,7 @@ reads. The hosted CI guardrails job (`ci-guardrails.sh --guards-core` with
 `CI_SELF_TESTS=changed`) runs `--select` over the changed paths that
 `ci-self-test-inputs.sh` classifies as self-test inputs, and skips every
 self-test whose declaration matches none of them. Patterns are Bash `case`
-globs: `*` also matches `/`. Every self-test claims `scripts/*`, because the
-suites share helpers there. Over-claiming costs a run; under-claiming skips a
+globs: `*` also matches `/`. Most self-tests claim `scripts/*`, because the suites share helpers there. Over-claiming costs a run; under-claiming skips a
 self-test whose input changed, so a declaration lists every path the self-test,
 its helpers or the scripts it executes read from the checkout.
 """
@@ -47,8 +46,18 @@ RB_15 = "docs/runbooks/RB-15-release.md"
 
 SELF_TEST_INPUTS = {
     "architecture/test-check-architecture-map.py": (*SCRIPTS, *TOOLCHAIN),
-    # Fixture trees only: the guard, its cargo stub and metadata are generated.
-    "architecture/test-check-dependency-direction.py": SCRIPTS,
+    # Fixture trees and generated cargo stub; the VCS directory layout is scanned.
+    "architecture/test-check-dependency-direction.py": (
+        "scripts/architecture/test-check-dependency-direction.py",
+        "scripts/architecture/check-dependency-direction.sh",
+        "scripts/architecture/dependency_guard_fixture.py",
+        "scripts/architecture/dependency_guard_batches.py",
+        "scripts/architecture/app_order.py",
+        "scripts/architecture/rust_source.py",
+        "scripts/architecture/check-architecture-ratchet.py",
+        "scripts/ci/guard_scratch.py",
+        "crates/orbit-engine/src/executor/automation/vcs/*",
+    ),
     "architecture/test-check-too-many-arguments.py": (*SCRIPTS, *TOOLCHAIN),
     # Also runs the checker over the real workspace manifests.
     "architecture/test-check-sandbox-test-support.py": (*SCRIPTS, *TOOLCHAIN),
