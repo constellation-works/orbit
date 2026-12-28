@@ -1,4 +1,6 @@
+use orbit_common::process::OwnedChild;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -10,7 +12,13 @@ const CANCEL_HARNESS: &str = "ORBIT_CANCEL_NESTED_HARNESS";
 
 const VERIFY_CANCELLATION: &str = "unrelated_process_cancellation::verify_harness_cancellation";
 
+const VERIFY_SETUP_FAILURE: &str = "unrelated_process_cancellation::verify_harness_setup_failure";
+
 const PARENT: &str = "unrelated_process_cancellation::parent";
+
+const FAIL_BEFORE_READY: &str = "ORBIT_CANCEL_FAIL_BEFORE_READY";
+
+const INJECTED_FAILURE: &str = "injected failure before readiness";
 
 struct Parent(Child);
 
@@ -21,15 +29,13 @@ impl Drop for Parent {
     }
 }
 
-struct HarnessGroup(Option<Child>);
+/// Reaps the nested fixture on every exit from the verifier, including a panic.
+/// Declare it before the harness, so that it drops after the harness is killed.
+struct Descendants;
 
-impl Drop for HarnessGroup {
+impl Drop for Descendants {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            // The nested owner remains in this group even if setup panics.
-            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-            let _ = child.wait();
-        }
+        reap_descendants();
     }
 }
 
@@ -44,33 +50,66 @@ fn cancellation_of_harness_reaps_nested_fixture() {
 }
 
 #[test]
+fn failure_before_readiness_reports_and_reaps_nested_fixture() {
+    super::run_isolated_test(VERIFY_SETUP_FAILURE);
+}
+
+#[test]
 #[ignore = "re-executed in isolation to verify harness cancellation"]
 fn verify_harness_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    cancel_nested_harness(dir.path(), false);
+}
+
+#[test]
+#[ignore = "re-executed in isolation to verify a harness setup failure"]
+fn verify_harness_setup_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let failure = std::panic::catch_unwind(|| cancel_nested_harness(dir.path(), true)).unwrap_err();
+    let failure = failure.downcast_ref::<String>().unwrap();
+    assert!(failure.contains(INJECTED_FAILURE), "{failure}");
+    // The injected failure lands between writing the pids and publishing them.
+    for pid in read_pids(&dir.path().join("ready.pending")) {
+        // A zombie still answers signal 0, so ESRCH proves it was reaped.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "{pid} was not reaped");
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+}
+
+fn cancel_nested_harness(dir: &Path, fail_before_ready: bool) {
     // The isolated verifier adopts each orphan, so waitpid proves reaping.
     assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) }, 0);
-    let dir = tempfile::tempdir().unwrap();
+    let _descendants = Descendants;
+    let log = dir.join("harness.log");
+    let output = std::fs::File::create(&log).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     kill_with_parent(&mut command);
-    let mut harness = HarnessGroup(Some(
-        command
-            .args(["--exact", HARNESS, "--ignored", "--nocapture"])
-            .env(CANCEL_HARNESS, dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .unwrap(),
-    ));
-    let ready = dir.path().join("ready");
-    orbit_common::test_env::wait_until("nested fixture ready", || ready.exists());
-    let pids: Vec<libc::pid_t> = std::fs::read_to_string(ready)
-        .unwrap()
-        .split_whitespace()
-        .map(|pid| pid.parse().unwrap())
-        .collect();
-    assert_eq!(pids.len(), 3, "owner, sentinel and watchdog");
-    for &pid in &pids {
+    command
+        .args(["--exact", HARNESS, "--ignored", "--nocapture"])
+        .env(CANCEL_HARNESS, dir)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone().unwrap())
+        .stderr(output)
+        .process_group(0);
+    if fail_before_ready {
+        command.env(FAIL_BEFORE_READY, "1");
+    }
+    let mut harness = OwnedChild::from_spawned(command.spawn().unwrap());
+    let ready = dir.join("ready");
+    let mut exited = None;
+    orbit_common::test_env::wait_until("nested fixture ready", || {
+        exited = harness.try_wait().unwrap();
+        exited.is_some() || ready.exists()
+    });
+    assert!(
+        exited.is_none(),
+        "harness exited before readiness ({exited:?}):\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    for pid in read_pids(&ready) {
         assert_eq!(
             unsafe { libc::kill(pid, 0) },
             0,
@@ -78,46 +117,62 @@ fn verify_harness_cancellation() {
         );
     }
     // The harness and owner share a group, as under the outside runner.
-    assert_eq!(
-        unsafe {
-            libc::kill(
-                -(harness.0.as_ref().unwrap().id() as libc::pid_t),
-                libc::SIGKILL,
-            )
-        },
-        0
-    );
-    harness.0.take().unwrap().wait().unwrap();
-    let started = Instant::now();
-    let mut remaining = pids.clone();
-    while !remaining.is_empty() && started.elapsed() < Duration::from_secs(10) {
-        remaining.retain(|&pid| {
-            let mut status = 0;
-            let result = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
-            if result == pid {
-                false
-            } else {
-                // Until its parent exits, a descendant may not yet be adopted.
-                assert!(
-                    result == 0
-                        || std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD)
-                );
-                true
-            }
-        });
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // Clean up on failure as well, without leaving the broken fixture running.
-    for &pid in &remaining {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    }
-    for &pid in &remaining {
-        unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
-    }
+    harness.signal_group(libc::SIGKILL).unwrap();
+    harness.kill_and_reap();
     assert!(
-        remaining.is_empty(),
-        "fixture processes were not reaped: {remaining:?}"
+        reap_descendants(),
+        "fixture processes outlived cancellation"
     );
+}
+
+fn read_pids(path: &Path) -> Vec<libc::pid_t> {
+    let pids: Vec<libc::pid_t> = std::fs::read_to_string(path)
+        .unwrap()
+        .split_whitespace()
+        .map(|pid| pid.parse().unwrap())
+        .collect();
+    assert_eq!(pids.len(), 3, "owner, sentinel and watchdog");
+    pids
+}
+
+// The isolated verifier spawns only the harness, so having no child left means
+// the whole nested fixture is reaped. Returns false if it did not exit on its
+// own in time; what is left is then killed rather than left running.
+fn reap_descendants() -> bool {
+    let started = Instant::now();
+    let mut on_their_own = true;
+    while started.elapsed() < Duration::from_secs(20) {
+        match unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } {
+            // ECHILD: nothing is left to reap.
+            -1 => return on_their_own,
+            0 => {
+                if started.elapsed() >= Duration::from_secs(10) {
+                    on_their_own = false;
+                    kill_children();
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+// Runs during unwinding, so it must not panic.
+fn kill_children() {
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return;
+    };
+    for task in tasks.flatten() {
+        let children = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+        for pid in children
+            .split_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+        {
+            // An unreaped child keeps its pid, so this cannot hit a stranger.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
 }
 
 #[test]
@@ -161,6 +216,10 @@ fn harness() {
         let ready = std::path::PathBuf::from(dir).join("ready");
         let pending = ready.with_extension("pending");
         std::fs::write(&pending, format!("{} {pid} {watchdog}", parent.0.id())).unwrap();
+        assert!(
+            std::env::var_os(FAIL_BEFORE_READY).is_none(),
+            "{INJECTED_FAILURE}"
+        );
         std::fs::rename(pending, ready).unwrap();
         loop {
             std::thread::park();
