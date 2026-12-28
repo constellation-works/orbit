@@ -585,35 +585,50 @@ fn refuse_unaccepted_field(
 /// A recognized write-target field stays off the allowlist. The refusal names
 /// that field and appends the same inline-result and CLI `--out` recovery the
 /// ordinary artifact registry returns. Every other extra field keeps the
-/// field-list refusal.
+/// field-list refusal. When a request holds both, the write target takes the
+/// refusal wherever it sits in the request, so an unrelated field cannot hide
+/// the recovery [ORB-42541].
 pub(super) fn accept_artifact_get_fields(object: &Map<String, Value>) -> Result<(), OrbitError> {
     if object.contains_key("id") && object.contains_key(TASK_ID_WIRE_ALIAS) {
         return Err(task_id_alias_conflict_error());
     }
-    let Some(field) = unaccepted_field(object, &GET_FIELDS, true) else {
-        return Ok(());
-    };
-    Err(unaccepted_field_error(
-        field,
-        &GET_FIELDS,
-        artifact_get_write_target_route(field),
-    ))
+    let unaccepted = unaccepted_fields(object, &GET_FIELDS, true);
+    let target = unaccepted
+        .iter()
+        .copied()
+        .find_map(|field| artifact_get_write_target_route(field).map(|route| (field, route)));
+    match (target, unaccepted.first().copied()) {
+        (Some((field, route)), _) => Err(unaccepted_field_error(field, &GET_FIELDS, Some(route))),
+        (None, Some(field)) => Err(unaccepted_field_error(field, &GET_FIELDS, None)),
+        (None, None) => Ok(()),
+    }
 }
 
+/// The first request field that `allowed` does not accept, in request order.
 fn unaccepted_field<'a>(
     object: &'a Map<String, Value>,
     allowed: &[&str],
     allow_task_id_alias: bool,
 ) -> Option<&'a str> {
+    unaccepted_fields(object, allowed, allow_task_id_alias)
+        .first()
+        .copied()
+}
+
+/// Every request field that `allowed` does not accept, in request order.
+fn unaccepted_fields<'a>(
+    object: &'a Map<String, Value>,
+    allowed: &[&str],
+    allow_task_id_alias: bool,
+) -> Vec<&'a str> {
     let accepts_task_id = allow_task_id_alias && allowed.contains(&"id");
-    object.keys().find_map(|key| {
-        let name = key.as_str();
-        if allowed.contains(&name) || (accepts_task_id && name == TASK_ID_WIRE_ALIAS) {
-            None
-        } else {
-            Some(name)
-        }
-    })
+    object
+        .keys()
+        .map(String::as_str)
+        .filter(|name| {
+            !(allowed.contains(name) || (accepts_task_id && *name == TASK_ID_WIRE_ALIAS))
+        })
+        .collect()
 }
 
 fn unaccepted_field_error(field: &str, allowed: &[&str], recovery: Option<&str>) -> OrbitError {
