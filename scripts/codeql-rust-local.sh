@@ -8,7 +8,8 @@ Usage: scripts/codeql-rust-local.sh [--ram MB] [--toolchain VERSION] [--fresh] Q
 
 Run against this checkout using codeql and rustup already on PATH.
 Linux hosts only: elsewhere it exits 3 before preparing anything.
-Default: --ram 16384 --toolchain 1.99.0 (CodeQL 2.27.5 extractor).
+Default: --ram 16384; toolchain selected for CodeQL 2.27.1 or 2.27.5.
+Other bundles require --toolchain VERSION.
 On Linux, --ram is capped at 60% of /proc/meminfo MemTotal divided by slots,
 rounded down to MiB; a known-memory allocation below 2048 MiB is refused.
 Unreadable or invalid meminfo leaves the requested RAM unchanged.
@@ -35,7 +36,7 @@ fail() {
 }
 
 ram=16384
-toolchain=1.99.0
+toolchain=
 query=
 fresh=
 while [[ $# -gt 0 ]]; do
@@ -57,7 +58,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$query" ]] || { usage >&2; exit 2; }
 [[ "$ram" =~ ^[1-9][0-9]*$ ]] || fail "--ram must be a positive number of MiB"
-[[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]-]+)?$ ]] || fail "--toolchain must name a pinned Rust version"
+
 
 # Production modules gated on target_os = "linux" are outside the active cfg on
 # any other host, so its extractor always skips their semantic analysis and no
@@ -70,6 +71,15 @@ if [[ "$host_os" != Linux ]]; then
 fi
 
 command -v codeql >/dev/null || fail "codeql is required on PATH (use an existing CodeQL bundle)"
+if [[ -z "$toolchain" ]]; then
+  bundle_version="$(codeql version --format=terse)" || fail "cannot determine CodeQL version; pass --toolchain VERSION"
+  case "$bundle_version" in
+    2.27.1) toolchain=1.97.0 ;;
+    2.27.5) toolchain=1.99.0 ;;
+    *) fail "unknown CodeQL version '$bundle_version'; pass --toolchain VERSION" ;;
+  esac
+fi
+[[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:]-]+)?$ ]] || fail "--toolchain must name a pinned Rust version"
 command -v rustup >/dev/null || fail "rustup is required on PATH to prepare Rust $toolchain"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
