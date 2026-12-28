@@ -9,11 +9,9 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 
 /// Task relation/dependency targets that no longer resolve to a registered
-/// task bundle — the "grandfathered" relations that make a generated task
-/// index fail to rebuild against its relation validator, so task reads serve
-/// from a bundle scan (ORB-10305). Audited from the canonical bundles and
-/// scoped to the current workspace: an edge the generated index lost is the
-/// one blocking its repair, so it is reported (and marked) rather than hidden.
+/// task bundle (ORB-10305). Audited from the canonical bundles and scoped to the
+/// current workspace: an edge the generated index lost is reported (and marked)
+/// rather than hidden.
 pub(in crate::app::doctor) fn doctor_check_task_relations(runtime: &Base) -> WorkspaceDoctorResult {
     let workspace_id = match runtime.workspace_id() {
         Ok(id) => id,
@@ -85,13 +83,11 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(runtime: &Base) -> Wor
         "task-relations",
         WorkspaceDoctorStatus::Warning,
         format!(
-            "{} unresolved relation/dependency target(s) block task-index rebuild, so \
-             task reads fall back to a bundle scan until fixed or removed: {detail}{incomplete}",
+            "{} unresolved relation/dependency target(s): {detail}{incomplete}",
             dangling.len()
         ),
         "Inspect each named source with `orbit task show <task-id>`, then drop the unresolved \
-         edge from its `relations` through `orbit.task.update` or restore the target task; \
-         reads repair the index automatically once either lands."
+         edge from its `relations` through `orbit.task.update` or restore the target task."
             .to_string(),
     )
 }

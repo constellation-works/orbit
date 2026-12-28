@@ -293,6 +293,8 @@ The confirmation is mandatory. The default refuses any non-empty destination.
 
 For an interrupted or repeated recovery, `--allow-identical-retry` admits only byte-identical task-ID collisions. One non-identical collision aborts the whole restore without renumbering or partial replacement.
 
+Restore also refuses a snapshot in which a task has a relation to a task that is in neither the snapshot nor the task registry. It refuses before it moves or registers a bundle, and names the source task, the relation and the missing target. Drop the relation at the source and publish again, or restore the target task first.
+
 Use ordinary `task export` and `task import` with renumbering for migration between unrelated authorities.
 
 ## Diagnose failures

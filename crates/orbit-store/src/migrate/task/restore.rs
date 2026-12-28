@@ -4,6 +4,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
 use orbit_types::task::TaskEnvelopeV2;
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,6 +202,8 @@ pub fn restore_publication(
         return Ok(outcome(envelope, Vec::new(), already_present));
     }
 
+    preflight_restored_relations(registry, &task_workspace_id, &missing)?;
+
     let workspace_root = registry.workspaces_dir().join(&task_workspace_id);
     create_private_dir_all(&workspace_root)
         .map_err(|error| OrbitError::from_write_io(&workspace_root, error))?;
@@ -224,6 +227,27 @@ pub fn restore_publication(
         previous_envelopes,
     )?;
     Ok(outcome(envelope, restored_ids, already_present))
+}
+
+/// Refuse a bundle whose relation names a task that neither the registry nor
+/// this restore holds. The index rebuild accepts such a relation, so this is the
+/// only check, and it runs before the restore writes, moves or registers
+/// anything. Tasks already in the destination are not checked: a missing target
+/// they have is not the restore's to refuse.
+fn preflight_restored_relations(
+    registry: &TaskRegistryStore,
+    workspace_id: &str,
+    missing: &[&ValidatedPublicationBundle],
+) -> Result<(), OrbitError> {
+    let envelopes = missing
+        .iter()
+        .map(|published| published.bundle.envelope.clone())
+        .collect::<Vec<_>>();
+    let restored_ids = envelopes
+        .iter()
+        .map(|envelope| envelope.id.clone())
+        .collect::<BTreeSet<_>>();
+    registry.reject_unresolved_landing_relations(workspace_id, &envelopes, &restored_ids)
 }
 
 fn canonical_destination_has_entries(workspace_root: &Path) -> Result<bool, OrbitError> {

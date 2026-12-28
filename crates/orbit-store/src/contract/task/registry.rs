@@ -198,11 +198,9 @@ pub struct TaskDecisionSnapshot {
 }
 
 /// A relation edge whose target uses a locally known task prefix but does not
-/// resolve to any registered task bundle in the coordination registry — the
-/// exact condition
-/// the registry rejects at index-rebuild time. These are the "grandfathered" relations that
-/// make an index rebuild fail its validator and fall back to a full bundle
-/// scan (see ORB-10305).
+/// resolve to any registered task bundle in the coordination registry. Writing
+/// such a relation is refused, so these were left behind when their target was
+/// deleted or its workspace retired (see ORB-10305).
 ///
 /// `relation_type` carries the canonical snake_case name as stored in the
 /// registry (`related_to`, `blocked_by`, …); non-task artifact targets and
@@ -215,8 +213,8 @@ pub struct DanglingRelationTarget {
     pub relation_type: String,
     pub target_task_id: String,
     /// Whether the generated relation index holds this edge. `false` means
-    /// only the canonical bundle names it — the index is stale or missing
-    /// the row the failed rebuild could not publish.
+    /// only the canonical bundle names it, because the source has not been
+    /// indexed since the target was removed.
     pub indexed: bool,
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::envelope_cache::{self, EnvelopeCache, EnvelopeStamp};
 use super::repair_gate::{RepairEvidence, RepairGate, RepairTicket, TaskRepairTicket};
 use super::{TaskBundleStoreV2, TaskBundleV2, parallel_chunks};
-use crate::contract::{DanglingRelationTarget, EnvelopeStampRecord, sort_task_created_desc_id_asc};
+use crate::contract::{EnvelopeStampRecord, sort_task_created_desc_id_asc};
 use crate::driver::file::task_bundle::bundle_writer_holds;
 use crate::repository::task_index::{
     TaskIndexFilter, TaskIndexProofRow, TaskIndexSnapshot, TaskRegistryStore,
@@ -27,11 +27,6 @@ const ENVELOPE_STAMP_WRITE_STEP: &str = "envelope stamp write";
 const INDEX_REPAIR_STEP: &str = "index repair";
 
 const INDEX_WRITER_WAIT_STEP: &str = "index writer wait";
-
-const UNRESOLVED_RELATION_REMEDIATION: &str = concat!(
-    "drop each unresolved edge through orbit.task.update relations or ",
-    "restore its target task; `orbit doctor` lists them"
-);
 
 /// Most freshness scans one read makes before it falls back to a bundle scan:
 /// the first, its confirmation, and one more when that finds another task
@@ -320,14 +315,7 @@ impl<'a> TaskIndexSelector<'a> {
         let stamp = self
             .envelope_cache
             .stamp(&self.bundle_store.envelope_path(task_id)?);
-        let mut target_restored = false;
-        for target in gate.unresolved_targets_for_task(task_id) {
-            if self.registry.find_task_binding(&target)?.is_some() {
-                target_restored = true;
-                break;
-            }
-        }
-        Ok(gate.admit_task(task_id, stamp, target_restored))
+        Ok(gate.admit_task(task_id, stamp))
     }
 
     fn record_stale_task_repair_failure(
@@ -337,31 +325,17 @@ impl<'a> TaskIndexSelector<'a> {
         stamp: Option<EnvelopeStamp>,
         error: OrbitError,
     ) {
-        let unresolved = self
-            .registry
-            .unresolved_relation_targets(self.workspace_id, std::slice::from_ref(envelope))
-            .unwrap_or_default();
         let rejected = !matches!(
             error.storage_layer(),
             Some(StorageLayer::Store | StorageLayer::Io)
         );
-        let suppressed_reads = ticket.failed(
-            stamp,
-            rejected,
-            unresolved
-                .iter()
-                .map(|edge| edge.target_task_id.clone())
-                .collect(),
-        );
-        let unresolved = format_unresolved_edges(&unresolved);
+        let suppressed_reads = ticket.failed(stamp, rejected);
         orbit_common::tracing::warn!(
             target: "orbit.store.task_v2",
             task_id = %envelope.id,
             workspace_id = %self.workspace_id,
             %error,
-            unresolved,
             suppressed_reads,
-            remediation = UNRESOLVED_RELATION_REMEDIATION,
             "partial task index repair failed; continuing with bundle-backed stale row",
         );
     }
@@ -625,14 +599,7 @@ impl<'a> TaskIndexSelector<'a> {
                 .stamp(&self.bundle_store.envelope_path(&binding.task_id)?);
             evidence.envelopes.insert(binding.task_id, stamp);
         }
-        let mut target_restored = false;
-        for target in gate.unresolved_targets() {
-            if self.registry.find_task_binding(&target)?.is_some() {
-                target_restored = true;
-                break;
-            }
-        }
-        let Some(ticket) = gate.admit(evidence, target_restored) else {
+        let Some(ticket) = gate.admit(evidence) else {
             return Ok(None);
         };
         let before = self.registry.workspace_index_snapshot(self.workspace_id)?;
@@ -659,31 +626,18 @@ impl<'a> TaskIndexSelector<'a> {
             admitted.ticket.succeeded();
             return;
         };
-        let unresolved = self
-            .registry
-            .unresolved_relation_targets(self.workspace_id, &envelopes)
-            .unwrap_or_default();
         let rejected = !matches!(
             error.storage_layer(),
             Some(StorageLayer::Store | StorageLayer::Io)
         );
-        let suppressed_reads = admitted.ticket.failed(
-            rejected,
-            unresolved
-                .iter()
-                .map(|edge| edge.target_task_id.clone())
-                .collect(),
-        );
-        let unresolved = format_unresolved_edges(&unresolved);
+        let suppressed_reads = admitted.ticket.failed(rejected);
         orbit_common::tracing::warn!(
             target: "orbit.store.task_v2",
             workspace_id = %self.workspace_id,
             reason,
             %error,
-            unresolved,
             suppressed_reads,
-            remediation = UNRESOLVED_RELATION_REMEDIATION,
-            "generated task index repair failed; reads serve from a bundle scan and retry once a bundle or target changes",
+            "generated task index repair failed; reads serve from a bundle scan and retry once a bundle changes",
         );
     }
 
@@ -701,24 +655,4 @@ impl<'a> TaskIndexSelector<'a> {
         }
         Ok(bundles)
     }
-}
-
-fn format_unresolved_edges(unresolved: &[DanglingRelationTarget]) -> String {
-    unresolved
-        .iter()
-        .map(|edge| {
-            format!(
-                "{} {} -> {}{}",
-                edge.source_task_id,
-                edge.relation_type,
-                edge.target_task_id,
-                if edge.indexed {
-                    ""
-                } else {
-                    " (missing from generated index)"
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
 }

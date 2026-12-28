@@ -974,9 +974,11 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Approved in part; slice 1 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+**Approved in part; slices 1, 3 and 4 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
 timed, puts cron routines first and defers other work one workspace at a time [ORB-40365]. Its
-slice 1, the timing line on every pass, is built [ORB-40838]; slices 2 to 4 are not built yet.
+slice 1, the timing line on every pass, is built [ORB-40838], as are slice 3, the forecast in
+its own run [ORB-40855], and slice 4, an index rebuild that accepts a relation to a missing
+task [ORB-40854]; slice 2 is not built yet.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
 complete: [ORB-12237] consolidated the clock, [ORB-11330] and [ORB-11331]
@@ -1299,5 +1301,6 @@ owner. Delivery and state admission still require the consumer's owner machine.
 - [ORB-34938] added the `act_requested` state trigger and the seeded, disabled `act_council` routine.
 - [ORB-40365] proposes a timed, reordered scheduler pass that serves deferred workspaces first.
 - [ORB-40838] built slice 1 of that split: one timing line per scheduler pass.
+- [ORB-40854] built slice 4 of that split: an index rebuild accepts a relation to a missing task.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

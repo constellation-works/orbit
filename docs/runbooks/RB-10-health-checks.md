@@ -93,7 +93,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `hosts` | Registered remote hosts, reachability, version and protocol compatibility, and missing replica-owner entries | `skipped` without machine identity; `error` on invalid registry, `host_file_conflict`, `host_identity_mismatch`, or skew on a pulled-from host; `warning` on unreachable/failed probes, other skew or missing owners; `ok` otherwise. Run `orbit host list` ([details](#hosts)). |
 | `task-reservations` | Active **task reservations** (in-store task locks) whose owner run or terminal task state proves inactivity | `warning` for conclusively stale reservations or inspection failure; `ok` otherwise. Run `orbit doctor --fix-stale-task-locks` ([details](#repair-stale-task-reservations)). |
 | `audit-reservations` | Mutating tool calls whose audit reservation is still held: a count still pending after 15 minutes (the process is alive: still running the call, or a server that finished it without recording its row), and a count unresolved (the process ended before the outcome was recorded), naming each unresolved call with its tool, target and the run's task. A call reserves its audit record before it runs and completes it with its row after. Reservations an older Orbit left for built-in read-only tools are not counted; the row says how many | `warning` while either count is non-zero or inspection fails; `ok` otherwise. For each unresolved call, check whether its change was made; Orbit records no outcome for it and never runs it again ([audit reservations](./RB-01-audit-trail.md#audit-reservations)). |
-| `task-relations` | Relation or dependency targets in canonical **task bundles** (per-task directories) missing from the task registry, blocking index rebuilds | `warning` for dangling targets, incomplete concurrent-writer audits or audit errors; `ok` when every bundle passed. Drop the edge via `orbit.task.update` `relations` or restore the target ([details](#task-relations)). |
+| `task-relations` | Relation or dependency targets in canonical **task bundles** (per-task directories) missing from the task registry | `warning` for dangling targets, incomplete concurrent-writer audits or audit errors; `ok` when every bundle passed. Drop the edge via `orbit.task.update` `relations` or restore the target ([details](#task-relations)). |
 | `infra-blocked-tasks` | Tasks blocked by a missing provider launcher, splitting launchers that now resolve from ones still missing | `warning` for either group or classification failure; `ok` otherwise. Install any still-missing launcher, then run `orbit task recheck-blocked --confirm` to requeue cleared tasks. |
 | `blocked-task-recovery` | Final-recovery backstop counts: pending, human-intervened, too-old, unattributed and decided block episodes | `skipped` on claimed workers, replicas or empty `workflow.purpose_crews.final_recovery`; `warning` on error or tasks still blocked after final recovery; `ok` otherwise (pending alone is `ok`). Read each `final_recovery` comment before deciding. |
 | `automation-consumers` | Stalled or wedged delivery consumers, and enabled definitions with an unresolvable branch or wrong host owner | `warning` on findings or inspection failure; `ok` otherwise (disabled definitions skip branch and owner findings). Follow the row's recover, reset, branch, ownership or disable guidance. |
@@ -163,7 +163,7 @@ Claimed leaves already validate against the validation gates each claim captures
 
 ### `task-relations`
 
-`task-relations` opens the task registry read-only and never creates or migrates it. When dangling edges exist, task reads fall back to a bundle scan. The warning names each source, relation type and target, and marks edges missing from the generated index.
+`task-relations` opens the task registry read-only and never creates or migrates it. The warning names each source, relation type and target, and marks edges missing from the generated index.
 
 A bundle held mid-write by a live writer is not audited and is marked `audit incomplete`. Doctor warns even when no dangling edge was found. Rerun `orbit doctor` once the writer settles, because the audit never settles its journal. `ok` requires every bundle to be audited.
 
@@ -174,7 +174,7 @@ Pre-ledger task registries behave as follows:
 - An older ledger, version 5 without task action keys, or version 6 warns as an audit failure. Open it once from writable storage, then rerun `orbit doctor`.
 - A pre-ledger schema newer than version 6 is refused and names an upgrade without writing the registry.
 
-Drop a dangling edge with `orbit.task.update` `relations`, or restore the target task. Task reads repair the index without a restart.
+Drop a dangling edge with `orbit.task.update` `relations`, or restore the target task. Until then the edge stays in the task index as written, and task reads still use the index.
 
 ### `review` and `forge-remote`
 
