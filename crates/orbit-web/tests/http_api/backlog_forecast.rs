@@ -968,9 +968,9 @@ fn arrivals_preserve_missing_metrics_without_losing_duration() {
         || {
             // Two distinct history pools keep the initial tasks fully covered:
             // only the workspace-wide arrival stream can sample the gap.
-            for (missing_tokens, missing_usd) in
-                [(true, false), (false, true), (true, true), (false, false)]
-            {
+            // Priced token usage now supplies derived cost; an unpriced or
+            // unmeasured invocation cannot supply normalized tokens either.
+            for (missing_tokens, missing_usd) in [(true, false), (true, true), (false, false)] {
                 let fixture = Fixture::new();
                 let at = Utc::now() - Duration::days(2);
                 let donor = completed_delivery(
@@ -1064,6 +1064,56 @@ fn arrivals_preserve_missing_metrics_without_losing_duration() {
                 }
                 assert_eq!(on["arrivals"]["coverage"]["conflict_donors"], 2);
             }
+        },
+    );
+}
+
+#[test]
+fn derived_cost_supports_forecast_without_pricing_unknown_models() {
+    isolated(
+        "backlog_forecast::derived_cost_supports_forecast_without_pricing_unknown_models",
+        || {
+            let fixture = Fixture::new();
+            let at = Utc::now() - Duration::days(1);
+            completed_delivery(
+                &fixture,
+                at,
+                TaskComplexity::Medium,
+                "unpriced-fixture-model",
+                None,
+                1,
+            );
+            let queued = backlog_task(&fixture, "Cost coverage", &["file:cost.rs"], &[], &[]);
+            let server = fixture.server(false);
+            let before = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&refresh=1")),
+            ));
+            assert_eq!(before["arrivals"]["coverage"]["missing_usd"], 1);
+            assert_eq!(before["coverage"]["uncosted"], 1);
+            assert_eq!(prediction(&before, &queued)["cost_samples"], 0);
+            assert!(prediction(&before, &queued)["usd"]["p50"].is_null());
+
+            completed_delivery_with_tokens(
+                &fixture,
+                at,
+                TaskComplexity::Medium,
+                "gpt-6.1-sol",
+                None,
+                1,
+                100_000,
+            );
+            let after = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&refresh=1")),
+            ));
+            assert_eq!(after["arrivals"]["coverage"]["deliveries"], 2);
+            assert_eq!(after["arrivals"]["coverage"]["missing_usd"], 1);
+            assert_eq!(after["coverage"]["uncosted"], 0);
+            let row = prediction(&after, &queued);
+            assert_eq!(row["cost_samples"], 1, "{row}");
+            assert!(
+                row["usd"]["p50"].as_f64().is_some_and(|cost| cost > 0.0),
+                "{row}"
+            );
         },
     );
 }
