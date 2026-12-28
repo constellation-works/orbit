@@ -188,8 +188,19 @@ pub(super) fn job_run_filter_sql(
     let mut conditions = vec!["workspace_id = ?1".to_string()];
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(workspace_id.to_string())];
     if let Some(job_id) = &query.job_id {
-        conditions.push(format!("job_id = ?{}", params.len() + 1));
+        let job = params.len() + 1;
+        conditions.push(format!("job_id = ?{job}"));
         params.push(Box::new(job_id.clone()));
+        if let Some(newest) = query.among_newest_of_job.filter(|newest| *newest > 0) {
+            // A lower bound on the created-at index, so the walk ends there.
+            conditions.push(format!(
+                "created_at >= COALESCE((SELECT edge.created_at FROM job_runs AS edge \
+                 WHERE edge.workspace_id = ?1 AND edge.job_id = ?{job} \
+                 ORDER BY edge.created_at DESC, edge.run_id ASC LIMIT 1 OFFSET ?{}), '')",
+                params.len() + 1
+            ));
+            params.push(Box::new((newest - 1) as i64));
+        }
     }
     if let Some(task_id) = &query.task_id {
         // Ownership follows the same bindings the TASK column shows: a text

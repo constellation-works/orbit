@@ -14,7 +14,8 @@ use crate::contract::{
 use crate::driver::file::task_bundle;
 use crate::driver::file::task_bundle::bundle_io;
 use crate::repository::task_bundle::{
-    TaskBundleV2, task_and_events_from_bundle, task_comment_from_row, task_history_from_events,
+    IndexScope, TaskBundleV2, task_and_events_from_bundle, task_comment_from_row,
+    task_history_from_events,
 };
 use crate::repository::task_index::ID_CHUNK;
 use crate::task::TaskV2Store;
@@ -36,9 +37,44 @@ impl TaskV2Store {
         let (candidates, overrides) = self.select_task_candidates_bare(
             &selection_filter,
             Self::selection_limit(limit, residual),
+            IndexScope::Registered,
             true,
         )?;
         self.page_from_candidates(&filter, limit, residual, hydration, candidates, &overrides)
+    }
+
+    pub(crate) fn open_task_candidates_bare(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+    ) -> Result<TaskCandidates, OrbitError> {
+        let scope = IndexScope::narrowest(filter);
+        let (candidates, _) = self.select_task_candidates_bare(filter, limit, scope, false)?;
+        Ok(candidates)
+    }
+
+    /// The fully hydrated rows `filter` selects, through the narrowest
+    /// freshness scan that serves it.
+    pub(crate) fn open_task_rows_bare(
+        &self,
+        filter: &TaskListFilter,
+    ) -> Result<Vec<TaskRow>, OrbitError> {
+        let filter = filter.normalized();
+        let (candidates, overrides) = self.select_task_candidates_bare(
+            &filter,
+            usize::MAX,
+            IndexScope::narrowest(&filter),
+            true,
+        )?;
+        let page = self.page_from_candidates(
+            &filter,
+            usize::MAX,
+            None,
+            TaskListHydration::Full,
+            candidates,
+            &overrides,
+        )?;
+        Ok(page.items)
     }
 
     /// [`Self::query_task_rows`] for several pages of one request, in
@@ -59,7 +95,7 @@ impl TaskV2Store {
             return Ok(Vec::new());
         }
         self.ensure_recovered()?;
-        let Some(usable) = self.validate_index_tolerating_stale()? else {
+        let Some(usable) = self.validate_index_tolerating_stale(IndexScope::Registered)? else {
             return pages
                 .iter()
                 .map(|(filter, limit)| {
@@ -323,11 +359,12 @@ impl TaskV2Store {
         &self,
         filter: &TaskListFilter,
         limit: usize,
+        scope: IndexScope,
         keep_scan_overrides: bool,
     ) -> Result<(TaskCandidates, Vec<TaskEnvelopeV2>), OrbitError> {
         self.ensure_recovered()?;
         let filter = filter.normalized();
-        if let Some(usable) = self.validate_index_tolerating_stale()? {
+        if let Some(usable) = self.validate_index_tolerating_stale(scope)? {
             return self.candidates_from_usable_index(&filter, limit, &usable, true);
         }
         // The scan validates task fields on every encountered bundle

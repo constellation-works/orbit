@@ -12,7 +12,7 @@ pub mod recovery;
 mod security;
 mod state;
 
-pub use action_key::attempt_action_key;
+pub use action_key::{attempt_action_key, parse_attempt_action_key};
 pub use batch::{
     ActionReissue, BatchAttempt, BatchState, BatchWaiver, CoverageBatch, WaiveBatchRequest,
 };

@@ -16,13 +16,16 @@ impl<Access> RoutineRepository<'_, Access> {
     ///
     /// `overlap: forbid` uses this rather than the newest fire of any state:
     /// a later skipped slot is terminal and must not hide an older run.
+    ///
+    /// Pinned to the state index: fires in flight are few, while the
+    /// routine's own index would walk every finished fire when none blocks.
     pub fn blocking_fire(
         &self,
         routine_name: &str,
     ) -> Result<Option<RoutineFireRecord>, OrbitError> {
         self.one_fire(
             &format!(
-                "SELECT {FIRE_COLUMNS} FROM routine_fires
+                "SELECT {FIRE_COLUMNS} FROM routine_fires INDEXED BY idx_routine_fires_state
                  WHERE routine_name = ?1 AND state IN ('intent', 'dispatched')
                  ORDER BY slot DESC, attempt DESC LIMIT 1"
             ),

@@ -49,9 +49,9 @@ pub(crate) fn infra_blocked_tasks(rt: &Stored) -> Result<Vec<InfraBlockedTask>, 
 }
 
 /// The blocked tasks among `rows` whose block is a missing provider
-/// launcher, each with where `locate` resolves that launcher now. A diagnostic
-/// reads the rows once, outside the commit boundary, instead of one
-/// coordinated read per task; this never feeds a requeue.
+/// launcher, each with where `locate` resolves that launcher now. The caller
+/// reads the rows once instead of each task and its history in turn. A
+/// requeue classifies each block again under the task's write lock.
 pub(crate) fn infra_blocked_in_rows(
     rows: &[TaskRow],
     locate: &dyn Fn(&str) -> Option<PathBuf>,
@@ -106,9 +106,27 @@ fn infra_block_in(
 pub(crate) fn requeue_cleared_infra_blocked_tasks(
     rt: &Stored,
 ) -> Result<Vec<InfraBlockedTask>, OrbitError> {
+    requeue_scanned_infra_blocks(rt, infra_blocked_tasks(rt)?)
+}
+
+/// [`requeue_cleared_infra_blocked_tasks`] over blocked `rows` the pass
+/// already read.
+pub(crate) fn requeue_cleared_infra_blocks_among(
+    rt: &Stored,
+    rows: &[TaskRow],
+) -> Result<Vec<InfraBlockedTask>, OrbitError> {
+    let scanned =
+        infra_blocked_in_rows(rows, &|program| rt.base().locate_provider_launcher(program));
+    requeue_scanned_infra_blocks(rt, scanned)
+}
+
+fn requeue_scanned_infra_blocks(
+    rt: &Stored,
+    blocks: Vec<InfraBlockedTask>,
+) -> Result<Vec<InfraBlockedTask>, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let mut requeued = Vec::new();
-    for scanned in infra_blocked_tasks(rt)? {
+    for scanned in blocks {
         if scanned.launcher.is_none() {
             continue;
         }

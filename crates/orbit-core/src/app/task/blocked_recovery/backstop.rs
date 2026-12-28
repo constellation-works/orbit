@@ -5,7 +5,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, run_git, run_git_within};
 use orbit_store::contract::{JobRunQuery, TaskRow};
-use orbit_types::task::{ArtifactManifestFileV2, Task, TaskComment, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{ArtifactManifestFileV2, Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
     FAULT_JUDGED_BY_FIELD, FailureHandoffDecision, FinalRecoveryDecision, JobRun, JobRunState,
     JobRunTrigger, MAX_DECISION_TEXT_CHARS, RecoveryFault, TASK_PR_PIPELINE_JOB,
@@ -24,6 +24,7 @@ use super::recheck::recheck_blocked_tasks;
 use super::{
     BLOCKED_TASK_RECOVERY_JOB, EPISODE_KEY_FIELD, MAX_ACTIVE_BLOCKED_RECOVERIES,
     MAX_EPISODE_AGE_HOURS, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME, recovery_checkout_path,
+    recovery_checkouts_dir,
 };
 use crate::app::port::TaskJob;
 use crate::app::task;
@@ -64,27 +65,12 @@ pub fn blocked_recovery_view(
     rt: &Stored,
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedRecoveryView>, OrbitError> {
-    let mut views = Vec::new();
-    for task in
-        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?
-    {
-        let history = task::get_task_history(rt, &task.id)?;
-        let Some(episode) = BlockEpisode::current(&task, &history) else {
-            continue;
-        };
-        let comments = task::get_task_comments(rt, &task.id)?;
-        let artifacts = task::get_task_artifact_manifest(rt, &task.id)?;
-        views.push(view_of(
-            &task, episode, &history, &comments, &artifacts, now,
-        ));
-    }
-    views.sort_by_key(|view| view.episode.blocked_at);
-    Ok(views)
+    Ok(blocked_recovery_views(&rt.task().blocked_rows()?, now))
 }
 
-/// [`blocked_recovery_view`] over blocked-task rows already read, for a
-/// diagnostic: one read outside the commit boundary replaces a coordinated
-/// read per task and per sidecar. The tick never dispatches from it.
+/// [`blocked_recovery_view`] over blocked-task rows already read. The tick
+/// reads them in one coordinated listing, a diagnostic outside the commit
+/// boundary.
 pub(crate) fn blocked_recovery_views(
     rows: &[TaskRow],
     now: DateTime<Utc>,
@@ -171,6 +157,16 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
         tick.skipped = Some(reason);
         return Ok(tick);
     }
+    remove_ended_recovery_checkouts(rt, now);
+    let mut views = blocked_recovery_view(rt.stored(), now)?;
+    // Every read below serves an episode without a decision. With none, the
+    // recovery runs of the last days have nothing to say.
+    if views
+        .iter()
+        .all(|view| matches!(view.disposition, EpisodeDisposition::Decided(_)))
+    {
+        return Ok(tick);
+    }
     let runs = rt
         .stored()
         .stores()
@@ -202,7 +198,10 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
     if capacity == 0 {
         return Ok(tick);
     }
-    for view in blocked_recovery_view(rt.stored(), now)? {
+    if !tick.settled.is_empty() {
+        views = blocked_recovery_view(rt.stored(), now)?;
+    }
+    for view in views {
         if capacity == 0 {
             break;
         }
@@ -631,6 +630,38 @@ pub(crate) fn remove_recovery_checkout(rt: &Base, recovery_run_id: &str) -> Resu
     })?;
     let _ = run_git(rt.env(), &rt.paths().repo_root, &["worktree", "prune"]);
     Ok(())
+}
+
+/// Remove the checkouts recovery runs of the scan window left behind when they
+/// ended without success. Walks the checkouts on disk, not the runs, so a pass
+/// with none reads no run.
+fn remove_ended_recovery_checkouts(rt: &Run, now: DateTime<Utc>) {
+    let Ok(entries) = std::fs::read_dir(recovery_checkouts_dir(&rt.base().paths().state_dir))
+    else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(run_id) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Ok(Some(run)) = TaskJob(rt).stored_job_run(&run_id) else {
+            continue;
+        };
+        if run.job_id != BLOCKED_TASK_RECOVERY_JOB
+            || run.created_at < now - Duration::hours(MAX_EPISODE_AGE_HOURS * 2)
+            || !run.state.is_terminal()
+            || run.state == JobRunState::Success
+        {
+            continue;
+        }
+        if let Err(error) = remove_recovery_checkout(rt.base(), &run_id) {
+            tracing::warn!(
+                target: "orbit.core.blocked_recovery",
+                run_id = %run_id,
+                "failed to remove an ended recovery run's checkout: {error}"
+            );
+        }
+    }
 }
 
 /// Escalate the episode of a recovery run that ended without applying a
