@@ -732,3 +732,390 @@ fn exclude_tag_filters_cli_tool_and_shared_friction_listings() {
         2
     );
 }
+
+#[test]
+fn default_status_filter_note_reports_hidden_matches_with_surface_hint() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+
+    let done_task = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "HiddenDoneNeedle",
+            "description": "Closed task fixture",
+            "tags": ["closed-probe"],
+            "complexity": "low",
+            "model": "codex"
+        }),
+    );
+    let done_id = done_task["id"].as_str().unwrap();
+    // Move the task through the normal lifecycle to `done` (no `--force` needed).
+    for update in [
+        json!({ "id": done_id, "status": "backlog", "model": "codex" }),
+        json!({ "id": done_id, "status": "in-progress", "plan": "Fixture plan", "model": "codex" }),
+        json!({
+            "id": done_id,
+            "status": "review",
+            "execution_summary": "Fixture summary",
+            "model": "codex"
+        }),
+        json!({ "id": done_id, "status": "done", "model": "codex" }),
+    ] {
+        client.call_tool_ok("orbit_task_update", update);
+    }
+
+    let archived_task = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "HiddenArchivedNeedle",
+            "description": "Archived task fixture",
+            "complexity": "low",
+            "model": "codex"
+        }),
+    );
+    let archived_id = archived_task["id"].as_str().unwrap();
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "task",
+            "update",
+            archived_id,
+            "--status",
+            "archived",
+        ]),
+    );
+
+    for (needle, expected_id) in [
+        ("HiddenDoneNeedle", done_id),
+        ("HiddenArchivedNeedle", archived_id),
+    ] {
+        // Plain/piped CLI: empty stdout, stderr names default filter and `--all`.
+        let plain = orbit_ok(
+            McpWorkspace::orbit_command(&workspace.work, &workspace.home).args(["search", needle]),
+        );
+        assert!(plain.stdout.is_empty(), "plain stdout should be empty");
+        let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+        assert!(
+            plain_stderr.contains("note:")
+                && plain_stderr.contains("default status filter (open tasks only)")
+                && plain_stderr.contains("`--all`")
+                && !plain_stderr.contains("`all: true`"),
+            "unexpected plain stderr for {needle}: {plain_stderr}"
+        );
+
+        // CLI `--json`: note in JSON document uses `--all`, nothing on stderr.
+        let cli_json_out = orbit_ok(
+            McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+                .args(["search", needle, "--json"]),
+        );
+        assert!(
+            !String::from_utf8_lossy(&cli_json_out.stderr).contains("note:"),
+            "CLI --json should not repeat note on stderr"
+        );
+        let cli_json: Value = serde_json::from_slice(&cli_json_out.stdout).unwrap();
+        assert_eq!(cli_json["results"], json!([]));
+        let cli_notes = cli_json["notes"].as_array().unwrap();
+        assert_eq!(cli_notes.len(), 1, "{cli_json}");
+        let cli_note = cli_notes[0].as_str().unwrap();
+        assert!(
+            cli_note.contains("default status filter (open tasks only)")
+                && cli_note.contains("`--all`")
+                && !cli_note.contains("`all: true`"),
+            "unexpected CLI JSON note for {needle}: {cli_note}"
+        );
+
+        // CLI `--format ndjson`: empty stdout, stderr note names `--all`.
+        let ndjson = orbit_ok(
+            McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+                .args(["search", needle, "--format", "ndjson"]),
+        );
+        assert!(ndjson.stdout.is_empty(), "ndjson stdout should be empty");
+        let ndjson_stderr = String::from_utf8_lossy(&ndjson.stderr);
+        assert!(
+            ndjson_stderr.contains("note:")
+                && ndjson_stderr.contains("`--all`")
+                && !ndjson_stderr.contains("`all: true`"),
+            "unexpected ndjson stderr for {needle}: {ndjson_stderr}"
+        );
+
+        // MCP `orbit_search` and `orbit tool run orbit.search`: note names `all: true`.
+        let mcp = client.call_tool_ok("orbit_search", json!({ "query": needle, "model": "codex" }));
+        assert_eq!(mcp["results"], json!([]));
+        let mcp_notes = mcp["notes"].as_array().unwrap();
+        assert_eq!(mcp_notes.len(), 1, "{mcp}");
+        let mcp_note = mcp_notes[0].as_str().unwrap();
+        assert!(
+            mcp_note.contains("default status filter (open tasks only)")
+                && mcp_note.contains("`all: true`")
+                && !mcp_note.contains("`--all`"),
+            "unexpected MCP note for {needle}: {mcp_note}"
+        );
+
+        let tool_out = orbit_ok(
+            McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+                "tool",
+                "run",
+                "orbit.search",
+                "--input",
+                &json!({ "query": needle, "model": "codex" }).to_string(),
+            ]),
+        );
+        let tool_json: Value = serde_json::from_slice(&tool_out.stdout).unwrap();
+        assert_eq!(tool_json, mcp);
+
+        // `--all` / `all: true` returns the record with no default-filter hint.
+        let all_cli = orbit_ok(
+            McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+                .args(["search", needle, "--all", "--json"]),
+        );
+        let all_cli: Value = serde_json::from_slice(&all_cli.stdout).unwrap();
+        assert_eq!(all_cli["results"][0]["id"], expected_id);
+        assert!(all_cli["notes"].as_array().unwrap().is_empty());
+
+        let all_mcp = client.call_tool_ok(
+            "orbit_search",
+            json!({ "query": needle, "all": true, "model": "codex" }),
+        );
+        assert_eq!(all_mcp["results"][0]["id"], expected_id);
+        assert!(all_mcp["notes"].as_array().unwrap().is_empty());
+    }
+
+    // Explicit statuses suppress the default-filter hint even when empty.
+    for args in [
+        vec![
+            "search",
+            "HiddenDoneNeedle",
+            "--status",
+            "task:open",
+            "--json",
+        ],
+        vec![
+            "search",
+            "HiddenDoneNeedle",
+            "--status",
+            "task:done",
+            "--json",
+        ],
+        vec![
+            "search",
+            "HiddenDoneNeedle",
+            "--status",
+            "friction:open",
+            "--json",
+        ],
+    ] {
+        let out =
+            orbit_ok(McpWorkspace::orbit_command(&workspace.work, &workspace.home).args(args));
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            json["notes"].as_array().unwrap().is_empty(),
+            "explicit status must suppress default-filter note: {json}"
+        );
+    }
+    let mcp_explicit = client.call_tool_ok(
+        "orbit_search",
+        json!({ "query": "HiddenDoneNeedle", "status": ["task:open"], "model": "codex" }),
+    );
+    assert!(mcp_explicit["notes"].as_array().unwrap().is_empty());
+
+    // A tag filter that excludes the done task must not emit a misleading hint.
+    let tag_miss = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "HiddenDoneNeedle",
+            "--kind",
+            "task",
+            "--tag",
+            "unrelated",
+            "--json",
+        ]),
+    );
+    let tag_miss: Value = serde_json::from_slice(&tag_miss.stdout).unwrap();
+    assert_eq!(tag_miss["results"], json!([]));
+    assert!(
+        tag_miss["notes"].as_array().unwrap().is_empty(),
+        "{tag_miss}"
+    );
+
+    // When an open match exists alongside a done match, no default-filter hint appears.
+    client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "HiddenDoneNeedle open twin",
+            "description": "Open task sharing the needle",
+            "complexity": "low",
+            "model": "codex"
+        }),
+    );
+    let mixed = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "HiddenDoneNeedle",
+            "--json",
+        ]),
+    );
+    let mixed: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(mixed["results"].as_array().unwrap().len(), 1);
+    assert!(mixed["notes"].as_array().unwrap().is_empty());
+
+    // Closed friction records report the friction default filter on both surfaces.
+    let friction = client.call_tool_ok(
+        "orbit_friction",
+        json!({
+            "action": "add",
+            "title": "HiddenFrictionNeedle",
+            "body": "Resolved friction fixture",
+            "model": "codex"
+        }),
+    );
+    let friction_id = friction["id"].as_str().unwrap();
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "friction",
+            "resolve",
+            friction_id,
+        ]),
+    );
+    let friction_cli = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "HiddenFrictionNeedle",
+            "--kind",
+            "friction",
+            "--json",
+        ]),
+    );
+    let friction_cli: Value = serde_json::from_slice(&friction_cli.stdout).unwrap();
+    assert_eq!(friction_cli["results"], json!([]));
+    let friction_cli_note = friction_cli["notes"][0].as_str().unwrap();
+    assert!(
+        friction_cli_note.contains("default status filter (open frictions only)")
+            && friction_cli_note.contains("`--all`")
+            && !friction_cli_note.contains("`all: true`"),
+        "unexpected friction CLI note: {friction_cli_note}"
+    );
+    let friction_mcp = client.call_tool_ok(
+        "orbit_search",
+        json!({ "query": "HiddenFrictionNeedle", "kind": "friction", "model": "codex" }),
+    );
+    assert_eq!(friction_mcp["results"], json!([]));
+    let friction_mcp_note = friction_mcp["notes"][0].as_str().unwrap();
+    assert!(
+        friction_mcp_note.contains("default status filter (open frictions only)")
+            && friction_mcp_note.contains("`all: true`")
+            && !friction_mcp_note.contains("`--all`"),
+        "unexpected friction MCP note: {friction_mcp_note}"
+    );
+    let friction_explicit = client.call_tool_ok(
+        "orbit_search",
+        json!({
+            "query": "HiddenFrictionNeedle",
+            "kind": "friction",
+            "status": ["friction:open"],
+            "model": "codex"
+        }),
+    );
+    assert!(friction_explicit["notes"].as_array().unwrap().is_empty());
+
+    // Open decision requests report the decision default filter on both surfaces.
+    let config = workspace.work.join(".orbit/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
+    text.push_str("\n[crews.decision-human]\nkind = \"human\"\n");
+    std::fs::write(config, text).expect("configure human crew for decision fixture");
+    let holder = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Decision holder",
+            "description": "Task hosting a hidden decision fixture",
+            "crew": "decision-human",
+            "complexity": "low",
+            "model": "codex"
+        }),
+    );
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "tool",
+            "run",
+            "orbit.decision",
+            "--input",
+            &json!({
+                "action": "raise",
+                "task_id": holder["id"],
+                "model": "codex",
+                "question": "Should HiddenDecisionNeedle proceed?",
+                "options": [
+                    { "label": "Yes", "consequence": "Proceed.", "recommended": true },
+                    { "label": "No", "consequence": "Hold." }
+                ]
+            })
+            .to_string(),
+        ]),
+    );
+    let decision_cli = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "HiddenDecisionNeedle",
+            "--kind",
+            "decision",
+            "--json",
+        ]),
+    );
+    let decision_cli: Value = serde_json::from_slice(&decision_cli.stdout).unwrap();
+    assert_eq!(decision_cli["results"], json!([]));
+    let decision_cli_note = decision_cli["notes"][0].as_str().unwrap();
+    assert!(
+        decision_cli_note.contains("default status filter (answered decisions only)")
+            && decision_cli_note.contains("`--all`")
+            && !decision_cli_note.contains("`all: true`"),
+        "unexpected decision CLI note: {decision_cli_note}"
+    );
+    let decision_mcp = client.call_tool_ok(
+        "orbit_search",
+        json!({ "query": "HiddenDecisionNeedle", "kind": "decision", "model": "codex" }),
+    );
+    assert_eq!(decision_mcp["results"], json!([]));
+    let decision_mcp_note = decision_mcp["notes"][0].as_str().unwrap();
+    assert!(
+        decision_mcp_note.contains("default status filter (answered decisions only)")
+            && decision_mcp_note.contains("`all: true`")
+            && !decision_mcp_note.contains("`--all`"),
+        "unexpected decision MCP note: {decision_mcp_note}"
+    );
+    let decision_all = client.call_tool_ok(
+        "orbit_search",
+        json!({
+            "query": "HiddenDecisionNeedle",
+            "kind": "decision",
+            "all": true,
+            "model": "codex"
+        }),
+    );
+    assert_eq!(decision_all["results"].as_array().unwrap().len(), 1);
+    assert!(decision_all["notes"].as_array().unwrap().is_empty());
+    let decision_explicit = client.call_tool_ok(
+        "orbit_search",
+        json!({
+            "query": "HiddenDecisionNeedle",
+            "kind": "decision",
+            "status": ["decision:answered"],
+            "model": "codex"
+        }),
+    );
+    assert!(decision_explicit["notes"].as_array().unwrap().is_empty());
+
+    // CLI rewriting must leave a quoted query inside `whitespace_query_note` untouched.
+    let quoted_query = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "search",
+            "`all: true` absenttoken",
+            "--kind",
+            "task",
+            "--json",
+        ]),
+    );
+    let quoted_query: Value = serde_json::from_slice(&quoted_query.stdout).unwrap();
+    let quoted_note = quoted_query["notes"][0].as_str().unwrap();
+    assert!(
+        quoted_note.contains("`all: true` absenttoken") && !quoted_note.contains("`--all`"),
+        "CLI note rewrite must not alter quoted query text: {quoted_note}"
+    );
+}
