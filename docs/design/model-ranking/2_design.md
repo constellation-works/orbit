@@ -2,8 +2,8 @@
 title: Model Ranking — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-21
-last_validated: 2026-11-11
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Accepted
 feature: model-ranking
 doc_role: design
@@ -175,7 +175,7 @@ for every pair of models.
 2. A model joins the current band only when `P(member > it) < 0.95` for **every** model
    already in that band (complete linkage). Checking only the model directly above would
    chain closely spaced models into one band, because non-rejection is not transitive
-   (ORB-36418).
+   ([ORB-36418]).
 3. Otherwise it starts a new band.
 
 So no two models sharing a band have `P(higher > lower) >= 0.95`.
@@ -296,7 +296,7 @@ ORB-25349's audit reported season-0 suspended at 6 disagreements in 20 judgments
 (30%), and ORB-40108's at 28 in 80 (35%). The
 [fault rubric](specs/recovery-fault-rubric.md) holds the order, definitions and
 boundary cases that final recovery and the audit share, and the reassessment
-plan. The audit definition is workspace-owned, so its operator copies the rubric
+plan ([ORB-25350] proposed it; [ORB-40142] adopted revision 2). The audit definition is workspace-owned, so its operator copies the rubric
 into it. It changes no recorded decision or ranking, and does not lift the
 suspension.
 
@@ -416,7 +416,7 @@ change starts a new season (§4.2).
 | R1 | Record CI failures by cause (§5.1) and recovery fault (§5.2); [ORB-23277] lands. Built: [ORB-23300], [ORB-23301], [ORB-23277] | Each new record type covers at least 80% of the events in a 14-day sample. Not yet shown |
 | R2 | Compute the ranking, CLI and API; calibrate season-0 scales. Built: [ORB-23302] (CLI and calibrate writer later removed in [ORB-38959]) | It reproduces the scorecard's expectations to within rounding on the shared terms |
 | R3 | Replay 8–12 settled weeks, adding one component at a time: model pooling, then each new measure, then noise scaling, then two-sided shrinkage. Built: [ORB-23304] (readout only) | A readout of what moves the result; weights stable under ±50% perturbation, or the readout widens the bands |
-| R4 | Run in shadow beside the scorecard and the MVP for 4 weeks, publishing both. No open task: [ORB-23305] (freeze code) was rejected 2026-11-09 | Daniel adopts or amends |
+| R4 | Run in shadow beside the scorecard and the MVP for 4 weeks, publishing both. No open task: [ORB-23305] (freeze code) was rejected 2026-11-09 and archived 2026-11-18 | Daniel adopts or amends |
 | R5 | The MVP note and the public site switch to the frozen ranking | — |
 
 ## 8. Out of scope
@@ -438,7 +438,7 @@ change starts a new season (§4.2).
 - [ORB-23297] — designs the model ranking (this document)
 - [ORB-23300] — R1: records implementer-caused CI failures by cause
 - [ORB-23303] — the dashboard Rank tab and per-tier value chart
-- [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09
+- [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09 and archived 2026-11-18
 - [ORB-23914] — records why the tool-call errors measure stays unmeasured: no task-level audit feed (divergence from §5.3 and §6.1)
 - [ORB-23066] — `--until` on the scorecards
 - [ORB-23277] — server-derived model on MCP tool audit events
@@ -453,6 +453,7 @@ change starts a new season (§4.2).
 - [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
 - [ORB-24150] — counts an invocation with no dispatch identity under its run's crew-label effort
 - [ORB-24203] — stops a model whose tasks predate review recording winning on a renormalised sum
+- [ORB-36418] — replaced adjacent-pair band chaining with complete linkage, so no shared band holds a pair at P >= 0.95
 - [ORB-27816] — demotes the recovery-fault-audit auto-task from the shipped defaults
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

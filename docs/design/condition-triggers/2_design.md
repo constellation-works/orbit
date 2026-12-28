@@ -2,8 +2,8 @@
 title: Condition Triggers — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-07
-last_validated: 2026-11-03
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Draft
 feature: condition-triggers
 doc_role: design
@@ -325,7 +325,7 @@ for a correct result.
   against its facts first (AST nodes, with a comprehension body charged once per
   element of its list) and is not run over 10,000 units. It reads `unknown`, which
   never fires; the `cel` evaluator has no budget of its own
-  ([decision](./4_decisions.md#per-evaluation-cost-limit-is-an-orbit-owned-estimate)).
+  ([ORB-30462] recorded the [decision](./4_decisions.md#per-evaluation-cost-limit-is-an-orbit-owned-estimate)).
   Comprehensions (`all`, `exists`, `map`, `filter`) can
   only range over bounded lists (`task.tags`, `task.dependencies`).
 - **File roots.** Each root has `max_depth` (default 2, max 8) and `max_files`
@@ -415,7 +415,7 @@ that names the file, the clause and its position. The definition then counts as
 absent and never fires with defaults.
 
 The Rust implementations evaluate CEL, but they lack cel-go's complete checker.
-Phase 1 confirmed this for the chosen crate, `cel` 0.15 (cel-rust): it parses, with
+Phase 1 confirmed this for the chosen crate, `cel` 0.16 (cel-rust; [ORB-31384] upgraded the evaluator from 0.15): it parses, with
 source offsets and the standard macros (`has`, `all`, `exists`, `exists_one`, `map`,
 `filter`) expanded into comprehensions, and it evaluates, but it ships no type checker.
 Orbit therefore checks the parsed AST itself (`orbit-automation`'s `condition`
@@ -656,8 +656,10 @@ honest; a static proof would not be.
   - `orbit routine list` and `orbit auto-task list` show the last fire and the last
     skip with its reason.
   - The dashboard Automation view shows armed, holding, waiting and fired counts,
-    the last fire and last skip. Match detail is available through `orbit automation
-    explain`; grant visibility is proposed with phase 5.
+    the last fire and last skip. Delivery- and state-triggered routines display their
+    `trigger.when` guard in the dashboard Routines view ([ORB-42007]). Match detail
+    is available through `orbit automation explain`; grant visibility is proposed
+    with phase 5.
 - **Where skips are recorded.** Skips keep stable reason codes, as the existing
   diagnostics do: `unknown`, `holding`, `cooldown`, `fire_cap`, `grant_missing`,
   `grant_stale`, `loop_suspected`, `oscillating`, `match_storm`, `root_too_large`
@@ -1296,5 +1298,7 @@ Daniel's answers, folded into the sections named:
 - [ORB-20397] — exposed `self.last_succeeded_at` from accepted-result history to conditions.
 - [ORB-22676] — exposed `auto_tasks['<name>'].last_succeeded_at` to routine conditions.
 - [ORB-22844] — retired the `finding_unverified` and `pilot_warnings_held` trigger sources with their routines.
+- [ORB-31384] — upgraded the CEL evaluator from 0.15.0 to 0.16.1.
+- [ORB-42007] — displays `trigger.when` guards for delivery- and state-triggered routines in the dashboard.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

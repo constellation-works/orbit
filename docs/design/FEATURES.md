@@ -24,7 +24,7 @@ The last table lists every design by its permanent id.
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
 | [Friction](./friction/1_overview.md) | Confirm rollout status and stage with the feature lead. | codex |
 | [GitHub App Auth](./github-app-auth/1_overview.md) | Verify installation authentication for gh before adding network Git and task publication | claude |
-| [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
+| [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 archived): file the freeze and 4-week shadow run | claude |
 | [Operator Acts](./operator-act/1_overview.md) | Pre-approved lines (ORB-34932, ORB-34933); then the attention page (ORB-34941). | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
