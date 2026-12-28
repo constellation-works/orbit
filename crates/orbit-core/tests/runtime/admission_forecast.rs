@@ -777,6 +777,55 @@ fn a_task_holds_one_reservation_priced_at_its_age() {
     );
 }
 
+/// Pending alternatives retain their distributions until each fit decision.
+fn pending_pull_uses_the_worst_memory_alternative_without_summing() {
+    let fixture = Fixture::new();
+    fixture.finished_delivery("constant", "constant", &[1.0], &[8 * GIB]);
+    for i in 0..20 {
+        let memory = if i == 19 { 26 * GIB } else { 4 * GIB };
+        fixture.finished_delivery(&format!("variable-{i}"), "variable", &[2.0], &[memory]);
+    }
+    fixture.finished_delivery("large", "candidate-large", &[0.0], &[9 * GIB]);
+    fixture.finished_delivery("small", "candidate-small", &[0.0], &[5 * GIB]);
+    fixture.write_proc(10_000, 90_000, 0);
+    let now = Utc::now();
+    fixture
+        .runtime
+        .host()
+        .admit_against_forecast_at(now, |_| {
+            Ok(ForecastDecision {
+                outcome: (),
+                admitted: vec![
+                    fixture.request("pending:memory", "constant"),
+                    fixture.request("pending:memory", "variable"),
+                ],
+            })
+        })
+        .unwrap();
+    let forecast = fixture.forecast_at(now);
+    assert_eq!(forecast.cpu.minutes[0], 2.0);
+    assert!(forecast.memory.minutes[0] > 17.0 * GIB_F);
+    let candidate = |complexity: &str| {
+        forecast
+            .profiles
+            .lookup(&ProfileLookup::new(
+                fixture.workspace.clone(),
+                "change",
+                Some(complexity.to_string()),
+                false,
+            ))
+            .profile
+            .unwrap()
+    };
+    let gap = forecast.gap(100, 75).unwrap();
+    let miss = gap.fit(&candidate("candidate-large")).unwrap_err();
+    assert_eq!(
+        miss.resource,
+        orbit_core::runtime::host_resource::forecast::GapResource::Memory
+    );
+    assert!(gap.fit(&candidate("candidate-small")).unwrap().is_none());
+}
+
 /// A reservation stops counting once a delivery run naming its task is
 /// created in its workspace after it, or five minutes after it was written.
 fn a_reservation_ends_when_its_run_exists_or_after_five_minutes() {
@@ -1063,6 +1112,7 @@ crate::scenario_table!(
     a_delivery_without_a_minute_is_counted_once,
     the_baseline_never_subtracts_more_than_the_runs_used,
     a_task_holds_one_reservation_priced_at_its_age,
+    pending_pull_uses_the_worst_memory_alternative_without_summing,
     a_reservation_ends_when_its_run_exists_or_after_five_minutes,
     every_call_reads_running_reservations_and_baseline_fresh
 );
