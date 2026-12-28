@@ -142,7 +142,7 @@ impl RevokedHandoff {
         if self.candidate.is_some() {
             format!(
                 "its owner landing stopped: {}; its handoff still holds completion authority. \
-                 Resume it with the owner's Retry landing action, or give a reason and request \
+                 Resume it with the owner's Try landing again action, or give a reason and request \
                  key to `{}` (see `orbit task retry-handoff --help`)",
                 self.stopped_reason
                     .as_deref()

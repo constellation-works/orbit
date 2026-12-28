@@ -115,7 +115,7 @@ Completion belongs to one run:
 
 [Distributed handoffs](/how-to/distributed-drain/) use a setting on the owner
 instead: `workflow.distributed_completion = "done"` lands accepted handoffs
-automatically. The default, `"review"`, waits for **Approve handoff** on the
+automatically. The default, `"review"`, waits for **Approve for landing** on the
 owner's dashboard.
 
 ## Watch and recover runs

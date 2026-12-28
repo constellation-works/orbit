@@ -33,6 +33,7 @@ pub(crate) const DASHBOARD_CSS: &str = concat!(
     include_str!("../assets/dashboard/css/markdown.css"),
     include_str!("../assets/dashboard/css/runs.css"),
     include_str!("../assets/dashboard/css/run-detail.css"),
+    include_str!("../assets/dashboard/css/delivery.css"),
     include_str!("../assets/dashboard/css/dock.css"),
     include_str!("../assets/dashboard/css/log-tail.css"),
     include_str!("../assets/dashboard/css/audit.css"),
@@ -561,6 +562,21 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/run-detail.js",
         JS,
         include_bytes!("../assets/dashboard/js/run-detail.js"),
+    ),
+    (
+        "/static/js/delivery-panel.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-panel.js"),
+    ),
+    (
+        "/static/js/delivery-section.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-section.js"),
+    ),
+    (
+        "/static/js/delivery-state.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/delivery-state.js"),
     ),
     (
         "/static/js/distributed.js",
