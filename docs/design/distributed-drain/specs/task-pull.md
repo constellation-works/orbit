@@ -373,7 +373,7 @@ idempotent owner-side binding check and execution mutations require the current 
 
 A stopped owner landing does not invalidate a healthy native leaf binding. A trusted
 operator can retry that exact accepted handoff with `orbit.task.recover` action `retry_handoff`,
-`orbit task retry-handoff`, or the dashboard's **Retry landing** action. The operation
+`orbit task retry-handoff`, or the dashboard's **Try landing again** action. The operation
 requires an explicit owner workspace (logical ID or absolute checkout path), handoff
 identity, expected accepted candidate/base commits, expected latest attempt number and
 state, a reason, and a durable `request_key`. It accepts no saved job inputs, repair

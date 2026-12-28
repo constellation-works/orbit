@@ -333,6 +333,15 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
             fixture.phase(stop_phase);
             let stopped = fixture.stop(gate);
             assert_eq!(stopped.attempt, number);
+            let console =
+                orbit_core::app::review::distributed_claim_console(&fixture.owner.pair.wire.owner)
+                    .unwrap();
+            assert_eq!(console["distributed_completion"], "done");
+            assert_eq!(
+                console["claims"][0]["handoff"]["landing"]["automatic_retries_spent"],
+                number == 4,
+                "{stop_phase} attempt {number}"
+            );
             let evidence: Value =
                 serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
             let reason = evidence["reason"]["value"].as_str().unwrap();

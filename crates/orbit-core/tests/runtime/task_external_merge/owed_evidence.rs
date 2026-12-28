@@ -165,6 +165,11 @@ fn a_preserved_backlog_task_keeps_scope_missing_after_the_sweep_records_its_hold
         )
         .unwrap();
     fx.merge(number, &task, BOT, &fx.base.clone());
+    {
+        let mut state = fx.forge.0.lock().unwrap();
+        let checks = FakeForge::blockers(state.recent[0].pull.clone(), false);
+        state.merged_checks.insert(number, checks);
+    }
     fx.report_unmet_criteria(
         &task,
         &json!({
