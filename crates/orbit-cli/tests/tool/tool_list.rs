@@ -1680,6 +1680,27 @@ fn tool_run_treats_null_projection_keys_as_absent_and_leaves_malformed_guarded_f
         &json!({"workspace": work.to_str().unwrap(), "id": task_id, "snapshot": true}).to_string(),
     ]);
     let revision = snapshot["revision"].clone();
+    // An ignored `limit` makes a bare snapshot projection answer `value` and
+    // `note`, which `--fields` selects as they are.
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({
+                "workspace": work.to_str().unwrap(),
+                "id": task_id,
+                "snapshot": true,
+                "field": "revision",
+                "limit": 1,
+            })
+            .to_string(),
+            "--fields",
+            "value,note",
+        ]),
+        json!({"value": revision, "note": "limit was ignored for snapshot: true"}),
+    );
     for (index, field) in [json!(null), json!(123), json!("")].into_iter().enumerate() {
         orbit_at_home(&work, &home)
             .args([

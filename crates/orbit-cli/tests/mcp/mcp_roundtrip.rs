@@ -2398,6 +2398,26 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .count();
     assert_eq!(successes, 2, "each answered read is audited once: {rows}");
     assert_eq!(statuses.len(), 3, "the refused read is audited too: {rows}");
+
+    // The observation is a response of its own, not the bare value of a
+    // `delivery` field, so CLI `--fields` selects from its keys.
+    let filtered = cli_ok(
+        &workspace.work,
+        &workspace.home,
+        &[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({ "id": task_id, "field": "delivery" }).to_string(),
+            "--fields",
+            "run_id,delivery_status",
+        ],
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout(&filtered)).expect("filtered observation"),
+        json!({ "run_id": RUN_ID, "delivery_status": "landed" }),
+    );
     assert!(!rows.to_string().contains(SECRET), "audit leaked run input");
 
     // Reproduce the public-resume reporting gap on the same public MCP/CLI

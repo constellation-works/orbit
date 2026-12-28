@@ -164,6 +164,11 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
     }
     for (tool, input) in [
         ("orbit.task.show", json!({"field": "terminal"})),
+        ("orbit.task.show", json!({"field": "delivery"})),
+        (
+            "orbit.task.show",
+            json!({"snapshot": true, "field": "revision", "limit": 1}),
+        ),
         (
             "orbit.task.update",
             json!({"field": "id", "fields": ["id"]}),
@@ -179,6 +184,18 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
         let policy = TaskFieldsResultPolicy::for_call(tool, &input);
         assert_eq!(policy.bare_field_name(), None, "{tool} {input}");
         assert!(!policy.answers_bare_field(), "{tool} {input}");
+    }
+    // Without both a snapshot and a `limit`, no note joins the value.
+    for input in [
+        json!({"snapshot": true, "field": "revision"}),
+        json!({"snapshot": true, "field": "revision", "limit": null}),
+        json!({"snapshot": false, "field": "revision", "limit": 1}),
+    ] {
+        assert_eq!(
+            TaskFieldsResultPolicy::for_call("orbit.task.show", &input).bare_field_name(),
+            Some("revision"),
+            "{input}"
+        );
     }
     // A null `fields` key is absent, so the bare name survives.
     assert_eq!(
