@@ -3,7 +3,9 @@
 //! over the settled tasks assigned by then. A per-line primary is a ratio
 //! of sums: the accumulated numerators over the accumulated reviewable
 //! lines, never a mean of per-task ratios. The window opens when the
-//! experiment started, or at its first assignment, and closes now.
+//! experiment started, or at its first assignment, and closes at the last
+//! primary observation or terminal event for ended experiments, or now while
+//! the experiment remains active.
 
 use chrono::{DateTime, Utc};
 use orbit_core::app::experiment::ExperimentReadout;
@@ -27,10 +29,33 @@ pub(super) fn primary_cumulative(readout: &ExperimentReadout) -> Value {
         (Some(started), Some(first)) => Some(started.min(first)),
         (started, first) => started.or(first),
     };
+    let latest_observation = observations
+        .iter()
+        .map(|observation| observation.assigned_at)
+        .max();
+    let terminal_at = readout
+        .experiment
+        .terminal_at
+        .as_deref()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.with_timezone(&Utc));
+    let until = if matches!(
+        readout.experiment.status.as_str(),
+        "concluded" | "abandoned"
+    ) {
+        match (terminal_at, latest_observation) {
+            (Some(terminal), Some(observation)) => terminal.max(observation),
+            (Some(terminal), None) => terminal,
+            (None, Some(observation)) => observation,
+            (None, None) => Utc::now(),
+        }
+    } else {
+        Utc::now()
+    };
     let range = DiagnosticsRange {
         key: "all".to_string(),
         since: None,
-        until: Utc::now(),
+        until,
     };
     let window = TrendWindow::new(&range, earliest);
     let buckets = window.bucket_count();
