@@ -314,14 +314,14 @@ or `actions/runs` and `/jobs` listings. Every check run must carry the expected 
 **A red base.** While a required failure is the base's own, completion proves it once from
 the workflow runs, jobs and logs of the head and the base. A later poll reads the pull
 request and its GraphQL status rollup (without falling back to the multi-call REST rollup),
-the base tip through Git, and one page of the tip's check runs (filtered by `check_name`
-when one check failed), which is one `core` read. It only waits while the head and its
-checks (when GraphQL serves them), the merge state, the review decision, the base tip and
-the tip's runs of the failed checks are all unchanged. It reads all the evidence again on
-any change, when one of those cannot be read (including a head-moved rollup or a base
-check-runs answer truncated at one page), when the tip passes every failed check, and every
-ten minutes. A merge, a base refresh and a repair always rest on evidence that the same
-poll read.
+the base tip through Git, and the tip's runs of the failed checks. When one check failed,
+that is one `core` read, filtered by `check_name`. When several failed, it is one `core`
+read for each hundred check runs on the tip. It only waits while the head and its checks
+(when GraphQL serves them), the merge state, the review decision, the base tip and the
+tip's runs of the failed checks are all unchanged. It reads all the evidence again on any
+change, when one of those cannot be read (including a head-moved rollup or a truncated
+check-runs answer), when the tip passes every failed check, and every ten minutes. A merge,
+a base refresh and a repair always rest on evidence that the same poll read.
 
 **Sleeping longer.** Completion, landing and the review watch start at their poll interval
 and double it, up to 120 seconds, while consecutive polls see no change. A change starts

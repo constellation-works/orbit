@@ -6,12 +6,13 @@
 //! hold stands, a poll instead compares what it can see cheaply with what the
 //! poll that proved the hold saw: the pull request and its GraphQL rollup
 //! (without falling back to the multi-call REST rollup), the base tip (Git)
-//! and the tip's results for the failed checks (one core read, filtered by
-//! check name when one check failed and capped at a single page).
+//! and the tip's results for the failed checks. That is one core read, filtered
+//! by name, when one check failed. When several failed no single filter covers
+//! them, so it is one core read for each hundred check runs on the tip.
 //!
 //! An unchanged comparison only waits. It never clears the hold, and no merge,
 //! base refresh or repair follows from it: any difference, anything that could
-//! not be read, a head-moved or truncated single-page answer, and every
+//! not be read, a head-moved or truncated answer, and every
 //! [`REREAD_AFTER_MS`] sends the same poll through the full evidence path.
 
 use orbit_common::OrbitError;
@@ -28,7 +29,7 @@ use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, ReviewDecision, StatusCheck,
 };
 use crate::executor::automation::vcs::pr::{
-    CommitCheckRun, HoldStatus, read_commit_check_runs_single_page,
+    CommitCheckRun, HoldStatus, read_commit_check_runs, read_named_commit_check_runs,
 };
 
 /// The longest a hold stands on one full read. It bounds what the comparison
@@ -180,8 +181,8 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         Ok(Some((hold.reason.clone(), seen)))
     }
 
-    /// Read the base tip's latest check runs for `failed_names` in at most one
-    /// REST page, filtering by `check_name` when exactly one check failed.
+    /// Read the base tip's latest check runs for `failed_names`: one filtered
+    /// REST page for one name, every page of the listing for several.
     fn read_base_tip_checks(&self, failed_names: &[String]) -> Option<(String, Vec<CommitCheckRun>)>
     where
         H: HostEnvironment,
@@ -190,13 +191,12 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         let base = input_string_field(scope.input, "base")?;
         let PrBase { tip, .. } =
             auto_fix::resolve_base(scope.host, scope.workspace(), scope.input, &base, None).ok()?;
-        let runs = read_commit_check_runs_single_page(
-            &scope.observation.pull_requests,
-            scope.workspace(),
-            &tip,
-            single_failed_name(failed_names),
-            self.budget.observation_budget(),
-        )
+        let view = &scope.observation.pull_requests;
+        let deadline = self.budget.observation_budget();
+        let runs = match failed_names {
+            [name] => read_named_commit_check_runs(view, scope.workspace(), &tip, name, deadline),
+            _ => read_commit_check_runs(view, scope.workspace(), &tip, deadline),
+        }
         .inspect_err(|error| {
             tracing::warn!(
                 pr_number = scope.pr_number,
@@ -217,7 +217,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
     }
 
     /// Probe an established red-base hold without falling back to the REST
-    /// head rollup or paginating base tip check runs.
+    /// head rollup.
     pub(super) fn poll_red_base_hold(&mut self) -> Result<HoldPoll, OrbitError>
     where
         H: RunLifecycle + HostEnvironment,
@@ -345,13 +345,6 @@ fn failed_check_names(failed: &[(Option<String>, String)]) -> Vec<String> {
     names.sort();
     names.dedup();
     names
-}
-
-fn single_failed_name(names: &[String]) -> Option<&str> {
-    match names {
-        [only] => Some(only.as_str()),
-        _ => None,
-    }
 }
 
 fn sorted_head_checks(checks: &[StatusCheck]) -> Vec<(String, String, String)> {

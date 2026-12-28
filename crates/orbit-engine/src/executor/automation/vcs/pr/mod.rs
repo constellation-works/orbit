@@ -27,7 +27,7 @@ pub(in crate::executor::automation::vcs) use answer::{
 };
 pub(in crate::executor::automation::vcs) use check_run::{
     CommitCheckRun, PendingCheckTarget, PendingChecksVerdict, read_commit_check_runs,
-    read_commit_check_runs_single_page,
+    read_named_commit_check_runs,
 };
 pub(in crate::executor::automation::vcs) use merge_state::{PrMergeState, classify_pr_state};
 pub(in crate::executor::automation::vcs) use mutation::{merger, prepare_publication, publish};

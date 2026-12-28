@@ -29,13 +29,27 @@ fn full_read(reads: &BTreeMap<usize, Vec<String>>, poll: usize) -> bool {
 /// A pull request whose required `test` fails exactly as it does on the fork
 /// point and on a newer base tip.
 fn held_on_red_base(row: &std::path::Path) -> (Rc<Fixture>, Rc<DeliveryHost>, String) {
+    held_on_red_checks(row, "failure", &["test"])
+}
+
+/// [`held_on_red_base`] with every check in `failed` failing on the head, the
+/// fork point and the tip. `script` is the forge's word for that head.
+fn held_on_red_checks(
+    row: &std::path::Path,
+    script: &str,
+    failed: &[&str],
+) -> (Rc<Fixture>, Rc<DeliveryHost>, String) {
+    let jobs = failed
+        .iter()
+        .map(|name| (*name, "failure"))
+        .collect::<Vec<_>>();
     let (fx, host) = opened_review(row);
     fs::write(fx.forge.join("serve-base-checks"), "").unwrap();
-    plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
-    plant_commit_ci(&fx, &fx.local_tip(BASE), 21, "failure", SHARED);
+    plant_paired_commit_ci(&fx, &fx.candidate, 11, &jobs, SHARED);
+    plant_paired_commit_ci(&fx, &fx.local_tip(BASE), 21, &jobs, SHARED);
     let tip = land_on_base(&fx, "still red");
-    plant_commit_ci(&fx, &tip, 31, "failure", SHARED);
-    fx.script_checks(&["failure"]);
+    plant_paired_commit_ci(&fx, &tip, 31, &jobs, SHARED);
+    fx.script_checks(&[script]);
     (Rc::new(fx), Rc::new(host), tip)
 }
 
@@ -293,10 +307,10 @@ fn check_runs_queries(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
     queries
 }
 
-/// Write a 101-check `jobs.json` where 100 unrelated passing checks fill page
-/// 1 and `test` sits at index 100 (page 2 if unfiltered).
-fn write_multipage_checks(fx: &Fixture, sha: &str, file_name: &str, test_conclusion: &str) {
-    let mut jobs = Vec::with_capacity(101);
+/// Write a check listing whose first page holds 100 unrelated passing checks.
+/// The `(name, conclusion)` checks follow, on page 2 of an unfiltered read.
+fn write_multipage_checks(fx: &Fixture, sha: &str, file_name: &str, checks: &[(&str, &str)]) {
+    let mut jobs = Vec::with_capacity(100 + checks.len());
     for idx in 0..100 {
         jobs.push(json!({
             "id": 1000 + idx,
@@ -305,16 +319,18 @@ fn write_multipage_checks(fx: &Fixture, sha: &str, file_name: &str, test_conclus
             "conclusion": "success",
         }));
     }
-    jobs.push(json!({
-        "id": 31,
-        "name": "test",
-        "status": "completed",
-        "conclusion": test_conclusion,
-    }));
+    for (idx, (name, conclusion)) in checks.iter().enumerate() {
+        jobs.push(json!({
+            "id": 31 + idx,
+            "name": name,
+            "status": "completed",
+            "conclusion": conclusion,
+        }));
+    }
     let dir = fx.forge.join("commit-ci").join(sha);
     fs::write(
         dir.join(file_name),
-        serde_json::to_vec(&json!({ "total_count": 101, "jobs": jobs })).unwrap(),
+        serde_json::to_vec(&json!({ "total_count": jobs.len(), "jobs": jobs })).unwrap(),
     )
     .unwrap();
 }
@@ -329,7 +345,7 @@ fn multi_page_base_checks_keep_one_core_read_per_poll() {
         |sandbox| {
             in_fresh_row(sandbox, |row| {
                 let (fx, host, tip) = held_on_red_base(row);
-                write_multipage_checks(&fx, &tip, "checks-from-1.json", "failure");
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &[("test", "failure")]);
                 let input = waited_auto_fix_input(&fx, 900, Some(30));
                 let (result, waits) = complete_recording_waits(&host, &input, |_| {});
                 let error = result.expect_err("a red base admits nothing");
@@ -373,6 +389,41 @@ fn multi_page_base_checks_keep_one_core_read_per_poll() {
     );
 }
 
+/// One name filter cannot cover two failed checks, so a hold on both reads
+/// every page of a long listing. It still waits without the full evidence.
+#[test]
+fn several_failed_checks_read_every_base_page_and_keep_the_cheap_wait() {
+    isolated(
+        "auto_fix::red_base_wait::several_failed_checks_read_every_base_page_and_keep_the_cheap_wait",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_checks(row, "paired_failure", &["test", "lint"]);
+                let failed = [("test", "failure"), ("lint", "failure")];
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &failed);
+                let input = waited_auto_fix_input(&fx, 300, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                let reads = ci_reads(&fx);
+                let queries = check_runs_queries(&fx);
+                assert!(waits.len() > 3, "{waits:?}");
+                for poll in 3..=waits.len() {
+                    assert_eq!(
+                        reads[&poll],
+                        ["check-runs", "check-runs"],
+                        "poll {poll}: {reads:?}"
+                    );
+                    assert!(
+                        queries[&poll][1].ends_with("&page=2"),
+                        "poll {poll}: {queries:?}"
+                    );
+                }
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+            });
+        },
+    );
+}
+
 /// When `test` sits on page 2 of a 101-check base commit and turns green during
 /// a hold, the next single-page `check_name=test` probe sees it pass and runs
 /// fresh full evidence before refreshing the base and landing.
@@ -383,8 +434,8 @@ fn green_check_on_base_page_two_is_read_in_full_and_refreshes() {
         |sandbox| {
             in_fresh_row(sandbox, |row| {
                 let (fx, host, tip) = held_on_red_base(row);
-                write_multipage_checks(&fx, &tip, "checks-from-1.json", "failure");
-                write_multipage_checks(&fx, &tip, "checks-from-5.json", "success");
+                write_multipage_checks(&fx, &tip, "checks-from-1.json", &[("test", "failure")]);
+                write_multipage_checks(&fx, &tip, "checks-from-5.json", &[("test", "success")]);
                 stage_commit_jobs(&fx, &tip, 5, Some(&[("test", "success")]));
                 fx.script_checks(&[
                     "failure", "failure", "failure", "failure", "failure", "success",
