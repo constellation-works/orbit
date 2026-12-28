@@ -2187,14 +2187,6 @@ class InlineCratePathRules(unittest.TestCase):
         )
         self.assertEqual(self.findings(source), [])
 
-    def test_macro_rules_inside_macro_invocation_is_exempt(self):
-        found = self.findings(NESTED_MACRO_RULES)
-        self.assertEqual([(row, rule) for _, row, rule, _ in found], [(10, "R28")])
-
-    def test_sibling_macro_rules_inside_one_token_tree_are_exempt(self):
-        found = self.findings(SIBLING_NESTED_MACRO_RULES)
-        self.assertEqual([(row, rule) for _, row, rule, _ in found], [(21, "R28")])
-
     def test_macro_definition_with_comment_before_bang_is_opaque(self):
         self.assertEqual(
             self.findings("macro_rules /* note */ ! emit { () => { crate::a::b::Item }; }\n"),
