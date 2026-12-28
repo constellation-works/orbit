@@ -231,7 +231,8 @@ if [[ "$source_aliased" -eq 1 || "$target_aliased" -eq 1 ]]; then
   # absolute path would re-introduce unique prefixes into sccache's key.
   while IFS= read -r name; do
     case "$name" in
-      ""|PWD|OLDPWD) continue ;;
+      # Daemon endpoints are shared with the status command, not cache keys.
+      ""|PWD|OLDPWD|SCCACHE_SERVER_UDS|ORBIT_COMPILER_CACHE_SERVER_UDS) continue ;;
     esac
     value="${!name}"
     # Keep the sentinel through command substitution, then remove only it.
