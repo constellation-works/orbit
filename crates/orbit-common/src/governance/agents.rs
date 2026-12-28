@@ -132,7 +132,9 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
             "Show one role's scorecard rows by model and recorded effort. ",
             "Details: the installed orbit skill reference `cli-command-details.md`."
         )),
-        after_help: None,
+        after_help: Some(
+            "Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
+        ),
         flag_order: &[],
         constraints: &[],
     },

@@ -24,3 +24,5 @@ Global options (see 'orbit --help' for descriptions):
   --format <MODE>
   --json
   --header
+
+Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.
