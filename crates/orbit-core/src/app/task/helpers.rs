@@ -154,6 +154,19 @@ pub(crate) fn describe_optional_field_value(value: Option<&str>) -> String {
         .unwrap_or_else(|| "(none)".to_string())
 }
 
+/// Refuse to store an operator's decision or result under a label that names
+/// no person: triage, hold replay and the post-deploy reader would all drop it.
+/// The label grants nothing; the caller has already shown operator authority.
+pub(crate) fn require_person_writer(actor: &str) -> Result<(), OrbitError> {
+    if orbit_types::task::is_human_attributed_task_actor(actor) {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "this write records an operator decision, and `{actor}` names no person, so nothing was \
+         written; set ORBIT_ACTOR=<your name> for the process and write again"
+    )))
+}
+
 pub(crate) fn effective_actor_label(
     default_label: &str,
     agent: Option<&str>,

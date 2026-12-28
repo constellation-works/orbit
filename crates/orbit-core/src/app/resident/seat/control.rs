@@ -216,7 +216,7 @@ impl ResidentSeats<'_> {
         SeatControlWriter {
             by: writer,
             human_actor: self.0.base().actor().kind == ActorKind::Human
-                && !orbit_types::identity::is_automation_actor(writer),
+                && orbit_types::task::is_human_attributed_task_actor(writer),
             by_session,
         }
     }
