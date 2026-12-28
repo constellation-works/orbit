@@ -34,7 +34,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 ## Ownership by module
 
 - `act_allow`: The `[[acts.allow]]` pre-approved command lines (operator acts §5.1): the shell-quoting word reader, the plain-line test, the word-by-word pattern matcher and entry admission for the `acts.allow` registry row; imports `orbit-common` and `orbit-types` only.
-- `alias`: Read-time translation aliases for deprecated configuration spellings; imports `document`, `crew`, `operation`, and `orbit-common`.
+- `alias`: Read-time translation aliases for deprecated configuration spellings; imports `document`, `operation`, and `orbit-common`.
 - `completion_hold`: Parsing and validation for `[[completion.hold]]` rules; imports `orbit-common` and `orbit-types` only.
 - `crew`: Crew admission, task types, auto-effort policies, and weighted crew pools; imports `orbit-common` and `orbit-types`.
 - `crew_defaults`: Built-in default crew registry leaf; imports `orbit-common` and `orbit-types` only.
@@ -54,12 +54,12 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `reader`: Configuration reads bound to the supplied environment snapshot; imports `layering`, `resolved`, `roots`, `store`, and `orbit-common`.
 - `registry`: Admission registry (`define_config_settings!`) and snapshots for fixed `config.toml` keys; imports leaf config modules, `orbit-common`, and `orbit-types`.
 - `regression_layers`: Ordered path classifier (`workflow.regression_layers`) for regression analytics; imports `orbit-common` and `serde` only.
-- `resolved`: Consumer-facing `ResolvedConfig` view over admitted settings and policies; imports `registry`, `store`, `unknown`, `orbit-common`, and `orbit-types`, and never `layering`.
+- `resolved`: Consumer-facing `ResolvedConfig` view over admitted settings and policies; imports `alias`, `crew`, `crew_defaults`, `document`, `operation`, `persistence`, `pilot_note`, `plugin_enablement`, `raw`, `registry`, `review_skip_tags`, `tag_instructions`, `unknown`, `orbit-common`, `orbit-types` and `serde_json`, and never `layering`.
 - `review_skip_tags`: Workspace `[workflow.review_skip_tags.<tag>]` admission; imports `document`, `tag_instructions`, `orbit-common`, and `orbit-types`.
 - `roots`: Explicit global and workspace configuration directory roots (`ConfigRoots`); imports `std` only.
 - `seed`: Rendering and writing a fresh default `config.toml`; imports `crew_defaults`, `layering`, `plugin_enablement`, `resolved`, `roots`, `store`, `orbit-common`, and `orbit-types`.
 - `run_binding`: Validates global run bindings and loads protected role snapshots.
-- `seeding`: `seeding.routines` and `seeding.auto_tasks` workspace default policy; imports `roots`, `document`, and `orbit-common`.
-- `store`: Surgical, comment-preserving `config.toml` reads and atomic writes (`ConfigStore`); imports `document`, `layering`, `operation`, `persistence`, `plugin_enablement`, `plugins`, `registry`, `resolved`, `roots`, `orbit-common`, and `orbit-types`.
+- `seeding`: `seeding.routines` and `seeding.auto_tasks` workspace default policy; imports `roots`, `document`, `orbit-common` and `serde_json`.
+- `store`: Surgical, comment-preserving `config.toml` reads and atomic writes (`ConfigStore`); imports `crew`, `document`, `layering`, `operation`, `persistence`, `plugin_enablement`, `plugins`, `registry`, `resolved`, `roots`, `unknown`, `orbit-common`, `orbit-types` and `serde_json`.
 - `tag_instructions`: `[workflow.tag_instructions.<tag>]` extra-instruction file mapping; imports `document`, `orbit-common`, and `orbit-types`.
-- `unknown`: Forward-compatible diagnostics for unrecognized `config.toml` keys; imports `document`, `operation`, `registry`, and `tag_instructions`.
+- `unknown`: Forward-compatible diagnostics for unrecognized `config.toml` keys; imports `document`, `operation`, `registry`, `run_binding`, `tag_instructions`, `orbit-common` and `orbit-types`.
