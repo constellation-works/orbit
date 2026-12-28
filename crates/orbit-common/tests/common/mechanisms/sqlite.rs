@@ -355,6 +355,12 @@ use rusqlite::Connection;
 #[cfg(unix)]
 const SQLITE_PERMISSION_PARENT_PID: &str = "ORBIT_TEST_SQLITE_PERMISSION_PARENT_PID";
 
+/// Set to `1` in CI, where the temporary filesystem supports POSIX default
+/// ACLs, so a filesystem without them fails the ACL assertions instead of
+/// skipping them (STD-04 §R8).
+#[cfg(target_os = "linux")]
+const REQUIRE_POSIX_ACL_ENV: &str = "ORBIT_REQUIRE_POSIX_ACL";
+
 #[test]
 fn private_open_rejects_parent_directory_traversal() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -946,29 +952,62 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
     let plain = root.path().join("plain");
     std::fs::create_dir(&plain).expect("plain root");
 
+    // The default-ACL assertions need a filesystem that supports POSIX ACLs.
+    // Where it does not, they skip visibly and the plain assertions still run.
     #[cfg(target_os = "linux")]
     {
+        if let Err(error) = assert_default_acl_restricts_new_files(root.path(), &plain) {
+            skip_default_acl_check(root.path(), &error);
+        }
+    }
+    assert_private_sqlite_permissions(&plain);
+
+    /// Sets (`Some`) or removes (`None`) the POSIX default-ACL xattr on `path`.
+    #[cfg(target_os = "linux")]
+    fn default_acl_xattr(path: &Path, value: Option<&[u8]>) -> std::io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
+
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL");
+        let name = c"system.posix_acl_default";
+        // SAFETY: the path and attribute name are valid NUL-terminated strings,
+        // and a set passes a live buffer of the length it names.
+        let status = unsafe {
+            match value {
+                Some(acl) => libc::setxattr(
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    acl.as_ptr().cast(),
+                    acl.len(),
+                    0,
+                ),
+                None => libc::removexattr(path.as_ptr(), name.as_ptr()),
+            }
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    /// Asserts that a default ACL limits new files under `root/restricted` to
+    /// 0700 while `plain` keeps 0777. Returns `Err` only when the filesystem
+    /// rejects default ACLs with `EOPNOTSUPP`; any other xattr failure panics.
+    #[cfg(target_os = "linux")]
+    fn assert_default_acl_restricts_new_files(root: &Path, plain: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
 
-        fn acl_path(path: &Path) -> std::ffi::CString {
-            std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL")
+        // Clear any inherited default ACL so `plain` starts unrestricted. A
+        // directory with none reports ENODATA.
+        if let Err(error) = default_acl_xattr(plain, None) {
+            match error.raw_os_error() {
+                Some(libc::ENODATA) => {}
+                Some(libc::EOPNOTSUPP) => return Err(error),
+                _ => panic!("remove inherited ACL: {error}"),
+            }
         }
 
-        let plain_path = acl_path(&plain);
-        // SAFETY: both pointers are valid NUL-terminated strings.
-        let removed =
-            unsafe { libc::removexattr(plain_path.as_ptr(), c"system.posix_acl_default".as_ptr()) };
-        if removed != 0 {
-            let error = std::io::Error::last_os_error();
-            assert_eq!(
-                error.raw_os_error(),
-                Some(libc::ENODATA),
-                "remove inherited ACL: {error}"
-            );
-        }
-
-        let restricted = root.path().join("restricted");
+        let restricted = root.join("restricted");
         std::fs::create_dir(&restricted).expect("ACL root");
         // Linux POSIX ACL xattr: version 2, then user, group, and other
         // entries. The default ACL limits a mode-0777 file to 0700.
@@ -978,25 +1017,13 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             acl.extend_from_slice(&permissions.to_le_bytes());
             acl.extend_from_slice(&u32::MAX.to_le_bytes());
         }
-        let restricted_path = acl_path(&restricted);
-        // SAFETY: the path and attribute name are valid strings and acl is a
-        // live buffer of the specified length.
-        let result = unsafe {
-            libc::setxattr(
-                restricted_path.as_ptr(),
-                c"system.posix_acl_default".as_ptr(),
-                acl.as_ptr().cast(),
-                acl.len(),
-                0,
-            )
-        };
-        assert_eq!(
-            result,
-            0,
-            "set default ACL: {}",
-            std::io::Error::last_os_error()
-        );
-        for (directory, expected) in [(&plain, 0o777), (&restricted, 0o700)] {
+        if let Err(error) = default_acl_xattr(&restricted, Some(&acl)) {
+            match error.raw_os_error() {
+                Some(libc::EOPNOTSUPP) => return Err(error),
+                _ => panic!("set default ACL: {error}"),
+            }
+        }
+        for (directory, expected) in [(plain, 0o777), (restricted.as_path(), 0o700)] {
             let probe = directory.join("acl-probe");
             std::fs::OpenOptions::new()
                 .write(true)
@@ -1012,8 +1039,28 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             );
         }
         assert_private_sqlite_permissions(&restricted);
+        Ok(())
     }
-    assert_private_sqlite_permissions(&plain);
+
+    /// Reports the default-ACL assertions as skipped. The `SKIP:` line names the
+    /// missing capability and reaches the parent's stderr through the child-test
+    /// check. With `ORBIT_REQUIRE_POSIX_ACL=1` the skip fails instead.
+    #[cfg(target_os = "linux")]
+    fn skip_default_acl_check(root: &Path, error: &std::io::Error) {
+        if std::env::var(REQUIRE_POSIX_ACL_ENV).as_deref() == Ok("1") {
+            panic!(
+                "{REQUIRE_POSIX_ACL_ENV}=1: {} does not support POSIX default ACLs: {error}",
+                root.display()
+            );
+        }
+        // Written past the harness capture, as the landlock ruleset skip is.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIP: default ACL assertions: {} does not support POSIX default ACLs ({error}); set {REQUIRE_POSIX_ACL_ENV}=1 to fail instead of skipping",
+            root.display()
+        );
+    }
 
     fn assert_private_sqlite_permissions(root: &Path) {
         let state_dir = root.join("private").join("state");
