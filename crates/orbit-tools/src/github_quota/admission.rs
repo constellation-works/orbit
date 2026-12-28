@@ -468,7 +468,6 @@ fn refusal_error(
         .collect::<Vec<_>>()
         .join(" ");
     let operation = format!("gh {operation}");
-    let now = now_epoch_seconds();
     OrbitError::PrivateVcs(Box::new(PrivateVcsFailure {
         message: format!(
             "{operation} refused locally without calling GitHub: {why}. Reads of `{}` may \
@@ -492,7 +491,10 @@ fn refusal_error(
             PrivateVcsFailureClass::Other
         },
         read_throttle: Some(ProviderReadThrottle {
-            retry_after_seconds: Some(refusal.resume_epoch_seconds.saturating_sub(now)),
+            // The local guard knows the exact reset instant; deriving a relative
+            // `Retry-After` from truncated seconds drifts forward whenever a
+            // caller evaluates `now_ms + retry_after_seconds * 1000` later.
+            retry_after_seconds: None,
             reset_epoch_seconds: Some(refusal.resume_epoch_seconds),
             resource: Some(refusal.resource.clone()),
             principal: None,

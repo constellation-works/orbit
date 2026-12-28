@@ -277,6 +277,7 @@ fn delivery_pr_view_graphql_quota_classification() {
             .read_throttle
             .as_ref()
             .expect("refusal carries throttle");
+        assert_eq!(throttle.retry_after_seconds, None);
         assert_eq!(throttle.reset_epoch_seconds, Some(reset));
         assert_eq!(throttle.resource.as_deref(), Some(RESOURCE_GRAPHQL));
         assert!(throttle.local_core_hold.is_none());
