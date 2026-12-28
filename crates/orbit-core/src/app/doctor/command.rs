@@ -168,6 +168,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("plugin-load", |probe| {
         doctor_check_plugin_load(probe.runtime.host())
     }),
+    DoctorProbe::one("plugin-files", |probe| {
+        doctor_check_plugin_files(probe.runtime.host())
+    }),
     DoctorProbe::one("plugin-builds", |probe| {
         doctor_check_plugin_builds(probe.runtime.host())
     }),

@@ -7,6 +7,7 @@ use orbit_types::task::{
     normalize_task_tags, requires_security_state_review, validate_os_tags,
     validate_task_dependencies_with,
 };
+use orbit_types::workflow::normalize_instruction_tag;
 
 use super::artifacts::validate_pr_status;
 use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
@@ -16,8 +17,8 @@ use crate::app::task;
 use crate::app::task::ContextCreationAuthorization;
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::pilot::{
-    STABLE_TIER_BREAKING_TAG, StableTierBreakingHold, refuse_unauthorized_pilot_skip,
-    stable_tier_breaking_hold,
+    STABLE_TIER_BREAKING_TAG, StableTierBreakingHold, configured_hold_tag,
+    refuse_unauthorized_pilot_skip, stable_tier_breaking_hold,
 };
 use crate::app::task::refuse_unauthorized_readiness_waiver;
 use crate::app::task::{
@@ -199,10 +200,9 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         // [ORB-25084] The readiness waiver lifts admission gates: an
         // operator act. Removing it stays open to every writer.
         refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
-        // While a deterministic stable-tier breaking hold stands, removing
-        // `stable-tier-breaking` releases it without sign-off, so only an
-        // operator may remove the tag.
-        refuse_unauthorized_stable_tier_breaking_removal(rt.host(), task, &tags, writer)?;
+        // A tag that holds a task for a person is that hold, so only an
+        // operator may take it off.
+        refuse_unauthorized_hold_tag_removal(rt, task, &tags, writer)?;
         params.tags = Some(tags);
     }
     if let Some(target) = params.status {
@@ -354,32 +354,47 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     })
 }
 
-/// Refuse a writer other than an operator that removes `stable-tier-breaking`
-/// (from the normalized `tags` it would store) while a deterministic
-/// stable-tier breaking hold stands on `task`, or stood when the proposal was
-/// rejected.
-fn refuse_unauthorized_stable_tier_breaking_removal(
-    rt: &Host,
+/// Refuse a writer other than an operator whose normalized `tags` would take
+/// a holding tag off `task`: `stable-tier-breaking` while its hold stands, or
+/// stood when the proposal was rejected, and a `workflow.approval_hold_tags`
+/// tag on a proposal. Adding such a tag stays open: it only holds more.
+fn refuse_unauthorized_hold_tag_removal(
+    rt: &Run,
     task: &Task,
     tags: &[String],
     writer: TaskFieldWriter,
 ) -> Result<(), OrbitError> {
-    if writer == TaskFieldWriter::Operator
-        || tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
-        || !task.tags.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
-    {
+    if writer == TaskFieldWriter::Operator {
         return Ok(());
     }
-    let Some(hold) = unreleased_stable_tier_breaking_hold(rt, task)? else {
-        return Ok(());
-    };
-    Err(OrbitError::CapabilityDenied(format!(
-        "only an operator can remove `{STABLE_TIER_BREAKING_TAG}` from held task {}: \
-         removing the tag releases the stable-tier breaking hold ({}) without sign-off. \
-         Ask an operator to remove the tag or record a sign-off (`task-pilot-admission: clear` \
-         or `approve-anyway` with evidence)",
-        task.id, hold.guide_file
-    )))
+    let removed = task
+        .tags
+        .iter()
+        .filter(|old| normalize_instruction_tag(old).is_some_and(|old| !tags.contains(&old)))
+        .cloned()
+        .collect::<Vec<_>>();
+    if removed.iter().any(|tag| tag == STABLE_TIER_BREAKING_TAG)
+        && let Some(hold) = unreleased_stable_tier_breaking_hold(rt.host(), task)?
+    {
+        return Err(OrbitError::CapabilityDenied(format!(
+            "only an operator can remove `{STABLE_TIER_BREAKING_TAG}` from held task {}: \
+             removing the tag releases the stable-tier breaking hold ({}) without sign-off. \
+             Ask an operator to remove the tag or record a sign-off (`task-pilot-admission: clear` \
+             or `approve-anyway` with evidence)",
+            task.id, hold.guide_file
+        )));
+    }
+    if task.status == TaskStatus::Proposed
+        && let Some(tag) = configured_hold_tag(rt.base().approval_hold_tags(), &removed)
+    {
+        return Err(OrbitError::CapabilityDenied(format!(
+            "only an operator can remove `{tag}` from proposed task {}: the tag holds it for a \
+             person (`workflow.approval_hold_tags`). Ask a person to remove the tag or to \
+             approve the task",
+            task.id
+        )));
+    }
+    Ok(())
 }
 
 /// Refuse a writer other than an operator that moves a held proposal toward

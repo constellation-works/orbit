@@ -10,7 +10,9 @@ use std::rc::Rc;
 
 use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE, SIGNATURE_LINE};
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
-use super::log_signature::{compiler_cause, compiler_diagnostic_set, error_signature};
+use super::log_signature::{
+    compiler_cause, compiler_diagnostic_set, error_signature, legacy_temp_name_error_signature,
+};
 use crate::app::task;
 use crate::runtime::Stored;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
@@ -75,7 +77,8 @@ impl<'a> CiTaskIdentities<'a> {
                     && excerpt.complete
                     && let Some(log) = retained_log_excerpt(task)
                     && let Some(signature) = excerpt.signature.as_deref()
-                    && error_signature(log, "").text == signature
+                    && (error_signature(log, "").text == signature
+                        || legacy_temp_name_error_signature(log, "").text == signature)
                 {
                     identity.open_compiler_set =
                         compiler_diagnostic_set(log).map(|diagnostics| digest(&[&diagnostics]));
@@ -131,7 +134,10 @@ impl<L: DuplicateTaskLookup + ?Sized> CauseCheckedLookup<'_, L> {
         }
         Ok(!self.cluster.signature_is_step_fallback
             && self.identities.for_task(task)?.is_some_and(|record| {
-                record.archive_signature.as_ref() == Some(&self.cluster.signature)
+                record
+                    .archive_signature
+                    .as_deref()
+                    .is_some_and(|recorded| self.cluster.matches_recorded_signature(recorded))
             }))
     }
 }

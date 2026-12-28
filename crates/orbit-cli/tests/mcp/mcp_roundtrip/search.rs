@@ -762,7 +762,7 @@ fn default_status_filter_note_reports_hidden_matches_with_surface_hint() {
         json!({
             "id": done_id,
             "status": "done",
-            "lands_nothing": "Closed task fixture",
+            "lands_nothing": "Search fixture only; it creates no landed change",
             "model": "codex"
         }),
     ] {

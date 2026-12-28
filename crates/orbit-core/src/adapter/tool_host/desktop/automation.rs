@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use crate::app::auto_task::AutoTaskToggleProfile;
 use crate::app::auto_task::{
-    auto_task_listing_state, auto_task_toggle_command, project_auto_task_listing_row,
+    admit_switch_off, auto_task_listing_state, auto_task_toggle_command,
+    project_auto_task_listing_row,
 };
 use crate::app::automation;
 use crate::app::routine::{
@@ -20,6 +21,7 @@ use crate::app::run::{JobCatalogFilter, PipelineSubmissionProfile, SubmissionKin
 use crate::app::run::{
     list_job_catalog_with_last_run, submission_notices, submit_no_input_catalog_job_run,
 };
+use crate::app::tool_call::Caller;
 use crate::runtime::Run;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
@@ -205,6 +207,7 @@ pub(in crate::adapter::tool_host) fn control(
     runtime: &Run,
     input: Value,
     trigger: JobRunTrigger,
+    caller: &Caller,
 ) -> Result<Value, OrbitError> {
     let action = required_string(&input, &["action"], "action")?;
     let kind = required_string(&input, &["kind"], "kind")?;
@@ -258,7 +261,11 @@ pub(in crate::adapter::tool_host) fn control(
             let profile = AutoTaskToggleProfile::Checked {
                 expected_enabled: boolean(&input, "expected_enabled")?,
             };
-            let d = auto_task_toggle_command(runtime, &name, boolean(&input, "enabled")?, profile)?
+            let enabled = boolean(&input, "enabled")?;
+            if !enabled {
+                admit_switch_off(runtime, caller, &name)?;
+            }
+            let d = auto_task_toggle_command(runtime, &name, enabled, profile)?
                 .into_definition(&name)?;
             json!({"enabled":d.enabled,
                 "effective_enabled":automation::auto_task_enabled(runtime.base(), &d)})

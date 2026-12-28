@@ -111,6 +111,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
 | `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor`. |
+| `plugin-files` | Enabled plugins whose grant records no digest of their files, and programs outside a plugin's folder that changed since they were granted; these plugins keep running | `skipped` when no plugin is installed or inside an agent sandbox; `ok` when everything matches; `warning` naming each plugin. If you made or expected the change, run `orbit plugin enable <name>`, then rerun `orbit doctor`. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
 | `browser-kit`, `browser-kit-libraries`, `browser-kit-node`, `browser-kit-backlog` | Host headless browser kit, Linux Chromium libraries, `node` on login-shell and scheduler PATH, and waiting `ui` backlog tasks | `info` when no kit is installed; `ok` when kit, libraries and `node` resolve; `warning` on kit/library/`node` issues or blocked `ui` tasks. Run `orbit config browser-kit install` ([details](#browser-kit-checks)). |
@@ -150,7 +151,15 @@ On `pull-protocol`, a checkout that has the pull-drain job installed and has nev
 
 On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list or `pr.required_fields` differs (naming both sides), when an older owner reported no validation gates, or when inspection fails. When an older owner or legacy drain recorded no `pr.required_fields`, no warning is reported for that key.
 
-Claimed leaves already validate against the validation gates each claim captures, but read `pr.required_fields` from this replica's `.orbit/config.toml`. Copy the owner's `workflow.required_validation_commands`, `review.baseline_commands` and `pr.required_fields` into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-36-distributed-drain-inspection.md)).
+Claimed leaves already validate against the validation gates each claim captures, but read `pr.required_fields` from this replica's `.orbit/config.toml`. Read the owner's values in the owner's checkout of the workspace:
+
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.required_fields
+```
+
+Copy them into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-37-follower-drain.md#compare-validation-gates)).
 
 ### `hosts`
 

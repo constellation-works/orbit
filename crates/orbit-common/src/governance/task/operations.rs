@@ -552,7 +552,7 @@ const SHOW: TaskOperation = TaskOperation {
                 default: None,
                 redact: Redaction::None,
                 mcp_description: Some(Description::Static(
-                    "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = task, `history` capped. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
+                    "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit caps `history`. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
                 )),
                 cli: Some(CliBinding {
                     kind: CliArgKind::Flag {

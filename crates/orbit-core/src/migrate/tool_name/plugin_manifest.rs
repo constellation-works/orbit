@@ -4,6 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
+use orbit_types::plugin::InstalledPlugin;
 use orbit_types::tool::family_action_tool_names;
 use std::fs;
 use std::path::Path;
@@ -14,7 +15,10 @@ use super::plugin_manifest_publish_hook;
 use super::plugin_recovery;
 use super::{PLUGIN_TOOL_NAME_MIGRATION_MARKER, TOOL_NAME_MIGRATION_MARKER, ToolNameRewrite};
 use crate::runtime::Stored;
-use crate::runtime::plugin::grants::verify_install_path;
+use crate::runtime::plugin::content::PluginFilesConsent;
+use crate::runtime::plugin::grants::{
+    record_installed_files, recorded_content, verify_install_path,
+};
 
 /// The file and the row a failed plugin-manifest digest record has to reconcile.
 struct FailedPluginDigestRecord<'a> {
@@ -109,6 +113,8 @@ pub(crate) fn migrate_plugin_manifest_tool_names(
         // changes. A crash cannot strand a mixed-format manifest whose
         // original spelling is impossible to infer from the rewrite.
         plugin_recovery::retain_plugin_tool_original(&global_root, &raw)?;
+        // Only files that still match their grant keep it across the rewrite.
+        let granted_files = granted_files_as_recorded(&global_root, &installed);
         // Before this pass publishes, so a competing opener still reads
         // the consented bytes and can finish the rewrite itself.
         #[cfg(any(test, feature = "test-support"))]
@@ -150,13 +156,45 @@ pub(crate) fn migrate_plugin_manifest_tool_names(
                     error,
                 },
             )?;
+            carry_files_grant(&global_root, &installed, granted_files)?;
             rewrites.push(rewrite);
             continue;
         }
+        carry_files_grant(&global_root, &installed, granted_files)?;
         rewrites.push(rewrite);
     }
     record_tool_name_rewrites(&global_root.join("state"), &rewrites);
     Ok(rewrites)
+}
+
+/// The recorded files digest, when the plugin's folder still matches it.
+fn granted_files_as_recorded(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+) -> Option<PluginFilesConsent> {
+    let files = recorded_content(global_root, &installed.name)?.files?;
+    orbit_tools::plugin::plugin_tree_digest(Path::new(&installed.install_path))
+        .is_ok_and(|current| current == files.digest)
+        .then_some(files)
+}
+
+/// Record the folder's digest after this pass rewrote its manifest, so the
+/// rewrite is not reported as a change from outside. A pass interrupted
+/// before this leaves the plugin refused until it is enabled again.
+fn carry_files_grant(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+    granted: Option<PluginFilesConsent>,
+) -> Result<(), OrbitError> {
+    let Some(files) = granted else {
+        return Ok(());
+    };
+    let digest = orbit_tools::plugin::plugin_tree_digest(Path::new(&installed.install_path))?;
+    record_installed_files(
+        global_root,
+        &installed.name,
+        PluginFilesConsent { digest, ..files },
+    )
 }
 
 /// Decide the file side of a digest record that did not land.

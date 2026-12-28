@@ -1,11 +1,9 @@
 //! [ORB-23812] A published head the forge never started a required check
 //! run for is re-triggered once, then watched or held.
 
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, PR_CHECKS_RETRIGGER_EVENT, PrChecksRetrigger};
 
 use super::*;
-
-const RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
 
 /// Plain completion on the absent-context forge: the head reports only an
 /// optional check and no workflow run, while branch policy requires
@@ -19,11 +17,23 @@ fn absent_check_runs(sandbox: &Path) -> (Fixture, DeliveryHost, Value) {
     (fx, host, input)
 }
 
-fn retriggers(host: &DeliveryHost) -> Vec<Value> {
+fn retriggers(host: &DeliveryHost) -> Vec<PrChecksRetrigger> {
     host.history(TASK_ID)
         .iter()
-        .filter(|entry| entry.event == RETRIGGER_EVENT)
-        .filter_map(|entry| serde_json::from_str(entry.note.as_deref()?).ok())
+        .filter_map(|entry| {
+            let record = PrChecksRetrigger::from_ledger_entry(entry).unwrap()?;
+            assert_eq!(
+                entry.decision,
+                Some(TaskDecision::PrChecksRetrigger(record.clone())),
+                "new re-trigger entries carry the typed decision"
+            );
+            assert_eq!(
+                entry.note.as_deref(),
+                Some(serde_json::to_string(&record).unwrap().as_str()),
+                "new re-trigger entries keep the exact JSON note bytes"
+            );
+            Some(record)
+        })
         .collect()
 }
 
@@ -78,8 +88,8 @@ fn a_head_without_any_required_check_run_is_retriggered_once_then_held() {
             assert_eq!(fx.forge_lines("mutations"), ["close", "reopen"]);
             let records = retriggers(&host);
             assert_eq!(records.len(), 1, "{records:?}");
-            assert_eq!(records[0]["pr_number"], PR_NUMBER);
-            assert_eq!(records[0]["head_sha"], fx.candidate.as_str());
+            assert_eq!(records[0].pr_number, PR_NUMBER);
+            assert_eq!(records[0].head_sha, fx.candidate);
             assert_eq!(remote_head(&fx), fx.candidate, "the head never moves");
             assert_eq!(host.status(TASK_ID), TaskStatus::Review);
             assert!(
@@ -165,6 +175,40 @@ fn a_queued_or_in_progress_workflow_with_no_check_runs_waits_out_the_budget() {
                 assert!(
                     fx.forge_lines("mutations").is_empty(),
                     "{status}: the pull request is not closed and reopened: {:?}",
+                    fx.forge_lines("mutations")
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn a_missing_or_malformed_retrigger_record_fails_before_asking_the_forge() {
+    isolated(
+        "absent_check_runs::a_missing_or_malformed_retrigger_record_fails_before_asking_the_forge",
+        |sandbox| {
+            for note in [None, Some("{")] {
+                let (fx, host, mut input) = absent_check_runs(sandbox);
+                input["poll_interval_seconds"] = json!(300);
+                let bad_entry =
+                    TaskHistoryEntry::new(Utc::now(), "system", PR_CHECKS_RETRIGGER_EVENT)
+                        .with_note(note.map(str::to_string));
+                let at = bad_entry.at.to_rfc3339();
+                locked(&host.history)
+                    .entry(TASK_ID.to_string())
+                    .or_default()
+                    .push(bad_entry);
+
+                let error = complete_with_logical_clock(&host, &input)
+                    .expect_err("an unreadable re-trigger entry must fail completion");
+                let message = error.to_string();
+                assert!(
+                    message.contains(PR_CHECKS_RETRIGGER_EVENT) && message.contains(&at),
+                    "note {note:?}: {message}"
+                );
+                assert!(
+                    fx.forge_lines("mutations").is_empty(),
+                    "note {note:?}: the forge must not be asked to re-trigger: {:?}",
                     fx.forge_lines("mutations")
                 );
             }

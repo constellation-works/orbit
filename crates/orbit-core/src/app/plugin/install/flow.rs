@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     PluginSourceRequest, PluginValidationPolicy, first_party_source, load_plugin_dir,
-    manifest_refusal, resolve_plugin_source, validate_loaded_plugin,
+    manifest_refusal, plugin_tree_digest, resolve_plugin_source, validate_loaded_plugin,
 };
 use orbit_types::plugin::{InstalledPlugin, PluginStatus, SemverRange, Version};
 use orbit_types::record::OrbitEvent;
@@ -15,7 +15,10 @@ use super::permissions::{
 use super::staging::{
     StagedInstall, copy_tree, lock_plugin_namespace, prune_namespace, refuse_in_repository_source,
 };
-use super::{PluginAddOptions, PluginInstallOutcome, PluginUpgradeOptions, PluginUpgradeResult};
+use super::{
+    PluginAddOptions, PluginCodeChange, PluginInstallOutcome, PluginUpgradeOptions,
+    PluginUpgradeResult,
+};
 use crate::app::plugin::build::finish_build;
 use crate::app::plugin::build::prepare_build;
 use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
@@ -24,8 +27,10 @@ use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_gran
 use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
 use crate::runtime::Host;
 use crate::runtime::plugin::build_witness::record_build_witness;
+use crate::runtime::plugin::content::{PluginContentConsent, PluginFilesConsent};
 use crate::runtime::plugin::grants::{
-    PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
+    PageActionConsent, record_authorization, record_authorized_grants, record_installed_files,
+    recorded_content, verify_install_path,
 };
 use crate::runtime::plugin::host::projected_status;
 use crate::runtime::plugin::paths::{plugin_install_path, plugin_install_root};
@@ -139,6 +144,7 @@ pub fn upgrade_plugin(
         summary: outcome.summary,
         permission_changes: outcome.permission_changes,
         grants_reset: outcome.grants_reset,
+        code_change: outcome.code_change,
     })
 }
 
@@ -293,12 +299,14 @@ fn install_plugin_inner(
         Some(Err(message)) => (Vec::new(), Some(message)),
         None => (Vec::new(), None),
     };
+    // A previous manifest that cannot be compared may have asked for less.
+    let asks_for_more = manifest_changed
+        && (previous_manifest_error.is_some()
+            || permission_changes.iter().any(|change| change.widened));
+    // An enabled plugin that asked for nothing has no grants to clear, but
+    // enabling it was still consent to that smaller request.
     let grants_reset = existing.as_ref().is_some_and(|installed| {
-        !options.enable
-            && !installed.grants.is_empty()
-            && manifest_changed
-            && (previous_manifest_error.is_some()
-                || permission_changes.iter().any(|change| change.widened))
+        !options.enable && asks_for_more && (installed.enabled || !installed.grants.is_empty())
     });
     let install_path = plugin_install_path(&global_root, &name, &version);
     if install_path.exists() && !options.force {
@@ -312,6 +320,23 @@ fn install_plugin_inner(
     let build = prepared_build
         .map(|prepared| finish_build(runtime.base(), &name, prepared, staged.staging()))
         .transpose()?;
+    // The grant covers the files as staged, build outputs included, so the
+    // digest is taken before they reach a path anything runs them from.
+    let files = plugin_tree_digest(staged.staging())?;
+    let previous_content = recorded_content(&global_root, &name)
+        .filter(|_| existing.is_some())
+        .unwrap_or_default();
+    // The digest last recorded, or, for an install older than that record,
+    // the digest of the tree this one replaces.
+    let previous_files = previous_content
+        .files
+        .as_ref()
+        .map(|files| files.digest.clone())
+        .or_else(|| {
+            let installed = existing.as_ref()?;
+            verify_install_path(&global_root, installed).ok()?;
+            plugin_tree_digest(Path::new(&installed.install_path)).ok()
+        });
     staged.publish()?;
 
     let enabled =
@@ -365,6 +390,28 @@ fn install_plugin_inner(
     if grants_reset || (existing.is_none() && !options.enable) {
         record_authorized_grants(&global_root, &name, false, &[])?;
     }
+    // Replacing an installed plugin grants its new files when it asks for no
+    // more than before; a first install, or files that were never granted,
+    // wait for `orbit plugin enable`.
+    let files_granted = options.enable
+        || (existing.is_some()
+            && !asks_for_more
+            && previous_content.files.is_none_or(|files| files.granted));
+    record_installed_files(
+        &global_root,
+        &name,
+        PluginFilesConsent {
+            digest: files.clone(),
+            granted: files_granted,
+        },
+    )?;
+    let code_change = previous_files
+        .filter(|previous| *previous != files)
+        .map(|previous| PluginCodeChange {
+            previous,
+            current: files.clone(),
+            granted: files_granted,
+        });
     // Likewise the build witness: written first, so a failed row write leaves
     // the old row disagreeing with it and refused at load.
     record_build_witness(&global_root, &name, record.build.as_ref())?;
@@ -416,6 +463,7 @@ fn install_plugin_inner(
             &record.grants,
             &programs,
             &PageActionConsent::from_plugin(&plugin),
+            &PluginContentConsent::granting(files, &plugin, &programs),
         )?;
     }
 
@@ -505,6 +553,7 @@ fn install_plugin_inner(
         summary,
         permission_changes,
         grants_reset,
+        code_change,
         seeded: seeded_outcomes,
         skills: skill_links,
         warnings: enable_warnings,

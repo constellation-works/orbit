@@ -130,15 +130,26 @@ pub(crate) fn cited_location_paths(log: &str) -> std::collections::BTreeSet<Stri
 /// contain marker words. Raw excerpt bytes stay in the filed description;
 /// ANSI is stripped only for classification and the normalized signature.
 pub fn error_signature(log_excerpt: &str, step: &str) -> ErrorSignature {
+    signature_with(log_excerpt, step, normalize_signature)
+}
+
+/// [`error_signature`] as recorded before temp-directory names were collapsed.
+/// Only for matching signatures and keys already stored on tasks.
+// compat-until: 2027-01-27 (ORB-42643)
+pub fn legacy_temp_name_error_signature(log_excerpt: &str, step: &str) -> ErrorSignature {
+    signature_with(log_excerpt, step, legacy_temp_name_normalize_signature)
+}
+
+fn signature_with(log_excerpt: &str, step: &str, normalize: fn(&str) -> String) -> ErrorSignature {
     let lines = classify_log_lines(log_excerpt);
     if let Some(index) = diagnostic_anchor(&lines) {
         return ErrorSignature {
-            text: normalize_signature(&signature_payload(lines[index].1)),
+            text: normalize(&signature_payload(lines[index].1)),
             step_fallback: false,
         };
     }
     ErrorSignature {
-        text: normalize_signature(&step.to_ascii_lowercase()),
+        text: normalize(&step.to_ascii_lowercase()),
         step_fallback: true,
     }
 }
@@ -691,8 +702,6 @@ fn is_successful_test_result(lowered: &str) -> bool {
         || status.starts_with("ignored ")
 }
 
-/// Strip a raw timestamp or the `job<TAB>step<TAB>timestamp ` runner columns,
-/// preserving payload tabs and indentation used to distinguish printed source.
 /// The first `workflow.ci_infrastructure_signatures` entry a line the job
 /// emitted starts with. The script text of a run step is not emitted output,
 /// and a prefix keeps a test that quotes the line from matching.
@@ -762,6 +771,8 @@ pub fn step_binding(text: &str, job: &str, step: &str) -> Option<StepBinding> {
     binding
 }
 
+/// Strip a raw timestamp or the `job<TAB>step<TAB>timestamp ` runner columns,
+/// preserving payload tabs and indentation used to distinguish printed source.
 pub fn log_payload(line: &str) -> &str {
     let rest = match log_columns(line) {
         Some((_job, _step, rest)) => rest,
@@ -788,10 +799,64 @@ pub fn signature_payload(line: &str) -> String {
 }
 
 /// Collapse the parts of a log line that vary between identical failures:
-/// bare numbers, long hex blobs, and measurements whose unit is the only
-/// stable part (nextest's `FAIL [ 1.399s]` is a different duration on every
-/// rerun of the same failing test).
+/// random temp-directory names, bare numbers, long hex blobs, and measurements
+/// whose unit is the only stable part (nextest's `FAIL [ 1.399s]` is a
+/// different duration on every rerun of the same failing test).
 pub fn normalize_signature(lowered: &str) -> String {
+    legacy_temp_name_normalize_signature(&collapse_temp_names(lowered))
+}
+
+/// Replace the random part of a `.tmpXXXXXX` (Rust `tempfile`) or
+/// `tmp.XXXXXX` (`mktemp`) path component, keeping the rest of the path.
+///
+/// The random part can be all letters, so shape alone decides: the whole
+/// component, next to a path separator, with the length those tools generate.
+fn collapse_temp_names(lowered: &str) -> String {
+    const FORMS: [(&str, &[usize]); 2] = [(".tmp", &[6]), ("tmp.", &[6, 8, 10])];
+    let is_separator = |ch: char| matches!(ch, '/' | '\\');
+    let mut out = String::with_capacity(lowered.len());
+    let mut rest = lowered;
+    while !rest.is_empty() {
+        let previous = out.chars().next_back();
+        let starts_component =
+            !previous.is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'));
+        let found = FORMS.iter().find_map(|(prefix, lengths)| {
+            let name = rest.strip_prefix(prefix).filter(|_| starts_component)?;
+            let end = name
+                .find(|ch: char| !ch.is_ascii_alphanumeric())
+                .unwrap_or(name.len());
+            let after = &name[end..];
+            let mut following = after.chars();
+            let next = following.next();
+            // `tmp.config.json` and `.tmpfoo_bar` are longer, chosen names; a
+            // sentence's closing period is not part of the component.
+            let continues = match next {
+                Some('_' | '-') => true,
+                Some('.') => following
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric()),
+                _ => false,
+            };
+            let in_path = previous.is_some_and(is_separator) || next.is_some_and(is_separator);
+            (lengths.contains(&end) && !continues && in_path).then_some((*prefix, after))
+        });
+        if let Some((prefix, after)) = found {
+            out.push_str(prefix);
+            out.push_str("<rand>");
+            rest = after;
+            continue;
+        }
+        let mut chars = rest.chars();
+        out.extend(chars.next());
+        rest = chars.as_str();
+    }
+    out
+}
+
+/// [`normalize_signature`] without the temp-directory rule, exactly as shipped
+/// before it. Current signatures build on it; on its own it only reproduces
+/// signatures already stored on tasks.
+pub fn legacy_temp_name_normalize_signature(lowered: &str) -> String {
     let mut out = String::with_capacity(lowered.len());
     let mut chars = lowered.chars().peekable();
     let mut last_was_space = false;

@@ -315,6 +315,103 @@ export function dataGapsPanelNodes() {
   ];
 }
 
+// CSS columns cannot repeat a heading in the next column, so a group that
+// breaks there puts a row beside the other column's heading and the row lines
+// sit apart by that heading. A shared grid repeats the heading and puts both
+// columns' rows on the same lines. Equal groups, and a card only one column
+// wide, never take this path: they stay on the multicol above.
+const GAP_ALIGNED = "fc-gap-aligned";
+
+/// Line the open-gap columns up when one group runs into the second column.
+/// No-op until the container has a width, and a no-op again at the same width.
+export function layoutOpenGapColumns(container) {
+  if (!container?.isConnected) return;
+  const width = container.clientWidth;
+  if (!width) return;
+  if (container.dataset.gapWidth === String(width) && container.dataset.gapChecked === "1") return;
+  const realign = container.classList.contains(GAP_ALIGNED);
+  // Restoring the multicol to remeasure would flash the offset. Hide that
+  // pass; visibility keeps geometry, unlike display:none.
+  if (realign) container.style.visibility = "hidden";
+  try {
+    restoreGapColumns(container);
+    const split = gapGroupSplits(container);
+    container.dataset.gapWidth = String(width);
+    container.dataset.gapChecked = "1";
+    if (split) alignSplitGapColumns(container);
+  } finally {
+    if (realign) container.style.visibility = "";
+  }
+}
+
+function restoreGapColumns(container) {
+  container.classList.remove(GAP_ALIGNED);
+  for (const node of container.querySelectorAll(".fc-gap-title-repeat, .fc-gap-band-gap")) node.remove();
+  for (const node of container.querySelectorAll(".fc-sub-title, .fc-gap")) {
+    node.style.gridColumn = "";
+    node.style.gridRow = "";
+  }
+}
+
+function gapGroupSplits(container) {
+  for (const group of container.querySelectorAll(":scope > .fc-gap-group")) {
+    const rows = [...group.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
+    if (rows.length < 2) continue;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const row of rows) {
+      const x = row.getBoundingClientRect().left;
+      if (x < min) min = x;
+      if (x > max) max = x;
+    }
+    // A second column is a full column plus the gap, not subpixel noise.
+    if (max - min > 8) return true;
+  }
+  return false;
+}
+
+function alignSplitGapColumns(container) {
+  const groups = [...container.querySelectorAll(":scope > .fc-gap-group")].flatMap((section) => {
+    const title = section.querySelector(":scope > .fc-sub-title:not(.fc-gap-title-repeat)");
+    const rows = [...section.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
+    return title && rows.length ? [{ section, title, rows }] : [];
+  });
+  let gridRow = 1;
+  groups.forEach((group, index) => {
+    if (index > 0) {
+      const band = document.createElement("div");
+      band.className = "fc-gap-band-gap";
+      band.setAttribute("aria-hidden", "true");
+      band.style.gridRow = String(gridRow);
+      container.append(band);
+      gridRow += 1;
+    }
+    // Column-major within the group: the first half down the left column,
+    // the rest down the right. An odd last cell stays empty so the next
+    // group's headings still share one grid row.
+    const leftCount = Math.ceil(group.rows.length / 2);
+    const rightCount = group.rows.length - leftCount;
+    placeGapCell(group.title, 1, gridRow);
+    if (rightCount > 0) {
+      const repeat = group.title.cloneNode(true);
+      repeat.classList.add("fc-gap-title-repeat");
+      repeat.setAttribute("aria-hidden", "true");
+      repeat.removeAttribute("id");
+      group.section.append(repeat);
+      placeGapCell(repeat, 2, gridRow);
+    }
+    for (let i = 0; i < leftCount; i++) placeGapCell(group.rows[i], 1, gridRow + 1 + i);
+    for (let i = 0; i < rightCount; i++) placeGapCell(group.rows[leftCount + i], 2, gridRow + 1 + i);
+    gridRow += 1 + leftCount;
+  });
+  container.classList.add(GAP_ALIGNED);
+}
+
+function placeGapCell(node, column, gridRow) {
+  node.style.gridColumn = String(column);
+  node.style.gridRow = String(gridRow);
+}
+
 function coverageChecklist() {
   const coverage = forecastView.payload.coverage || {};
   const backlog = forecastView.payload.backlog || {};

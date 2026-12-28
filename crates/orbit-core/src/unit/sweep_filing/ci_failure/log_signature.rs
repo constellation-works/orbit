@@ -6,7 +6,7 @@
 
 use orbit_engine::ci_log_signature::{
     ERROR_MARKERS, LineKind, diagnostic_anchor, is_error_marker_line, is_generic_trailer,
-    is_run_command_payload, log_payload, normalize_signature,
+    is_run_command_payload, legacy_temp_name_normalize_signature, log_payload,
 };
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{CiEvidenceError, CiEvidenceSnapshot};
@@ -16,7 +16,8 @@ use super::evidence::CapturedFailure;
 use super::fields::{scalar_text, truncate_bytes};
 
 pub(super) use orbit_engine::ci_log_signature::{
-    classify_log_lines, error_signature, is_libtest_stdout_header, signature_payload,
+    classify_log_lines, error_signature, is_libtest_stdout_header,
+    legacy_temp_name_error_signature, signature_payload,
 };
 
 pub(super) struct FailedStepExcerpt {
@@ -235,7 +236,7 @@ pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String
         .last()
         .is_some_and(|(kind, _)| matches!(kind, LineKind::RunCommand | LineKind::CommandBody))
     {
-        return normalize_signature(&step.to_ascii_lowercase());
+        return legacy_temp_name_normalize_signature(&step.to_ascii_lowercase());
     }
     let legacy: Vec<_> = lines
         .iter()
@@ -289,8 +290,8 @@ pub(super) fn legacy_signature(lines: &[(LineKind, &str)], step: &str) -> String
             .then_some(previous)
         })
     })
-    .map(|index| normalize_signature(&signature_payload(legacy[index].1)))
-    .unwrap_or_else(|| normalize_signature(&step.to_ascii_lowercase()))
+    .map(|index| legacy_temp_name_normalize_signature(&signature_payload(legacy[index].1)))
+    .unwrap_or_else(|| legacy_temp_name_normalize_signature(&step.to_ascii_lowercase()))
 }
 
 /// Frozen substring matcher for the persisted compiler-owner key. Retain the

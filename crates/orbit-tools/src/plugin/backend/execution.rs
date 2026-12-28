@@ -640,6 +640,9 @@ impl PluginBackendSpec {
             set(env_vars::PATH, path);
         }
         set("ORBIT_HOST_API", PLUGIN_HOST_API.to_string());
+        // The plugin's folder must stay as it was granted, and an unconfined
+        // Python backend would otherwise write its bytecode cache there.
+        set(env_vars::PYTHONDONTWRITEBYTECODE, "1".to_string());
         set("ORBIT_VERSION", env!("CARGO_PKG_VERSION").to_string());
         set(env_vars::ORBIT_PLUGIN, self.provenance.name.clone());
         set("ORBIT_PLUGIN_VERSION", self.provenance.version.clone());

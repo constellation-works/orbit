@@ -546,22 +546,21 @@ fn a_page_is_one_document_under_its_frame_policy_and_only_while_active() {
             assert_eq!(response.status().as_u16(), 200);
             drop(server);
 
-            // A page file edited after install fails its digest check.
+            // The grant covers every file of the plugin, so one page file
+            // edited after install stops each of its pages.
             let installed = plugin::show_plugin(fixture.runtime.host(), "pages").unwrap();
-            fs::write(
-                Path::new(&installed.install_path).join("web/overview/app.js"),
-                "window.tampered = 1;",
-            )
-            .unwrap();
+            let app = Path::new(&installed.install_path).join("web/overview/app.js");
+            fs::write(&app, "window.tampered = 1;").unwrap();
             let server = fixture.server(false);
-            not_found_naming(&server, &page_path("pages", "overview"), "recorded");
-            assert_eq!(
-                get_page_frame(&server, &page_path("pages", "plain"))
-                    .status()
-                    .as_u16(),
-                200
-            );
+            for page in ["overview", "plain"] {
+                not_found_naming(
+                    &server,
+                    &page_path("pages", page),
+                    "is not active on this host",
+                );
+            }
             drop(server);
+            fs::write(&app, APP_JS).unwrap();
 
             // A plugin disabled for the workspace serves no page.
             plugin::disable_plugin_in_workspace(fixture.runtime.stored(), "pages").unwrap();
@@ -1035,16 +1034,19 @@ fn the_parts_route_returns_an_active_pages_parts_in_manifest_order() {
             );
             drop(server);
 
-            // Inactive: a page file edited after install fails its digest.
+            // Inactive: the grant covers every file of the plugin, so one page
+            // file edited after install stops each of its pages.
             let installed = plugin::show_plugin(fixture.runtime.host(), "pages").unwrap();
             let app = Path::new(&installed.install_path).join("web/overview/app.js");
             fs::write(&app, "window.tampered = 1;").unwrap();
             let server = fixture.server(false);
-            parts_not_found(&server, &parts_path("pages", "overview"), "recorded");
-            assert_eq!(
-                server.get(&parts_path("pages", "plain")).status().as_u16(),
-                200
-            );
+            for page in ["overview", "plain"] {
+                parts_not_found(
+                    &server,
+                    &parts_path("pages", page),
+                    "is not active on this host",
+                );
+            }
             drop(server);
             fs::write(&app, APP_JS).unwrap();
 
