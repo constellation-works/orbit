@@ -3674,9 +3674,22 @@ class SelfTestSelectionTests(unittest.TestCase):
     # (changed path, self-tests it must select, self-tests it must not select).
     # One row per self-test input class of ci-self-test-inputs.sh. EVERY means
     # the path selects every declared self-test.
+    DEPENDENCY_DIRECTION = "architecture/test-check-dependency-direction.py"
     TABLE = (
-        ("scripts/ci/ci-await-jobs.py", EVERY, ()),
-        ("scripts/pilot-fixtures/cases.yaml", EVERY, ()),
+        ("scripts/ci/ci-await-jobs.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        ("scripts/docs/check-doc-links.py", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        ("scripts/pilot-fixtures/cases.yaml", EVERY - {DEPENDENCY_DIRECTION}, {DEPENDENCY_DIRECTION}),
+        *((path, {"architecture/test-check-dependency-direction.py"}, ()) for path in (
+            "scripts/architecture/test-check-dependency-direction.py",
+            "scripts/architecture/check-dependency-direction.sh",
+            "scripts/architecture/dependency_guard_fixture.py",
+            "scripts/architecture/dependency_guard_batches.py",
+            "scripts/architecture/app_order.py",
+            "scripts/architecture/rust_source.py",
+            "scripts/architecture/check-architecture-ratchet.py",
+            "scripts/ci/guard_scratch.py",
+            "crates/orbit-engine/src/executor/automation/vcs/new/module.rs",
+        )),
         (".github/workflows/ci.yml",
          {"ci/test-ci-download-verified.py", "ci/test-pr-state-workflows.py",
           "ci/test-ci-fast-guards.py", "ci/test-ci-test-affected.py",
