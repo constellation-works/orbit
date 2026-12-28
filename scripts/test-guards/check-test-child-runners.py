@@ -721,10 +721,13 @@ def block_after(tokens, keyword_index, end):
     cursor = keyword_index + 1
     in_pattern = False
     generic_end = None
+    after_as_cast = False
     while cursor < end:
         text = tokens[cursor].text
         if text == "let":
             in_pattern = True
+        elif text == "as":
+            after_as_cast = True
         elif text == "match":
             # A match scrutinee or operand owns the next block.
             inner = block_after(tokens, cursor, end)
@@ -742,6 +745,16 @@ def block_after(tokens, keyword_index, end):
             cursor = after
             generic_end = after
             continue
+        elif text == "<" and after_as_cast:
+            # A generic type in an `as` cast can also end with `>` immediately
+            # before the governed block. Keep it distinct from comparison
+            # operators whose block operand follows `<` or `>`.
+            after = skip_angle(tokens, cursor, end)
+            if after is not None and after < end and tokens[after].text == "{":
+                cursor = after
+                generic_end = after
+                after_as_cast = False
+                continue
         elif text in OPENERS:
             after = skip_group(tokens, cursor, end)
             if after is None:
