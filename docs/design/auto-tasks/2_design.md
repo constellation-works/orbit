@@ -700,9 +700,11 @@ preserving the copy's effective values even when an older release also used
 those values as defaults. Body fields newly introduced upstream still arrive
 with the current body, including tags or a previously absent complexity.
 
-After landing changes to bundled defaults, run
+In the same change that edits a bundled body, run
 `python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
-the resulting history with the next asset change or release preparation.
+the resulting history together with that edit: the edit supersedes the landed
+body, and the script records a body once it is superseded, so the superseded
+landed body belongs in the history in that same change.
 The script scans the first-parent history of the integration branch, limited to
 revisions that are ancestors of HEAD, so task-branch commits never count and a
 base merge counts however many commits follow it. Without an integration ref it
