@@ -15,8 +15,8 @@
 
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
-    LoadedPlugin, PluginBackendSpec, PluginFileGuard, PluginProgramGrants, manifest_digest,
-    plugin_program_digest, plugin_tree_digest,
+    LoadedPlugin, PluginBackendSpec, PluginFileGuard, PluginProgramGrants, PluginProgramStatus,
+    manifest_digest, plugin_program_digest, plugin_tree_digest,
 };
 use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME};
 use serde::{Deserialize, Serialize};
@@ -125,42 +125,40 @@ fn outside_programs(plugin: &LoadedPlugin, programs: &PluginProgramGrants) -> BT
         .collect()
 }
 
-/// Whether every outside reference to `path` is a followed program whose
-/// consented symlink now resolves to a different readable regular file.
+/// Whether every outside reference to `path` is a followed program that would
+/// now run another file the sandbox grants and Orbit can read.
 ///
 /// An auto-updated CLI routinely moves its symlink to a new version and removes
 /// the old executable before the plugin runs again; the next call refreshes the
-/// witness, and `orbit plugin doctor` validates the symlink target directly.
+/// witness. `inspected` holds what each program would run, so a successor is
+/// read only after it passed the checks a call makes.
 fn is_superseded_followed_program(
     path: &Path,
     plugin: &LoadedPlugin,
     programs: &PluginProgramGrants,
+    inspected: &[PluginProgramStatus],
 ) -> bool {
     if !plugin.backend_command.starts_with(&plugin.root)
         && resolve_or_keep(&plugin.backend_command) == path
     {
         return false;
     }
-    let mut matched = false;
-    for (program, recorded) in &programs.programs {
-        if recorded.starts_with(&plugin.root) || resolve_or_keep(recorded) != path {
-            continue;
-        }
-        matched = true;
-        let Some(link) = programs.followed_programs.get(program) else {
-            return false;
-        };
-        if !std::fs::symlink_metadata(link).is_ok_and(|meta| meta.is_symlink()) {
-            return false;
-        }
-        let Ok(current) = link.canonicalize() else {
-            return false;
-        };
-        if current == path || plugin_program_digest(&current).is_err() {
-            return false;
-        }
-    }
-    matched
+    let mut references = programs
+        .programs
+        .iter()
+        .filter(|(_, recorded)| {
+            !recorded.starts_with(&plugin.root) && resolve_or_keep(recorded) == path
+        })
+        .peekable();
+    references.peek().is_some()
+        && references.all(|(name, _)| {
+            inspected
+                .iter()
+                .find(|status| status.name == *name)
+                .filter(|status| status.follow_link.is_some() && status.granted())
+                .and_then(|status| status.path.as_deref())
+                .is_some_and(|current| current != path && plugin_program_digest(current).is_ok())
+        })
 }
 
 /// Compare an enabled row's folder with the digest it was granted with.
@@ -233,12 +231,14 @@ fn check_files(
 
 /// What the doctor reports about the code one enabled plugin's grant covers,
 /// each entry naming the step that settles it. A row that is refused at load
-/// has its own finding and yields nothing here.
+/// has its own finding and yields nothing here. `inspected` is what each of
+/// `programs` would run now.
 pub fn plugin_content_findings(
     global_root: &Path,
     installed: &InstalledPlugin,
     plugin: &LoadedPlugin,
     programs: &PluginProgramGrants,
+    inspected: &[PluginProgramStatus],
 ) -> Vec<String> {
     if !installed.enabled
         || verify_recorded_grants(global_root, installed).is_err()
@@ -272,7 +272,11 @@ pub fn plugin_content_findings(
                      program; the plugin keeps running it. Run `orbit plugin enable {name}` to \
                      record one"
                 )),
-                (Err(_), _) if is_superseded_followed_program(&path, plugin, programs) => None,
+                (Err(_), _)
+                    if is_superseded_followed_program(&path, plugin, programs, inspected) =>
+                {
+                    None
+                }
                 (Err(error), _) => Some(format!(
                     "plugin '{name}' runs {shown}, which Orbit cannot read to compare with its \
                      grant: {error}"

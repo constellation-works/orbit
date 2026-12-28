@@ -21,6 +21,92 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::plugin_cli_fixture::*;
 
+/// An installed plugin that requires `followprog`, a link to the first of two
+/// versions of an operator's program outside the plugin's folder.
+#[cfg(target_os = "linux")]
+struct FollowedProgram {
+    fixture: Fixture,
+    /// The `PATH` that finds the link.
+    path: std::ffi::OsString,
+    link: std::path::PathBuf,
+    first: std::path::PathBuf,
+    second: std::path::PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl FollowedProgram {
+    fn install() -> Self {
+        let fixture = Fixture::new();
+        let source = fixture.source("linkfollow");
+        write_status_plugin(
+            &source,
+            "linkfollow",
+            "  requires:\n    programs: [followprog]\n",
+        );
+        write_executable(
+            &source.join(".orbit-plugin/bin/backend.sh"),
+            "#!/bin/sh\nresult=$(followprog) || exit $?\nprintf '{\"ok\":true,\"output\":{\"program\":\"%s\"}}\n' \"$result\"\n",
+        );
+        let bin = fixture.home.join("commands");
+        std::fs::create_dir(&bin).expect("enabling PATH");
+        let link = bin.join("followprog");
+        let first = fixture.home.join("versions/first");
+        let second = fixture.home.join("versions/second");
+        write_executable(&first, "#!/bin/sh\nprintf first\n");
+        write_executable(&second, "#!/bin/sh\nprintf second\n");
+        std::os::unix::fs::symlink(&first, &link).expect("original program link");
+        fixture.success(["plugin", "add", source.to_str().expect("source path")]);
+
+        let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+            .expect("enabling PATH");
+        Self {
+            fixture,
+            path,
+            link,
+            first,
+            second,
+        }
+    }
+
+    fn follow(&self) {
+        self.fixture
+            .command(["plugin", "enable", "linkfollow", "--follow", "followprog"])
+            .env("PATH", &self.path)
+            .assert()
+            .success();
+    }
+
+    fn witness(&self) -> Value {
+        let path = self
+            .fixture
+            .home
+            .join(".orbit/plugins/.grants/linkfollow.json");
+        serde_json::from_str(&std::fs::read_to_string(path).expect("witness"))
+            .expect("witness JSON")
+    }
+
+    fn relink(&self, target: &Path) {
+        std::fs::remove_file(&self.link).expect("remove old link");
+        std::os::unix::fs::symlink(target, &self.link).expect("updated program link");
+    }
+
+    /// The `plugin-files` row of `orbit doctor`.
+    fn plugin_files_row(&self) -> Value {
+        let output = self
+            .fixture
+            .command(["doctor", "--json"])
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .expect("run orbit doctor");
+        let report: Value = serde_json::from_slice(&output.stdout).expect("doctor JSON");
+        report
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["check"] == "plugin-files"))
+            .cloned()
+            .unwrap_or_else(|| panic!("no plugin-files row: {report}"))
+    }
+}
+
 #[test]
 fn enabled_plugin_named_reserved_command_is_refused_without_breaking_cli() {
     for name in ["completions", "notice"] {
@@ -73,57 +159,33 @@ fn enabled_plugin_named_reserved_command_is_refused_without_breaking_cli() {
 #[cfg(target_os = "linux")]
 #[test]
 fn program_follow_refreshes_witness_links_and_audit() {
-    use std::os::unix::fs::symlink;
-
-    let fixture = Fixture::new();
-    let source = fixture.source("linkfollow");
-    write_status_plugin(
-        &source,
-        "linkfollow",
-        "  requires:\n    programs: [followprog]\n",
-    );
-    write_executable(
-        &source.join(".orbit-plugin/bin/backend.sh"),
-        "#!/bin/sh\nresult=$(followprog) || exit $?\nprintf '{\"ok\":true,\"output\":{\"program\":\"%s\"}}\n' \"$result\"\n",
-    );
-    let bin = fixture.home.join("commands");
-    std::fs::create_dir(&bin).expect("enabling PATH");
-    let link = bin.join("followprog");
-    let first = fixture.home.join("versions/first");
-    let second = fixture.home.join("versions/second");
-    write_executable(&first, "#!/bin/sh\nprintf first\n");
-    write_executable(&second, "#!/bin/sh\nprintf second\n");
-    symlink(&first, &link).expect("original program link");
-    fixture.success(["plugin", "add", source.to_str().expect("source path")]);
-
-    let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
-        .expect("enabling PATH");
+    let followed = FollowedProgram::install();
+    let FollowedProgram {
+        fixture,
+        path,
+        link,
+        first,
+        second,
+    } = &followed;
     fixture
         .command(["plugin", "enable", "linkfollow"])
-        .env("PATH", &path)
+        .env("PATH", path)
         .assert()
         .success()
         .stdout(predicate::str::contains(
             "orbit plugin enable linkfollow --follow followprog",
         ));
-    let witness_path = fixture.home.join(".orbit/plugins/.grants/linkfollow.json");
-    let witness = || -> Value {
-        serde_json::from_str(&std::fs::read_to_string(&witness_path).expect("witness"))
-            .expect("witness JSON")
-    };
-    assert!(witness().get("followed_programs").is_none());
+    assert!(followed.witness().get("followed_programs").is_none());
 
-    fixture
-        .command(["plugin", "enable", "linkfollow", "--follow", "followprog"])
-        .env("PATH", &path)
-        .assert()
-        .success();
-    assert_eq!(witness()["followed_programs"]["followprog"], json!(link));
-    assert_eq!(witness()["programs"]["followprog"], json!(first));
+    followed.follow();
+    assert_eq!(
+        followed.witness()["followed_programs"]["followprog"],
+        json!(link)
+    );
+    assert_eq!(followed.witness()["programs"]["followprog"], json!(first));
 
-    std::fs::remove_file(&link).expect("remove old link");
-    symlink(&second, &link).expect("updated program link");
-    std::fs::remove_file(&first).expect("remove old executable");
+    followed.relink(second);
+    std::fs::remove_file(first).expect("remove old executable");
     let show = fixture
         .command(["plugin", "show", "linkfollow", "--format", "json"])
         .env("PATH", "/usr/bin:/bin")
@@ -144,7 +206,7 @@ fn program_follow_refreshes_witness_links_and_audit() {
         .assert()
         .success()
         .stdout(predicate::str::contains("followprog").not());
-    assert_eq!(witness()["programs"]["followprog"], json!(first));
+    assert_eq!(followed.witness()["programs"]["followprog"], json!(first));
 
     fixture
         .op("linkfollow status --format json")
@@ -152,13 +214,13 @@ fn program_follow_refreshes_witness_links_and_audit() {
         .assert()
         .success()
         .stdout(predicate::str::contains("second"));
-    assert_eq!(witness()["programs"]["followprog"], json!(second));
+    assert_eq!(followed.witness()["programs"]["followprog"], json!(second));
     let host_link = fixture
         .home
         .join(".orbit/plugins/.programs/linkfollow/followprog");
     assert_eq!(
         std::fs::read_link(host_link).expect("host program link"),
-        second
+        *second
     );
 
     let connection = Connection::open(fixture.home.join(".orbit/orbit.db")).expect("audit store");
@@ -178,6 +240,51 @@ fn program_follow_refreshes_witness_links_and_audit() {
             "new_path": second,
         }),
     );
+}
+
+/// The doctor accepts a removed version only when the followed link leads to a
+/// program the plugin may run, and leaves the recorded grant as it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn doctor_checks_what_a_followed_link_leads_to() {
+    let followed = FollowedProgram::install();
+    followed.follow();
+    let recorded = followed.witness();
+    assert_eq!(followed.plugin_files_row()["status"], "ok");
+
+    let versions = followed.first.parent().expect("versions folder");
+    let not_executable = versions.join("not-executable");
+    std::fs::write(&not_executable, "#!/bin/sh\nprintf third\n").expect("plain file");
+    // Executable and readable, but in another plugin's private folder.
+    let not_permitted = followed
+        .fixture
+        .home
+        .join(".orbit/state/plugins/other/tool");
+    write_executable(&not_permitted, "#!/bin/sh\nprintf other\n");
+    std::fs::remove_file(&followed.first).expect("remove old executable");
+
+    for target in [
+        not_executable.as_path(),
+        not_permitted.as_path(),
+        versions,
+        &versions.join("missing"),
+    ] {
+        followed.relink(target);
+        let row = followed.plugin_files_row();
+        assert_eq!(row["status"], "warning", "{}: {row}", target.display());
+        let message = row["message"].as_str().expect("message");
+        assert!(
+            message.contains("linkfollow")
+                && message.contains(&followed.first.display().to_string()),
+            "{}: {message}",
+            target.display()
+        );
+    }
+
+    followed.relink(&followed.second);
+    let row = followed.plugin_files_row();
+    assert_eq!(row["status"], "ok", "{row}");
+    assert_eq!(followed.witness(), recorded);
 }
 
 #[test]
