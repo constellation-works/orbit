@@ -23,7 +23,7 @@ use crate::runtime::task_pr_forge::MergedPullRequest;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SessionLink {
-    /// The agent family the session reported.
+    /// The agent the session writes as.
     pub(super) reported_agent: String,
     /// The model the session reported.
     pub(super) reported_model: String,
@@ -36,17 +36,18 @@ pub(super) struct SessionLink {
 }
 
 impl SessionLink {
-    /// The record of the session writing as `actor`, or `None` when it names
-    /// no agent and model; such a writer is refused before the link is kept.
+    /// The record of the session writing as agent `by` and recorded as
+    /// `actor`, or `None` when it reports no model; such a writer is refused
+    /// before the link is kept.
     pub(super) fn reported(
+        by: &str,
         actor: Option<&RecordActor>,
         caller_machine_id: Option<String>,
         open_at_link: bool,
     ) -> Option<Self> {
-        let actor = actor?;
         Some(Self {
-            reported_agent: actor.provider.clone()?,
-            reported_model: actor.model.clone()?,
+            reported_agent: by.trim().to_string(),
+            reported_model: actor?.model.clone()?,
             caller_machine_id,
             open_at_link,
         })

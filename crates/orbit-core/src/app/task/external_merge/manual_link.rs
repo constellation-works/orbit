@@ -661,6 +661,7 @@ pub(crate) fn manual_delivery_link_entry(
         session: (observed.authority == ManualLinkAuthority::AgentSession)
             .then(|| {
                 SessionLink::reported(
+                    by,
                     actor.as_deref(),
                     observed.caller_machine_id.clone(),
                     !observed.identity.merged,

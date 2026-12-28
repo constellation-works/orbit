@@ -86,6 +86,7 @@ impl Host {
             return Ok(false);
         }
         let managed = session.worker_invocation.is_some()
+            || actor.job_run_id.is_some()
             || env.orbit_managed_run_context().is_some()
             || managed_env::managed_run_context_run_id_from_env(env).is_some();
         let identified = actor.actor_kind == RecordActorKind::AgentSession
