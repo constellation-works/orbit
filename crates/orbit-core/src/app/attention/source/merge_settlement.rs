@@ -92,6 +92,23 @@ fn next_action(
     refusal: &MergeSettlementRefusal,
 ) -> AttentionNext {
     match refusal.code {
+        // Only the operator's own link approves the head that merged.
+        MergeSettlementRefusalCode::NotApproved
+        | MergeSettlementRefusalCode::ApprovalInsufficient => AttentionNext {
+            summary: format!(
+                "Read merged PR #{} at head {}, then approve that head by linking it",
+                refusal.pull_request,
+                short_sha(&refusal.head_sha),
+            ),
+            tool: None,
+            input: None,
+            command: format!(
+                "orbit --workspace '{}' task update {} --delivery-pr {} --delivery-head {}",
+                subject.workspace.id, subject.task.id, refusal.pull_request, refusal.head_sha
+            ),
+            needs: Vec::new(),
+            also: vec![subject.show_next()],
+        },
         MergeSettlementRefusalCode::UnmetCriteriaHeld => {
             if refusal.reason.contains("recover-claim") {
                 let mut next = subject.show_next();

@@ -10,6 +10,9 @@ use super::{
     validate_store, write_outcome, write_store_conditional,
 };
 
+/// The setting that lets an agent session link a pull request to a task.
+const AGENT_LINK_KEY: &str = "machine.delivery.agent_link";
+
 /// How a write initializes a workspace `config.toml` that does not exist yet.
 ///
 /// The default is fail-closed for the same reason `orbit config set` is: the
@@ -86,6 +89,23 @@ pub enum GuardedConfigUnset {
     /// The key was preserved because removal would change or cannot predict
     /// the effective value.
     Refused(ConfigUnsetRefusal),
+}
+
+/// Only the operator's own command changes [`AGENT_LINK_KEY`]. The setting
+/// widens who may write a delivery link, so a session, a tool call or an
+/// agent's shell that could set it would admit itself.
+fn admit_key_writer(
+    env: &orbit_common::Env,
+    caller: &ResidentGrantCaller,
+    key: &str,
+) -> Result<(), OrbitError> {
+    if key != AGENT_LINK_KEY || caller.is_native_operator(env) {
+        return Ok(());
+    }
+    Err(OrbitError::CapabilityDenied(format!(
+        "only the operator changes `{AGENT_LINK_KEY}`, with their own `orbit config set \
+         --global {AGENT_LINK_KEY} <true|false>`"
+    )))
 }
 
 /// Write one key into `scope`'s file, admitting it exactly as `orbit config
@@ -256,6 +276,11 @@ fn write_scalar_key_for_caller(
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
     let runtime = core.host()?;
+    admit_key_writer(
+        runtime.base().environment().tool_dispatch_environment(),
+        caller,
+        key,
+    )?;
     let roots = config_roots(runtime.base());
     let result = write_store_conditional(
         runtime.base(),
