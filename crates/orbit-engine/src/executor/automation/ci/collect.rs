@@ -544,7 +544,7 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             bounds.pending_supersession_window_minutes
         ));
     }
-    current = supersede_older_when_cancelled_run_is_actionable(remaining, &mut stale);
+    current = supersede_older_when_cancelled_run_is_actionable(&refs, remaining, &mut stale);
     let observed = history.observe(retryable_errors, sweep_id);
     let (retryable_errors, persistent_errors) =
         escalate_landing_gaps(&refs, &current, observed, history, sweep_id);
