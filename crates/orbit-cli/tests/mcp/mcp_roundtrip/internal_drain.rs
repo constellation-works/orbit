@@ -476,6 +476,31 @@ fn follower_internal_transport_reconciles_lost_admission_and_fences_claims() {
     assert_eq!(settlement["leaf_run_id"], "leaf-1", "{settlements}");
     assert_eq!(settlement["kind"], "fail", "{settlements}");
     assert_eq!(settlement["reason"], "Fixture failed", "{settlements}");
+    let settled_at = settlement["settled_at"]
+        .as_str()
+        .expect("settlement timestamp");
+    let table = orbit_ok(McpWorkspace::orbit_command(&owner.work, &owner.home).args([
+        "run",
+        "settlements",
+        "--no-reconcile",
+        "--format",
+        "table",
+    ]));
+    let table = String::from_utf8(table.stdout).unwrap();
+    assert!(
+        table.contains("SETTLED_AT")
+            && table.contains("REASON")
+            && table.contains("Fixture failed"),
+        "{table}"
+    );
+    assert!(
+        table.contains(settled_at.get(11..16).expect("UTC hour and minute")),
+        "short timestamp missing from table: {table}"
+    );
+    assert!(
+        !table.contains(settled_at),
+        "raw timestamp in table: {table}"
+    );
     let evidence = &settlement["run_evidence"];
     assert_eq!(evidence["provenance"], "settlement", "{settlements}");
     assert_eq!(

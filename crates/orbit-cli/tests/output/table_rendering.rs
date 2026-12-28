@@ -20,8 +20,9 @@
 //! pipe — and the one-line-per-record invariant is the same in both.
 
 use assert_cmd::cargo::cargo_bin_cmd;
+use chrono::{Duration, Utc};
 use orbit_common::test_env;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
 use std::io::Write as _;
 use std::process::Output;
@@ -29,6 +30,7 @@ use std::process::Output;
 use crate::output::attention;
 use crate::output::common::color;
 use crate::output::common::render;
+use crate::output::common::timestamp::short_utc_str;
 use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 
@@ -222,6 +224,58 @@ fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
     );
     assert_has("writable stderr", &stdout, &["Terminal tables"]);
     assert_lacks("writable stderr", &stdout, &[SHORTENING_HINT]);
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_failure_table_shortens_recorded_at_and_json_keeps_the_full_stamp() {
+    let workspace = workspace();
+    let recorded_at = Utc::now() - Duration::days(1);
+    let mut seed = workspace.task_seed("CI failure timestamp fixture");
+    seed.history.push(TaskHistoryEntry {
+        actor: None,
+        at: recorded_at,
+        by: "fixture".into(),
+        event: "ci_failure_recorded".into(),
+        note: Some(
+            json!({
+                "schema_version": 1,
+                "task_id": "TASK-FIXTURE",
+                "head_sha": "a".repeat(40),
+                "pr_number": null,
+                "producing_run_id": null,
+                "check": "CI / Test",
+                "signature": "fixture failure",
+                "class": "flaky",
+                "landing_class": "flaky",
+                "evidence": "the rerun passed"
+            })
+            .to_string(),
+        ),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    });
+    workspace.seed_tasks(&[seed]);
+
+    let json = document(&workspace, "agents ci-failures --json");
+    let raw = recorded_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(json["records"][0]["recorded_at"], raw);
+
+    let (table, _) = terminal(&workspace, "agents ci-failures --format table", "80");
+    let row = table
+        .lines()
+        .find(|line| line.contains("TASK-FIXTURE"))
+        .expect("CI failure row");
+    let short = short_utc_str(&raw);
+    assert!(row.trim_start().starts_with(&short), "{row:?}");
+    assert!(
+        !row.contains(&raw),
+        "raw timestamp leaked into table: {row:?}"
+    );
 }
 
 /// Attention keeps its repair command beside the reason at narrow terminal
