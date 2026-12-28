@@ -46,6 +46,21 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 
 `pr_open` is the pipeline step that opens or reuses the delivery PR.
 
+### Which host's settings apply
+
+A follower is another machine that pulls work from this one, the owner. When a follower opens a PR for the owner's task, these keys come from the owner, as they stood when it admitted the claim:
+
+- `pr.title_template`, `pr.body_template` and `pr.task_url_template`
+- `pr.agent_sections`, `pr.required_sections`, `pr.missing_required_section` and `pr.required_fields`
+- `pr.labels`, `pr.task_tag_labels`, `pr.task_type_labels` and `pr.reviewers`
+- `pr.publish_held_task_text`, with the owner's `workflow.approval_hold_tags` deciding which tasks are held
+
+The follower's own values for them are ignored, and a key the owner leaves unset stays unset. `pr.body_template` travels as its configured value; the template is still read at the delivery's base revision. `pr.delivery_authors` and every other `pr.*` and `commit.*` key stay each host's own.
+
+A claim from an owner on an older build carries no settings, so the follower uses its own. A held task's text is then published only if the follower's own `pr.publish_held_task_text` allows it. A follower on an older build ignores the owner's settings and uses its own.
+
+On a follower, the `pull-gates` row of `orbit doctor` names each of these keys whose local value differs from the owner's.
+
 ### Link a task ID in the description
 
 `pr.task_url_template` makes a task ID in a PR description a link. New PRs use this URL or a plain task ID. URLs from historical PRs and other external references never select the link.
@@ -56,7 +71,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security` or `security-review`. Its PR carries the title, the execution summary, the validation results and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
 
-Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. The machine that opens the PR applies its own setting, a follower included.
+Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. On a follower the owner's setting applies; see [Which host's settings apply](#which-hosts-settings-apply).
 
 ### Name the logins that author Orbit's PRs
 
