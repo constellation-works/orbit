@@ -232,9 +232,8 @@ impl Sandbox for PluginSandboxProfile {
         // The callback credential reaches the child the same way under every
         // confinement: `sandbox-exec` execs the program it wraps and Landlock
         // governs paths, not descriptors, so an inherited number survives both.
-        // The credential is mapped first: both sources sit above
-        // [`PLUGIN_CALLBACK_FD`] and the route's above [`PLUGIN_HOST_ROUTE_FD`],
-        // so neither mapping overwrites a source still to be mapped.
+        // The child copies every source above the highest target before it maps
+        // one, so neither mapping overwrites a source still to be mapped.
         let inherited: Vec<InheritedFd> = self
             .callback_fd
             .map(|source| InheritedFd {

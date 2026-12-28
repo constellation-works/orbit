@@ -71,6 +71,9 @@ its serde shapes are persisted contracts.
 `desktop/` is the Tauri shell, a separate Cargo workspace outside this graph that depends on
 no workspace crate.
 
+`orbit-exec` alone depends on the external crate `cw-sandbox`, which holds the parts of a sandbox that
+know nothing of Orbit; other crates reach confinement through `orbit-exec`. Review holds this, no guard.
+
 Edge rules the guard enforces beyond the table:
 
 - **Self dev-edges** (`dev: <self>`) only switch on the crate's own `test-support` feature for
@@ -101,8 +104,6 @@ Edge rules the guard enforces beyond the table:
   sees only the resolved `WorkerClaim` projection (bound run and task), while the full
   binding stays available through the public claimed-owner routing API
   (`Run::claim_owner()` / `ClaimOwner::binding()`).
-- **`cw-sandbox`** is an external crate that `orbit-exec` alone depends on. It holds the parts of a
-  sandbox that know nothing of Orbit; other crates reach confinement through `orbit-exec`.
 - Dependencies declared in `[workspace.dependencies]` are inherited in member manifests with
   `workspace = true`.
 

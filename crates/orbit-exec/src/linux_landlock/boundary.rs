@@ -1,7 +1,6 @@
 //! Compiling the explicit plugin boundary's grants and requested rights.
 
 use cw_sandbox::landlock::{Boundary, Extra, Notice};
-use cw_sandbox::path::create_write_root;
 use orbit_common::OrbitError;
 use orbit_common::tracing;
 use std::path::{Path, PathBuf};
@@ -24,6 +23,9 @@ const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/
 /// `orbit plugin enable`, and those are what the ruleset carries beside the
 /// host runtime grants every confined child needs. The read restrictions bind
 /// both: a host grant never reopens a denied or excluded path.
+///
+/// Every path is absolute. A relative one refuses the spawn, also when it comes
+/// from the child's environment, such as a relative `HOME`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandlockBoundary {
     /// Directories (read as trees) or files the child may read and execute.
@@ -68,7 +70,9 @@ pub struct LandlockBoundary {
     /// withholds. The one exception is a root at or beneath a [`Self::read`]
     /// entry that itself sits strictly inside a read deny (a plugin's own
     /// state directory): the boundary already re-allowed reading that tree,
-    /// so the root is read-write. A root with no overlap is granted whole.
+    /// so the root is read-write. It stays write-only when another deny stands
+    /// between that entry and the root, or when an exclusion covers the root.
+    /// A root with no overlap is granted whole.
     ///
     /// Each is given by its resolved path; one that leads elsewhere is refused.
     pub write: Vec<PathBuf>,
@@ -112,7 +116,6 @@ pub fn linux_landlock_boundary_grants(
             .filter(|path| path.exists())
             .map(|path| LandlockPathGrant::write_file(path.to_path_buf())),
     );
-    refuse_moved_write_roots(&boundary.write)?;
     let compiled = Boundary {
         read: boundary.read.clone(),
         read_denies: boundary.read_denies.clone(),
@@ -125,24 +128,30 @@ pub fn linux_landlock_boundary_grants(
         uncarved: &uncarved,
     })
     .map_err(sandbox_error)?;
+    refuse_moved_write_roots(&boundary.write, &compiled.grants)?;
     for notice in &compiled.notices {
         warn_of(notice);
     }
     Ok(compiled.grants)
 }
 
-/// Refuse a write root that is not given by its resolved path. The compile
-/// follows a link standing there, and would grant what it leads to instead of
-/// the directory the caller checked. A missing root is created here.
-fn refuse_moved_write_roots(roots: &[PathBuf]) -> Result<(), OrbitError> {
+/// Refuse a write root that the compile did not grant under its own name. The
+/// compile resolves each root and grants the directory a link there leads to,
+/// not the one the caller checked. This reads the compiled grants and resolves
+/// nothing again, so a link that stood there only for a moment is refused too.
+fn refuse_moved_write_roots(
+    roots: &[PathBuf],
+    grants: &[LandlockPathGrant],
+) -> Result<(), OrbitError> {
     for root in roots {
-        let path = create_write_root(root).map_err(sandbox_error)?;
-        if path != *root {
+        let granted = grants
+            .iter()
+            .any(|grant| grant.path == *root && grant.writes(root));
+        if !granted {
             return Err(OrbitError::PolicyDenied(format!(
-                "granted write directory `{}` now resolves to `{}`; it must be given by its \
-                 resolved path",
-                root.display(),
-                path.display()
+                "granted write directory `{}` now resolves to another place; it must be given by \
+                 its resolved path",
+                root.display()
             )));
         }
     }
