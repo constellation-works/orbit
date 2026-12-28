@@ -320,7 +320,10 @@ pagination fields: `field`, `fields` and `run_id` are refused with the accepted 
 named, since the bounded owner view cannot honor them. Without pagination, the existing
 task projections remain available. The claimed task's delivery projection still uses only the
 leaf's delivery route, and every delivery projection refuses pagination; artifact get/put keep
-their own allowlists. A worker whose owner is on its own machine reaches the owner store in
+their own allowlists. An artifact get that names a write-target field (`out`,
+`destination_path` and the same names the ordinary registry refuses) stays refused, names that
+field, and explains the inline result and `orbit task artifact get <id> <path> --out <file>`.
+A worker whose owner is on its own machine reaches the owner store in
 process, and its nested `orbit` applies the same request checks first, so it gets the same
 workspace reads and refusals, including the `review-*` and `delivery_run_refused` refusals
 below; only the bounded view is not selected for it. Its `review-*` reads and writes go to the
