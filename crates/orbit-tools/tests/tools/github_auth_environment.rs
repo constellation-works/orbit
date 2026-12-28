@@ -489,6 +489,14 @@ BCHfmiJz+zMwgBzvMH4=\n\
         );
 
         // 2) run_gh_request: successful 401 refresh leaves only remaining budget for retry.
+        //    The fixed clock advances 120 ms after identity, so the retry is
+        //    handed 880 ms of the 1,000 ms budget. That value is also the
+        //    retry child's real timeout, so it must cover child start-up and
+        //    the token write before the kill: 880 ms leaves 580 ms of
+        //    start-up margin over a 300 ms pre-write delay in the retry
+        //    child, and the 1,000 ms stale budget leaves 600 ms over a
+        //    400 ms pre-write delay in the stale child. Cases 1 and 3 use
+        //    the same 1,000 ms real budget for their children.
         let fixture = TempDir::new().unwrap();
         let calls = fixture.path().join("calls");
         write_script_gh(
@@ -509,7 +517,7 @@ BCHfmiJz+zMwgBzvMH4=\n\
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
-            350,
+            1_000,
         );
         let started = Instant::now();
         let res = github_quota::with_fixed_clock(|| {
@@ -521,7 +529,7 @@ BCHfmiJz+zMwgBzvMH4=\n\
         })
         .unwrap();
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            started.elapsed() < Duration::from_secs(4),
             "retry child must be killed at remaining budget, took {:?}",
             started.elapsed()
         );
