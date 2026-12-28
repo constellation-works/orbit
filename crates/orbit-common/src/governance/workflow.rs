@@ -8,8 +8,8 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 use crate::governance::operation::{
-    CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType, RetiredField,
-    ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
+    CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType, Redaction,
+    RetiredField, ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
 };
 use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
@@ -56,18 +56,25 @@ const REVIEW_LAYERS: &[EnumValue] = &[
     ),
 ];
 
-const RUN_ID_PARAM: ParamSpec = required(mcp_only("id", ParamType::String, "Job run ID."));
+const RUN_ID_PARAM: ParamSpec = required(mcp_only(
+    "id",
+    ParamType::String,
+    "Job run ID.",
+    Redaction::None,
+));
 
 const CLAIM_TOKEN_PARAM: ParamSpec = mcp_only(
     "claim_token",
     ParamType::String,
     "Exclusive claim token (fallback: `ORBIT_WORKSPACE_CLAIM_TOKEN`).",
+    Redaction::None,
 );
 
 const VIEW_PARAM: ParamSpec = mcp_only(
     "view",
     ParamType::String,
     "Bounded metadata view; requires `workspace` (only value: `bounded`).",
+    Redaction::None,
 );
 
 const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
@@ -83,77 +90,97 @@ const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
             "action",
             ParamType::Enum(AUTO_ACTIONS),
             "status, start, stop, or resize.",
+            Redaction::None,
         )),
         mcp_only(
             "for_seconds",
             ParamType::Integer,
             "start: window seconds (1-86400).",
+            Redaction::None,
         ),
         mcp_only(
             "auto_concurrency",
             ParamType::Enum(AUTO_CONCURRENCY_MODES),
             "start: Concurrency enforcement (local drain only).",
+            Redaction::None,
         ),
         mcp_only(
             "concurrency",
             ParamType::Integer,
             "Worker limit (>=1; required for resize).",
+            Redaction::None,
         ),
         mcp_only(
             "task",
             ParamType::StringList,
             "status: task ID(s) to explain.",
+            Redaction::None,
         ),
         mcp_only(
             "limit",
             ParamType::Integer,
             "status: max tasks to explain (1-500, default 50).",
+            Redaction::None,
         ),
         mcp_only(
             "allow_crew",
             ParamType::StringList,
             "status: crews to evaluate.",
+            Redaction::None,
         ),
         mcp_only(
             "id",
             ParamType::String,
             "resize: drain run ID (omit if single live drain).",
+            Redaction::None,
         ),
         mcp_only(
             "if_revision",
             ParamType::Integer,
             "resize: expected limit revision for CAS.",
+            Redaction::None,
         ),
-        mcp_only("reason", ParamType::String, "resize: change note."),
+        mcp_only(
+            "reason",
+            ParamType::String,
+            "resize: change note.",
+            Redaction::None,
+        ),
         mcp_only(
             "complete",
             ParamType::Boolean,
             "start: auto-complete admitted tasks (default false keeps review).",
+            Redaction::None,
         ),
         mcp_only(
             "review",
             ParamType::Enum(REVIEW_LAYERS),
             "Pre-landing review (`before-landing`, or deprecated `before-pr`); adds review only (auto: start only).",
+            Redaction::None,
         ),
         mcp_only(
             "approve_proposed",
             ParamType::Boolean,
             "start: pilot and approve qualifying proposed tasks (default false).",
+            Redaction::None,
         ),
         mcp_only(
             "force",
             ParamType::Boolean,
             "stop: also cancel live drains and stop in-flight work (default false).",
+            Redaction::None,
         ),
         mcp_only(
             "claim_token",
             ParamType::String,
             "Exclusive claim token (fallback: `ORBIT_WORKSPACE_CLAIM_TOKEN`).",
+            Redaction::None,
         ),
         required(mcp_only(
             "workspace",
             ParamType::String,
             WORKSPACE_SELECTOR_DESCRIPTION,
+            Redaction::None,
         )),
     ]],
     at_least_one_of: &[],
@@ -177,6 +204,7 @@ const LAND: OperationSpec<WorkflowVerb> = OperationSpec {
         "task_id",
         ParamType::String,
         "Task in review to land.",
+        Redaction::None,
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -198,6 +226,7 @@ const REFRESH: OperationSpec<WorkflowVerb> = OperationSpec {
         "task_id",
         ParamType::String,
         "Held or review task whose PR refreshes.",
+        Redaction::None,
     ))]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -216,30 +245,54 @@ const RUN_LIST: OperationSpec<WorkflowVerb> = OperationSpec {
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
     params: &[&[
-        mcp_only("limit", ParamType::Integer, "Max runs (1-200, default 25)."),
-        mcp_only("job_id", ParamType::String, "Job ID filter."),
+        mcp_only(
+            "limit",
+            ParamType::Integer,
+            "Max runs (1-200, default 25).",
+            Redaction::None,
+        ),
+        mcp_only(
+            "job_id",
+            ParamType::String,
+            "Job ID filter.",
+            Redaction::None,
+        ),
         mcp_only(
             "task_id",
             ParamType::String,
             "Task ID filter: input.task_ids membership or top-level input.task_id match.",
+            Redaction::None,
         ),
         mcp_only(
             "state",
             ParamType::String,
             "Run-state filter, or `terminal`.",
+            Redaction::None,
         ),
         mcp_only(
             "since",
             ParamType::String,
             "Lower creation bound: RFC 3339, naive UTC, or relative duration (e.g. 24h, 7d).",
+            Redaction::None,
         ),
         VIEW_PARAM,
-        mcp_only("offset", ParamType::Integer, "Bounded list offset."),
-        mcp_only("status", ParamType::String, "Bounded run-state filter."),
+        mcp_only(
+            "offset",
+            ParamType::Integer,
+            "Bounded list offset.",
+            Redaction::None,
+        ),
+        mcp_only(
+            "status",
+            ParamType::String,
+            "Bounded run-state filter.",
+            Redaction::None,
+        ),
         mcp_only(
             "include_catalog",
             ParamType::Boolean,
             "With `view: bounded`, include paginated job catalog.",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -265,6 +318,7 @@ const RUN_RESUME: OperationSpec<WorkflowVerb> = OperationSpec {
             "source_repair",
             ParamType::Object,
             "Operator source-repair request: {action: inspect|submit|reconcile, task_id, ...}.",
+            Redaction::None,
         ),
     ]],
     at_least_one_of: &[],
@@ -311,8 +365,18 @@ const RUN_SHOW: OperationSpec<WorkflowVerb> = OperationSpec {
     params: &[&[
         RUN_ID_PARAM,
         VIEW_PARAM,
-        mcp_only("log_offset", ParamType::Integer, "Bounded log offset."),
-        mcp_only("limit", ParamType::Integer, "Bounded detail page size."),
+        mcp_only(
+            "log_offset",
+            ParamType::Integer,
+            "Bounded log offset.",
+            Redaction::None,
+        ),
+        mcp_only(
+            "limit",
+            ParamType::Integer,
+            "Bounded detail page size.",
+            Redaction::None,
+        ),
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -337,22 +401,31 @@ const SHIP: OperationSpec<WorkflowVerb> = OperationSpec {
             "task_ids",
             ParamType::StringList,
             "Task IDs to ship (>=1).",
+            Redaction::None,
         )),
         mcp_only(
             "mode",
             ParamType::Enum(SHIP_MODES),
             "pr or local (default: workspace config).",
+            Redaction::None,
         ),
-        mcp_only("base", ParamType::String, "Base branch override."),
+        mcp_only(
+            "base",
+            ParamType::String,
+            "Base branch override.",
+            Redaction::None,
+        ),
         mcp_only(
             "allowed_crews",
             ParamType::StringList,
             "Allowed crews for this shipment.",
+            Redaction::None,
         ),
         mcp_only(
             "review",
             ParamType::Enum(REVIEW_LAYERS),
             "Pre-landing review (`before-landing`, or deprecated `before-pr`); adds review only (auto: start only).",
+            Redaction::None,
         ),
         CLAIM_TOKEN_PARAM,
     ]],
