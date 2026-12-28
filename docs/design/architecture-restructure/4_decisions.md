@@ -421,16 +421,14 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. Until
   [ORB-39956] (`fa6ecc964c`) split the checker into rule modules under
   `scripts/rust-style/source_style/`, it was 60,749 bytes with SHA-256
-  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pin is
-  `scripts/rust-style/check-source-style.py`, 18,695 bytes with SHA-256
-  `f1a784ccfaff25fc6600ff823d4736c844dbec5f3af351549e9cb4f23d736dc3` (its R1
-  `ALLOWED_SINGULARS` gained `pass`, `process`, `access`, `progress`, `address` and `alias`
-  under [ORB-41404], and the pin moved with that edit);
-  `scripts/rust-style/check-source-style-diff.py` verifies it and the six
-  `source_style/` modules. The wrapper also pins
-  `rustfmt.toml` and `desktop/rustfmt.toml` at SHA-256
-  `a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3` and fails if any
-  pinned file changes.
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pins
+  are listed in the `PINNED` table in `scripts/rust-style/check-source-style-diff.py`;
+  the wrapper fails if any listed file changes. The table covers
+  `scripts/rust-style/check-source-style.py`, seven Python modules in
+  `source_style/` (`__init__.py`, `fix.py`, `lex.py`, `order.py`, `units.py`,
+  `use_order.py` and `syntax.py`), `parse-rust.cjs`, and the vendored parser package
+  manifests, lockfile, licenses and tree-sitter runtime assets. It also pins
+  `rustfmt.toml` and `desktop/rustfmt.toml`.
 - `scripts/rust-style/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text, except that the R12 module-documentation boundary finding (`no blank line after the module documentation`) omits line text. That finding names the line after the module documentation, so reordering the imports below it would change the text without changing the finding. The merge base's findings with the same identity are recorded debt.
 - The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out. The whole-tree rules in `WHOLE_TREE_RULES` read every file, so the full gate took 43 s on this checkout on 2026-12-09 (see [R16 is retired on the whole tree](#r16-is-retired-on-the-whole-tree)).
 - A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
