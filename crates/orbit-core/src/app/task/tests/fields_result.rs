@@ -138,4 +138,55 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
     let ordinary =
         TaskFieldsResultPolicy::for_call("orbit.task.update", &json!({"field":"readiness"}));
     assert!(!ordinary.is_guarded_outcome(&json!({"accepted":true})));
+
+    // The retained name is the transport's wrapping key: a bare projection
+    // keeps its input `field` name so CLI `--fields` filtering drops or keeps
+    // it by that name, never under a selected key. Keyed, malformed, null,
+    // multi-field and non-projecting calls retain no name.
+    for tool in ["orbit.task.add", "orbit.task.update", "orbit.task.reject"] {
+        for field in ["id", "status", "relations", "readiness", "terminal"] {
+            let policy = TaskFieldsResultPolicy::for_call(tool, &json!({"field": field}));
+            assert_eq!(policy.bare_field_name(), Some(field), "{tool} {field}");
+            assert!(policy.answers_bare_field(), "{tool} {field}");
+        }
+    }
+    for (tool, input) in [
+        ("orbit.task.show", json!({"field": "status"})),
+        ("orbit.task.show", json!({"field": "readiness"})),
+        ("orbit.task.show", json!({"field": "relations"})),
+    ] {
+        let field = input["field"].as_str().unwrap();
+        assert_eq!(
+            TaskFieldsResultPolicy::for_call(tool, &input).bare_field_name(),
+            Some(field),
+            "{tool} {field}"
+        );
+    }
+    for (tool, input) in [
+        ("orbit.task.show", json!({"field": "terminal"})),
+        (
+            "orbit.task.update",
+            json!({"field": "id", "fields": ["id"]}),
+        ),
+        ("orbit.task.update", json!({"field": ["id", "status"]})),
+        ("orbit.task.update", json!({"field": null})),
+        ("orbit.task.update", json!({"field": 123})),
+        ("orbit.task.update", json!({"field": ""})),
+        ("orbit.task.update", json!({})),
+        ("orbit.task.list", json!({"field": "status"})),
+        ("orbit.search", json!({"field": "status"})),
+    ] {
+        let policy = TaskFieldsResultPolicy::for_call(tool, &input);
+        assert_eq!(policy.bare_field_name(), None, "{tool} {input}");
+        assert!(!policy.answers_bare_field(), "{tool} {input}");
+    }
+    // A null `fields` key is absent, so the bare name survives.
+    assert_eq!(
+        TaskFieldsResultPolicy::for_call(
+            "orbit.task.update",
+            &json!({"fields": null, "field": "relations"})
+        )
+        .bare_field_name(),
+        Some("relations")
+    );
 }

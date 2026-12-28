@@ -1360,6 +1360,165 @@ fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping()
         ]),
         json!({"readiness": expected_readiness}),
     );
+
+    // A bare value is keyed under the input `field` name before CLI
+    // `--fields` filtering: a mismatched single selection drops it to {}
+    // instead of mislabeling it, and a multi-field selection that names
+    // the projected field keeps it whole.
+    let with_relations = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Bare relations parent check",
+            "description": "Carries a relation for bare projection checks",
+            "complexity": "low",
+            "acceptance_criteria": ["Keep relations"],
+            "relations": [{"type": "spawned_from", "target": task_id}],
+            "model": "codex",
+        })
+        .to_string(),
+    ]);
+    let relation_task_id = with_relations["id"].as_str().unwrap().to_string();
+    let relation_expected = run_json(&["task", "show", &relation_task_id, "--json"]);
+    assert_eq!(relation_expected["relations"][0]["target"], task_id);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+
+    for (tool, input) in [
+        ("orbit.task.show", json!({"id": task_id, "field": "status"})),
+        (
+            "orbit.task.show",
+            json!({"id": task_id, "field": "readiness"}),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": task_id, "plan": "Keep projections", "field": "status"}),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": task_id, "plan": "Keep projections", "field": "readiness"}),
+        ),
+    ] {
+        let fields = if input["field"] == "status" {
+            "id"
+        } else {
+            "title"
+        };
+        assert_eq!(
+            run_json(&[
+                "tool",
+                "run",
+                tool,
+                "--input",
+                &input.to_string(),
+                "--fields",
+                fields,
+            ]),
+            json!({}),
+            "mismatched single --fields must drop the bare value: {tool} {input}"
+        );
+    }
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": "Mismatched bare add check",
+                "description": "Verify mismatched bare wrapping on add",
+                "complexity": "low",
+                "acceptance_criteria": ["Drop mismatched bare value"],
+                "model": "codex",
+                "field": "status"
+            })
+            .to_string(),
+            "--fields",
+            "id",
+        ]),
+        json!({}),
+        "mismatched single --fields on add must drop the bare value"
+    );
+
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": relation_task_id, "field": "relations"}).to_string(),
+            "--fields",
+            "relations,id",
+        ]),
+        json!({"relations": relation_expected["relations"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "readiness"}).to_string(),
+            "--fields",
+            "readiness,id",
+        ]),
+        json!({"readiness": expected["readiness"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "status"}).to_string(),
+            "--fields",
+            "status,id",
+        ]),
+        json!({"status": expected["status"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": relation_task_id, "plan": "Keep projections", "field": "relations"})
+                .to_string(),
+            "--fields",
+            "relations,id",
+        ]),
+        json!({"relations": relation_expected["relations"]}),
+    );
+    let multi_readiness = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep projections", "field": "readiness"}).to_string(),
+        "--fields",
+        "readiness,id",
+    ]);
+    assert_eq!(
+        multi_readiness["readiness"]["ready"], expected["readiness"]["ready"],
+        "{multi_readiness}"
+    );
+    assert_eq!(
+        multi_readiness["readiness"]["gaps"], expected["readiness"]["gaps"],
+        "{multi_readiness}"
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": task_id, "plan": "Keep projections", "field": "status"}).to_string(),
+            "--fields",
+            "status,id",
+        ]),
+        json!({"status": expected["status"]}),
+    );
 }
 
 #[test]
