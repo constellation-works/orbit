@@ -450,10 +450,12 @@ The other checkout callers do not need this preparation: delivery and
 step/final-recovery activities reuse managed worktrees; source inspections
 create standalone repositories and require the read-only `reviewer` profile,
 so neither backend grants source writes. Managed `proc.spawn` inherits its
-worker's Bubblewrap/Seatbelt boundary without adding Landlock. Landlock
-confinement is the separate plugin backend boundary
+worker's Bubblewrap/Seatbelt boundary without adding Landlock. On Linux,
+Landlock confinement is the separate plugin backend boundary
 (`spawn_under_linux_landlock_boundary`), which handles reads, writes, and TCP
-for brokered backends; `proc.spawn` does not use it. That boundary creates
+for all confined plugin backends, whether invoked directly or brokered.
+Brokered backends additionally pass caller read exclusions into that boundary;
+`proc.spawn` does not use it. That boundary creates
 absent concrete write-grant roots before binding them and carves out absent
 read exclusions. Brokered
 plugin admission drops a write root containing an exact/subtree caller
