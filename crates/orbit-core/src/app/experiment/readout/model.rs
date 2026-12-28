@@ -68,6 +68,8 @@ pub struct ReadoutExperiment {
     pub started_at: Option<String>,
     /// `started_at` plus `max_days`, when the date is representable.
     pub horizon_at: Option<String>,
+    /// The conclusion or abandonment event time, when the experiment ended.
+    pub terminal_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
