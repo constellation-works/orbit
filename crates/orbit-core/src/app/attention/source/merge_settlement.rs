@@ -176,7 +176,7 @@ fn next_action(
             ),
             tool: None,
             input: None,
-            command: format!("gh pr view {}", refusal.pull_request),
+            command: task::inspect_pull_request_command(refusal.pull_request),
             needs: Vec::new(),
             also: vec![
                 approve_without_also(subject, "Approve the task after verifying the merged head"),
@@ -198,7 +198,7 @@ fn next_action(
                 ),
                 tool: None,
                 input: None,
-                command: format!("gh pr view {}", refusal.pull_request),
+                command: task::inspect_pull_request_command(refusal.pull_request),
                 needs: Vec::new(),
                 also: vec![
                     approve_without_also(

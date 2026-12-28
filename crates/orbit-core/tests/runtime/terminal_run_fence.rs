@@ -138,7 +138,6 @@ case "$1 ${{2:-}}" in
   "pr list") printf '[]\n' ;;
   "pr create") printf '{pr_url}\n' ;;
   "pr view") printf '{{"number":42,"url":"{pr_url}","state":"OPEN","title":"Fixture PR","body":"body","headRefName":"orbit/test","baseRefName":"main","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"}}\n' ;;
-  "pr edit") exit 0 ;;
   *) echo "fake gh: unsupported call: $*" >&2; exit 2 ;;
 esac
 "#,

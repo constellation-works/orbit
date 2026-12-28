@@ -164,9 +164,9 @@ pub(crate) use refresh::{
     audited_delivery_refreshes, refresh_held_delivery_pull_request,
     refresh_run_delivery_pull_request,
 };
-pub(crate) use refusal::current_merge_settlement_refusal;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use refusal::{MergeSettlementRefusal, MergeSettlementRefusalCode};
+pub(crate) use refusal::{current_merge_settlement_refusal, inspect_pull_request_command};
 pub use rescued::settle_recovered_claim_merge;
 pub(crate) use waiting::{offer_completion_wait, pending_operator_merge};
 

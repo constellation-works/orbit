@@ -41,7 +41,27 @@ print(json.dumps(answer))
         exit ;;
     esac
 fi
+# The REST edits log their method: a read of the same path is not an edit.
+case "$1 ${2:-} ${4:-}" in
+    'api repos/{owner}/{repo}/pulls/42 PATCH')
+        echo "PATCH $2" >> "$forge/calls"
+        if [ -f "$forge/edit-failure" ]; then echo 'gh: Forbidden (HTTP 403)' >&2; exit 1; fi
+        [ "$3 $5 $6" = '--method --silent --raw-field' ] || exit 2
+        printf '%s' "${7#body=}" > "$forge/pr-body"
+        exit ;;
+    'api repos/{owner}/{repo}/issues/42/labels POST')
+        echo "POST $2" >> "$forge/calls"
+        if [ -f "$forge/label-failure" ]; then echo 'gh: Forbidden (HTTP 403)' >&2; exit 1; fi
+        shift 5
+        while [ "$#" -gt 0 ]; do
+            [ "$1" = --raw-field ] || exit 2
+            printf '%s\n' "${2#labels\[\]=}" >> "$forge/pr-labels"
+            shift 2
+        done
+        exit ;;
+esac
 printf '%s %s\n' "$1" "${2:-}" >> "$forge/calls"
+if [ "$1 ${2:-}" = "label create" ]; then exit; fi
 if [ -f "$forge/retry-config.json" ]; then
     if python3 "$forge/retry-gh.py" "$forge" "$@"; then exit 0; else
         code=$?
@@ -863,10 +883,6 @@ case "$1 ${2:-}" in
             echo '[]'
         fi ;;
     "pr create") create "$@" ;;
-    "pr edit")
-        [ "$4" = "--body" ] || exit 2
-        printf '%s' "$5" > "$forge/pr-body"
-        echo Edited ;;
     "pr ready")
         if [ -f "$forge/ready-failure" ]; then echo 'HTTP 403: forbidden' >&2; exit 1; fi
         rm "$forge/pr-draft"
