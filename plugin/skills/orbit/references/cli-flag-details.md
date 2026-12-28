@@ -46,6 +46,18 @@ ordinary task tool (`orbit.task.show`, `orbit.task.add`, `orbit.task.update` or 
 singular `field` alias in its tool input, the tool answers that field's bare value (a scalar, object or array). The
 runner keys that value under the input `field` name before applying `--fields`.
 
+This bare-field wrapping applies only to bare answers. On `orbit.task.show` it excludes responses that answer as
+structured objects of their own — `field: "terminal"`, `field: "delivery"`, and `snapshot: true` with a non-null
+`limit` (with a single `field`). For those, the runner does not wrap and `--fields` instead filters their top-level
+keys directly.
+
+`field: "terminal"` answers keyed as `{"terminal": ...}`. `field: "delivery"` answers with the delivery observation
+object, so `--fields run_id,delivery_status` selects those keys directly rather than wrapping under `"delivery"`.
+
+`snapshot: true` with a non-null `limit` and a single `field` (`field: "revision"`, `limit: 1`) answers
+`{"value": ..., "note": "limit was ignored for snapshot: true"}` (or adds `note` to an object field), so
+`--fields value,note` selects those keys directly. `limit: null` is treated as absent here and still wraps.
+
 A selection naming that field, alone or in a multi-key list, returns the value whole as a keyed object
 (`field: "status"` with `--fields status,id` returns `{"status": ...}`); a selection not naming it returns `{}`
 (`field: "status"` with `--fields id`); and with no `--fields` the bare value passes through unchanged. The value is
