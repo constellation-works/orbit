@@ -150,7 +150,7 @@ impl WaitBudget {
 
     /// Sleep one poll interval, capped by what remains.
     pub(in crate::executor::automation::vcs::delivery::complete) fn sleep_poll(&mut self) {
-        self.sleep_unless_changed(None);
+        self.sleep_unless_changed(None, None);
     }
 
     /// Sleep until the next poll, capped by what remains: longer each time
@@ -158,10 +158,13 @@ impl WaitBudget {
     pub(in crate::executor::automation::vcs::delivery::complete) fn sleep_unless_changed(
         &mut self,
         seen: Option<&PendingPollObservation>,
+        limit_ms: Option<u64>,
     ) {
         let remaining_ms = self.remaining_seconds().saturating_mul(1000);
-        let seconds = self.cadence.sleep_ms(remaining_ms, seen) / 1000;
-        self.sleep(seconds);
+        let remaining_ms = limit_ms.map_or(remaining_ms, |limit| remaining_ms.min(limit));
+        let millis = self.cadence.sleep_ms(remaining_ms, seen);
+        sleep(Duration::from_millis(millis));
+        self.waited_seconds = self.waited_seconds.saturating_add(millis / 1000);
     }
 }
 
