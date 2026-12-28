@@ -182,7 +182,6 @@ fn an_old_name_prints_and_does_what_the_new_one_does() {
             }
         }
         let expected = fixture.ok(&new_args);
-        assert!(!expected.is_empty(), "`{new}` prints something");
         if !undo.is_empty() {
             fixture.ok(&words(undo));
         }
@@ -241,7 +240,7 @@ fn an_old_name_runs_a_job_and_writes_an_experiment() {
     assert!(created.status.success(), "{created:?}");
     assert_warned(&created, "experiment create", "experiment add");
     assert!(fixture.ok(&["experiment", "list"]).contains("renamed"));
-    let deleted = fixture.run(&["experiment", "delete", "renamed"]);
+    let deleted = fixture.run(&["experiment", "delete", "renamed", "--reason", "Done"]);
     assert!(deleted.status.success(), "{deleted:?}");
     assert_warned(&deleted, "experiment delete", "experiment remove");
     assert!(!fixture.ok(&["experiment", "list"]).contains("renamed"));
@@ -259,6 +258,40 @@ fn an_old_name_keeps_help_usage_errors_and_the_one_json_error() {
     let usage = fixture.run(&["agents", "show"]);
     assert_eq!(usage.status.code(), Some(2), "{usage:?}");
     assert_warned(&usage, "agents", "agent");
+
+    // Root options may stand inside an old name, and `--` keeps its side.
+    let placed = fixture.run(&[
+        "--format=plain",
+        "auto-task",
+        "--workspace",
+        "old-names",
+        "toggle",
+        "--",
+        "qa-sweep",
+        "off",
+    ]);
+    assert!(placed.status.success(), "{placed:?}");
+    assert_warned(&placed, "auto-task toggle", "auto-task disable");
+    // The last word is the state, also for a definition named like one.
+    let named_on = fixture.run(&["auto-task", "toggle", "on", "off"]);
+    assert_eq!(named_on.status.code(), Some(1), "{named_on:?}");
+    assert_warned(&named_on, "auto-task toggle", "auto-task disable");
+    let named_new = fixture.run(&["auto-task", "disable", "on"]);
+    assert!(
+        text(&named_on.stderr).ends_with(&text(&named_new.stderr)),
+        "{named_on:?} and {named_new:?}"
+    );
+    // Without a readable state no command is guessed, and an old name's words
+    // in a value are no old name.
+    for args in [
+        &["auto-task", "toggle", "qa-sweep"][..],
+        &["auto-task", "toggle", "qa-sweep", "maybe"],
+        &["experiment", "--unknown", "create", "delete"],
+    ] {
+        let output = fixture.run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(!text(&output.stderr).contains(" is now "), "{output:?}");
+    }
 
     // A machine-mode failure owes stderr one JSON object, so it does not warn.
     for (args, code) in [

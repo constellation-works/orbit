@@ -85,9 +85,8 @@ pub trait Tool: Send + Sync {
         None
     }
     /// The command line that reaches the same operation, without its
-    /// arguments (`orbit task update`). `input` decides between commands that
-    /// share the operation. `None` for a tool or an input with no command.
-    fn cli_spelling(&self, _input: &Value) -> Option<String> {
+    /// arguments (`orbit task update`). `None` for a tool with no command.
+    fn cli_spelling(&self) -> Option<String> {
         None
     }
     /// Execute with an additional surface check before dispatch. Tools that

@@ -85,7 +85,7 @@ mod state;
 mod toggle;
 
 use orbit_common::OrbitError;
-use orbit_common::governance::auto_task::{AutoTaskVerb, toggle_command};
+use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_types::workflow::AutoTaskSchedule;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -323,7 +323,11 @@ impl App for AutoTaskApp {
                 let operation = Operation::of(*verb, &input.fields).without_tool_row();
                 match verb {
                     AutoTaskVerb::Toggle => {
-                        operation.subcommand(toggle_command(&input.fields).unwrap_or("toggle"))
+                        operation.subcommand(match input.fields["state"].as_str() {
+                            Some("on") => "enable",
+                            Some("off") => "disable",
+                            _ => "toggle",
+                        })
                     }
                     _ => operation,
                 }

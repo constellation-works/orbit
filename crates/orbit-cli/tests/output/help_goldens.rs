@@ -733,7 +733,7 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
             &[
                 (
                     "Definitions",
-                    &["add", "update", "toggle", "delete", "restore"],
+                    &["add", "update", "enable", "disable", "remove", "restore"],
                 ),
                 ("Inspect", &["list", "show"]),
                 ("Operate", &["mint", "recover", "reset"]),

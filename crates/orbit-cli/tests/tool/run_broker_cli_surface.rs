@@ -741,8 +741,6 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
 
     // Cross-check against the live builtin registry so no newly added CLI-mounted
     // mutating noun or operation can escape this walk.
-    // The input that names a command for the one tool two commands share.
-    let toggled = serde_json::json!({"state": "on"});
     let walked_tools: BTreeSet<&str> = commands.iter().map(|entry| entry.tool_name).collect();
     for schema in registry.all_schemas() {
         let operations: Vec<String> = match tool_family(&schema.name) {
@@ -755,7 +753,7 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
         };
         for op in operations {
             if registry.execution_kind(&op) == Some(ToolExecutionKind::Mutating)
-                && registry.cli_spelling(&op, &toggled).is_some()
+                && registry.cli_spelling(&op).is_some()
             {
                 assert!(
                     walked_tools.contains(op.as_str()),

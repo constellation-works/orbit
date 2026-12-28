@@ -1950,7 +1950,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
             .split_whitespace()
             .collect();
         let mut command = fixture.command(&args);
-        if args.get(1) == Some(&"delete") {
+        if args.get(1) == Some(&"remove") {
             command.env("ORBIT_OPERATOR", "1");
         }
         command.assert().success();

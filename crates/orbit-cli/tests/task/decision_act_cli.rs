@@ -20,8 +20,10 @@ const LABEL: &str = "Keep the design";
 const TERMINAL_ATTACK_PAYLOAD: &str =
     "prefix\x1b[1A\x1b[2K\x1b]0;spoof\x07\x7f\u{009b}2K\u{202e}ekaf\u{200b}suffix";
 
-/// Give the fixture a human crew, a task it holds and a task to act on.
-fn holder_and_target(fixture: &Fixture) -> (String, String) {
+/// A fixture with a human crew, one task to act on, and an open request
+/// whose recommended option rejects that task. Returns the holder, target and
+/// request.
+fn raised_act_request(fixture: &Fixture) -> (String, String, String) {
     let shown = fixture.json(&["workspace", "show", "--format", "json"]);
     let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
     let config_path = workspace_root.join("config.toml");
@@ -31,39 +33,35 @@ fn holder_and_target(fixture: &Fixture) -> (String, String) {
         std::fs::write(&config_path, config).unwrap();
     }
 
-    let _authority = orbit_common::test_env::unset(
-        orbit_common::test_env::INHERITED_AUTHORITY_ENV
-            .iter()
-            .copied(),
-    );
-    let runtime = orbit_core::runtime::with_actor(
-        orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
-        ActorIdentity::human("decision-fixture"),
-    );
-    let add = |title: &str, crew: Option<&str>| {
-        task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: title.into(),
-                crew: crew.map(str::to_string),
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
+    let (holder, target) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        let add = |title: &str, crew: Option<&str>| {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
+                    title: title.into(),
+                    crew: crew.map(str::to_string),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
+        };
+        (
+            add("Withdraw the design", Some("dk")),
+            add("Design part one", None),
         )
-        .unwrap()
-        .id
-        .to_string()
     };
-    (
-        add("Withdraw the design", Some("dk")),
-        add("Design part one", None),
-    )
-}
-
-/// An open request whose recommended option rejects a task. Returns the
-/// holder, target and request.
-fn raised_act_request(fixture: &Fixture) -> (String, String, String) {
-    let (holder, target) = holder_and_target(fixture);
     let input = serde_json::json!({
         "action": "raise",
         "model": "codex",
@@ -236,46 +234,6 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
     for words in [LABEL, "Nothing is lost.", "The expectations proposal"] {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
-}
-
-/// Two commands make the one toggle call, so the card names the one its
-/// `state` selects.
-#[test]
-fn a_toggle_card_names_the_enable_or_disable_command() {
-    if crate::isolated_test::run_in_child(
-        "decision_act_cli::a_toggle_card_names_the_enable_or_disable_command",
-    ) {
-        return;
-    }
-    let fixture = Fixture::new();
-    let (holder, _target) = holder_and_target(&fixture);
-    let toggle = |state: &str| {
-        serde_json::json!([{
-            "kind": "orbit", "tool": "orbit.auto_task.toggle",
-            "input": {"name": "qa-sweep", "state": state}, "reason": "Asked for.",
-        }])
-    };
-    let input = serde_json::json!({
-        "action": "raise",
-        "model": "codex",
-        "task_id": holder,
-        "question": "Run the QA sweep?",
-        "options": [
-            {"label": "Run it", "consequence": "It files tasks.", "recommended": true,
-             "acts": toggle("on")},
-            {"label": "Stop it", "consequence": "It files nothing.", "acts": toggle("off")},
-        ],
-    })
-    .to_string();
-    let raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &input]);
-    let shown = fixture.json(&["decision", "show", raised["id"].as_str().unwrap(), "--json"]);
-    let command = |answer: usize| {
-        shown
-            .pointer(&format!("/answers/{answer}/acts/0/card/command"))
-            .and_then(serde_json::Value::as_str)
-    };
-    assert_eq!(command(0), Some("orbit auto-task enable"), "{shown}");
-    assert_eq!(command(1), Some("orbit auto-task disable"), "{shown}");
 }
 
 #[test]
