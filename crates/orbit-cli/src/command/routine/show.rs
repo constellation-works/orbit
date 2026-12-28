@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 
 use crate::command::clock::tick;
-use crate::command::{CommandOut, Payload};
+use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::timestamp::short_utc_str;
 
 const RECENT_FIRE_LIMIT: usize = 10;
@@ -284,7 +284,7 @@ impl RoutineShowArgs {
                 );
             }
         }
-        Ok(Payload::detail(doc, out).into())
+        Ok(Payload::blocks(doc, vec![Block::prose(out)]).into())
     }
 }
 
@@ -313,7 +313,7 @@ fn inactive_detail(report: &RoutineStatusReport, routine: &RetiredRoutine) -> Pa
         routine.job,
         routine.reason
     );
-    Payload::detail(doc, out)
+    Payload::blocks(doc, vec![Block::prose(out)])
 }
 
 fn owner_only_detail(report: &RoutineStatusReport, owned: &OwnerOnlyRoutine) -> Payload {
@@ -343,5 +343,5 @@ fn owner_only_detail(report: &RoutineStatusReport, owned: &OwnerOnlyRoutine) -> 
         target,
         owned.reason
     );
-    Payload::detail(doc, out)
+    Payload::blocks(doc, vec![Block::prose(out)])
 }

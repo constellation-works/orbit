@@ -86,6 +86,169 @@ fn task_description_keeps_fitting_tokens_and_wide_graphemes() {
     }
 }
 
+/// Every word of `piped` appears in `wrapped`, in order. Only a word too long
+/// for its line, such as a deep temporary path, may be split across lines.
+fn assert_words_preserved(wrapped: &str, piped: &str, limit: usize, command: &str) {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut pieces = wrapped.lines().flat_map(|line| {
+        let indent = line.width() - line.trim_start().width();
+        line.split_whitespace().map(move |piece| (indent, piece))
+    });
+    for word in piped.split_whitespace() {
+        let mut shown = String::new();
+        while shown.len() < word.len() {
+            let (indent, piece) = pieces
+                .next()
+                .unwrap_or_else(|| panic!("{command} at {limit} columns dropped {word:?}"));
+            assert!(
+                shown.is_empty() || indent + word.width() > limit,
+                "{command} at {limit} columns split {word:?}, which fits a line"
+            );
+            shown.push_str(piece);
+        }
+        assert_eq!(
+            shown, word,
+            "{command} at {limit} columns must preserve every word"
+        );
+    }
+    assert_eq!(
+        pieces.next(),
+        None,
+        "{command} at {limit} columns added words"
+    );
+}
+
+/// Routine and auto-task details wrap their prose on a terminal. Pipes,
+/// `--format plain` and `--json` retain their unwrapped output.
+#[test]
+fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes() {
+    use std::fs;
+    use unicode_width::UnicodeWidthStr;
+
+    let workspace = diagnostic_workspace("routine-auto-task-show-prose");
+    let description = concat!(
+        "Routine descriptions wrap at the terminal width and keep each continuation ",
+        "aligned beneath the value after its label. ",
+    )
+    .repeat(4);
+    workspace.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "prose-test-host",
+            "--task-prefix",
+            "PT",
+        ],
+        "initialize host root for routine show",
+    );
+    let routines = workspace.work.join(".orbit/routines");
+    fs::create_dir_all(&routines).expect("create workspace routines directory");
+    fs::write(
+        routines.join("prose-wrap.yaml"),
+        format!(
+            "schemaVersion: 1\nname: prose-wrap\ndescription: {description:?}\nenabled: false\ntrigger:\n  cron: '0 4 * * *'\ntarget: job:store_gc_pipeline\n"
+        ),
+    )
+    .expect("write routine fixture");
+
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+    for args in [
+        ["routine", "show", "prose-wrap"],
+        ["auto-task", "show", "code-review"],
+    ] {
+        let piped = workspace.run(&args, "piped detail");
+        let plain_args = [args.as_slice(), &["--format", "plain"][..]].concat();
+        let plain = workspace.run(&plain_args, "plain detail");
+        assert_eq!(
+            plain.stdout,
+            piped.stdout,
+            "{} plain stdout",
+            args.join(" ")
+        );
+        assert_eq!(
+            plain.stderr,
+            piped.stderr,
+            "{} plain stderr",
+            args.join(" ")
+        );
+
+        let json_args = [args.as_slice(), &["--json"][..]].concat();
+        let json = workspace.run(&json_args, "JSON detail");
+        for width in ["60", "80", "120"] {
+            let terminal = run_cli_on_terminal_at_width(&workspace, &args, width);
+            let raw = String::from_utf8(terminal.stdout).expect("terminal output is UTF-8");
+            let output = ansi.replace_all(&raw, "").replace("\r\n", "\n");
+            let limit = width.parse::<usize>().expect("terminal width");
+            let lines: Vec<_> = output.lines().collect();
+            for line in &lines {
+                assert!(
+                    line.width() <= limit,
+                    "{} at {width} columns overflows: {line:?}",
+                    args.join(" ")
+                );
+            }
+
+            let piped_text = String::from_utf8_lossy(&piped.stdout);
+            assert_words_preserved(&output, &piped_text, limit, &args.join(" "));
+
+            if args[0] == "routine" {
+                let start = lines
+                    .iter()
+                    .position(|line| line.starts_with("Description: "))
+                    .expect("routine description line");
+                assert!(
+                    lines[start + 1].starts_with(&" ".repeat("Description: ".len())),
+                    "routine description continuation at {width}: {:?}",
+                    lines[start + 1]
+                );
+            } else if limit <= 80 {
+                let start = lines
+                    .iter()
+                    .position(|line| line.starts_with("  Steady whole-tree code review"))
+                    .expect("auto-task description line");
+                assert!(
+                    lines[start + 1].starts_with("  "),
+                    "auto-task description continuation at {width}: {:?}",
+                    lines[start + 1]
+                );
+                if limit == 60 {
+                    let skip_label = "  skip_if_unchanged: ";
+                    let skip = lines
+                        .iter()
+                        .position(|line| line.starts_with(skip_label))
+                        .expect("skip_if_unchanged line");
+                    assert!(
+                        lines[skip + 1].starts_with(&" ".repeat(skip_label.len())),
+                        "skip_if_unchanged continuation at {width}: {:?}",
+                        lines[skip + 1]
+                    );
+                }
+            }
+
+            let terminal_plain = run_cli_on_terminal_at_width(&workspace, &plain_args, width);
+            assert_eq!(
+                String::from_utf8(terminal_plain.stdout)
+                    .expect("plain terminal output is UTF-8")
+                    .replace("\r\n", "\n")
+                    .as_bytes(),
+                piped.stdout
+            );
+            assert_eq!(terminal_plain.stderr, piped.stderr);
+            let terminal_json = run_cli_on_terminal_at_width(&workspace, &json_args, width);
+            assert_eq!(
+                String::from_utf8(terminal_json.stdout)
+                    .expect("JSON terminal output is UTF-8")
+                    .replace("\r\n", "\n")
+                    .as_bytes(),
+                json.stdout
+            );
+            assert_eq!(terminal_json.stderr, json.stderr);
+        }
+    }
+}
+
 #[test]
 fn diagnostic_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
     let workspace = diagnostic_workspace("diagnostic-prose");
