@@ -72,6 +72,13 @@ pub(in crate::executor::automation::vcs) fn failed_handoff_operation_id(
     format!("pr-handoff-failed:{batch_id}:{}", phase.label())
 }
 
+/// Idempotency key for one executing attempt's local GraphQL PR lookup
+/// quota refusal comment, distinct from generic lookup failures so an earlier
+/// lookup error cannot suppress the refusal and its reset.
+fn pr_lookup_quota_operation_id(run_id: &str, phase: FailedHandoffPhase) -> String {
+    format!("pr-handoff-failed:{run_id}:{}:graphql-quota", phase.label())
+}
+
 /// Whether a once-per-key comment carrying `operation_id` is already on the
 /// task. The typed receipt is authoritative; the text form is only the
 /// legacy fallback below.
@@ -319,9 +326,11 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
     phase: FailedHandoffPhase,
     error: &OrbitError,
 ) -> Result<(), OrbitError> {
-    if let Some(executing_run_id) = input_string_field(input, "run_id") {
-        ensure_executing_run_not_terminal(host, &executing_run_id, "record_failed_handoff")?;
+    let executing_run_id = input_string_field(input, "run_id");
+    if let Some(executing_run_id) = executing_run_id.as_deref() {
+        ensure_executing_run_not_terminal(host, executing_run_id, "record_failed_handoff")?;
     }
+    let lookup_run_id = executing_run_id.as_deref().unwrap_or(&context.batch_id);
     let header = format!(
         "pr handoff failed [run={}] [phase={}]",
         context.batch_id,
@@ -376,12 +385,10 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             .map(quota_reset_text)
         {
             Some(reset) => format!(
-                "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {} --json` for the step and job outcome.",
-                context.batch_id
+                "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
             ),
             None => format!(
-                "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {} --json` for the step and job outcome.",
-                context.batch_id
+                "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {lookup_run_id} --json` for the step and job outcome."
             ),
         }
     } else {
@@ -399,6 +406,10 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
     let (operation_id, legacy_prefix) = match repair.as_deref().and_then(review_repair_comment_key)
     {
         Some((key, prefix)) => (key, prefix),
+        None if local_graphql_pr_list_quota.is_some() => (
+            pr_lookup_quota_operation_id(lookup_run_id, phase),
+            message.clone(),
+        ),
         None => (
             failed_handoff_operation_id(&context.batch_id, phase),
             header.clone(),
