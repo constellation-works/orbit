@@ -43,7 +43,7 @@ the same flag.
 | `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit`. `teardown --confirm` removes all Orbit artifacts from it. |
 | `orbit host list` \| `show <host>` \| `add <ssh-target>` \| `rename <host> <new-name>` \| `remove <host>` | Register, inspect, rename, and remove [remote Orbit hosts](/how-to/multi-host/). |
 | `orbit host offline --reason <REASON> [--until <TIMESTAMP>] <HOST>` \| `online <HOST>` | [Acknowledge planned downtime](/how-to/multi-host/#acknowledge-planned-downtime) while keeping a host registered, or mark it online again. |
-| `orbit plugin list\|show\|doctor` \| `validate <dir>` | [Inspect plugins](/how-to/plugins/) or check a plugin source without installing it. |
+| `orbit plugin list\|show <name>\|doctor` \| `validate <dir>` | [Inspect plugins](/how-to/plugins/) or check a plugin source without installing it. |
 | `orbit plugin add <source>` \| `scaffold <namespace>` \| `migrate <binary>` | [Install a plugin](/how-to/plugins/), generate a starter, or convert v1 tool sidecars ([manifest reference](/reference/plugin-manifest/)). |
 | `orbit plugin test <dir>` \| `sync` \| `upgrade\|enable\|disable\|remove <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, disable, or uninstall a plugin. |
 | `orbit plugin secret list <plugin>` \| `set\|rm <plugin> <name>` | Manage a plugin's [declared secrets](/how-to/plugins/#set-secrets); values are never shown. |
