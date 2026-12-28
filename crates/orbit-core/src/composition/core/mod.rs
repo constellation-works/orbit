@@ -18,10 +18,22 @@ enum Layers {
     Lazy(Box<Workspace>),
 }
 
+/// The same workspace layers with the actor replaced by `human:<user>`,
+/// populated lazily when an operator session on an `unidentified` server uses
+/// a layer.
+struct Named {
+    actor: ActorIdentity,
+    base: Base,
+    stored: OnceCell<Stored>,
+    host: OnceCell<Host>,
+    run: OnceCell<Run>,
+}
+
 struct Workspace {
     run: OnceCell<Run>,
     host: OnceCell<Host>,
     stored: OnceCell<Stored>,
+    named: OnceCell<Named>,
     opening: Opening,
 }
 
@@ -47,6 +59,50 @@ impl Workspace {
         self.run
             .get_or_try_init(|| Ok(Run::new(self.host_over(stored)?.clone())))
     }
+
+    fn named(&self) -> Option<&Named> {
+        if let Some(named) = self.named.get() {
+            return Some(named);
+        }
+        let actor = operator_actor(&self.opening.base)?;
+        Some(self.named.get_or_init(|| {
+            let base = self.opening.base.clone().with_actor(actor.clone());
+            Named {
+                actor,
+                base,
+                stored: OnceCell::new(),
+                host: OnceCell::new(),
+                run: OnceCell::new(),
+            }
+        }))
+    }
+
+    fn named_stored<'a>(&self, named: &'a Named) -> Result<&'a Stored, OrbitError> {
+        named.stored.get_or_try_init(|| {
+            Ok(self
+                .stored()?
+                .clone()
+                .map_base(|base| base.with_actor(named.actor.clone())))
+        })
+    }
+
+    fn named_host<'a>(&self, named: &'a Named) -> Result<&'a Host, OrbitError> {
+        named.host.get_or_try_init(|| {
+            Ok(self
+                .host_over(self.stored()?)?
+                .clone()
+                .map_stored(|stored| stored.map_base(|base| base.with_actor(named.actor.clone()))))
+        })
+    }
+
+    fn named_run<'a>(&self, named: &'a Named) -> Result<&'a Run, OrbitError> {
+        named.run.get_or_try_init(|| {
+            Ok(with_actor(
+                self.run_over(self.stored()?)?.clone(),
+                named.actor.clone(),
+            ))
+        })
+    }
 }
 
 /// One workspace and the caller the command boundary admits and audits.
@@ -54,6 +110,10 @@ impl Workspace {
 pub struct Core {
     layers: Arc<Layers>,
     caller: Caller,
+    /// When `true` on a lazy workspace whose actor is `unidentified`, each
+    /// layer accessor substitutes `human:<user>` lazily so deriving a
+    /// request handle opens nothing.
+    name_operator: bool,
 }
 
 impl Core {
@@ -63,9 +123,11 @@ impl Core {
                 run: OnceCell::new(),
                 host: OnceCell::new(),
                 stored: OnceCell::new(),
+                named: OnceCell::new(),
                 opening,
             }))),
             caller,
+            name_operator: false,
         }
     }
 
@@ -73,34 +135,54 @@ impl Core {
         Self {
             layers: Arc::new(Layers::Ready(runtime)),
             caller: Caller::Tool,
+            name_operator: false,
         }
     }
 
     pub(crate) fn base(&self) -> &Base {
         match self.layers.as_ref() {
             Layers::Ready(run) => run.base(),
-            Layers::Lazy(workspace) => &workspace.opening.base,
+            Layers::Lazy(workspace) => self
+                .name_operator
+                .then(|| workspace.named())
+                .flatten()
+                .map_or(&workspace.opening.base, |named| &named.base),
         }
     }
 
     pub(crate) fn stored(&self) -> Result<&Stored, OrbitError> {
         match self.layers.as_ref() {
             Layers::Ready(run) => Ok(run.stored()),
-            Layers::Lazy(workspace) => workspace.stored(),
+            Layers::Lazy(workspace) => {
+                match self.name_operator.then(|| workspace.named()).flatten() {
+                    Some(named) => workspace.named_stored(named),
+                    None => workspace.stored(),
+                }
+            }
         }
     }
 
     pub(crate) fn host(&self) -> Result<&Host, OrbitError> {
         match self.layers.as_ref() {
             Layers::Ready(run) => Ok(run.host()),
-            Layers::Lazy(workspace) => workspace.host_over(workspace.stored()?),
+            Layers::Lazy(workspace) => {
+                match self.name_operator.then(|| workspace.named()).flatten() {
+                    Some(named) => workspace.named_host(named),
+                    None => workspace.host_over(workspace.stored()?),
+                }
+            }
         }
     }
 
     pub(crate) fn run(&self) -> Result<&Run, OrbitError> {
         match self.layers.as_ref() {
             Layers::Ready(run) => Ok(run),
-            Layers::Lazy(workspace) => workspace.run_over(workspace.stored()?),
+            Layers::Lazy(workspace) => {
+                match self.name_operator.then(|| workspace.named()).flatten() {
+                    Some(named) => workspace.named_run(named),
+                    None => workspace.run_over(workspace.stored()?),
+                }
+            }
         }
     }
 
@@ -113,6 +195,7 @@ pub fn core_for_command(runtime: Run) -> Core {
     Core {
         layers: Arc::new(Layers::Ready(runtime)),
         caller: Caller::CommandLine,
+        name_operator: false,
     }
 }
 
@@ -131,30 +214,54 @@ pub fn core_for_request(workspace: &Core, session: Session) -> Core {
     for_session(workspace.layers.clone(), session)
 }
 
-/// A dashboard server started without a terminal names nobody, yet a press on
-/// it over an operator session is the operator's own. Name it here, so every
-/// write the request makes records the same person. The session alone grants
-/// authority; the name adds none.
-fn for_session(layers: Arc<Layers>, session: Session) -> Core {
-    let core = Core {
-        layers,
-        caller: Caller::Session(session),
-    };
-    if !core.caller.is_dashboard_operator() || !core.base().actor().is_unidentified() {
-        return core;
+fn operator_actor(base: &Base) -> Option<ActorIdentity> {
+    if !base.actor().is_unidentified() {
+        return None;
     }
     // `unidentified` always carries an OS user: a process without one resolves
     // to `unknown` and names nobody here either.
-    let Some(user) = core.base().actor().os_user() else {
-        return core;
-    };
-    let person = ActorIdentity::human(format!("human:{user}"));
-    // A workspace that does not open reports that where the request uses it.
-    let Ok(run) = core.run() else { return core };
-    let named = with_actor(run.clone(), person);
-    Core {
-        layers: Arc::new(Layers::Ready(named)),
-        caller: core.caller,
+    let user = base.actor().os_user()?;
+    Some(ActorIdentity::human(format!("human:{user}")))
+}
+
+/// A dashboard server started without a terminal names nobody, yet a press on
+/// it over an operator session is the operator's own. Name it here, so every
+/// write the request makes records the same person. A lazily opened workspace
+/// records that choice without opening any layer; each layer substitutes the
+/// name on first use. The session alone grants authority; the name adds none.
+fn for_session(layers: Arc<Layers>, session: Session) -> Core {
+    let caller = Caller::Session(session);
+    if !caller.is_dashboard_operator() {
+        return Core {
+            layers,
+            caller,
+            name_operator: false,
+        };
+    }
+    match layers.as_ref() {
+        Layers::Ready(run) => {
+            let Some(person) = operator_actor(run.base()) else {
+                return Core {
+                    layers,
+                    caller,
+                    name_operator: false,
+                };
+            };
+            Core {
+                layers: Arc::new(Layers::Ready(with_actor(run.clone(), person))),
+                caller,
+                name_operator: false,
+            }
+        }
+        Layers::Lazy(workspace) => {
+            let name_operator = workspace.opening.base.actor().is_unidentified()
+                && workspace.opening.base.actor().os_user().is_some();
+            Core {
+                layers,
+                caller,
+                name_operator,
+            }
+        }
     }
 }
 

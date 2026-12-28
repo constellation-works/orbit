@@ -33,7 +33,9 @@ const PIPELINE_WORKER_BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_millis
 impl RegisteredRuntimeFactory {
     /// The handle a server passes to an app's `exec` for one request, derived
     /// from the `Core` it keeps for the request's workspace and the session
-    /// the request arrived on. Opens nothing.
+    /// the request arrived on. Opens nothing: for an operator session on an
+    /// `unidentified` server with an OS user, the `human:<user>` actor is
+    /// substituted lazily when a layer is first accessed.
     pub fn core_for_request(
         workspace: &orbit_core::Core,
         session: orbit_core::app::Session,
