@@ -12,6 +12,7 @@ use orbit_core::adapter::command::{
     ToolCommandCall, ToolEntryPoint,
     execute_tool_command_dispatch_with_session_context_and_env as dispatch,
 };
+use orbit_core::app::run::escalation_triage_eligibility_json;
 use orbit_core::app::task::{
     self, DashboardAction, DashboardWrite, TaskAddParams, TaskUpdateInput,
 };
@@ -23,7 +24,8 @@ use orbit_core::test_support::{
 };
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
-    ArtifactWriter, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+    ArtifactWriter, PilotAdmissionVerdict, Task, TaskComment, TaskDecision, TaskHistoryEntry,
+    TaskStatus,
 };
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use orbit_types::workflow::{OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed};
@@ -943,6 +945,83 @@ fn every_caller_makes_an_ordinary_edit() {
     }
 }
 
+/// Words a process can give as its name that name no person. A decision or a
+/// post-deploy result written under one would be dropped by every reader, so
+/// the write is refused with the way to give a name, and nothing is stored
+/// [ORB-42808].
+fn an_operator_without_a_name_is_refused_a_record_no_reader_accepts() {
+    const RECORDS: [&str; 5] = [
+        "sign off a stable-tier break",
+        "answer an operator-validation hold",
+        "rescope an operator-validation hold",
+        "approve a duplicate anyway",
+        "record a post-deploy result",
+    ];
+    let fixture = Fixture::new();
+    let effects = EFFECTS
+        .iter()
+        .filter(|effect| RECORDS.contains(&effect.name));
+    assert_eq!(effects.clone().count(), RECORDS.len());
+    for effect in effects {
+        for name in ["unidentified", "unknown"] {
+            let id = (effect.task)(&fixture);
+            let before = fixture.read(&id);
+            let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+            let comments = task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
+            let mut fields = (effect.fields)(&fixture);
+            fields["id"] = json!(id);
+
+            let server = fixture.process(&[OPERATOR, ("ORBIT_ACTOR", name)]);
+            let answer = command(server, effect.tool, fields);
+
+            let case = format!("{}, {name}", effect.name);
+            let refused = answer.expect_err(&case);
+            assert!(refused.contains("ORBIT_ACTOR"), "{case}: {refused}");
+            assert_eq!(
+                fixture.read(&id).acceptance_criteria,
+                before.acceptance_criteria,
+                "{case}"
+            );
+            let after = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+            assert_eq!(after.len(), history.len(), "{case}: {after:?}");
+            let after = task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
+            assert_eq!(after.len(), comments.len(), "{case}: {after:?}");
+        }
+    }
+}
+
+/// A decision an earlier build stored under a label that names no person does
+/// not release the hold, so it does not end pilot-warning triage either
+/// [ORB-42808].
+fn a_decision_by_nobody_named_leaves_the_hold_with_triage() {
+    let fixture = Fixture::new();
+    let id = fixture.task(TaskStatus::Proposed);
+    fixture.assess(
+        &id,
+        json!({"surface_warnings": ["The change would break a public option."]}),
+    );
+    let decision = TaskDecision::PilotAdmission {
+        operation_id: "a".repeat(64),
+        verdict: PilotAdmissionVerdict::ApproveAnyway,
+        hold: None,
+    };
+    let entry = TaskHistoryEntry::new(Utc::now(), "unidentified", "pilot_admission_decided")
+        .with_decision(Some(decision));
+    fixture.automation(
+        &id,
+        TaskAutomationUpdate {
+            append_history: vec![entry],
+            ..Default::default()
+        },
+    );
+
+    let row = task::get_task_row(fixture.runtime.stored(), &id).unwrap();
+    let triage = escalation_triage_eligibility_json(&fixture.runtime, &row)
+        .unwrap()
+        .expect("a proposed task with a held warning has a triage readout");
+    assert_ne!(triage["reason"], json!("operator_decided"), "{triage}");
+}
+
 /// A tag listed in `workflow.approval_hold_tags` holds a proposal for a
 /// person, so nobody else takes it off, whether the write only changes tags or
 /// also starts the task. Adding one stays open, and neither a task past
@@ -1041,4 +1120,6 @@ scenario_table!(
     a_forced_archive_needs_an_operator,
     the_commands_options_are_taken_only_from_the_command,
     a_forced_status_and_a_discarded_candidate_need_an_operator,
+    a_decision_by_nobody_named_leaves_the_hold_with_triage,
+    an_operator_without_a_name_is_refused_a_record_no_reader_accepts,
 );
