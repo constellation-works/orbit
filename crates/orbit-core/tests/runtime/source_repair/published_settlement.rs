@@ -14,6 +14,7 @@ use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, Final
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
 };
@@ -282,6 +283,7 @@ fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
         let case = format!("released={released} held={held}");
         let f = requeued_publisher_after(|f| {
             if released {
+                record_one_pushed_branch(f);
                 std::fs::write(f.repo.join("stale.txt"), "not in the candidate\n").unwrap();
                 orbit_core::test_support::EngineHost::new(&f.runtime)
                     .widen_task_context_files(
@@ -314,6 +316,62 @@ fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
     }
 }
 
+/// The same undo must not carry a change of what the task delivers past the
+/// record: another tag written with the hold, or a new description.
+fn a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold() {
+    for changed in ["tag", "description"] {
+        let f = requeued_publisher();
+        hold_from_drains_with(&f, (changed == "tag").then_some("security"));
+        if changed == "description" {
+            orbit_core::adapter::tool_execution::run_tool(
+                &f.runtime,
+                "orbit.task.update",
+                json!({"id": f.task, "description": "Deliver something else."}),
+            )
+            .unwrap();
+        }
+        let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+        let error = task::settle_externally_merged_task(&runtime, &f.task)
+            .expect_err(changed)
+            .to_string();
+        assert!(
+            error.contains("no delivery pull request recorded"),
+            "{changed}: {error}"
+        );
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Backlog,
+            "{changed}"
+        );
+    }
+}
+
+/// A resumed delivery pushes the branch its first run opened. The shared
+/// fixture names another branch in the first run, which no pull request shows.
+fn record_one_pushed_branch(f: &Fixture) {
+    let runs = f
+        .runtime
+        .stored()
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(f.task.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    for run in runs.iter().filter(|run| run.run_id != f.source.run_id) {
+        let Some(mut state) =
+            orbit_core::app::run::read_run_state(f.runtime.stored(), &run.run_id).unwrap()
+        else {
+            continue;
+        };
+        if state.pipeline["push"]["branch"].is_string() {
+            state.pipeline["push"]["branch"] = json!(f.branch);
+            orbit_core::app::run::write_run_state(f.runtime.stored(), &run.run_id, &state).unwrap();
+        }
+    }
+}
+
 /// The admission pass that takes a recovery-added selector off the task once
 /// the published candidate does not need it.
 fn release_recovery_context(f: &Fixture) {
@@ -339,7 +397,12 @@ fn release_recovery_context(f: &Fixture) {
 }
 
 fn hold_from_drains(f: &Fixture) {
+    hold_from_drains_with(f, None);
+}
+
+fn hold_from_drains_with(f: &Fixture, extra_tag: Option<&str>) {
     let mut tags = task::get_task(f.runtime.stored(), &f.task).unwrap().tags;
+    tags.extend(extra_tag.map(str::to_string));
     tags.push(orbit_types::task::NO_DRAIN_TAG.into());
     orbit_core::adapter::tool_execution::run_tool(
         &f.runtime,
@@ -715,4 +778,5 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_settlement_after_system_changes,
     a_requeued_publication_settles_after_its_context_is_released_or_held,
+    a_requeued_publication_changed_in_meaning_stays_unsettled_through_a_hold,
 );

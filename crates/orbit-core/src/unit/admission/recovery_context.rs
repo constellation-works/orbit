@@ -13,8 +13,8 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening,
-    ContextWideningStep, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry,
-    names_task_delivery_pull_request,
+    ContextWideningStep, GITHUB_PR_EXTERNAL_REF_SYSTEM, RECOVERY_CONTEXT_RECONCILED_EVENT, Task,
+    TaskHistoryEntry, names_task_delivery_pull_request,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,8 +27,6 @@ use crate::app::task::EngineHostPort;
 use crate::app::task::read_pull_request_status;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
-
-const RECONCILED: &str = "recovery_context_reconciled";
 
 const RUN_WINDOW: usize = 128;
 
@@ -65,7 +63,8 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
                     repair.remove(&selector);
                 }
             }
-        } else if entry.by == SYSTEM_ACTOR_LABEL && entry.event == RECONCILED {
+        } else if entry.by == SYSTEM_ACTOR_LABEL && entry.event == RECOVERY_CONTEXT_RECONCILED_EVENT
+        {
             let note: Value = serde_json::from_str(entry.note.as_deref().unwrap_or_default())
                 .map_err(observation_error)?;
             for selector in note["selectors"]
@@ -374,8 +373,12 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
                         actor: SYSTEM_ACTOR_LABEL.into(),
                         context_files: Some(context_files),
                         append_history: vec![
-                            TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, RECONCILED)
-                                .with_note(Some(note.clone())),
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                SYSTEM_ACTOR_LABEL,
+                                RECOVERY_CONTEXT_RECONCILED_EVENT,
+                            )
+                            .with_note(Some(note.clone())),
                         ],
                         ..Default::default()
                     },

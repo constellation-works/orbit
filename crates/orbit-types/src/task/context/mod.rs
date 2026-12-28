@@ -12,4 +12,7 @@ pub use creation::{
     context_files_sha256,
 };
 pub use pruning::{CONTEXT_FILES_PRUNED_EVENT, LegacyContextPruningRecord};
-pub use widening::{CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep};
+pub use widening::{
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep,
+    RECOVERY_CONTEXT_RECONCILED_EVENT, released_recovery_selectors,
+};
