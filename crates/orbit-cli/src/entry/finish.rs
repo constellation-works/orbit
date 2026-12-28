@@ -180,14 +180,11 @@ pub(super) fn report_error(
             eprintln!("List valid keys with `orbit config keys`.");
         }
         orbit_common::OrbitError::InvalidInputDiagnostic {
-            message,
+            unknown_crew: Some(name),
             did_you_mean,
             ..
-        } if message.starts_with("crew '")
-            && message.ends_with("' is not defined in [crews.*]") =>
-        {
+        } => {
             eprintln!("error: {error}");
-            let name = &message[6..message.len() - "' is not defined in [crews.*]".len()];
             let closest = did_you_mean
                 .iter()
                 .map(|candidate| {
@@ -213,13 +210,6 @@ pub(super) fn report_error(
             } else {
                 eprintln!("Defined crews: {}", did_you_mean.join(", "));
             }
-        }
-        orbit_common::OrbitError::InvalidInput(message)
-            if message.starts_with("crew '")
-                && message.ends_with("' is not defined in [crews.*]") =>
-        {
-            eprintln!("error: {error}");
-            eprintln!("Inspect [crews.*] in your global and workspace config.toml files.");
         }
         orbit_common::OrbitError::DecisionRefused { code, message }
             if code.as_str() == "request_not_found" =>

@@ -346,10 +346,10 @@ pub fn resolve_crew(name: &str, registry: &BTreeMap<String, Crew>) -> Result<Cre
                 did_you_mean: registry.keys().cloned().collect(),
             };
         }
-        IdentityError::invalid_input_with_suggestions(
-            format!("crew '{base}' is not defined in [crews.*]"),
-            registry.keys().cloned().collect(),
-        )
+        IdentityError::UnknownCrew {
+            name: base.to_string(),
+            did_you_mean: registry.keys().cloned().collect(),
+        }
     })?;
     match effort {
         Some(effort) => crew_at_effort(crew, effort, trimmed),
