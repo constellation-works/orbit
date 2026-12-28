@@ -116,6 +116,25 @@ Its `landing_stopped` reason names the missing headings and asks the repair to f
 
 A draft without section-gap evidence still stops in `review`. Its reason asks the operator to mark the pull request ready on the forge and retry landing.
 
+### Pull requests that need to wait
+
+The owner pass can merge a pull request after its delivery run has ended. It
+considers `review` tasks whose newest single-task delivery run carried
+`completion: done` and ended successfully, or ended held on a delivery hold a
+fresh forge read can clear. The task must have no live run or claim, no open
+decision request, and no `completion.hold` rule. The pull request must be the
+only open delivery PR, have all required checks passed, and be covered by the
+required pre-landing review. A failed run or a held run with a stop the forge
+cannot clear is not eligible.
+
+Put a task hold on a pull request that is deliberately waiting for operator
+review or its landing turn, and write every release condition in `until`. The
+ordinary task hold records the wait but does not veto owner auto-landing: the
+owner pass does not check that field. If an unresolved decision must keep a
+green pull request from merging, leave its decision request open as well; owner
+landing skips tasks with an open request. A task hold alone does not guarantee
+that a ready pull request waits.
+
 ## How failed hosted checks are classified
 
 When a pull request's hosted check fails, landing classifies each failed job from its failed-step log (the CI sweep's log read and error signature) before stopping anything:

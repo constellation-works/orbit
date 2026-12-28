@@ -3,6 +3,7 @@
 ## Contents
 
 - [Prepare selectors before dispatching under traffic](#prepare-selectors-before-dispatching-under-traffic)
+  - [Hold a task for an explicit wait](#hold-a-task-for-an-explicit-wait)
   - [Skip a stale pilot](#skip-a-stale-pilot)
   - [Clear a stable-tier breaking hold](#clear-a-stable-tier-breaking-hold)
   - [Choose a re-check or full assessment](#choose-a-re-check-or-full-assessment)
@@ -89,6 +90,16 @@ criteria queues a pilot when the task returns to backlog with a stale assessment
 dispatch proceeds once the new assessment clears admission. If submission fails, the
 task comment names the operator command to request it. `orbit run task-pilot <id>`
 remains an explicit assessment command.
+
+### Hold a task for an explicit wait
+
+Use a task hold to record a deliberate wait. `reason` explains why; `until`
+lists every release condition, including any open decision and its required
+outcome.
+
+Before release, reread the plan and latest comments. Keep the hold while a
+decision is open or any `until` condition is unmet. Release it only after all
+conditions are satisfied.
 
 ### Skip a stale pilot
 
