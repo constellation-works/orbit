@@ -10,10 +10,11 @@ pub(crate) use entry::task_field_writer;
 pub(crate) use entry::{
     AppliedTaskUpdate, update_task, update_task_as_decision_automation, update_task_as_precedent,
     update_task_as_system, update_task_for_process, update_task_with_owner,
+    update_task_with_owner_observed,
 };
 pub(super) use entry::{
     comment_from_dashboard, force_update_task_with_identity_and_note_applied,
-    update_task_with_identity_and_note_applied,
+    force_update_task_with_identity_and_note_observed, update_task_with_identity_and_note_observed,
 };
 pub use entry::{update_task_as_human, update_task_from_activity};
 pub(crate) use field::{

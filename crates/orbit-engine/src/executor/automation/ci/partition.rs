@@ -36,6 +36,17 @@ pub(super) struct RunPartition {
     pub(super) previous_completed: std::collections::BTreeMap<u64, Value>,
 }
 
+/// Which runs of one workflow and head branch may supersede each other.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum RunLane {
+    /// A branch-event run on a landing branch: evidence about a landed commit.
+    Landing,
+    /// Any other event whose head branch merely shares a landing branch's name.
+    LandingNamesake,
+    /// Every run of a branch that is not a landing branch, whatever its event.
+    Other,
+}
+
 /// Classify repository-wide runs by relevant workflow/ref identity.
 ///
 /// `latest_runs` still records the newest run of each workflow for audit.
@@ -43,9 +54,12 @@ pub(super) struct RunPartition {
 /// they can suppress repository runs or enter any failure partition.
 /// Current failures are the newest unsuccessful completed run per
 /// `(workflow, head_branch)` that a *relevant* newer success has not
-/// suppressed. A queued or in-progress successor is listed in `in_flight`
-/// and, when it is the newest run of that identity, also becomes a mixed-state
-/// candidate so already-failed jobs can be observed. Landing-branch
+/// suppressed. On a landing branch only branch-event runs share that identity:
+/// a pull request opened from a branch of the same name (a fork's, or the
+/// landing branch itself) is classified apart, as a non-landing failure.
+/// A queued or in-progress successor is listed in `in_flight` and, when it is
+/// the newest run of that identity, also becomes a mixed-state candidate so
+/// already-failed jobs can be observed. Landing-branch
 /// (integration/release) failures are only suppressed by a newer completed
 /// non-unsuccessful run of the same workflow on the same ref. Non-landing
 /// failures may also be suppressed by a landing-branch success of that
@@ -100,28 +114,24 @@ pub(super) fn partition_runs(
         let landing_success = workflow_runs.iter().copied().find(|run| {
             run_is_completed(run)
                 && !run_is_unsuccessful(run)
-                && landing_branches.contains(run_branch(run))
+                && run_lane(&landing_branches, run) == RunLane::Landing
         });
 
-        let mut by_ref = std::collections::BTreeMap::<String, Vec<&Value>>::new();
+        let mut by_ref = std::collections::BTreeMap::<(&str, RunLane), Vec<&Value>>::new();
         for run in workflow_runs.iter().copied() {
             by_ref
-                .entry(run_branch(run).to_string())
+                .entry((run_branch(run), run_lane(&landing_branches, run)))
                 .or_default()
                 .push(run);
         }
 
-        for ref_runs in by_ref.values_mut() {
+        for ((_, lane), ref_runs) in &mut by_ref {
             ref_runs.sort_by_key(|run| std::cmp::Reverse(run_order(run)));
             let same_ref_success = ref_runs
                 .iter()
                 .copied()
                 .find(|run| run_is_completed(run) && !run_is_unsuccessful(run));
-            let landing = ref_runs
-                .first()
-                .copied()
-                .is_some_and(|run| landing_branches.contains(run_branch(run)));
-            let suppressor = if landing {
+            let suppressor = if *lane == RunLane::Landing {
                 same_ref_success
             } else {
                 same_ref_success
@@ -246,6 +256,28 @@ fn in_flight_branch_successors(ref_runs: &[&Value], run: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn lane(
+    landing_branches: &std::collections::BTreeSet<&str>,
+    branch: &str,
+    event: Option<&str>,
+) -> RunLane {
+    if !landing_branches.contains(branch) {
+        RunLane::Other
+    } else if event.is_some_and(is_branch_event) {
+        RunLane::Landing
+    } else {
+        RunLane::LandingNamesake
+    }
+}
+
+fn run_lane(landing_branches: &std::collections::BTreeSet<&str>, run: &Value) -> RunLane {
+    lane(
+        landing_branches,
+        run_branch(run),
+        run.get("event").and_then(Value::as_str),
+    )
+}
+
 fn landing_branch_names(refs: &[ScannedRef]) -> std::collections::BTreeSet<&str> {
     refs.iter()
         .filter(|scanned| matches!(scanned.kind, RefKind::Integration | RefKind::Release))
@@ -355,9 +387,11 @@ fn closed_pull_request_entry(
 /// the investigation budget has no observed failed step either, so it stays
 /// retryable beside the older failure instead of hiding it.
 pub(super) fn supersede_older_when_cancelled_run_is_actionable(
+    refs: &[ScannedRef],
     findings: Vec<CiFailureRow>,
     stale: &mut Vec<CiFailureRow>,
 ) -> Vec<CiFailureRow> {
+    let landing_branches = landing_branch_names(refs);
     let mut newest_cancelled = std::collections::BTreeMap::new();
     for finding in &findings {
         if finding.run.conclusion.as_deref() != Some("cancelled")
@@ -368,7 +402,7 @@ pub(super) fn supersede_older_when_cancelled_run_is_actionable(
         {
             continue;
         }
-        let key = workflow_ref_key(finding);
+        let key = workflow_ref_key(&landing_branches, finding);
         let order = summary_order(&finding.run);
         if newest_cancelled
             .get(&key)
@@ -381,7 +415,7 @@ pub(super) fn supersede_older_when_cancelled_run_is_actionable(
     let mut kept = Vec::new();
     let mut superseded_runs = std::collections::BTreeSet::new();
     for mut finding in findings {
-        let key = workflow_ref_key(&finding);
+        let key = workflow_ref_key(&landing_branches, &finding);
         let Some((order, newer)) = newest_cancelled.get(&key) else {
             kept.push(finding);
             continue;
@@ -412,11 +446,16 @@ pub(super) fn superseded_cancellation_entry(
     entry
 }
 
-fn workflow_ref_key(failure: &CiFailureRow) -> (String, String) {
+fn workflow_ref_key(
+    landing_branches: &std::collections::BTreeSet<&str>,
+    failure: &CiFailureRow,
+) -> (String, String, RunLane) {
     let run = &failure.run;
+    let branch = run.head_branch.as_deref().unwrap_or_default();
     (
         run.workflow.as_deref().unwrap_or_default().to_owned(),
-        run.head_branch.as_deref().unwrap_or_default().to_owned(),
+        branch.to_owned(),
+        lane(landing_branches, branch, run.event.as_deref()),
     )
 }
 
@@ -525,13 +564,17 @@ fn summary_order(run: &CiRunSummary) -> (String, u64) {
 /// Integration first, then release, then pull requests, then other refs;
 /// newest run first within each. Investigation budget therefore lands on the
 /// heads that gate delivery before pull requests, and on verified pull
-/// requests before any other branch.
+/// requests before any other branch. A run that only shares a landing branch's
+/// name ranks with pull requests.
 pub(super) fn sort_current_failures(failures: &mut [CiFailureRow]) {
-    let rank = |value: &CiFailureRow| match value.run.ref_kind.as_deref() {
-        Some("integration") => 0,
-        Some("release") => 1,
-        Some("pull_request") => 2,
-        _ => 3,
+    let rank = |value: &CiFailureRow| {
+        let branch_event = value.run.event.as_deref().is_some_and(is_branch_event);
+        match value.run.ref_kind.as_deref() {
+            Some("integration") if branch_event => 0,
+            Some("release") if branch_event => 1,
+            Some("integration" | "release" | "pull_request") => 2,
+            _ => 3,
+        }
     };
     failures.sort_by(|left, right| {
         rank(left)

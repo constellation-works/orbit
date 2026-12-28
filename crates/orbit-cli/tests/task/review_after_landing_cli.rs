@@ -170,8 +170,14 @@ pub(super) fn enable_review_crew(fixture: &Fixture) {
 }
 
 /// Toggle the shipped consumer, as an operator switching after-landing
-/// review does.
+/// review does. Off goes through the runtime: the command is operator only,
+/// and a sandboxed test process never counts as an operator.
 pub(super) fn toggle(fixture: &Fixture, state: &str) {
+    if state == "off" {
+        orbit_core::app::auto_task::auto_task_toggle(&open_runtime(fixture), CONSUMER, false)
+            .unwrap();
+        return;
+    }
     fixture
         .command(&["auto-task", "toggle", CONSUMER, state])
         .assert()

@@ -261,6 +261,101 @@ fn collector_separates_task_pr_failures_from_landing_push_failures() {
     let evidence = collect(&queries, &input(), &mut RetryableHistory::default()).expect("collect");
     assert_eq!(run_ids(&evidence, "current_failures"), [72]);
     assert_eq!(run_ids(&evidence, "branch_failures"), [71]);
+
+    assert_namesake_run_never_hides_the_red_push();
+    assert_only_branch_event_success_clears_other_branches();
+}
+
+/// `run` on the landing branch name, but from a pull request or merge queue.
+fn namesake_run(run_id: u64, event: &str, conclusion: &str, created_at: &str) -> serde_json::Value {
+    let mut value = run(
+        run_id,
+        "ci",
+        &"2".repeat(40),
+        "completed",
+        Some(conclusion),
+        created_at,
+    );
+    value["event"] = json!(event);
+    value
+}
+
+fn assert_namesake_run_never_hides_the_red_push() {
+    for event in ["pull_request", "merge_group"] {
+        for conclusion in ["success", "failure", "cancelled"] {
+            let push = run(
+                71,
+                "ci",
+                HEAD,
+                "completed",
+                Some("failure"),
+                "2026-10-04T18:40:00Z",
+            );
+            let newer = namesake_run(72, event, conclusion, "2026-10-04T18:41:00Z");
+            let red_jobs = |job_id: u64| {
+                json!([{
+                    "job_id": job_id,
+                    "name": "check",
+                    "conclusion": "failure",
+                    "failed_steps": [{"name": "Build", "conclusion": "failure"}],
+                }])
+            };
+            let queries = FakeQueries::authenticated()
+                .with_head("topic", HEAD)
+                .with_runs(vec![vec![push, newer]])
+                .with_failed_jobs(71, red_jobs(7100))
+                .with_failed_jobs(72, red_jobs(7200));
+
+            // One slot: the landing failure must also get it first.
+            let evidence = collect(&queries, &budget_of_one(), &mut RetryableHistory::default())
+                .expect("collect");
+
+            let case = format!("newer {event} run, {conclusion}");
+            assert_eq!(run_ids(&evidence, "current_failures"), [71], "{case}");
+            assert_eq!(
+                evidence["current_failures"][0]["failed_jobs"][0]["job_id"],
+                json!(7100),
+                "{case}"
+            );
+            assert!(
+                run_ids(&evidence, "stale_or_superseded").is_empty(),
+                "{case}"
+            );
+            let other: &[u64] = if conclusion == "success" { &[] } else { &[72] };
+            assert_eq!(run_ids(&evidence, "branch_failures"), other, "{case}");
+        }
+    }
+}
+
+fn assert_only_branch_event_success_clears_other_branches() {
+    for (event, cleared) in [
+        ("push", true),
+        ("pull_request", false),
+        ("merge_group", false),
+    ] {
+        let mut red = run(
+            80,
+            "ci",
+            HEAD,
+            "completed",
+            Some("failure"),
+            "2026-10-04T18:40:00Z",
+        );
+        red["event"] = json!("pull_request");
+        red["head_branch"] = json!("feature");
+        let green = namesake_run(81, event, "success", "2026-10-04T18:41:00Z");
+        let queries = FakeQueries::authenticated()
+            .with_head("topic", HEAD)
+            .with_head("feature", HEAD)
+            .with_runs(vec![vec![red, green]]);
+
+        let evidence =
+            collect(&queries, &input(), &mut RetryableHistory::default()).expect("collect");
+
+        let (stale, failing): (&[u64], &[u64]) = if cleared { (&[80], &[]) } else { (&[], &[80]) };
+        assert_eq!(run_ids(&evidence, "stale_or_superseded"), stale, "{event}");
+        assert_eq!(run_ids(&evidence, "branch_failures"), failing, "{event}");
+    }
 }
 
 #[test]

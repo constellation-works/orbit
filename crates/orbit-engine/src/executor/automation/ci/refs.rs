@@ -86,7 +86,15 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
             continue;
         }
         let head_sha = match branch_heads.head(&branch) {
-            Ok(head) => head,
+            Ok(Some(head)) => Some(head),
+            Ok(None) => {
+                notes.push(format!(
+                    "{} branch '{branch}' has no head on origin; failures there cannot be \
+                     compared against a current head",
+                    kind.as_str()
+                ));
+                None
+            }
             Err(error) => {
                 push_retryable_error(
                     retryable_errors,
@@ -98,13 +106,6 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
                 None
             }
         };
-        if head_sha.is_none() {
-            notes.push(format!(
-                "{} branch '{branch}' has no head on origin; failures there cannot be \
-                 compared against a current head",
-                kind.as_str()
-            ));
-        }
         refs.push(ScannedRef {
             kind,
             branch,
