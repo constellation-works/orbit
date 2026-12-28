@@ -86,6 +86,39 @@ fn task_description_keeps_fitting_tokens_and_wide_graphemes() {
     }
 }
 
+/// Every word of `piped` appears in `wrapped`, in order. Only a word too long
+/// for its line, such as a deep temporary path, may be split across lines.
+fn assert_words_preserved(wrapped: &str, piped: &str, limit: usize, command: &str) {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut pieces = wrapped.lines().flat_map(|line| {
+        let indent = line.width() - line.trim_start().width();
+        line.split_whitespace().map(move |piece| (indent, piece))
+    });
+    for word in piped.split_whitespace() {
+        let mut shown = String::new();
+        while shown.len() < word.len() {
+            let (indent, piece) = pieces
+                .next()
+                .unwrap_or_else(|| panic!("{command} at {limit} columns dropped {word:?}"));
+            assert!(
+                shown.is_empty() || indent + word.width() > limit,
+                "{command} at {limit} columns split {word:?}, which fits a line"
+            );
+            shown.push_str(piece);
+        }
+        assert_eq!(
+            shown, word,
+            "{command} at {limit} columns must preserve every word"
+        );
+    }
+    assert_eq!(
+        pieces.next(),
+        None,
+        "{command} at {limit} columns added words"
+    );
+}
+
 /// Routine and auto-task details wrap their prose on a terminal. Pipes,
 /// `--format plain` and `--json` retain their unwrapped output.
 #[test]
@@ -158,12 +191,7 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
             }
 
             let piped_text = String::from_utf8_lossy(&piped.stdout);
-            assert_eq!(
-                output.split_whitespace().collect::<Vec<_>>(),
-                piped_text.split_whitespace().collect::<Vec<_>>(),
-                "{} at {width} columns must preserve every word",
-                args.join(" ")
-            );
+            assert_words_preserved(&output, &piped_text, limit, &args.join(" "));
 
             if args[0] == "routine" {
                 let start = lines
