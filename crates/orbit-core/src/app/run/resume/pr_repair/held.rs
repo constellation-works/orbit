@@ -155,6 +155,7 @@ pub(super) fn held_handbacks(
 fn held_cause(run: &JobRun) -> Option<HeldStepCause> {
     let step = run.steps.last()?;
     step.held_cause
+        .clone()
         .or_else(|| legacy_held_cause(step.error_message.as_deref()?))
 }
 
