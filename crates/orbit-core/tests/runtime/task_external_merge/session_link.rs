@@ -5,6 +5,7 @@
 //! for an operator's.
 
 use orbit_common::governance::authorization::{GOVERNED_OPERATIONS, governed_tool};
+use orbit_core::app::config::{ConfigScope, ConfigWriteInit};
 use orbit_core::runtime::task_pr_forge::MergedPullRequest;
 use orbit_types::task::{
     DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
@@ -18,6 +19,7 @@ use super::*;
 crate::scenario_table!(
     session_link,
     a_session_links_only_with_the_setting_on_and_its_link_closes_the_task,
+    only_the_operator_turns_the_setting_on,
     the_setting_opens_the_link_and_no_other_operator_operation,
     only_an_identified_session_of_its_own_is_admitted,
     a_session_link_never_replaces_an_operators,
@@ -124,6 +126,40 @@ fn a_session_links_only_with_the_setting_on_and_its_link_closes_the_task() {
             "the close records the head, the merge commit and the link",
         );
     }
+}
+
+fn only_the_operator_turns_the_setting_on() {
+    let fx = Fixture::new();
+    let set_from = |vars: &[(&'static str, &'static str)]| {
+        let _env =
+            orbit_common::test_env::scoped(vars.iter().map(|(name, value)| (*name, Some(*value))));
+        let runtime = orbit_core::test_support::with_runtime_env(
+            fx.runtime.clone(),
+            orbit_common::Env::capture(),
+        );
+        orbit_core::app::config::set_key(
+            &runtime,
+            "machine.delivery.agent_link",
+            &json!(true),
+            ConfigScope::Global,
+            ConfigWriteInit::Fresh,
+        )
+        .map(|_| ())
+    };
+    for vars in [
+        [("CLAUDECODE", "1")],
+        [("ORBIT_AGENT_NAME", "claude")],
+        [("ORBIT_MANAGED_RUN_CONTEXT", "1")],
+    ] {
+        let refused = set_from(&vars).expect_err("an agent cannot admit itself");
+        assert!(
+            matches!(refused, OrbitError::CapabilityDenied(_)),
+            "{vars:?}: {refused}"
+        );
+    }
+    set_from(&[("ORBIT_OPERATOR", "1")]).expect("the operator turns it on");
+    let task = open_review_task(&fx, "Turned on by the operator");
+    agent_link(&fx, &task, REVIEW_HEAD).expect("and then a session links");
 }
 
 fn the_setting_opens_the_link_and_no_other_operator_operation() {

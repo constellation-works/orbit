@@ -5,9 +5,10 @@ pub const TASK_REPILOT_REMEDY: &str = "An operator can also run \
      `orbit task repilot <task-id>` on the owning workspace outside a managed activity.";
 
 /// Who links a manually opened pull request when the caller was refused.
-pub const TASK_LINK_DELIVERY_REMEDY: &str = "A manual delivery link is written only from a \
-     session the operator served with operator authority, or by the operator's own \
-     `orbit task update <task-id> --delivery-pr <number> --delivery-head <commit>`.";
+pub const TASK_LINK_DELIVERY_REMEDY: &str = "A manual delivery link is written from a session \
+     the operator served with operator authority, by the operator's own `orbit task update \
+     <task-id> --delivery-pr <number> --delivery-head <commit>`, or, on a host where the operator \
+     turned on `machine.delivery.agent_link`, by an identified agent session.";
 
 /// Input-dependent floors. The tool chokepoint applies each one whose
 /// trigger the input meets.

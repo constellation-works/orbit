@@ -1,4 +1,4 @@
-//! An operator's link from a task to a pull request opened by hand.
+//! A link from a task to a pull request opened by hand.
 //!
 //! Orbit settles a task from a merged pull request only when it can prove the
 //! pull request is the task's delivery. A pull request opened by hand carries
@@ -11,13 +11,16 @@
 //! tool chokepoint and the update handler admit only a caller holding
 //! operator capability: the operator's own command, or a session the
 //! operator served with operator authority, which is how a captain links the
-//! delivery it hands off. An agent's own session, a managed run and
-//! automation hold no such capability, and no label or text confers it.
+//! delivery it hands off. A managed run and automation hold no such
+//! capability, and no label or text confers it. One setting widens who may
+//! write: with `machine.delivery.agent_link` on, an identified agent session
+//! links too, and its link is held to more at settlement
+//! ([`session_link`](super::session_link)).
 //!
 //! The link is one [`MANUAL_DELIVERY_LINKED_EVENT`] history entry whose note
 //! is a [`ManualDeliveryLink`]. It binds the workspace, repository, pull
 //! request, head and base, the run the task was bound to (or that it had
-//! none) and how its writer held operator authority; the entry itself names
+//! none) and how its writer was admitted; the entry itself names
 //! the writer. A task mention, a URL, a branch name or any other free text
 //! links nothing. The link gives no authority to merge and is no review:
 //! settlement only follows a merge the forge reports, after it matches every

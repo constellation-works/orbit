@@ -2,7 +2,7 @@
 title: Task Closure — Design
 owner: claude
 created_date: 2026-12-23
-updated_date: 2026-12-24
+updated_date: 2026-12-28
 last_validated: 2026-12-24
 status: Accepted
 feature: task-closure
@@ -175,7 +175,10 @@ head must be the linked head itself, as today, and a refresh after the link need
 before the merge.
 
 **A link moves only by an act.** A second link replaces the first, and both stay on record. A
-link from inside a run is refused, so no run approves its own work.
+session's link never replaces an operator's: an operator's link is the operator's approval of a
+head, and a session's link is no approval, so replacing it would take the operator's approval
+back on a session's word. A session replaces a session's link, and the operator replaces
+either. A link from inside a run is refused, so no run approves its own work.
 
 **What a link by a session is not.** Today a link gives no right to merge and is no review.
 That stays. A session's link does not count:
