@@ -1862,6 +1862,64 @@ fn an_older_follower_omitting_invocations_still_settles_cleanly() {
     );
 }
 
+/// An in-flight pulled attempt has no settlement record, so the bare
+/// drain run id its `pulled_by` note names must not resolve to an
+/// owner-local run that happens to share it: the attempt keeps the
+/// displayed run id, but neither that run's effort nor its cost.
+fn an_unsettled_pulled_attempt_does_not_inherit_a_colliding_owner_runs_effort_or_cost() {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let _claimed = pair.claimed_task(&leaf);
+
+    // The claim is still in flight: nothing settles it, so the owner's
+    // scorecard claims hold no runner for it. An owner-local delivery
+    // run sharing the follower drain's bare run id records its own
+    // implementing invocation at low effort for a different task.
+    record_invocation(
+        &pair.wire.owner,
+        (&drain, "unrelated-owner-task"),
+        ("implement_one", "claude-sonnet-5-6", ReasoningEffort::Low),
+        TokenUsage {
+            input: 100,
+            output: 50,
+            ..Default::default()
+        },
+        Some(100.0),
+    );
+
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
+    let rows: Vec<&Value> = card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["model"] == "model unknown")
+        .collect();
+    assert_eq!(rows.len(), 1, "one row for the pulled attempt: {card:#}");
+    let row = rows[0];
+    assert_eq!(row["reasoning_effort"], json!("unknown"), "{row:#}");
+    assert_eq!(
+        scorecard_stat(row, "cost_measured_attempts"),
+        &json!(0),
+        "{row:#}"
+    );
+    assert_eq!(
+        scorecard_stat(row, "cost_missing_run_attempts"),
+        &json!(1),
+        "{row:#}"
+    );
+    assert_eq!(
+        scorecard_stat(row, "cost_per_weighted_landed"),
+        &Value::Null,
+        "{row:#}"
+    );
+}
+
 /// A follower's late report (`orbit.drain.claim.effort` via
 /// `backfill_claimed_leaf_effort`) backfills invocation telemetry for a
 /// settled claim idempotently, derives USD cost from token buckets when
@@ -2011,6 +2069,7 @@ crate::scenario_table!(
     a_follower_reports_its_leafs_recorded_effort_on_settlement,
     a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage,
     an_older_follower_omitting_invocations_still_settles_cleanly,
+    an_unsettled_pulled_attempt_does_not_inherit_a_colliding_owner_runs_effort_or_cost,
     a_followers_late_report_backfills_invocations_with_derived_cost_idempotently
 );
 
