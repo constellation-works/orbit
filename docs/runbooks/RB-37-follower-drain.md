@@ -184,13 +184,17 @@ is untracked, so this host's copy can drift.
 
 A claim admitted by an older
 owner build that captured no gates falls back to this host's lists, and the
-leaf logs a warning. At submission the drain records the lists the owner's
-probe reports.
+leaf logs a warning. At submission the drain records the lists and
+`pr.required_fields` the owner's probe reports. Unlike the two validation
+lists, `pr.required_fields` is not captured in each claim: claimed leaves read
+it from this host's `.orbit/config.toml`.
 
 `orbit run auto --pull` prints a `Warning:` line naming each
-list that differs, and the `pull-gates` row of `orbit doctor` reports the same
-comparison for the latest drain. Copy the owner's values (`orbit config get`
-on the owner) into this host's `.orbit/config.toml`.
+setting that differs, and the `pull-gates` row of `orbit doctor` reports the
+same comparison for the latest drain. Copy the owner's values (`orbit config
+get` on the owner) into this host's `.orbit/config.toml`. When a legacy drain
+or older owner omitted `pr.required_fields` from the probe, no warning is
+reported for that key.
 
 An empty required list is
 not a refusal: the drain starts with a `Note:` line saying no required

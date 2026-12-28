@@ -2315,19 +2315,62 @@ fn run_show_exposes_degraded_pull_pass_health(fx: &Fixture) {
 }
 
 fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
+    let run_id = "jrun-cli-gate-drift";
+    let set_input = |input: Value| {
+        fx.db()
+            .execute(
+                "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2",
+                params![input.to_string(), run_id],
+            )
+            .unwrap();
+    };
     let input = json!({
         "owner_validation_gates": {
             "required_validation_commands": ["make owner-only-check"], "baseline_commands": [],
         }
     });
-    fx.insert_running("jrun-cli-gate-drift", PULL, Some(&input));
+    fx.insert_running(run_id, PULL, Some(&input));
     let row = fx.doctor_row("pull-gates");
     assert_eq!(row["status"], "warning");
-    contains(
-        row["message"].as_str().unwrap(),
-        "but [`make owner-only-check`] on the owner",
-    );
+    let msg = row["message"].as_str().unwrap();
+    contains(msg, "but [`make owner-only-check`] on the owner");
+    assert!(!msg.contains("pr.required_fields"), "{msg}");
     contains(row["remediation"].as_str().unwrap(), "`.orbit/config.toml`");
+
+    // When only `pr.required_fields` differs, the row names that key and the difference.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        },
+        "owner_pr_required_fields": ["Cases", "Validation"],
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "warning");
+    let msg = row["message"].as_str().unwrap();
+    contains(
+        msg,
+        "`pr.required_fields` is [] here but [`Cases`, `Validation`] on the owner",
+    );
+    contains(row["remediation"].as_str().unwrap(), "`pr.required_fields`");
+
+    // When both match, the row is ok with its existing message.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        },
+        "owner_pr_required_fields": [],
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "ok");
+
+    // Legacy drain omitting `owner_pr_required_fields` when gates match stays ok.
+    set_input(json!({
+        "owner_validation_gates": {
+            "required_validation_commands": [], "baseline_commands": [],
+        }
+    }));
+    let row = fx.doctor_row("pull-gates");
+    assert_eq!(row["status"], "ok");
 }
 
 fn force_cancel_reports_unstopped_local_children_and_exits_one(first_fx: &Fixture) {

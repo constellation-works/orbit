@@ -1216,6 +1216,7 @@ impl DrainOwnerTransport for Wire {
             match name {
                 "orbit.drain.probe" => {
                     answer.as_object_mut().unwrap().remove("validation_gates");
+                    answer.as_object_mut().unwrap().remove("pr_required_fields");
                 }
                 "orbit.task.pull" => {
                     answer["receipt"].as_object_mut().unwrap().remove("gates");
