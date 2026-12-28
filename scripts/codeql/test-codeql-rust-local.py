@@ -147,7 +147,7 @@ args = sys.argv[1:]
 if name == "codeql" and args == ["version", "--format=terse"]:
     if os.environ.get("STUB_VERSION_FAIL"):
         sys.exit(2)
-    print(os.environ.get("STUB_CODEQL_VERSION", "2.27.1"))
+    print(os.environ.get("STUB_CODEQL_VERSION", "2.27.5"))
     sys.exit(0)
 keys = ("RUSTUP_HOME", "CARGO_HOME", "CARGO_TARGET_DIR", "TMPDIR",
         "XDG_CACHE_HOME", "RUSTUP_TOOLCHAIN", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER")
@@ -419,6 +419,24 @@ class LocalCodeqlTests(unittest.TestCase):
     def assert_selects_only_production_source(self):
         create = next(call for call in self.calls() if call["args"][:2] == ["database", "create"])
         self.assertEqual(create["sources"], SELECTED)
+
+    def test_bundle_selects_toolchain(self):
+        for bundle, version in (("2.27.1", "1.97.0"), ("2.27.5", "1.99.0")):
+            with self.subTest(bundle=bundle):
+                result = self.run_script("fixture.ql", STUB_CODEQL_VERSION=bundle)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                installs = [c for c in self.calls() if c["args"][:2] == ["toolchain", "install"]]
+                self.assertTrue(any(c["args"][2] == version for c in installs))
+
+    def test_unknown_bundle_requires_explicit_toolchain(self):
+        result = self.run_script("fixture.ql", STUB_CODEQL_VERSION="9.8.7")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("9.8.7", result.stderr)
+        self.assertIn("--toolchain", result.stderr)
+        self.assertEqual(self.calls(), [])
+        result = self.run_script("--toolchain", "1.98.1", "fixture.ql", STUB_CODEQL_VERSION="9.8.7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(c["args"][:2] == ["database", "create"] for c in self.calls()))
 
     def test_prepares_toolchain_then_extracts_and_analyzes_named_query(self):
         query = "queries with spaces/check.ql"
@@ -1024,14 +1042,14 @@ os.execv({real_mv!r}, sys.argv)
                 self.assertIn("ORBIT_CODEQL_THREADS", result.stderr)
 
     def test_identical_inputs_reuse_the_passing_run_without_extracting(self):
-        first = self.run_script("fixture.qls")
+        first = self.run_script("--toolchain", "1.99.0", "fixture.qls")
         self.assertEqual(first.returncode, 0, first.stderr)
         passed = self.run_dir(first)
         # Orbit state and Cargo output are never extraction inputs.
         for ignored in (".orbit/state.json", "target/debug/build/serde-1/out/other.rs"):
             (self.repo / ignored).write_text("changed\n")
         self.calls_file.write_text("")
-        again = self.run_script("fixture.qls")
+        again = self.run_script("--toolchain", "1.99.0", "fixture.qls")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.run_dir(again), passed)
@@ -1056,7 +1074,7 @@ os.execv({real_mv!r}, sys.argv)
                 change()
                 args = ["--fresh", query] if label == "--fresh" else [query]
                 self.calls_file.write_text("")
-                result = self.run_script(*args, **env)
+                result = self.run_script("--toolchain", "1.99.0", *args, **env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([call["args"][:2] for call in self.calls()],
                                  [["database", "create"], ["database", "analyze"]])
@@ -1284,7 +1302,7 @@ os.execv({real_mv!r}, sys.argv)
         for attempt in range(2):
             with self.subTest(attempt=attempt):
                 self.calls_file.write_text("")
-                result = self.run_script("fixture.ql", STUB_VERSION_FAIL="1")
+                result = self.run_script("--toolchain", "1.99.0", "fixture.ql", STUB_VERSION_FAIL="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("cannot read the CodeQL version or build environment for the reuse key",
                               result.stderr)
