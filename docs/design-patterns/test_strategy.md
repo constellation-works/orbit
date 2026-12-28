@@ -3132,3 +3132,18 @@ coverage. After merge, the operator must report the `CI guardrails` and
 `Check / Clippy / Test` elapsed times of a workflow-comment or `plugin/`
 Markdown PR against that baseline. Local replay does not establish hosted
 budget compliance.
+
+### Apple-target type-check on its own runner (2026-12-28)
+
+Over 35 executed PR runs (`ORB-41728`), the Check job's own serial checks took a
+median 270 s (p90 311 s). `apple-target-check` was the longest phase, at a median
+128 s (p90 146 s), after production Clippy (93 s) and documentation (30 s). It
+shares no Cargo unit with either, so it now runs as `Apple target check`
+(`ci-guardrails.sh --checks-apple`) on a separate runner with its own dependency
+cache. The command and its blocking effect are unchanged: Check awaits the job.
+Subtracting that phase estimates Check's own chain at a median 142 s (p90 165 s).
+The cost is one more standard runner per full or affected run, plus one cache
+entry. The first runs after merge are cold until a push to `agent-main` saves
+that entry. After merge, the operator must run
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` on the rolling
+hosted PR cohort. The estimate does not establish hosted budget compliance.

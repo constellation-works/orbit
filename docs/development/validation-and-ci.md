@@ -144,7 +144,7 @@ orbit-common emits no matching page. Its `Env` type is a `#[doc(hidden)]` alias 
 The deny is correct and stays. Do not add a sandbox policy or test exception for it.
 
 1. Record that run as `not_run`, quoting the `EPERM` denial and the exit status. Never describe it as passed.
-2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks`). It runs the same warnings-denied `cargo doc` over the whole workspace.
+2. Name its evidence in the execution summary: the hosted Linux CI documentation step. That is the `Check / Clippy / Test` job's format, Clippy and documentation step (`scripts/ci/ci-guardrails.sh --checks-core`). It runs the same warnings-denied `cargo doc` over the whole workspace.
 
 <a id="affected-test-selection"></a>
 
@@ -252,7 +252,9 @@ Every guard-pool mode needs PyYAML, whatever the self-test selection. The auto-t
 | `--static` | `make ci-guards`, and the hosted `Docs guards` job for docs-only changes | Yes |
 | `--guards-core` | The hosted `CI guardrails` job, for other changes | Yes |
 | Full | `make ci` | Yes |
-| `--checks` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-core` | The hosted `Check / Clippy / Test` job, which runs no guard pool | No |
+| `--checks-apple` | The hosted `Apple target check` job, which runs no guard pool | No |
+| `--checks` | Local runs of both parts | No |
 | `--guards-qa` | The hosted `CI QA guardrails` route | Keeps its existing gate |
 
 The selected fixture self-tests, the verified-download fixture included, need PyYAML too. The standalone local workflow YAML linter may still warn and skip without it. That optional boundary never substitutes for the mandatory selected fixtures.

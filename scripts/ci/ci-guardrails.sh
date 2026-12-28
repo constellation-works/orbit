@@ -20,10 +20,12 @@ for workflow in "${workflow_files[@]}"; do
 done
 
 # Modes: the default full run (`make ci`); --fast (`make ci-fast`); the offline
-# static checks (`make ci-guards`); and the two
-# parts of the split hosted workflow (.github/workflows/ci.yml). --checks runs
+# static checks (`make ci-guards`); and the parts of the split hosted workflow
+# (.github/workflows/ci.yml). --checks runs
 # formatting, production Clippy, documentation, an Apple-target type-check
-# and the supply-chain gate.
+# and the supply-chain gate. Hosted CI splits that work with --checks-core
+# (everything except the Apple-target type-check) and --checks-apple (only that
+# type-check, on its own runner). Check awaits it; local --checks keeps both.
 # --guards runs the repository guards and self-tests (the guard pool and the
 # exclusive lane) in the CI guardrails job, beside the test build; with
 # CI_SELF_TESTS=changed (pull requests) it selects self-tests by their inputs,
@@ -40,20 +42,24 @@ done
 fast=false
 static=false
 checks=false
+apple_check=false
+apple_only=false
 guards=false
 separate_qa=false
 qa_only=false
 archive=""
 partitions=false
 usage() {
-  echo "usage: ci-guardrails.sh [--fast | --static | --checks | --guards | --guards-core | --guards-qa | --test-archive PATH | --test-partitions PATH]" >&2
+  echo "usage: ci-guardrails.sh [--fast | --static | --checks | --checks-core | --checks-apple | --guards | --guards-core | --guards-qa | --test-archive PATH | --test-partitions PATH]" >&2
   exit 2
 }
 case "${1:-}" in
   "") ;;
   --fast) fast=true ;;
   --static) fast=true; static=true ;;
-  --checks) checks=true ;;
+  --checks) checks=true; apple_check=true ;;
+  --checks-core) checks=true ;;
+  --checks-apple) checks=true; apple_check=true; apple_only=true ;;
   --guards) guards=true ;;
   --guards-core) guards=true; separate_qa=true ;;
   --guards-qa) guards=true; qa_only=true ;;
@@ -193,7 +199,8 @@ export GIT_OPTIONAL_LOCKS=0
 # The hosted test-build job: the folded workspace test build, then an archive
 # of its test binaries and the `orbit` binary the CLI fixtures execute. The
 # shard jobs run nextest from that archive, one count partition each, and the
-# Check job (--checks) runs everything else. Archiving runs under the folded
+# Check job (--checks-core) and the Apple target check job (--checks-apple) run
+# everything else. Archiving runs under the folded
 # build's lint environment, so it does not recompile. Once the job has packed
 # the transfer, --test-partitions runs the partition guard over the archive
 # that transfer encodes, while the job uploads it; the job waits for the guard
@@ -355,8 +362,9 @@ fi
 # The guard pool always runs the auto-task body-history generator, which imports
 # yaml at load, so every guard mode (fast, static, guards and guards-core) needs
 # PyYAML before Cargo or any repository guard starts, whatever the self-test
-# selection. --guards-qa keeps this gate too, and --checks runs no guard pool.
-# The standalone local workflow linter can still warn and skip without it.
+# selection. --guards-qa keeps this gate too, and the --checks modes run no
+# guard pool. The standalone local workflow linter can still warn and skip
+# without it.
 if [[ "$checks" == false ]]; then
   "$repo_root/scripts/ci/require-python.sh" --yaml
 fi
@@ -379,7 +387,7 @@ fi
 
 # --fast runs formatting and script guardrails, never the Rust test suite.
 # `make ci-test-affected` supplies the separate pre-handoff test gate.
-if [[ "$static" == false && "$guards" == false ]]; then
+if [[ "$static" == false && "$guards" == false && "$apple_only" == false ]]; then
   run_phase fmt cargo fmt --all -- --check
 fi
 
@@ -719,6 +727,19 @@ run_exclusive_guard() {
   drain_pool
 }
 
+# Type-checks aarch64-apple-darwin. Host checks never compile
+# cfg(target_os = "macos") tests, so a rename of a shared item stays green
+# on Linux and fails only the informational macOS job. Plain rustc keeps
+# that job's Clippy lints from becoming a required gate. The C compiler is
+# a stub (scripts/ci/ci-apple-target-cc.sh): build scripts run, C is not
+# compiled, and cargo check does not link. One target: hosted macOS is ARM,
+# and no cfg pairs target_os = "macos" with a single target_arch.
+run_apple_target_check() {
+  CC_aarch64_apple_darwin="$repo_root/scripts/ci/ci-apple-target-cc.sh" \
+    run_phase apple-target-check run_lowered env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
+    cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin
+}
+
 # Production clippy, then documentation. Each takes the Cargo build
 # lock, so they run in sequence; a failure still reports the later phases, and
 # the first failure is the chain's status. The crate-root attributes deny
@@ -728,26 +749,22 @@ run_exclusive_guard() {
 # Doctests are disabled workspace-wide (`[lib] doctest = false`), so there is
 # no doctest phase here or on the test-build runner: rustdoc has no runnable
 # fence to find (see scripts/docs/check-doctest-fences.sh).
-# --checks then type-checks aarch64-apple-darwin. Host checks never compile
-# cfg(target_os = "macos") tests, so a rename of a shared item stays green
-# on Linux and fails only the informational macOS job. Plain rustc keeps
-# that job's Clippy lints from becoming a required gate. The C compiler is
-# a stub (scripts/ci/ci-apple-target-cc.sh): build scripts run, C is not
-# compiled, and cargo check does not link. One target: hosted macOS is ARM,
-# and no cfg pairs target_os = "macos" with a single target_arch.
+# --checks then runs the Apple-target type-check; --checks-apple runs only that.
 run_check_chain() {
   local status=0 next=0
+  if [[ "$apple_only" == true ]]; then
+    run_apple_target_check || status=$?
+    return "$status"
+  fi
   run_phase clippy-production run_lowered "$lint" --check \
     cargo check --workspace --lib --bins --message-format=json || status=$?
   next=0
   RUSTDOCFLAGS="-D warnings" run_phase documentation run_lowered "$lint" --check \
     cargo doc --no-deps --workspace --message-format=json || next=$?
   if [[ "$status" -eq 0 ]]; then status="$next"; fi
-  if [[ "$checks" == true ]]; then
+  if [[ "$apple_check" == true ]]; then
     next=0
-    CC_aarch64_apple_darwin="$repo_root/scripts/ci/ci-apple-target-cc.sh" \
-      run_phase apple-target-check run_lowered env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS \
-      cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin || next=$?
+    run_apple_target_check || next=$?
     if [[ "$status" -eq 0 ]]; then status="$next"; fi
   fi
   return "$status"
@@ -1011,7 +1028,7 @@ fi
 lint="$repo_root/scripts/ci/with-test-build-lint.sh"
 
 if [[ "$checks" == true ]]; then
-  # The hosted Check job builds no test binaries: the test-build job does, and
+  # The hosted Check and Apple jobs build no test binaries: the test-build job does, and
   # the shard jobs run nextest. The CI guardrails job runs the guard pool and
   # the exclusive lane on their own runner.
   start_check_chain
@@ -1063,7 +1080,7 @@ elif [[ "$fast" == false ]]; then
   fi
 fi
 
-if [[ "$fast" == false && "$guards" == false ]]; then
+if [[ "$fast" == false && "$guards" == false && "$apple_only" == false ]]; then
   # Supply-chain gate: dependency advisories + license allow-list (deny.toml).
   # [ORB-00416] [ORB-11983] Soft-presence like nextest above — CI installs a pinned version;
   # local runs without the tool warn instead of hard-failing. It may fetch the

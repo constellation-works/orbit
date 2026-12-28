@@ -43,7 +43,7 @@ class CiP90ReplayTests(unittest.TestCase):
     def test_guardrails_finishing_last_is_the_awaited_job_and_its_duration_is_counted(self):
         # The Check job awaits CI guardrails beside the test jobs (ci.yml), so
         # when guardrails completes last it gates the run and must be named.
-        for last in ("CI guardrails", "CI QA guardrails",
+        for last in ("CI guardrails", "CI QA guardrails", "Apple target check",
                      *(f"Test partition {k}" for k in range(9, 14))):
             with self.subTest(last=last):
                 summary = self.replay([{"databaseId": 1, "headSha": "abcdef1234567", "jobs": [

@@ -38,7 +38,8 @@ On open pull requests, `.github/workflows/ci.yml` splits the full `make ci` gate
 | `Test extra partition`, `Test partition 2`, `6`–`13` | Count partitions 5, 2, and 6–13 on ten extra runners | Awaited by `Check / Clippy / Test` |
 | `CI guardrails` | `ci-guardrails.sh --guards-core` (guards and core self-tests) | Awaited by `Check / Clippy / Test` |
 | `CI QA guardrails` | `ci-guardrails.sh --guards-qa` (QA inventory and fixture self-test) | Awaited by `Check / Clippy / Test` |
-| `Check / Clippy / Test` | `ci-guardrails.sh --checks`, then awaits every build, test, and guard job | Required by `agent-main` ruleset; sets the 400 s budget |
+| `Apple target check` | `ci-guardrails.sh --checks-apple` (type-check for `aarch64-apple-darwin`) | Awaited by `Check / Clippy / Test` |
+| `Check / Clippy / Test` | `ci-guardrails.sh --checks-core`, then awaits every build, test, guard, and Apple target job | Required by `agent-main` ruleset; sets the 400 s budget |
 
 ### Live PR state gate
 
@@ -138,7 +139,7 @@ All test jobs are separate literal jobs with no matrix, gated on `Live PR state`
 - the test jobs select `count:1/N` through `count:N/N` once each, and every `Run nextest shard` step exports `TMPDIR` to a created directory under `.orbit/tmp/` at least as long as a managed full QA sweep's `TMPDIR`;
 - `Test build`'s last upload precedes the partition-proof wait;
 - each test job needs `Test build`, starts with `Require a successful test build`, and downloads every uploaded part with no archive-poll wait; and
-- Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, and `CI QA guardrails`.
+- Check's wait names `Test build`, every shard, every extra partition job, `CI guardrails`, `CI QA guardrails`, and `Apple target check`.
 
 After any change to this job layout, re-measure the 400-second budget over the latest 20 completed PR runs with `scripts/ci/ci-p90.py`. It computes the nearest-rank p90 of executed Check jobs and reports skipped and cancelled runs as gaps.
 
@@ -176,11 +177,13 @@ In `--guards-core` and `--guards-qa`, changing only `scripts/test-guards/unit-te
 
 ### Check / Clippy / Test and the job wait
 
-`Check / Clippy / Test` runs `ci-guardrails.sh --checks`: formatting, production Clippy, documentation, an Apple-target type-check, and the supply-chain gate. It runs no workspace test build, guard pool, or nextest pass.
+`Check / Clippy / Test` runs `ci-guardrails.sh --checks-core`: formatting, production Clippy, documentation, and the supply-chain gate. It runs no workspace test build, guard pool, or nextest pass.
 
-The Apple-target type-check runs `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin` on the Linux runner after installing that target. Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts run, C is not compiled, and nothing is linked. That type-checks `cfg(target_os = "macos")` code and tests; hosted macOS is ARM and no gate pairs `target_os = "macos"` with a single `target_arch`.
+`Apple target check` runs `ci-guardrails.sh --checks-apple` on its own Linux runner, beside Check's Clippy and documentation instead of after them. It installs the target, then runs `cargo check --workspace --lib --bins --tests --target aarch64-apple-darwin`. Its C compiler, `scripts/ci/ci-apple-target-cc.sh`, is a stub: build scripts run, C is not compiled, and nothing is linked. That type-checks `cfg(target_os = "macos")` code and tests; hosted macOS is ARM and no gate pairs `target_os = "macos"` with a single `target_arch`.
 
-Next, Check waits for `Test build`, all three shards, `Test extra partition`, `Test partition 2`, `6`–`13`, `CI guardrails`, and `CI QA guardrails`. It fails as soon as any awaited job concludes without success. Its elapsed time therefore covers the whole gate, including queue wait for awaited runners, and is what the 400-second budget measures.
+Both jobs run the pull request head's own `ci-guardrails.sh`. A head cut before `--checks-core` and `--checks-apple` existed runs `--checks` in Check, type-check included, and its `Apple target check` passes with a line that says so.
+
+Next, Check waits for `Test build`, all three shards, `Test extra partition`, `Test partition 2`, `6`–`13`, `CI guardrails`, `CI QA guardrails`, and `Apple target check`. It fails as soon as any awaited job concludes without success. Its elapsed time therefore covers the whole gate, including queue wait for awaited runners, and is what the 400-second budget measures.
 
 The wait prints one `ci-await: <job> succeeded started=... completed=... elapsed_s=...` line per job and a final `ci-await-api: listings=... not_modified=... paginated=...` quota readout. Its polling, timeout, and error rules are below.
 
@@ -428,7 +431,9 @@ Locally, `make ci` keeps single-process full mode: the folded build, then nextes
 | Full (`make ci`) | `fmt`, `workflow-test-list-build` (folds in all-targets Clippy), `exclusive-self-tests`, `workspace-test-listing`, `workspace-tests`, `clippy-production`, `documentation`, `supply-chain`, `guard-pool`, `repository-guards` |
 | `--test-archive PATH` | `workflow-test-list-build`, `workspace-test-archive` |
 | `--test-partitions PATH` | `workspace-test-archive-extract`, `workspace-test-partitions` (stops before `workspace-test-partitions` if extraction fails) |
-| `--checks` | `fmt`, `clippy-production`, `documentation`, `apple-target-check`, `supply-chain` |
+| `--checks` (local; no hosted job) | `fmt`, `clippy-production`, `documentation`, `apple-target-check`, `supply-chain` |
+| `--checks-core` | `fmt`, `clippy-production`, `documentation`, `supply-chain` |
+| `--checks-apple` | `apple-target-check` |
 | `--guards`, `--guards-core` | `guard-pool`, `exclusive-self-tests`, `repository-guards` |
 | `--guards-qa` | `qa-guards` (explicitly logs whether the fixture self-test ran or was skipped) |
 
@@ -458,7 +463,7 @@ Production code denies `clippy::disallowed_methods` via crate-root attributes th
 
 ### Rust dependency caches
 
-`Swatinem/rust-cache` stores dependency artifacts only. It keeps one entry each for `Test build`, `Check / Clippy / Test`, and `CI guardrails` in `ci.yml`, plus the MSRV entry saved by `msrv.yml` pushes.
+`Swatinem/rust-cache` stores dependency artifacts only. It keeps one entry each for `Test build`, `Check / Clippy / Test`, `Apple target check`, and `CI guardrails` in `ci.yml`, plus the MSRV entry saved by `msrv.yml` pushes.
 
 Every job, plus each seeder in `ci-cache-seed.yml`, derives its `prefix-key` from `scripts/ci/ci-rust-dependency-cache-key.py`. Adding a workspace dependency keeps the restore namespace, while a profile or root build-setting change starts a new namespace.
 
@@ -466,7 +471,7 @@ Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull
 
 Hosted CI keeps no shared compiler-object cache:
 
-- `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
+- `Test build`, `Check / Clippy / Test`, and `Apple target check` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
 - Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, which keeps its cache in a temporary folder.
 - `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
 
