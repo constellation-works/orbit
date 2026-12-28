@@ -22,6 +22,12 @@ pub enum MergeSettlementRefusalCode {
     UnverifiedMergedHead,
     /// Another settlement refusal kept the merged pull request from settling.
     SettlementRefused,
+    /// No approval that counts names the merged head: an agent session's
+    /// link was not written while the pull request was open.
+    NotApproved,
+    /// An agent session's link stands where a higher approval is required: a
+    /// hold, an open decision or a review.
+    ApprovalInsufficient,
 }
 
 impl MergeSettlementRefusalCode {
@@ -31,6 +37,8 @@ impl MergeSettlementRefusalCode {
             Self::UnmetCriteriaHeld => "unmet_criteria_held",
             Self::UnverifiedMergedHead => "unverified_merged_head",
             Self::SettlementRefused => "settlement_refused",
+            Self::NotApproved => "not_approved",
+            Self::ApprovalInsufficient => "approval_insufficient",
         }
     }
 }

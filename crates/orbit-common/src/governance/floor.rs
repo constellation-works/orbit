@@ -57,6 +57,7 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
     ("orbit.task.update", "granted_tools", TOOL_GRANTS),
     ("orbit.task.update", "delivery_pr", DELIVERY_LINK),
     ("orbit.task.update", "delivery_head", DELIVERY_LINK),
+    ("orbit.task.update", "delivery_reading", DELIVERY_LINK),
     ("orbit.auto_task.add", "granted_tools", TOOL_GRANTS),
     ("orbit.auto_task.update", "granted_tools", TOOL_GRANTS),
     (

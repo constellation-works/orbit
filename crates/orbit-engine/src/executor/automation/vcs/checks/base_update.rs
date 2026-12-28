@@ -470,7 +470,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
 /// Fetch a provider head the checkout cannot read yet: first its source
 /// branch, then the pull request's retained ref. Fetch failures are not
 /// answers; the caller's later reads refuse an object still missing.
-fn fetch_provider_head(
+pub(in crate::executor::automation::vcs) fn fetch_provider_head(
     process_env: &dyn VcsEnvironment,
     workspace: &Path,
     head: &str,

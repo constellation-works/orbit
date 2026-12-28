@@ -52,8 +52,8 @@ pub(crate) use delivery::{
 pub(crate) use delivery::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
-    candidate_commit_completion_hold, candidate_completion_hold,
-    paths_have_unresolved_adoption_conflicts,
+    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
+    merged_pull_completion_hold, paths_have_unresolved_adoption_conflicts,
 };
 pub(crate) use delivery::{
     check_named_base_ci_tests, record_implementer_unmet_criteria, record_met_by_pipeline,

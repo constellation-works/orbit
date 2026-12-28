@@ -74,6 +74,7 @@ pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[InputOperationFloor] = &[
     // decision for the link.
     link_delivery_floor("delivery_pr"),
     link_delivery_floor("delivery_head"),
+    link_delivery_floor("delivery_reading"),
     floor(
         "orbit.auto_task.list",
         "view",

@@ -125,6 +125,7 @@ mod persistence;
 mod refresh;
 mod refusal;
 mod rescued;
+mod session_link;
 mod waiting;
 
 use crate::runtime::task_pr_forge::MergedPullRequest;
