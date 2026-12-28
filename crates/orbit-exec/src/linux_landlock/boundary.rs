@@ -2,6 +2,8 @@
 
 use cw_sandbox::landlock::{Boundary, Extra, Notice};
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
+use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +27,7 @@ const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/
 /// both: a host grant never reopens a denied or excluded path.
 ///
 /// Every path is absolute. A relative one refuses the spawn, also when it comes
-/// from the child's environment, such as a relative `HOME`.
+/// from the child's environment, such as a relative `XDG_CONFIG_HOME`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandlockBoundary {
     /// Directories (read as trees) or files the child may read and execute.
@@ -104,6 +106,7 @@ pub fn linux_landlock_boundary_grants(
     boundary: &LandlockBoundary,
 ) -> Result<Vec<LandlockPathGrant>, OrbitError> {
     let environment = child_environment(env, req);
+    refuse_relative_config_home(&environment)?;
     // The host grants follow the child's environment, which can name a
     // denied tree or one above it (`$GH_CONFIG_DIR`, `$ORBIT_ROOT`). Grants
     // are a union, so they are carved too or they would reopen it.
@@ -133,6 +136,25 @@ pub fn linux_landlock_boundary_grants(
         warn_of(notice);
     }
     Ok(compiled.grants)
+}
+
+/// Refuse a relative `XDG_CONFIG_HOME` in the child's environment before any
+/// host grant is compiled from it. The git tool state grant is joined onto that
+/// value, and a relative one would otherwise resolve against this process's
+/// working directory. An empty value is unset, as the host grants treat it.
+fn refuse_relative_config_home(environment: &[(String, String)]) -> Result<(), OrbitError> {
+    let Some(value) =
+        env_pair(environment, env_vars::XDG_CONFIG_HOME).filter(|value| !value.is_empty())
+    else {
+        return Ok(());
+    };
+    if Path::new(value).is_absolute() {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "{} `{value}` is not an absolute path",
+        env_vars::XDG_CONFIG_HOME
+    )))
 }
 
 /// Refuse a write root that the compile did not grant under its own name. The
