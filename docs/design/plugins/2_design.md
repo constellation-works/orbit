@@ -572,8 +572,9 @@ call to a running server [ORB-40900].
   started from the old files is replaced on the next call.
 - *Programs outside the folder*, such as one in `~/.cargo/bin`: a `requires.programs` entry or
   an absolute `backend.command`. The witness records their digests at each consent. A changed
-  one is reported by `orbit doctor` (`plugin-files`) and `orbit plugin doctor`, and the plugin
-  keeps running. This is a recorded [deviation](./4_decisions.md#a-grant-covers-the-files-in-the-plugins-folder).
+  or unreadable one is reported by `orbit doctor` (`plugin-files`) and `orbit plugin doctor`,
+  and the plugin stays active. A followed program's removed version is not reported while its
+  link leads to a program the plugin may run. This is a recorded [deviation](./4_decisions.md#a-grant-covers-the-files-in-the-plugins-folder).
 - *Grants from before the digest was recorded.* The plugin keeps running and both doctors ask
   for `orbit plugin enable <ns>`, which keeps the recorded permissions. The next `add` or
   `upgrade` records the folder's digest too.

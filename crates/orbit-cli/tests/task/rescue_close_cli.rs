@@ -108,6 +108,12 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
         assert_eq!(status(&tool_task), "blocked", "{case}");
     }
 
+    if crate::confined_answer::defer_confined_answer(
+        "rescue_close_cli::operator_closes_rescued_blocked_task_without_force_while_another_run_claims_its_files",
+    ) {
+        return;
+    }
+
     // The operator's close-out through `orbit tool run`, without force.
     for (input, expected) in [
         (close.clone(), "in-progress"),

@@ -377,10 +377,36 @@ pub(in crate::executor::automation::vcs) fn read_commit_check_runs(
     commit: &str,
     deadline_ms: Option<u64>,
 ) -> Result<CommitCheckRuns, OrbitError> {
+    read_commit_check_runs_with(view, workspace_path, commit, None, deadline_ms)
+}
+
+/// Read the latest runs of the check `check_name` on `commit` in one REST
+/// page. Returns an error if they do not fit on it instead of paginating.
+pub(in crate::executor::automation::vcs) fn read_named_commit_check_runs(
+    view: &ReadView<'_>,
+    workspace_path: &Path,
+    commit: &str,
+    check_name: &str,
+    deadline_ms: Option<u64>,
+) -> Result<CommitCheckRuns, OrbitError> {
+    read_commit_check_runs_with(view, workspace_path, commit, Some(check_name), deadline_ms)
+}
+
+fn read_commit_check_runs_with(
+    view: &ReadView<'_>,
+    workspace_path: &Path,
+    commit: &str,
+    check_name: Option<&str>,
+    deadline_ms: Option<u64>,
+) -> Result<CommitCheckRuns, OrbitError> {
     let mut input = json!({
         "commit": commit,
         "workspace_path": workspace_path.to_string_lossy(),
     });
+    if let Some(name) = check_name {
+        input["single_page"] = json!(true);
+        input["check_name"] = json!(name);
+    }
     if let Some(deadline_ms) = deadline_ms {
         input["deadline_ms"] = json!(deadline_ms);
     }

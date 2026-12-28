@@ -1,8 +1,14 @@
-//! Grouped help sections for long command pages (STD-01 R41).
+//! Grouped help sections for long command pages (STD-01 v9).
 //!
 //! Any help page with more than [`MAX_GROUP_COMMANDS`] visible commands shows
-//! them under short group headings, each holding at most [`MAX_GROUP_COMMANDS`]
-//! commands (except the root `Setup` section, which R42 fixes).
+//! them under short group headings, each holding two to
+//! [`MAX_GROUP_COMMANDS`] commands (including root `Setup`; only root
+//! `Integration` and generated `Plugins` may hold one command). Subcommand
+//! pages follow the `Read`, `Create`, `Change`, `Finish` stages, and a stage
+//! with one command joins a neighbouring group without changing the order.
+//! Generated `help`, where shown, stands last on a flat page, last in the final
+//! group of a grouped subcommand page, and at the end of `Setup` on the main
+//! page.
 //!
 //! Every template uses one shared description column derived from the longest
 //! command name on the page plus a two-space gap. On a terminal, descriptions
@@ -22,16 +28,42 @@ use super::option_row::{SECTIONS_TAG, heading};
 use super::{GROUP_GAP, GROUP_INDENT};
 use crate::output::common::wrap::{Overflow, display_width, wrap_words};
 
-/// Maximum commands allowed under one heading (other than root `Setup`), and
-/// the flat-list ceiling above which a help page must group its commands.
-pub(crate) const MAX_GROUP_COMMANDS: usize = 7;
+/// Maximum commands allowed under one heading, and the flat-list ceiling
+/// above which a help page must group its commands.
+pub(crate) const MAX_GROUP_COMMANDS: usize = 10;
 
 /// Where the text an option row has no room for lives. The skill is installed
 /// with Orbit, so the line holds outside a source checkout.
 const ROOT_OPTION_DETAILS: &str =
     "Option details: the installed orbit skill, references/cli-options-*.md.";
 
-const RUN_WORKFLOWS: &[GroupedRow] = &[
+const RUN_READ: &[GroupedRow] = &[
+    (
+        "show",
+        "Show structured state and step summary for a job run",
+    ),
+    (
+        "history",
+        "Show recent job runs filtered by job, task, state or time",
+    ),
+    ("logs", "Print raw stdout/stderr captured for a job run"),
+    ("events", "Show audit events recorded for a job run"),
+    ("trace", "Show audit event parent/child trace for a job run"),
+    (
+        "settlements",
+        "Show failure and release settlements claimed leaves sent this owner",
+    ),
+    (
+        "readiness",
+        "Explain why backlog tasks are waiting in auto-drain",
+    ),
+    (
+        "profiles",
+        "Show what each kind of delivery costs on this host, minute by minute",
+    ),
+];
+
+const RUN_CREATE: &[GroupedRow] = &[
     (
         "auto",
         "Drain the workspace backlog for a window; --stop ends new admissions",
@@ -47,73 +79,55 @@ const RUN_WORKFLOWS: &[GroupedRow] = &[
     ("job", "Run an arbitrary job by ID"),
 ];
 
-const RUN_AUDITS: &[GroupedRow] = &[
-    (
-        "history",
-        "Show recent job runs filtered by job, task, state or time",
-    ),
-    (
-        "show",
-        "Show structured state and step summary for a job run",
-    ),
-    ("logs", "Print raw stdout/stderr captured for a job run"),
-    ("events", "Show audit events recorded for a job run"),
-    ("trace", "Show audit event parent/child trace for a job run"),
-    (
-        "settlements",
-        "Show failure and release settlements claimed leaves sent this owner",
-    ),
-    (
-        "settlements-hydrate",
-        "Keep settled leaf run evidence from its follower (operator)",
-    ),
-];
-
-const RUN_MAINTENANCE: &[GroupedRow] = &[
-    ("cancel", "Cancel a pending, running or retrying job run"),
+const RUN_CHANGE: &[GroupedRow] = &[
     ("concurrency", "Retune a running drain's admission ceiling"),
     (
         "extend",
         "Lengthen a running drain's window, and optionally retune it",
     ),
     (
-        "readiness",
-        "Explain why backlog tasks are waiting in auto-drain",
+        "settlements-hydrate",
+        "Keep settled leaf run evidence from its follower (operator)",
     ),
-    (
-        "profiles",
-        "Show what each kind of delivery costs on this host, minute by minute",
-    ),
+    ("cancel", "Cancel a pending, running or retrying job run"),
 ];
 
-const TASK_TASKS: &[GroupedRow] = &[
-    ("add", "Create a new task"),
-    (
-        "update",
-        "Update task fields; `--approve` takes the next approval step",
-    ),
-    ("repilot", "Explicitly request one new pilot assessment"),
-    ("artifact", "Manage task artifact files"),
-    ("archive", "Archive a task"),
-];
-
-const TASK_INSPECT: &[GroupedRow] = &[
+const TASK_READ: &[GroupedRow] = &[
     ("list", "List tasks with optional filters"),
+    (
+        "show",
+        "Show one task in detail, by ID, across registered workspaces",
+    ),
     (
         "eligible",
         "List backlog/proposed tasks that collide with no in-flight work",
     ),
     (
-        "show",
-        "Show one task in detail, by ID, across registered workspaces",
-    ),
-];
-
-const TASK_HEALTH: &[GroupedRow] = &[
-    (
         "lint",
         "Lint tasks for context-file and acceptance-criteria problems",
     ),
+];
+
+const TASK_CREATE: &[GroupedRow] = &[
+    ("add", "Create a new task"),
+    ("artifact", "Manage task artifact files"),
+    (
+        "export",
+        "Export task bundles to a portable tar.zst archive",
+    ),
+    ("import", "Import task bundles from a tar.zst archive"),
+    (
+        "publication",
+        "Publish, inspect, diagnose, or restore task snapshots",
+    ),
+];
+
+const TASK_CHANGE: &[GroupedRow] = &[
+    (
+        "update",
+        "Update task fields; `--approve` takes the next approval step",
+    ),
+    ("repilot", "Explicitly request one new pilot assessment"),
     (
         "locks",
         "Inspect, reserve, and release the file locks that gate dispatch",
@@ -126,9 +140,6 @@ const TASK_HEALTH: &[GroupedRow] = &[
         "reconcile-review",
         "Validate and review a recovered delivery's changed merged head",
     ),
-];
-
-const TASK_RECOVERY: &[GroupedRow] = &[
     (
         "retry-handoff",
         "Retry a stopped authorized handoff through normal owner landing",
@@ -136,10 +147,6 @@ const TASK_RECOVERY: &[GroupedRow] = &[
     (
         "recover-claim",
         "Recover a live claim to a lifecycle-valid status with an audited reason",
-    ),
-    (
-        "revoke-handoff",
-        "Revoke a handoff's completion authority with an audited reason",
     ),
     (
         "requeue",
@@ -150,25 +157,21 @@ const TASK_RECOVERY: &[GroupedRow] = &[
         "Requeue tasks whose infrastructure block has cleared",
     ),
     (
-        "settle-merged",
-        "Settle tasks whose delivery pull request merged outside Orbit",
-    ),
-];
-
-const TASK_BUNDLES: &[GroupedRow] = &[
-    (
-        "export",
-        "Export task bundles to a portable tar.zst archive",
-    ),
-    ("import", "Import task bundles from a tar.zst archive"),
-    (
-        "publication",
-        "Publish, inspect, diagnose, or restore task snapshots",
-    ),
-    (
         "reindex",
         "Rebuild the registry index from on-disk task bundles",
     ),
+];
+
+const TASK_FINISH: &[GroupedRow] = &[
+    (
+        "revoke-handoff",
+        "Revoke a handoff's completion authority with an audited reason",
+    ),
+    (
+        "settle-merged",
+        "Settle tasks whose delivery pull request merged outside Orbit",
+    ),
+    ("archive", "Archive a task"),
 ];
 
 const ROOT_SETUP: &[GroupedRow] = &[
@@ -191,6 +194,12 @@ const ROOT_SETUP: &[GroupedRow] = &[
 const ROOT_WORK: &[GroupedRow] = &[
     ("task", "Create, update, and manage tasks"),
     ("friction", "Report, list, and triage friction records"),
+    (
+        "decision",
+        "List, show and answer human decision requests on held work",
+    ),
+    ("notice", "Post, close and list fleet notices"),
+    ("attention", "List what waits on an operator"),
     ("search", "Search tasks, frictions and decision requests"),
 ];
 
@@ -201,30 +210,21 @@ const ROOT_OPERATE: &[GroupedRow] = &[
         "script",
         "Grant and inspect workspace scripts a job step may run",
     ),
-    ("notice", "Post, close and list fleet notices"),
     (
         "tool",
         "Manage and run Orbit tools, including external MCP plugins",
     ),
-    ("gc", "Inspect and explicitly reap Orbit-managed garbage"),
-];
-
-const ROOT_OBSERVE: &[GroupedRow] = &[
-    ("attention", "List what waits on an operator"),
-    ("audit", "Query the audit event log"),
-    ("log", "Print and follow the unified Orbit log feed"),
     (
-        "doctor",
-        "Diagnose workspace health, provider CLIs, and filesystem access",
+        "experiment",
+        "Define, run and conclude experiments over agent treatments",
     ),
-    ("ps", "List the live Orbit processes"),
-];
-
-const ROOT_ANALYTICS: &[GroupedRow] = &[
-    ("agent", "Score agents by model and recorded effort"),
     (
-        "codebase",
-        "Rank the repository paths that are risky for agents to change",
+        "resident",
+        "Grant, narrow and inspect resident orchestrator mandates",
+    ),
+    (
+        "act",
+        "Check command lines against the pre-approved act entries",
     ),
 ];
 
@@ -244,7 +244,26 @@ const ROOT_SCHEDULER: &[GroupedRow] = &[
     ),
 ];
 
-const ROOT_SERVICES: &[GroupedRow] = &[
+const ROOT_OBSERVE: &[GroupedRow] = &[
+    ("audit", "Query the audit event log"),
+    ("log", "Print and follow the unified Orbit log feed"),
+    ("agent", "Score agents by model and recorded effort"),
+    (
+        "codebase",
+        "Rank the repository paths that are risky for agents to change",
+    ),
+];
+
+const ROOT_UPKEEP: &[GroupedRow] = &[
+    (
+        "doctor",
+        "Diagnose workspace health, provider CLIs, and filesystem access",
+    ),
+    ("ps", "List the live Orbit processes"),
+    ("gc", "Inspect and explicitly reap Orbit-managed garbage"),
+];
+
+const ROOT_INTEGRATION: &[GroupedRow] = &[
     (
         "mcp",
         "Register MCP client integrations and run the MCP server",
@@ -252,110 +271,162 @@ const ROOT_SERVICES: &[GroupedRow] = &[
     ("web", "Run the Orbit dashboard"),
 ];
 
-const ROOT_ADVANCED: &[GroupedRow] = &[
-    (
-        "act",
-        "Check command lines against the pre-approved act entries",
-    ),
-    (
-        "decision",
-        "List, show and answer human decision requests on held work",
-    ),
-    (
-        "experiment",
-        "Define, run and conclude experiments over agent treatments",
-    ),
-    (
-        "resident",
-        "Grant, narrow and inspect resident orchestrator mandates",
-    ),
-];
-
 /// Grouping tables for built-in subcommand pages with more than
 /// [`MAX_GROUP_COMMANDS`] visible commands. Descriptions come from clap so each
 /// command's help string stays declared in one place (STD-01 R25).
 const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
     (
-        "orbit plugin",
-        &[
-            ("Install", &["add", "sync", "upgrade", "remove"]),
-            ("Control", &["enable", "disable", "secret"]),
-            ("Inspect", &["list", "show", "doctor"]),
-            ("Author", &["scaffold", "validate", "test", "migrate"]),
-        ],
-    ),
-    (
-        "orbit experiment",
-        &[
-            ("Define", &["add", "update", "clone"]),
-            ("Run", &["start", "pause", "resume", "reweight", "assign"]),
-            ("Inspect", &["list", "show", "readout"]),
-            ("Close", &["conclude", "abandon", "remove"]),
-        ],
-    ),
-    (
         "orbit workspace",
         &[
+            ("Read", &["list", "show", "readiness"]),
             (
-                "Manage",
-                &["init", "sync", "rebind", "rename", "remove", "teardown"],
+                "Change",
+                &[
+                    "init",
+                    "sync",
+                    "rebind",
+                    "rename",
+                    "source-remote",
+                    "ship-mode",
+                    "role",
+                    "publication",
+                ],
             ),
-            ("Inspect", &["list", "show", "readiness"]),
+            ("Finish", &["remove", "teardown"]),
+        ],
+    ),
+    (
+        "orbit plugin",
+        &[
+            ("Read", &["list", "show", "doctor", "validate"]),
+            ("Create", &["add", "scaffold", "migrate"]),
             (
-                "Configure",
-                &["source-remote", "ship-mode", "role", "publication"],
+                "Change",
+                &[
+                    "test", "sync", "upgrade", "enable", "disable", "secret", "remove",
+                ],
             ),
         ],
     ),
     (
         "orbit decision",
         &[
-            ("Requests", &["list", "show", "raise", "answer", "reverse"]),
-            ("Channels", &["channel", "digest", "submit"]),
-            ("Policy", &["rule-auto", "council-report", "apply-tool"]),
+            ("Read", &["list", "show", "council-report"]),
+            ("Create", &["raise", "digest"]),
+            ("Change", &["reverse", "channel", "rule-auto", "apply-tool"]),
+            ("Finish", &["answer", "submit"]),
+        ],
+    ),
+    (
+        "orbit experiment",
+        &[
+            ("Read", &["list", "show", "readout"]),
+            ("Create", &["add", "clone"]),
+            (
+                "Change",
+                &["update", "start", "pause", "resume", "reweight", "assign"],
+            ),
+            ("Finish", &["conclude", "abandon", "remove"]),
         ],
     ),
     (
         "orbit auto-task",
         &[
+            ("Read", &["list", "show"]),
+            ("Create", &["add", "mint"]),
             (
-                "Definitions",
-                &["add", "update", "enable", "disable", "remove", "restore"],
+                "Change",
+                &[
+                    "update", "enable", "disable", "restore", "recover", "reset", "remove",
+                ],
             ),
-            ("Inspect", &["list", "show"]),
-            ("Operate", &["mint", "recover", "reset"]),
         ],
     ),
+];
+
+/// Display order for built-in flat subcommand pages following STD-01 v9 stages
+/// (`Read`, `Create`, `Change`, `Finish`). Pages not listed keep their order.
+const BUILTIN_SUBCOMMAND_ORDER: &[(&str, &[&str])] = &[
     (
-        "orbit tool",
+        "orbit config",
+        &["show", "get", "keys", "path", "set", "browser-kit"],
+    ),
+    (
+        "orbit host",
         &[
-            ("Use", &["list", "show", "run"]),
-            ("Manage", &["add", "enable", "disable", "remove"]),
-            ("Health", &["doctor", "call-state"]),
+            "list", "show", "add", "rename", "offline", "online", "remove",
         ],
     ),
     (
         "orbit friction",
         &[
-            ("Records", &["add", "update", "resolve", "rehome"]),
-            ("Inspect", &["list", "show", "stats", "tags"]),
+            "list", "show", "stats", "tags", "add", "update", "rehome", "resolve",
         ],
     ),
+    (
+        "orbit script",
+        &["list", "show", "history", "grant", "revoke"],
+    ),
+    ("orbit notice", &["list", "show", "post", "close"]),
+    (
+        "orbit tool",
+        &[
+            "list",
+            "show",
+            "doctor",
+            "call-state",
+            "add",
+            "enable",
+            "run",
+            "disable",
+            "remove",
+        ],
+    ),
+    (
+        "orbit audit",
+        &["list", "show", "stats", "export", "resolve", "prune"],
+    ),
+    ("orbit agent", &["show", "scorecard", "ci-failures"]),
+    ("orbit codebase", &["show", "analytics", "related"]),
     (
         "orbit routine",
         &[
-            ("Inspect", &["list", "show"]),
-            ("Definitions", &["enable", "disable"]),
-            ("Host", &["pause", "resume", "breaker"]),
+            "list", "show", "enable", "disable", "pause", "resume", "breaker",
         ],
     ),
+    ("orbit mcp", &["init", "serve", "listen", "remove"]),
     (
         "orbit resident",
         &[
-            ("Operate", &["grant", "relay", "control", "checkpoint"]),
-            ("Inspect", &["list", "show", "digest", "metrics"]),
+            "list",
+            "show",
+            "digest",
+            "metrics",
+            "checkpoint",
+            "grant",
+            "relay",
+            "control",
         ],
     ),
+    (
+        "orbit workspace publication",
+        &["show", "bind", "rebind", "remove"],
+    ),
+    ("orbit plugin secret", &["list", "set", "rm"]),
+    ("orbit task artifact", &["get", "put"]),
+    (
+        "orbit task reconcile-review",
+        &["inspect", "status", "submit", "accept-baseline"],
+    ),
+    (
+        "orbit task publication",
+        &["status", "inspect", "publish", "restore"],
+    ),
+    (
+        "orbit decision channel",
+        &["list", "register", "rotate-key", "revoke"],
+    ),
+    ("orbit decision apply-tool", &["list", "allow", "revoke"]),
 ];
 
 /// One grouped row: the command spelling and its short help.
@@ -484,10 +555,11 @@ fn render_section(
     format!("{}\n{}", heading(styles, title), rows.join("\n"))
 }
 
-/// Split `rows` into headings of at most [`MAX_GROUP_COMMANDS`] items.
+/// Split `rows` evenly into the fewest headings of at most
+/// [`MAX_GROUP_COMMANDS`] items so no subcommand group holds a single command.
 /// Uses `heading` verbatim when one section fits; otherwise numbers them
-/// `"{heading} 1"`, `"{heading} 2"`, … so no heading ever exceeds the limit.
-fn chunk_sections(
+/// `"{heading} 1"`, `"{heading} 2"`, … .
+fn balanced_chunk_sections(
     heading: &str,
     rows: &[(String, String)],
 ) -> Vec<(String, Vec<(String, String)>)> {
@@ -497,10 +569,20 @@ fn chunk_sections(
     if rows.len() <= MAX_GROUP_COMMANDS {
         return vec![(heading.to_string(), rows.to_vec())];
     }
-    rows.chunks(MAX_GROUP_COMMANDS)
-        .enumerate()
-        .map(|(index, chunk)| (format!("{heading} {}", index + 1), chunk.to_vec()))
-        .collect()
+    let groups = rows.len().div_ceil(MAX_GROUP_COMMANDS);
+    let base = rows.len() / groups;
+    let remainder = rows.len() % groups;
+    let mut out = Vec::with_capacity(groups);
+    let mut start = 0;
+    for index in 0..groups {
+        let size = base + usize::from(index < remainder);
+        out.push((
+            format!("{heading} {}", index + 1),
+            rows[start..start + size].to_vec(),
+        ));
+        start += size;
+    }
+    out
 }
 
 fn render_chunked_sections(
@@ -570,36 +652,26 @@ fn grouped_subcommand_template() -> String {
 
 /// Grouped `orbit run` help with a uniform column and width-aware wrapping.
 pub(crate) fn run_help_template(term_width: u16, styles: &Styles) -> String {
-    let column = template_column(&[RUN_WORKFLOWS, RUN_AUDITS, RUN_MAINTENANCE], &[]);
+    let column = template_column(&[RUN_READ, RUN_CREATE, RUN_CHANGE], &[]);
     let width = width_option(term_width);
     format!(
         "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
-        render_section("Workflows", RUN_WORKFLOWS, column, width, styles),
-        render_section("Audits", RUN_AUDITS, column, width, styles),
-        render_section("Maintenance", RUN_MAINTENANCE, column, width, styles),
+        render_section("Read", RUN_READ, column, width, styles),
+        render_section("Create", RUN_CREATE, column, width, styles),
+        render_section("Change", RUN_CHANGE, column, width, styles),
     )
 }
 
 /// Grouped `orbit task` help with a uniform column and width-aware wrapping.
 pub(crate) fn task_help_template(term_width: u16, styles: &Styles) -> String {
-    let column = template_column(
-        &[
-            TASK_TASKS,
-            TASK_INSPECT,
-            TASK_HEALTH,
-            TASK_RECOVERY,
-            TASK_BUNDLES,
-        ],
-        &[],
-    );
+    let column = template_column(&[TASK_READ, TASK_CREATE, TASK_CHANGE, TASK_FINISH], &[]);
     let width = width_option(term_width);
     format!(
-        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
-        render_section("Tasks", TASK_TASKS, column, width, styles),
-        render_section("Inspect", TASK_INSPECT, column, width, styles),
-        render_section("Health", TASK_HEALTH, column, width, styles),
-        render_section("Recovery", TASK_RECOVERY, column, width, styles),
-        render_section("Bundles", TASK_BUNDLES, column, width, styles),
+        "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{}\n\n{}\n\n{}\n\n{}\n\n{SECTIONS_TAG}{{after-help}}",
+        render_section("Read", TASK_READ, column, width, styles),
+        render_section("Create", TASK_CREATE, column, width, styles),
+        render_section("Change", TASK_CHANGE, column, width, styles),
+        render_section("Finish", TASK_FINISH, column, width, styles),
     )
 }
 
@@ -627,11 +699,10 @@ pub(crate) fn root_help_template(
             ROOT_SETUP,
             ROOT_WORK,
             ROOT_OPERATE,
-            ROOT_OBSERVE,
-            ROOT_ANALYTICS,
             ROOT_SCHEDULER,
-            ROOT_SERVICES,
-            ROOT_ADVANCED,
+            ROOT_OBSERVE,
+            ROOT_UPKEEP,
+            ROOT_INTEGRATION,
         ],
         &plugin_rows,
     );
@@ -640,11 +711,10 @@ pub(crate) fn root_help_template(
         render_section("Setup", ROOT_SETUP, column, width, styles),
         render_section("Work", ROOT_WORK, column, width, styles),
         render_section("Operate", ROOT_OPERATE, column, width, styles),
-        render_section("Observe", ROOT_OBSERVE, column, width, styles),
-        render_section("Analytics", ROOT_ANALYTICS, column, width, styles),
         render_section("Scheduler", ROOT_SCHEDULER, column, width, styles),
-        render_section("Services", ROOT_SERVICES, column, width, styles),
-        render_section("Advanced", ROOT_ADVANCED, column, width, styles),
+        render_section("Observe", ROOT_OBSERVE, column, width, styles),
+        render_section("Upkeep", ROOT_UPKEEP, column, width, styles),
+        render_section("Integration", ROOT_INTEGRATION, column, width, styles),
     ];
     let plugins = render_chunked_sections("Plugins", &plugin_rows, column, width, styles);
     let details = match width {
@@ -659,20 +729,62 @@ pub(crate) fn root_help_template(
 }
 
 /// Grouped help for a plugin namespace page (`orbit <ns>`) whose verbs exceed
-/// [`MAX_GROUP_COMMANDS`]. Partitions verbs into `Read` (read-only) and `Write`
-/// (mutating), chunking any bucket over [`MAX_GROUP_COMMANDS`] so no heading
-/// exceeds the limit. Returns `(template, prefix)` with the rendered sections
-/// in `prefix` so manifest descriptions with braces stay verbatim.
+/// [`MAX_GROUP_COMMANDS`]. Partitions verbs into the STD-01 v9 `Read`
+/// (read-only) and `Change` (mutating) stages, merging a single-command stage
+/// into its neighbour without changing the order, and balancing any bucket
+/// over [`MAX_GROUP_COMMANDS`] so every heading holds two to
+/// [`MAX_GROUP_COMMANDS`] verbs. Returns `(template, prefix)` with the rendered
+/// sections in `prefix` so manifest descriptions with braces stay verbatim.
 pub(crate) fn plugin_group_help_template(
     term_width: u16,
     read_rows: &[(String, String)],
     write_rows: &[(String, String)],
     styles: &Styles,
 ) -> (String, String) {
-    let mut sections = chunk_sections("Read", read_rows);
-    sections.extend(chunk_sections("Write", write_rows));
+    let sections = if read_rows.len() == 1 && !write_rows.is_empty() {
+        let mut merged = Vec::with_capacity(read_rows.len() + write_rows.len());
+        merged.extend_from_slice(read_rows);
+        merged.extend_from_slice(write_rows);
+        balanced_chunk_sections("Change", &merged)
+    } else if write_rows.len() == 1 && !read_rows.is_empty() {
+        let mut merged = Vec::with_capacity(read_rows.len() + write_rows.len());
+        merged.extend_from_slice(read_rows);
+        merged.extend_from_slice(write_rows);
+        balanced_chunk_sections("Read", &merged)
+    } else {
+        let mut sections = balanced_chunk_sections("Read", read_rows);
+        sections.extend(balanced_chunk_sections("Change", write_rows));
+        sections
+    };
     let prefix = render_dynamic_sections(&sections, width_option(term_width), styles);
     (grouped_subcommand_template(), prefix)
+}
+
+/// Apply the STD-01 v9 display order for a built-in flat subcommand page.
+/// Any unlisted visible subcommand follows in its existing order, and a
+/// generated `help` subcommand (where shown) always stands last.
+pub(super) fn apply_builtin_subcommand_order(mut command: Command, path: &str) -> Command {
+    let Some((_, order)) = BUILTIN_SUBCOMMAND_ORDER
+        .iter()
+        .find(|(target, _)| *target == path)
+    else {
+        return command;
+    };
+    let names: Vec<String> = command
+        .get_subcommands()
+        .map(|sub| sub.get_name().to_string())
+        .collect();
+    for (existing_index, name) in names.into_iter().enumerate() {
+        let display_order = if name == "help" {
+            usize::MAX
+        } else if let Some(index) = order.iter().position(|target| *target == name) {
+            index
+        } else {
+            order.len() + existing_index
+        };
+        command = command.mut_subcommand(name, |sub| sub.display_order(display_order));
+    }
+    command
 }
 
 /// Grouped help for a built-in subcommand page declared in
