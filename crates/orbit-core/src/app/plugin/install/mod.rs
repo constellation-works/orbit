@@ -49,6 +49,18 @@ pub struct PluginPermissionChange {
     pub widened: bool,
 }
 
+/// The plugin's files differ from the ones installed before: both digests
+/// cover the whole folder, so a change no permission request shows is still
+/// reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCodeChange {
+    pub previous: String,
+    pub current: String,
+    /// Whether this command granted the new files, or left that to `orbit
+    /// plugin enable`.
+    pub granted: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PluginUpgradeOptions {
     /// `sha256:<hex>` for an `https://` archive source, as in
@@ -71,12 +83,16 @@ pub struct PluginUpgradeResult {
     pub summary: PluginSummary,
     pub permission_changes: Vec<PluginPermissionChange>,
     pub grants_reset: bool,
+    /// Set when the upgrade replaced the plugin's files with different ones.
+    pub code_change: Option<PluginCodeChange>,
 }
 
 pub(crate) struct PluginInstallOutcome {
     pub(crate) summary: PluginSummary,
     permission_changes: Vec<PluginPermissionChange>,
     grants_reset: bool,
+    /// Set when the install replaced the plugin's files with different ones.
+    pub(crate) code_change: Option<PluginCodeChange>,
     /// Routines and auto-tasks seeded by `--enable`; empty otherwise.
     pub(crate) seeded: Vec<PluginSeedOutcome>,
     /// Skill links maintained by `--enable`; empty otherwise.

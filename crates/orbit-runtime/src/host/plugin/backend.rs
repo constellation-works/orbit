@@ -3,8 +3,9 @@
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     DeliveredPluginSecret, LoadedPlugin, McpBackend, McpExpectedTool, PluginBackend,
-    PluginBackendSpec, PluginConfigSection, PluginProgramGrants, PluginSecretDelivery,
-    PluginSecretRotation, PluginSecretSource, PluginTool, PluginToolBinding, ProgramGrantStore,
+    PluginBackendSpec, PluginConfigSection, PluginFileGuardRef, PluginProgramGrants,
+    PluginSecretDelivery, PluginSecretRotation, PluginSecretSource, PluginTool, PluginToolBinding,
+    ProgramGrantStore,
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginBackendType, PluginGrantSet, PluginProvenance, parse_stored_grants,
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::content::InstalledFileGuard;
 use super::grants::{HostProgramGrants, recorded_program_grants};
 use super::paths::plugin_state_dir;
 use super::secrets::{PluginSecretStore, PluginSecretSwap, PluginSecretValue};
@@ -32,6 +34,7 @@ pub struct PluginBackendContext {
     pub config: PluginConfigSection,
     pub program_grants: PluginProgramGrants,
     pub program_grant_store: ProgramGrantStore,
+    pub file_guard: PluginFileGuardRef,
     pub secrets: Option<Arc<dyn PluginSecretSource>>,
 }
 
@@ -141,6 +144,7 @@ pub(super) fn installed_plugin_backend(
             // may execute (design §4.3).
             program_grants,
             program_grant_store,
+            file_guard: PluginFileGuardRef(Some(Arc::new(InstalledFileGuard))),
             // The installed row's name keys the store, so a plugin reads its own
             // file and no other plugin's, whatever its manifest declares.
             secrets: Some(Arc::new(HostPluginSecrets {
@@ -161,6 +165,7 @@ pub fn build_plugin_backend(plugin: &LoadedPlugin, context: PluginBackendContext
         config,
         program_grants,
         program_grant_store,
+        file_guard,
         secrets,
     } = context;
     let declared = plugin
@@ -192,6 +197,7 @@ pub fn build_plugin_backend(plugin: &LoadedPlugin, context: PluginBackendContext
         program_paths: program_grants.programs,
         followed_programs: program_grants.followed_programs,
         program_grant_store,
+        file_guard,
         config,
         grants,
         secrets: secrets
