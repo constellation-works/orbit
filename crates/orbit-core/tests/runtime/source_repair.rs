@@ -173,6 +173,7 @@ use published_owner::{
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     failed_requeued_publisher_is_inspected_and_submitted_without_a_successor,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
     legacy_publication_behind_a_stopped_successor_cannot_start_fresh,
     operator_shipped_published_requeue_overrides_held_local_lock,
@@ -1091,6 +1092,7 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     cancelled_source_repair_scenarios_04,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
 );
