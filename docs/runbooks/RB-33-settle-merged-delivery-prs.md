@@ -211,12 +211,19 @@ The link records `agent_session` as its authority, the agent and model the sessi
 
 A session's link closes less than an operator's. The merged pull request leaves the task open, with a recorded `merge_settlement_refused`, in these cases:
 
-| Code | When |
-|---|---|
-| `not_approved` | The link was not written while the pull request was open. A session that links the same head again after the merge records nothing, so an earlier link still counts. |
-| `approval_insufficient` | A [`completion.hold` rule](../config/11-review.md#completionhold--keep-risky-completions-in-review) matches the linked diff, a hold is recorded on the task, a decision request is open, or a required review does not cover the head. |
+| Code | When | What ends it |
+|---|---|---|
+| `not_approved` | The link was not written while the pull request was open. A session that links the same head again after the merge records nothing, so an earlier link still counts. | The operator reads the merged head and links it. A review certificate alone does not end it. |
+| `approval_insufficient` | A [`completion.hold` rule](../config/11-review.md#completionhold--keep-risky-completions-in-review) matches the linked diff. | The operator reads the merged head and links it. |
+| `approval_insufficient` | A hold is recorded on the task. | The operator answers it with `orbit task update <task-id> --approve`. |
+| `approval_insufficient` | A decision request is open. | The operator answers it. A later pass settles. |
+| `approval_insufficient` | A required review does not cover the head. | Orbit's review certificate for that head. |
 
-The operator ends either one by reading the merged head and linking it, or, where Orbit's review is required, by that review's certificate. A recorded hold or an open decision is resolved first. A pull request whose required checks were skipped still keeps the task open, for a session's link as for an operator's.
+A recorded hold, an open decision and a required review apply to an operator's link too, so linking the head again ends none of them. A pull request whose required checks were skipped also keeps the task open, for either kind of link.
+
+When Orbit cannot read what a session's link is held to, such as the pull request's commits, it decides and records nothing. The sweep tries again on its next pass, and `settle-merged` says that it could not read.
+
+On mixed versions: a link with a session, a reading or `agent_session` authority cannot be read by an owner binary from before these fields. That binary refuses to settle a task whose newest link carries one (`its manual delivery link cannot be read`). Settle it with a binary that reads the link, and leave the history as it is.
 
 ### What the link checks
 

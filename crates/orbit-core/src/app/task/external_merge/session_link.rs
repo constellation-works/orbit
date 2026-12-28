@@ -8,6 +8,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::identity::RecordActor;
+use orbit_types::workflow::current_completion_hold;
 use serde::{Deserialize, Serialize};
 
 use super::interrupted::standing_hold;
@@ -80,13 +81,14 @@ pub(super) fn require_approval(
         Some((
             MergeSettlementRefusalCode::NotApproved,
             "the session's link was not written while the pull request was open".to_string(),
+            relink(task_id, number, &merged.head_sha),
         ))
     } else {
         higher_approval_needed(rt, task_id, linked, merged)
-            .map_err(SweepMergeError::other)?
-            .map(|why| (MergeSettlementRefusalCode::ApprovalInsufficient, why))
+            .map_err(|error| SweepMergeError::other(unread(task_id, number, &error)))?
+            .map(|(why, ends)| (MergeSettlementRefusalCode::ApprovalInsufficient, why, ends))
     };
-    let Some((code, why)) = doubt else {
+    let Some((code, why, ends)) = doubt else {
         return Ok(());
     };
     Err(SweepMergeError::refused(
@@ -97,26 +99,51 @@ pub(super) fn require_approval(
             head_sha: merged.head_sha.clone(),
             merge_commit: Some(merged.merge_commit.clone()),
             reason: format!(
-                "pull request #{number} merged at {head}, but {why}. The operator approves that \
-                 head with `orbit task update {task_id} --delivery-pr {number} --delivery-head \
-                 {head}`",
+                "pull request #{number} merged at {head}, but {why}. {ends}",
                 head = merged.head_sha
             ),
         },
     ))
 }
 
-/// What asks for more than a session's link on this merge, if anything.
+/// A passing failure to read what a session's link is held to. It says
+/// nothing about the task, so nothing is recorded and a later pass reads it
+/// again. A doubt about the merge is a recorded refusal instead, including a
+/// diff that was fetched and still cannot be listed.
+fn unread(task_id: &str, number: u64, error: &OrbitError) -> OrbitError {
+    OrbitError::Execution(format!(
+        "task '{task_id}' is not settled yet: what an agent session's link to pull request \
+         #{number} is held to could not be read, so nothing was decided or recorded; retry \
+         once it can be read: {error}"
+    ))
+}
+
+/// The act that ends a doubt an operator's own link answers.
+fn relink(task_id: &str, number: u64, head: &str) -> String {
+    format!(
+        "The operator reads the merged head and approves it with `orbit task update {task_id} \
+         --delivery-pr {number} --delivery-head {head}`"
+    )
+}
+
+/// What asks for more than a session's link on this merge, if anything, and
+/// the act that ends it. A hold, a decision and a required review stand
+/// against an operator's link too, so linking again ends none of them.
 fn higher_approval_needed(
     rt: &Run,
     task_id: &str,
     linked: &LinkedManualDelivery,
     merged: &MergedPullRequest,
-) -> Result<Option<String>, OrbitError> {
+) -> Result<Option<(String, String)>, OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
     if let Some(hold) = standing_hold(&task, &history) {
-        return Ok(Some(hold));
+        let ends = if current_completion_hold(task.status, &history).is_some() {
+            format!("The operator answers the hold: `orbit task update {task_id} --approve`")
+        } else {
+            "The operator answers the decision, and a later pass settles".to_string()
+        };
+        return Ok(Some((hold, ends)));
     }
     let rules = rt.base().completion_hold_rules();
     if !rules.is_empty()
@@ -135,12 +162,14 @@ fn higher_approval_needed(
             "manual delivery link",
         )?
     {
-        return Ok(Some(hold.summary()));
+        let ends = relink(task_id, linked.link.pull_request, &merged.head_sha);
+        return Ok(Some((hold.summary(), ends)));
     }
     if !TaskReview(rt).handoff_landing_review_ready(&task, Some(&merged.head_sha), None)? {
-        return Ok(Some(
+        return Ok(Some((
             "the required review does not cover that head".to_string(),
-        ));
+            "Only Orbit's review certificate for that head ends this".to_string(),
+        )));
     }
     Ok(None)
 }

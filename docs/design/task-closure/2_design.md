@@ -224,7 +224,9 @@ Three states are not doubts and write nothing to the task's history:
 - A run of the task's own is still at work. It closes the task.
 
 A forge that cannot be read is a failure of the pass and is retried. It says nothing about the
-task.
+task. The same holds for anything a session's link is held to that cannot be read just now: the
+pull request's commits, the task's records, its review certificate. A diff that was fetched and
+still cannot be listed is a doubt instead: a `paths` rule holds on it, as it does for a run.
 
 **Which task a merge may close.** One that waits for its delivery. For a linked pull request
 that is a task in progress, in review or blocked, as today. Every other route keeps the

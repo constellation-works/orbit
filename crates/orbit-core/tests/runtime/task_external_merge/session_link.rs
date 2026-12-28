@@ -7,11 +7,14 @@
 use orbit_common::governance::authorization::{GOVERNED_OPERATIONS, governed_tool};
 use orbit_core::app::config::{ConfigScope, ConfigWriteInit};
 use orbit_core::runtime::task_pr_forge::MergedPullRequest;
+use orbit_types::task::ExecutionLocation;
 use orbit_types::task::{
     DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpTransport;
+use orbit_types::tool::WorkerInvocation;
+use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
 
 use super::manual_link::*;
 use super::*;
@@ -25,7 +28,9 @@ crate::scenario_table!(
     a_session_link_never_replaces_an_operators,
     a_session_link_written_late_closes_nothing,
     a_session_link_stands_over_no_hold_decision_or_review,
-    a_session_link_is_held_by_a_hold_rule_that_matches_its_diff
+    a_session_link_is_held_by_a_hold_rule_that_matches_its_diff,
+    a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt,
+    a_recorded_task_hold_keeps_a_session_link_open
 );
 
 /// Turn the host setting on, in the file the owner host reads.
@@ -227,16 +232,60 @@ fn only_an_identified_session_of_its_own_is_admitted() {
     let fx = Fixture::new();
     let task = open_review_task(&fx, "Who the setting admits");
     let_sessions_link(&fx);
-    let try_as = |session: ToolSessionContext, case: &str| {
-        let fields = link_fields(REVIEW_PR, REVIEW_HEAD);
-        let refused = session_update(&fx, session, &task, fields).expect_err(case);
-        assert!(links(&fx, &task).is_empty(), "{case}: {refused}");
+    let history = || task::get_task_history(fx.runtime.stored(), &task).unwrap();
+    // Refused with the typed denial, and nothing written.
+    let refused_as = |session: ToolSessionContext, writer: Option<&str>, case: &str| {
+        let before = history();
+        let mut fields = link_fields(REVIEW_PR, REVIEW_HEAD);
+        fields["id"] = json!(task);
+        let refused = dispatch_tool(
+            &fx.runtime,
+            "orbit.task.update",
+            fields,
+            None,
+            writer.map(str::to_string),
+            ToolEntryPoint::Mcp,
+            session,
+        )
+        .map(|outcome| outcome.value)
+        .expect_err(case);
+        assert!(
+            matches!(refused, OrbitError::CapabilityDenied(_)),
+            "{case}: {refused:?}"
+        );
+        assert_eq!(history(), before, "{case}: the history is unchanged");
     };
 
     let mut unnamed = agent_session();
     unnamed.agent_session.model = None;
-    try_as(unnamed, "a session that reports no model");
-    try_as(session(&[]), "a session without agent authority");
+    refused_as(unnamed, None, "a session that reports no model");
+    refused_as(session(&[]), None, "a session without agent authority");
+
+    // A routine and Orbit's own writer name themselves, not an agent session.
+    let bare = || ToolSessionContext {
+        agent_session: Default::default(),
+        ..agent_session()
+    };
+    refused_as(bare(), Some("task-pilot"), "a routine");
+    refused_as(bare(), Some("system"), "Orbit's own writer");
+
+    // A follower's worker is bound to a claimed run, whatever it claims.
+    let worker = ToolSessionContext {
+        worker_invocation: Some(WorkerInvocation {
+            owner_machine_id: "owner-machine".into(),
+            owner_workspace_id: fx.runtime.base().workspace_id().unwrap(),
+            owner_destination: "owner".into(),
+            task_id: task.clone(),
+            claim_id: "claim-1".into(),
+            execution: ExecutionLocation {
+                machine_id: "leaf-machine".into(),
+                machine_name: None,
+            },
+            bound_run_id: "jrun-20990101-000000".into(),
+        }),
+        ..agent_session()
+    };
+    refused_as(worker, None, "a follower's worker");
 
     // A managed run's shell is a run, whatever its session claims.
     for vars in [
@@ -257,7 +306,8 @@ fn only_an_identified_session_of_its_own_is_admitted() {
         );
         let mut fields = link_fields(REVIEW_PR, REVIEW_HEAD);
         fields["id"] = json!(task);
-        dispatch_tool(
+        let before = history();
+        let refused = dispatch_tool(
             &runtime,
             "orbit.task.update",
             fields,
@@ -268,7 +318,11 @@ fn only_an_identified_session_of_its_own_is_admitted() {
         )
         .map(|outcome| outcome.value)
         .expect_err("a managed run never links");
-        assert!(links(&fx, &task).is_empty(), "{vars:?}");
+        assert!(
+            matches!(refused, OrbitError::CapabilityDenied(_)),
+            "{vars:?}: {refused:?}"
+        );
+        assert_eq!(history(), before, "{vars:?}: the history is unchanged");
     }
 
     // The host that owns the task decides, whatever the caller's says.
@@ -276,7 +330,7 @@ fn only_an_identified_session_of_its_own_is_admitted() {
     remote.transport = Some(McpTransport::SshMcp);
     remote.caller_machine_id = Some("machine-caller".into());
     std::fs::remove_file(fx.runtime.base().global_root().join("config.toml")).unwrap();
-    try_as(remote.clone(), "the owner's setting is off");
+    refused_as(remote.clone(), None, "the owner's setting is off");
     let_sessions_link(&fx);
     let fields = link_fields(REVIEW_PR, REVIEW_HEAD);
     session_update(&fx, remote, &task, fields).expect("the owner's setting admits it");
@@ -377,6 +431,13 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     merge_linked(&fx);
     let why = "the required review does not cover that head";
     assert_doubt(&fx, &task, code, why, "a required review");
+    let remedy = "Only Orbit's review certificate for that head ends this";
+    assert_doubt(&fx, &task, code, remedy, "its remedy");
+    // An operator's link meets the same required review.
+    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
+    for route in Route::ALL {
+        route.refusal(&fx, &task, "review also holds an operator's link");
+    }
     record_review(&fx, &task, REVIEW_HEAD, |_| {});
     assert_eq!(fx.settle_all().len(), 1, "Orbit's certificate ends it");
     fx.assert_done(&task, "reviewed at the linked head");
@@ -400,52 +461,129 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     merge_linked(&fx);
     let why = "an operator decision is still open";
     assert_doubt(&fx, &task, code, why, "an open decision");
+    assert_doubt(&fx, &task, code, "answers the decision", "its remedy");
+}
+
+/// A workspace with a `paths` hold rule on `guarded`, whose pull request
+/// changes `guarded.txt` and merged after a session linked it.
+fn merged_under_a_path_rule(guarded: &str) -> (Fixture, String) {
+    let fx = Fixture::with_config(&format!(
+        "[[completion.hold]]\nname = \"owner sign-off\"\npaths = [\"{guarded}\"]\n"
+    ));
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    let git = |args: &[&str]| settlement_git(&repo, args);
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.name", "Orbit Test"][..],
+        &["config", "user.email", "orbit-test@example.com"][..],
+        &["config", "commit.gpgsign", "false"][..],
+        &["checkout", "-qb", &fx.base][..],
+        &["commit", "-qm", "base", "--allow-empty"][..],
+        &["checkout", "-qb", BRANCH][..],
+    ] {
+        git(args);
+    }
+    std::fs::write(repo.join("guarded.txt"), "changed\n").unwrap();
+    git(&["add", "guarded.txt"]);
+    git(&["commit", "-qm", "delivery"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", &fx.base]);
+    git(&["merge", "-q", "--no-ff", "-m", "merge", BRANCH]);
+    let merge_commit = git(&["rev-parse", "HEAD"]);
+
+    let task = fx.add_task("Delivered by hand under a hold rule", Review, &[]);
+    open_pr(&fx, REVIEW_PR, &head, &fx.base);
+    let_sessions_link(&fx);
+    agent_link(&fx, &task, &head).expect("the session links");
+    merge(
+        &fx,
+        MergedPullRequest {
+            merge_commit,
+            ..merged_pr(REVIEW_PR, &head, &fx.base)
+        },
+    );
+    checks(&fx, REVIEW_PR, &head, |_| {});
+    (fx, task)
 }
 
 fn a_session_link_is_held_by_a_hold_rule_that_matches_its_diff() {
     for (guarded, held) in [("guarded.txt", true), ("elsewhere.txt", false)] {
-        let fx = Fixture::with_config(&format!(
-            "[[completion.hold]]\nname = \"owner sign-off\"\npaths = [\"{guarded}\"]\n"
-        ));
-        let repo = fx.runtime.base().paths().repo_root.clone();
-        let git = |args: &[&str]| settlement_git(&repo, args);
-        for args in [
-            &["init", "-q"][..],
-            &["config", "user.name", "Orbit Test"][..],
-            &["config", "user.email", "orbit-test@example.com"][..],
-            &["config", "commit.gpgsign", "false"][..],
-            &["checkout", "-qb", &fx.base][..],
-            &["commit", "-qm", "base", "--allow-empty"][..],
-            &["checkout", "-qb", BRANCH][..],
-        ] {
-            git(args);
-        }
-        std::fs::write(repo.join("guarded.txt"), "changed\n").unwrap();
-        git(&["add", "guarded.txt"]);
-        git(&["commit", "-qm", "delivery"]);
-        let head = git(&["rev-parse", "HEAD"]);
-        git(&["checkout", "-q", &fx.base]);
-        git(&["merge", "-q", "--no-ff", "-m", "merge", BRANCH]);
-        let merge_commit = git(&["rev-parse", "HEAD"]);
-
-        let task = fx.add_task("Delivered by hand under a hold rule", Review, &[]);
-        open_pr(&fx, REVIEW_PR, &head, &fx.base);
-        let_sessions_link(&fx);
-        agent_link(&fx, &task, &head).expect("the session links");
-        merge(
-            &fx,
-            MergedPullRequest {
-                merge_commit,
-                ..merged_pr(REVIEW_PR, &head, &fx.base)
-            },
-        );
-        checks(&fx, REVIEW_PR, &head, |_| {});
+        let (fx, task) = merged_under_a_path_rule(guarded);
         if held {
             let case = "a matching rule";
             assert_doubt(&fx, &task, "approval_insufficient", "owner sign-off", case);
+            let head = links(&fx, &task).pop().unwrap()["head_sha"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            link(&fx, &task, REVIEW_PR, &head).expect("the operator approves the head");
+            assert_eq!(fx.settle_all().len(), 1, "the operator's link ends it");
         } else {
             assert_eq!(fx.settle_all().len(), 1, "a rule that does not match");
             fx.assert_done(&task, "no rule matched");
         }
+    }
+}
+
+fn a_session_link_whose_diff_cannot_be_read_waits_without_a_doubt() {
+    let (fx, task) = merged_under_a_path_rule("elsewhere.txt");
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    let git = |args: &[&str]| settlement_git(&repo, args);
+    git(&["remote", "add", "origin", "/nonexistent/origin.git"]);
+
+    for route in Route::ALL {
+        let reason = route.refusal(&fx, &task, "the commits cannot be fetched");
+        match route {
+            Route::Sweep => assert_eq!(reason, None, "a failed read records no doubt"),
+            Route::Targeted => {
+                let reason = reason.unwrap();
+                assert!(reason.contains("could not be read"), "{reason}");
+                assert!(reason.contains("retry once it can be read"), "{reason}");
+            }
+        }
+    }
+
+    git(&["remote", "remove", "origin"]);
+    assert_eq!(fx.settle_all().len(), 1, "a later pass reads it and closes");
+    fx.assert_done(&task, "settled once the diff could be read");
+}
+
+fn a_recorded_task_hold_keeps_a_session_link_open() {
+    let fx = Fixture::new();
+    let task = open_review_task(&fx, "Held by the task's own record");
+    let_sessions_link(&fx);
+    agent_link(&fx, &task, REVIEW_HEAD).expect("the session links");
+    let hold = CompletionHold {
+        rule: "owner sign-off".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "guarded.txt".into(),
+        matched: "guarded.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+        .with_decision(Some(TaskDecision::CompletionHeld(hold)));
+    EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..TaskAutomationUpdate::default()
+            },
+        )
+        .unwrap();
+    merge_linked(&fx);
+    let code = "approval_insufficient";
+    let why = "held for review: paths guarded.txt";
+    assert_doubt(&fx, &task, code, why, "a recorded hold");
+    let remedy = format!("orbit task update {task} --approve");
+    assert_doubt(&fx, &task, code, &remedy, "its remedy");
+    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
+    for route in Route::ALL {
+        route.refusal(
+            &fx,
+            &task,
+            "the hold also stands against an operator's link",
+        );
     }
 }

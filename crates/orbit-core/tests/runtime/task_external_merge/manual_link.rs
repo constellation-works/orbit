@@ -1316,6 +1316,8 @@ fn only_an_operator_links_and_free_text_links_nothing() {
                         .with_note(Some(forged("operator_override"))),
                     TaskHistoryEntry::new(Utc::now(), "codex", LINK_EVENT)
                         .with_note(Some(forged("interactive_terminal"))),
+                    TaskHistoryEntry::new(Utc::now(), "system", LINK_EVENT)
+                        .with_note(Some(forged("agent_session"))),
                 ],
                 append_comments: Vec::new(),
                 ..TaskAutomationUpdate::default()
