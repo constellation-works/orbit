@@ -207,7 +207,7 @@ before calling `orbit.task.add` and again after filing:
 
    ```sh
    git ls-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
-   git grep -n -E '\bmod[[:space:]]+<child>\b' <rev> -- <crate>/src/<parent-file>
+   git grep -n -w -E 'mod[[:space:]]+<child>' <rev> -- <crate>/src/<parent-file>
    ```
 
    An absent parent with no `mod <child>;` match requires either case 1 (new
