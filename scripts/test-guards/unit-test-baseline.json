@@ -987,6 +987,7 @@
         "state/tests/remote_access.rs::a_refusal_late_in_an_hour_counts_for_the_full_day",
         "state/tests/remote_access.rs::a_request_late_in_a_minute_counts_for_the_full_fifteen_minutes",
         "state/tests/remote_access.rs::active_devices_follow_the_request_window_and_open_streams",
+        "state/tests/remote_access.rs::newer_admission_replaces_login_after_an_older_stream_advances_last_seen",
         "state/tests/remote_access.rs::refusals_leave_the_window_a_minute_at_a_time",
         "state/tests/remote_access.rs::refusals_merged_past_the_key_cap_keep_their_own_window",
         "state/tests/remote_access.rs::requests_leave_the_window_one_second_at_a_time",
