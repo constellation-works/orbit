@@ -771,6 +771,27 @@ class ReleaseTagTests(PromotionFixture):
         self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "", "no local tag either")
 
 
+class RunbookTagEvidenceTests(unittest.TestCase):
+    def test_tag_step_requires_exact_sha_test_evidence_and_full_dispatch_recovery(self):
+        text = RUNBOOK.read_text(encoding="utf-8")
+        start = text.find("7. **Tag the release commit on `agent-main`.**")
+        end = text.find("\n8. **Watch", start)
+        self.assertGreaterEqual(start, 0, "runbook has no release tag step")
+        self.assertGreater(end, start, "runbook tag step has no following step")
+        tag_step = text[start:end]
+
+        for required in (
+            "explicit evidence that every job whose name starts with `Test` concluded `success` on that exact merged `release` SHA",
+            "A green push run or required-check summary alone is insufficient",
+            "[RELEASING.md §9b](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit)",
+            "If the push run is missing or any Test job does not conclude `success`",
+            "[full CI dispatch and verification procedure](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha)",
+            "for that exact SHA",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, tag_step)
+
+
 class ChecklistTagTests(PromotionFixture):
     with_notes = True
 
