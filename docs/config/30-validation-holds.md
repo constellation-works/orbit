@@ -166,7 +166,7 @@ Read-only PR status, required-checks or merge-capability transport failures afte
 
 A source repair also holds this way when GitHub quota keeps its published PR unread for longer than `pr_open` may [wait for the reset](../runbooks/RB-51-source-repair-recovery-checks.md#waiting-for-github-quota). The pushed head is kept and the PR is not changed. A claimed run releases its task as `transient`.
 
-In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
+In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. It also resumes a local source repair held at `pr_open` while its task is still `in-progress`, not only in `review`: `pr_promote` runs after `pr_open`, so the task was never promoted. That resume rereads the forge and continues from its checkpoints. For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
 
 For a parked task in `blocked`, a requeue is refused while the run is held. Its block decision names **Run** next to **Resume** as the task action. The exact shell command, `orbit job resume <run>`, appears in the decision request's operator detail and the recovery comment's `route:` line; it reads the forge again and readmits the task on the same candidate. Discarding stays an explicit `--discard-candidate` choice.
 
