@@ -26,7 +26,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## `orbit experiment`
 
-- `create --population <POPULATION>`: Which tasks to enroll, as a JSON object (complexity, task_type, tags_include,
+- `add --population <POPULATION>`: Which tasks to enroll, as a JSON object (complexity, task_type, tags_include,
   tags_exclude, origin). Also on `orbit experiment update`.
 
 ## `orbit friction`
