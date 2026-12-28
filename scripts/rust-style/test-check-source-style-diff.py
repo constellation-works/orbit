@@ -378,6 +378,30 @@ NESTED_MACRO_RULES = (
     "}\n"
     "pub fn outside() { let _ = crate::a::b::Item; }\n"
 )
+SIBLING_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! first {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "    macro_rules! second {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    first!() + second!() + crate::a::b::ITEM\n"
+    "}\n"
+)
 
 
 def run_git(root, *args):
@@ -1870,6 +1894,18 @@ class SourceStyleDiffGate(unittest.TestCase):
         ]
         self.assertEqual(reported, ["src/nested.rs:10"], result.stderr)
 
+    def test_sibling_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": SIBLING_NESTED_MACRO_RULES}, "add sibling nested macros")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:21"], result.stderr)
+
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
         commit(root, {"src/kept.rs": KEPT_INLINE}, "record an inline crate path")
@@ -2116,6 +2152,10 @@ class InlineCratePathRules(unittest.TestCase):
     def test_macro_rules_inside_macro_invocation_is_exempt(self):
         found = self.findings(NESTED_MACRO_RULES)
         self.assertEqual([(row, rule) for _, row, rule, _ in found], [(10, "R28")])
+
+    def test_sibling_macro_rules_inside_one_token_tree_are_exempt(self):
+        found = self.findings(SIBLING_NESTED_MACRO_RULES)
+        self.assertEqual([(row, rule) for _, row, rule, _ in found], [(21, "R28")])
 
     def test_macro_definition_with_comment_before_bang_is_opaque(self):
         self.assertEqual(

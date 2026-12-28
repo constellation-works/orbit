@@ -88,7 +88,7 @@ PINNED = {
     "scripts/rust-style/source_style/order.py": "2af2970f3bb5fd5c09ebaba10159bf4c77bffda5706d4a0a772cb4cea8c52e14",
     "scripts/rust-style/source_style/units.py": "f5cd6ae403a7a77aef60c4ff6bcc42efd75304f48138b86da391ada315e963a1",
     "scripts/rust-style/source_style/use_order.py": "d533cebb1c37720780577a157ca9006231288be20fc833a8b4cf6c53e51cbd94",
-    "scripts/rust-style/source_style/parse-rust.cjs": "935a86632948298ad4bcfdce225422229d95af917b73968bab80425b3c2cd8b4",
+    "scripts/rust-style/source_style/parse-rust.cjs": "9b92d9a5486165488728faef701cd0356e1312a06462442d7cdaff01417f9c80",
     "scripts/rust-style/source_style/syntax.py": "b6de197481219722d9e97d3e487d6584eaa9766bcc2a1003477dc3d658b27c73",
     "scripts/rust-style/source_style/vendor/package-lock.json": "0c39a19b7e10a4258e22e49a345c7fbb1e2c634af3e7a44198d56641f492fcf7",
     "scripts/rust-style/source_style/vendor/package.json": "2514e04606d27f4a209bb9ed34a085e3fa7fcf0c390174a31997a8b674f73a68",
