@@ -45,6 +45,19 @@ impl<'a> Source<'a> {
         Ok(SourceRevision { commit, tree })
     }
 
+    /// [`Self::revision`], or `None` when git cannot resolve `spec`. A read
+    /// that did not finish stays an error: it says nothing about the commit.
+    pub(crate) fn find_revision(
+        &self,
+        spec: &str,
+    ) -> Result<Option<SourceRevision>, AutomationError> {
+        match self.revision(spec) {
+            Ok(revision) => Ok(Some(revision)),
+            Err(AutomationError::Deferred(reason)) if is_evidence_unavailable(&reason) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Resolve the configured integration branch to a commit, never the
     /// executor worktree HEAD. The failure names the ref and git's own text:
     /// a branch that does not exist is a definition error an operator has to

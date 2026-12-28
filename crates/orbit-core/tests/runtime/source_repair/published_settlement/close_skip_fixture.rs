@@ -2,7 +2,9 @@
 //! skip settlement scenarios.
 
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::app::task::{self, MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal};
+use orbit_core::app::task::{
+    self, ExternalMergeSettlement, MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal,
+};
 use orbit_core::runtime::task_pr_forge::GhTaskPrForge;
 use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_types::task::{ArtifactWriter, ExternalRef, TaskArtifact};
@@ -194,6 +196,18 @@ impl InterruptedFixture {
             merge_commit: merge_commit.to_string(),
             merged_at: merged_at.to_string(),
         }
+    }
+
+    /// The operator's `settle-merged`, on a steady source clock.
+    pub(super) fn settle(&self) -> Result<ExternalMergeSettlement, OrbitError> {
+        with_steady_source_clock(|| {
+            task::settle_externally_merged_task(&self.runtime, &self.f.task)
+        })
+    }
+
+    /// The owner sweep, on a steady source clock.
+    pub(super) fn sweep(&self) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
+        with_steady_source_clock(|| task::settle_externally_merged_tasks(&self.runtime))
     }
 
     pub(super) fn merged_pr_json(&self) -> Value {
@@ -611,6 +625,14 @@ impl InterruptedFixture {
         .unwrap()
         .value
     }
+}
+
+/// Run `operation` on a source clock that does not advance. Review proof reads
+/// git under a wall-clock budget that a loaded test host can overrun, and these
+/// scenarios assert verdicts, not that budget.
+pub(super) fn with_steady_source_clock<T>(operation: impl FnOnce() -> T) -> T {
+    let now = std::time::Instant::now();
+    orbit_core::test_support::with_delivery_source_clock(move || now, operation)
 }
 
 fn install_fake_gh(gh_path: &Path, forge: &HermeticForgeFiles) {
