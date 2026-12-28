@@ -5,7 +5,7 @@
 //! caller threshold; a primary rate-limit exhaustion hold is separate and still
 //! refuses every class, including delivery mutations.
 
-use orbit_common::ProviderReadThrottle;
+use orbit_common::{PrivateVcsFailureClass, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::GithubCaller::{Agent, Background, Delivery, DeliveryMutation};
 use orbit_tools::github_quota::{
@@ -233,4 +233,100 @@ fn a_jobs_listing_is_refused_and_a_merge_put_runs_at_the_reserve() {
     assert_eq!(core.refused.delivery, 1);
     assert_eq!(core.calls.delivery_mutation, 1);
     assert!(core.delivery_reads_refused && !core.delivery_mutations_refused);
+}
+
+/// Exhausted delivery `graphql` refusals of `gh pr view` carry a typed
+/// non-transient class and reset while keeping `local_core_hold` as `None`.
+/// Reserve-only refusals and merge refusals keep their existing classes.
+#[test]
+fn delivery_pr_view_graphql_quota_classification() {
+    let (bin, records) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let gh = FixtureGh::create(bin.path(), false).unwrap();
+    let policy = GithubQuotaPolicy::default();
+    let env = orbit_common::Env::capture();
+    let pr_view = request(&gh, &["pr", "view", "42", "--json", "state"]);
+    let pr_merge = request(&gh, &["pr", "merge", "42"]);
+    let account = github_quota::request_account_key(&env, &pr_view);
+    let current = now();
+    let reset = current + 1800;
+
+    // Exhausted delivery GraphQL refusal of `gh pr view`.
+    let exhausted = GithubQuotaStore::new(records.path().join("exhausted"));
+    exhausted.record_throttle(
+        &policy,
+        &account,
+        RESOURCE_GRAPHQL,
+        &ProviderReadThrottle {
+            reset_epoch_seconds: Some(reset),
+            ..Default::default()
+        },
+        current,
+    );
+    github_quota::with_scoped_guard(exhausted, policy, || {
+        let error =
+            github_quota::run_gh_request(&env, Delivery, &pr_view).expect_err("pr view refused");
+        let failure = error
+            .private_vcs_failure()
+            .unwrap_or_else(|| panic!("expected PrivateVcs error, got {error:?}"));
+        assert_eq!(
+            failure.class,
+            PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused
+        );
+        assert!(!failure.class.is_transient());
+        let throttle = failure
+            .read_throttle
+            .as_ref()
+            .expect("refusal carries throttle");
+        assert_eq!(throttle.reset_epoch_seconds, Some(reset));
+        assert_eq!(throttle.resource.as_deref(), Some(RESOURCE_GRAPHQL));
+        assert!(throttle.local_core_hold.is_none());
+
+        let merge_err =
+            github_quota::run_gh_request(&env, DeliveryMutation, &pr_merge).expect_err("refused");
+        let merge_failure = merge_err
+            .private_vcs_failure()
+            .unwrap_or_else(|| panic!("expected PrivateVcs error, got {merge_err:?}"));
+        assert_eq!(
+            merge_failure.class,
+            PrivateVcsFailureClass::LocalMergeQuotaRefused
+        );
+        assert!(
+            merge_failure
+                .read_throttle
+                .as_ref()
+                .expect("refusal carries throttle")
+                .local_core_hold
+                .is_none()
+        );
+    });
+    assert!(
+        gh.calls().iter().all(|call| call == "api rate_limit"),
+        "{:?}",
+        gh.calls()
+    );
+
+    // Reserve-only refusal keeps `PrivateVcsFailureClass::Other`.
+    let reserve = GithubQuotaStore::new(records.path().join("reserve"));
+    reserve.refresh_if_due(&policy, &account, current, &|| known(500, reset));
+    github_quota::with_scoped_guard(reserve, policy, || {
+        let error =
+            github_quota::run_gh_request(&env, Background, &pr_view).expect_err("reserve refused");
+        let failure = error
+            .private_vcs_failure()
+            .unwrap_or_else(|| panic!("expected PrivateVcs error, got {error:?}"));
+        assert_eq!(failure.class, PrivateVcsFailureClass::Other);
+        assert!(
+            failure
+                .read_throttle
+                .as_ref()
+                .expect("refusal carries throttle")
+                .local_core_hold
+                .is_none()
+        );
+    });
+    assert!(
+        gh.calls().iter().all(|call| call == "api rate_limit"),
+        "{:?}",
+        gh.calls()
+    );
 }

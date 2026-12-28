@@ -482,9 +482,12 @@ fn refusal_error(
             && refusal.reason == QuotaRefusalReason::Exhausted
             && refusal.resource == RESOURCE_GRAPHQL
             && request.args.first().is_some_and(|arg| arg == "pr")
-            && request.args.get(1).is_some_and(|arg| arg == "list")
         {
-            PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+            match request.args.get(1).map(String::as_str) {
+                Some("list") => PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused,
+                Some("view") => PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused,
+                _ => PrivateVcsFailureClass::Other,
+            }
         } else {
             PrivateVcsFailureClass::Other
         },

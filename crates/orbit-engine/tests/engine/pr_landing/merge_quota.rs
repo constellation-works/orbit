@@ -1,10 +1,11 @@
 //! A local quota refusal discharges only the mutation the guard stopped.
 
+use orbit_common::PrivateVcsFailureClass;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
-    UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
-    pr_completion_has_mutation_provenance,
+    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
+    PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+    UNMET_CRITERIA_REPORTED_EVENT, pr_completion_has_mutation_provenance,
 };
 
 use super::owed_evidence::{bubblewrap_coverage, notes, seed_bubblewrap_report};
@@ -639,4 +640,174 @@ fn complete_at(
             })
         },
     )
+}
+
+#[test]
+fn local_graphql_pr_view_refusal_holds_pr_complete_only_before_mutation() {
+    isolated(
+        "merge_quota::local_graphql_pr_view_refusal_holds_pr_complete_only_before_mutation",
+        |sandbox| {
+            // No merge/auto-merge request: `pr_complete` ends held as
+            // `delivery_forge_observation_unavailable` naming the reset time,
+            // without running final recovery or calling `gh pr view`.
+            let (fx, host) = fx_host(sandbox);
+            open_for_completion(&fx, &host);
+            let calls_before = fx.forge_calls().len();
+            let now = u64::try_from(Utc::now().timestamp()).unwrap();
+            let reset = now + 300;
+            let reset_rfc3339 = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let store = GithubQuotaStore::new(fx.forge.join("graphql-pr-view-quota"));
+            let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+            store.record_throttle(
+                &GithubQuotaPolicy::default(),
+                &account,
+                github_quota::RESOURCE_GRAPHQL,
+                &orbit_common::ProviderReadThrottle {
+                    reset_epoch_seconds: Some(reset),
+                    ..Default::default()
+                },
+                now,
+            );
+            host.script("setup", json!({"workspace_path": fx.repo}));
+            host.script(
+                "test_final_decision",
+                json!({
+                    "decision": "escalate", "fault": "implementer", "fault_evidence": "fixture",
+                    "diagnosis": "agent was called", "human_action": "inspect"
+                }),
+            );
+            let input = fx.complete_input();
+            let asset = json!({
+            "schemaVersion":2,"kind":"Job","metadata":{"name":"pr_view_quota_fixture"},
+            "spec":{"state":"enabled","kind":"workflow","steps":[
+                {"id":"setup","spec":{"type":"deterministic","action":"setup","config":{}}},
+                {"id":"pr_complete", "default_input":input,
+                 "spec":{"type":"deterministic","action":"pr_complete","config":{}}}
+            ]}});
+            let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+            job.final_recovery_activity = Some("test_final_decision".into());
+            job.resolved_final_recovery_activity = Some(load_activity_asset(&json!({
+                "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_final_decision"},
+                "spec":{"type":"deterministic","description":"fixture",
+                    "action":"test_final_decision","config":{}}
+            }).to_string()).unwrap().spec);
+            let audit = tempfile::tempdir().unwrap();
+            let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+            let result = github_quota::with_scoped_guard(
+                store.clone(),
+                GithubQuotaPolicy::default(),
+                || {
+                    execute_job_with_resume(
+                        &job,
+                        json!({"task_ids":[TASK_ID]}),
+                        RUN_ID,
+                        writer,
+                        &host,
+                        None,
+                    )
+                },
+            );
+            let Err(DispatchError::DeliveryRefused {
+                action: held_action,
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+                ..
+            }) = &result
+            else {
+                panic!("expected ForgeObservationUnavailable hold, got {result:?}");
+            };
+            assert_eq!(held_action, "pr_complete");
+            assert!(message.contains(&reset_rfc3339), "{message}");
+            assert!(message.contains("`graphql`"), "{message}");
+            assert!(!locked(&host.scripted_inputs).contains_key("test_final_decision"));
+            assert!(
+                !fx.forge_calls()[calls_before..]
+                    .iter()
+                    .any(|call| call == "pr view" || call == "pr merge" || call == MERGE_CALL),
+                "{:?}",
+                &fx.forge_calls()[calls_before..]
+            );
+            assert_held_candidate(&fx, &host);
+
+            // With merge/auto-merge provenance in task history, keep the raw
+            // typed refusal instead of claiming no merge request was sent.
+            for operation in ["merge", "auto_merge"] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    open_for_completion(&fx, &host);
+                    let account =
+                        github_quota::inherited_account_key(&orbit_common::Env::capture());
+                    let store = GithubQuotaStore::new(fx.forge.join("graphql-mutated"));
+                    store.record_throttle(
+                        &GithubQuotaPolicy::default(),
+                        &account,
+                        github_quota::RESOURCE_GRAPHQL,
+                        &orbit_common::ProviderReadThrottle {
+                            reset_epoch_seconds: Some(reset),
+                            ..Default::default()
+                        },
+                        now,
+                    );
+                    host.apply_task_automation_update(
+                        TASK_ID,
+                        TaskAutomationUpdate {
+                            append_history: vec![
+                                TaskHistoryEntry::new(
+                                    Utc::now(),
+                                    "system",
+                                    PR_COMPLETION_MUTATION_STARTED_EVENT,
+                                )
+                                .with_note(Some(
+                                    json!({
+                                        "run_id": RUN_ID,
+                                        "operation": operation,
+                                        "pr_number": PR_NUMBER,
+                                        "head_sha": fx.candidate,
+                                    })
+                                    .to_string(),
+                                )),
+                            ],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                    let error = complete_at(&host, &fx.complete_input(), now, store).unwrap_err();
+                    let failure = error
+                        .private_vcs_failure()
+                        .unwrap_or_else(|| panic!("{operation}: expected PrivateVcs, got {error}"));
+                    assert_eq!(
+                        failure.class,
+                        PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused,
+                        "{operation}"
+                    );
+                    let throttle = failure
+                        .read_throttle
+                        .as_ref()
+                        .expect("refusal carries throttle");
+                    assert_eq!(throttle.reset_epoch_seconds, Some(reset), "{operation}");
+                    assert!(throttle.local_core_hold.is_none(), "{operation}");
+                    assert_held_candidate(&fx, &host);
+                });
+            }
+
+            // A non-quota `gh pr view` error keeps its existing failure behavior.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                open_for_completion(&fx, &host);
+                quota_capacity(&fx, reset, 4000, 4000);
+                fx.script_pr_views(&["HTTP 404: pull request not found"]);
+                let store = GithubQuotaStore::new(fx.forge.join("non-quota-view"));
+                let error = complete_at(&host, &fx.complete_input(), now, store).unwrap_err();
+                let failure = error
+                    .private_vcs_failure()
+                    .unwrap_or_else(|| panic!("expected PrivateVcs, got {error}"));
+                assert_eq!(failure.class, PrivateVcsFailureClass::Other);
+                assert!(failure.read_throttle.is_none());
+                assert!(error.to_string().contains("404"), "{error}");
+                assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+            });
+        },
+    );
 }
