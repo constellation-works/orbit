@@ -207,12 +207,29 @@ before calling `orbit.task.add` and again after filing:
 
    ```sh
    git ls-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
-   git grep -n -w -E 'mod[[:space:]]+<child>' <rev> -- <crate>/src/<parent-file>
+   git grep -n -E '^(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+(r#)?<child>[[:space:]]*;' <rev> -- <crate>/src/<parent-file>
    ```
 
-   An absent parent with no `mod <child>;` match requires either case 1 (new
+   The grep counts a line as the child's declaration only when all of these
+   hold:
+
+   - It is a direct file-backed declaration in the parent file: the line starts
+     at column 0, so it is a top-level item. Rustfmt-formatted code (the
+     `cargo fmt --all -- --check` gate) indents items nested in an inline module,
+     and comment lines start with `//`.
+   - It is an exact identifier: `mod <child>` is followed by optional spaces and
+     then `;`. A longer identifier such as `<child>_v2` does not match.
+   - It is not an inline module: `mod <child> {` ends in `{`, not `;`, and does
+     not match.
+
+   A word match on `mod <child>` alone is not enough: it also accepts a comment,
+   a nested declaration or an inline module that contains the same words, which
+   would wrongly skip the parent's wiring. Exit status 1 means no direct
+   declaration exists.
+
+   An absent parent with no direct declaration match requires either case 1 (new
    parent owned here) or case 3 (verified predecessor); an existing parent
-   without a `mod <child>;` match requires case 2 (existing `file:` selector).
+   without a direct declaration match requires case 2 (existing `file:` selector).
 2. **Verify every claimed predecessor before omitting a missing parent:**
 
    ```sh
