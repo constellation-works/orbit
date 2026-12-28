@@ -331,7 +331,7 @@ operator's approval.
 | `orbit routine breaker reset\|bypass <name>` | [Reset or bypass a routine's host-local circuit breaker](/how-to/recurring-work/#recover-a-tripped-routine). |
 | `orbit auto-task list` \| `show <name>` | List auto-task definitions, or show one. |
 | `orbit auto-task add --name <name> --title <title>` \| `mint <name>` | Define an auto-task template, or mint a task now ignoring schedule, dedupe, and `enabled`. |
-| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-delete) is operator only. |
+| `orbit auto-task update <name>` \| `enable\|disable <name>` | Edit a definition, or enable/disable it. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-remove) is operator only. |
 | `orbit auto-task restore <name>` \| `recover\|reset <name>` \| `remove <name>` | Reinstate a removed shipped default, preview or apply an [audited repair](/how-to/recurring-work/#repair-a-delivery-triggered-definition) of a delivery-triggered definition, or remove a definition. |
 | `orbit automation explain <definition>` | Show what a routine's or auto-task's [condition trigger](/reference/scheduling-yaml/#condition-triggers) matches over live state, writing nothing. |
 | `orbit automation clear-stall <definition> --reason <text>` | Clear a stalled condition on the workspace owner. |
@@ -350,7 +350,8 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 | `orbit agent show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
 | `orbit agent scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
 | `orbit agent ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
-| `orbit codebase show <path>` \| `analytics` \| `related <path>` | Show one path's place in every ranking with backing tasks, rank risky repository paths, or list files that usually change alongside one file. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
+| `orbit codebase show <path>` \| `analytics` | Show one path's place in every ranking with backing tasks, or rank risky repository paths. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
+| `orbit codebase related <path>` | List files that usually change alongside one file. `--window` (default `30d`), `--min-support`, and `--top` select. |
 
 See [Investigate failures from the terminal](/how-to/diagnostics/).
 

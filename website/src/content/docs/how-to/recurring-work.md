@@ -236,7 +236,7 @@ ignores the schedule, the dedupe policy and `enabled`, and does not move the
 next scheduled fire. Use it to see what a definition produces before you leave
 it running.
 
-### Change, turn off, or delete
+### Change, turn off, or remove
 
 ```bash
 orbit auto-task list --enabled
@@ -246,16 +246,16 @@ orbit auto-task disable weekly-dep-audit                  # keeps definition and
 orbit auto-task remove weekly-dep-audit --reason "moved to Renovate"
 ```
 
-`delete` refuses while a task filed from the definition is still open, and
-names those tasks. `--force` deletes anyway and leaves them alone.
+`remove` refuses while a task filed from the definition is still open, and
+names those tasks. `--force` removes anyway and leaves them alone.
 
-Deleting a shipped definition also opts out of it: later
+Removing a shipped definition also opts out of it: later
 `orbit workspace init --force` and `orbit workspace sync` runs leave it out.
 `orbit auto-task restore <name>` brings it back with its shipped settings.
 
 Only an operator can switch off a review Orbit ships: `code-review`,
 `delivery-code-review`, `full-code-review` and `security-review`. An agent's
-`toggle ... off`, or its `orbit.auto_task` update with `enabled: false`, is
+`disable`, or its `orbit.auto_task` update with `enabled: false`, is
 refused and nothing changes. The refusal names the command to run yourself.
 A call that names an agent or model, such as `orbit tool run --model <model>`,
 counts as an agent's.
@@ -283,8 +283,8 @@ orbit auto-task update <name> \
 ```
 
 `reset` refuses while an action is executing; `reset --force` abandons that
-action instead of cancelling it. Deleting the definition runs the same reset,
-so `delete` refuses whenever `reset` would. The trigger's fields are in
+action instead of cancelling it. Removing the definition runs the same reset,
+so `remove` refuses whenever `reset` would. The trigger's fields are in
 [Scheduling YAML](/reference/scheduling-yaml/).
 
 #### Move to a new security policy
