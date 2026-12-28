@@ -332,10 +332,27 @@ fn deployment_retention_reports_with_bytes_and_confirm_removes_only_what_it_list
         .args(["gc", "deployments"])
         .assert()
         .success()
-        .stdout(predicates::str::contains(format!(
-            "class=store_backup path={} action=would_remove reason=beyond_retention bytes=6",
-            path("orbit.db.bak-1"),
-        )));
+        .stdout(predicates::str::contains("Nothing was removed."))
+        .stdout(predicates::str::contains(
+            "Store backup, would remove (beyond retention), 6 B",
+        ))
+        .stdout(predicates::str::contains(path("orbit.db.bak-1")))
+        .stdout(predicates::str::contains("orbit gc deployments --confirm"));
+    let dep_pty = crate::store_gc::assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "deployments"],
+        false,
+        true,
+        true,
+    );
+    assert!(
+        dep_pty.contains("Nothing was removed.")
+            && dep_pty.contains("Store backup, would remove (beyond retention), 6 B")
+            && dep_pty.contains(&path("orbit.db.bak-1"))
+            && dep_pty.contains("orbit gc deployments --confirm"),
+        "{dep_pty}"
+    );
 
     fixture
         .orbit()

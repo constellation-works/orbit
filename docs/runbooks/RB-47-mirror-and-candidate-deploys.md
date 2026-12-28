@@ -132,7 +132,7 @@ Before removal, leave a store backup still needed for recovery outside `~/.orbit
 ```sh
 orbit gc deployments                    # every entry, its bytes, and whether it is kept or would be removed
 orbit gc deployments --keep 1           # report with a tighter retention
-orbit gc deployments --confirm          # remove what the report lists as would_remove
+orbit gc deployments --confirm          # remove what the report lists as would remove
 orbit gc deployments --confirm --json   # the same, with removed paths and bytes as JSON
 ```
 
@@ -154,6 +154,6 @@ Orbit always keeps each `<executable>.previous` rollback target, which `orbit up
 
 A deployment directory whose `orbit-local-candidate` manifest names the installed `orbit` SHA-256 is kept as `installed_candidate`; one naming `orbit.previous` is kept as `rollback_candidate`. See [Deploy a locally built candidate](#deploy-a-locally-built-candidate-pinned-to-a-source-commit). Pinned entries do not count toward `--keep`.
 
-Each entry reports its class, path, action (`kept`, `would_remove` or `removed`), reason and bytes. The summary totals reclaimable, reclaimed and kept bytes. Measurement finishes before removal.
+Each entry reports its class, path, action (`kept`, `would remove`, or `removed`; `kept`, `would_remove`, or `removed` in `--json`), reason, size, and last modification time. The summary totals reclaimable, reclaimed, and kept space. Measurement finishes before removal.
 
 Removal uses descriptors pinned to each directory and never follows a link. A symbolic link is unlinked, never its target; a symlinked `deployments/` or `bin/` is refused.
