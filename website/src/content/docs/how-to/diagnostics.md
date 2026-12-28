@@ -57,8 +57,8 @@ claims.
 The host log shows what Orbit's processes were doing around the failure:
 
 ```bash
-orbit log tail --since 30m --level warn --lines 100
-orbit log tail --since 30m --target orbit.policy --lines 100
+orbit log --since 30m --level warn --lines 100
+orbit log --since 30m --target orbit.policy --lines 100
 ```
 
 `--level warn` includes errors. `--target` matches a tracing target prefix.

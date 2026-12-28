@@ -19,7 +19,7 @@ Work:
 
 Operate:
   run          Run workflows, drain the backlog, and inspect runs
-  job          Define, list, and manage job workflows
+  job          List, show, replay and resume job workflows
   script       Grant and inspect workspace scripts a job step may run
   notice       Post, close and list fleet notices
   tool         Manage and run Orbit tools, including external MCP plugins
@@ -28,7 +28,7 @@ Operate:
 Observe:
   attention    List what waits on an operator
   audit        Query the audit event log
-  log          Tail the unified Orbit log feed
+  log          Print and follow the unified Orbit log feed
   doctor       Diagnose workspace health, provider CLIs, and filesystem access
   ps           List the live Orbit processes
 

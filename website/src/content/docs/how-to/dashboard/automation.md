@@ -61,7 +61,7 @@ the routine fires as scheduled again; see
 The bar above the routines shows this host's scheduler clock. **Pause
 clock** or **Enable clock** asks for confirmation and changes no routine
 definition. The cadence picker and **Apply cadence** change the interval. The
-CLI equivalents are `orbit clock status`, `orbit clock pause`,
+CLI equivalents are `orbit clock status`, `orbit clock disable`,
 `orbit clock enable`, and `orbit clock set --cadence-seconds <N>`.
 
 ### Auto-tasks

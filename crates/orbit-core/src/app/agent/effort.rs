@@ -46,7 +46,7 @@
 //! names no effort and stays `unknown`: no per-unit record keeps the effort a
 //! bare crew resolved to at dispatch, and today's crew configuration is never
 //! read back into past work. [`EffortSource`] says which source decided, and
-//! `orbit agents show` reports a row's units by source. The model ranking's
+//! `orbit agent show` reports a row's units by source. The model ranking's
 //! effort split counts an identity-less implementing invocation under its
 //! run's crew-label effort when this key resolved that run's attempt from the
 //! label, so the split and the scorecard rows agree.

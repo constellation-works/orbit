@@ -1,5 +1,5 @@
 # Oneshot service driving `orbit clock tick` [ORB-10021, ORB-12237].
-# Installed as a systemd *user* unit by `orbit routine init --install-clock`.
+# Installed as a systemd *user* unit by `orbit clock install`.
 [Unit]
 Description=Orbit routine sweep (fires due routines on this host)
 

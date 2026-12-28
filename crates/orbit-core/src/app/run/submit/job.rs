@@ -150,12 +150,6 @@ impl PilotRequest {
     }
 }
 
-/// Which native spelling submitted the job, for its invocation record.
-pub enum JobEntry {
-    JobRun,
-    RunJob,
-}
-
 pub struct SubmittedJob {
     pub invoke: PipelineInvokeResult,
     pub waited: Option<(PipelineWaitEntry, bool)>,
@@ -188,18 +182,13 @@ impl<'a> Command<'a, SubmittedJob> {
     /// the run; naming one requires the native operator, and the owner config
     /// must list `operator` among the binding's dispatchers.
     pub fn submit_job(
-        entry: JobEntry,
         id: &'a str,
         input: Value,
         binding: Option<&'a str>,
         timeout: Option<u64>,
         mut warning: impl FnMut(String) + 'a,
     ) -> Self {
-        let operation = match entry {
-            JobEntry::JobRun => Operation::command("job", "run"),
-            JobEntry::RunJob => Operation::command("run", "job"),
-        }
-        .target(Some("job"), Some(id.to_owned()));
+        let operation = Operation::command("run", "job").target(Some("job"), Some(id.to_owned()));
         Self {
             operation,
             flow: Box::new(move |core| {

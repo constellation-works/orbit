@@ -204,7 +204,7 @@ A task takes the first type whose `tags` it carries, any of them, or whose `path
 Two readers use the list.
 
 - [Type pools](06-crews.md#type-pools-by-task-type-and-complexity) route a task of a type through `workflow.type_complexity_crews`.
-- The implementer scorecard splits its cells by type: `orbit agents scorecard --role implementers --by-type`.
+- The implementer scorecard splits its cells by type: `orbit agent scorecard --role implementers --by-type`.
 
 The scorecard classifies historical tasks with the current list at scan time, so editing the list re-sorts history.
 

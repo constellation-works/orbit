@@ -662,7 +662,7 @@ fn an_update_refuses_a_clock_tick_that_outlasts_the_quiesce_bound() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("after waiting 1s"), "{stderr}");
-    assert!(stderr.contains("orbit clock pause"), "{stderr}");
+    assert!(stderr.contains("orbit clock disable"), "{stderr}");
     assert!(
         began.elapsed() >= Duration::from_secs(1),
         "the update refused before its bound"

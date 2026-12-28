@@ -19,7 +19,7 @@ For per-task agent analysis, select a count window on the implementer
 scorecard:
 
 ```bash
-orbit agents scorecard --role implementers --window last500 --per-task --json
+orbit agent scorecard --role implementers --window last500 --per-task --json
 ```
 
 `last50`, `last200` and `last500` count the newest delivery attempts in the

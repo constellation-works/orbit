@@ -132,7 +132,7 @@ fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command
         .env_remove("ORBIT_FORMAT")
         .env_remove("ORBIT_LOG_PATH")
         .env("NO_COLOR", "1")
-        .args(["log", "tail"])
+        .args(["log"])
         .arg("--path")
         .arg(path);
     command

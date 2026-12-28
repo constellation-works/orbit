@@ -1065,7 +1065,7 @@ declares what it may do there, and a leaf that declares nothing is refused:
   same, for example `orbit tool run orbit.friction --input '{"action":"add",…}'`.
   `orbit config set` is refused the same way, naming `orbit tool run orbit.config.set`.
 - A write verb whose tool is inactive on the agent surface (such as `orbit task locks list`,
-  which notes that listing releases expired reservations, `orbit auto-task toggle` or `orbit
+  which notes that listing releases expired reservations, `orbit auto-task disable` or `orbit
   friction resolve`), and any other state-changing command except `orbit config set`, is
   refused saying no tool call does the same, so the operator runs it outside the run. The
   refusal spells nested commands as typed (for example `orbit task locks list`). Such a

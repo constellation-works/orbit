@@ -730,7 +730,7 @@ pub(super) fn env_filter(env: &crate::Env, default_filter: &str) -> EnvFilter {
 /// workspace-relative path or fail with a clear error.
 ///
 /// Producers and readers MUST agree on this path — `init_default_subscriber`
-/// writes here, and `orbit log tail` reads here by default.
+/// writes here, and `orbit log` reads here by default.
 pub fn global_jsonl_log_path(env: &crate::Env) -> io::Result<PathBuf> {
     let orbit_root = match managed_registry_root(env)? {
         Some(managed_root) => match explicit_log_root(env)? {

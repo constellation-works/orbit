@@ -121,7 +121,7 @@ A drain, ship or direct job start reports each crew whose source is unset or emp
 `warning`. That covers `orbit run auto` (`--pull` included), `orbit run ship`, MCP and
 the dashboard, including direct job starts through the dashboard,
 `POST /api/jobs/{id}/run`, `orbit.pipeline.invoke` (explicit `input` and
-`default_input: true`) and the MCP Control Center. `orbit run job` / `orbit job run`
+`default_input: true`) and the MCP Control Center. `orbit run job`
 prints those warnings on stderr instead.
 
 - Each warning names the crew, the source and the variable.

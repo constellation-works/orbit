@@ -305,7 +305,7 @@ updated_at: 2026-01-01T00:00:00Z
             raise ValueError(f"log tail selected the wrong records: {lines!r}")
 
     checked("unified-log-selection",
-            [orbit_bin, "--root", str(root), "log", "tail", "-n", "10", "--target",
+            [orbit_bin, "--root", str(root), "log", "-n", "10", "--target",
              "orbit.qa.selected", "--level", "info", "--path", str(log_path), "--format", "ndjson"],
             work, ["exact-filtered-unified-record"], exact_log_record)
 
@@ -315,7 +315,7 @@ updated_at: 2026-01-01T00:00:00Z
             raise ValueError("negative log filter returned a record")
 
     checked("unified-log-selection",
-            [orbit_bin, "--root", str(root), "log", "tail", "-n", "10", "--target",
+            [orbit_bin, "--root", str(root), "log", "-n", "10", "--target",
              "orbit.qa.absent", "--path", str(log_path), "--format", "ndjson"], work,
             ["nonmatching-and-malformed-records-are-excluded"], empty_log_selection)
 

@@ -13,9 +13,7 @@ mod triage_submit;
 mod workflow;
 
 pub use cancel_request::{JobRunCancelOptions, JobRunCancelRequest};
-pub use job::{
-    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
-};
+pub use job::{PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
 pub use pilot_submit::submit_explicit_task_pilot;
 pub(crate) use pilot_submit::{
     check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,

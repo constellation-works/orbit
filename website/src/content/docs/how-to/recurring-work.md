@@ -19,7 +19,7 @@ routines and auto-tasks and controls the clock.
 ## 1. Install the clock
 
 ```bash
-orbit routine init --install-clock
+orbit clock install
 ```
 
 This installs a per-user unit (launchd on macOS, a systemd user timer on
@@ -30,7 +30,7 @@ scheduled until the clock runs.
 
 ```bash
 orbit clock status
-orbit clock pause                       # stop scheduled ticks
+orbit clock disable                       # stop scheduled ticks
 orbit clock enable
 orbit clock set --cadence-seconds 300   # whole minutes only
 ```
@@ -242,8 +242,8 @@ it running.
 orbit auto-task list --enabled
 orbit auto-task show weekly-dep-audit
 orbit auto-task update weekly-dep-audit --cron "0 9 * * 2"   # only the fields you pass
-orbit auto-task toggle weekly-dep-audit off                  # keeps definition and history
-orbit auto-task delete weekly-dep-audit --reason "moved to Renovate"
+orbit auto-task disable weekly-dep-audit                  # keeps definition and history
+orbit auto-task remove weekly-dep-audit --reason "moved to Renovate"
 ```
 
 `delete` refuses while a task filed from the definition is still open, and
@@ -504,7 +504,7 @@ orbit auto-task show dependency-freshness --json
 orbit auto-task mint dependency-freshness    # file one assessment now
 # After reviewing that task, optionally change the cadence, then enable.
 orbit auto-task update dependency-freshness --cron "0 9 * * 1"
-orbit auto-task toggle dependency-freshness on
+orbit auto-task enable dependency-freshness
 ```
 
 - An open minted task blocks later scheduled copies under `skip-if-open`.
@@ -586,7 +586,7 @@ orbit auto-task list --disabled
 orbit auto-task show doc-duties
 orbit auto-task mint doc-duties
 orbit task list --tag auto-task:doc-duties
-orbit auto-task toggle doc-duties on
+orbit auto-task enable doc-duties
 ```
 
 `mint` files one task immediately even while its definition is disabled; it
@@ -622,7 +622,7 @@ orbit auto-task show regression-label-audit
 orbit auto-task mint regression-label-audit   # file one audit now
 # After reviewing that pass, optionally change the cadence, then enable.
 orbit auto-task update regression-label-audit --cron "30 7 * * 1"
-orbit auto-task toggle regression-label-audit on
+orbit auto-task enable regression-label-audit
 ```
 
 Minting files one pass immediately. It ignores the schedule, the dedupe
@@ -660,14 +660,14 @@ scorecard or rank number.
 ## Host-health auto-task
 
 `host-health` reads a machine's health and files tasks for what it finds. It
-ships disabled; turn it on with `orbit auto-task toggle host-health on`. When
+ships disabled; turn it on with `orbit auto-task enable host-health`. When
 enabled on the workspace owner, it runs weekly on Monday at 07:10 host-local
 time. It never repairs anything: it restarts no service, changes no config and
 reads no credentials.
 
 ```bash
-orbit auto-task toggle host-health off
-orbit auto-task toggle host-health on
+orbit auto-task disable host-health
+orbit auto-task enable host-health
 orbit auto-task update host-health --cron '10 7 * * 1'
 orbit auto-task update host-health --every-minutes 10080
 ```

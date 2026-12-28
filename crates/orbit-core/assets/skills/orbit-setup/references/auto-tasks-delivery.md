@@ -52,7 +52,7 @@ on the same branch share one record.
 
 Find stalled consumers with `orbit doctor` (the `automation-consumers` row) or
 `orbit auto-task recover <name>`, whose stall reason names the cause. A
-`history_diverged` stall is logged at `warn` immediately (`orbit log tail
+`history_diverged` stall is logged at `warn` immediately (`orbit log
 --level warn`), while a stall for any other reason is logged at `warn` only
 after it has persisted past 60 minutes.
 

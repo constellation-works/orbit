@@ -251,7 +251,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
                  coverage debt it is holding. For each named definition either make this host \
                  the resolved owner (set `schedule.deliveries_landed.owner_machine`, or \
                  register this workspace's owner machine when none resolves) or disable it \
-                 here with `orbit auto-task toggle {} off`.",
+                 here with `orbit auto-task disable {}`.",
                 first.definition,
                 first.mismatch(),
                 first.definition,

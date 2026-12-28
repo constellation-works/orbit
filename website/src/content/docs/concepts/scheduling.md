@@ -41,7 +41,7 @@ no resident daemon, and nothing scheduled fires unless the clock runs.
 | To | Run |
 |---|---|
 | Change the cadence (whole minutes, 1 to 60) | `orbit clock set --cadence-seconds 300` |
-| Stop scheduled ticks without changing any routine | `orbit clock pause` |
+| Stop scheduled ticks without changing any routine | `orbit clock disable` |
 | Fix a clock that points at a moved Orbit binary | `orbit clock repair` (`orbit update` also does this) |
 
 The clock belongs to the machine, not the repository.

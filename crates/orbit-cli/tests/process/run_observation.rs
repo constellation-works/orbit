@@ -1550,7 +1550,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
     let log = fs::File::create(&log_path).unwrap();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
     clear_std_authority(&mut cmd);
-    cmd.args(["job", "run", "cancel_fixture", "--wait", "--json"])
+    cmd.args(["run", "job", "cancel_fixture", "--wait", "--json"])
         .current_dir(&fx.work)
         .env("HOME", &fx.home)
         .env("USERPROFILE", &fx.home)

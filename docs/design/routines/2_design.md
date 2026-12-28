@@ -44,14 +44,14 @@ issue (a tick past its deadline, a failed most recent tick, or a missing finite 
 `orbit clock enable`, which rewrites a stale installed systemd timer if needed, restarts the timer,
 and verifies the resulting deadline.
 A disabled but active systemd timer is also `unhealthy`: status shows its runtime activity
-and any future trigger, and `orbit clock pause` stops and verifies it.
+and any future trigger, and `orbit clock disable` stops and verifies it.
 An installed unit that still invokes `orbit sweep`, or one whose program path has moved or
 been deleted, is stale; `orbit clock repair` rewrites it to this binary invoking
 `orbit clock tick` and re-registers it with the native manager. Repair is also the last
 `orbit update` convergence step, so an install at a new path repoints the unit in the same
 command that moved the binary. Repair never changes enabled/paused state: a paused clock is
 corrected on disk and left paused, which is what separates it from `enable`.
-`orbit clock pause` disables only launchd/systemd
+`orbit clock disable` disables only launchd/systemd
 scheduled invocations (surviving logout/reboot through the native per-user manager);
 it preserves routine cursors, fire history, and per-routine pauses, and a deliberate
 `orbit clock tick` is still available. `enable`
@@ -835,7 +835,7 @@ Host identity is the one genuinely host-local datum: the `[machine]` table of th
 manual repair: copy `machine_id` as `[machine] id`, `host_id` as `machine.name` and
 `task_prefix` as `machine.task_prefix` into `~/.orbit/config.toml` by hand, then delete
 `host.toml`. Beside an existing `[machine]` table, a leftover `host.toml` is ignored.
-`orbit routine init --install-clock` only installs the OS clock unit (§5). A malformed
+`orbit clock install` only installs the OS clock unit (§5). A malformed
 `[machine]` table is an error, not a fallback. The stable `id` participates in
 owner-only routine admission: a state trigger compares `owner_machine` with the local
 machine ID, and replicas classify delivery/state routines owned elsewhere as
@@ -1145,7 +1145,7 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
 
 ## 5. Clock Integration
 
-The OS owns the wake-up; Orbit owns everything else. `orbit routine init --install-clock`
+The OS owns the wake-up; Orbit owns everything else. `orbit clock install`
 renders and installs the platform unit:
 
 - **macOS** — a launchd agent (`com.orbit.sweep`) with `StartInterval=<cadence>`. launchd also

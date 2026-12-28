@@ -316,7 +316,7 @@ Job runs:
 5. Build audit sinks and run id with `system` as the v2 envelope `agent_identity`.
 6. Execute the normalized `JobV2`.
 
-Activities execute only through jobs (`orbit job run` and the workflow aliases under `orbit run`); there is no standalone activity runner [T20260426-0047]. `orbit job list` inspects the job catalog.
+Activities execute only through jobs (`orbit run job` and the workflow aliases under `orbit run`); there is no standalone activity runner [T20260426-0047]. `orbit job list` inspects the job catalog.
 
 Some module comments still describe older phase ordering; the authoritative behavior is the orbit-core call path in `crates/orbit-core/src/app/run/pipeline/exec/entry.rs`.
 
@@ -1734,7 +1734,7 @@ supervision and terminal reservation cleanup.
 
 ### 8.6 Persisted state for v2 job runs
 
-Every job run is a persisted pipeline run. `orbit run ship`, `orbit.pipeline.invoke` + `orbit.pipeline.wait`, and — after [ORB-10801] — `orbit run job` / `orbit job run` all submit through the same path in `app/run/pipeline/submit/pipeline_run.rs`: the run is persisted, a detached worker is spawned, and the caller returns. `orbit run history -j <job_id>` and `orbit run show <run_id>` inspect the returned ID. `--wait` blocks on the submitted run and maps a non-success terminal state onto a nonzero exit.
+Every job run is a persisted pipeline run. `orbit run ship`, `orbit.pipeline.invoke` + `orbit.pipeline.wait`, and — after [ORB-10801] — `orbit run job` all submit through the same path in `app/run/pipeline/submit/pipeline_run.rs`: the run is persisted, a detached worker is spawned, and the caller returns. `orbit run history -j <job_id>` and `orbit run show <run_id>` inspect the returned ID. `--wait` blocks on the submitted run and maps a non-success terminal state onto a nonzero exit.
 
 Named `ci_failure_sweep_pipeline` submission resolves and persists one
 `integration_branch` before inserting the run. Precedence is non-empty run
@@ -1768,7 +1768,7 @@ So early v2 failures never leave `steps: []` without a surfaced `error_message` 
 - that synthetic step uses `target_type: job` and `target_id: <job_id>`
 - the step's `error_message` carries the concrete executor error (or a fallback `success=false` summary for message-carrying non-success results)
 
-This operator-surface repair keeps `orbit run ship --json`, direct `orbit job run`, `orbit run history`, and `orbit run show` actionable without adding a second run-level error channel.
+This operator-surface repair keeps `orbit run ship --json`, direct `orbit run job`, `orbit run history`, and `orbit run show` actionable without adding a second run-level error channel.
 
 After [ORB-00075], `orbit run ship` is the single public shipment command: omitted task IDs run auto mode, provided task IDs seed explicit singleton bundles, and both forms submit `task_auto_pipeline` asynchronously. Dispatch output is workflow/job/run identity plus pointers to `orbit run history -j task_auto_pipeline` and `orbit run show <RUN_ID>`; waiting reasons and terminal details live on those durable inspection surfaces.
 
@@ -2010,7 +2010,7 @@ The evaluator is `job_executor/auto_task.rs`; the owner adapter is
 resources while the same run stays active; the owner sweep wakes it, and replay
 restores bindings and succeeded siblings. Pending checkpoints fail closed before
 external effects. Layout migration 7 (`auto-task-job-checkpoints`) fences older writers.
-Auto-task targets inside loops/fan-out remain refused, and foreground `orbit job run`
+Auto-task targets inside loops/fan-out remain refused, and foreground `orbit run job`
 refuses auto-task jobs; detached submission is required.
 
 A step with `require_result` is accepted only on a receipt validated against owner

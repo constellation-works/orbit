@@ -1594,7 +1594,6 @@ fn log_tail_format_ndjson_emits_three_event_lines() {
         &fixture.run(
             &[
                 "log",
-                "tail",
                 "-n",
                 "3",
                 "--path",

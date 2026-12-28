@@ -305,7 +305,7 @@ Baseline-red evidence on any other settlement (a failed one, or one with a missi
 
 ## A submitted run outlives its command
 
-`orbit run job <job_id>` / `orbit job run <job_id>` submit the run to a detached worker and return as soon as it is durable [ORB-10801].
+`orbit run job <job_id>` submits the run to a detached worker and returns as soon as it is durable [ORB-10801].
 
 A zero exit means validation, persistence, and worker startup succeeded. It says nothing about the run's eventual outcome, which is why every submission prints the run id and the inspection commands above.
 

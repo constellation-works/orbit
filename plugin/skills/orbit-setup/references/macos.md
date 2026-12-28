@@ -51,7 +51,7 @@ runs (routines, auto-tasks) never see `~/.zprofile`. The unit file holds no
 secret; the tick reads `~/.orbit/clock.env`:
 
 ```bash
-orbit routine init --install-clock   # also creates ~/.orbit/clock.env (0600, comments only) if absent
+orbit clock install   # also creates ~/.orbit/clock.env (0600, comments only) if absent
 $EDITOR ~/.orbit/clock.env           # CLAUDE_CODE_OAUTH_TOKEN=<token>
 ```
 

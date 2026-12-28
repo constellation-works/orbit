@@ -22,7 +22,7 @@ pub(super) struct ParsedCli {
 }
 
 /// Repoint clap's default "pass it after `--`" tip when the rejected flag is
-/// `--crew` on `orbit run job` / `orbit job run` (matched by the `<JOB_ID>`
+/// `--crew` on `orbit run job` (matched by the `<JOB_ID>`
 /// usage, unique to [`crate::command::run::JobRunArgs`]).
 ///
 /// That default tip is actively wrong here: a job run has no positional slot

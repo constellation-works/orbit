@@ -53,11 +53,10 @@ What it seeded and how to finalize:
 - **Two shipped routines seed enabled when the seeding policy selects them:**
   `worktree-gc` and `task-pilot`. The `host-health` auto-task seeds disabled,
   like every other shipped auto-task, until someone opts in with
-  `orbit auto-task toggle host-health on`. Unattended runs still need a host clock.
+  `orbit auto-task enable host-health`. Unattended runs still need a host clock.
 
   Enabled, `host-health` files a weekly host-health review on the workspace
-  owner once the host clock is installed; `orbit auto-task toggle host-health
-  off` disables it, `orbit routine disable <routine-name>` a routine
+  owner once the host clock is installed; `orbit auto-task disable host-health` disables it, `orbit routine disable <routine-name>` a routine
   (operator only). → [automation-scheduler.md](automation-scheduler.md), [auto-tasks-authoring.md](auto-tasks-authoring.md)
 - **`.orbit/` is per-user state.** `orbit workspace init` seeds a `.gitignore`
   ignoring all of `.orbit/` with no re-includes. Keep it. Seeded routines,

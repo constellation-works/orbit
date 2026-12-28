@@ -14,7 +14,6 @@ Host:
   pause    Suppress a routine on this host (host-local, survives reboots)
   resume   Clear a host-local pause
   breaker  Reset or bypass a routine's circuit breaker on this host
-  init     Read this host's identity and optionally install the OS clock unit
 
 Options:
   -h, --help  Print help (-h prints a summary)

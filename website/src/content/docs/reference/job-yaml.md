@@ -384,7 +384,7 @@ Run `orbit automation explain job:<name>` to inspect the checked steps and each 
 
 ### How an auto-task job runs
 
-An enabled job with auto-task steps runs only as a detached submission, such as `orbit run job <name>`, `orbit job run <path>`, or a routine. In-process foreground execution refuses it.
+An enabled job with auto-task steps runs only as a detached submission, such as `orbit run job <name>`, `orbit run job <path>`, or a routine. In-process foreground execution refuses it.
 
 Each run freezes the job definition, so edits affect later runs only. Deadlines count from admission, including time spent queued.
 

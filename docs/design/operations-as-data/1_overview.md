@@ -184,7 +184,7 @@ and again in the tool handler.
 - [ORB-16787] — declared the read-only codebase analytics noun in the
   registry, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the
-  `orbit agents` CLI and MCP tools, with deprecated orchestrator aliases.
+  `orbit agent` CLI and MCP tools, with deprecated orchestrator aliases.
 - [ORB-28396] — routed friction commands through the shared Core and app entry
   point.
 - [ORB-28397] — routed task commands through the shared task app entry point.

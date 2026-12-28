@@ -25,7 +25,7 @@ other.
 
 |  | Model ranking | Agent scorecards |
 |---|---|---|
-| Surface | Dashboard Rank view (`GET /api/agents/rank`) | `orbit agents scorecard --role <role>` |
+| Surface | Dashboard Rank view (`GET /api/agents/rank`) | `orbit agent scorecard --role <role>` |
 | One row per | Model, pooling every crew and recorded effort that ran it | Model and recorded effort, labelled `model @ effort` |
 | Population | Implementer work only | The selected role: `implementers`, `reviewers` or `pilots` |
 | Ordering | Tie bands on a qualified board, highest score first in each; cost then model name break exact ties | Ranked rows, then unranked below-support or unjudged rows |
@@ -33,7 +33,7 @@ other.
 A pooled row names its crews and, in JSON, an `effort_split` of
 completed implementation invocations by recorded effort — a description,
 not a split ranking. For one model at two efforts, or another role, use
-`orbit agents scorecard`.
+`orbit agent scorecard`.
 
 Read the ranking from the dashboard Rank view or `GET /api/agents/rank`, which
 takes the query parameters below.

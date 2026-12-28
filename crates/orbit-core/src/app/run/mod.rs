@@ -293,14 +293,12 @@ pub(crate) use submit::standing_drain_keeper_view;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::submit_explicit_task_pilot;
 pub use submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
-pub use submit::{
-    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
-};
 pub use submit::{JobRunCancelOptions, JobRunCancelRequest};
 pub(crate) use submit::{
     KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,
     standing_drain_work_waiting,
 };
+pub use submit::{PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
 pub(crate) use submit::{answer_pipeline_wait_check, validate_resident_job_call};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};

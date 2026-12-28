@@ -165,7 +165,7 @@ pub(crate) use completion::test_support as completion_test_support;
 
 /// Shipped defaults whose bundled body is `enabled: true`. Every default
 /// currently ships disabled, and workspace sync refuses a bundled body that
-/// breaks this. An operator's `orbit auto-task toggle` (the settings table)
+/// breaks this. An operator's `orbit auto-task enable` or `disable` (the settings table)
 /// or a forked body still decides for a workspace.
 pub(crate) const ENABLED_BY_DEFAULT_AUTO_TASKS: &[&str] = &[];
 

@@ -15,7 +15,7 @@ use crate::path::{LAUNCHD_LABEL, SYSTEMD_UNIT};
 /// `orbit clock enable`.
 ///
 /// A disabled systemd timer that is still active is left to the existing
-/// health issue, whose fix is `orbit clock pause`.
+/// health issue, whose fix is `orbit clock disable`.
 pub fn doctor_clock_not_running_issue(status: &ClockStatus, global_root: &Path) -> Option<String> {
     match status.platform {
         "systemd" => systemd_doctor_activity_issue(status),

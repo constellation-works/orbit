@@ -197,7 +197,7 @@ fn fork_notice(name: &str, fields: Vec<&'static str>) -> AutoTaskForkNotice {
         fields,
         effect: "future Orbit releases no longer update this definition",
         restore_command: format!(
-            "orbit auto-task delete {quoted} && orbit auto-task restore {quoted}"
+            "orbit auto-task remove {quoted} && orbit auto-task restore {quoted}"
         ),
     }
 }
