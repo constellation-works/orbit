@@ -417,4 +417,4 @@ least 90 days old per model version 9 and later.
 | `orbit web connect <ssh-host>` | Open a remote host's dashboard over an SSH tunnel. |
 | `orbit web open` | [Enrol a browser](/how-to/dashboard/#enrol-a-browser) to write on this host's dashboard. `--no-open` prints the ticket URL, `--host <name>` uses a trusted host, and `--reset` revokes enrolled browsers. |
 
-Installed plugins add command groups under `Plugins:` in `orbit --help`.
+Enabled plugins add command groups under a `Plugins:` heading in `orbit --help`. With more than ten groups, the heading splits into numbered sections, `Plugins 1:`, `Plugins 2:` and so on, with up to ten groups in each.
