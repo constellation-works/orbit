@@ -203,25 +203,42 @@ fn a_change_during_a_red_base_wait_is_read_in_full() {
 }
 
 /// Completion's pending wait sleeps longer while no check changes, as landing
-/// does, and merges on the first poll that sees them pass.
+/// does, and ends on the first poll that sees them pass. This holds as well
+/// when no operator can be offered the merge: on a watch without merge
+/// authority, and on a completion that names only its batch.
 #[test]
 fn unchanged_pending_checks_back_off_in_completion() {
-    isolated(
+    auto_fix_table(
         "auto_fix::red_base_wait::unchanged_pending_checks_back_off_in_completion",
-        |sandbox| {
-            in_fresh_row(sandbox, |row| {
-                let (fx, host) = opened_review(row);
-                fx.script_checks(&[
-                    "pending", "pending", "pending", "pending", "pending", "success",
-                ]);
-                let mut input = fx.complete_input();
-                input["max_wait_seconds"] = json!(900);
-                input["poll_interval_seconds"] = json!(30);
-                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
-                result.unwrap();
-                assert_eq!(waits, [30, 30, 60, 120, 120]);
-                assert_eq!(host.status(TASK_ID), TaskStatus::Done);
-            });
+        "merging watching batch_only",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            fx.script_checks(&[
+                "pending", "pending", "pending", "pending", "pending", "success",
+            ]);
+            let mut input = match case {
+                "watching" => auto_fix_input(&fx),
+                "batch_only" => fx.complete_ungated_input(),
+                _ => fx.complete_input(),
+            };
+            if case == "batch_only" {
+                let input = input.as_object_mut().unwrap();
+                let run = input.remove("run_id");
+                let run = input.remove("job_run_id").or(run).unwrap();
+                input.insert("batch_id".to_string(), run);
+            }
+            input["max_wait_seconds"] = json!(900);
+            input["poll_interval_seconds"] = json!(30);
+            let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+            let output = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert_eq!(waits, [30, 30, 60, 120, 120], "{case}");
+            if case == "watching" {
+                assert_eq!(output["merge"]["reason"], "auto_fix_mergeable", "{case}");
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+            } else {
+                assert_eq!(output["merge"]["merged"], true, "{case}");
+                assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
+            }
         },
     );
 }

@@ -102,7 +102,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         H: Recovery,
     {
         let [task_id] = self.scope.task_ids else {
-            return self.wait_for_next_poll(None);
+            return self.wait_unless_changed(None, seen);
         };
         let (
             Some(run_id),
@@ -120,7 +120,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             self.pin.base(),
         )
         else {
-            return self.wait_for_next_poll(None);
+            return self.wait_unless_changed(None, seen);
         };
         if status.number != Some(pr_number)
             || status.state.as_deref() != Some("OPEN")
@@ -145,11 +145,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 ),
             });
         }
-        if self.scope.watch_only
-            || self.merge.requested()
-            || status.auto_merge_enabled != Some(false)
-        {
+        if self.merge.requested() {
             return self.wait_for_next_poll(None);
+        }
+        if self.scope.watch_only || status.auto_merge_enabled != Some(false) {
+            return self.wait_unless_changed(None, seen);
         }
         if let Some(error) = self.expired(None) {
             return Err(error);
