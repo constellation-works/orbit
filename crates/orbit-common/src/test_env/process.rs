@@ -73,9 +73,23 @@ pub fn host_load() -> String {
 /// unavailable (ORB-15293). The assessment outlives this run, so the timed
 /// call starts at once. Configure `command` the way the stub needs to exit
 /// cleanly, without touching state the fixture asserts on.
+///
+/// A spawn that Linux reports as busy (`ExecutableFileBusy`, the parallel
+/// `fork` race in [`crate::test_process`]) retries within that helper's
+/// bound; nothing ran on such a failure, so the priming run cannot repeat
+/// its side effects. Every other error fails at once.
 pub fn prime_executable(command: &mut std::process::Command) {
     let started = std::time::Instant::now();
-    let primed = crate::process::run_bounded_capped(command, FIXTURE_STEP_DEADLINE, 64 * 1024);
+    let primed = crate::test_process::retry_executable_busy_when(
+        || crate::process::run_bounded_capped_typed(command, FIXTURE_STEP_DEADLINE, 64 * 1024),
+        |error| {
+            matches!(
+                error,
+                BoundedRunError::Spawn(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+            )
+        },
+    );
     assert!(
         primed.is_ok(),
         "priming {command:?} failed after {:.1?} ({}): {primed:?}",
