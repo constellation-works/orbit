@@ -148,7 +148,7 @@ pub(super) fn deployment_blocks(result: &DeploymentGcResult) -> Vec<Block> {
 }
 
 /// Build human-readable blocks for `orbit gc audit`.
-pub(super) fn audit_blocks(report: &AuditGcReport) -> Vec<Block> {
+pub(super) fn audit_blocks(report: &AuditGcReport, older_than_days: Option<u32>) -> Vec<Block> {
     let cutoff = format_utc(report.cutoff);
     let selected_rows: u64 = report.tables.iter().map(|table| table.rows).sum();
     let selected_bytes: u64 = report.tables.iter().map(|table| table.bytes).sum();
@@ -273,13 +273,13 @@ pub(super) fn audit_blocks(report: &AuditGcReport) -> Vec<Block> {
 
     if !report.apply {
         lines.push(String::new());
-        lines.push("Run `orbit gc audit --confirm` to apply this plan.".to_string());
+        lines.push(apply_hint("audit", older_than_days));
     }
     vec![Block::prose(lines.join("\n"))]
 }
 
 /// Build human-readable blocks for `orbit gc runs`.
-pub(super) fn run_blocks(report: &RunGcReport) -> Vec<Block> {
+pub(super) fn run_blocks(report: &RunGcReport, older_than_days: Option<u32>) -> Vec<Block> {
     let cutoff = format_utc(report.cutoff);
     let resource_selected: u64 = report.resource_minutes.iter().map(|table| table.rows).sum();
     let resource_removed: u64 = report
@@ -424,13 +424,13 @@ pub(super) fn run_blocks(report: &RunGcReport) -> Vec<Block> {
 
     if !report.apply {
         lines.push(String::new());
-        lines.push("Run `orbit gc runs --confirm` to apply this plan.".to_string());
+        lines.push(apply_hint("runs", older_than_days));
     }
     vec![Block::prose(lines.join("\n"))]
 }
 
 /// Build human-readable blocks for `orbit gc journal`.
-pub(super) fn journal_blocks(report: &JournalGcReport) -> Vec<Block> {
+pub(super) fn journal_blocks(report: &JournalGcReport, older_than_days: Option<u32>) -> Vec<Block> {
     let cutoff = format_utc(report.cutoff);
     let mut lines = Vec::new();
     if report.apply {
@@ -483,7 +483,7 @@ pub(super) fn journal_blocks(report: &JournalGcReport) -> Vec<Block> {
 
     if !report.apply {
         lines.push(String::new());
-        lines.push("Run `orbit gc journal --confirm` to apply this plan.".to_string());
+        lines.push(apply_hint("journal", older_than_days));
     }
     vec![Block::prose(lines.join("\n"))]
 }
@@ -527,6 +527,16 @@ fn store_space_line(store: &StoreSpaceReport) -> String {
         format_bytes(store.file_bytes),
         format_bytes(store.freelist_bytes),
     )
+}
+
+/// The dry-run line that names the `--confirm` command. A one-off
+/// `--older-than-days` is repeated so the printed command applies the window
+/// the plan previewed, not the configured one.
+fn apply_hint(target: &str, older_than_days: Option<u32>) -> String {
+    let window = older_than_days
+        .map(|days| format!(" --older-than-days {days}"))
+        .unwrap_or_default();
+    format!("Run `orbit gc {target}{window} --confirm` to apply this plan.")
 }
 
 fn writes_line(writes: &BatchReport) -> Option<String> {

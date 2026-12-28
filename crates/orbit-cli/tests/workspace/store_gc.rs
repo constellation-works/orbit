@@ -241,6 +241,20 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
             && audit_pty.contains("orbit gc audit --confirm"),
         "{audit_pty}"
     );
+    // A one-off window is repeated in the printed apply command, so running
+    // it applies the window this plan previewed.
+    let windowed_audit = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "audit", "--older-than-days", "30"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_audit.contains("orbit gc audit --older-than-days 30 --confirm"),
+        "{windowed_audit}"
+    );
 
     fixture
         .orbit()
@@ -419,6 +433,18 @@ fn run_retention_drops_terminal_state_and_keeps_run_history() {
             && runs_pty.contains(" UTC")
             && runs_pty.contains("orbit gc runs --confirm"),
         "{runs_pty}"
+    );
+    let windowed_runs = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "runs", "--older-than-days", "180"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_runs.contains("orbit gc runs --older-than-days 180 --confirm"),
+        "{windowed_runs}"
     );
 
     let applied = fixture.json(&["gc", "runs", "--apply", "--json"]);
@@ -689,6 +715,21 @@ fn journal_retention_plans_then_prunes_applied_rows() {
             && !journal_pty.contains("commit-")
             && !journal_pty.contains("ORB-9000"),
         "{journal_pty}"
+    );
+    // The 35-day preview selects one row; its printed apply command must name
+    // the same window, not the configured 14 days.
+    let windowed_journal = assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "journal", "--older-than-days", "35"],
+        false,
+        true,
+        false,
+    );
+    assert!(
+        windowed_journal.contains("1 applied journal row")
+            && windowed_journal.contains("orbit gc journal --older-than-days 35 --confirm"),
+        "{windowed_journal}"
     );
 
     fixture
