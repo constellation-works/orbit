@@ -1,0 +1,8 @@
+{
+  "name": "orbit-source-style-parser-vendor",
+  "private": true,
+  "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "web-tree-sitter": "0.26.3"
+  }
+}

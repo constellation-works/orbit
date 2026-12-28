@@ -62,3 +62,6 @@ mod wait_gate;
 pub(in crate::executor::automation) use review_watch::pr_checks_watch;
 pub use run::handoff_land;
 pub use wait_gate::landing_wait_gate_cleared;
+
+#[cfg(test)]
+mod tests;

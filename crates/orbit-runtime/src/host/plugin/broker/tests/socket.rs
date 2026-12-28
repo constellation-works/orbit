@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::host::plugin::broker::socket::{BROKER_DIR, RunSocketDir};
+use crate::host::plugin::broker::socket::{BROKER_DIR, create};
 
 #[test]
 fn a_symlinked_broker_directory_is_refused() {
@@ -10,7 +10,7 @@ fn a_symlinked_broker_directory_is_refused() {
     std::os::unix::fs::symlink(elsewhere.path(), root.path().join(BROKER_DIR))
         .expect("plant symlink");
 
-    let error = RunSocketDir::create(root.path()).expect_err("symlinked broker root");
+    let error = create(root.path()).expect_err("symlinked broker root");
 
     assert!(error.to_string().contains("symlink"), "{error}");
     assert_eq!(
@@ -26,7 +26,7 @@ fn a_symlinked_state_directory_is_refused() {
     let elsewhere = super::broker::short_tempdir();
     std::os::unix::fs::symlink(elsewhere.path(), root.path().join("state")).expect("plant symlink");
 
-    let error = RunSocketDir::create(root.path()).expect_err("symlinked state");
+    let error = create(root.path()).expect_err("symlinked state");
 
     assert!(error.to_string().contains("symlink"), "{error}");
     assert!(!elsewhere.path().join("plugin-broker").exists());

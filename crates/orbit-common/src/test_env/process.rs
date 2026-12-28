@@ -1,5 +1,6 @@
 use super::FIXTURE_STEP_DEADLINE;
 use crate::env_vars;
+use crate::fs::io::create_private_dir;
 use crate::process::{BoundedRunError, identity};
 
 /// A `ps` run from a test: its output, or why the sandbox refused to start it.
@@ -142,6 +143,35 @@ pub fn harden_dir(path: &std::path::Path) {
 /// Non-Unix targets have no umask to defend against.
 #[cfg(not(unix))]
 pub fn harden_dir(_path: &std::path::Path) {}
+
+/// Pin `root`, a fixture's own temporary directory, and every directory of
+/// `below` under it to `0o700`, creating the missing ones.
+///
+/// A trust check that walks a path's ancestors, such as the plugin broker's,
+/// refuses a group-writable one, which `umask 002` makes of every directory a
+/// fixture creates. Nothing above `root` is touched: `below` may name only
+/// plain components, and none of them may be a symlink.
+pub fn harden_dir_chain(root: &std::path::Path, below: &str) {
+    harden_dir(root);
+    let mut dir = root.to_path_buf();
+    for part in std::path::Path::new(below).components() {
+        let std::path::Component::Normal(part) = part else {
+            panic!("fixture path `{below}` must stay below its root");
+        };
+        dir.push(part);
+        if let Err(error) = create_private_dir(&dir)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            panic!("create fixture dir {}: {error}", dir.display());
+        }
+        assert!(
+            std::fs::symlink_metadata(&dir).is_ok_and(|metadata| metadata.is_dir()),
+            "fixture path {} is not a directory",
+            dir.display()
+        );
+        harden_dir(&dir);
+    }
+}
 
 /// Why this process cannot derive its own process-start identity token, when
 /// it cannot. `None` means the probe works and a test may rely on it.

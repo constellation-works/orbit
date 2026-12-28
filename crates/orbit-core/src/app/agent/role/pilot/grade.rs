@@ -383,7 +383,7 @@ fn implementation_cost(facts: &AgentFacts, task: &TaskFacts) -> Option<f64> {
     let runs: BTreeSet<&str> = task
         .attempts
         .iter()
-        .map(|attempt| attempt.runner.run_id.as_deref())
+        .map(|attempt| attempt.runner.accounting_run_id())
         .collect::<Option<_>>()?;
     runs.iter().try_fold(0.0, |total, id| {
         facts

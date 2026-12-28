@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::adapter::tool_execution::execute_owner_coordination;
-use crate::app::agent::leaf_reported_effort;
+use crate::app::agent::{leaf_reported_effort, leaf_reported_invocations};
 use crate::app::experiment::validate_experiment_capture;
 use crate::app::run::WorkerLaunchError;
 use crate::app::run::{
@@ -227,6 +227,10 @@ impl PullPeer for RoutedPullPeer<'_> {
                         orbit_store::contract::PROVIDER_DEFAULT_REPORTED_EFFORT.to_string()
                     })),
                 );
+            }
+            let invocations = leaf_reported_invocations(self.runtime.stored(), &leaf.run_id);
+            if !invocations.is_empty() {
+                object.insert("invocations".into(), encode(&invocations)?);
             }
             for (key, value) in [
                 ("crew", attribution.crew),

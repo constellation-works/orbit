@@ -2,3 +2,6 @@
 
 pub(super) mod obsolescence;
 pub(super) mod refresh;
+
+#[cfg(test)]
+mod tests;

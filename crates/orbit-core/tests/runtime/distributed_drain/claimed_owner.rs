@@ -158,11 +158,11 @@ fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {
             .is_err()
         );
     }
-    // Each tool's own schema-valid input (search takes `query`, list takes
-    // `search`) works as sent, so naming another workspace is what is refused.
+    // Each tool's own schema-valid input works as sent, so naming another
+    // workspace is what is refused.
     for (tool, input) in [
         ("orbit.search", json!({"query": "duplicate"})),
-        ("orbit.task.list", json!({"search": "duplicate"})),
+        ("orbit.task.list", json!({"fields": ["id", "title"]})),
     ] {
         orbit_core::adapter::tool_execution::run_tool(&leaf.bound, tool, input.clone())
             .unwrap_or_else(|error| panic!("{tool} accepts {input}: {error}"));

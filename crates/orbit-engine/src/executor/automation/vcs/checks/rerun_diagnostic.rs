@@ -376,7 +376,8 @@ fn private_vcs_diagnostic_kind(failure: &orbit_common::PrivateVcsFailure) -> CiR
         | PrivateVcsFailureClass::Credential
         | PrivateVcsFailureClass::Permission
         | PrivateVcsFailureClass::LocalMergeQuotaRefused
-        | PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused => {
+        | PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+        | PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused => {
             CiRerunDiagnosticKind::ProviderRefusal
         }
     }

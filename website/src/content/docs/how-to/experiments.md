@@ -295,10 +295,10 @@ Each guardrail reports one status per arm. Only `ok` lets an arm win.
 
 | Status | Meaning |
 |---|---|
-| `ok` | The difference is inside the threshold. |
-| `breached` | The point estimate is past the threshold. |
-| `straddles` | The estimate is inside, but its interval crosses the threshold. |
-| `unknown` | There is no difference to read. |
+| `ok` | The point estimate of the difference from control and its interval are inside the threshold. |
+| `breached` | The point estimate of the difference from control is past the threshold. |
+| `straddles` | The point estimate of the difference from control is inside, but its interval crosses the threshold or is unavailable. |
+| `unknown` | There is no usable difference from control to read. |
 
 ### Warnings to read before the verdict
 

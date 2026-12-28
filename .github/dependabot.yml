@@ -18,3 +18,9 @@ updates:
     target-branch: "agent-main"
     schedule:
       interval: "weekly"
+  # The source-style guard runs the checked-in WASM parser offline.
+  - package-ecosystem: "npm"
+    directory: "/scripts/rust-style/source_style/vendor"
+    target-branch: "agent-main"
+    schedule:
+      interval: "weekly"

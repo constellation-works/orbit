@@ -3,7 +3,7 @@
   "files": {
     "crates/orbit-core/assets/activities/agent_implement.yaml": 3194,
     "crates/orbit-core/assets/activities/agent_review_repair.yaml": 3215,
-    "crates/orbit-core/assets/activities/final_recovery.yaml": 2634,
+    "crates/orbit-core/assets/activities/final_recovery.yaml": 2673,
     "crates/orbit-core/assets/activities/pr_conflict_recovery.yaml": 1264,
     "crates/orbit-core/assets/activities/resident_cycle.yaml": 1429,
     "crates/orbit-core/assets/activities/review_reconciliation_review.yaml": 355,
@@ -20,7 +20,7 @@
     "crates/orbit-core/assets/auto_tasks/dependency-freshness.yaml": 1325,
     "crates/orbit-core/assets/auto_tasks/doc-duties.yaml": 1645,
     "crates/orbit-core/assets/auto_tasks/escape-to-guard.yaml": 4482,
-    "crates/orbit-core/assets/auto_tasks/friction-curation.yaml": 1724,
+    "crates/orbit-core/assets/auto_tasks/friction-curation.yaml": 2115,
     "crates/orbit-core/assets/auto_tasks/full-code-review.yaml": 2963,
     "crates/orbit-core/assets/auto_tasks/host-health.yaml": 3759,
     "crates/orbit-core/assets/auto_tasks/path-risk-review.yaml": 1536,

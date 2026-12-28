@@ -15,6 +15,7 @@ use orbit_exec::{
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 struct Fixture {
     workspace: tempfile::TempDir,
@@ -327,7 +328,18 @@ fn a_bounded_child_cannot_read_proc_pid_entries() {
         status.contains(&pid_field),
         "the unsandboxed read must identify the live sentinel"
     );
-    let cmdline = fs::read(&other_cmdline_path).expect("read unsandboxed sentinel cmdline");
+    // A just-forked sentinel that has not exec'd yet has an empty cmdline;
+    // wait for `sleep` to exec before treating empty as a confinement signal.
+    let cmdline = {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let bytes = fs::read(&other_cmdline_path).expect("read unsandboxed sentinel cmdline");
+            if !bytes.is_empty() || Instant::now() >= deadline {
+                break bytes;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
     assert!(
         !cmdline.is_empty(),
         "the unsandboxed read must expose the live sentinel's cmdline"

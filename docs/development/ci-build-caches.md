@@ -38,6 +38,7 @@ The Rust build caches in `.github/workflows/ci.yml` are `Swatinem/rust-cache` de
 | --- | --- |
 | **Test build** | `rust-1.98.1` |
 | **Check / Clippy / Test** | `rust-1.98.1-checks` |
+| **Apple target check** | `rust-1.98.1-apple` |
 | **CI guardrails** | `rust-1.98.1-guards` |
 | MSRV | Its own entry, for its own toolchain |
 
@@ -175,7 +176,7 @@ Source changes below core can invalidate most cached units, and the workspace ar
 
 Every producer rust-cache step has `save-if: ${{ github.event_name == 'push' }}`. Only a push to `main` or `agent-main` saves, after the job's work.
 
-- Check and Test build also save on failure (`cache-on-failure`); MSRV saves on success.
+- Check, Apple target check and Test build also save on failure (`cache-on-failure`); MSRV saves on success.
 - Only a miss or prefix hit allows a save; an exact hit cannot replace an existing archive.
 - A PR run restores and never writes, so no PR-built entry exists for another PR or an `agent-main` run to restore.
 - A PR can restore the base branch's entries ([GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)).
@@ -186,16 +187,17 @@ Every producer rust-cache step has `save-if: ${{ github.event_name == 'push' }}`
 
 `ci.yml` keeps its original two-step `Change scope` proof: identical merged PR-head tree, that head's successful full-workspace Check and a full-selection notice from the same suite. Its required jobs, skip decisions and deadlines are unchanged.
 
-The separate push-only `.github/workflows/ci-cache-seed.yml` classifies once with the same script and admits two bounded Linux producers only for `skip`. It never handles PRs or writes PR caches. Full/docs pushes use existing CI without duplicate seed builds; scope errors or an empty mode admit full CI and no seeders.
+The separate push-only `.github/workflows/ci-cache-seed.yml` classifies once with the same script and admits three bounded Linux producers only for `skip`. It never handles PRs or writes PR caches. Full/docs pushes use existing CI without duplicate seed builds; scope errors or an empty mode admit full CI and no seeders.
 
 ### What a seeder does
 
-- Each seeder uses its corresponding Check/Test build toolchain, `prefix-key` helper, extra key-file checkouts, compiler environment and shared key.
+- Each seeder uses its corresponding Check, Apple target check or Test build toolchain, `prefix-key` helper, extra key-file checkouts, compiler environment and shared key.
 - A read-only `lookup-only` action avoids downloads; an exact hit skips restore, cleanup and compilation.
 - Prefix/missing/error/empty results run the bounded producer and a push-only rust-cache save on success.
 - Check produces the existing production Clippy and documentation dependency units.
+- Apple target check produces the `aarch64-apple-darwin` dependency units, and the host build scripts and proc macros they need.
 - Test build compiles through the folded lint wrapper with `cargo test --no-run`, without executing tests, making archives or waiting for shards.
-- Seeders disable the unused compiler-object cache. They retain the corresponding 45/30 minute job limits and 32 GiB disk admission.
+- Seeders disable the unused compiler-object cache. They retain job limits of 45 minutes (Check) and 30 minutes (the other two) and 32 GiB disk admission.
 - A failed seed stays visible and saves no partial archive; a later normal push can recover.
 - An exact cache hit proves key presence, not complete warm artifacts or a measured speedup.
 
@@ -209,8 +211,8 @@ Hosted writer/reuse outcomes and rolling full Check p90 still need collection af
 
 - The coverage workflow caches only registry/git data (`cache-targets: false`), so it holds no compiled profile artifacts.
 - Desktop check/bundle caches use `desktop/`, whose root is a real package manifest already included by the action.
-- Neither consumes these three virtual-root target archives.
-- MSRV uses its own compiler identity and is seeded by ordinary full pushes. The two optional seeders do not warm the independent MSRV archive; an MSRV miss still rebuilds on its next full run.
+- Neither consumes these virtual-root target archives.
+- MSRV uses its own compiler identity and is seeded by ordinary full pushes. The optional seeders do not warm the independent MSRV archive; an MSRV miss still rebuilds on its next full run.
 
 ## When a restore misses or fails
 
@@ -219,7 +221,7 @@ A missed key restores the newest entry that shares its root-settings, toolchain 
 ## Where sccache runs in CI
 
 - **Test build** sets `ORBIT_COMPILER_CACHE=0`. The repository wrapper (`.cargo/config.toml`) then execs `rustc` directly, and no sccache is installed.
-- **Check / Clippy / Test** sets `ORBIT_COMPILER_CACHE=0` too: its production Clippy and documentation builds chain through `clippy-driver`, which sccache cannot cache.
+- **Check / Clippy / Test** sets `ORBIT_COMPILER_CACHE=0` too: its production Clippy and documentation builds chain through `clippy-driver`, which sccache cannot cache. **Apple target check** sets it as well: rust-cache restores its dependencies, and it installs no sccache.
 - **CI guardrails** installs the pinned sccache, because the guardrails' live enabled-cache namespace regression needs a real binary. That regression is `scripts/build/test-compiler-cache-namespaces.sh` with `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`.
 - That job's own compiles run outside a worker sandbox, so the wrapper keeps them on ordinary `rustc`. `SCCACHE_IGNORE_SERVER_IO_ERROR=1` compiles locally if the regression's sccache server fails.
 - If the installation fails, the job exports `ORBIT_COMPILER_CACHE=0` and the regression reports itself not applicable.

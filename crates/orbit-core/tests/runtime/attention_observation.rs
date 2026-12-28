@@ -630,6 +630,7 @@ pub(crate) fn seed_bound_claim(
         late_leaf_effort: None,
         late_leaf_model: None,
         leaf_observation: None,
+        leaf_invocations: None,
     };
     let (conn, ws_id) = (open_db(rt), rt.base().workspace_id().unwrap());
     let sql = "INSERT INTO task_coordination_rows (workspace_id, kind, row_id, payload_json, \

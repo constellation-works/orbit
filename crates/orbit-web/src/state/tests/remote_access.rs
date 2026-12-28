@@ -162,3 +162,54 @@ fn active_devices_follow_the_request_window_and_open_streams() {
     };
     assert_eq!(access.snapshot_at(ahead).devices[0].last_seen, ahead);
 }
+
+#[test]
+fn newer_admission_replaces_login_after_an_older_stream_advances_last_seen() {
+    let access = Arc::new(RemoteAccess::default());
+    let first = at(10, 0, 1);
+    let second = at(10, 0, 2);
+    let stream_opened = at(10, 0, 3);
+
+    // Request A is admitted, then its stream opens after request B sampled its
+    // admission time but before B's sample reaches the tracker.
+    access.record_admitted_at(ip(1), "a@example.com", first);
+    let Some(_stream) = access.open_stream_at(ip(1), "a@example.com", stream_opened) else {
+        panic!("opening the stream should succeed");
+    };
+    access.record_admitted_at(ip(1), "b@example.com", second);
+
+    let view = access.snapshot_at(stream_opened);
+    let Some(device) = view
+        .devices
+        .iter()
+        .find(|d| d.ip.as_deref() == Some("100.64.0.1"))
+    else {
+        panic!("first device should be listed");
+    };
+    assert_eq!(device.login, "b@example.com");
+    assert_eq!(device.last_seen, stream_opened);
+    assert_eq!(device.requests_15m, 2);
+    assert_eq!(device.open_streams, 1);
+
+    // Even when a stream creates the row first, the newest admission owns the
+    // login while last_seen stays at the stream's timestamp.
+    let Some(_first_row_stream) = access.open_stream_at(ip(2), "a@example.com", stream_opened)
+    else {
+        panic!("opening the stream for a new device should succeed");
+    };
+    access.record_admitted_at(ip(2), "b@example.com", second);
+    access.record_admitted_at(ip(2), "a@example.com", first);
+
+    let view = access.snapshot_at(stream_opened);
+    let Some(device) = view
+        .devices
+        .iter()
+        .find(|d| d.ip.as_deref() == Some("100.64.0.2"))
+    else {
+        panic!("second device should be listed");
+    };
+    assert_eq!(device.login, "b@example.com");
+    assert_eq!(device.last_seen, stream_opened);
+    assert_eq!(device.requests_15m, 2);
+    assert_eq!(device.open_streams, 1);
+}

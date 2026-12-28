@@ -16,6 +16,7 @@ from .order import (
     owners,
     parse_items,
 )
+from .syntax import syntax_spans
 from .units import check_blank_lines
 from .use_order import check_use_order
 
@@ -34,4 +35,5 @@ __all__ = [
     "owners",
     "parse_items",
     "strip_attributes",
+    "syntax_spans",
 ]

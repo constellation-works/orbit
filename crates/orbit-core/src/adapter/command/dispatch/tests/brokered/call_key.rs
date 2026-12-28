@@ -78,9 +78,7 @@ fn serve_other_run(fixture: &Fixture) -> Serving {
     let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
     let broker =
         PluginBroker::start(&fixture.global_root, OTHER_RUN, dispatch).expect("start broker");
-    broker.bind_anchor(PeerAnchor::Ancestor(
-        process_start_key(std::process::id()).expect("own start key"),
-    ));
+    broker.bind_own_process().expect("anchor this process");
     Serving { broker, runtime }
 }
 

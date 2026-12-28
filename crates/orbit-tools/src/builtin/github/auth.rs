@@ -105,7 +105,7 @@ pub fn build_exec_request(_input: &Value) -> Result<ExecRequest, OrbitError> {
     ))
 }
 
-/// Classify the error `run_gh_request` returned for an auth probe.
+/// Map an auth-probe error to its `AuthProbeFault`.
 #[must_use]
 pub fn classify_probe_error(error: &OrbitError) -> AuthProbeFault {
     match error {

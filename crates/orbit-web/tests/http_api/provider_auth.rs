@@ -162,6 +162,63 @@ fn readiness_shows_stale_readings_and_clears_a_host_auth_failure_after_success()
     );
 }
 
+/// This host's failure names a credential its workspace file drops; another
+/// host's failure is not explained by this host's config.
+#[test]
+fn a_local_auth_failure_names_the_credential_the_workspace_file_drops() {
+    isolated(
+        "provider_auth::a_local_auth_failure_names_the_credential_the_workspace_file_drops",
+        || {
+            let fixture = claude_fixture();
+            let global_path = fixture.global.join("config.toml");
+            let mut global = std::fs::read_to_string(&global_path).unwrap();
+            global.push_str("\n[execution.env]\npass = [\"CLAUDE_CODE_OAUTH_TOKEN\"]\n");
+            std::fs::write(global_path, global).unwrap();
+            let fixture = fixture.with_workspace_config("\n# a workspace config layer\n");
+
+            let at = Utc::now() - Duration::minutes(10);
+            let message = "[provider_unavailable] provider=claude token expired";
+            save_failed(
+                &fixture,
+                "jrun-there",
+                "dk-server-1",
+                at,
+                "provider_unavailable",
+                message,
+            );
+            // A run that recorded no machine ran on this one.
+            let mut here = located("here", at, JobRunState::Failed, Some("opus"));
+            here.run_id = "jrun-here".into();
+            here.executed_on = None;
+            fixture.save_run(&here);
+            put_failed_step(&fixture, "jrun-here", at, "provider_unavailable", message);
+
+            let server = fixture.server(false);
+            let readiness =
+                json_ok(server.get(&format!("/api/workflows/auto/readiness?workspace={WS}")));
+            let fixes: Vec<(String, String)> = readiness["provider_auth_failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    (
+                        run_ids(item).join(","),
+                        item["fix_command"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            assert_eq!(fixes.len(), 2, "{fixes:?}");
+            for (runs, fix) in fixes {
+                assert_eq!(
+                    fix.contains("CLAUDE_CODE_OAUTH_TOKEN in `execution.env.pass`"),
+                    runs == "jrun-here",
+                    "{runs}: {fix}"
+                );
+            }
+        },
+    );
+}
+
 #[test]
 fn fleet_drains_names_the_machine_for_each_auth_failure() {
     isolated(
@@ -561,6 +618,16 @@ fn save_failed(
     let mut run = located(host, at, JobRunState::Failed, Some("opus"));
     run.run_id = run_id.into();
     fixture.save_run(&run);
+    put_failed_step(fixture, run_id, at, error_code, error_message);
+}
+
+fn put_failed_step(
+    fixture: &Fixture,
+    run_id: &str,
+    at: chrono::DateTime<Utc>,
+    error_code: &str,
+    error_message: &str,
+) {
     let step = JobRunStep {
         held_cause: None,
         lock_wait_ms: None,

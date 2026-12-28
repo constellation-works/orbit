@@ -85,6 +85,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::many("env-pass", |probe| {
         doctor_check_env_pass(probe.runtime, probe.env, probe.host)
     }),
+    DoctorProbe::one("env-pass-dropped", |probe| {
+        super::dropped_credential::doctor_check_dropped_credentials(probe.runtime.base(), probe.env)
+    }),
     DoctorProbe::one("claude-worker-token", |probe| {
         super::worker_token::doctor_check_claude_worker_token(probe.runtime.base())
     }),

@@ -23,11 +23,16 @@ def check_blank_lines(path, lines, report):
 def unit_last_row(lines, head_row, end, depth):
     """The last row of the item whose head is at `head_row`, within lines[:end].
 
-    An item ends where a `;` or a closing brace returns to `depth`; a following row that
-    opens with `.` or `?` continues the expression, as in `Pair { .. }\n.value();`.
+    Prefer the Rust parser. For shared lines or an incomplete parse, look for a `;`
+    or closing brace at `depth`. A following row that opens with `.` or `?` continues
+    the expression, as in `Pair { .. }\n.value();`.
     Comment-only rows between the closing row and the continuation belong to the
     item, as in `Pair { .. }\n// why\n.value();`.
     """
+    parsed_end = lines[head_row].item_end
+    if parsed_end is not None and parsed_end < end:
+        return parsed_end
+
     unit_end = head_row
     while unit_end < end:
         current = lines[unit_end]

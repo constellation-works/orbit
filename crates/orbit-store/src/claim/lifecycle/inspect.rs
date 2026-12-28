@@ -3,8 +3,8 @@ use orbit_common::OrbitError;
 use std::collections::BTreeMap;
 
 use super::codec::{
-    CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL, LEAF_OBSERVATION,
-    LEAF_RUN_EVIDENCE, STATE,
+    CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL, LEAF_INVOCATIONS,
+    LEAF_OBSERVATION, LEAF_RUN_EVIDENCE, STATE,
 };
 use super::late_effort::{attach_late_leaf_crew, attach_late_leaf_effort, attach_late_leaf_model};
 use super::{decode, decode_state, invalid};
@@ -199,6 +199,7 @@ fn claim_states(rows: PartitionRows<'_>) -> Result<Vec<ClaimInspection>, OrbitEr
     let late_crew = payloads(LATE_LEAF_CREW)?;
     let late_model = payloads(LATE_LEAF_MODEL)?;
     let observations = payloads(LEAF_OBSERVATION)?;
+    let leaf_invocations = payloads(LEAF_INVOCATIONS)?;
     rows.of_kind_with_related(CLAIM, STATE)?
         .into_iter()
         .map(|(row, state)| {
@@ -221,6 +222,9 @@ fn claim_states(rows: PartitionRows<'_>) -> Result<Vec<ClaimInspection>, OrbitEr
             }
             if let Some(payload) = observations.get(&state.claim.claim_id) {
                 state.leaf_observation = Some(decode(payload)?);
+            }
+            if let Some(payload) = leaf_invocations.get(&state.claim.claim_id) {
+                state.leaf_invocations = Some(decode(payload)?);
             }
             Ok(state)
         })
@@ -252,6 +256,9 @@ fn hydrated_claim_state(
         .map(|payload| decode(&payload))
         .transpose()?;
     state.leaf_observation = payload(LEAF_OBSERVATION)?
+        .map(|payload| decode(&payload))
+        .transpose()?;
+    state.leaf_invocations = payload(LEAF_INVOCATIONS)?
         .map(|payload| decode(&payload))
         .transpose()?;
     Ok(state)
@@ -302,6 +309,7 @@ fn claim_state_from_payload(
                 late_leaf_effort: None,
                 late_leaf_model: None,
                 leaf_observation: None,
+                leaf_invocations: None,
             }
         }
     };
