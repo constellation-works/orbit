@@ -287,6 +287,8 @@ pub enum OrbitError {
         did_you_mean: Vec<String>,
         /// Whether the diagnostic concerns an unknown scalar config key.
         unknown_config_key: bool,
+        /// Rejected crew name when this is an unknown crew diagnostic.
+        unknown_crew: Option<String>,
     },
     /// A skill definition failed structural or semantic validation.
     #[error("skill validation failed: {0}")]

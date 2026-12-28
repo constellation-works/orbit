@@ -93,10 +93,12 @@ impl OrbitError {
                 message,
                 did_you_mean,
                 unknown_config_key,
+                unknown_crew,
             } => Self::InvalidInputDiagnostic {
                 message: format!("{message}{suffix}"),
                 did_you_mean,
                 unknown_config_key,
+                unknown_crew,
             },
             Self::HostRegistry { code, message } => Self::HostRegistry {
                 code,
