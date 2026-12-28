@@ -70,7 +70,7 @@ profile gets `unrestricted`. Global denies still apply on top of every profile:
 | `reviewer` | `./**` | none (`[]`) |
 | `docs_writer` | `./**` | `docs/**`, `!docs/drafts/**` |
 | `pure_compute` | none (`[]`) | none (`[]`) |
-| `unrestricted` | `./**` | `./**` |
+| `unrestricted` (built-in fallback) | `./**` | `./**` |
 
 To test a path against a profile, run `orbit doctor fs-access <profile> <path>`.
 
