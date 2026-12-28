@@ -67,3 +67,10 @@ pub use store::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
     with_fixed_clock,
 };
+
+/// Record the `timeout_ms` passed to each `run_process` call made by
+/// `run_bound` on this thread during `body`, in call order. Test fixtures only.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_observed_process_timeouts<T>(body: impl FnOnce() -> T) -> (T, Vec<Option<u64>>) {
+    admission::with_observed_process_timeouts(body)
+}

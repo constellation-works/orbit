@@ -490,24 +490,28 @@ BCHfmiJz+zMwgBzvMH4=\n\
 
         // 2) run_gh_request: successful 401 refresh leaves only remaining budget for retry.
         //    The fixed clock advances 120 ms after identity, so the retry is
-        //    handed 880 ms of the 1,000 ms budget. That value is also the
-        //    retry child's real timeout, so it must cover child start-up and
-        //    the token write before the kill: 880 ms leaves 580 ms of
-        //    start-up margin over a 300 ms pre-write delay in the retry
-        //    child, and the 1,000 ms stale budget leaves 600 ms over a
-        //    400 ms pre-write delay in the stale child. Cases 1 and 3 use
-        //    the same 1,000 ms real budget for their children.
+        //    handed 880 ms of the 1,000 ms budget; the observer records the
+        //    exact `timeout_ms` values passed to `run_process`, so a reset to
+        //    the original 1,000 ms budget (or any overlong value) fails
+        //    deterministically. The stale and retry scripts also sleep 400 ms
+        //    and 300 ms before recording their tokens, leaving 600 ms and
+        //    580 ms of start-up margin before their 1,000 ms and 880 ms real
+        //    timeouts.
         let fixture = TempDir::new().unwrap();
         let calls = fixture.path().join("calls");
         write_script_gh(
             fixture.path(),
             &format!(
-                "printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
-                 if [ \"$GH_TOKEN\" = stale-token ]; then\n\
+                "if [ \"$GH_TOKEN\" = stale-token ]; then\n\
+                   sleep 0.4\n\
+                   printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
                    echo 'gh: Bad credentials (HTTP 401)' >&2\n\
                    exit 1\n\
                  fi\n\
+                 sleep 0.3\n\
+                 printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
                  exec sleep 30",
+                calls.display(),
                 calls.display()
             ),
         );
@@ -520,14 +524,21 @@ BCHfmiJz+zMwgBzvMH4=\n\
             1_000,
         );
         let started = Instant::now();
-        let res = github_quota::with_fixed_clock(|| {
-            with_clock_advance_after_identity(Duration::from_millis(120), || {
-                with_api_base(api.url(), || {
-                    github_quota::run_gh_request(&env, Delivery, &req)
+        let (res, observed_timeouts) = github_quota::with_observed_process_timeouts(|| {
+            github_quota::with_fixed_clock(|| {
+                with_clock_advance_after_identity(Duration::from_millis(120), || {
+                    with_api_base(api.url(), || {
+                        github_quota::run_gh_request(&env, Delivery, &req)
+                    })
                 })
             })
-        })
-        .unwrap();
+        });
+        let res = res.unwrap();
+        assert_eq!(
+            observed_timeouts,
+            vec![Some(1_000), Some(880)],
+            "retry child must receive only the remaining 880 ms budget, not the original 1,000 ms budget"
+        );
         assert!(
             started.elapsed() < Duration::from_secs(4),
             "retry child must be killed at remaining budget, took {:?}",
