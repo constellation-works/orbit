@@ -141,6 +141,8 @@ cmd_status() {
     fi
     if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then
       printf '  effective:          disabled by ORBIT_COMPILER_CACHE=0; wrapper falls back to rustc\n'
+      report_old_program
+      return 0
     elif [[ "$here" == false ]]; then
       printf '  effective:          off for builds started here, outside a worker sandbox; they run rustc\n'
       printf '  worker sandboxes:   %s\n' "$([[ "$cache_usable" == true ]] && echo 'enabled' || echo 'cache not usable; they run rustc')"
