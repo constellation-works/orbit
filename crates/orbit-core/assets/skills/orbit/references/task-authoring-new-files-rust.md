@@ -53,10 +53,19 @@ declaration on that chain, resolve it under exactly one of these three cases:
      from a task title or prose reference alone.
      - Inspect the candidate predecessor with `orbit.task.show` to confirm both
        that it is recorded in this task's `dependencies` and that either it is
-       already `done` (so the parent is present at the base — re-classify as
+       already `done` and the parent is present at `<rev>` (re-classify as
        case 2) or its own `context_files` and `context_creation_authorized`
        history explicitly cover creating that exact parent selector and wiring
        its enclosing root.
+     - A `done` status is not evidence that the parent exists at `<rev>`:
+       `orbit.task.show` reads the live record and takes no Git revision. Run
+       Step 1 at `<rev>`. Exit status 0, 1 or 3 proves the parent is present
+       there, so the case 2 rules decide how to declare it. Exit status 4
+       proves it is absent there whatever the predecessor's status, so it is
+       not an existing file.
+     - While `<rev>` lacks the parent, either re-pin the check to a revision
+       that contains it and rerun Step 1 there, or leave the parent to the
+       predecessor's creation grant, as the rules below require.
    - If the predecessor is missing from `dependencies`, add it to `dependencies`.
      If its grants do not cover creating the parent, it is not a verified
      supplier: update or coordinate the owning predecessor first, or record an
@@ -271,7 +280,9 @@ before calling `orbit.task.add` and again after filing:
 
    Confirm `<predecessor-id>` is listed in this task's `dependencies` and its
    `context_files` plus latest `context_creation_authorized` history entry
-   explicitly cover `file:<parent-path>`.
+   explicitly cover `file:<parent-path>`. Its `status` does not stand in for
+   this: a `done` predecessor never omits a parent that step 1 finds absent at
+   `<rev>`.
 3. **Confirm filed grants and non-duplication after `orbit.task.add` or `orbit.task.update`:**
 
    ```sh

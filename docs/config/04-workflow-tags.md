@@ -445,13 +445,17 @@ Approve it. The tag can stay: a task in the backlog is not affected, and a drain
 
 Any approval that does not come from a drain, a CI sweep, a resident or an act council works as before.
 
+### Remove a listed tag
+
+Only an operator can remove a listed tag from a `proposed` task, with `orbit task update` or on the dashboard. Every other write is refused, including one from a pilot, `orbit tool run` or an MCP session, whether it removes the tag, replaces the tag list without it or comes with a start. Anyone can add a listed tag. Tasks in other statuses are not affected.
+
 ### What the hold does
 
 - **Reported by name.** `orbit run readiness` and the drain's report hold the task as `approval_hold_tag`, with the tag and what releases it. Another hold can be reported instead: an open plugin decision (`decision_pending`), a human crew (`human_crew`), or the `no-drain` or `no-auto-approve` opt-out (the tag's name).
 - **Still assessed.** A drain sends no pilot for a held proposal. The task-pilot routine and an explicit pilot assess it as usual.
 - **Low in `orbit attention`.** A pilot warning on a held proposal has `detail.held: true`.
 - **Outside every resident right.** A resident cannot approve or start the proposal or remove the tag, even with `promote_held`. A task with a listed tag also keeps its `accept_shortfall` and `archive_superseded` with the operator. `security` and `design` stay excluded there when the list is empty.
-- **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal, move it elsewhere or remove the tag waits for your press, whatever the approval table says. This holds for `no-drain` and `no-auto-approve` too.
+- **Yours as an act.** An [act](13-operations.md#the-approval-table) that would approve the proposal or move it elsewhere waits for your press, whatever the approval table says. An act that would remove a listed tag is refused, even after the press: remove it with `orbit task update` or on the dashboard. A proposal held by `no-drain` or `no-auto-approve` waits for your press the same way, and so does an act that would remove either of them.
 - **Short in the pull request.** The PR carries the title, the execution summary and the check results, not the description, the criteria or the review's findings. See [Keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request).
 - **Not closed on its own.** Orbit archives a verified-as-fixed finding only when no listed tag is on it.
 
