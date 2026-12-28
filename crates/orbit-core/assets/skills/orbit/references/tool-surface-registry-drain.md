@@ -141,14 +141,16 @@ limit. The host's sweep clock sends it; nobody needs to call it.
 - `orbit.task.artifact` action `get` (`orbit.task.artifact.get`) reads one
   stored artifact by owning task ID and path (list first with `orbit.task.show`
   `field: "artifacts"`), bounded to 1,048,576 bytes. It returns `media_type`,
-  `size`, and the bytes as UTF-8 `content` or base64 `content_base64`. Supported
-  raster images (PNG, JPEG, GIF, WebP) matching their declared type are also
-  returned as viewable image content; SVG, HTML and mismatched payloads return
-  opaque base64 only.
+  `size`, and one byte field: UTF-8 text in `content`, or non-text bytes in
+  `content_base64`.
+- A supported raster image (PNG, JPEG, GIF, WebP) matching its declared type
+  also gets an `image` content block over MCP. Shell tool JSON carries the
+  bytes in `content_base64`; SVG, HTML and mismatched payloads stay opaque
+  base64.
 - `orbit.task.artifact` action `get` never writes a file: a write-target field
   (`dest_path`, `out`, `output_path` and similar) is refused as an unknown field.
-  To save the bytes to a file, use the CLI: `orbit task artifact get <id> <path>
-  --out <file>`.
+  To save the bytes to a file, use the CLI with `--out`:
+  `orbit task artifact get <id> <path> --out <file>`.
 - `orbit.task.recover` dispatches recovery operations by `action`. Required
   fields per action (besides `action`, plus `workspace` when unbound or id-less):
 
