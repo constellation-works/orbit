@@ -2439,11 +2439,33 @@ pub(super) fn footprint_held_resume_before_a_commit_keeps_the_pull_request() {
 
 /// A refused source repair holds its run, and nothing resumes it. A task the
 /// run left `in-progress` is blocked under the refusal so that it is seen; a
-/// task already in another status keeps it [ORB-42769].
+/// task already in another status keeps it [ORB-42769]. That block waits for
+/// the operator, so the recovery backstop does not own it as it owns the block
+/// of an ordinary failed run [ORB-43161].
 pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
-    for (before, after) in [
-        (TaskStatus::InProgress, TaskStatus::Blocked),
-        (TaskStatus::Backlog, TaskStatus::Backlog),
+    let refusal = orbit_types::workflow::DeliveryRefusal::SourceRepairDecision.error_code();
+    for (before, ends, code, after, recoverable) in [
+        (
+            TaskStatus::InProgress,
+            JobRunState::Held,
+            refusal,
+            TaskStatus::Blocked,
+            false,
+        ),
+        (
+            TaskStatus::Backlog,
+            JobRunState::Held,
+            refusal,
+            TaskStatus::Backlog,
+            false,
+        ),
+        (
+            TaskStatus::InProgress,
+            JobRunState::Failed,
+            "STEP_FAILED",
+            TaskStatus::Blocked,
+            true,
+        ),
     ] {
         let mut f = Fixture::drained();
         publication(&mut f);
@@ -2458,7 +2480,6 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
                 },
             )
             .unwrap();
-        let refusal = orbit_types::workflow::DeliveryRefusal::SourceRepairDecision;
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .complete_job_run_step(
                 &run.run_id,
@@ -2466,14 +2487,14 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
                     step_index: 6,
                     target_type: orbit_types::workflow::JobTargetType::Activity,
                     target_id: "resume_candidate".into(),
-                    state: JobRunState::Held,
+                    state: ends,
                     started_at: Utc::now(),
                     finished_at: Utc::now(),
                     duration_ms: Some(1),
                     exit_code: None,
                     lock_wait_ms: None,
                     agent_response_json: None,
-                    error_code: Some(refusal.error_code().into()),
+                    error_code: Some(code.into()),
                     error_message: Some("retained local branch moved".into()),
                 },
             )
@@ -2481,7 +2502,7 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
         RunLifecycle::finalize_job_run(
             &orbit_core::test_support::EngineHost::new(&f.runtime),
             &run.run_id,
-            JobRunState::Held,
+            ends,
             Utc::now(),
             Some(1),
         )
@@ -2490,7 +2511,7 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
             orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run.run_id)
                 .unwrap()
                 .state,
-            JobRunState::Held
+            ends
         );
         assert_eq!(
             task::get_task(f.runtime.stored(), &f.task).unwrap().status,
@@ -2506,5 +2527,14 @@ pub(super) fn source_repair_hold_blocks_only_an_in_progress_task() {
                 })
             });
         assert_eq!(noted, after == TaskStatus::Blocked, "from {before:?}");
+        let episode = task::blocked_recovery_view(f.runtime.stored(), Utc::now())
+            .unwrap()
+            .into_iter()
+            .find(|view| view.episode.task_id == f.task);
+        assert_eq!(
+            episode.map(|view| view.disposition),
+            recoverable.then_some(task::EpisodeDisposition::Eligible),
+            "from {before:?} with {code}"
+        );
     }
 }
