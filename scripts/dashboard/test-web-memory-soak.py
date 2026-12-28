@@ -45,6 +45,40 @@ def load_soak():
     return module
 
 
+def assert_startup_mode(mode: str, stderr: str, entered: str | None) -> None:
+    """Prove *mode* ran and produced its own startup failure.
+
+    ``entered`` is the marker the fixture backend writes after the release
+    wait and before its mode action, so a soak announcement deadline that
+    fires before release leaves it absent. A timeout is the correct failure
+    only for ``silent``/``partial`` (with the marker present); it must never
+    stand in for an invalid announcement or a child exit (STD-04 §R5).
+    """
+    if entered != mode:
+        raise AssertionError(
+            f"mode {mode!r} never entered (marker: {entered!r}); stderr: {stderr!r}"
+        )
+    if mode in ("silent", "partial"):
+        if "timed out" not in stderr:
+            raise AssertionError(f"mode {mode!r} did not time out; stderr: {stderr!r}")
+    elif mode == "invalid":
+        if "'not an announcement'" not in stderr or "timed out" in stderr:
+            raise AssertionError(
+                f"invalid announcement not observed (timeout must not substitute); stderr: {stderr!r}"
+            )
+    elif mode == "exited":
+        # The real announcement loop reads EOF ("stdout closed") ahead of
+        # its exit check when the leader exits and its child dies with it;
+        # a fake leader surfaces "exited 0" instead. Both name the exit;
+        # a timeout names neither.
+        if ("exited 0" not in stderr and "stdout closed" not in stderr) or "timed out" in stderr:
+            raise AssertionError(
+                f"child exit not observed (timeout must not substitute); stderr: {stderr!r}"
+            )
+    else:
+        raise AssertionError(f"unknown startup mode {mode!r}")
+
+
 class WebMemorySoakCliTests(unittest.TestCase):
     def run_soak(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -128,6 +162,7 @@ class WebMemorySoakCliTests(unittest.TestCase):
                 (work / "fixture.json").write_text(json.dumps({"counts": {}}))
                 record = work / "pids.json"
                 release = work / "release"
+                entered = work / "entered"
                 backend = work / "idle-backend"
                 # The backend publishes its PID record by renaming a finished
                 # temporary file into place, then waits for the release file
@@ -151,6 +186,7 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     "    return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])\n"
                     f"record_path = Path({str(record)!r})\n"
                     f"release_path = Path({str(release)!r})\n"
+                    f"entered_path = Path({str(entered)!r})\n"
                     "payload = json.dumps({'pids': [os.getpid(), child], 'start_times': [start_time(os.getpid()), start_time(child)]})\n"
                     "tmp_path = record_path.with_name(record_path.name + '.tmp')\n"
                     "tmp_path.write_text(payload)\n"
@@ -158,6 +194,10 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     "wait_deadline = time.monotonic() + 30\n"
                     "while not release_path.exists() and time.monotonic() < wait_deadline:\n"
                     "    time.sleep(0.01)\n"
+                    # Marker after release, before the mode action: if the
+                    # soak deadline wins before release, the SIGTERM handler
+                    # exits without writing it, so the mode never entered.
+                    + f"entered_path.write_text({mode!r})\n"
                     + ("os.write(1, b'http://127.0.0.1:')\n" if mode == "partial" else "")
                     + ("os.write(1, b'not an announcement\\n')\n" if mode == "invalid" else "")
                     + ("stop()\n" if mode == "exited" else "signal.pause()\n")
@@ -182,11 +222,23 @@ class WebMemorySoakCliTests(unittest.TestCase):
                         release.write_text("")
                     stdout, stderr = process.communicate(timeout=30)
                     self.assertTrue(record.exists(), stdout + stderr)
+                    # Atomic publish completed: the rename consumed the
+                    # temporary file and the record parses as a whole.
+                    self.assertFalse(
+                        record.with_name(record.name + ".tmp").exists(),
+                        stdout + stderr,
+                    )
                     pids = json.loads(record.read_text())["pids"]
                     self.assertEqual(process.returncode, 1, stdout + stderr)
                     self.assertIn("did not announce its address", stderr)
-                    if mode in ("silent", "partial"):
-                        self.assertIn("timed out", stderr)
+                    # The specific failure must be this mode's own: its
+                    # marker was written after release and its stderr names
+                    # the timeout, invalid line, or exit it produced. A
+                    # deadline that fired before release leaves no marker
+                    # and a timeout message, which the helper rejects for
+                    # partial/invalid/exited instead of passing vacuously.
+                    entered_mode = entered.read_text() if entered.exists() else None
+                    assert_startup_mode(mode, stderr, entered_mode)
                     self.assertNotIn("Traceback", stderr)
                     for pid in pids:
                         self.assertFalse(Path(f"/proc/{pid}").exists(), f"backend PID {pid} not reaped")
@@ -354,6 +406,72 @@ class ServerOwnershipTests(unittest.TestCase):
             [(signal.SIGTERM, False), (signal.SIGKILL, False)],
             f"constructor cleanup must signal before reaping: {events}",
         )
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "announcement uses /proc-era waitid")
+    def test_timeout_before_release_cannot_stand_in_for_a_mode(self):
+        # Deterministic release/deadline ordering, no backend subprocess:
+        # drive the real Server.announcement with a fake leader whose pipe
+        # stays open. When the deadline expires before release, the fixture
+        # never entered its mode (no marker), so the guard must reject the
+        # timeout for every mode — above all invalid/exited, where the old
+        # generic assertions passed on the timeout alone.
+        soak = load_soak()
+
+        def announcement_stderr(pipe_bytes, returncode, timeout):
+            read_fd, write_fd = os.pipe()
+            if pipe_bytes:
+                os.write(write_fd, pipe_bytes)
+            fake = _FakeProcess([], stdout=os.fdopen(read_fd, "rb"))
+            fake.returncode = returncode
+            server = self.make_server(soak, fake)
+            try:
+                try:
+                    line = server.announcement(timeout=timeout)
+                except RuntimeError as error:
+                    return f"web-memory-soak: {error}"
+                # Server.__init__ rejects a line with no http:// address.
+                self.assertNotIn("http://", line)
+                return f"web-memory-soak: dashboard did not announce its address: {line!r}"
+            finally:
+                os.close(write_fd)
+                fake.stdout.close()
+
+        with self.subTest(ordering="deadline before release"):
+            timeout_stderr = announcement_stderr(b"", None, timeout=0.3)
+            self.assertIn("timed out after 0.3s", timeout_stderr)
+            for mode in ("silent", "partial", "invalid", "exited"):
+                with self.subTest(mode=mode, entered=None):
+                    with self.assertRaises(AssertionError):
+                        assert_startup_mode(mode, timeout_stderr, None)
+            # Even with a marker, a timeout is not an invalid announcement
+            # or a child exit.
+            for mode in ("invalid", "exited"):
+                with self.subTest(mode=mode, entered="marker-but-timeout"):
+                    with self.assertRaises(AssertionError):
+                        assert_startup_mode(mode, timeout_stderr, mode)
+            assert_startup_mode("silent", timeout_stderr, "silent")
+
+        with self.subTest(ordering="partial bytes then deadline"):
+            partial_stderr = announcement_stderr(b"http://127.0.0.1:", None, timeout=0.3)
+            self.assertIn("timed out after 0.3s", partial_stderr)
+            assert_startup_mode("partial", partial_stderr, "partial")
+
+        with self.subTest(ordering="invalid announcement"):
+            invalid_stderr = announcement_stderr(b"not an announcement\n", None, timeout=5)
+            assert_startup_mode("invalid", invalid_stderr, "invalid")
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("invalid", invalid_stderr, None)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("exited", invalid_stderr, "exited")
+
+        with self.subTest(ordering="child exit"):
+            exited_stderr = announcement_stderr(b"", 0, timeout=5)
+            self.assertIn("exited 0", exited_stderr)
+            assert_startup_mode("exited", exited_stderr, "exited")
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("exited", exited_stderr, None)
+            with self.assertRaises(AssertionError):
+                assert_startup_mode("invalid", exited_stderr, "invalid")
 
 
 if __name__ == "__main__":
