@@ -117,6 +117,35 @@ fn a_review_delivery_with_failed_checks_records_their_classification() {
     );
 }
 
+/// One required-check policy read the provider refuses does not end the watch,
+/// whichever of its reads that is.
+#[test]
+fn the_watch_survives_one_unread_policy() {
+    isolated(
+        "review_watch::the_watch_survives_one_unread_policy",
+        |sandbox| {
+            for at in 1..=4_u64 {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = fx_host(row);
+                    fx.script_checks(&["failure"]);
+                    open_review_delivery(&fx, &host);
+                    plant_run(&fx, &fx.candidate, 10, "failure", "error: boom\n");
+                    plant_run(&fx, &fx.base_sha, 20, "success", "");
+                    host.script(
+                        "required_check_refusal",
+                        json!({"at": at, "only": true, "kind": "permission"}),
+                    );
+                    let watched = action(&host, "pr_checks_watch", &watch_input(&fx, 30))
+                        .unwrap_or_else(|error| panic!("read {at}: {error}"));
+                    assert_eq!(watched["recorded"], true, "read {at}: {watched}");
+                    assert_eq!(host.status(TASK_ID), TaskStatus::Review);
+                    assert_no_mutation(&fx);
+                });
+            }
+        },
+    );
+}
+
 fn open_review_delivery(fx: &Fixture, host: &DeliveryHost) {
     action(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha))
         .expect("open the delivery's pull request");

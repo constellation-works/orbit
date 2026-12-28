@@ -13,7 +13,7 @@
 
 use orbit_engine::{
     WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT, blocked_workflow_failure_update,
-    blocked_workflow_interruption_update, blocked_workflow_owner_signoff_update,
+    blocked_workflow_held_update, blocked_workflow_interruption_update,
 };
 use orbit_types::task::{
     MissingLauncher, RunFailureBlock, TaskDecision, TaskHistoryEntry, TaskStatus,
@@ -203,7 +203,7 @@ fn blocked_workflow_writers_record_typed_failure_and_capture_elided_launcher() {
 
     // Owner sign-off hold keeps `workflow run held:` note, `workflow_run_failed` event,
     // and typed `error_code`.
-    let signoff = blocked_workflow_owner_signoff_update(
+    let signoff = blocked_workflow_held_update(
         JOB_ID,
         RUN_ID,
         Some("owner_signoff_required"),

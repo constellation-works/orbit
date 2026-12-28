@@ -24,4 +24,4 @@ mod trace;
 mod worktree_gc;
 
 pub use command::{RunCommand, RunSubcommand};
-pub use job::{JobReplayArgs, JobResumeArgs, JobRunArgs, JobRunPipelineWorkerArgs};
+pub use job::{JobReplayArgs, JobResumeArgs, JobRunPipelineWorkerArgs};

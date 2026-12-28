@@ -153,6 +153,9 @@ pub struct InvocationAccountingFact {
     /// settlement rather than a local row in this host's `invocations` table.
     #[serde(default)]
     pub follower_reported: bool,
+    /// Machine that reported this follower invocation, if known.
+    #[serde(default)]
+    pub follower_machine_id: Option<String>,
 }
 
 /// One invocation's spend as a provider budget reads it from the host ledger

@@ -554,7 +554,7 @@ review when its bundled body carries a template tag ending in `code-review` or
 an agent or model is not an operator's, and neither is one from a confined
 process.
 
-`delete.rs` owns removal (`orbit auto-task delete`; there is no MCP delete).
+`delete.rs` owns removal (`orbit auto-task remove`; there is no MCP delete).
 Delete refuses while a minted task is open unless forced. Under the cursor
 lock it removes the definition and its cursor, then tears a delivery consumer
 down through the audited reset, and writes an audit event. Deleting a shipped
@@ -656,7 +656,7 @@ already-forked definition, and not for a demoted default),
 in CLI text and as a typed `forked` JSON object carrying `fields` (the edited
 body fields), `effect` (future Orbit releases no longer update this
 definition), and `restore_command`
-(`orbit auto-task delete <name> && orbit auto-task restore <name>`, quoted when
+(`orbit auto-task remove <name> && orbit auto-task restore <name>`, quoted when
 needed). When `seeding.auto_tasks` excludes the shipped default or the workspace
 seeding policy cannot be read, both surfaces omit the `forked` notice and
 `restore_command` (the edit itself still forks), avoiding a restore command

@@ -229,7 +229,7 @@ A different host or provider account, claimed follower evidence, generic authent
 
 ## Check after-landing review
 
-After-landing review is the `delivery-code-review` auto-task's `enabled` flag, not a config key. Switch it with `orbit auto-task toggle delivery-code-review on|off`.
+After-landing review is the `delivery-code-review` auto-task's `enabled` flag, not a config key. Switch it with `orbit auto-task enable|disable delivery-code-review`.
 
 Four surfaces report all three review switches with their source. They give minutes for the first two and the next batch due for after-landing:
 

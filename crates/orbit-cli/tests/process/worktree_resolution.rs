@@ -265,7 +265,7 @@ impl Fixture {
                 "--description",
                 desc,
             ],
-            vec!["auto-task", "toggle", "candidate-probe", "on"],
+            vec!["auto-task", "enable", "candidate-probe"],
             vec![
                 "auto-task",
                 "recover",
@@ -1011,9 +1011,8 @@ fn auto_task_crud_from_linked_worktree_writes_definition_yaml_to_local_root() {
             "--workspace",
             &ws_id,
             "auto-task",
-            "toggle",
+            "disable",
             "worktree-crud",
-            "off",
         ],
     );
     let yaml = read_str(&wt_yaml);

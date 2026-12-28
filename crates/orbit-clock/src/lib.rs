@@ -1,5 +1,5 @@
 //! OS clock integration [ORB-10021, ORB-12237]: the OS owns the wake-up,
-//! Orbit owns everything else. `orbit routine init --install-clock` renders
+//! Orbit owns everything else. `orbit clock install` renders
 //! the platform unit from the templates in `assets/clock/` and installs it
 //! as a per-user unit (launchd agent on macOS, systemd user timer on Linux).
 //! There is no resident Orbit daemon.

@@ -54,7 +54,7 @@ pub enum ToolSubcommand {
     Disable(ToolDisableArgs),
     /// Validate tool health
     Doctor(ToolDoctorArgs),
-    /// Show what the host recorded for this run's tool calls, by key
+    #[command(about = "Show what the host recorded for this run's tool calls, by key")]
     CallState(ToolCallStateArgs),
 }
 

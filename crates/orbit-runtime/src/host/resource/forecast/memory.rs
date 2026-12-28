@@ -51,6 +51,12 @@ impl MemoryTerms {
         }
     }
 
+    fn dominates(&self, other: &Self) -> bool {
+        self.mean_sum >= other.mean_sum
+            && self.variance_sum >= other.variance_sum
+            && self.p90_max >= other.p90_max
+    }
+
     /// Count `bytes` as they are, without spread.
     pub(crate) fn add_flat(&mut self, bytes: f64) {
         self.flat += bytes;
@@ -65,5 +71,58 @@ impl MemoryTerms {
         self.mean_sum += mean * alive;
         self.variance_sum +=
             alive * minute.memory_stddev_bytes.powi(2) + alive * (1.0 - alive) * mean.powi(2);
+    }
+}
+
+/// The viable combinations of mutually exclusive pending reservations at a minute.
+#[derive(Debug, Clone)]
+pub(crate) struct MemoryScenarios(Vec<MemoryTerms>);
+
+impl MemoryScenarios {
+    pub(crate) fn new(terms: MemoryTerms) -> Self {
+        Self(vec![terms])
+    }
+
+    pub(crate) fn worst(&self) -> MemoryTerms {
+        self.0
+            .iter()
+            .copied()
+            .max_by(|a, b| a.bytes().total_cmp(&b.bytes()))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn bytes(&self) -> f64 {
+        self.worst().bytes()
+    }
+
+    pub(crate) fn add_alternatives(&mut self, alternatives: &[(ProfileMinute, f64)]) {
+        if alternatives.is_empty() {
+            return;
+        }
+        let mut next: Vec<MemoryTerms> = Vec::new();
+        for base in &self.0 {
+            for (minute, alive) in alternatives {
+                let candidate = base.with_profiled(minute, *alive);
+                // Dominated combinations cannot win now or after further additions.
+                if next.iter().any(|other| other.dominates(&candidate)) {
+                    continue;
+                }
+                next.retain(|other| !candidate.dominates(other));
+                next.push(candidate);
+            }
+        }
+        self.0 = next;
+    }
+
+    pub(crate) fn add_flat(&mut self, bytes: f64) {
+        for terms in &mut self.0 {
+            terms.add_flat(bytes);
+        }
+    }
+
+    pub(crate) fn add_profiled(&mut self, minute: &ProfileMinute, alive: f64) {
+        for terms in &mut self.0 {
+            terms.add_profiled(minute, alive);
+        }
     }
 }

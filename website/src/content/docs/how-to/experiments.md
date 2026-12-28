@@ -41,7 +41,7 @@ This example compares the shipped instructions (control) with a treatment that
 gives implementers a different instruction file:
 
 ```bash
-orbit experiment create brief-v2 \
+orbit experiment add brief-v2 \
   --hypothesis "A shorter implement brief cuts tokens without lowering first-pass acceptance." \
   --arms '[
     {"name": "control", "control": true, "weight": 1, "overlay": {}},
@@ -295,10 +295,10 @@ Each guardrail reports one status per arm. Only `ok` lets an arm win.
 
 | Status | Meaning |
 |---|---|
-| `ok` | The difference is inside the threshold. |
-| `breached` | The point estimate is past the threshold. |
-| `straddles` | The estimate is inside, but its interval crosses the threshold. |
-| `unknown` | There is no difference to read. |
+| `ok` | The point estimate of the difference from control and its interval are inside the threshold. |
+| `breached` | The point estimate of the difference from control is past the threshold. |
+| `straddles` | The point estimate of the difference from control is inside, but its interval crosses the threshold or is unavailable. |
+| `unknown` | There is no usable difference from control to read. |
 
 ### Warnings to read before the verdict
 
@@ -369,7 +369,7 @@ Concluding changes no configuration and no repository file:
 ## Delete a finished experiment
 
 ```bash
-orbit experiment delete hard-tier-by-model --reason "old shadow trial"
+orbit experiment remove hard-tier-by-model --reason "old shadow trial"
 ```
 
 `delete` removes a draft, concluded or abandoned experiment with its arms,

@@ -22,7 +22,7 @@ use crate::executor::automation::vcs::delivery::landing::record::{
     completion_hold_stop, describe, hold_pr, stop_pr, stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    LandingBudget, LandingPass, quota_failure, transport_failure,
+    LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
 };
 use crate::executor::automation::vcs::delivery::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
@@ -273,13 +273,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             Err(error)
                 if transport_failure(&error)
                     || quota_failure(&error).is_some()
-                    || matches!(
-                        error,
-                        OrbitError::DeliveryRefused {
-                            refusal: DeliveryRefusal::CompletionBudgetExpired,
-                            ..
-                        }
-                    ) =>
+                    || completion_budget_expired(&error) =>
             {
                 Err(error)
             }

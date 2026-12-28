@@ -263,7 +263,7 @@ fn diagnostic_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
     };
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
     for args in [
-        vec!["agents", "scorecard", "--role", "implementers"],
+        vec!["agent", "scorecard", "--role", "implementers"],
         vec!["run", "readiness"],
         vec!["codebase", "analytics"],
         vec!["run", "history", "--no-reconcile"],

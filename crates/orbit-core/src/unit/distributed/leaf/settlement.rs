@@ -445,6 +445,7 @@ impl LeafRunEvidenceView {
 /// A settled claim's model and effort as only its follower's late reports
 /// give them: the claim settled before the owner kept settlement records.
 pub(crate) struct LateClaimAttribution {
+    pub(crate) machine_id: String,
     pub(crate) task_id: String,
     pub(crate) claim_id: String,
     pub(crate) leaf_run_id: Option<String>,
@@ -521,6 +522,7 @@ pub(crate) fn scorecard_claims(
                     || claim.leaf_invocations.is_some())
         })
         .map(|claim| LateClaimAttribution {
+            machine_id: claim.claim.executed_on.machine_id.clone(),
             task_id: claim.claim.task_id.clone(),
             claim_id: claim.claim.claim_id.clone(),
             leaf_run_id: claim.bound_run.as_ref().map(|run| run.run_id.clone()),

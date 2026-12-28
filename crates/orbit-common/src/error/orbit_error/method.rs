@@ -78,22 +78,27 @@ impl OrbitError {
                 kind,
                 message: format!("{message}{suffix}"),
             },
-            Self::NotFound { kind, id, guidance } => Self::NotFound {
-                kind,
-                id,
-                guidance: Some(match guidance {
+            Self::NotFound { kind, id, guidance } => {
+                let guidance = match guidance {
                     Some(existing) => format!("{existing}{suffix}"),
-                    None => suffix.to_string(),
-                }),
-            },
+                    None => format!("{}{suffix}", default_not_found_guidance(kind, &id)),
+                };
+                Self::NotFound {
+                    kind,
+                    id,
+                    guidance: Some(guidance),
+                }
+            }
             Self::InvalidInputDiagnostic {
                 message,
                 did_you_mean,
                 unknown_config_key,
+                unknown_crew,
             } => Self::InvalidInputDiagnostic {
                 message: format!("{message}{suffix}"),
                 did_you_mean,
                 unknown_config_key,
+                unknown_crew,
             },
             Self::HostRegistry { code, message } => Self::HostRegistry {
                 code,
@@ -357,6 +362,18 @@ impl OrbitError {
                 };
                 not_found_message(NotFoundKind::JobRun, id, Some(guidance))
             }
+            Self::NotFound {
+                kind: NotFoundKind::Workspace,
+                id,
+                guidance: None,
+            } if id != "ws_unbound-data-dir" => {
+                let guidance = if surface.workspace_list {
+                    "; see `orbit_workspace_list {}` for registered workspaces"
+                } else {
+                    "; ask an operator to list registered workspaces"
+                };
+                not_found_message(NotFoundKind::Workspace, id, Some(guidance))
+            }
             Self::NoticeRefused {
                 code: code @ NoticeRefusalCode::NotFound,
                 message,
@@ -374,16 +391,14 @@ impl OrbitError {
                 }
             }
             Self::UnknownWorkspaceSelector(unknown) => {
-                let replacement = if surface.workspace_list {
+                let list_guidance = if surface.workspace_list {
                     "call `orbit_workspace_list {}`"
                 } else {
                     "ask an operator to list registered workspaces"
                 };
                 format!(
                     "invalid input: {}",
-                    unknown
-                        .message()
-                        .replace("run `orbit workspace list`", replacement)
+                    unknown.message_with_list_guidance(list_guidance)
                 )
             }
             Self::TaskDeliveryUnavailable(task_id) => {

@@ -25,8 +25,8 @@ misbehaves. Its repairs are deliberately narrow:
 | `--remove-graph` | Removes retired graph state from this worktree and the shared workspace. |
 
 If the retired-key repair refuses on `operation.review_policy = "after-landing"`:
-choose the consumer state with `orbit auto-task toggle delivery-code-review on`
-or `off`, set `review.timing` and `review.minutes` as needed, remove the legacy
+choose the consumer state with `orbit auto-task enable delivery-code-review`
+or `orbit auto-task disable delivery-code-review`, set `review.timing` and `review.minutes` as needed, remove the legacy
 policy manually, then rerun. This includes policies masked by another layer;
 toggling the consumer alone does not permit automatic removal.
 

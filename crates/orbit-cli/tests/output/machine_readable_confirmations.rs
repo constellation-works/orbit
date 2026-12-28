@@ -802,6 +802,12 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
         vec!["run", "auto", "--allow-crew", "opsu"],
         vec!["run", "ship", &task, "--allow-crew", "opsu"],
         vec!["config", "set", "workflow.default_crew", "opsu"],
+        vec![
+            "config",
+            "set",
+            "workflow.low_complexity_crews",
+            "[\"opsu\"]",
+        ],
     ];
     for args in cases {
         let output = fixture.orbit().args(&args).output().expect("run command");
@@ -815,6 +821,10 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
             stderr.contains("Defined crews:") && stderr.contains("opus"),
             "{args:?}: {stderr}"
         );
+        if args.contains(&"workflow.low_complexity_crews") {
+            assert!(stderr.contains("workflow.low_complexity_crews"), "{stderr}");
+            assert!(stderr.contains("opsu"), "{stderr}");
+        }
         let output = fixture
             .orbit()
             .args(&args)
@@ -883,6 +893,78 @@ fn persisted_unknown_default_reports_usable_crew_choices() {
 
     fs::write(&config, "[workflow]\ndefault_crew = \"opus\"\n").expect("repair default");
     fixture.orbit().args(["config", "show"]).assert().success();
+}
+
+#[test]
+fn persisted_unknown_default_quotes_comma_crew_names() {
+    let fixture = Fixture::new();
+    fixture.init_machine_and_workspace();
+    let config = fixture.work.join(".orbit/config.toml");
+    // One crew whose quoted TOML key contains a comma. A bare comma join
+    // would print it as two crews, `alpha` and `beta`.
+    fs::write(
+        &config,
+        "[workflow]\ndefault_crew = \"opsu\"\n\n[crews.\"alpha, beta\"]\nprovider = \"codex\"\nmodel = \"gpt-test\"\n",
+    )
+    .expect("persist comma crew and invalid default");
+
+    let output = fixture
+        .orbit()
+        .args(["config", "show"])
+        .output()
+        .expect("run command");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Defined crews:") && stderr.contains("\"alpha, beta\""),
+        "the single comma crew must stay one quoted choice: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Defined crews: alpha, beta"),
+        "the single comma crew must not read as two crews: {stderr}"
+    );
+
+    let output = fixture
+        .orbit()
+        .args(["config", "show", "--json"])
+        .output()
+        .expect("run JSON command");
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON error");
+    assert_eq!(error["code"], "invalid_input");
+    let candidates = error["did_you_mean"].as_array().expect("candidates");
+    assert!(
+        candidates.contains(&Value::String("alpha, beta".into())),
+        "JSON must keep the comma crew as one candidate: {error}"
+    );
+    assert!(
+        !candidates.contains(&Value::String("alpha".into()))
+            && !candidates.contains(&Value::String("beta".into())),
+        "JSON must not split the comma crew: {error}"
+    );
+
+    // Two crews named `alpha` and `beta` must not collapse into the single
+    // comma crew above.
+    fs::write(
+        &config,
+        "[workflow]\ndefault_crew = \"opsu\"\n\n[crews.alpha]\nprovider = \"codex\"\nmodel = \"gpt-test\"\n\n[crews.beta]\nprovider = \"codex\"\nmodel = \"gpt-test\"\n",
+    )
+    .expect("persist two crews and invalid default");
+    let output = fixture
+        .orbit()
+        .args(["config", "show"])
+        .output()
+        .expect("run command");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("\"alpha\"") && stderr.contains("\"beta\""),
+        "the two crews must stay two quoted choices: {stderr}"
+    );
+    assert!(
+        !stderr.contains("\"alpha, beta\""),
+        "two crews must not read as the single comma crew: {stderr}"
+    );
 }
 
 #[test]

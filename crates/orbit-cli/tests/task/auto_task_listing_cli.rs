@@ -825,7 +825,7 @@ fn doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere
     };
     let row = doctor("automation-consumers");
     let call = &row["call"];
-    let command = format!("orbit auto-task toggle {CONSUMER} off");
+    let command = format!("orbit auto-task disable {CONSUMER}");
     assert_eq!(call["command"], command, "{row}");
     assert!(
         row["remediation"]

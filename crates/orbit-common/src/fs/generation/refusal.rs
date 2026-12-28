@@ -234,7 +234,7 @@ fn remedy(holder: &ParticipantRecord, candidate: Option<&HandoverCandidate>) -> 
         (Standing::HandsOver, ..) => "hands over to the candidate after the rename".into(),
         (_, ParticipantRole::Command, _) => "let the command finish".into(),
         (_, ParticipantRole::Clock, _) => {
-            "let the tick finish, or pause scheduled ticks with `orbit clock pause`".into()
+            "let the tick finish, or pause scheduled ticks with `orbit clock disable`".into()
         }
         (_, ParticipantRole::McpServe, Some(capability)) => match candidate {
             Some(_) => format!(

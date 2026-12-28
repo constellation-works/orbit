@@ -52,15 +52,20 @@ already settled or revoked, is refused as stale.
 pull-request handoff is accepted only after the owner reads the pull request
 from the provider and resolves its candidate and base in the owner's own
 checkout, and only with digest-pinned validation evidence for each command the
-owner requires;
+owner requires; when the owner's required command list is empty, no validation
+evidence is needed, and the handoff is accepted with no validation logs.
+
+A nonempty required-command list admits the same empty-logs acceptance when the
+owner confirms its copy of the task still carries `skip-validation` and judges
+the candidate light delivery for that tag — every path it changes since its
+synchronized base matches `workflow.light_delivery_paths`. That judgement waives
+only the validation logs: the owner pull-request and candidate checks still
+apply.
 
 alongside the settlement, a follower also reports attribution-only metadata for
 the bound leaf run (`crew`, `crew_model`, `branch`, `worktree_path`,
 `reasoning_effort`, and completed `invocations` with tokens, cost, duration and
 dispatch identity); older followers may omit any of these fields.
-
-when the owner's required command list is empty, no validation evidence is
-needed, and the handoff is accepted with no validation logs.
 
 A NoDiff handoff reads no pull request and publishes no branch: the owner
 verifies the sha-pinned NoDiff verifier checkpoint (this task/run's report, its

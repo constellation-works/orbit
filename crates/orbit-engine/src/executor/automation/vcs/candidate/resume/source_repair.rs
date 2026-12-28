@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::adopt::{Adoption, adopt_published_branch, adopt_published_branch_with_conflict_tips};
+use super::adopt::{Adoption, adopt_published_branch_with_conflict_tips};
 use super::apply::{Applied, apply, output, record};
 use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
@@ -117,7 +117,8 @@ pub(super) fn continue_source<H: RunLifecycle + ReviewGate + HostEnvironment + ?
         landing_stop: None,
         evidence_findings: None,
     };
-    let conflict_tips = authenticated_conflict_tips(host, &task.id, binding)?;
+    let mut conflict_tips = authenticated_conflict_tips(host, &task.id, binding)?;
+    conflict_tips.extend(binding.held_resume_tip.clone());
     // A refusal never falls back to a new branch/PR or a fresh implementation.
     match adopt_published_branch_with_conflict_tips(
         &host.run_settings().execution.delivery,
@@ -360,12 +361,13 @@ pub(super) fn continue_published_owner<H: RunLifecycle + ReviewGate + HostEnviro
         }
         Applied::Refused(reason) => return Err(refused(&reason)),
     };
-    match adopt_published_branch(
+    match adopt_published_branch_with_conflict_tips(
         &host.run_settings().execution.delivery,
         workspace,
         &task.id,
         &candidate,
         &binding.head_sha,
+        binding.held_resume_tip.as_slice(),
     )? {
         Adoption::Adopted => {}
         Adoption::Refused(reason) => return Err(refused(&reason)),

@@ -87,8 +87,12 @@ guard = "scripts/check-comment-only-diff.sh"
 - A mapped tag skips every agent review layer and nothing else: required
   validation, workspace gates and hosted checks still run. The built-in
   `skip-review` and `skip-validation` tags cannot be remapped.
-- Only filing a task or an operator update may add a mapped tag; an agent's
-  update adding one is refused; removal is always allowed.
+- Only filing a task, including an auto-task definition, or an operator
+  update may add a mapped tag; an agent's update adding one is refused,
+  even if the tag is also listed in `workflow.approval_hold_tags`. The
+  review-skip rule by itself does not restrict removal, but if the tag is
+  also an approval hold, a non-operator cannot remove it from a proposed
+  task.
 - Verify with `orbit config show` (effective mappings under `Review skip
   tags:`, `review_skip_tags` in `--json`) and `orbit task show`: each
   candidate's decision is recorded once in task history as

@@ -184,7 +184,8 @@ pub struct SqliteContention {
 ///
 /// A classified storage failure keeps the message prefix of its original
 /// layer. Access denials use `storage_access_denied` on CLI and MCP; lock-busy
-/// failures retain this layer's wire code.
+/// failures use `lock_busy` on CLI and MCP while keeping this layer's display
+/// and serde representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StorageLayer {
@@ -194,17 +195,6 @@ pub enum StorageLayer {
     Store,
     /// Reported as [`crate::OrbitError::Migration`].
     Migration,
-}
-
-impl StorageLayer {
-    /// The stable code for unclassified and lock-busy failures in this layer.
-    pub fn error_code(self) -> &'static str {
-        match self {
-            Self::Io => "io_error",
-            Self::Store => "store_error",
-            Self::Migration => "migration_failed",
-        }
-    }
 }
 
 impl std::fmt::Display for StorageLayer {
@@ -236,8 +226,14 @@ pub struct UnknownWorkspaceSelector {
 impl UnknownWorkspaceSelector {
     /// The human-readable diagnostic without the `invalid input: ` enum prefix.
     pub fn message(&self) -> String {
+        self.message_with_list_guidance("run `orbit workspace list`")
+    }
+
+    /// Render the diagnostic with a caller-chosen workspace-listing remedy so
+    /// caller-supplied text inside `selector` is never rewritten.
+    pub(crate) fn message_with_list_guidance(&self, list_guidance: &str) -> String {
         let base = format!(
-            "unknown workspace selector '{}'; run `orbit workspace list` to see registered workspaces, then pass a registered workspace name, a logical workspace ID, or an absolute local checkout path",
+            "unknown workspace selector '{}'; {list_guidance} to see registered workspaces, then pass a registered workspace name, a logical workspace ID, or an absolute local checkout path",
             self.selector
         );
         match &self.bound {

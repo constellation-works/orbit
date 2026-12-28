@@ -8,7 +8,7 @@ created_date: 2026-12-10
 
 # Host-health configuration
 
-Run the weekly `host-health` auto-task with `orbit auto-task toggle host-health on` and change its schedule with `orbit auto-task update`. Each pass reads `orbit doctor --json`, service logs, Orbit version status, and pending migrations on the workspace owner without modifying the host.
+Run the weekly `host-health` auto-task with `orbit auto-task enable host-health` and change its schedule with `orbit auto-task update`. Each pass reads `orbit doctor --json`, service logs, Orbit version status, and pending migrations on the workspace owner without modifying the host.
 
 An auto-task is a scheduled job Orbit files or does work from. A [workspace](README.md#where-config-lives) is a repository registered with Orbit, and its owner is the host that holds the workspace's tasks.
 
@@ -28,16 +28,16 @@ An auto-task is a scheduled job Orbit files or does work from. A [workspace](REA
 Like every other shipped definition, it starts disabled in a new workspace. Only the workspace owner mints it. The owner is the host that holds the workspace's tasks.
 
 ```sh
-orbit auto-task toggle host-health off
-orbit auto-task toggle host-health on
+orbit auto-task disable host-health
+orbit auto-task enable host-health
 orbit auto-task update host-health --cron '10 7 * * 1'
 # Or use an interval:
 orbit auto-task update host-health --every-minutes 10080
 ```
 
-Turn it on with `orbit auto-task toggle host-health on`. Once an operator toggles it, or edits the file, that choice decides.
+Turn it on with `orbit auto-task enable host-health`. Once an operator toggles it, or edits the file, that choice decides.
 
-In an existing workspace, `orbit workspace sync` and `orbit workspace init` turn off a `host-health` definition no operator has configured. Such a definition still holds the bytes Orbit wrote, and `orbit auto-task toggle` never set its flag. `orbit init` leaves existing definitions alone.
+In an existing workspace, `orbit workspace sync` and `orbit workspace init` turn off a `host-health` definition no operator has configured. Such a definition still holds the bytes Orbit wrote, and `orbit auto-task enable` or `disable` never set its flag. `orbit init` leaves existing definitions alone.
 
 ## What a host-health pass collects
 

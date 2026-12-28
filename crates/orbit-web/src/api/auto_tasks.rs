@@ -194,7 +194,7 @@ pub(super) async fn toggle_auto_task(
         Err(response) => return *response,
     };
     let written = auto_task_write(
-        "auto-task toggle",
+        "auto-task enable or disable",
         core,
         dashboard_caller(&state, Some(&workspace), ""),
         DashboardWrite::Toggle {
@@ -206,7 +206,7 @@ pub(super) async fn toggle_auto_task(
     .await;
     let outcome = match written {
         Ok(DashboardWritten::Toggled(outcome)) => outcome,
-        Ok(_) => return unexpected_outcome("auto-task toggle"),
+        Ok(_) => return unexpected_outcome("auto-task enable or disable"),
         Err(response) => return *response,
     };
     let updated = match outcome {
@@ -308,7 +308,7 @@ pub(super) async fn delete_auto_task(
         Err(response) => return *response,
     };
     let written = auto_task_write(
-        "auto-task delete",
+        "auto-task remove",
         core,
         dashboard_caller(&state, Some(&workspace), ""),
         DashboardWrite::Delete(AutoTaskDeleteParams {
@@ -321,7 +321,7 @@ pub(super) async fn delete_auto_task(
     let report = match written {
         Ok(DashboardWritten::Deleted(Ok(report))) => report,
         Ok(DashboardWritten::Deleted(Err(error))) => return delete_refusal(&body.name, error),
-        Ok(_) => return unexpected_outcome("auto-task delete"),
+        Ok(_) => return unexpected_outcome("auto-task remove"),
         Err(response) => return *response,
     };
     match project_auto_task_delete_receipt(&report, AutoTaskDeleteProfile::Http) {

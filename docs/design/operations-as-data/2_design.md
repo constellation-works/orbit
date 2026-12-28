@@ -1147,7 +1147,7 @@ migration phase.
 - [ORB-16787] — declared the read-only codebase noun in the registry after
   phase 5, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the
-  `orbit agents` CLI and MCP tools, with deprecated orchestrator aliases.
+  `orbit agent` CLI and MCP tools, with deprecated orchestrator aliases.
 - [ORB-23582] — removed the orchestrator aliases and the orchestrators role.
 - [ORB-21243] — added the governed resident checkpoint write through the
   shared operation registry.

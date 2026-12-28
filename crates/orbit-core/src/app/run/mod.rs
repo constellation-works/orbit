@@ -228,11 +228,12 @@ pub(crate) use record::{
     read_run_state_json, read_run_state_jsons, reconcile_stale_job_run,
     reconcile_stale_job_run_by_id, reconcile_stale_job_runs, reconcile_stale_job_runs_on_open,
     record_drain_start_intent, record_held_deferral, record_pipeline_audit,
-    record_pipeline_diagnostic_step, record_run_deferral, record_run_root_cause,
-    record_worker_reap, record_workspace_pipeline_audit, recovery_run_descends_from,
-    resolve_run_definition, run_definition_snapshot_path, run_execution_progress_to_json,
-    run_failure_cause, run_failure_context, run_finished_and_owner_stopped, run_outcome_reason,
-    run_owner_liveness, run_root_cause, running_run_has_verified_owner, running_run_owner_is_stale,
+    record_pipeline_diagnostic_step, record_pr_open_quota_hold, record_run_deferral,
+    record_run_root_cause, record_worker_reap, record_workspace_pipeline_audit,
+    recovery_run_descends_from, resolve_run_definition, run_definition_snapshot_path,
+    run_execution_progress_to_json, run_failure_cause, run_failure_context,
+    run_finished_and_owner_stopped, run_outcome_reason, run_owner_liveness, run_root_cause,
+    running_run_has_verified_owner, running_run_owner_is_stale,
     show_job_run_without_drain_leaf_settlement, stale_job_run_candidates, stat_value,
     terminal_run_error, trim_full_show_agent_invocation_answer, validate_step_recovery_mutation,
 };
@@ -293,14 +294,12 @@ pub(crate) use submit::standing_drain_keeper_view;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::submit_explicit_task_pilot;
 pub use submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
-pub use submit::{
-    JobEntry, PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout,
-};
 pub use submit::{JobRunCancelOptions, JobRunCancelRequest};
 pub(crate) use submit::{
     KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,
     standing_drain_work_waiting,
 };
+pub use submit::{PilotDispatch, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
 pub(crate) use submit::{answer_pipeline_wait_check, validate_resident_job_call};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};

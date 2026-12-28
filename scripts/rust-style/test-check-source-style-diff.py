@@ -366,6 +366,65 @@ EXEMPT_INLINE = (
     "// crate::a::b::Item\n"
     "pub fn noted() {}\n"
 )
+NESTED_MACRO_RULES = (
+    "cfg_if::cfg_if! {\n"
+    "    if #[cfg(unix)] {\n"
+    "macro_rules! m {\n"
+    "    () => {\n"
+    "        crate::a::b::Item\n"
+    "    };\n"
+    "}\n"
+    "    }\n"
+    "}\n"
+    "pub fn outside() { let _ = crate::a::b::Item; }\n"
+)
+SIBLING_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! first {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "    macro_rules! second {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    first!() + second!() + crate::a::b::ITEM\n"
+    "}\n"
+)
+# A single nested definition whose name rustc accepts as a macro name but the grammar
+# tokenizes apart from `identifier`; `@NAME@` is replaced by each such name in the test.
+CONTEXTUAL_NESTED_MACRO_RULES = (
+    "mod a {\n"
+    "    pub mod b {\n"
+    "        pub const ITEM: u32 = 7;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "macro_rules! wrap {\n"
+    "    ($($item:item)*) => { $($item)* };\n"
+    "}\n"
+    "\n"
+    "wrap! {\n"
+    "    macro_rules! @NAME@ {\n"
+    "        () => { crate::a::b::ITEM };\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "pub fn check() -> u32 {\n"
+    "    @NAME@!() + crate::a::b::ITEM\n"
+    "}\n"
+)
 
 
 def run_git(root, *args):
@@ -1845,6 +1904,47 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
         self.assertNotIn("R28", result.stderr)
+
+    def test_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": NESTED_MACRO_RULES}, "add a nested macro definition")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:10"], result.stderr)
+
+    def test_sibling_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": SIBLING_NESTED_MACRO_RULES}, "add sibling nested macros")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:21"], result.stderr)
+
+    def test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate(self):
+        # The grammar gives the contextual keywords and the primitive type names their own
+        # token types, not `identifier`; rustc accepts each of them as a macro name.
+        for name in ("union", "default", "u32", "str", "bool"):
+            with self.subTest(macro_name=name):
+                root, base = make_repo(self)
+                source = CONTEXTUAL_NESTED_MACRO_RULES.replace("@NAME@", name)
+                commit(root, {"src/nested.rs": source}, f"add a nested {name} macro")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                reported = [
+                    line.split(": R28:", 1)[0]
+                    for line in result.stderr.splitlines()
+                    if ": R28: " in line
+                ]
+                self.assertEqual(reported, ["src/nested.rs:18"], result.stderr)
 
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)

@@ -4330,6 +4330,27 @@
         "## Pass",
         "## Rules and command surfaces"
       ],
+      "digest": "aad9e15651d16c31ae386ad6b7713c3869797e2406146ff6f0adab98ba9ba314",
+      "revision": "bb8f947f898f405f854d1a017be6c8f1f4d5cfe6",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "15 7 * * *"
+        },
+        "tags": [
+          "friction-curation",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Rules and command surfaces"
+      ],
       "digest": "fa8f83ea7dc6c77cca17f987fc675ed40999757511397cc8a60e10ea882d5b79",
       "revision": "ff7de70fa52d78f9c40e834bdb111622efe8ff77",
       "settings": {

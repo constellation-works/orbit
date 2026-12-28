@@ -77,6 +77,10 @@ impl RedBaseHold {
             read_at_ms: now_ms()?,
         })
     }
+
+    pub(super) fn reread_at_ms(&self) -> u64 {
+        self.read_at_ms.saturating_add(REREAD_AFTER_MS)
+    }
 }
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {

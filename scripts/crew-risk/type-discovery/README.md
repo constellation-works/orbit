@@ -10,7 +10,7 @@ build it and no ML crate enters the `orbit` binary.
 ## Run
 
 ```sh
-orbit agents scorecard --role implementers --per-task --json > export.json
+orbit agent scorecard --role implementers --per-task --json > export.json
 python3 scripts/crew-risk/type-discovery/crew_type_discovery.py export.json
 # or: cat export.json | python3 scripts/crew-risk/type-discovery/crew_type_discovery.py
 python3 scripts/crew-risk/type-discovery/crew_type_discovery.py --json export.json

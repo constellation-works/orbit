@@ -834,8 +834,8 @@ fn a_replaced_drain_hands_its_run_to_the_installed_executable() {
         &workspace,
         &installed,
         &[
-            "job",
             "run",
+            "job",
             "workspace_auto_pipeline",
             "--input",
             "for_seconds=300",

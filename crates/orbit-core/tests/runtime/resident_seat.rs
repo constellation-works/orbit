@@ -24,7 +24,10 @@ use orbit_core::app::resident::{
     with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::Run;
+use orbit_core::app::{DashboardOrigin, Session};
+use orbit_core::composition::{Opening, core_for_request, core_for_session};
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::{OrbitRuntimeRoots, Run, with_actor};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_registry::workspace_registry::{registry_path_for, save_registry_to};
 use orbit_store::contract::{AuditEventFilter, KeyedJobRunAdmission};
@@ -2454,6 +2457,110 @@ fn mandate_attachment_failure_leaves_one_shift_task() {
     assert_eq!(filled["stalled"], json!(false));
 }
 
+/// The dashboard's own pause request, from a server that has no terminal and
+/// no name, over a session with `operator` capability.
+fn dashboard_pause(runtime: &Run, operator: bool, target: &str) -> Result<(), String> {
+    let server = with_actor(
+        runtime.clone(),
+        ActorIdentity::unidentified(Some("daniel".into())),
+    );
+    let core = core_for_session(server, Session::new(operator));
+    dashboard_pause_over(&core, target)
+}
+
+fn dashboard_pause_over(core: &orbit_core::Core, target: &str) -> Result<(), String> {
+    let fields = json!({"task_id": target, "action": "pause", "reason": "from the view"});
+    let write = resident::DashboardWrite::Control(fields.as_object().unwrap().clone());
+    resident::exec(
+        core,
+        resident::Command::Dashboard(DashboardOrigin::default(), Box::new(write)),
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
+fn lazy_headless_core(runtime: &Run) -> orbit_core::Core {
+    let roots = OrbitRuntimeRoots {
+        global_root: runtime.base().global_root(),
+        shared_root: runtime.base().shared_root(),
+        local_root: runtime.base().local_root(),
+    };
+    let env =
+        orbit_common::Env::from_vars([("HOME", runtime.base().global_root().parent().unwrap())]);
+    Opening::unbound(&env, &roots, None)
+        .unwrap()
+        .with_actor(ActorIdentity::unidentified(Some("daniel".into())))
+        .into_service_core()
+}
+
+fn last_control(runtime: &Run, task_id: &str) -> (String, bool) {
+    let note = control_notes(runtime, task_id)
+        .pop()
+        .expect("a control entry");
+    (
+        note["by"].as_str().unwrap_or_default().to_string(),
+        note["human_actor"] == true,
+    )
+}
+
+/// An operator's press on a dashboard without a terminal is the operator's on
+/// the mandate and seat controls too, not only on task writes, both on an
+/// eager runtime and on a lazily opened workspace. A session without the
+/// capability gains no name [ORB-42808].
+fn an_operator_press_on_a_headless_dashboard_is_recorded_as_the_operator() {
+    let temp = temp_dir();
+    let runtime = runtime_at(temp.path(), "alpha");
+    seat_config(&runtime);
+
+    let by_hand = attach_mandate(&runtime, None, &["alpha"], SHORTENED_DEADLINE).unwrap();
+    let refused = dashboard_pause(&runtime, false, &by_hand);
+    assert!(
+        refused.is_err() || last_control(&runtime, &by_hand).0 == "unidentified",
+        "{refused:?}"
+    );
+    if refused.is_ok() {
+        control(&runtime, &by_hand, "resume", "testing").unwrap();
+    }
+    dashboard_pause(&runtime, true, &by_hand).unwrap();
+    assert_eq!(
+        last_control(&runtime, &by_hand),
+        ("human:daniel".to_string(), true)
+    );
+
+    // The seat control names the seat and moves its live mandate.
+    let seated = attach_mandate(&runtime, Some("alpha"), &["alpha"], SHORTENED_DEADLINE).unwrap();
+    dashboard_pause(&runtime, true, "alpha").unwrap();
+    assert_eq!(
+        last_control(&runtime, &seated),
+        ("human:daniel".to_string(), true)
+    );
+
+    // The same controls over a lazily opened workspace keep the same actor.
+    control(&runtime, &by_hand, "resume", "testing").unwrap();
+    control(&runtime, "alpha", "resume", "testing").unwrap();
+    let lazy = lazy_headless_core(&runtime);
+    let lazy_guest = core_for_request(&lazy, Session::new(false));
+    let lazy_operator = core_for_request(&lazy, Session::new(true));
+    let refused = dashboard_pause_over(&lazy_guest, &by_hand);
+    assert!(
+        refused.is_err() || last_control(&runtime, &by_hand).0 == "unidentified",
+        "{refused:?}"
+    );
+    if refused.is_ok() {
+        control(&runtime, &by_hand, "resume", "testing").unwrap();
+    }
+    dashboard_pause_over(&lazy_operator, &by_hand).unwrap();
+    assert_eq!(
+        last_control(&runtime, &by_hand),
+        ("human:daniel".to_string(), true)
+    );
+    dashboard_pause_over(&lazy_operator, "alpha").unwrap();
+    assert_eq!(
+        last_control(&runtime, &seated),
+        ("human:daniel".to_string(), true)
+    );
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2487,4 +2594,5 @@ crate::scenario_table!(
     unreadable_keeper_opening_fails_closed,
     settled_shift_ignores_unrelated_artifacts,
     manual_admission_ignores_settled_opening,
+    an_operator_press_on_a_headless_dashboard_is_recorded_as_the_operator,
 );

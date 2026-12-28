@@ -19,7 +19,9 @@ use crate::executor::automation::vcs::delivery::landing::observe::landing_tip;
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, describe, refuse_pr,
 };
-use crate::executor::automation::vcs::delivery::landing::run::{quota_failure, transport_failure};
+use crate::executor::automation::vcs::delivery::landing::run::{
+    completion_budget_expired, quota_failure, transport_failure,
+};
 use crate::executor::automation::vcs::delivery::{BlockedCheckWait, checked_pr_state};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, ReviewDecision};
@@ -318,7 +320,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "poll_interval_seconds":self.poll_interval_seconds}),
         )
         .map_err(|error| {
-            if transport_failure(&error) || quota_failure(&error).is_some() {
+            if transport_failure(&error)
+                || quota_failure(&error).is_some()
+                || completion_budget_expired(&error)
+            {
                 error
             } else {
                 self.stop_on(error)

@@ -133,6 +133,7 @@ use completion::prerequisite::{
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
 use completion::quota::{
+    declined_quota_record_holds_the_run_without_a_record,
     drain_recovery_stops_when_the_head_or_base_changes,
     drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
@@ -166,19 +167,21 @@ use failed_successors::{
     failed_pre_adoption_chain_rebinds_the_original_publication,
     failed_successor_chain_keeps_every_neighboring_refusal,
 };
-use fixture::{Fixture, git};
+use fixture::{Fixture, git, with_steady_source_clock};
 use generations::cancelled_published_repair_accepts_fresh_generation;
 use published_owner::{
     auto_fix_advanced_publication_is_adopted_at_its_recorded_head,
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     failed_requeued_publisher_is_inspected_and_submitted_without_a_successor,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
     legacy_publication_behind_a_stopped_successor_cannot_start_fresh,
     operator_shipped_published_requeue_overrides_held_local_lock,
     published_completion_requeue_adopts_without_reimplementation,
     published_requeue_is_admitted_past_held_locks_and_reuses_its_pr,
     published_requeue_refuses_changed_scope_head_and_incomplete_source,
+    source_repair_hold_blocks_only_an_in_progress_task,
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
     unrecorded_publication_move_is_refused,
 };
@@ -1091,7 +1094,9 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     cancelled_source_repair_scenarios_04,
+    footprint_held_resume_before_a_commit_keeps_the_pull_request,
     footprint_held_resume_keeps_the_preserved_publication,
+    source_repair_hold_blocks_only_an_in_progress_task,
     deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn,
 );
 
@@ -1220,6 +1225,7 @@ crate::scenario_table!(
     resident_completion_quota_scenarios,
     resident_resumes_expired_core_hold_once,
     resident_quota_recovery_respects_operator_decisions,
+    declined_quota_record_holds_the_run_without_a_record,
 );
 
 crate::scenario_table!(

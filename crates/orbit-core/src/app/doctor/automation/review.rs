@@ -112,8 +112,8 @@ pub(in crate::app::doctor) fn doctor_check_review(runtime: &Run) -> WorkspaceDoc
         remediation.push(format!(
             "After-landing review runs only through `{consumer}` on the machine that owns this \
              workspace. Fix each problem named above (`orbit auto-task show {consumer} \
-             --preview` shows the consumer), or turn it off with `orbit auto-task toggle \
-             {consumer} off`.",
+             --preview` shows the consumer), or turn it off with `orbit auto-task disable \
+             {consumer}`.",
             consumer = health.consumer
         ));
         calls.extend(

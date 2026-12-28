@@ -284,8 +284,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 scope.pr_number,
                 status,
                 self.budget.deadline_ms,
-            )
-            .map_err(|error| stopped(scope.pr_number, &error.to_string()))?
+            )?
         } else {
             None
         };

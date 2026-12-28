@@ -420,7 +420,7 @@ Not yet shipped from the resource-fit rules below:
 
 ### Retained contracts and changed measures
 
-Keep the endpoint, 30-day default history (`lookback_days` 7–180), seeded 1000 iterations, nearest-rank p50/p90, no point estimate for time/cost/tokens, `if_approved`, and explicit missing-metric coverage. Normalize tokens with the versioned pricing used by `GET /api/cost`; provider USD remains null if an included invocation lacks valid provider cost. Never substitute derived USD for provider cost.
+Keep the endpoint, 30-day default history (`lookback_days` 7–180), seeded 1000 iterations, nearest-rank p50/p90, no point estimate for time/cost/tokens, `if_approved`, and explicit missing-metric coverage. Normalize tokens with the versioned pricing used by `GET /api/cost`; USD uses provider cost when available, otherwise cost derived from model pricing; it remains null if any included invocation has neither. Model 27 separates this change in sampling and calibration from prior models.
 
 The default history never empties after a break. When the 30 days hold fewer than 50 completed tasks (`MIN_HISTORY_TASKS`), it reaches back to the 50th newest completion, so the lookback's start is the earlier of the two; `inputs.min_history_tasks` and `inputs.lookback_days` report what was used. `history_tasks` (1–5000) instead selects the newest `N` completed tasks, whatever their age, and cannot be combined with `lookback_days`. The return window extends 90 days before the effective lookback start. Only the default selection is stored and scored, so calibration compares like with like.
 

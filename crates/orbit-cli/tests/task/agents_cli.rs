@@ -23,7 +23,7 @@ fn scan_independent(mut payload: Value) -> Value {
     payload
 }
 
-/// `orbit agents scorecard|show` and the `orbit.agents.*` tools answer the
+/// `orbit agent scorecard|show` and the `orbit.agents.*` tools answer the
 /// dashboard's `/api/agents/{role}/*` payload from one scan per call; an
 /// unknown role, including the removed orchestrators role, is refused.
 #[test]
@@ -85,7 +85,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     // The command and the tool scan once per call and keep nothing.
     let scorecard = fixture.json(
         &[
-            &["agents", "scorecard", "--role", "implementers"][..],
+            &["agent", "scorecard", "--role", "implementers"][..],
             &selection,
             &["--json"],
         ]
@@ -119,7 +119,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     );
 
     let last1000 = fixture.json(&[
-        "agents",
+        "agent",
         "scorecard",
         "--role",
         "implementers",
@@ -138,7 +138,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     let detail = fixture.json(
         &[
             &[
-                "agents",
+                "agent",
                 "show",
                 "--role",
                 "implementers",
@@ -209,10 +209,8 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     }
 
     // An unknown role is refused by name on both surfaces.
-    let refused = agents_fixture::refused_stderr(
-        fixture,
-        &["agents", "scorecard", "--role", "orchestrators"],
-    );
+    let refused =
+        agents_fixture::refused_stderr(fixture, &["agent", "scorecard", "--role", "orchestrators"]);
     agents_fixture::assert_contains(
         "the refusal names the role and the choices",
         &refused,
@@ -246,12 +244,12 @@ fn agents_cli_and_tools_serve_the_api_payload() {
             .clone();
         String::from_utf8(out).unwrap()
     };
-    let table = human(&["agents", "scorecard", "--role", "implementers"]);
+    let table = human(&["agent", "scorecard", "--role", "implementers"]);
     assert!(
         table.contains("opus") && table.contains("sonnet"),
         "one row per implementer crew and model:\n{table}"
     );
-    let shown = human(&["agents", "show", "--role", "implementers", "--crew", "opus"]);
+    let shown = human(&["agent", "show", "--role", "implementers", "--crew", "opus"]);
     assert!(
         shown
             .lines()
@@ -266,7 +264,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
         fixture
             .command(
                 &[
-                    &["agents", "scorecard", "--role", "implementers"][..],
+                    &["agent", "scorecard", "--role", "implementers"][..],
                     &selection,
                     extra,
                 ]
@@ -319,7 +317,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
 
     // An empty scorecard leaves stdout empty; its status is on stderr.
     let empty = fixture
-        .command(&[&["agents", "scorecard", "--role", "pilots"][..], &selection].concat())
+        .command(&[&["agent", "scorecard", "--role", "pilots"][..], &selection].concat())
         .env("NO_COLOR", "1")
         .assert()
         .success()
@@ -338,7 +336,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     let refused = agents_fixture::refused_stderr(
         fixture,
         &[
-            "agents",
+            "agent",
             "show",
             "--role",
             "implementers",
@@ -362,7 +360,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
             "implementers",
             "30d",
             "scorecard",
-            "orbit agents scorecard --role implementers",
+            "orbit agent scorecard --role implementers",
             "--window",
             "no work in the window has no row",
         ],
@@ -403,7 +401,7 @@ fn agents_cli_and_tools_serve_the_api_payload() {
     agents_fixture::assert_excludes(
         "ORB-19171: the tool refusal only names its own surface",
         message,
-        &["--window", "orbit agents", "orbit_agents_", "dashboard"],
+        &["--window", "orbit agent ", "orbit_agents_", "dashboard"],
     );
 }
 
@@ -430,7 +428,7 @@ fn agents_show_ambiguous_crew_names_each_selector_and_its_candidate_models() {
     // The CLI refusal exits with code 1.
     let refused = fixture
         .command(&[
-            "agents",
+            "agent",
             "show",
             "--role",
             "implementers",
@@ -472,7 +470,7 @@ fn agents_show_ambiguous_crew_names_each_selector_and_its_candidate_models() {
     ]);
     assert_eq!(by_row_model["row"]["model"], MODELS[1], "{by_row_model}");
     let by_model = fixture.json(&[
-        "agents",
+        "agent",
         "show",
         "--role",
         "implementers",
@@ -504,7 +502,7 @@ fn fill_placeholder(token: &str, values: &[(&str, &str)]) -> String {
     }
 }
 
-/// Each `orbit agents show` example the scorecard help prints, in its short
+/// Each `orbit agent show` example the scorecard help prints, in its short
 /// and long forms, opens one row. The crew here runs two models, so an example
 /// that names only the crew is refused.
 #[test]
@@ -533,7 +531,7 @@ fn scorecard_help_detail_examples_select_one_row() {
     ];
     for flag in ["-h", "--help"] {
         let help = fixture
-            .command(&["agents", "scorecard", flag])
+            .command(&["agent", "scorecard", flag])
             .assert()
             .success()
             .get_output()
@@ -544,7 +542,7 @@ fn scorecard_help_detail_examples_select_one_row() {
             .split('`')
             .skip(1)
             .step_by(2)
-            .filter(|code| code.starts_with("orbit agents show "))
+            .filter(|code| code.starts_with("orbit agent show "))
             .collect();
         assert!(
             !examples.is_empty(),
@@ -600,7 +598,7 @@ fn agents_scorecard_by_type_returns_cells_and_the_type_list() {
     });
 
     let card = fixture.json(&[
-        "agents",
+        "agent",
         "scorecard",
         "--role",
         "implementers",
@@ -637,14 +635,14 @@ fn agents_scorecard_by_type_returns_cells_and_the_type_list() {
     }
 
     // The plain ranking keeps its rows shape and carries no cells.
-    let plain = fixture.json(&["agents", "scorecard", "--role", "implementers", "--json"]);
+    let plain = fixture.json(&["agent", "scorecard", "--role", "implementers", "--json"]);
     assert!(plain["rows"].is_array(), "{plain}");
     assert!(plain.get("cells").is_none(), "{plain}");
 
     // Other roles refuse the switch.
     let refused = fixture
         .command(&[
-            "agents",
+            "agent",
             "scorecard",
             "--role",
             "reviewers",
@@ -729,7 +727,7 @@ fn agents_scorecard_plain_by_type_and_per_task_distinguish_effort_rows() {
     // The JSON payload already distinguishes the rows; the plain tables
     // must carry the same identity instead of hiding it.
     let card = fixture.json(&[
-        "agents",
+        "agent",
         "scorecard",
         "--role",
         "implementers",
@@ -751,7 +749,7 @@ fn agents_scorecard_plain_by_type_and_per_task_distinguish_effort_rows() {
         let out = fixture
             .command(
                 &[
-                    &["agents", "scorecard", "--role", "implementers"][..],
+                    &["agent", "scorecard", "--role", "implementers"][..],
                     extra,
                     &["--header"],
                 ]
@@ -830,14 +828,14 @@ fn agents_scorecard_and_show_use_launch_effort_when_invocation_never_completed()
     // completed, so no invocation record follows this launch.
     agents.begin_execution(run_id, "fixture", "sol", Some(High));
 
-    let card = fixture.json(&["agents", "scorecard", "--role", "implementers", "--json"]);
+    let card = fixture.json(&["agent", "scorecard", "--role", "implementers", "--json"]);
     let rows = card["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "one launch-attributed row: {card}");
     assert_eq!(rows[0]["label"], "model-fixture @ high", "{card}");
     assert_eq!(rows[0]["units"], json!(1), "{card}");
 
     let detail = fixture.json(&[
-        "agents",
+        "agent",
         "show",
         "--role",
         "implementers",
@@ -913,7 +911,7 @@ fn agents_scorecard_drops_an_attempt_whose_run_launched_no_implementer() {
     );
     trail("jrun-implemented", &["worktree", "implement_one"]);
 
-    let card = fixture.json(&["agents", "scorecard", "--role", "implementers", "--json"]);
+    let card = fixture.json(&["agent", "scorecard", "--role", "implementers", "--json"]);
     let rows = card["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "one row for the implementer units: {card}");
     assert_eq!(rows[0]["label"], "model-fixture @ effort unknown", "{card}");
@@ -1173,7 +1171,7 @@ fn migrate_backfill_dispatch_effort_attributes_pre_identity_invocations() {
 
     let rows = || {
         let card = fixture.json(&[
-            "agents",
+            "agent",
             "scorecard",
             "--role",
             "implementers",

@@ -482,7 +482,7 @@ fn batch_invocations_by_run(
         .ok()?;
     let mut by_run: HashMap<String, Vec<PilotInvocation>> = HashMap::new();
     for fact in facts {
-        if by_run_id.contains_key(&fact.job_run_id) {
+        if !fact.follower_reported && by_run_id.contains_key(&fact.job_run_id) {
             by_run
                 .entry(fact.job_run_id.clone())
                 .or_default()

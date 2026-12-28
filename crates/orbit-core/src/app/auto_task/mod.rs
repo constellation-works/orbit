@@ -165,7 +165,7 @@ pub(crate) use completion::test_support as completion_test_support;
 
 /// Shipped defaults whose bundled body is `enabled: true`. Every default
 /// currently ships disabled, and workspace sync refuses a bundled body that
-/// breaks this. An operator's `orbit auto-task toggle` (the settings table)
+/// breaks this. An operator's `orbit auto-task enable` or `disable` (the settings table)
 /// or a forked body still decides for a workspace.
 pub(crate) const ENABLED_BY_DEFAULT_AUTO_TASKS: &[&str] = &[];
 
@@ -320,7 +320,17 @@ impl App for AutoTaskApp {
         match command {
             // The generic tool entry decides the tool row.
             Command::Operation(verb, input) => {
-                Operation::of(*verb, &input.fields).without_tool_row()
+                let operation = Operation::of(*verb, &input.fields).without_tool_row();
+                match verb {
+                    AutoTaskVerb::Toggle => {
+                        operation.subcommand(match input.fields["state"].as_str() {
+                            Some("on") => "enable",
+                            Some("off") => "disable",
+                            _ => "toggle",
+                        })
+                    }
+                    _ => operation,
+                }
             }
             Command::AcknowledgedMint {
                 name,
