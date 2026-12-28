@@ -4,6 +4,7 @@ use orbit_types::task::{RecordedCrewAssignment, Task, TaskHistoryEntry, TaskStat
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::invocations::follower_run_key;
 use super::model::{ExecutionMode, RunRecord, Runner};
 use crate::app::agent::record::{landed, run_spans};
 use crate::runtime::Stored;
@@ -185,7 +186,11 @@ pub(super) fn runner(
 /// no known model, or one known to run the record's model, stands.
 /// Without a record the model stays unknown. The record's
 /// reported reasoning effort rides along for the effort lookup's fallback; it
-/// is never derived from this owner's crew configuration.
+/// is never derived from this owner's crew configuration. The accounting
+/// identity is the record's follower-namespaced key, and without a record
+/// it is namespaced from the `pulled_by` note itself, so the bare drain run
+/// id the note names never resolves to an owner-local run's invocations or
+/// costs; the displayed run id stays the note's.
 pub(super) fn assigned_runner(
     task: &Task,
     history: &[TaskHistoryEntry],
@@ -240,13 +245,31 @@ pub(super) fn assigned_runner(
             (crew, _) => crew,
         },
     };
+    // An unsettled or unrecorded pulled claim has no entry above supplying
+    // the follower key. Namespace the note's own run or claim identity
+    // under its machine instead, so the accounting identity stays disjoint
+    // from every bare owner-local run id the displayed run id could
+    // collide with; a note naming neither has no run to collide with.
+    let accounting_run_id = settled
+        .and_then(|runner| runner.accounting_run_id.clone())
+        .or_else(|| {
+            note.as_ref()?;
+            let identity = settled
+                .and_then(|runner| runner.run_id.clone())
+                .or_else(|| field("/run_context/run_id"))
+                .or_else(|| field("/claim_id"))?;
+            Some(follower_run_key(
+                field("/machine_id").as_deref().unwrap_or_default(),
+                &identity,
+            ))
+        });
     Runner {
         crew,
         model,
         run_id: settled
             .and_then(|runner| runner.run_id.clone())
             .or_else(|| field("/run_context/run_id")),
-        accounting_run_id: settled.and_then(|runner| runner.accounting_run_id.clone()),
+        accounting_run_id,
         reported_effort: settled.and_then(|runner| runner.reported_effort.clone()),
     }
 }
