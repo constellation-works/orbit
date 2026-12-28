@@ -100,10 +100,11 @@ the names came from `fields` or from the `field` alias:
   the projection's.
 - A single derived `terminal` selection remains keyed as
   `{"terminal": ...}` under both forms on `orbit.task.show`. It is
-  read-only and reports whether the task refuses implementer writes. On a
-  write (`orbit.task.add`, `orbit.task.update` or `orbit.task.reject`), the
-  `field` alias instead answers bare, like any other single field:
-  `field: "terminal"` returns `false`, not `{"terminal": false}`.
+  read-only and reports whether the task refuses implementer writes. On
+  writes, `field` answers bare instead: `field: "terminal"` returns
+  `false`, not `{"terminal": false}`. `field: "delivery"`
+  and `snapshot: true` with a non-null `limit` also answer as own objects
+  on `orbit.task.show` (below).
 
 The tool-input `field` alias and the runner's `--fields` flag are separate
 selections, and combining them needs care. The alias projects inside the
@@ -134,9 +135,23 @@ This wrapping applies only to a bare answer. An input `fields` array already
 returns a keyed object, so `--fields` filters its keys directly. A write
 whose `--fields` names `comments` or `history` has that selection folded
 into the input `fields` before the call, so no bare answer arises; guarded
-outcome receipts likewise pass through unfiltered (below). On
-`orbit.task.show`, `field: "terminal"` already answers keyed, so no wrapping
-is needed and `--fields` applies to that key as usual.
+outcome receipts likewise pass through unfiltered (below).
+
+On `orbit.task.show`, CLI `--fields` does not wrap responses that answer as
+structured objects of their own — `field: "terminal"`, `field: "delivery"`,
+and `snapshot: true` with a non-null `limit` (with a single `field`) — and
+instead filters their top-level keys directly.
+
+`field: "terminal"` already answers keyed as `{"terminal": ...}`, so
+`--fields` applies to that key. `field: "delivery"` answers with the
+delivery observation object, so `--fields run_id,delivery_status` selects
+those top-level keys directly, not under `"delivery"`.
+
+`snapshot: true` with a non-null `limit` and a single `field`
+(`field: "revision"`, `limit: 1`) answers `{"value": ..., "note": "limit
+was ignored for snapshot: true"}` (or adds `note` to an object field), so
+`--fields value,note` selects those keys directly. `limit: null` is
+treated as absent here and still wraps under the input `field` name.
 
 On the CLI, `orbit task show --fields` takes the same names, repeated or
 comma-separated. Without `--json`, a single field prints its bare value and
