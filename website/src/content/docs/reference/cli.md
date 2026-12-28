@@ -294,7 +294,7 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 | `orbit routine breaker reset\|bypass <name>` | [Reset or bypass a routine's host-local circuit breaker](/how-to/recurring-work/#recover-a-tripped-routine). |
 | `orbit routine init [--install-clock]` | Read this machine's identity; `--install-clock` also installs the OS clock unit. |
 | `orbit auto-task add --name <name> --title <title>` \| `list` \| `show\|update <name>` | Define and inspect auto-task templates. |
-| `orbit auto-task toggle <name> <on\|off>` | Enable or disable a definition. |
+| `orbit auto-task toggle <name> <on\|off>` | Enable or disable a definition. Switching off a [review Orbit ships](/how-to/recurring-work/#change-turn-off-or-delete) is operator only. |
 | `orbit auto-task mint <name>` | Mint a task from a definition now, ignoring schedule, dedupe, and `enabled`. |
 | `orbit auto-task delete\|restore <name>` | Delete a definition, or reinstate a deleted shipped default. |
 | `orbit auto-task recover\|reset <name>` | Preview or apply an [audited repair](/how-to/recurring-work/#repair-a-delivery-triggered-definition) of a delivery-triggered definition. |
