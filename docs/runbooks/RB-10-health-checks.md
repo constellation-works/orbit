@@ -150,7 +150,15 @@ On `pull-protocol`, a checkout that has the pull-drain job installed and has nev
 
 On `pull-gates`, a checkout where no pull drain has run yet reports `skipped`. It names `orbit init` only when the job definition itself is missing. The check warns when either command list or `pr.required_fields` differs (naming both sides), when an older owner reported no validation gates, or when inspection fails. When an older owner or legacy drain recorded no `pr.required_fields`, no warning is reported for that key.
 
-Claimed leaves already validate against the validation gates each claim captures, but read `pr.required_fields` from this replica's `.orbit/config.toml`. Copy the owner's `workflow.required_validation_commands`, `review.baseline_commands` and `pr.required_fields` into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-36-distributed-drain-inspection.md)).
+Claimed leaves already validate against the validation gates each claim captures, but read `pr.required_fields` from this replica's `.orbit/config.toml`. Read the owner's values in the owner's checkout of the workspace:
+
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.required_fields
+```
+
+Copy them into the replica's `.orbit/config.toml` and start a new drain ([distributed drain](./RB-37-follower-drain.md#compare-validation-gates)).
 
 ### `hosts`
 
