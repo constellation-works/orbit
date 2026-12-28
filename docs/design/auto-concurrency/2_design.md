@@ -530,10 +530,10 @@ For each minute `m` since admission, the profile holds:
 | `mem(m)` | 90th-percentile memory at `m`, over the deliveries alive at `m` |
 | `mem_mean(m)`, `mem_sd(m)` | mean and standard deviation of that memory |
 
-CPU uses the mean and memory uses a bounded estimate because the costs
+CPU uses the mean and memory uses a tail estimate because the costs
 differ. Too much CPU only slows everyone down. Too much memory kills a
 process. The memory mean and spread give a normal-model estimate of summed
-memory, clamped between the maximum and sum of survival-weighted profile p90s
+memory, floored by the maximum survival-weighted profile p90
 (§4.1), rather than adding percentiles.
 
 `alive` gives the duration distribution. The candidate's **horizon** `H` is
@@ -664,9 +664,9 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   it was written, and is priced like a running delivery of that age, so a
   reservation a pass keeps does not restart at minute 0. A task holds one
   reservation (§5.2).
-- **Memory sums use a bounded estimate.** For memory, a normal-model estimate
-  of the profiled deliveries and reservations is clamped between the largest
-  and sum of their survival-weighted profile p90s (§4.1).
+- **Memory sums use a calibrated tail estimate.** The estimate for profiled
+  deliveries and reservations is floored by their largest survival-weighted
+  profile p90 (§4.1).
 
 Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
@@ -749,30 +749,24 @@ chance `s_i` (`alive_i(a_i + t) / alive_i(a_i)` for a running delivery,
 `p_i = mem_i · s_i`, its mean `μ_i = mem_mean_i · s_i`, and the variance of
 "running with chance `s_i`, then drawn from that minute's deliveries":
 `v_i = s_i · mem_sd_i² + s_i · (1 − s_i) · mem_mean_i²`. Treating the
-deliveries' memory as independent, their sum is about normal, and
+deliveries' memory as independent, their summed variance gives
 
 ```
-F_mem(t) = B + held flat + clamp(Σ μ_i + z · sqrt(Σ v_i), max p_i, Σ p_i)
+F_mem(t) = B + held flat + max(Σ μ_i + 2.6 · sqrt(Σ v_i), max p_i)
 ```
 
-with `z = 1.645`, the normal-model p95 estimate of the sum before clamping,
-in whole bytes. Each `p_i = mem_i · s_i` is a survival-weighted profile p90,
-so the clamp bounds the estimate by `max p_i` and `Σ p_i`. With one profiled
-delivery it returns `mem_i · s_i`, below the unweighted profile p90 whenever
-`s_i < 1`. The baseline and deliveries held at their measured use are flat
-bytes added after the clamp. A pending pull counts, at each minute, the
-alternative with the most `p_i` as one delivery (§5.2).
+in whole bytes. The p90 sum is recorded for replay but does not cap the
+estimate: survival weighting can make that sum smaller than the tail.
+The baseline and deliveries held at their measured use are flat bytes added
+after the maximum. A pending pull counts the alternative with the most `p_i`
+as one delivery (§5.2). The multiplier is empirical, not a normal p95 or a
+guarantee. A replay on dk-server-2 of 2,898 recorded pairs through 2026-12-28
+06:59 UTC gave under-rates 1.6%, 3.0%, 3.7%, 4.8% at +5, +10, +20, +30
+minutes. Mean over-forecast was 11.50, 10.14, 6.72, 4.12 GiB respectively.
+The recorded admissions shape the observed load, so this does not predict
+what different admission decisions would have produced.
 
-**Why memory stays more conservative than CPU.** CPU sums each delivery's
-mean, `Σ cpu_i · s_i`: an over-forecast only slows everyone down. Memory
-clamps its normal-model estimate between the largest survival-weighted profile
-p90 and the sum of those p90s because too much memory kills a process. Before
-the clamp, the estimate sits `z` standard deviations of the sum above its
-mean, so wider profiles forecast more, and the term
-`s_i · (1 − s_i) · mem_mean_i²` adds the chance that a delivery expected
-to have finished is still running.
-
-**Evaluation.** Chosen by replaying the recorded forecast/actual pairs of
+**Historical evaluation of the previous formula.** Chosen by replaying the recorded forecast/actual pairs of
 dk-server-1's store (`orbit run profiles --accuracy`) on 2026-10-17: each
 recorded point kept its baseline and other terms, and the sum of the
 replayed profiled deliveries' percentiles was swapped for the clamped
@@ -1464,10 +1458,11 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   other terms.
 - **Replaying a memory formula.** Read `pairs` from
   `orbit run profiles --accuracy --json` and keep those with both
-  `memory_terms` and `attributed_memory_bytes`. First apply the recorded
-  formula and check that it returns `forecast_memory_bytes`:
-  `flat + min(max(mean_sum + 1.645 · sqrt(max(variance_sum, 0)), p90_max), p90_sum)`,
-  rounded to whole bytes and never below zero. Then apply the candidate
+  `memory_terms` and `attributed_memory_bytes`. First apply the formula in use when the point was recorded and check that
+  it returns `forecast_memory_bytes`. The current formula is
+  `flat + max(mean_sum + 2.6 · sqrt(max(variance_sum, 0)), p90_max)`;
+  the older formula used 1.645 and capped the maximum at `p90_sum`.
+  Round to whole bytes and floor at zero. Then apply the candidate
   formula to the same terms; a pair is under-forecast when its result is below
   `attributed_memory_bytes`. Compare both formulas on that same set of pairs,
   per `offset_minutes` and `covered_deliveries`, with the mean over-forecast

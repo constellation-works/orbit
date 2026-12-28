@@ -398,12 +398,14 @@ fn the_forecast_scales_running_deliveries_by_survival_and_adds_reservations() {
         &[&[2.75, 1.25, 1.25][..], &tail].concat(),
         "cpu before the reservation",
     );
-    // x alone is its p90 memory, 4 GiB at minutes 1 to 3, scaled by 1, 1/2,
-    // 1/2, whatever its spread; y holds 0.5 GiB.
+    // x's profile minutes 1 to 3 are mean 3, 4, 4 GiB with spread 1, 0, 0 GiB
+    // and p90 4 GiB, scaled by survival 1, 1/2, 1/2. The tail is mean plus
+    // 2.6 spreads, floored by the largest p90; at 1/2 survival the spread is
+    // the Bernoulli term alone. y holds 0.5 GiB.
     let memory: Vec<f64> = before.memory.minutes.iter().map(|b| b / GIB_F).collect();
     assert_series(
         &memory,
-        &[&[4.5, 2.5, 2.5][..], &[0.5; H - 2]].concat(),
+        &[&[6.1, 7.7, 7.7][..], &[0.5; H - 2]].concat(),
         "memory GiB before the reservation",
     );
 
@@ -422,15 +424,17 @@ fn the_forecast_scales_running_deliveries_by_survival_and_adds_reservations() {
     );
     assert_eq!(forecast.cpu.peak.minute, 1);
     assert!((forecast.cpu.peak.value - 4.25).abs() < 1e-6);
-    // The reservation's 1 then 2 GiB join x's: the quantile of two deliveries
-    // this far apart reaches the sum of their p90s, its ceiling.
+    // The reservation's 1 then 2 GiB join x's. Means sum to 4 GiB at minute 0
+    // with x's spread of 1 GiB: 4 + 2.6 exceeds the 4 GiB largest p90. At
+    // minute 1 the summed variance is x's 4 GiB² (half survival), so the tail
+    // is 4 + 2.6 · 2 GiB, above the sum of their p90s (4 GiB).
     let memory: Vec<f64> = forecast.memory.minutes.iter().map(|b| b / GIB_F).collect();
     assert_series(
         &memory,
-        &[&[5.5, 4.5, 2.5][..], &[0.5; H - 2]].concat(),
+        &[&[7.1, 9.7, 7.7][..], &[0.5; H - 2]].concat(),
         "memory GiB",
     );
-    assert_eq!(forecast.memory.peak.minute, 0);
+    assert_eq!(forecast.memory.peak.minute, 1);
 }
 
 /// A live leaf of another workspace on the same `orbit.db` is part of the
