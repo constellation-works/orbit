@@ -2184,6 +2184,20 @@ qa.main()
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_child_runner_tokenizes_arithmetic_operators_without_splitting_compounds(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "child_runner_guard", SCRIPTS_ROOT / "test-guards/check-test-child-runners.py"
+        )
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        tokens = guard.tokenize(
+            "a + b - c / d % e ^ f -> g += h -= i /= j %= k ^= l // +\n/* - */"
+        )
+        punctuation = [token.text for token in tokens if token.kind == "punct"]
+        self.assertEqual(punctuation, ["+", "-", "/", "%", "^", "->", "+=", "-=", "/=", "%=", "^="])
+
     def test_child_runner_keeps_reexec_across_conditional_reassignment(self):
         shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
         (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
@@ -2247,6 +2261,26 @@ qa.main()
                     "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
                     "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
                 }
+                for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
+                                        ("%", "remainder"), ("^", "xor")):
+                    rejected[f"{label}_literal_block_operand"] = (
+                        reexec, f"if count == 1 {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                    rejected[f"{label}_identifier_block_operand"] = (
+                        reexec, f"if count == a {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                    rejected[f"{label}_range_block_operand"] = (
+                        reexec, f"for _ in 0..=1 {operator} {{ 2 }} {{ {name} = {ordinary}; }}"
+                    )
+                rejected["arithmetic_match_scrutinee"] = (
+                    reexec, f"match 1 + {{ 2 }} {{ 3 => {name} = {ordinary}, _ => {{}} }}"
+                )
+                rejected["arithmetic_if_let_scrutinee"] = (
+                    reexec, f"if let 3 = 1 + {{ 2 }} {{ {name} = {ordinary}; }}"
+                )
+                rejected["arithmetic_while_condition"] = (
+                    reexec, f"while count == 1 + {{ 2 }} {{ {name} = {ordinary}; }}"
+                )
                 accepted = {
                     "unconditional": f"{name} = {ordinary};",
                     "plain_block": f"{{ {name} = {ordinary}; }}",
@@ -2264,6 +2298,11 @@ qa.main()
                     "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
                     "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
                 }
+                for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
+                                        ("%", "remainder"), ("^", "xor")):
+                    accepted[f"{label}_condition_block_operand"] = (
+                        f"if count == 1 {operator} {{ {name} = {ordinary}; 2 }} {{}}"
+                    )
                 for case, (initial, body) in rejected.items():
                     with self.subTest(case=case, name=name, expr=expr):
                         fixture.write_text(

@@ -151,7 +151,7 @@ def tokenize(source):
             tokens.append(Token("punct", two, line))
             i += 2
             continue
-        if char in "(){}[].,;!<>&=*?|&:#@":
+        if char in "(){}[].,;!<>&=*?|:#@+-/%^":
             tokens.append(Token("punct", char, line))
         i += 1
     return tokens
