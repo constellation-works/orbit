@@ -101,8 +101,11 @@ the names came from `fields` or from the `field` alias:
 - A single derived `terminal` selection remains keyed as
   `{"terminal": ...}` under both forms on `orbit.task.show`. It is
   read-only and reports whether the task refuses implementer writes. On
-  writes, `field` answers bare instead: `field: "terminal"` returns
-  `false`, not `{"terminal": false}`. `field: "delivery"`
+  writes, `field` answers bare instead, as a boolean derived from the
+  resulting task status: a nonterminal result returns `false` (not
+  `{"terminal": false}`), while an update that archives the task returns
+  bare `true`.
+- `field: "delivery"`
   and `snapshot: true` with a non-null `limit` also answer as own objects
   on `orbit.task.show` (below).
 
