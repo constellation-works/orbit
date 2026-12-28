@@ -363,8 +363,9 @@ fn failure_handoff_merge<'a>(
             },
         )
         .map_err(|error| unverified_head(task, merged, &receipt.head_sha, error))?;
-        landing.refreshed_from = Some(receipt.head_sha);
+        landing.refreshed_from = Some(receipt.head_sha.clone());
     }
+    landing.handoff = Some(receipt);
     Ok(Some(landing))
 }
 

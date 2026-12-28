@@ -36,6 +36,10 @@ thread_local! {
     /// window after the landing's pre-merge fence released the task lock.
     static ON_MERGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         std::cell::RefCell::new(None);
+    /// Runs once while the fake forge answers for a merged head's checks: the
+    /// window between judging a task and writing its settlement.
+    static ON_MERGED_CHECKS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
 }
 
 #[derive(Clone)]
@@ -135,6 +139,9 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: &MergedPullRequest,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        if let Some(hook) = ON_MERGED_CHECKS.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
         Ok(self.state().merged_checks.clone())
     }
 
@@ -872,6 +879,76 @@ fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
         }
         settle(&f).unwrap_or_else(|error| panic!("{case}, repaired: {error}"));
         assert_status(&f, TaskStatus::Done, case);
+    }
+}
+
+/// The checks are read without the task lock. A plan edit, a decision or
+/// another handover record that arrives meanwhile is not what the review and
+/// the evidence covered, so the settlement refuses, by name and in the sweep.
+fn a_change_during_the_check_read_keeps_a_requeued_handoff_open() {
+    use orbit_core::app::run::{read_run_state, write_run_state};
+    let task_changed = "the task changed after the merge was matched";
+    let record_changed = "the preserved delivery changed after the merge was matched";
+    for (case, by_name, reason) in [
+        ("plan", true, task_changed),
+        ("plan", false, task_changed),
+        ("decision", true, task_changed),
+        ("decision", false, task_changed),
+        ("record", true, record_changed),
+        ("record", false, record_changed),
+    ] {
+        let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+        let forge = install_forge(&mut f);
+        as_owner(&mut f);
+        let request = raise_block_triage(&f);
+        choose(&f.runtime, &request.id, "2", "human:owner").unwrap();
+        forge.merge();
+        let (runtime, id) = (f.runtime.clone(), f.task.clone());
+        let mut raised = history(&f)
+            .into_iter()
+            .rfind(|entry| entry.event == "decision_requested")
+            .unwrap();
+        raised.at = Utc::now();
+        raised.note = raised
+            .note
+            .map(|note| note.replace(&request.id, "dr-00000000000000aa"));
+        ON_MERGED_CHECKS.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                if case == "record" {
+                    let stored = runtime.stored();
+                    let run = task::get_task(stored, &id).unwrap().job_run_id.unwrap();
+                    let mut state = read_run_state(stored, &run).unwrap().unwrap();
+                    let record = state.failure_activity_checkpoint.as_mut().unwrap();
+                    record.output["head_sha"] = json!("0".repeat(40));
+                    write_run_state(stored, &run, &state).unwrap();
+                    return;
+                }
+                let update = match case {
+                    "plan" => TaskAutomationUpdate {
+                        plan: Some("Edited while the checks were read.".into()),
+                        ..Default::default()
+                    },
+                    _ => TaskAutomationUpdate {
+                        append_history: vec![raised],
+                        ..Default::default()
+                    },
+                };
+                orbit_core::test_support::EngineHost::new(&runtime)
+                    .apply_task_automation_update(&id, update)
+                    .unwrap();
+            }));
+        });
+        if by_name {
+            let error = settle(&f).expect_err(case).to_string();
+            assert!(error.contains(reason), "{case}: {error}");
+        } else {
+            assert!(sweep(&f).is_empty(), "{case}");
+        }
+        assert!(
+            ON_MERGED_CHECKS.with(|slot| slot.borrow().is_none()),
+            "{case}: the change arrived during the read"
+        );
+        assert_status(&f, TaskStatus::Backlog, case);
     }
 }
 
@@ -2064,6 +2141,7 @@ crate::scenario_table!(
     requeued_failure_handoff_settles_after_external_merge,
     requeued_failure_handoff_needs_its_head_and_checks_to_settle,
     requeued_failure_handoff_without_its_required_review_stays_open,
+    a_change_during_the_check_read_keeps_a_requeued_handoff_open,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
     periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting,
