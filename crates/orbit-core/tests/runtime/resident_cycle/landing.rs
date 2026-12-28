@@ -511,6 +511,7 @@ fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
     // No open pull request, no objection: this guard only holds a task back
     // while one is open.
     let no_pr = review_task(&fx, &[]);
+    crate::external_merge_fixture::land_commit_naming(&fx.runtime, &no_pr);
     fx.as_cycle_agent(&run, || mark_done(&fx, &no_pr)).unwrap();
     assert_eq!(status(&fx, &no_pr), TaskStatus::Done);
 

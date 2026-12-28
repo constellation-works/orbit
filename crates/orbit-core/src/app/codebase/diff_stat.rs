@@ -37,6 +37,7 @@ use crate::app::review::ReviewCandidateSizePort;
 use crate::app::run::show_job_run;
 use crate::app::task;
 use crate::app::task::TaskCodebasePort;
+use crate::app::task::landing_receipt;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -167,7 +168,7 @@ impl TaskCodebasePort for TaskPort<'_> {
         }
         let result = (|| -> Result<(), OrbitError> {
             let history = task::get_task_history(self.rt.stored(), &task.id)?;
-            let Some((commit, landed_at)) = super::landed::receipt(&history) else {
+            let Some((commit, landed_at)) = landing_receipt(&history) else {
                 return Ok(());
             };
             let repo_root = &self.rt.base().paths().repo_root;
@@ -370,7 +371,7 @@ pub fn backfill_landed_diff_stats(rt: &Run, limit: usize) -> Result<DiffStatsBac
                 continue;
             }
         };
-        let landed = super::landed::receipt(&history).or_else(|| {
+        let landed = landing_receipt(&history).or_else(|| {
             scanner
                 .observe(rt, &task.id)
                 .map(|landed| (landed.commit, landed.at))

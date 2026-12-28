@@ -17,6 +17,11 @@ orbit auto-task delete <name> --reason "<why>"   # remove it for good
 orbit auto-task restore <name>          # reinstate a deleted shipped default
 ```
 
+Switching off a review Orbit ships (`code-review`, `delivery-code-review`,
+`full-code-review`, `security-review`) and waiving a failed batch
+(`update --waive-batch`) are operator only, on every surface. An agent is
+refused, nothing changes, and the refusal names the operator's command.
+
 In a linked worktree, `show` and `list` inspect checkout-local candidate
 definitions first and fall back by name to the registered workspace's catalog.
 `show` reports the root and file that supplied the body; settings and plugin

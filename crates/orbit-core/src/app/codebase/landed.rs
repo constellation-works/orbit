@@ -1,14 +1,11 @@
 //! Local landed diffs, attributed only through host delivery evidence.
 
 use chrono::{DateTime, Utc};
-use orbit_types::task::{PullRequestDeliveryEvidence, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::LandingObservationStatus;
-use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCompletedNote};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::run::CodebaseDeliveryScan;
 use crate::app::run::observe_codebase_task_delivery;
-use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -64,42 +61,6 @@ impl Scanner {
         let paths = self.changed_paths(&commit)?;
         Some(Landed { at, commit, paths })
     }
-}
-
-/// The verified landing receipt in task history, without touching delivery runs
-/// or Git. Its timestamp also excludes old receipts from unavailable counts.
-///
-/// An owner `landing_completed` event wins. Otherwise the latest transition
-/// into done with verified merge evidence: an `external_merge_settled`
-/// settlement (its typed [`ExternalMergeSettlementEvidence`] decision, or its
-/// legacy note when no decision is recorded) or a pull request delivery (its
-/// typed [`PullRequestDeliveryEvidence`] decision, or its legacy completion
-/// note when no decision is recorded). The transition's time is the landing
-/// time.
-pub(super) fn receipt(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<Utc>)> {
-    landing_completed(history).or_else(|| {
-        history.iter().rev().find_map(|entry| {
-            if entry.to_status != Some(TaskStatus::Done) {
-                return None;
-            }
-            if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
-                let evidence = ExternalMergeSettlementEvidence::from_history_entry(entry)?;
-                return Some((evidence.merge_commit, entry.at));
-            }
-            let evidence = PullRequestDeliveryEvidence::from_history_entry(entry)?;
-            let commit = evidence.verified_merge_commit()?;
-            Some((commit.to_string(), entry.at))
-        })
-    })
-}
-
-fn landing_completed(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<Utc>)> {
-    // Owner landings have no local delivery run; their completion event is
-    // written only after the owner verifies the provider or target ref.
-    history.iter().rev().find_map(|entry| {
-        let note = LandingCompletedNote::from_history_entry(entry)?;
-        Some((note.landed_commit()?.to_string(), entry.at))
-    })
 }
 
 fn changed_paths(repo: &git2::Repository, commit: &str) -> Option<BTreeSet<String>> {

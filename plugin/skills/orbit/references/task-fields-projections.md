@@ -135,9 +135,23 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
   `review` -> `done`. The transition is chosen from the current status, so it
   cannot be combined with field edits or an explicit `--status`; `--note` is
   recorded on that status history entry.
+- A task in `review` closes as `done` only when something landed for it: a
+  landing record in its history, a linked pull request merged into its landing
+  branch, or a commit on that branch, as last fetched, that names the task.
+  Otherwise the write is refused, and says whether nothing landed or the
+  landing is not known because the forge or the branch could not be read.
+  - Land the change first. If the task lands nothing, give the reason with
+    `--lands-nothing <reason>` (`lands_nothing` on `orbit.task.update`); it also
+    goes with `--approve` and `--force`, and task history keeps it.
+  - Not asked: `no-diff-expected` tasks, records tagged `orchestration` or
+    `resident`, decision and act requests, and Orbit's own completions.
+  - A guarded review with `complete` and `orbit task recover-claim --status
+    done` take no reason. Record the verdict without `complete`, or recover the
+    claim to `review`, then close the task with the reason.
+  - The dashboard asks in its close dialog instead, and records the answer.
 - `--status` on a task assigned to a human crew takes any status directly, with
   no plan, evidence or review and no `--force`; task history records it as a
-  human-crew bypass. Such a task needs `--force` only to leave `done` or
+  human-crew bypass. Closing it from `review` still needs a landing or a reason. Such a task needs `--force` only to leave `done` or
   `archived`. For a target other than `done`, a run-owned refusal can be retried
   with `--force`; the dashboard asks before retrying.
   - That retry records a normal `forced` event, without the human-crew bypass

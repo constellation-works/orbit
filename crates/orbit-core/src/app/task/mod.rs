@@ -112,6 +112,7 @@ mod update_input;
 mod upgrade_readmission;
 mod validation_tool;
 mod web;
+mod what_landed;
 mod write;
 
 #[cfg(not(feature = "test-support"))]
@@ -314,6 +315,7 @@ pub(crate) use paths::{
 pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
 pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};
 pub(crate) use port::agent_port::TaskAgentPort;
+pub(crate) use port::auto_task_port::TaskAutoTaskPort;
 pub(crate) use port::automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use port::ci_sweep_filing::FailedOperatorCover;
 pub(crate) use port::crew_draw::{
@@ -518,6 +520,7 @@ pub(crate) use update_input::{
 };
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
+pub(crate) use what_landed::{landing_receipt, refuse_unlanded, task_landing};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use write::TaskWriteMetadata;
 pub(crate) use write::{

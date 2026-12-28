@@ -780,13 +780,13 @@
       },
       {
         "name": "waive_batch",
-        "description": "update: Settled-batch waiver {batch_id, reason}; no other edits.",
+        "description": "update: Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
         "param_type": "object",
         "required": false
       },
       {
         "name": "enabled",
-        "description": "update: Enable (`true`) or disable (`false`).",
+        "description": "update: Enable (`true`) or disable (`false`; operator only on a shipped review).",
         "param_type": "boolean",
         "required": false
       },
@@ -4078,7 +4078,7 @@
       },
       {
         "name": "context_files",
-        "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
+        "description": "Replaces the list; resend to keep. Empty clears.",
         "param_type": "string_list",
         "required": false
       },
@@ -4102,7 +4102,7 @@
       },
       {
         "name": "request_id",
-        "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
+        "description": "Retry id for guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for ordinary update.",
         "param_type": "string",
         "required": false
       },
@@ -4126,13 +4126,19 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
+        "description": "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit.",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "delivery_head",
         "description": "Full PR head SHA.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "lands_nothing",
+        "description": "Why done lands nothing.",
         "param_type": "string",
         "required": false
       }

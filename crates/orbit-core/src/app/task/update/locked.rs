@@ -37,6 +37,7 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, refuse_resident_comment_in_transition,
     run_ownership_recovery_for_caller,
 };
+use crate::app::task::what_landed::{TaskLanding, admit_done, observe_for_done};
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskRecordUpdateParams,
     TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort, TaskUpdateParams,
@@ -44,6 +45,14 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::context::trusted_write_identity;
+
+/// What an update read from the forge before it took the task lock.
+#[derive(Default)]
+pub(super) struct ForgeObservations {
+    manual_delivery: Option<task::ObservedManualDelivery>,
+    landing: Option<TaskLanding>,
+    asks_landing: bool,
+}
 
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
@@ -88,6 +97,19 @@ pub(super) fn update_task_applied(
             task::observe_manual_delivery(rt, id, bind)
         })
         .transpose()?;
+    // So does the check of what landed. A resident's accepted shortfall was
+    // admitted by an audit that proved the landed commit.
+    let asks_landing = context.asks_landing && params.shortfall_acceptance.is_none();
+    let landing = if asks_landing {
+        observe_for_done(rt, id, params.status)?
+    } else {
+        None
+    };
+    let forge = ForgeObservations {
+        manual_delivery,
+        landing,
+        asks_landing,
+    };
     let mut provenance = task::current_task_write_provenance().unwrap_or_default();
     if provenance.actor.is_none() {
         let actor = match context.calling_run_id.as_deref() {
@@ -128,11 +150,11 @@ pub(super) fn update_task_applied(
         task::with_task_write_provenance(provenance, || {
             if operator_comment {
                 task::with_task_comment_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, manual_delivery)
+                    update_task_locked(rt, id, params, context, forge)
                 })
             } else {
                 task::with_task_write_locked(rt.stored(), id, || {
-                    update_task_locked(rt, id, params, context, manual_delivery)
+                    update_task_locked(rt, id, params, context, forge)
                 })
             }
         })
@@ -303,7 +325,7 @@ pub(super) fn update_task_locked(
     id: &str,
     mut params: TaskUpdateParams,
     context: TaskUpdateContext,
-    manual_delivery: Option<task::ObservedManualDelivery>,
+    forge: ForgeObservations,
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
@@ -320,7 +342,13 @@ pub(super) fn update_task_locked(
         system_writer,
         guard_work_start,
         tool_surface,
+        asks_landing: _,
     } = context;
+    let ForgeObservations {
+        manual_delivery,
+        landing,
+        asks_landing,
+    } = forge;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
         Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
         None => rt
@@ -703,6 +731,15 @@ pub(super) fn update_task_locked(
         )?
     {
         append_history.push(result);
+    }
+    if asks_landing {
+        append_history.extend(admit_done(
+            &task,
+            requested_status,
+            landing.as_ref(),
+            params.lands_nothing.as_deref(),
+            &effective_label,
+        )?);
     }
     if let Some(observed) = &manual_delivery {
         append_history.extend(task::manual_delivery_link_entry(

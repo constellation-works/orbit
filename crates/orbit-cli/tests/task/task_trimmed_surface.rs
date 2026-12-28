@@ -47,7 +47,18 @@ impl TestWorkspace {
             ],
             "to review",
         );
-        self.run(&["task", "update", id, "--status", "done"], "to done");
+        self.run(
+            &[
+                "task",
+                "update",
+                id,
+                "--status",
+                "done",
+                "--lands-nothing",
+                "fixture",
+            ],
+            "to done",
+        );
     }
 
     /// Selectors the task's latest creation grant names, `null` for none.
@@ -208,6 +219,8 @@ fn update_status_refuses_completion_without_review_and_evidence(workspace: &Test
         "did it",
         "--status",
         "done",
+        "--lands-nothing",
+        "nothing to deliver",
         "--json",
     ]);
     assert_eq!(done["status"], json!("done"));

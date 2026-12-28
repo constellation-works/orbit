@@ -33,6 +33,7 @@ pub(super) use checkpoint::{
     head_matches_settled_review, validate_pinned_head, verified_clean_tree_checkpoint,
     verify_clean_tree, verify_clean_tree_handoff, verify_clean_tree_handoff_at_revision,
 };
+pub use delivery_marker::delivery_commit;
 pub(super) use detached::{
     commit_claimed_partial, commit_snapshot_detached, commit_worktree_detached,
 };

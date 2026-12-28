@@ -40,7 +40,12 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
     cli_about: ABOUT,
     cli_help: CliHelp {
         long_about: None,
-        after_help: Some("Forms:\n  orbit search <query>\n  orbit search reindex"),
+        after_help: Some(concat!(
+            "Forms:\n  orbit search <query>\n  orbit search reindex\n\n",
+            "Default statuses (pass --all for every status):\n",
+            "  Tasks: proposed, backlog, in-progress, review, blocked\n",
+            "  Frictions: open; decisions: answered",
+        )),
         flag_order: &[],
         constraints: &[],
     },

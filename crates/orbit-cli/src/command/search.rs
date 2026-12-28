@@ -128,7 +128,7 @@ impl ExecuteCore for SearchCommand {
         )?
         .into_value()?;
         match spec.verb {
-            SearchVerb::Query => render(&value),
+            SearchVerb::Query => render(value),
         }
     }
 }
@@ -139,10 +139,21 @@ pub enum SearchSubcommand {
     Reindex,
 }
 
-fn render(value: &Value) -> CommandOut {
+fn render(mut value: Value) -> CommandOut {
     let results = value["results"]
         .as_array()
-        .ok_or_else(|| OrbitError::Execution("search response missing results".into()))?;
+        .ok_or_else(|| OrbitError::Execution("search response missing results".into()))?
+        .clone();
+    if let Some(notes) = value.get_mut("notes").and_then(Value::as_array_mut) {
+        for note in notes.iter_mut() {
+            if let Some(text) = note.as_str() {
+                let rewritten = search::default_status_filter_note_for_cli(text);
+                if matches!(rewritten, std::borrow::Cow::Owned(_)) {
+                    *note = Value::String(rewritten.into_owned());
+                }
+            }
+        }
+    }
     // Every note is already in the document. A terminal also reads it on
     // stderr, ahead of the table, as does `ndjson`, whose records are the
     // hits alone; `json` does not repeat it.
@@ -153,10 +164,8 @@ fn render(value: &Value) -> CommandOut {
         .filter_map(Value::as_str)
         .map(|note| Block::terminal_notice(format!("note: {}", escape_terminal_control(note))))
         .collect();
-    blocks.push(Block::table(search_table(results)));
-    Ok(Payload::blocks(value.clone(), blocks)
-        .with_records(results.clone())
-        .into())
+    blocks.push(Block::table(search_table(&results)));
+    Ok(Payload::blocks(value, blocks).with_records(results).into())
 }
 
 fn search_table(results: &[Value]) -> table::Table {

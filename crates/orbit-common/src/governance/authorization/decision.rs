@@ -3,9 +3,9 @@ use std::fmt::{Display, Formatter};
 
 use super::caller::{CallerCapabilities, CallerProvenance, CapabilityResolution};
 use super::catalog::{
-    DESKTOP_TASK_COMPLETE, GovernedOperation, OperationSurface, PLUGIN_TOOL_MUTATING,
-    PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID, TASK_GRANT_TOOLS_OPERATION_ID,
-    TASK_LINK_DELIVERY_OPERATION_ID,
+    AUTO_TASK_STOP_REVIEW_OPERATION_ID, DESKTOP_TASK_COMPLETE, GovernedOperation, OperationSurface,
+    PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY, RESIDENT_GRANT_OPERATION_ID,
+    TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID,
 };
 use super::env::OPERATOR_OVERRIDE_ENV;
 
@@ -114,6 +114,11 @@ impl AuthorizationDenial {
             (OperationSurface::Tool, id) if id == TASK_LINK_DELIVERY_OPERATION_ID => Some(
                 "Raise the refused `orbit.task.update` as an `orbit` act with `orbit.decision` \
                  (`action: \"raise\"`) for the operator to approve"
+                    .to_string(),
+            ),
+            (OperationSurface::Tool, id) if id == AUTO_TASK_STOP_REVIEW_OPERATION_ID => Some(
+                "Raise `orbit.auto_task` (`action: \"update\"`) as an `orbit` act with \
+                 `orbit.decision` (`action: \"raise\"`) for the operator to approve"
                     .to_string(),
             ),
             (OperationSurface::Tool, id) if id == PLUGIN_TOOL_MUTATING.id => Some(

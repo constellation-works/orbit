@@ -49,6 +49,7 @@ const APPROVE_ALLOWED_FIELDS: &[&str] = &[
     "id",
     "note",
     "comment",
+    "lands_nothing",
     "model",
     "workspace",
     "fields",
@@ -622,6 +623,7 @@ fn cli_update(
             &id,
             note,
             optional_string(input, "comment")?,
+            optional_string(input, "lands_nothing")?,
             identity,
         )?;
         return screened_write_response(runtime, &written, response_fields.as_ref());

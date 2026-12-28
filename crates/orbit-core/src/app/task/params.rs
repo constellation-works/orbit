@@ -321,6 +321,9 @@ pub struct TaskUpdateParams {
     /// builds one, for a caller it admitted as an operator; refused while a
     /// run or claim owns the task.
     pub manual_delivery: Option<ManualDeliveryBind>,
+    /// Why a task in review closes as done although nothing landed for it.
+    /// Recorded in history with what was found.
+    pub lands_nothing: Option<String>,
     /// Operator acceptance of open review findings, recorded as history and
     /// never as a description or acceptance-criteria edit. Absent from public
     /// task input; only the decision answer that resumes the reviewed
@@ -374,6 +377,7 @@ impl TaskUpdateParams {
             upsert_artifacts,
             discard_candidate,
             manual_delivery,
+            lands_nothing,
             finding_acceptance,
             shortfall_acceptance,
         } = self;
@@ -409,5 +413,6 @@ impl TaskUpdateParams {
             && upsert_artifacts.is_empty()
             && !discard_candidate
             && manual_delivery.is_none()
+            && lands_nothing.is_none()
     }
 }

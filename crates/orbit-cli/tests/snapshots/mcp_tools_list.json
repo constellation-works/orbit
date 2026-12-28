@@ -1103,7 +1103,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears."
+          "description": "Replaces the list; resend to keep. Empty clears."
         },
         "allow_missing_context": {
           "type": "boolean",
@@ -1122,7 +1122,7 @@
         },
         "request_id": {
           "type": "string",
-          "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update."
+          "description": "Retry id for guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for ordinary update."
         },
         "expected_revision": {
           "type": "string",
@@ -1138,11 +1138,15 @@
         },
         "delivery_pr": {
           "type": "integer",
-          "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit."
+          "description": "Operator only: link a manual PR; needs delivery_head and no description, criteria, run or artifact edit."
         },
         "delivery_head": {
           "type": "string",
           "description": "Full PR head SHA."
+        },
+        "lands_nothing": {
+          "type": "string",
+          "description": "Why done lands nothing."
         },
         "workspace": {
           "type": "string",

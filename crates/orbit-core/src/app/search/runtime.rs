@@ -2,7 +2,10 @@ use orbit_common::OrbitError;
 use orbit_store::contract::TaskListFilter;
 
 use super::candidate::BranchContext;
-use super::filter::{SearchStatusFilters, resolve_decision_states};
+use super::filter::{
+    SearchStatusFilters, decision_hidden_states, resolve_decision_states, task_hidden_statuses,
+};
+use super::model::default_status_filter_note;
 use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
 use crate::app::task;
 use crate::runtime::Run;
@@ -190,6 +193,42 @@ pub(super) fn workspace_search(
     }
 
     let results = merge_round_robin(branches, limit);
+    if results.is_empty() && !params.all && status_filters.is_empty() {
+        let mut hidden_defaults = Vec::new();
+        if params.kind.includes_tasks() {
+            let hidden_task_filters = SearchStatusFilters {
+                task: Some(task_hidden_statuses().to_vec()),
+                ..SearchStatusFilters::default()
+            };
+            let hidden_ctx = BranchContext {
+                status_filters: &hidden_task_filters,
+                limit: 1,
+                ..branch_context
+            };
+            if !super::candidate::task_branch(rt.stored(), hidden_ctx)?.is_empty() {
+                hidden_defaults.push("open tasks only");
+            }
+        }
+        if include_frictions
+            && params.kind.includes_frictions()
+            && !has_path
+            && !listing
+            && super::friction::friction_has_hidden_match(rt.stored(), branch_context, scope)?
+        {
+            hidden_defaults.push("open frictions only");
+        }
+        if params.kind.includes_decisions()
+            && !has_path
+            && tag_filter.is_empty()
+            && let Some(query) = query_owned.as_deref()
+        {
+            let found = task::search_decision_history(rt, query, decision_hidden_states(), 1)?;
+            if !found.matches.is_empty() {
+                hidden_defaults.push("answered decisions only");
+            }
+        }
+        notes.extend(default_status_filter_note(&hidden_defaults));
+    }
     let partial = results.iter().any(|hit| {
         hit.matched_by
             .as_ref()

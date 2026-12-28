@@ -417,6 +417,7 @@ orbit auto-task update delivery-code-review --waive-batch <batch-id> --waiver-re
 orbit tool run orbit.auto_task --input '{"action":"update","name":"delivery-code-review","waive_batch":{"batch_id":"<batch-id>","reason":"<reason>"}}'
 ```
 
+Waiving needs operator authority on both routes (`orbit.auto_task.stop_review`).
 Only the current settled failed/exhausted batch may be waived. The archived
 disposition removes its landings from threshold eligibility, retains the full
 code gap and never advances coverage. A later examination can still cover that

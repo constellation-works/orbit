@@ -384,12 +384,17 @@ fn unroutable_update_refusals(input: &Map<String, Value>, id: &str, host_ssh: &s
     let set = |name: &str| input.get(name) == Some(&Value::Bool(true));
     if set("approve") {
         let mut remote = format!("orbit task update {id} --approve");
-        if let Some(note) = input.get("note").and_then(Value::as_str) {
-            // SSH hands the remote shell one string: quote the note for it,
-            // then the whole command for the local shell.
-            let note = orbit_common::process::shell::quote_posix_arg(note);
-            remote =
-                orbit_common::process::shell::quote_posix_arg(&format!("{remote} --note {note}"));
+        let bare = remote.len();
+        for (flag, field) in [("--note", "note"), ("--lands-nothing", "lands_nothing")] {
+            if let Some(text) = input.get(field).and_then(Value::as_str) {
+                let text = orbit_common::process::shell::quote_posix_arg(text);
+                remote.push_str(&format!(" {flag} {text}"));
+            }
+        }
+        // SSH hands the remote shell one string: the texts are quoted for it,
+        // then the whole command for the local shell.
+        if remote.len() > bare {
+            remote = orbit_common::process::shell::quote_posix_arg(&remote);
         }
         refusals.push(format!(
             "--approve cannot be routed to the host that holds task {id}: approval is a human \

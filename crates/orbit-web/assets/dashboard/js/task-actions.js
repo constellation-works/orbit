@@ -387,21 +387,25 @@ export function closesTask(status) {
 }
 
 // The first request only inspects the owner's current state. The second
-// carries the run IDs covered by the confirmation, including an empty list.
+// carries the run IDs covered by the confirmation, including an empty list, and
+// the landing status the operator confirmed when no landing is known.
 export async function postTaskClose(task, payload, visit, { confirmEvenWithoutRuns = false, collectNote = false } = {}) {
   const path = visit.path(taskMutationPath(task, "/close"));
   const body = { ...payload, expected_status: task.status };
-  const { active_runs: runs } = await postJson(path, body);
+  const { active_runs: runs, landing } = await postJson(path, body);
   if (!visit.isCurrent()) return null;
-  if (runs.length || confirmEvenWithoutRuns) {
-    const confirmed = await confirmTaskClose(task, payload, runs.length, collectNote);
+  // The owner sends a landing detail only when it has a question to ask.
+  const unlanded = landing?.detail ? landing : null;
+  if (runs.length || confirmEvenWithoutRuns || unlanded) {
+    const confirmed = await confirmTaskClose(task, payload, runs.length, collectNote, unlanded?.detail);
     if (!confirmed || !visit.isCurrent()) return null;
     if (confirmed.note) body.note = confirmed.note;
+    if (unlanded) body.confirmed_landing = unlanded.status;
   }
   return postJson(path, { ...body, confirmed_runs: runs });
 }
 
-function confirmTaskClose(task, { status, force }, count, collectNote) {
+function confirmTaskClose(task, { status, force }, count, collectNote, landingQuestion) {
   const action = CLOSE_LABELS[status];
   const runCount = `${count} active run${count === 1 ? "" : "s"}`;
   const target = status === "done" ? `Mark ${task.id} done` : `${action} ${task.id}`;
@@ -410,7 +414,7 @@ function confirmTaskClose(task, { status, force }, count, collectNote) {
   const override = "This overrides the task’s normal status transitions and is recorded in its history.";
   const consequence = count ? `This will cancel ${runCount}.` : "";
   const fallback = () => {
-    const prompt = [title, consequence, force ? override : ""].filter(Boolean).join("\n\n");
+    const prompt = [title, landingQuestion, consequence, force ? override : ""].filter(Boolean).join("\n\n");
     return typeof window.confirm === "function" && window.confirm(prompt) ? {} : null;
   };
   return openModalDialog({
@@ -419,6 +423,7 @@ function confirmTaskClose(task, { status, force }, count, collectNote) {
     fallback,
     build: settle => {
       const body = el("div", { class: "dialog-body" });
+      if (landingQuestion) body.append(el("p", { text: landingQuestion }));
       if (consequence) body.append(el("p", { text: consequence }));
       if (force) body.append(el("p", { text: override }));
       const input = collectNote ? el("input", { class: "status-hold-note-input", type: "text", maxlength: "500" }) : null;

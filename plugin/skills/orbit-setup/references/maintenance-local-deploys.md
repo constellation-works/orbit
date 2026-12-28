@@ -70,7 +70,7 @@ the upgrade is verified:
 
 ```sh
 orbit gc deployments            # report each entry, its bytes and whether it is kept
-orbit gc deployments --confirm  # remove what the report lists as would_remove
+orbit gc deployments --confirm  # remove what the report lists as would remove
 ```
 
 Each class keeps its newest `--keep` entries (default 2), judged by the newest

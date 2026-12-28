@@ -112,7 +112,10 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
     for (input, expected) in [
         (close.clone(), "in-progress"),
         (json!({"id": tool_task, "status": "review"}), "review"),
-        (json!({"id": tool_task, "status": "done"}), "done"),
+        (
+            json!({"id": tool_task, "status": "done", "lands_nothing": summary}),
+            "done",
+        ),
     ] {
         let written = tool_update(input, true, &[]);
         assert!(
@@ -157,7 +160,7 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
             "in-progress",
         ),
         (vec!["--status", "review"], "review"),
-        (vec!["--status", "done"], "done"),
+        (vec!["--status", "done", "--lands-nothing", summary], "done"),
     ] {
         let mut argv = vec!["task", "update", cli_task.as_str()];
         argv.extend(args);

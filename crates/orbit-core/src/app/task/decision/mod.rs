@@ -75,6 +75,7 @@ pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
     show_task_decision_requests_in, task_decision_requests_in,
 };
+pub(in crate::app::task) use raise::ACT_REQUEST_DECISION_TAG;
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{
     DecisionRaiseInput, archive_ended_act_request_holders, decision_holder_params,

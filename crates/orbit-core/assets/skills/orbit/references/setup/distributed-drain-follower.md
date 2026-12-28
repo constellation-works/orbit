@@ -10,13 +10,33 @@ Contents:
 On the follower, from the replica checkout, with the owner registered by
 `orbit host add <owner-ssh-target>` (check `orbit host list` shows it reachable
 with this machine's `binary_version` and `protocol_fingerprint`) and the same
-`workflow.required_validation_commands` and `review.baseline_commands` the owner
-declares (an empty required list on both sides runs no required check; the
-drain starts and notes it).
+`workflow.required_validation_commands`, `review.baseline_commands` and
+`pr.required_fields` the owner declares (an empty required list on both sides
+runs no required check; the drain starts and notes it). Read the owner's values
+in its checkout of the workspace:
 
-Per-host `.orbit/` config is untracked, so these
-lists can drift. `orbit run auto --pull` prints a `Warning:` naming each list
-that differs from the owner's, and `orbit doctor` reports it as `pull-gates`:
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.required_fields
+```
+
+Per-host `.orbit/` config is untracked, so these settings can drift.
+`orbit run auto --pull` prints a `Warning:` naming each one that differs from
+the owner's, and `orbit doctor` reports the same as `pull-gates`. Each claim
+captures the owner's two command lists. It does not capture
+`pr.required_fields`, which claimed leaves read from this replica's
+`<workspace>/.orbit/config.toml`.
+
+Older records report less:
+
+- An owner that reports no validation gates draws a warning to upgrade it or
+  copy its values; no setting is compared.
+- A drain that recorded no owner `pr.required_fields` (from an older owner or
+  follower build) compares only the two lists, so no warning does not show that
+  `pr.required_fields` matches.
+
+Start the drain:
 
 ```bash
 orbit run auto --host <owner-name> --pull <workspace-name-or-ws_id> --for 8h --concurrency 3
