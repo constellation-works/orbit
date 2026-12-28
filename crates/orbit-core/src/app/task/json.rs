@@ -1,8 +1,10 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::OrbitError;
-use orbit_types::task::{ArtifactPresentation, Task, TaskArtifact, artifact_presentation};
-use serde_json::{Map, Value};
+use orbit_types::task::{
+    ArtifactPresentation, Task, TaskArtifact, TaskComment, artifact_presentation,
+};
+use serde_json::{Map, Value, json};
 
 use super::{
     TaskLintReport, TaskRow, task_fields_response_json_projected_hydrated, task_record_json,
@@ -11,18 +13,121 @@ use super::{
 use crate::app::tool_fields::serialize_error;
 use crate::runtime::Run;
 
+/// How many history rows an unprojected `orbit.task.show` answer holds.
+const SHOW_HISTORY_ROWS: usize = 20;
+
+/// Beside `history` when rows are left out: how many.
+const SHOW_HISTORY_OMITTED: &str = "history_omitted";
+
+/// The sidecars an unprojected answer shortens.
+const SHOW_BOUNDED_SIDECARS: [&str; 2] = ["history", "comments"];
+
 pub(crate) fn serialize_task(runtime: &Run, task: &Task) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime.stored(), task)?;
     let row = task_row_with_sidecars(runtime.stored(), task.clone())?;
     task_record_json(runtime, &row, &status_by_id).map(Value::Object)
 }
 
-/// The full `orbit.task.show` record. This is [`task_show_json`] and nothing
-/// else: `next_step` and `final_recovery` are part of that record, present
-/// only when they apply.
+/// The unprojected `orbit.task.show` answer: [`task_show_json`], with the
+/// append-heavy sidecars bounded. `history` keeps its newest
+/// [`SHOW_HISTORY_ROWS`] rows, and a task-pilot receipt that names an
+/// assessment artifact carries its summary as `message`. A `fields`
+/// projection reads both as stored.
 pub(crate) fn serialize_task_show(runtime: &Run, row: &TaskRow) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime.stored(), &row.task)?;
-    task_show_json(runtime, row, &status_by_id).map(Value::Object)
+    let mut object = task_show_json(runtime, row, &status_by_id)?;
+    bound_history(&mut object);
+    summarize_pilot_receipts(&mut object, &row.comments);
+    Ok(Value::Object(object))
+}
+
+fn bound_history(object: &mut Map<String, Value>) {
+    let Some(Value::Array(rows)) = object.get_mut("history") else {
+        return;
+    };
+    let omitted = rows.len().saturating_sub(SHOW_HISTORY_ROWS);
+    if omitted > 0 {
+        rows.drain(..omitted);
+        object.insert(SHOW_HISTORY_OMITTED.into(), json!(omitted));
+    }
+}
+
+/// State each artifact-backed pilot receipt once: the summary becomes the
+/// `message`, and the artifact path, digest and operation id stay beside it.
+/// `comments` are the records `object` serialized, in the same order. A
+/// receipt holding its assessment inline keeps its `message`, as no artifact
+/// has that text.
+fn summarize_pilot_receipts(object: &mut Map<String, Value>, comments: &[TaskComment]) {
+    let Some(Value::Array(values)) = object.get_mut("comments") else {
+        return;
+    };
+    for (value, comment) in values.iter_mut().zip(comments) {
+        let Some(view) = comment
+            .pilot_comment_view()
+            .filter(|view| view.assessment_artifact.is_some())
+        else {
+            continue;
+        };
+        let Some(value) = value.as_object_mut() else {
+            continue;
+        };
+        value.insert("message".into(), Value::String(view.summary));
+        if let Some(Value::Object(pilot)) = value.get_mut("pilot") {
+            pilot.shift_remove("summary");
+        }
+        // An older receipt names its operation only inside the message.
+        if let Some(receipt) = comment.receipt() {
+            value
+                .entry("operation_id")
+                .or_insert_with(|| receipt.operation_id.into());
+        }
+    }
+}
+
+/// Whether [`serialize_task_show`] shortened anything in `answer`. An answer
+/// from a host that serves the whole record says no.
+fn is_bounded_show(answer: &Value) -> bool {
+    answer.get(SHOW_HISTORY_OMITTED).is_some()
+        || answer
+            .get("comments")
+            .and_then(Value::as_array)
+            .is_some_and(|comments| {
+                comments.iter().any(|comment| {
+                    comment.get("pilot").is_some_and(|pilot| {
+                        pilot.get("assessment_artifact").is_some() && pilot.get("summary").is_none()
+                    })
+                })
+            })
+}
+
+/// Give a surface that shows the whole record the stored `history` and
+/// `comments` of an unprojected `orbit.task.show` answer. When the answer was
+/// shortened, `read` makes the same call again with `input` narrowed to those
+/// two fields, over whichever route answered the first.
+pub fn complete_task_show(
+    mut answer: Value,
+    input: &Value,
+    read: impl FnOnce(Value) -> Result<Value, OrbitError>,
+) -> Result<Value, OrbitError> {
+    if !is_bounded_show(&answer) {
+        return Ok(answer);
+    }
+    let mut projection = input.clone();
+    if let Some(projection) = projection.as_object_mut() {
+        projection.insert("fields".into(), json!(SHOW_BOUNDED_SIDECARS));
+    }
+    let mut stored = read(projection)?;
+    let Some(object) = answer.as_object_mut() else {
+        return Ok(answer);
+    };
+    for field in SHOW_BOUNDED_SIDECARS {
+        let value = stored.get_mut(field).map(Value::take).ok_or_else(|| {
+            OrbitError::Execution(format!("task show answered without `{field}`"))
+        })?;
+        object.insert(field.into(), value);
+    }
+    object.shift_remove(SHOW_HISTORY_OMITTED);
+    Ok(answer)
 }
 
 pub(crate) fn serialize_task_lint_report(report: &TaskLintReport) -> Result<Value, OrbitError> {

@@ -245,15 +245,24 @@ pub(super) fn operation_fields(
         }
     }
     let full_record = fields.get("fields").is_none();
-    let answer = ToolInvocationPort::run_tool_with_context(
-        runtime,
-        verb.spec().tool_name,
-        fields,
-        ToolContext {
-            from_task_command: command_line,
-            ..ToolContext::default()
-        },
-    )?;
+    let call = |fields| {
+        ToolInvocationPort::run_tool_with_context(
+            runtime,
+            verb.spec().tool_name,
+            fields,
+            ToolContext {
+                from_task_command: command_line,
+                ..ToolContext::default()
+            },
+        )
+    };
+    // `task show` prints the whole record, which the tool's default bounds.
+    let whole_show =
+        (command_line && full_record && verb == TaskVerb::Show).then(|| fields.clone());
+    let mut answer = call(fields)?;
+    if let Some(input) = whole_show {
+        answer = task::complete_task_show(answer, &input, call)?;
+    }
     match verb {
         TaskVerb::Add | TaskVerb::Update | TaskVerb::ArtifactPut if command_line => {
             let (document, task, metadata) =

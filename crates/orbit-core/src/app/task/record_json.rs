@@ -249,7 +249,9 @@ pub fn task_record_json(
 /// task in `review`, while it is still there. `owed_criteria` lists each
 /// criterion the delivery owes after deploy, with its host, command, target
 /// and state. Each key is present only when it applies. `orbit task show`, `orbit.task.show`, `GET /api/tasks/:id` and a
-/// routed remote show all serve this record and add only their own extras.
+/// routed remote show all serve this record and add only their own extras; the
+/// unprojected tool answer also bounds it
+/// ([`serialize_task_show`](super::json::serialize_task_show)).
 pub fn task_show_json(
     runtime: &Run,
     row: &TaskRow,

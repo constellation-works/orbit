@@ -12,7 +12,7 @@ use orbit_core::runtime::Run;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
-use orbit_types::task::{TaskArtifact, TaskComplexity, TaskStatus};
+use orbit_types::task::{TaskArtifact, TaskComplexity, TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -512,6 +512,28 @@ fn task_show_projections_match_the_owning_host() {
         .unwrap_or_else(|| panic!("readiness field line: {text}"));
     let shown: Value = serde_json::from_str(value).expect("full readiness object");
     assert_eq!(shown, local_projections["readiness"], "{args:?}");
+
+    // The owning host's tool answer is bounded; a routed `task show` still
+    // prints the whole record.
+    let append_history = (0..30)
+        .map(|row| TaskHistoryEntry::new(chrono::Utc::now(), "system", format!("row_{row}")))
+        .collect();
+    orbit_core::test_support::EngineHost::new(&routed.remote_runtime)
+        .apply_task_automation_update(
+            remote,
+            TaskAutomationUpdate {
+                append_history,
+                ..Default::default()
+            },
+        )
+        .expect("long fixture history");
+    let args = cmd!("task show {remote} --json");
+    let local = routed.bravo_json(&args);
+    let shown = routed.json(&args);
+    assert!(local["history"].as_array().expect("history").len() > 20);
+    assert_eq!(shown["history"], local["history"]);
+    assert_eq!(shown["comments"], local["comments"]);
+    assert!(shown.get("history_omitted").is_none(), "{shown}");
 }
 
 /// A run-blocked task with a recorded final-recovery decision. The decision

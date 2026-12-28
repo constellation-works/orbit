@@ -64,8 +64,8 @@ read only paths present in the returned metadata array (MCP may wrap it in
 Read `comments` (chronological, each with `by` and `at`) alongside the
 canonical description. A `task-pilot` receipt comment's `pilot` object is
 comment metadata, not an `orbit.task.show` field; it carries a one-line
-`summary` and an `assessment_artifact` path (its `message` is the stored
-receipt). Fetch its full audit with `orbit.task.artifact`
+`assessment_artifact` path, and the default read carries the one-line summary
+as its `message`. Fetch its full audit with `orbit.task.artifact`
 action `get`, passing the task's `id` and that `path`, when you need its findings
 or post-deploy requirements.
 

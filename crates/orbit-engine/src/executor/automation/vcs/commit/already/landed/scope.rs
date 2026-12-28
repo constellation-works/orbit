@@ -243,7 +243,7 @@ pub(super) fn scope_changed(reported: &Value, expected: &Value) -> String {
     message.push_str("; revalidate the current requirements, selectors and comments");
     if differing.is_some_and(|key| key == "comments") {
         message.push_str(
-            "; scope.comments must list the task's comments with only `at`, `by` and `message` per comment (drop receipt fields such as `operation_id` that task.show adds)",
+            "; scope.comments must list the task's comments with only `at`, `by` and `message` per comment (drop receipt fields such as `operation_id` that task.show adds, and copy each `message` from a `fields: [\"comments\"]` read)",
         );
     }
     message

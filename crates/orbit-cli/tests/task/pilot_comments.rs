@@ -782,9 +782,136 @@ fn task_show_serves_backlog_task_with_decision_and_unreadable_pilot_evidence() {
     assert!(!clean_text.contains("Open Decisions:"), "{clean_text}");
 }
 
+/// STD-11 §R29: the default `orbit.task.show` answer does not grow with a
+/// task's history or repeat a pilot receipt, while every projection and
+/// `orbit task show --json` still read the stored record.
+fn task_show_tool_default_is_bounded_and_the_stored_record_stays_whole() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{TaskComment, TaskHistoryEntry};
+
+    let fixture = Fixture::new();
+    let id = fixture.json(&["task", "list", "--json"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let workspace = fixture.json(&["workspace", "show", "--format", "json"]);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.root,
+        Path::new(workspace["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    let tool_show = |projection: serde_json::Value| {
+        let mut input = json!({ "id": id });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(projection.as_object().unwrap().clone());
+        let input = input.to_string();
+        fixture.json(&["tool", "run", "orbit.task.show", "--input", &input])
+    };
+
+    let short = tool_show(json!({}));
+    assert_eq!(
+        short["history"],
+        tool_show(json!({"fields": ["history"]}))["history"]
+    );
+    assert!(short.get("history_omitted").is_none(), "{short}");
+
+    let receipt = |operation_id: &str| {
+        json!({
+            "summary": "selectors 1 → 2; crew fixture-crew",
+            "assessment_artifact": format!("pilot/assessment-{operation_id}.json"),
+            "assessment_sha256": "0".repeat(64),
+            "operation_id": operation_id,
+        })
+        .to_string()
+    };
+    let typed = "a".repeat(64);
+    let legacy = "b".repeat(64);
+    let inline = json!({"assessment": {
+        "disposition": "selectors", "confidence": "high", "recommended_crew": "fixture-crew",
+        "recommended_complexity": "medium", "assessment_rationale": "Inline rationale",
+    }});
+    let comment = |by: &str, message: String, operation_id: Option<&str>| TaskComment {
+        actor: None,
+        at: chrono::Utc::now(),
+        by: by.into(),
+        message,
+        operation_id: operation_id.map(str::to_owned),
+    };
+    let existing = short["history"].as_array().unwrap().len();
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: (existing..60)
+                    .map(|row| {
+                        TaskHistoryEntry::new(chrono::Utc::now(), "system", format!("row_{row}"))
+                    })
+                    .collect(),
+                append_comments: vec![
+                    comment("task-pilot", receipt(&typed), Some(&typed)),
+                    comment(
+                        "task-pilot",
+                        format!("operation_id={legacy}\n{}", receipt(&legacy)),
+                        None,
+                    ),
+                    comment(
+                        "task-pilot",
+                        format!("operation_id={typed}\n{inline}"),
+                        None,
+                    ),
+                    comment("operator", receipt(&typed), None),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let history = tool_show(json!({"fields": ["history"]}))["history"].clone();
+    let rows = history.as_array().unwrap();
+    assert!(rows.len() >= 60, "{}", rows.len());
+    let stored = tool_show(json!({"fields": ["comments"]}))["comments"].clone();
+    let bounded = tool_show(json!({}));
+    assert_eq!(bounded["history"], json!(rows[rows.len() - 20..]));
+    assert_eq!(bounded["history_omitted"], rows.len() - 20);
+
+    let shown = bounded["comments"].as_array().unwrap();
+    assert_eq!(shown.len(), 4, "no comment is left out: {bounded}");
+    for (index, operation_id) in [(0, &typed), (1, &legacy)] {
+        let comment = &shown[index];
+        assert_eq!(comment["message"], "selectors 1 → 2; crew fixture-crew");
+        assert_eq!(comment["operation_id"], **operation_id);
+        assert_eq!(
+            comment["pilot"],
+            json!({
+                "assessment_artifact": format!("pilot/assessment-{operation_id}.json"),
+                "assessment_sha256": "0".repeat(64),
+            })
+        );
+    }
+    assert_eq!(stored[0]["message"], receipt(&typed));
+    assert_eq!(shown[2], stored[2], "an inline assessment stays as stored");
+    assert_eq!(shown[3], stored[3], "another author's comment is untouched");
+
+    let cli = fixture.json(&["task", "show", &id, "--json"]);
+    assert_eq!(cli["history"], history);
+    assert_eq!(cli["comments"], stored);
+    assert!(cli.get("history_omitted").is_none(), "{cli}");
+}
+
 #[test]
 fn pilot_comment_rendering() {
     for (name, check) in [
+        (
+            "task_show_tool_default_is_bounded_and_the_stored_record_stays_whole",
+            task_show_tool_default_is_bounded_and_the_stored_record_stays_whole as fn(),
+        ),
         (
             "approval_prints_latest_pilot_blocker_warnings_in_text_and_json",
             approval_prints_latest_pilot_blocker_warnings_in_text_and_json as fn(),

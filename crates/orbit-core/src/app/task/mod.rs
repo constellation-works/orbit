@@ -559,6 +559,7 @@ pub use external_merge::{
 };
 pub use fields_result::TaskFieldsResultPolicy;
 pub use input::parse_task_hold;
+pub use json::complete_task_show;
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub use port::riskiness_port::TaskRiskinessEstimator;
