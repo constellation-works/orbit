@@ -857,6 +857,7 @@ fn fixture_at(repo_dir: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
     let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
     let _root = TempDir::new_in(crate::fixture_root::bulk_root()).unwrap();
+    orbit_common::test_env::harden_dir_chain(_root.path(), "global/state");
     let (global, repo) = (_root.path().join("global"), _root.path().join(repo_dir));
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();

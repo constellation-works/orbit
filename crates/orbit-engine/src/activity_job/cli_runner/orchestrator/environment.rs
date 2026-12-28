@@ -74,11 +74,21 @@ pub(super) fn require_claude_worker_credential(
     {
         return Ok(());
     }
+    // Where the workspace's config file drops the name, the usual remedy
+    // (set it and list it) reads as already done, so name that cause instead.
+    let remedy = host
+        .run_settings()
+        .dropped_credentials
+        .as_ref()
+        .and_then(|dropped| dropped.for_provider(provider, &[]))
+        .map_or_else(
+            || CLAUDE_WORKER_CREDENTIAL_REMEDY.to_string(),
+            |dropped| format!("Cause: {}. {}", dropped.cause(), dropped.fix()),
+        );
     Err(DispatchError::CliInvocationPermanent(format!(
         "claude activity refused: neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY \
          reached the provider environment, so `claude` would fall back to the Claude \
-         Desktop login, which the Desktop revokes mid-run (HTTP 401). \
-         {CLAUDE_WORKER_CREDENTIAL_REMEDY}"
+         Desktop login, which the Desktop revokes mid-run (HTTP 401). {remedy}"
     )))
 }
 

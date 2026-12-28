@@ -32,8 +32,7 @@ def covered(lines, block):
 def trails_outer_doc(line):
     """True when an outer doc comment follows the last code on `line`: it documents the next item."""
     last_code = max((at for at, char in enumerate(line.code_text) if char.strip()), default=-1)
-    return any(kind == "outer_doc" and line.text.rfind(body) > last_code
-               for kind, body in line.comments)
+    return any(column > last_code for column in line.outer_doc_columns)
 
 
 def documented_below(lines, row):

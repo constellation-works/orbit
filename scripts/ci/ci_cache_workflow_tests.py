@@ -34,7 +34,8 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         self.producers = {
             name: next(step for step in job["steps"]
                        if step.get("uses", "").startswith("Swatinem/rust-cache@"))
-            for name, job in (("ci", self.jobs["ci"]), ("test-build", self.jobs["test-build"]),
+            for name, job in (("ci", self.jobs["ci"]), ("apple-target", self.jobs["apple-target"]),
+                              ("test-build", self.jobs["test-build"]),
                               ("msrv", msrv))
         }
         # Every dependency-cache step in the three workflows, producers and
@@ -46,8 +47,8 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
             for name, job in jobs.items()
             for index, step in enumerate(job.get("steps", []))
             if step.get("uses", "").startswith("Swatinem/rust-cache@")]
-        self.producer_jobs = {"ci": self.jobs["ci"], "test-build": self.jobs["test-build"],
-                              "msrv": msrv}
+        self.producer_jobs = {"ci": self.jobs["ci"], "apple-target": self.jobs["apple-target"],
+                              "test-build": self.jobs["test-build"], "msrv": msrv}
 
     def render_cache_input(self, value):
         # Execute hashFiles' documented SHA-256-of-file-digests contract for
@@ -212,7 +213,8 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
                                         "root settings outside the lock hash must start a new namespace")
 
     def test_seeders_use_producer_inputs_and_read_only_download_free_lookups(self):
-        for role, source in (("seed-check", "ci"), ("seed-build", "test-build")):
+        for role, source in (("seed-check", "ci"), ("seed-apple", "apple-target"),
+                             ("seed-build", "test-build")):
             job = self.seed["jobs"][role]
             caches = [step for step in job["steps"]
                       if step.get("uses", "").startswith("Swatinem/rust-cache@")]
@@ -286,7 +288,7 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         self.assertEqual(self.seed["permissions"], {"contents": "read"})
         self.assertIs(self.seed["concurrency"]["cancel-in-progress"], False,
                       "active seeders must finish when a pending push is replaced")
-        for role in ("seed-check", "seed-build"):
+        for role in ("seed-check", "seed-apple", "seed-build"):
             job = self.seed["jobs"][role]
             self.assertNotIn("permissions", job, "a cache writer needs no elevated token")
             self.assertEqual(job["needs"], "scope")
@@ -339,7 +341,7 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         return [json.loads(line) for line in commands.read_text().splitlines()], result
 
     def test_exact_presence_skips_compilation_and_prefix_missing_or_error_produces_each_role(self):
-        for role in ("seed-check", "seed-build"):
+        for role in ("seed-check", "seed-apple", "seed-build"):
             for hit in ("true", "false", "", "unknown"):
                 with self.subTest(role=role, cache_hit=hit):
                     commands, _ = self.run_seed_compile(role, hit)
@@ -350,15 +352,18 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
                     if role == "seed-check":
                         self.assertEqual([c["argv"] for c in commands], [
                             ["check", "--locked", "--workspace", "--lib", "--bins", "--message-format=json"],
-                            ["doc", "--locked", "--no-deps", "--workspace", "--message-format=json"],
+                            ["doc", "--locked", "--no-deps", "--workspace", "--message-format=json"]])
+                        self.assertEqual([c["wrapper"] for c in commands],
+                                         ["clippy-driver", "clippy-driver"])
+                        self.assertEqual(commands[1]["doc"], "-D warnings")
+                        self.assertTrue(all("-A__CLIPPY_HACKERY__clippy::disallowed_methods" in c["lint"]
+                                            for c in commands))
+                    elif role == "seed-apple":
+                        self.assertEqual([c["argv"] for c in commands], [
                             ["check", "--locked", "--workspace", "--lib", "--bins", "--tests",
                              "--target", "aarch64-apple-darwin"]])
-                        self.assertEqual([c["wrapper"] for c in commands],
-                                         ["clippy-driver", "clippy-driver", None])
-                        self.assertEqual(commands[1]["doc"], "-D warnings")
-                        self.assertIsNone(commands[2]["lint"])
-                        self.assertTrue(all("-A__CLIPPY_HACKERY__clippy::disallowed_methods" in c["lint"]
-                                            for c in commands[:2]))
+                        self.assertIsNone(commands[0]["wrapper"])
+                        self.assertIsNone(commands[0]["lint"])
                     else:
                         self.assertTrue(all(c["wrapper"] == "clippy-driver" for c in commands))
                         self.assertEqual([c["argv"] for c in commands], [

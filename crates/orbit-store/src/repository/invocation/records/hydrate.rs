@@ -168,6 +168,8 @@ pub(super) fn map_invocation_accounting_fact(
         derived_cost_usd,
         activity_id: row.get(9)?,
         duration_ms: u64::try_from(row.get::<_, i64>(10)?).unwrap_or(0),
+        follower_reported: false,
+        follower_machine_id: None,
     })
 }
 
@@ -270,7 +272,7 @@ fn execution_identity(
 
 /// Derived cost of one invocation. An all-zero usage is unmeasured, not free,
 /// so it gets no derived cost even when the model has a price row.
-fn derived_cost(
+pub(super) fn derived_cost(
     provider: Option<&str>,
     model: Option<&str>,
     ts: chrono::DateTime<chrono::Utc>,

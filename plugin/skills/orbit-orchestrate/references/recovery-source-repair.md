@@ -3,6 +3,7 @@
 ## Contents
 
 - [Explicit source repair of stopped owner publications](#explicit-source-repair-of-stopped-owner-publications)
+- [Repair held before `pr_open`](#repair-held-before-pr_open)
 
 ## Explicit source repair of stopped owner publications
 
@@ -149,3 +150,20 @@ candidate, not a successor to set aside
 ([source-repair recovery](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-29-source-repair-recovery.md#a-cancelled-published-source-repair)).
 Diagnose the named missing receipt or identity mismatch, then reinspect; never
 invent a checkpoint, copy another run's admission, or weaken gates.
+
+## Repair held before `pr_open`
+
+Inspection needs a held run's successful `pr_open` checkpoint, so a repair run
+held before one cannot be inspected for a new attempt. A GitHub quota hold at
+`pr_open` leaves the repair pushed and the task `in-progress`; moving the task or
+inspecting the older publisher does not get past the refusal. Once the run has
+stopped, the operator either:
+
+- reviews the PR and its required checks, merges it and runs
+  `orbit task settle-merged <task-id>` (settlement does not check the merged head
+  against the held run's validation); or
+- runs `orbit task requeue <task-id> --discard-candidate --reason '<why>'`, which
+  accepts this `in-progress` task, returns it to `backlog`, and attempts to close
+  the undelivered Orbit pull request. The next run implements fresh, without the
+  pushed repair. If the reply says `discard_closure: incomplete`, close the pull
+  request yourself.

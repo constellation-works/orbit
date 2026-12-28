@@ -71,8 +71,10 @@ its serde shapes are persisted contracts.
 `desktop/` is the Tauri shell, a separate Cargo workspace outside this graph that depends on
 no workspace crate.
 
-`orbit-exec` alone depends on the external crate `cw-sandbox`, which holds the parts of a sandbox that
-know nothing of Orbit; other crates reach confinement through `orbit-exec`. Review holds this, no guard.
+Two crates depend on the external crate `cw-sandbox`, which holds the parts of a sandbox that know
+nothing of Orbit: `orbit-exec` for confinement, which other crates reach through it, and
+`orbit-runtime` for the plugin broker's socket, server and client transport. Both pin the same exact
+version. Review holds this. A guard refuses the crate's `test-support` feature outside dev-dependencies.
 
 Edge rules the guard enforces beyond the table:
 

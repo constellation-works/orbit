@@ -7,7 +7,9 @@ pub(super) fn run_step(step: &JobV2Step, ctx: &ExecCtx<'_>) -> Result<StepOutcom
     if step_skipped_by_when(step, ctx)? {
         return Ok(skipped_step_outcome());
     }
-    run_admitted_step(step, ctx)
+    // A nested step's error need not stop the job (an `any` or `quorum` join
+    // may pass without it), so it is audited as raised, never as a run hold.
+    run_audited_step(step, ctx, false, std::convert::identity)
 }
 
 /// What a step its `when:` skipped returns: a successful no-op with a null
@@ -53,10 +55,24 @@ pub(super) fn step_skipped_by_when(
     Ok(true)
 }
 
-/// Run a step whose `when:` admitted it (or that has none).
+/// Run a top-level step whose `when:` admitted it (or that has none). Its error
+/// stops the job, so a `pr_open` quota refusal that reaches it holds the run.
 pub(super) fn run_admitted_step(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
+) -> Result<StepOutcome, DispatchError> {
+    run_audited_step(step, ctx, true, |error| {
+        execute::pr_open_quota_hold(ctx, error)
+    })
+}
+
+/// Run a step between its `StepStarted` and `StepFinished` events. `settle`
+/// types the step's error before it is audited and returned.
+fn run_audited_step(
+    step: &JobV2Step,
+    ctx: &ExecCtx<'_>,
+    settles_quota: bool,
+    settle: impl FnOnce(DispatchError) -> DispatchError,
 ) -> Result<StepOutcome, DispatchError> {
     ctx.ensure_run_not_terminal()?;
     let step_event_id = emit_job_event(
@@ -74,10 +90,11 @@ pub(super) fn run_admitted_step(
     let (result, lock_wait_ms) =
         orbit_common::fs::lock_wait::measure(|| match step.auto_task_name() {
             Some(name) => run_auto_task_step(step, name, ctx),
-            None => run_step_with_retry(step, ctx),
+            None => run_step_with_retry(step, ctx, settles_quota),
         });
 
     ctx.audit.pop_parent_lossy();
+    let result = result.map_err(settle);
     let (outcome_str, error_message) = match &result {
         Ok(StepOutcome { success: true, .. }) => ("success", None),
         Ok(StepOutcome { message, .. }) => ("failed", message.clone()),
@@ -129,6 +146,7 @@ pub(super) fn run_admitted_step(
 pub(super) fn run_step_with_retry(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
+    settles_quota: bool,
 ) -> Result<StepOutcome, DispatchError> {
     let Some(retry) = &step.retry else {
         // No retry wrapper — single attempt.
@@ -138,20 +156,34 @@ pub(super) fn run_step_with_retry(
             // case, not a bypass of it.
             Ok(outcome) => {
                 ctx.ensure_run_not_terminal()?;
-                recover_or_return_original(step, ctx, StepFailure::Outcome(outcome), 1, 1)
+                recover_or_return_original(
+                    step,
+                    ctx,
+                    StepFailure::Outcome(outcome),
+                    1,
+                    1,
+                    settles_quota,
+                )
             }
             Err(err) if err.is_non_retryable() => {
                 emit_denied_if_applicable(&err, &step.id, &ctx.audit, ctx.task_id());
                 if err.allows_recovery() {
                     ctx.ensure_run_not_terminal()?;
-                    recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1)
+                    recover_or_return_original(
+                        step,
+                        ctx,
+                        StepFailure::Error(err),
+                        1,
+                        1,
+                        settles_quota,
+                    )
                 } else {
                     Err(err)
                 }
             }
             Err(err) => {
                 ctx.ensure_run_not_terminal()?;
-                recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1)
+                recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1, settles_quota)
             }
         };
     };
@@ -197,6 +229,7 @@ pub(super) fn run_step_with_retry(
                         StepFailure::Outcome(outcome),
                         attempt + 1,
                         max_attempts,
+                        settles_quota,
                     );
                 }
                 // Treat a "not-success-but-no-error" outcome as retryable:
@@ -217,6 +250,7 @@ pub(super) fn run_step_with_retry(
                         StepFailure::Error(err),
                         attempt + 1,
                         max_attempts,
+                        settles_quota,
                     )
                 } else {
                     Err(err)
@@ -259,7 +293,14 @@ pub(super) fn run_step_with_retry(
         })),
     };
     ctx.ensure_run_not_terminal()?;
-    recover_or_return_original(step, ctx, failure, max_attempts, max_attempts)
+    recover_or_return_original(
+        step,
+        ctx,
+        failure,
+        max_attempts,
+        max_attempts,
+        settles_quota,
+    )
 }
 
 pub(super) fn step_fs_profile(step: &JobV2Step) -> Option<&str> {

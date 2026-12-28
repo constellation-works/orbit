@@ -37,6 +37,7 @@ orbit run show <run-id>
 |---|---|
 | A reservation was saved, but no run was admitted, because the plan was empty or a placeholder. | [A source-repair reservation stranded before run admission](#a-source-repair-reservation-stranded-before-run-admission) |
 | A published delivery or repair run was cancelled, superseded, or held for its footprint. | [A cancelled published source repair](#a-cancelled-published-source-repair) |
+| An explicit source repair held before its `pr_open` step succeeded, for example on GitHub quota. Inspection refuses it. | [An explicit source repair held before `pr_open` succeeded](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded) |
 | A repair attempt already linked to the published head stopped before it changed anything, for example because its crew could not start. | [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head) |
 
 ## A source-repair reservation stranded before run admission
@@ -134,6 +135,8 @@ If the task now names a newer replacement, inspection records the stopped succes
 ### A published repair cancelled after it published a new head
 
 If a repair publishes a new head on the original PR and is then cancelled while its task is still in review, inspect the cancelled repair run with the command above, using its `id`. Then submit the fresh binding with a new `request_key` and a diagnosis of the remaining work. This authorizes another attempt.
+
+Inspection needs the cancelled run's successful `pr_open` checkpoint. A cancelled repair run that pushed without one is refused with `source lacks pr_open evidence`.
 
 Requests for an already reserved published head are refused. Cancelled attempts keep their charge against the shared per-PR repair budget.
 

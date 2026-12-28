@@ -10,3 +10,7 @@
 *.sig binary
 *.woff2 binary
 *.whl binary
+*.wasm binary
+
+# Preserve the upstream parser bundle byte for byte.
+scripts/rust-style/source_style/vendor/web-tree-sitter.cjs -text whitespace=-blank-at-eol

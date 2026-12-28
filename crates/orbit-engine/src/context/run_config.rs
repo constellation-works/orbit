@@ -6,6 +6,7 @@
 //! [`crate::HostEnvironment`].
 
 use orbit_common::OrbitError;
+use orbit_common::security::child_env::DroppedPassCredentials;
 use orbit_types::workflow::{CompletionHoldRule, EvidenceHostOs};
 use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::BTreeMap;
@@ -52,6 +53,10 @@ pub struct RunSettings {
     /// Whether a Claude activity must be launched with its own worker
     /// credential rather than the shared Claude Desktop login.
     pub requires_claude_worker_credential: bool,
+    /// The provider credentials the global `execution.env.pass` lists and the
+    /// workspace's config file drops, so an authentication failure can name
+    /// that cause.
+    pub dropped_credentials: Option<DroppedPassCredentials>,
     /// Workspace output bindings (`workflow.validation_env.build_output_env`)
     /// for cache identity, without probing a login shell.
     pub validation_build_output_env: Vec<String>,
@@ -132,6 +137,7 @@ impl Default for RunSettings {
             agent_stall_window: Some(Duration::from_secs(AGENT_STALL_MINUTES * 60)),
             activity_wall_clock_timeouts: BTreeMap::new(),
             requires_claude_worker_credential: false,
+            dropped_credentials: None,
             validation_build_output_env: Vec::new(),
             orbit_registry_root: None,
             orbit_workspace_selector: None,

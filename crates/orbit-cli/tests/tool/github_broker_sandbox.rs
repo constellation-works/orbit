@@ -68,6 +68,7 @@ fn github_reads_from_a_confined_worker_run_on_the_host() {
         .prefix("ogb")
         .tempdir_in("/var/tmp")
         .expect("short sandbox-visible fixture root");
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let bin = root.path().join("bin");
     fs::create_dir_all(&bin).expect("bin");
     let gh = bin.join("gh");

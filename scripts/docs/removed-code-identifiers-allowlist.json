@@ -2253,5 +2253,20 @@
     "identifier": "write_file",
     "doc": "docs/design/auditability/2_design.md",
     "reason": "A provider's edit tool, unrelated to the Landlock grant constructor removed here."
+  },
+  {
+    "identifier": "Finish",
+    "doc": "docs/design-patterns/test_strategy.md",
+    "reason": "Names CI steps such as Finish toolchain install, not the removed private broker type."
+  },
+  {
+    "identifier": "Finish",
+    "doc": "docs/development/hosted-ci.md",
+    "reason": "Names CI steps such as Finish toolchain install, not the removed private broker type."
+  },
+  {
+    "identifier": "Name",
+    "doc": "docs/design/architecture-restructure/specs/task-run-layout.md",
+    "reason": "A placeholder for any item in a path such as super::Name, not the removed private broker type."
   }
 ]

@@ -28,7 +28,7 @@ fn mcp_toolsets_load_with_logs(roots: &ConfigRoots) -> (ResolvedConfig, String) 
 }
 
 #[test]
-fn retired_agent_invoke_toolset_is_ignored_with_a_warning() {
+fn mcp_toolsets_retired_agent_invoke_toolset_is_ignored_with_a_warning() {
     let global = tempfile::tempdir().expect("global directory");
     let workspace = tempfile::tempdir().expect("workspace directory");
     let roots = ConfigRoots::new(global.path(), workspace.path());
@@ -55,7 +55,7 @@ fn retired_agent_invoke_toolset_is_ignored_with_a_warning() {
 }
 
 #[test]
-fn retired_agent_invoke_direct_parse_names_the_removal() {
+fn mcp_toolsets_retired_agent_invoke_direct_parse_names_the_removal() {
     let error = "agent-invoke"
         .parse::<orbit_types::tool::McpToolset>()
         .expect_err("a direct parse names the removal instead of unknown toolset");
@@ -67,7 +67,7 @@ fn retired_agent_invoke_direct_parse_names_the_removal() {
 }
 
 #[test]
-fn retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
+fn mcp_toolsets_retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
     let global = tempfile::tempdir().expect("global directory");
     let workspace = tempfile::tempdir().expect("workspace directory");
     let roots = ConfigRoots::new(global.path(), workspace.path());

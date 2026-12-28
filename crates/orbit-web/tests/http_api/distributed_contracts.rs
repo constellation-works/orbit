@@ -63,6 +63,7 @@ pub(super) fn owner_state_with_claims(
             late_leaf_effort: None,
             late_leaf_model: None,
             leaf_observation: None,
+            leaf_invocations: None,
         };
         let claim_json = serde_json::to_string(&claim).expect("serialize claim fixture");
         let inspection_json =

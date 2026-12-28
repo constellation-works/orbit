@@ -44,6 +44,10 @@ env:
   # [ORB-11390] The protected SSH process-metadata regression may self-skip in
   # restricted local/agent sandboxes, but ubuntu-latest must exercise it.
   ORBIT_REQUIRE_PROTECTED_SSH_REGRESSION: "1"
+  # [ORB-42747] The SQLite permissive-umask test checks POSIX default ACLs on
+  # its temporary filesystem. Here a filesystem without them fails the check
+  # instead of skipping it (STD-04 §R8).
+  ORBIT_REQUIRE_POSIX_ACL: "1"
   NEXTEST_VERSION: 0.9.136
   # Parallel nextest jobs: the partition guard, each shard's partition and the
   # Check job's wait read this value; the literal "Test shard k/N" jobs must
@@ -299,10 +303,11 @@ jobs:
   # the affected and always-run crates' tests (ALWAYS_RUN in
   # scripts/ci/ci-test-affected.py). [ORB-20394] "CI guardrails" runs the
   # repository guards and self-tests on its own runner beside the build. "Check
-  # / Clippy / Test" runs formatting, production Clippy, documentation, an
-  # Apple-target type-check and the supply-chain gate, then waits for the
-  # build, every shard and both guardrails jobs. It is the job the 400-second
-  # budget measures. The type-check does not add a job or a required check.
+  # / Clippy / Test" runs formatting, production Clippy, documentation and the
+  # supply-chain gate, then waits for the build, every shard, both guardrails
+  # jobs and "Apple target check", which type-checks the macOS code on its own
+  # runner. It is the job the 400-second budget measures. The type-check adds
+  # a job but no required check: Check's wait carries its result.
   ci:
     needs: [pr-state, scope]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
@@ -328,7 +333,8 @@ jobs:
       # after tool cleanup, 99 GiB after cache restore/build/tests. Admit
       # only with 32 GiB free (>2x that 13 GiB growth plus reserve); retain
       # cleanup for smaller images and fail if it cannot reach the minimum.
-      - name: Admit runner disk space
+      - &admit-disk
+        name: Admit runner disk space
         run: |
           set -euo pipefail
           started=$SECONDS
@@ -389,7 +395,6 @@ jobs:
         with:
           toolchain: "1.98.1"
           components: rustfmt, clippy
-          targets: aarch64-apple-darwin
 
       # Every dependency-cache producer and seeder takes its prefix from this
       # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
@@ -402,9 +407,7 @@ jobs:
       # references before saving, so the archive stays far below the 10 GB
       # repo cap instead of evicting every other entry; `shared-key` names the
       # toolchain rather than the job. The Check job checks and documents
-      # dependencies the test build never compiles, including the
-      # aarch64-apple-darwin units of the Apple-target type-check, so it
-      # keeps its own entry.
+      # dependencies the test build never compiles, so it keeps its own entry.
       # Dependencies stay valid when a test fails, so save on failure too.
       # Pull requests restore only; pushes to main and agent-main save.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -440,7 +443,8 @@ jobs:
         with:
           path: .tool-cache/cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ env.CARGO_DENY_LINUX_SHA256 }}/archive
           key: orbit-tool-cargo-deny-${{ runner.os }}-linux-x86_64-${{ env.CARGO_DENY_VERSION }}-${{ env.CARGO_DENY_LINUX_SHA256 }}
-      - name: Report build inputs
+      - &report-build-inputs
+        name: Report build inputs
         env:
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
         run: |
@@ -450,14 +454,24 @@ jobs:
           df -Pk /
           du -sk target "${CARGO_HOME:-$HOME/.cargo}/registry" 2>/dev/null || true
 
-      - name: Run format, Clippy, documentation, Apple-target type-check and supply-chain checks
+      # The "Apple target check" job runs the Apple-target type-check beside
+      # this step. A head cut before that split has no --checks-core, so its
+      # --checks runs the type-check here instead.
+      - name: Run format, Clippy, documentation and supply-chain checks
         run: |
           set -euo pipefail
+          script="$(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh)"
+          mode=--checks-core
+          if ! grep -qF -- '--checks-core' "$script"; then
+            mode=--checks
+            rustup target add aarch64-apple-darwin
+          fi
           TIMEFORMAT='checks_seconds=%R'
-          time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --checks
+          time "$script" "$mode"
 
       # The Check job finishes only after the test build, every shard, the
-      # partition jobs and the CI guardrails job, so its elapsed time is
+      # partition jobs, both guardrails jobs and the Apple target check, so its
+      # elapsed time is
       # the whole gate's wall time (the 400-second p90 budget in
       # docs/design-patterns/test_strategy.md) and
       # its conclusion is the gate's result. A failed or skipped test job
@@ -562,7 +576,8 @@ jobs:
                            "--job", "Test partition 10", "--job", "Test partition 11",
                            "--job", "Test partition 12", "--job", "Test partition 13",
                            "--job", "CI guardrails",
-                           "--job", "CI QA guardrails"]
+                           "--job", "CI QA guardrails",
+                           "--job", "Apple target check"]
               exec(compile(producer_bytes, producer, "exec"),
                    {"__name__": "__main__", "__file__": producer,
                     "__package__": "", "__spec__": None, "__cached__": None,
@@ -854,6 +869,79 @@ jobs:
           set -euo pipefail
           TIMEFORMAT='qa_guardrails_seconds=%R'
           time $(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh) --guards-qa
+
+      # CI runners report bounded provenance only. The host-owned
+      # `ci_failure_sweep_pipeline` queries GitHub and is the sole authority
+      # that may create durable Orbit remediation tasks. [ORB-11383]
+      - *report-ci-failure
+
+  # The Apple-target type-check (ci-guardrails.sh --checks-apple) took a median
+  # 128 s behind Clippy and rustdoc on the Check runner and shares no Cargo unit
+  # with them. Its own runner lets them overlap without contending for the same
+  # four CPUs. Check awaits this job, so a macOS-only compile error still fails
+  # the required check. This adds one runner per full or affected run.
+  apple-target:
+    needs: [pr-state, scope]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
+    name: Apple target check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # rust-cache restores every dependency and no sccache is installed here,
+      # so the repository's rustc wrapper execs rustc directly.
+      ORBIT_COMPILER_CACHE: "0"
+    steps:
+      - *admit-disk
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The same commit the Check job tests (see its checkout).
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+
+      - *workflow-ci
+      - *workflow-ci-clean
+      - *workflow-ci-retry
+      - *workflow-ci-final-clean
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
+        with:
+          toolchain: "1.98.1"
+          targets: aarch64-apple-darwin
+
+      # Every dependency-cache producer and seeder takes its prefix from this
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
+      - name: Derive Rust dependency cache identity
+        id: rust-dependency-key
+        run: python3 .orbit/tmp/workflow-ci/scripts/ci/ci-rust-dependency-cache-key.py --manifest Cargo.toml
+
+      # The aarch64-apple-darwin dependency units, and the host build scripts
+      # and proc macros they need, keep their own entry: no other job
+      # compiles them. ci-cache-seed.yml seeds it when a push skips this job.
+      # Pull requests restore only; pushes to main and agent-main save.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust-cache
+        with:
+          prefix-key: ${{ steps.rust-dependency-key.outputs.prefix-key }}
+          shared-key: rust-1.98.1-apple
+          cache-on-failure: true
+          save-if: ${{ github.event_name == 'push' }}
+
+      - *report-build-inputs
+
+      # A head cut before the split has no --checks-apple. Its Check job then
+      # runs --checks, which includes this type-check, so nothing is skipped.
+      - name: Run the Apple-target type-check
+        run: |
+          set -euo pipefail
+          script="$(test -f scripts/ci/ci-guardrails.sh && echo ./scripts/ci/ci-guardrails.sh || echo ./scripts/ci-guardrails.sh)"
+          if ! grep -qF -- '--checks-core' "$script"; then
+            echo "This head predates --checks-apple; Check / Clippy / Test runs the type-check"
+            exit 0
+          fi
+          TIMEFORMAT='apple_target_seconds=%R'
+          time "$script" --checks-apple
 
       # CI runners report bounded provenance only. The host-owned
       # `ci_failure_sweep_pipeline` queries GitHub and is the sole authority

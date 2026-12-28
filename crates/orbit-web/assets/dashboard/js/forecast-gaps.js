@@ -114,10 +114,10 @@ function coverageItems() {
     ...reviewItems,
     ...unreadableItems,
     ["uncovered_model", "Uncovered model", coverage.uncovered_model, "No sampled delivery has every run priced, so tokens are not forecast for these tasks."],
-    ["uncosted", "Uncosted", coverage.uncosted, "No sampled delivery has every run's provider cost, so cost is not forecast for these tasks."],
+    ["uncosted", "Uncosted", coverage.uncosted, "No sampled delivery has provider or derived cost for every run, so cost is not forecast for these tasks."],
     ...(["thin_tokens", "thin_cost"].some((key) => Object.prototype.hasOwnProperty.call(coverage, key)) ? [
       ["thin_tokens", "Thin token support", coverage.thin_tokens, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} measured token samples in the sampled pool: the token range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
-      ["thin_cost", "Thin cost support", coverage.thin_cost, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} measured provider-cost samples in the sampled pool: the cost range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
+      ["thin_cost", "Thin cost support", coverage.thin_cost, `Some but fewer than ${forecastView.payload.inputs?.min_metric_samples ?? min} provider or derived cost samples in the sampled pool: the cost range rests on very few measured deliveries (one sample gives the same p50 and p90). Counted separately from the time-sample count.`],
     ] : []),
     ["no_history", "No history", coverage.no_history, "Nothing to sample at all."],
     ["dependency_unforecastable", "Unforecastable dependency", coverage.dependency_unforecastable, "Depends on work the drain will not start (in review, blocked, someday, unapproved, elsewhere or missing), sits behind such work, or is on a dependency cycle. Left out of the full totals."],
@@ -131,7 +131,7 @@ function coverageItems() {
     ["phase_age_unknown", "Unknown elapsed time", coverage.phase_age_unknown, "Running or blocked, but the history does not say since when: treated as just started."],
     ...resourceItems,
     ["arrivals_missing_tokens", "Arrival history: missing tokens", arrivals.missing_tokens, "Deliveries missing normalized tokens across the full history lookback."],
-    ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing provider cost across the full history lookback."],
+    ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing both provider cost and derived cost across the full history lookback. Derived cost uses model pricing when provider cost is unavailable."],
   ];
 }
 
@@ -376,6 +376,14 @@ function alignSplitGapColumns(container) {
     const rows = [...section.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
     return title && rows.length ? [{ section, title, rows }] : [];
   });
+  // Capture the multicol placement before changing any grid styles. A group
+  // that did not cross the break stays whole in its original column.
+  const firstColumn = Math.min(...groups.flatMap((group) => group.rows.map((row) => row.getBoundingClientRect().left)));
+  for (const group of groups) {
+    const positions = group.rows.map((row) => row.getBoundingClientRect().left);
+    group.split = Math.max(...positions) - Math.min(...positions) > 8;
+    group.column = positions[0] - firstColumn > 8 ? 2 : 1;
+  }
   let gridRow = 1;
   groups.forEach((group, index) => {
     if (index > 0) {
@@ -385,6 +393,12 @@ function alignSplitGapColumns(container) {
       band.style.gridRow = String(gridRow);
       container.append(band);
       gridRow += 1;
+    }
+    if (!group.split) {
+      placeGapCell(group.title, group.column, gridRow);
+      group.rows.forEach((row, i) => placeGapCell(row, group.column, gridRow + 1 + i));
+      gridRow += 1 + group.rows.length;
+      return;
     }
     // Column-major within the group: the first half down the left column,
     // the rest down the right. An odd last cell stays empty so the next

@@ -398,12 +398,14 @@ fn the_forecast_scales_running_deliveries_by_survival_and_adds_reservations() {
         &[&[2.75, 1.25, 1.25][..], &tail].concat(),
         "cpu before the reservation",
     );
-    // x alone is its p90 memory, 4 GiB at minutes 1 to 3, scaled by 1, 1/2,
-    // 1/2, whatever its spread; y holds 0.5 GiB.
+    // x's profile minutes 1 to 3 are mean 3, 4, 4 GiB with spread 1, 0, 0 GiB
+    // and p90 4 GiB, scaled by survival 1, 1/2, 1/2. The tail is mean plus
+    // 2.6 spreads, floored by the largest p90; at 1/2 survival the spread is
+    // the Bernoulli term alone. y holds 0.5 GiB.
     let memory: Vec<f64> = before.memory.minutes.iter().map(|b| b / GIB_F).collect();
     assert_series(
         &memory,
-        &[&[4.5, 2.5, 2.5][..], &[0.5; H - 2]].concat(),
+        &[&[6.1, 7.7, 7.7][..], &[0.5; H - 2]].concat(),
         "memory GiB before the reservation",
     );
 
@@ -422,15 +424,17 @@ fn the_forecast_scales_running_deliveries_by_survival_and_adds_reservations() {
     );
     assert_eq!(forecast.cpu.peak.minute, 1);
     assert!((forecast.cpu.peak.value - 4.25).abs() < 1e-6);
-    // The reservation's 1 then 2 GiB join x's: the quantile of two deliveries
-    // this far apart reaches the sum of their p90s, its ceiling.
+    // The reservation's 1 then 2 GiB join x's. Means sum to 4 GiB at minute 0
+    // with x's spread of 1 GiB: 4 + 2.6 exceeds the 4 GiB largest p90. At
+    // minute 1 the summed variance is x's 4 GiB² (half survival), so the tail
+    // is 4 + 2.6 · 2 GiB, above the sum of their p90s (4 GiB).
     let memory: Vec<f64> = forecast.memory.minutes.iter().map(|b| b / GIB_F).collect();
     assert_series(
         &memory,
-        &[&[5.5, 4.5, 2.5][..], &[0.5; H - 2]].concat(),
+        &[&[7.1, 9.7, 7.7][..], &[0.5; H - 2]].concat(),
         "memory GiB",
     );
-    assert_eq!(forecast.memory.peak.minute, 0);
+    assert_eq!(forecast.memory.peak.minute, 1);
 }
 
 /// A live leaf of another workspace on the same `orbit.db` is part of the
@@ -773,6 +777,55 @@ fn a_task_holds_one_reservation_priced_at_its_age() {
     );
 }
 
+/// Pending alternatives retain their distributions until each fit decision.
+fn pending_pull_uses_the_worst_memory_alternative_without_summing() {
+    let fixture = Fixture::new();
+    fixture.finished_delivery("constant", "constant", &[1.0], &[8 * GIB]);
+    for i in 0..20 {
+        let memory = if i == 19 { 26 * GIB } else { 4 * GIB };
+        fixture.finished_delivery(&format!("variable-{i}"), "variable", &[2.0], &[memory]);
+    }
+    fixture.finished_delivery("large", "candidate-large", &[0.0], &[9 * GIB]);
+    fixture.finished_delivery("small", "candidate-small", &[0.0], &[5 * GIB]);
+    fixture.write_proc(10_000, 90_000, 0);
+    let now = Utc::now();
+    fixture
+        .runtime
+        .host()
+        .admit_against_forecast_at(now, |_| {
+            Ok(ForecastDecision {
+                outcome: (),
+                admitted: vec![
+                    fixture.request("pending:memory", "constant"),
+                    fixture.request("pending:memory", "variable"),
+                ],
+            })
+        })
+        .unwrap();
+    let forecast = fixture.forecast_at(now);
+    assert_eq!(forecast.cpu.minutes[0], 2.0);
+    assert!(forecast.memory.minutes[0] > 17.0 * GIB_F);
+    let candidate = |complexity: &str| {
+        forecast
+            .profiles
+            .lookup(&ProfileLookup::new(
+                fixture.workspace.clone(),
+                "change",
+                Some(complexity.to_string()),
+                false,
+            ))
+            .profile
+            .unwrap()
+    };
+    let gap = forecast.gap(100, 75).unwrap();
+    let miss = gap.fit(&candidate("candidate-large")).unwrap_err();
+    assert_eq!(
+        miss.resource,
+        orbit_core::runtime::host_resource::forecast::GapResource::Memory
+    );
+    assert!(gap.fit(&candidate("candidate-small")).unwrap().is_none());
+}
+
 /// A reservation stops counting once a delivery run naming its task is
 /// created in its workspace after it, or five minutes after it was written.
 fn a_reservation_ends_when_its_run_exists_or_after_five_minutes() {
@@ -1059,6 +1112,7 @@ crate::scenario_table!(
     a_delivery_without_a_minute_is_counted_once,
     the_baseline_never_subtracts_more_than_the_runs_used,
     a_task_holds_one_reservation_priced_at_its_age,
+    pending_pull_uses_the_worst_memory_alternative_without_summing,
     a_reservation_ends_when_its_run_exists_or_after_five_minutes,
     every_call_reads_running_reservations_and_baseline_fresh
 );

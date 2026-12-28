@@ -26,6 +26,7 @@ use crate::external_merge_fixture;
 use close_skip_evidence::{
     an_empty_policy_holds_settlement_on_every_reported_check,
     an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
+    an_unfinished_source_read_records_no_refusal_and_settles_later,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,
     existing_review_candidate_decision_hold_and_owed_check_gates_stay_enforced,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
@@ -697,6 +698,7 @@ crate::scenario_table!(
     a_base_moved_before_the_operator_merge_leaves_it_retryable,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
     scribe_1337_settles_once_across_authenticated_close_only_skips,
+    an_unfinished_source_read_records_no_refusal_and_settles_later,
     scribe_1343_stays_held_without_macos_proof_and_deduplicates_sweeps,
     scribe_1359_settles_across_close_skips_stamped_completed_before_started,
     close_skip_recovery_fails_closed_on_invalid_timelines_identities_and_reruns,

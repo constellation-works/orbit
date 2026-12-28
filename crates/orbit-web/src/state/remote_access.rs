@@ -132,16 +132,6 @@ impl RemoteAccess {
         self.bound.get().map(|(_, at)| *at)
     }
 
-    fn activity(&self) -> std::sync::MutexGuard<'_, Activity> {
-        self.activity.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn tailscale_cache(&self) -> std::sync::MutexGuard<'_, TailscaleCache> {
-        self.tailscale
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Count one admitted trusted-host request from `device` as `login`.
     pub(crate) fn record_admitted(&self, device: Option<IpAddr>, login: &str) {
         self.record_admitted_at(device, login, Utc::now());
@@ -165,10 +155,18 @@ impl RemoteAccess {
         device: Option<IpAddr>,
         login: &str,
     ) -> Option<StreamGuard> {
+        self.open_stream_at(device, login, Utc::now())
+    }
+
+    /// [`Self::open_stream`] as of `now`.
+    pub(crate) fn open_stream_at(
+        self: &Arc<Self>,
+        device: Option<IpAddr>,
+        login: &str,
+        now: DateTime<Utc>,
+    ) -> Option<StreamGuard> {
         let key = device_key(device);
-        let generation = self
-            .activity()
-            .open_stream(key.clone(), login, Utc::now())?;
+        let generation = self.activity().open_stream(key.clone(), login, now)?;
         Some(StreamGuard {
             access: Arc::clone(self),
             device: key,
@@ -303,6 +301,16 @@ impl RemoteAccess {
         }
         Some(reading.clone())
     }
+
+    fn activity(&self) -> std::sync::MutexGuard<'_, Activity> {
+        self.activity.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tailscale_cache(&self) -> std::sync::MutexGuard<'_, TailscaleCache> {
+        self.tailscale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// One `tailscale` CLI reading: its JSON output, or why there is none.
@@ -377,6 +385,7 @@ impl Activity {
             Device {
                 generation: *next_generation,
                 login: login.to_string(),
+                login_at: None,
                 open_streams: 0,
                 requests: VecDeque::new(),
                 last_seen: now,
@@ -389,12 +398,13 @@ impl Activity {
         let Some(device) = self.ensure_device(key, login, now) else {
             return;
         };
-        // A late older observation is counted, but the row keeps describing
-        // the latest one.
-        if now >= device.last_seen {
+        // A late older admission is counted, while login tracks the newest
+        // admission even if a stream advanced last_seen first.
+        if device.login_at.is_none_or(|at| now >= at) {
             login.clone_into(&mut device.login);
-            device.last_seen = now;
+            device.login_at = Some(now);
         }
+        device.last_seen = device.last_seen.max(now);
         bump(&mut device.requests, REQUEST_WINDOW, now.timestamp());
     }
 
@@ -514,6 +524,8 @@ impl Activity {
 struct Device {
     generation: u64,
     login: String,
+    /// Timestamp of the latest admitted request that set `login`, if any.
+    login_at: Option<DateTime<Utc>>,
     open_streams: u32,
     /// (second since epoch, requests) over [`REQUEST_WINDOW`].
     requests: VecDeque<(i64, u64)>,

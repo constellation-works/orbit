@@ -306,7 +306,7 @@ call comes from it.
 
 | Binding | How Orbit knows the caller | Exists | Strength |
 |---|---|---|---|
-| A resident cycle | The authenticated broker ([ORB-26169]) socket checks kernel peer credentials against the sandbox the host started (`host/plugin/broker/peer.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
+| A resident cycle | The authenticated broker ([ORB-26169]) socket checks kernel peer credentials against the sandbox the host started (`cw_sandbox::broker`, anchored in `host/plugin/broker/mod.rs`); the run id comes from the host's dispatch record, never from the request | Yes | The caller cannot claim it by setting a value |
 | An MCP session | A session id the server process mints at start and keeps in memory; capabilities fixed by the server's start flags; the client's own name recorded as a claim (`crates/orbit-mcp/src/adapter/`) | Yes | Whoever starts the server chooses its flags. No stored session record exists |
 | The operator override | One environment variable | Yes | An accident guard by its own description, not a boundary |
 

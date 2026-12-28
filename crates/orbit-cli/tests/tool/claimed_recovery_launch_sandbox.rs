@@ -261,6 +261,7 @@ fn claimed_recovery_friction_reaches_the_owner_from_each_real_launch() {
         .prefix("orl")
         .tempdir_in("/var/tmp")
         .expect("sandbox-visible fixture root");
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let base = root.path().canonicalize().expect("resolve fixture root");
     let mut child = Command::new(std::env::current_exe().expect("test binary"));
     orbit_common::test_env::clear_inherited_authority(|name| {

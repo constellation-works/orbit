@@ -722,6 +722,7 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         .prefix("obk")
         .tempdir_in("/tmp")
         .unwrap();
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let runtime = runtime_at(root.path());
     let cwd = std::env::current_dir().unwrap();
     let sibling = add_task(&runtime, "Sibling task");
@@ -887,6 +888,7 @@ pub(super) fn resident_cycle_closes_its_mandates_notices_only() {
         .prefix("obk")
         .tempdir_in("/tmp")
         .unwrap();
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let runtime = runtime_at(root.path());
     let cwd = std::env::current_dir().unwrap();
     let watched = add_task(&runtime, "Watched task");
