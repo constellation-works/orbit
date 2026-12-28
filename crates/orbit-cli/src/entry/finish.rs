@@ -180,14 +180,11 @@ pub(super) fn report_error(
             eprintln!("List valid keys with `orbit config keys`.");
         }
         orbit_common::OrbitError::InvalidInputDiagnostic {
-            message,
+            unknown_crew: Some(name),
             did_you_mean,
             ..
-        } if message.starts_with("crew '")
-            && message.ends_with("' is not defined in [crews.*]") =>
-        {
+        } => {
             eprintln!("error: {error}");
-            let name = &message[6..message.len() - "' is not defined in [crews.*]".len()];
             let closest = did_you_mean
                 .iter()
                 .map(|candidate| {
@@ -208,13 +205,6 @@ pub(super) fn report_error(
             {
                 eprintln!("Did you mean '{candidate}'?");
             }
-            eprintln!("List defined crews with `orbit config show`.");
-        }
-        orbit_common::OrbitError::InvalidInput(message)
-            if message.starts_with("crew '")
-                && message.ends_with("' is not defined in [crews.*]") =>
-        {
-            eprintln!("error: {error}");
             eprintln!("List defined crews with `orbit config show`.");
         }
         orbit_common::OrbitError::DecisionRefused { code, message }

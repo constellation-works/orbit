@@ -802,6 +802,12 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
         vec!["run", "auto", "--allow-crew", "opsu"],
         vec!["run", "ship", &task, "--allow-crew", "opsu"],
         vec!["config", "set", "workflow.default_crew", "opsu"],
+        vec![
+            "config",
+            "set",
+            "workflow.low_complexity_crews",
+            "[\"opsu\"]",
+        ],
     ];
     for args in cases {
         let output = fixture.orbit().args(&args).output().expect("run command");
@@ -812,6 +818,10 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
             "{args:?}: {stderr}"
         );
         assert!(stderr.contains("orbit config show"), "{args:?}: {stderr}");
+        if args.contains(&"workflow.low_complexity_crews") {
+            assert!(stderr.contains("workflow.low_complexity_crews"), "{stderr}");
+            assert!(stderr.contains("opsu"), "{stderr}");
+        }
         let output = fixture
             .orbit()
             .args(&args)
