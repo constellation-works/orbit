@@ -279,8 +279,30 @@ pub(in crate::app::task) fn update(
         && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)
     {
         let id = required_string(input, &["id"], "id")?;
+        let snapshot = if accept_shortfall.is_none() {
+            Some(task::get_task(runtime.stored(), &id)?)
+        } else {
+            None
+        };
+        let landing = if accept_shortfall.is_none() {
+            Some(task::what_landed::observe_for_done(
+                runtime,
+                &id,
+                Some(TaskStatus::Done),
+            )?)
+        } else {
+            None
+        };
         return task::with_task_write_locked(runtime.stored(), &id, || {
             let current = task::get_task(runtime.stored(), &id)?;
+            if snapshot
+                .as_ref()
+                .is_some_and(|observed| observed != &current)
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "task {id} changed while landing was observed; try again"
+                )));
+            }
             let landed_commit = |task_id: &str| TaskResident(runtime).landed_task_commit(task_id);
             let Some(record) = ticket.task_done_audit(
                 runtime.stored(),
@@ -289,7 +311,7 @@ pub(in crate::app::task) fn update(
                 &landed_commit,
             )?
             else {
-                return update_tool_task(runtime, caller, input, operator);
+                return update_without_repilot(runtime, caller, input, operator, landing);
             };
             // The locked audit admitted the acceptance: the update records it
             // beside its comment.
@@ -401,7 +423,7 @@ fn update_tool_task(
     operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
     if !optional_bool_alias(input, &["repilot"])?.unwrap_or(false) {
-        return update_without_repilot(runtime, caller, input, operator);
+        return update_without_repilot(runtime, caller, input, operator, None);
     }
     runtime
         .stored()
@@ -461,7 +483,7 @@ fn update_tool_task(
             let caller = caller
                 .take()
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
-            let written = update_without_repilot(runtime, caller, input, operator)?;
+            let written = update_without_repilot(runtime, caller, input, operator, None)?;
             if !defer_to_next_pass {
                 job.request_explicit_task_pilot(&id, None, trigger.clone(), Default::default())
                     .map_err(|error| {
@@ -496,10 +518,19 @@ fn update_without_repilot(
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
+    observed_landing: Option<Option<task::what_landed::TaskLanding>>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let manual_delivery = manual_delivery_bind(runtime, caller.session_context, input)?;
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
-        return cli_update(runtime, caller, input, options, manual_delivery, operator);
+        return cli_update(
+            runtime,
+            caller,
+            input,
+            options,
+            manual_delivery,
+            operator,
+            observed_landing,
+        );
     }
     let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
@@ -538,6 +569,7 @@ fn update_without_repilot(
             reject_fields_for_approval_transition(input)?;
         }
         if starts_work(current.status, target, input, operator)? {
+            reject_lands_nothing_for_start(input)?;
             if manual_delivery.is_some() {
                 return Err(OrbitError::InvalidInput(format!(
                     "task '{id}' cannot link a manually opened pull request in the write that \
@@ -585,8 +617,12 @@ fn update_without_repilot(
         model,
         operator,
     };
-    let written =
-        task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?;
+    let written = match observed_landing {
+        Some(landing) => task::screened::update_task_screened_for_tool_observed(
+            runtime, &id, params, &screen, identity, note, landing,
+        )?,
+        None => task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?,
+    };
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
@@ -601,6 +637,7 @@ fn cli_update(
     options: &Value,
     manual_delivery: Option<task::ManualDeliveryBind>,
     operator: bool,
+    observed_landing: Option<Option<task::what_landed::TaskLanding>>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let ToolCaller {
         agent,
@@ -643,7 +680,7 @@ fn cli_update(
             ..Default::default()
         },
     )?;
-    let written = task::update_task_screened_with_note(
+    let written = task::screened::update_task_screened_with_note_observed(
         runtime,
         &id,
         assembled.params,
@@ -655,7 +692,7 @@ fn cli_update(
         ),
         assembled.authority,
         identity,
-        note,
+        (note, observed_landing),
     )?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
@@ -773,4 +810,14 @@ fn reject_fields_for_approval_transition(input: &Value) -> Result<(), OrbitError
         "status 'backlog' on a proposed task runs the guarded approval transition and cannot be combined with field edits: {}",
         extras.join(", ")
     )))
+}
+
+fn reject_lands_nothing_for_start(input: &Value) -> Result<(), OrbitError> {
+    if update_object_fields(input)?.contains_key("lands_nothing") {
+        return Err(OrbitError::InvalidInput(
+            "`lands_nothing` is only valid when closing a task in review as done; remove it from a start request"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }

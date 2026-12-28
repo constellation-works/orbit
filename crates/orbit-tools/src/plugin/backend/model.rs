@@ -349,6 +349,8 @@ pub struct PluginBackendSpec {
     pub followed_programs: BTreeMap<String, PathBuf>,
     /// The host store for installed plugins that follow an executable link.
     pub program_grant_store: ProgramGrantStore,
+    /// Compares an installed plugin's folder with its grant before each call.
+    pub file_guard: PluginFileGuardRef,
     /// The effective `[plugins.<ns>]` section. One resolution serves the
     /// backend's own view of its configuration — `context.config` on both
     /// dispatch surfaces — and the manifest's `{{config.<key>}}` templates,

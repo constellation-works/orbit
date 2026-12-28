@@ -122,7 +122,7 @@ pub fn remove_plugin(
     // 0, emit `PluginDisabled`, and then fail in `record_authorization` before
     // the row can be deleted, and no valid namespace directory exists to unlink.
     if is_valid_namespace(name) {
-        set_enabled(runtime, name, false, None, None, None)?;
+        set_enabled(runtime, name, false, None, None, None, None)?;
         unlink_namespace_skills(runtime.base(), name)?;
     }
 

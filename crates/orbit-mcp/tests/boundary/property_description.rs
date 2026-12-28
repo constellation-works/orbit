@@ -190,6 +190,45 @@ async fn descriptions_cover_brackets_and_enum_lists() {
 }
 
 #[tokio::test]
+async fn task_show_fields_keeps_full_contract() {
+    let tools = list_advertised_tools(Arc::new(Surface)).await;
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name.as_ref() == "orbit_task_show")
+        .expect("orbit_task_show");
+    let description = tool.input_schema["properties"]["fields"]["description"]
+        .as_str()
+        .expect("orbit_task_show.fields description");
+    assert!(
+        description.chars().count() <= 200,
+        "orbit_task_show.fields exceeds 200 chars: {description}"
+    );
+    assert_ne!(
+        description, "`delivery` alone (`field: \"delivery\"`).",
+        "orbit_task_show.fields was truncated to its first sentence: {description}"
+    );
+    for clause in [
+        "`delivery` alone (`field: \"delivery\"`)",
+        "Ordinary: task fields",
+        "`history`",
+        "`snapshot: true`",
+        "`revision`",
+        "`task`",
+        "envelope",
+        "Rejects `view`, claimed pagination.",
+    ] {
+        assert!(
+            description.contains(clause),
+            "orbit_task_show.fields missing {clause:?}: {description}"
+        );
+    }
+    assert!(
+        description.contains("cap"),
+        "orbit_task_show.fields missing history-cap wording: {description}"
+    );
+}
+
+#[tokio::test]
 async fn notice_fields_keep_informative_first_sentences() {
     let tools = list_advertised_tools(Arc::new(Surface)).await;
     let tool = tools

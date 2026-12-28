@@ -86,7 +86,7 @@ const OTHERS: [Route; 10] = [
     Route::Plugin,
 ];
 
-const EFFECTS: [Effect; 16] = [
+const EFFECTS: [Effect; 17] = [
     Effect {
         name: "sign off a stable-tier break",
         tool: UPDATE,
@@ -177,6 +177,15 @@ const EFFECTS: [Effect; 16] = [
             Route::OperatorSession,
             Route::OperatorDashboard,
         ],
+    },
+    Effect {
+        name: "release an approval hold",
+        tool: UPDATE,
+        task: |fixture| fixture.tagged(TaskStatus::Proposed, &["security"]),
+        fields: |_| json!({"tags": []}),
+        options: None,
+        present: |fixture, id| !fixture.has_tag(id, "security"),
+        also_on: &[Route::OperatorDashboard],
     },
     Effect {
         name: "record a post-deploy result",
@@ -330,6 +339,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_config("")
+    }
+
+    /// A workspace whose configuration also holds `config`.
+    fn with_config(config: &str) -> Self {
         let root = tempfile::Builder::new()
             .prefix("otw")
             .tempdir_in("/tmp")
@@ -339,11 +353,8 @@ impl Fixture {
         let orbit = root.path().join("repo/.orbit");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&orbit).unwrap();
-        std::fs::write(
-            orbit.join("config.toml"),
-            "[crews.owner]\nkind = \"human\"\ndescription = \"Work done by hand\"\n",
-        )
-        .unwrap();
+        let crews = "[crews.owner]\nkind = \"human\"\ndescription = \"Work done by hand\"\n";
+        std::fs::write(orbit.join("config.toml"), format!("{crews}{config}")).unwrap();
         std::fs::write(
             root.path().join("repo/ARCHITECTURE.md"),
             "# Architecture\n\n## Stability tiers\n\n\
@@ -933,6 +944,50 @@ fn every_caller_makes_an_ordinary_edit() {
     }
 }
 
+/// A tag listed in `workflow.approval_hold_tags` holds a proposal for a
+/// person, so nobody else takes it off, whether the write only changes tags or
+/// also starts the task. Adding one stays open, and neither a task past
+/// `proposed` nor a workspace that lists no tag is affected.
+fn a_hold_tag_stays_on_a_proposal_until_an_operator_removes_it() {
+    let fixture = Fixture::new();
+    let id = fixture.tagged(TaskStatus::Proposed, &["docs", "security"]);
+    for fields in [
+        json!({"tags": ["docs"]}),
+        json!({"tags": ["docs"], "status": "in-progress"}),
+    ] {
+        let refused = fixture
+            .send(Route::AgentSession, &id, fields, None)
+            .unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "only an operator can remove `security` from proposed task {id}"
+            )) && refused.contains("to remove the tag or to approve the task"),
+            "{refused}"
+        );
+        let task = fixture.read(&id);
+        assert_eq!(task.status, TaskStatus::Proposed);
+        assert_eq!(task.tags, ["docs", "security"]);
+    }
+    let more = json!({"tags": ["docs", "security", "security-review"]});
+    fixture.send(Route::AgentSession, &id, more, None).unwrap();
+    assert!(fixture.has_tag(&id, "security-review"));
+
+    for (config, status) in [
+        ("", TaskStatus::Backlog),
+        (
+            "[workflow]\napproval_hold_tags = []\n",
+            TaskStatus::Proposed,
+        ),
+    ] {
+        let fixture = Fixture::with_config(config);
+        let id = fixture.tagged(status, &["security"]);
+        fixture
+            .send(Route::AgentSession, &id, json!({"tags": []}), None)
+            .unwrap();
+        assert!(!fixture.has_tag(&id, "security"), "{status:?} {config}");
+    }
+}
+
 /// `orbit task archive --force` and the dashboard's forced archive are forced
 /// statuses. An archive without the option stays open to every caller.
 fn a_forced_archive_needs_an_operator() {
@@ -983,6 +1038,7 @@ scenario_table!(
     an_operator_has_every_effect_of_the_route,
     nobody_else_has_an_effect_of_an_operator,
     every_caller_makes_an_ordinary_edit,
+    a_hold_tag_stays_on_a_proposal_until_an_operator_removes_it,
     a_forced_archive_needs_an_operator,
     the_commands_options_are_taken_only_from_the_command,
     a_forced_status_and_a_discarded_candidate_need_an_operator,

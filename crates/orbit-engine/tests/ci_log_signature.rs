@@ -245,3 +245,55 @@ fn node_checkmark_success_with_failure_word_is_not_selected_as_diagnostic() {
         orbit_engine::ci_log_signature::normalize_signature(&failure.to_ascii_lowercase())
     );
 }
+
+#[test]
+fn random_temp_directory_names_do_not_change_the_signature() {
+    let signature = |path: &str| error_signature(&format!("error: no such file {path}"), "CI").text;
+    // Names of either tool, including all-letter, all-digit and hex-like ones.
+    for (first, second, expected) in [
+        (
+            "/tmp/.tmpAbc1x9/out",
+            "/tmp/.tmpqwerty/out",
+            "/tmp/.tmp<rand>/out",
+        ),
+        (
+            "/tmp/tmp.a1B2c3/out",
+            "/tmp/tmp.123456/out",
+            "/tmp/tmp.<rand>/out",
+        ),
+        (
+            "/tmp/tmp.abcdef1234/out",
+            "/tmp/tmp.QwErTyUiOp/out",
+            "/tmp/tmp.<rand>/out",
+        ),
+        (
+            "`/tmp/.tmpabc1x9`",
+            "`/tmp/.tmpq7rzk2`",
+            "`/tmp/.tmp<rand>`",
+        ),
+        (
+            r"C:\Temp\.tmpabc1x9\out",
+            r"C:\Temp\.tmpq7rzk2\out",
+            r"c:\temp\.tmp<rand>\out",
+        ),
+    ] {
+        assert_eq!(signature(first), format!("error: no such file {expected}"));
+        assert_eq!(signature(first), signature(second));
+    }
+
+    // What lies below the directory still tells failures apart.
+    assert_ne!(
+        signature("/tmp/.tmpabc1x9/out"),
+        signature("/tmp/.tmpabc1x9/other")
+    );
+    // Chosen names that only resemble the generated form are kept.
+    for path in [
+        "/etc/tmp.config.json",
+        "/srv/.tmpfoobar-cache/out",
+        "/srv/.tmpfiles/out",
+        "/srv/app.tmpabcdef/out",
+        "tmp.config",
+    ] {
+        assert_eq!(signature(path), format!("error: no such file {path}"));
+    }
+}

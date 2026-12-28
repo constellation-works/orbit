@@ -181,6 +181,8 @@ After a confirmed source-repair replacement push, publication can wait for PR me
 
 A later exact candidate read can reconcile an exhausted wait without repeating the push. Inspect the task history's `source_repair_publication_observed` entries to see the waits and convergence.
 
+If GitHub quota refuses the read, the run waits for the reset and continues from the pushed head. Leave it running. See [waiting for GitHub quota](./RB-51-source-repair-recovery-checks.md#waiting-for-github-quota).
+
 If publication refuses the PR identity after pushing, inspect the task history's `source_repair_publication_refused` entries. A diagnostic record does not authorize a retry, a replacement PR, a merge or a change in completion policy. Reconcile it against the reservation and the exact publication before any further operator action. The refusal still forbids creating or replacing the PR. [RB-51](./RB-51-source-repair-recovery-checks.md#refused-pr-identity) lists the fields each record holds.
 
 ### When admission stops

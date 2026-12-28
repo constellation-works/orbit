@@ -44,8 +44,10 @@ td .rel-rate { font-size: var(--text-sm); }
   flex: 1 1 auto; min-width: 4px; height: 100%;
   display: flex; align-items: flex-end;
 }
+/* The height is a share of the shared 0-to-max scale, so a small nonzero rate can
+   fall under 1px; the floor keeps it at least as tall as the 2px zero-failure bar. */
 .rel-bar {
-  width: 100%; background: var(--state-failed); border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
+  width: 100%; min-height: 2px; background: var(--state-failed); border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
 }
 
 /* A bucket whose settled count is below the confidence threshold is drawn
@@ -1026,6 +1028,9 @@ td .rel-rate { font-size: var(--text-sm); }
 .attention-task-title {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 120px;
 }
+.attention-more-count {
+  flex: none; color: var(--fg-dim); font-size: var(--text-xs); white-space: nowrap;
+}
 .attention-cue {
   margin-left: auto; color: var(--accent); font: 600 var(--text-xs) var(--font-mono);
   text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap;
@@ -1097,6 +1102,31 @@ td .rel-rate { font-size: var(--text-sm); }
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .attention-run { flex: 0 0 auto; }
+
+.attention-others {
+  display: flex; flex-direction: column; gap: var(--space-12); min-width: 0;
+  margin-top: var(--space-4); padding-top: var(--space-12);
+  border-top: 1px solid var(--border);
+}
+.attention-others-label {
+  margin: 0; color: var(--fg-mute); font: 600 var(--text-xs) var(--font-mono);
+  text-transform: uppercase; letter-spacing: 0.06em;
+}
+.attention-other {
+  display: flex; flex-direction: column; gap: var(--space-10); min-width: 0;
+}
+.attention-other + .attention-other {
+  padding-top: var(--space-12); border-top: 1px solid var(--hair);
+}
+.attention-other-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6) var(--space-10);
+}
+.attention-other-kind {
+  margin: 0; color: var(--fg); font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere;
+}
+.attention-other-sentence {
+  margin: 0; color: var(--fg); font: 500 var(--text-md)/1.45 var(--font-sans); overflow-wrap: anywhere;
+}
 
 @media (max-width: 900px) {
   .attention-degraded { margin: var(--space-10) var(--space-12); }

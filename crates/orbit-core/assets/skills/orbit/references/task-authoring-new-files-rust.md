@@ -53,10 +53,19 @@ declaration on that chain, resolve it under exactly one of these three cases:
      from a task title or prose reference alone.
      - Inspect the candidate predecessor with `orbit.task.show` to confirm both
        that it is recorded in this task's `dependencies` and that either it is
-       already `done` (so the parent is present at the base — re-classify as
+       already `done` and the parent is present at `<rev>` (re-classify as
        case 2) or its own `context_files` and `context_creation_authorized`
        history explicitly cover creating that exact parent selector and wiring
        its enclosing root.
+     - A `done` status is not evidence that the parent exists at `<rev>`:
+       `orbit.task.show` reads the live record and takes no Git revision. Run
+       Step 1 at `<rev>`. Exit status 0, 1 or 3 proves the parent is present
+       there, so the case 2 rules decide how to declare it. Exit status 4
+       proves it is absent there whatever the predecessor's status, so it is
+       not an existing file.
+     - While `<rev>` lacks the parent, either re-pin the check to a revision
+       that contains it and rerun Step 1 there, or leave the parent to the
+       predecessor's creation grant, as the rules below require.
    - If the predecessor is missing from `dependencies`, add it to `dependencies`.
      If its grants do not cover creating the parent, it is not a verified
      supplier: update or coordinate the owning predecessor first, or record an
@@ -79,8 +88,12 @@ before calling `orbit.task.add` and again after filing:
 1. **Check parent existence and existing declarations at `<rev>`:**
 
    ```sh
-   git ls-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
-   git show <rev>:<parent-path> | LC_ALL=C awk -v root=0 -v parent=<parent-path> -v target=<child-path> '
+   git ls-tree --full-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
+   (
+     entry=$(git ls-tree --full-tree --name-only <rev> -- <parent-path>) || exit 2
+     [ -n "$entry" ] || exit 4
+     blob=$(git cat-file blob <rev>:<parent-path>) || exit 2
+     printf '%s\n' "$blob" | LC_ALL=C awk -v root=0 -v parent=<parent-path> -v target=<child-path> '
    function norm(path,    n, i, k, part, kept, out) {
      n = split(path, part, "/")
      for (i = 1; i <= n; i++) {
@@ -209,6 +222,7 @@ before calling `orbit.task.add` and again after filing:
      print "unresolved: " parent " may declare " target ", depending on the build configuration or an unreadable path"
      exit 3
    }'
+   )
    ```
 
    `<parent-path>` and `<child-path>` are repository-relative. `<child-path>`
@@ -219,12 +233,16 @@ before calling `orbit.task.add` and again after filing:
    Cargo roots and `mod.rs` need no change.
 
    - Exit status 0: a live declaration in the parent resolves to `<child-path>`.
-   - Exit status 1: none does.
+   - Exit status 1: the parent was read and none does.
    - Exit status 3: unresolved. A declaration may resolve to `<child-path>`, but
      that depends on a `cfg_attr` predicate such as `unix` or `feature = "x"`, or
      on a `path` value the check cannot read (escaped, absolute or not a string
      literal).
-   - Any other status is a failed check, not an answer.
+   - Exit status 4: `<rev>` was read and holds no `<parent-path>`.
+   - Any other status is a failed check, not an answer: an invalid `<rev>` or an
+     unreadable Git object exits 2. Fix the lookup and rerun; do not classify the
+     parent as unwired or absent. Likewise, if the listing command fails, its
+     missing output does not show that a file is absent.
 
    The check counts a declaration only when all of these hold:
 
@@ -245,8 +263,8 @@ before calling `orbit.task.add` and again after filing:
    or above a `#[path = "..."]` that points elsewhere, would wrongly skip the
    parent's wiring.
 
-   An absent parent with exit status 1 requires either case 1 (new parent owned
-   here) or case 3 (verified predecessor); an existing parent with exit status 1
+   Exit status 4 (absent parent) requires either case 1 (new parent owned here)
+   or case 3 (verified predecessor); exit status 1 (existing, unwired parent)
    requires case 2 (existing `file:` selector).
 
    For exit status 3, neither omit nor add the parent selector on the status
@@ -262,7 +280,9 @@ before calling `orbit.task.add` and again after filing:
 
    Confirm `<predecessor-id>` is listed in this task's `dependencies` and its
    `context_files` plus latest `context_creation_authorized` history entry
-   explicitly cover `file:<parent-path>`.
+   explicitly cover `file:<parent-path>`. Its `status` does not stand in for
+   this: a `done` predecessor never omits a parent that step 1 finds absent at
+   `<rev>`.
 3. **Confirm filed grants and non-duplication after `orbit.task.add` or `orbit.task.update`:**
 
    ```sh
