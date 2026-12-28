@@ -95,9 +95,10 @@ impl RequiredFailuresStop {
     }
 
     /// Whether the required-check policy itself went unread. No other
-    /// recovery path can answer that, so it ends the poll, held for a quota
-    /// or transport refusal and unheld for a permanent one. A verdict on a
-    /// policy that was read leaves the caller's own recovery to run.
+    /// recovery path can answer that, so it ends a completion poll, held
+    /// unless the provider refused the caller's permission or credential. A
+    /// verdict on a policy that was read leaves the caller's own recovery to
+    /// run.
     pub(super) fn is_unread_policy(&self) -> bool {
         self.cause.is_some()
     }
@@ -138,6 +139,12 @@ impl RequiredFailuresStop {
     }
 }
 
+/// Why the red-base wait gave no answer on this poll.
+pub(in crate::executor::automation::vcs::delivery) enum RedBaseWaitError {
+    Stop(OrbitError),
+    Deferred(Box<DeferredLogRead>),
+}
+
 /// A policy stop or a gap in the later base evidence.
 pub(in crate::executor::automation::vcs::delivery) enum RequiredCheckGap {
     Stop(OrbitError),
@@ -172,7 +179,7 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
     pull: AutoFixPull<'_>,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<(String, Option<PrAutoFixBaseRed>)>, RequiredCheckGap> {
+) -> Result<Option<(String, Option<PrAutoFixBaseRed>)>, RedBaseWaitError> {
     let AutoFixPull {
         auto_fix,
         input,
@@ -204,9 +211,9 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
             }
         }
         Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
-            return Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred)));
+            return Err(RedBaseWaitError::Deferred(deferred));
         }
-        Err(RequiredCheckGap::Stop(error)) => return Err(RequiredCheckGap::Stop(error)),
+        Err(RequiredCheckGap::Stop(error)) => return Err(RedBaseWaitError::Stop(error)),
         _ => {}
     }
     match evaluate_red_base(
@@ -220,9 +227,9 @@ pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
     ) {
         Ok(hold) => Ok(hold.map(|reason| (reason, None))),
         Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
-            Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred)))
+            Err(RedBaseWaitError::Deferred(deferred))
         }
-        Err(RequiredCheckGap::Stop(error)) => Err(RequiredCheckGap::Stop(error)),
+        Err(RequiredCheckGap::Stop(error)) => Err(RedBaseWaitError::Stop(error)),
         Err(RequiredCheckGap::Read(CheckReadGap::Unavailable(gap))) => Ok(recorded_base_red(
             host, auto_fix, head,
         )
@@ -709,16 +716,26 @@ pub(super) fn required_failures<H: HostEnvironment + ?Sized>(
     let required =
         read_required_checks(host, Path::new(workspace_path), pr_number).map_err(|error| {
             let reason = format!("its required checks could not be read: {error}");
-            let hold = match &error {
-                OrbitError::DeliveryRefused { refusal, .. } => Some(*refusal),
-                _ if error.private_vcs_failure().is_some_and(|failure| {
-                    failure.class == PrivateVcsFailureClass::TransientObservation
-                        || failure.read_throttle.is_some()
-                }) =>
+            let hold = match (&error, error.private_vcs_failure()) {
+                (OrbitError::DeliveryRefused { refusal, .. }, _) => Some(*refusal),
+                (_, Some(failure))
+                    if failure.class == PrivateVcsFailureClass::TransientObservation
+                        || failure.read_throttle.is_some() =>
                 {
                     Some(DeliveryRefusal::ForgeObservationUnavailable)
                 }
-                _ => None,
+                // The provider refused the caller, which no later read changes.
+                (_, Some(failure))
+                    if matches!(
+                        failure.class,
+                        PrivateVcsFailureClass::Permission | PrivateVcsFailureClass::Credential
+                    ) =>
+                {
+                    None
+                }
+                // An empty, truncated or unparsed answer says nothing about
+                // the pull request [ORB-21412].
+                _ => Some(DeliveryRefusal::CheckEvidenceInconclusive),
             };
             RequiredFailuresStop {
                 reason,

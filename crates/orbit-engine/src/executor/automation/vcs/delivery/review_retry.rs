@@ -59,7 +59,11 @@ pub(in crate::executor::automation::vcs) fn recover_review_ci(
         false,
         &mut diagnostic,
     ) {
-        Ok(CiRerunRecovery::RequiredStop(error)) => Err(error),
+        // The watch reports; it does not stop on one unread policy.
+        Ok(CiRerunRecovery::RequiredStop(error)) => {
+            tracing::debug!(%error, "review CI retry policy unread");
+            Ok(ReviewCiRetryStep::Observe)
+        }
         Ok(CiRerunRecovery::Retried | CiRerunRecovery::BackingOff(_)) => {
             Ok(ReviewCiRetryStep::PollAgain)
         }
