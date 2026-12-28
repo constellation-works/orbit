@@ -128,12 +128,11 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
     tool_description: "Rank one agent role's models by recorded reasoning effort over the window by weighted outcome rate per 100 units of work. `by_type` and `per_task` switch the output. Scoring rules, switches and cost: the orbit skill's references/tool-surface-scorecards.md, section `Agent scorecards`.",
     cli_about: "Show one role's scorecard rows by model and recorded effort",
     cli_help: CliHelp {
-        long_about: Some(
-            "Show one role's scorecard rows by model and recorded effort.\n\nThe table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.\n\n`--per-task` (implementers only) exports one row per implemented task for offline analysis; use --json for the machine-readable export.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
-        ),
-        after_help: Some(
-            "Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
-        ),
+        long_about: Some(concat!(
+            "Show one role's scorecard rows by model and recorded effort. ",
+            "Details: the installed orbit skill reference `cli-command-details.md`."
+        )),
+        after_help: None,
         flag_order: &[],
         constraints: &[],
     },
