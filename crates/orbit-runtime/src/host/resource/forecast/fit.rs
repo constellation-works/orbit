@@ -60,9 +60,12 @@ pub struct ForecastGap {
 impl ForecastGap {
     /// Whether, for every `t` in `0 .. H` of `profile`'s horizon,
     /// `F(t) + P.cpu(t) · alive(t)` and the memory forecast with the
-    /// candidate included in its bounded normal-model estimate stay at or
-    /// under their thresholds; otherwise the first minute that does not, CPU
-    /// before memory.
+    /// candidate included stay at or under their thresholds. Memory uses the
+    /// calibrated tail estimate: the profiled mean plus an empirical
+    /// multiplier of 2.6 standard deviations, floored at the largest
+    /// survival-weighted profile p90, with flat memory added afterward and
+    /// no p90-sum ceiling. Otherwise the first minute that does not fit is
+    /// returned, CPU before memory.
     ///
     /// A candidate that does not fit is still admitted while the gap is
     /// idle: no running delivery or reservation would make room for it by

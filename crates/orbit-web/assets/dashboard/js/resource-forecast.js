@@ -374,9 +374,11 @@ function share(value) {
 
 // Under-rate warning thresholds. CPU is forecast at the mean, so about half the
 // minutes land under it and only a rate over 60% is the model's own error.
-// Memory uses a clamped estimate: the normal p95 estimate is intermediate,
-// bounded by survival-weighted profile p90s. The covered-cohort under-rate
-// target is 5%, and a rate over twice that is marked.
+// Memory is a calibrated tail estimate: profiled mean plus an empirical
+// multiplier of 2.6 standard deviations, floored by the largest
+// survival-weighted profile p90, with flat memory added afterward and no
+// p90-sum ceiling. The covered-cohort under-rate target is 5%, and a rate
+// over twice that is marked.
 const CPU_UNDER_WARN = 0.6;
 const MEM_UNDER_WARN = 0.1;
 
@@ -471,7 +473,7 @@ function accuracyPanel(accuracy) {
       missLine("Whole-host memory miss", worstMiss(offsets, "memory"), memFormat),
     ].filter(Boolean)),
     covered ? null : el("p", { class: "fc-line rf-foot", text: "This host's report has no covered-cohort figures, so those cells show —." }),
-    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. ↑ marks covered-cohort CPU under-rates above 60% and memory under-rates above 10%, before rounding. CPU is forecast at its mean. Memory is a clamped estimate from an intermediate normal p95 estimate, bounded by the maximum and sum of survival-weighted profile p90s; its covered-cohort under-rate target is 5%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
+    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. ↑ marks covered-cohort CPU under-rates above 60% and memory under-rates above 10%, before rounding. CPU is forecast at its mean. Memory is a calibrated tail estimate: the profiled mean plus an empirical multiplier of 2.6 standard deviations, floored by the largest survival-weighted profile p90, with flat memory added afterward and no sum of those p90s as a ceiling; its covered-cohort under-rate target is 5%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
   ].filter(Boolean);
 }
 

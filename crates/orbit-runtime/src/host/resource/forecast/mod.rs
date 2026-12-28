@@ -9,9 +9,10 @@
 //! ```
 //!
 //! The linear sum above is the CPU forecast only. For memory the forecast is
-//! a normal-model estimate of the profiled deliveries' summed memory,
-//! floored at the maximum of their survival-weighted profile
-//! p90s, with flat memory added afterward (`memory.rs`).
+//! a calibrated tail estimate of the profiled deliveries' summed memory: their
+//! mean plus an empirical multiplier of 2.6 standard deviations, floored at
+//! the largest survival-weighted profile p90, with no p90-sum ceiling. Flat
+//! memory is added afterward (`memory.rs`).
 //!
 //! - **Running deliveries** are every workspace's live delivery runs, grouped
 //!   per task. `a_i` is the whole minutes since the delivery was admitted. A
