@@ -14,6 +14,7 @@ mod plugins;
 mod provenance;
 mod repilot;
 mod resident_control;
+mod review_stop;
 mod roles;
 mod root_selection;
 #[cfg(unix)]

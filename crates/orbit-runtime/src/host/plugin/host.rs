@@ -536,7 +536,8 @@ fn load_host_plugins_with_audit(
 }
 
 /// The row checks that run before anything the row names is read: the grant
-/// witness [ORB-12778], then the install path [ORB-12785]. `Err` carries the
+/// witness [ORB-12778], the install path [ORB-12785], the build record, then
+/// the digest of the plugin's files [ORB-40900]. `Err` carries the
 /// audit subcommand naming the check that refused, and its diagnostic.
 fn verify_enabled_row(
     global_root: &Path,
@@ -547,6 +548,8 @@ fn verify_enabled_row(
         .map_err(|message| ("verify_install_path", message))?;
     super::build_witness::verify_build_record(global_root, installed)
         .map_err(|message| ("verify_build_record", message))?;
+    super::content::verify_installed_files(global_root, installed)
+        .map_err(|message| ("verify_files", message))?;
     Ok(())
 }
 

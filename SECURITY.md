@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Security policy: private reporting, supported releases, scope, sandbox limits and dashboard write binding"
-last_validated: 2026-12-10
+last_validated: 2026-12-28
 created_date: 2026-04-26
 ---
 
@@ -44,6 +44,7 @@ Orbit evaluates `fsProfile` and global `denyRead` and `denyModify` rules. Its ag
 - **Linux** uses Bubblewrap and refuses to start if it is unavailable, unless the executor explicitly permits fallback. Existing credential locations and user runtime directories are masked at launch. This leaves other IPC available, and masks cannot cover absent paths such as a `clock.env` created after launch.
 - **Browser profiles** on the shared mask list include Safari, Arc, Edge and Chrome channels on macOS, and known Snap, Flatpak and XDG locations on Linux. A custom profile directory outside the list may remain readable. Use a covered profile for operator dashboards.
 - **Both platforms** protect Git metadata from writes, check symlinks against their resolved paths, and pass agent environment variables through an allowlist. `proc.spawn` inherits the enclosing worker's sandbox.
+- **Validation commands** run the implementer's code outside the agent sandbox, on the host with the rights of the Orbit user, by design. Operators choose and review those commands in workspace configuration (`workflow.required_validation_commands` and its post-sync and unlocked-path lists); see [workflow validation](docs/config/05-workflow-validation.md) for where each runs.
 
 Report behavior that crosses these boundaries. For implementation details, see the [sandbox design](docs/design/policy-sandbox/2_design.md#7-sandbox--exec-primitives), the [Linux sandbox runbook](docs/runbooks/RB-11-linux-sandbox.md#why-the-probe-fails-closed), and the [agent environment reference](docs/config/10-execution.md#executionenv--the-agent-subprocess-environment).
 

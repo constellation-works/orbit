@@ -762,8 +762,8 @@ fn default_status_filter_note_reports_hidden_matches_with_surface_hint() {
         json!({
             "id": done_id,
             "status": "done",
-            "model": "codex",
-            "lands_nothing": "Fixture task has no code change."
+            "lands_nothing": "Search fixture only; it creates no landed change",
+            "model": "codex"
         }),
     ] {
         client.call_tool_ok("orbit_task_update", update);

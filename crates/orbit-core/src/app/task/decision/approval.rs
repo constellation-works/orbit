@@ -11,6 +11,7 @@
 //! operator's own press is accepted under every value.
 
 use orbit_common::OrbitError;
+use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::floor::act_call_floor_reason;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::{TaskVerb, task_id_alias_str};
@@ -20,8 +21,10 @@ use orbit_types::task::{ActApproval, DecisionAct, MachineApproval, TaskStatus};
 use serde_json::Value;
 use std::borrow::Cow;
 
+use crate::app::port::TaskAutoTask;
 use crate::app::task;
 use crate::app::task::ActFailure;
+use crate::app::task::TaskAutoTaskPort;
 use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
 use crate::runtime::{Base, Host};
 
@@ -112,8 +115,9 @@ pub(crate) fn council_release(
 
 /// Refuse the call of a council-approved `act` that is on the floor now: the
 /// floor holds where an act is called, whatever its approval was judged by.
-/// For today's [`COUNCIL_RELEASES`] the floor reads the call's own input alone,
-/// which cannot move after the ballot; this is for an entry whose floor reads
+/// For today's [`COUNCIL_RELEASES`] the floor reads the call's own input and
+/// the definitions this binary ships, which cannot move after the ballot unless
+/// Orbit is upgraded; this is for that case and for an entry whose floor reads
 /// a record.
 ///
 /// [`COUNCIL_RELEASES`]: orbit_common::governance::floor::COUNCIL_RELEASES
@@ -130,7 +134,8 @@ pub(crate) fn ensure_council_may_call(rt: &Host, act: &DecisionAct) -> Result<()
 }
 
 /// Why `act` is on the floor, if it is: an `orbit` call that makes authority,
-/// releases a held proposal or is not on the council's list, a `script` act
+/// releases a held proposal, switches off a shipped review or is not on the
+/// council's list, a `script` act
 /// whose approval would grant the script, or a line that names an `ORBIT_*`
 /// variable, which could spell the operator override (operator acts §9,
 /// stage 4). An `orbit` call is judged by the operation it resolves to; one
@@ -150,11 +155,24 @@ fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<Cow<'static, str>> {
                 return Some(Cow::Owned(reason));
             }
             act_call_floor_reason(&operation, &call)
+                .or_else(|| review_switch_off_reason(&operation, &call))
         }
         DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
         DecisionAct::FreeForm(act) => free_form_floor_reason(&act.command),
     };
     reason.map(Cow::Borrowed)
+}
+
+/// Why an auto-task update is on the floor: it switches off a review Orbit
+/// ships. Any `enabled` that is not `true` counts.
+fn review_switch_off_reason(operation: &str, call: &Value) -> Option<&'static str> {
+    let switches_off = operation == AutoTaskVerb::Update.tool_name()
+        && call
+            .get("enabled")
+            .is_some_and(|enabled| enabled.as_bool() != Some(true));
+    let name = call.get("name").and_then(Value::as_str)?.trim();
+    (switches_off && TaskAutoTask.is_shipped_review(name))
+        .then_some("switching off a shipped review automation")
 }
 
 /// Why a task update is on the floor: it moves a proposal a tag holds for a

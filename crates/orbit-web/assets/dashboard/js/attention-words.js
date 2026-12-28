@@ -233,6 +233,25 @@ const KIND_SENTENCES = {
   },
 };
 
+/// Whether this condition states that a task cannot start yet.
+export function attentionPreventsStart(item) {
+  const kind = item?.kind;
+  const detail = item?.detail && typeof item.detail === "object" ? item.detail : {};
+  if (kind === "pilot_hold" || kind === "blocked" || kind === "provider_limit_wait" || kind === "final_recovery_wait") {
+    return true;
+  }
+  if (kind === "pilot_warning" && detail.held === true) return true;
+  return kind === "decision_open"
+    && (detail.gate === "pilot_admission" || detail.gate === "proposed_approval" || detail.gate === "block_triage");
+}
+
+/// Wording for a `held_ready` condition shown beside another condition on the
+/// same task that prevents the task from starting, avoiding a ready/not-ready
+/// contradiction.
+export function attentionHeldAlsoText(item) {
+  return item?.detail?.task_hold ? "Also held on purpose" : "Also held without a reason";
+}
+
 /// The one sentence that says what happened. A kind (or a value of its detail)
 /// without words gets a plain one; the item's reason is behind it. `hosts` names
 /// every host of a line that stands for the same trouble on several.

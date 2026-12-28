@@ -29,16 +29,57 @@ pub(super) const PIPELINE_WAIT_MIN_POLL_SECONDS: u64 = 1;
 /// non-terminal (a cancelled run is the canceller's to settle, so its waits
 /// keep polling). The CLI or tool call that submitted a run owns that observer,
 /// so its wait sleeps here instead of on a bare timer and rereads durable
-/// state as soon as the worker is gone. A count change certifies nothing: the
+/// state as soon as the worker is gone. A cancelled run with a local observer
+/// remains pending until the observer finishes or the wait deadline expires.
+/// A count change certifies nothing: the
 /// wait only rereads, and any exit wakes every wait in the process. A wait
 /// whose worker another process launched gets no wake and keeps its poll.
 static WORKER_EXITS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+// Only observers owned by this process can be lost when its waiter exits.
+// Entries live until the observer has finished its post-reap audit work.
+static LOCAL_WORKER_OBSERVERS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "test-support")]
 static OBSERVED_WORKER_EXITS: Mutex<Vec<(PathBuf, String, u32)>> = Mutex::new(Vec::new());
 
 #[cfg(feature = "test-support")]
 static SPAWNED_WORKERS: Mutex<Vec<(PathBuf, String, u32)>> = Mutex::new(Vec::new());
+
+pub(super) struct LocalWorkerObserver {
+    workspace: PathBuf,
+    run_id: String,
+}
+
+impl LocalWorkerObserver {
+    pub(super) fn register(workspace: &Path, run_id: &str) -> Self {
+        let observer = Self {
+            workspace: workspace.to_path_buf(),
+            run_id: run_id.to_string(),
+        };
+        LOCAL_WORKER_OBSERVERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((observer.workspace.clone(), observer.run_id.clone()));
+        observer
+    }
+}
+
+impl Drop for LocalWorkerObserver {
+    fn drop(&mut self) {
+        let mut observers = LOCAL_WORKER_OBSERVERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = observers
+            .iter()
+            .position(|(workspace, run_id)| *workspace == self.workspace && *run_id == self.run_id)
+        {
+            observers.swap_remove(index);
+        }
+        drop(observers);
+        announce_worker_exit();
+    }
+}
 
 pub(crate) trait PipelineWaitClock {
     fn elapsed(&self) -> Duration;
@@ -324,8 +365,8 @@ pub(crate) fn wait_pipeline_runs_readout(
 
 /// One status check of an in-process wait: a stale-run pass, then
 /// [`settle_pipeline_wait`]. A wait run in a sandboxed caller has the host
-/// make each check ([`wait_pipeline_runs_through_broker`]), which answers
-/// from the stored run state alone.
+/// make each check ([`wait_pipeline_runs_through_broker`]), including its own
+/// local observers.
 pub(crate) fn check_pipeline_wait(
     rt: &Run,
     run_ids: &[String],
@@ -338,7 +379,7 @@ pub(crate) fn check_pipeline_wait(
     settle_pipeline_wait(rt.stored(), run_ids, deadline_passed, actor)
 }
 
-/// Whether every awaited run is settled, from the stored run state. A
+/// Whether every awaited run and its local cancellation observer are settled. A
 /// settled wait, or one whose deadline has passed, gets its answer and its
 /// `pipeline.wait.finished` record; any other check answers `None` and
 /// writes nothing.
@@ -454,8 +495,8 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
         .max(PIPELINE_WAIT_MIN_POLL_SECONDS)
 }
 
-/// The cheap poll: whether every awaited run is settled, reading only
-/// each run's lifecycle state. A missing run hydrates as `failed` in
+/// The cheap poll: whether every awaited run is settled and any local
+/// observer of a cancelled run has finished. A missing run hydrates as `failed` in
 /// [`collect_pipeline_wait_entries`], so it counts as settled.
 /// The full entry list is built once by the caller, when this returns
 /// true or the deadline passes.
@@ -470,8 +511,21 @@ pub(crate) fn pipeline_wait_runs_settled(
         if !PipelineWaitStatus::from(state).is_settled() {
             return Ok(false);
         }
+        if state == JobRunState::Cancelled
+            && local_worker_observer_pending(&rt.base().paths().repo_root, run_id)
+        {
+            return Ok(false);
+        }
     }
     Ok(true)
+}
+
+fn local_worker_observer_pending(workspace: &Path, run_id: &str) -> bool {
+    LOCAL_WORKER_OBSERVERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|(root, run)| root == workspace && run == run_id)
 }
 
 fn collect_pipeline_wait_entries(

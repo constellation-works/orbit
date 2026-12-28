@@ -9,7 +9,7 @@ use crate::output::common::timestamp::short_utc_str;
 /// per-class counts as a notice.
 pub(super) fn blocks(value: &Value) -> Vec<Block> {
     let columns = vec![
-        Column::new("RECORDED"),
+        Column::new("RECORDED").fixed(),
         Column::new("TASK").fixed(),
         Column::new("CLASS"),
         Column::new("HEAD").fixed(),

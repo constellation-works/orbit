@@ -259,22 +259,23 @@ mod checkout_root {
         let mut bad_name = b"bad-".to_vec();
         bad_name.push(0xff);
         let bad = worktree.join(OsString::from_vec(bad_name));
-        let open = bad.join("open");
-        let closed = bad.join("closed");
-        std::fs::create_dir_all(&open).expect("open cwd target");
-        std::fs::create_dir_all(&closed).expect("closed cwd target");
+        let replacement = worktree.join("bad-\u{FFFD}");
         let links = temp.path().join("links");
         std::fs::create_dir(&links).expect("utf8 link dir");
-        let cwd_open = links.join("utf8-open");
-        let cwd_closed = links.join("utf8-closed");
-        std::os::unix::fs::symlink(&open, &cwd_open).expect("open symlink");
-        std::os::unix::fs::symlink(&closed, &cwd_closed).expect("closed symlink");
+        // A UTF-8 symlink to a fresh directory, so no lookup reuses another's answer.
+        let linked_cwd = |parent: &Path, name: &str| {
+            let target = parent.join(name);
+            std::fs::create_dir_all(&target).expect("cwd target");
+            let link = links.join(name);
+            std::os::unix::fs::symlink(&target, &link).expect("cwd symlink");
+            link
+        };
         let count = install_counting_git(temp.path());
 
         let mut native_ceiling = OsString::from(":");
         native_ceiling.push(&bad);
         let mut replacement_ceiling = OsString::from(":");
-        replacement_ceiling.push(worktree.join("bad-\u{FFFD}"));
+        replacement_ceiling.push(&replacement);
         let assert_discovery = |cwd: &Path, entry: &OsStr, expected: Option<&Path>| {
             let git_top = Command::new("git")
                 .args(["rev-parse", "--show-toplevel"])
@@ -308,8 +309,28 @@ mod checkout_root {
                 "ceiling {entry:?} must not spawn git"
             );
         };
-        assert_discovery(&cwd_open, &replacement_ceiling, Some(&worktree));
-        assert_discovery(&cwd_closed, &native_ceiling, None);
+        // A directory really named with U+FFFD is not the one the raw byte names.
+        assert_discovery(
+            &linked_cwd(&replacement, "lossy-open"),
+            &native_ceiling,
+            Some(&worktree),
+        );
+        assert_discovery(
+            &linked_cwd(&replacement, "lossy-closed"),
+            &replacement_ceiling,
+            None,
+        );
+        // The converse needs a directory whose name is not UTF-8, which macOS
+        // filesystems refuse to create.
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_discovery(
+                &linked_cwd(&bad, "utf8-open"),
+                &replacement_ceiling,
+                Some(&worktree),
+            );
+            assert_discovery(&linked_cwd(&bad, "utf8-closed"), &native_ceiling, None);
+        }
     }
 
     #[test]

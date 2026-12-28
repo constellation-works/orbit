@@ -811,7 +811,10 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
             stderr.contains("Did you mean 'opus'?"),
             "{args:?}: {stderr}"
         );
-        assert!(stderr.contains("orbit config show"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("Defined crews:") && stderr.contains("opus"),
+            "{args:?}: {stderr}"
+        );
         let output = fixture
             .orbit()
             .args(&args)
@@ -836,8 +839,50 @@ fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
         .expect("run command");
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("orbit config show"), "{stderr}");
+    assert!(
+        stderr.contains("Defined crews:") && stderr.contains("opus"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("Did you mean"), "{stderr}");
+}
+
+#[test]
+fn persisted_unknown_default_reports_usable_crew_choices() {
+    let fixture = Fixture::new();
+    fixture.init_machine_and_workspace();
+    let config = fixture.work.join(".orbit/config.toml");
+    fs::write(&config, "[workflow]\ndefault_crew = \"opsu\"\n").expect("persist invalid default");
+
+    let output = fixture
+        .orbit()
+        .args(["config", "show"])
+        .output()
+        .expect("run command");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Defined crews:") && stderr.contains("opus"),
+        "{stderr}"
+    );
+
+    let output = fixture
+        .orbit()
+        .args(["config", "show", "--json"])
+        .output()
+        .expect("run JSON command");
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON error");
+    assert_eq!(error["code"], "invalid_input");
+    assert!(
+        error["did_you_mean"]
+            .as_array()
+            .expect("candidates")
+            .contains(&Value::String("opus".into())),
+        "{error}"
+    );
+
+    fs::write(&config, "[workflow]\ndefault_crew = \"opus\"\n").expect("repair default");
+    fixture.orbit().args(["config", "show"]).assert().success();
 }
 
 #[test]

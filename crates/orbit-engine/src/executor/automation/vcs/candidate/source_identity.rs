@@ -16,6 +16,7 @@ use std::time::Duration;
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::vcs::candidate::publication_admission;
+use crate::executor::automation::vcs::candidate::publication_hold::{Pause, ReadHold};
 use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{exact_remote_ref_sha, git_output, remote_ref_output};
 use crate::executor::automation::vcs::operations;
@@ -90,6 +91,8 @@ struct PushCheckpoint {
 
 /// Only authenticated replacement metadata can settle. Every observation,
 /// including convergence, reapplies authority, identity and merge predicates.
+/// A read GitHub quota refused shows no identity at all, so `reads` holds it
+/// until the reset and the loop then repeats every check.
 pub(in crate::executor::automation::vcs) fn verify_publication<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
@@ -98,6 +101,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
     binding: &SourceRepairBinding,
     head: &str,
     base: &str,
+    reads: &mut ReadHold,
 ) -> Result<(), OrbitError> {
     let mut budget = Settling::load(host, &binding.task_id, &context.batch_id)?;
     let admission = admission_evidence(binding)?;
@@ -248,6 +252,12 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             && budget.rereads < MAX_REREADS
             && budget.waited_seconds < MAX_REREADS * POLL_SECONDS;
         let delay = if can_wait { POLL_SECONDS } else { 0 };
+        let unreadable = differences.len() == 1 && differences[0]["field"] == "observation";
+        let pause = match &read {
+            Err(error) if unreadable => reads.plan(error)?,
+            _ => None,
+        };
+        let holding = pause.as_ref().is_some_and(|pause| pause.fits);
         if can_wait {
             budget.rereads += 1;
             budget.waited_seconds += delay;
@@ -261,7 +271,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
                 .map_err(|error| OrbitError::Execution(error.to_string()))?,
             successful_push: push,
             reserved_delay_seconds: delay,
-            decision: if can_wait {
+            decision: if can_wait || holding {
                 PublicationSettlingDecision::Waiting
             } else if settled {
                 PublicationSettlingDecision::Settled
@@ -270,7 +280,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             },
         };
         let finished_at = Utc::now();
-        let refusal_reason = if settled || can_wait {
+        let refusal_reason = if settled || can_wait || holding {
             None
         } else if stale && head_only && differences.len() == 1 {
             Some(
@@ -284,6 +294,10 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
                     "budget_exhausted"
                 },
             )
+        } else if pause.is_some() {
+            Some("quota_hold_exhausted")
+        } else if unreadable {
+            Some("pull_request_unreadable")
         } else {
             Some("predicate_changed_or_unproven_head")
         };
@@ -312,6 +326,7 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             },
             "mismatches": differences,
             "authority_refusal": authority_refusal,
+            "quota_hold": pause.as_ref().map(Pause::evidence),
             "settling": {
                 "max_rereads": MAX_REREADS,
                 "max_wait_seconds": MAX_REREADS * POLL_SECONDS,
@@ -330,10 +345,20 @@ pub(in crate::executor::automation::vcs) fn verify_publication<
             fixed_wait(Duration::from_secs(delay));
             continue;
         }
+        if let Some(pause) = pause {
+            reads.wait(host, context, binding, &pause)?;
+            continue;
+        }
         if let Err(error) = read
             && error.is_timeout()
         {
             return Err(error);
+        }
+        if unreadable {
+            return Err(OrbitError::Execution(format!(
+                "source repair pull request #{} could not be read (observation); GitHub reported no rate limit, so no resume time is known; creating or replacing a pull request is not authorized; read evidence retained in source_repair_publication_refused history",
+                binding.pull_request
+            )));
         }
         let fields = differences
             .iter()

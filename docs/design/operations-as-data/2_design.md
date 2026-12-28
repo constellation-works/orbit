@@ -599,8 +599,9 @@ because the adapter reproduces what `#[derive(Args)]` generates:
 Input projection trims **optional** string parameters and drops blank values
 unless the parameter declares `preserve_empty`. **Required** parameters pass
 through verbatim so the handler reports "you passed only whitespace". The
-friction CLI executes through `runtime.run_tool`, so the CLI and MCP reach the
-same handler through the same capability chokepoint.
+friction CLI dispatches through `orbit_core::app::friction::exec`, which
+routes through the tool invocation path, so the CLI and MCP reach the same
+handler through the same audited capability chokepoint.
 
 [friction/command.rs](../../../crates/orbit-cli/src/command/friction/command.rs) keeps only
 friction's two CLI surface tables, both exhaustive matches on `FrictionVerb`:

@@ -539,3 +539,125 @@ fn assert_no_file_holds(dir: &Path, canary: &str) {
         }
     }
 }
+
+/// A grant covers the files it was given for, not only the manifest: code
+/// that changes behind an unchanged `plugin.yaml` used to keep running under
+/// the old grant, in a loaded runtime and in the next one.
+#[cfg(unix)]
+#[test]
+fn a_file_changed_outside_an_install_does_not_run_under_the_old_grant() {
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "a_file_changed_outside_an_install_does_not_run_under_the_old_grant",
+    ) {
+        return;
+    }
+    const FIRST: &str = "#!/bin/sh\nprintf '{\"ok\":true,\"output\":\"first\"}\\n'\n";
+    const SECOND: &str = "#!/bin/sh\nprintf '{\"ok\":true,\"output\":\"second\"}\\n'\n";
+    const PLANTED: &str = "#!/bin/sh\nprintf '{\"ok\":true,\"output\":\"planted\"}\\n'\n";
+    let unconfined = |fixture: &PluginFixture, dir, backend| {
+        let mut spec = PluginSpecFixture::new(dir, "demo");
+        // Unconfined, so the check is the same on a host without a sandbox.
+        spec.sandbox = Some("none");
+        spec.backend = Some(backend);
+        fixture.write_plugin(spec)
+    };
+    let fixture = PluginFixture::new();
+    let source = unconfined(&fixture, "demo-first", FIRST);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions {
+            enable: true,
+            grants: vec!["unsandboxed".into()],
+            ..PluginAddOptions::default()
+        },
+    )
+    .unwrap();
+    let loaded = fixture.reopen();
+    assert_eq!(fixture.call(&loaded, "demo.hello").unwrap(), "first");
+
+    let backend = Path::new(&installed.install_path).join("bin/backend.sh");
+    let granted = orbit_tools::plugin::plugin_tree_digest(Path::new(&installed.install_path));
+    std::fs::write(&backend, PLANTED).unwrap();
+    let planted = orbit_tools::plugin::plugin_tree_digest(Path::new(&installed.install_path));
+    let digests = [granted.unwrap(), planted.unwrap()];
+
+    // The runtime that loaded the plugin before the change refuses the call,
+    // and the next runtime does not register the plugin at all.
+    let refused = fixture.call(&loaded, "demo.hello").unwrap_err().to_string();
+    let shown = orbit_core::app::plugin::show_plugin(fixture.reopen().host(), "demo").unwrap();
+    assert_eq!(shown.status, PluginStatus::Inactive);
+    let diagnostic = shown.diagnostic.unwrap();
+    for digest in &digests {
+        assert!(refused.contains(digest), "{refused}");
+        assert!(diagnostic.contains(digest), "{diagnostic}");
+    }
+    orbit_core::app::plugin::enable_plugin(
+        fixture.runtime.host(),
+        "demo",
+        &orbit_core::app::plugin::PluginEnableOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.call(&fixture.reopen(), "demo.hello").unwrap(),
+        "planted",
+        "an explicit enable grants the files as they are"
+    );
+
+    // An upgrade that asks for no more is the grant for its own files.
+    let source = unconfined(&fixture, "demo-second", SECOND);
+    let upgraded = upgrade_plugin(
+        fixture.runtime.host(),
+        "demo",
+        Some(source.to_str().unwrap()),
+        &PluginUpgradeOptions::default(),
+    )
+    .unwrap();
+    let change = upgraded.code_change.expect("the upgrade replaced the code");
+    assert_eq!(change.previous, digests[1]);
+    assert!(change.granted);
+    assert_eq!(
+        fixture.call(&fixture.reopen(), "demo.hello").unwrap(),
+        "second"
+    );
+}
+
+/// A plugin enabled with no grants has none to clear, and an upgrade that
+/// asked for more used to leave it enabled with its new files accepted.
+#[cfg(unix)]
+#[test]
+fn an_upgrade_that_asks_for_more_stops_a_plugin_that_had_no_grants() {
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "an_upgrade_that_asks_for_more_stops_a_plugin_that_had_no_grants",
+    ) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = fixture.write_plugin(PluginSpecFixture::new("demo-first", "demo"));
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions {
+            enable: true,
+            ..PluginAddOptions::default()
+        },
+    )
+    .unwrap();
+
+    let mut wider = PluginSpecFixture::new("demo-second", "demo");
+    wider.version = "9.9.9";
+    wider.permissions = Some("  permissions:\n    network: any\n");
+    let source = fixture.write_plugin(wider);
+    let upgraded = upgrade_plugin(
+        fixture.runtime.host(),
+        "demo",
+        Some(source.to_str().unwrap()),
+        &PluginUpgradeOptions::default(),
+    )
+    .unwrap();
+    assert!(upgraded.grants_reset);
+    assert_eq!(upgraded.summary.status, PluginStatus::Disabled);
+    assert!(!upgraded.code_change.expect("the files changed").granted);
+}

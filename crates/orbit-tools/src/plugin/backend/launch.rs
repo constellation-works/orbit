@@ -119,6 +119,9 @@ impl PluginBackendSpec {
             debug: false,
         };
         sandbox.validate(&request)?;
+        // Last, so as little time as possible passes between the check and the
+        // start of the code it covers.
+        self.verify_files()?;
         Ok(PreparedPluginLaunch {
             callback,
             sandbox,
