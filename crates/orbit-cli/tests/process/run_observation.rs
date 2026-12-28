@@ -1277,7 +1277,7 @@ fn job_run_alias_produces_a_completed_trace_and_terminal_cancel_is_stable(fx: &F
     }
 
     fx.write_sleep_job("alias_fixture", Some(0));
-    let done = fx.cmd_json("job run alias_fixture --wait --json");
+    let done = fx.cmd_json("run job alias_fixture --wait --json");
     assert_fields(&done, json!({"state": "success", "wait_timeout": false}));
     let rid = done["run_id"].as_str().unwrap();
     assert_eq!(fx.show_json(rid)["run"]["state"], "success");

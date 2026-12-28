@@ -1907,7 +1907,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     let restore_command = forked["restore_command"].as_str().unwrap();
     assert_eq!(
         restore_command,
-        "orbit auto-task delete doc-duties && orbit auto-task restore doc-duties"
+        "orbit auto-task remove doc-duties && orbit auto-task restore doc-duties"
     );
 
     // A second edit of the already-forked definition stays silent.
@@ -1981,7 +1981,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert!(
         text_fork.contains(
-            "orbit auto-task delete security-review && orbit auto-task restore security-review"
+            "orbit auto-task remove security-review && orbit auto-task restore security-review"
         ),
         "{text_fork}"
     );
@@ -2014,7 +2014,7 @@ fn update_reports_fork_notice_once_and_restore_command_reverts_it() {
     );
     assert_eq!(
         tool_fork["forked"]["restore_command"],
-        "orbit auto-task delete code-review && orbit auto-task restore code-review"
+        "orbit auto-task remove code-review && orbit auto-task restore code-review"
     );
     let tool_second = auto_task_tool(
         &fixture,

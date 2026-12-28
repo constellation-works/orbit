@@ -267,8 +267,8 @@ function listView(experiments, authoring) {
     return experimentCard("Experiments", [experimentEmpty(
       "No experiments in this workspace",
       authoring?.create?.authorized
-        ? "Define one with New experiment or orbit experiment create; it appears here once created."
-        : "Define one with orbit experiment create; it appears here once created.",
+        ? "Define one with New experiment or orbit experiment add; it appears here once created."
+        : "Define one with orbit experiment add; it appears here once created.",
     )]);
   }
   const rank = (status) => {

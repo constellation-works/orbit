@@ -72,7 +72,7 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         ok_as(&workspace, AGENT, &["auto-task", "toggle", name, "on"]);
         let before = shown(&workspace, name);
         assert_eq!(before["enabled"], true, "{before}");
-        let off = format!("orbit auto-task toggle {name} off");
+        let off = format!("orbit auto-task disable {name}");
         let disable = json!({"action": "update", "name": name, "enabled": false});
         let mixed = json!({
             "action": "update", "name": name, "enabled": false, "description": "Edited",

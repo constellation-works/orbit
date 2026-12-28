@@ -70,7 +70,7 @@ impl ExecuteCore for TailArgs {
             },
         )?
         else {
-            unreachable!("log tail returned an unrelated outcome");
+            unreachable!("log returned an unrelated outcome");
         };
         // A follow tail is unbounded, so its records cannot be collected into a
         // document before the first one is written. It is handed back as a
