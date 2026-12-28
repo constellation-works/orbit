@@ -2097,7 +2097,7 @@ qa.main()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [7, 8, 13, 17])
 
-    def test_child_runner_replaces_binding_after_reassignment(self):
+    def test_child_runner_reassignment_never_clears_reexec(self):
         shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
         (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
         fixture = self.root / "crates/example/tests/fixture.rs"
@@ -2125,6 +2125,20 @@ qa.main()
                     f"    let mut command = std::process::Command::new({expr});\n"
                     '    command = std::process::Command::new("git");\n'
                     "    command.output().unwrap();\n"
+                    "}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("fixture.rs:4:", result.stderr)
+                self.assertIn("Reassigning a re-exec variable does not clear it", result.stderr)
+                self.assertIn("give an ordinary command its own variable", result.stderr)
+            with self.subTest(case="separate_variable", expr=expr):
+                fixture.write_text(
+                    "fn f() {\n"
+                    f"    let mut command = std::process::Command::new({expr});\n"
+                    "    orbit_common::test_env::run_child_test(&mut command);\n"
+                    '    let mut git = std::process::Command::new("git");\n'
+                    "    git.output().unwrap();\n"
                     "}\n"
                 )
                 result = self.run_guard("check-test-child-runners.py")
@@ -2160,7 +2174,7 @@ qa.main()
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("fixture.rs:9:", result.stderr)
-        # A wait inside the RHS still sees the previous binding before replacement.
+        # Waits before and after an ordinary reassignment are both re-execs.
         fixture.write_text(
             "fn f() {\n"
             "    let mut command = std::process::Command::new(std::env::current_exe().unwrap());\n"
@@ -2171,8 +2185,8 @@ qa.main()
         )
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [3])
-        # Executable-path locals also reflect reassignment.
+        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [3, 5])
+        # Executable-path locals follow the same rule.
         fixture.write_text(
             "fn f() {\n"
             '    let mut exe = std::path::PathBuf::from("git");\n'
@@ -2191,7 +2205,36 @@ qa.main()
             "}\n"
         )
         result = self.run_guard("check-test-child-runners.py")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:4:", result.stderr)
+
+    def test_child_runner_let_statement_shadows_only_its_scope(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        reexec = "std::process::Command::new(std::env::current_exe().unwrap())"
+        ordinary = 'std::process::Command::new("git")'
+        # Each body follows a re-exec `command` on line 2; the last line waits again.
+        cases = {
+            "same_scope": (f"let mut command = {ordinary};", []),
+            "deferred": (f"let mut command; command = {ordinary};", []),
+            "typed_deferred": (f"let mut command: Command; command = {ordinary};", []),
+            "inner_block": (f"{{ let mut command = {ordinary}; command.output(); }}", [4]),
+            # A condition's `let` is not a statement, so it never clears the name.
+            "if_let": (f"if let command = {ordinary} {{}} let _ = 1;", [4]),
+            "while_let": (f"while let command = {ordinary} {{ break; }} let _ = 1;", [4]),
+            "let_chain": (f"if flag && let command = {ordinary} {{}} let _ = 1;", [4]),
+            "if_let_reexec": (f"if let child = {reexec} {{ child.output(); }}", [3, 4]),
+        }
+        for case, (body, lines) in cases.items():
+            with self.subTest(case=case):
+                fixture.write_text(
+                    f"fn f() {{\n    let mut command = {reexec};\n    {body}\n    command.output().unwrap();\n}}\n"
+                )
+                result = self.run_guard("check-test-child-runners.py")
+                self.assertEqual(result.returncode, 1 if lines else 0, result.stdout + result.stderr)
+                self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], lines)
 
     def test_child_runner_tokenizes_arithmetic_operators_without_splitting_compounds(self):
         import importlib.util
@@ -2309,7 +2352,8 @@ qa.main()
                 rejected["arithmetic_while_condition"] = (
                     reexec, f"while count == 1 + {{ 2 }} {{ {name} = {ordinary}; }}"
                 )
-                accepted = {
+                # An ordinary value on every path still does not clear the re-exec.
+                reassigned = {
                     "unconditional": f"{name} = {ordinary};",
                     "plain_block": f"{{ {name} = {ordinary}; }}",
                     "after_branch": f"if flag {{}} {name} = {ordinary};",
@@ -2333,7 +2377,7 @@ qa.main()
                 }
                 for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
                                         ("%", "remainder"), ("^", "xor")):
-                    accepted[f"{label}_condition_block_operand"] = (
+                    reassigned[f"{label}_condition_block_operand"] = (
                         f"if count == 1 {operator} {{ {name} = {ordinary}; 2 }} {{}}"
                     )
                 for case, (initial, body) in rejected.items():
@@ -2344,14 +2388,15 @@ qa.main()
                         result = self.run_guard("check-test-child-runners.py")
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                         self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [4])
-                for case, body in accepted.items():
+                for case, body in reassigned.items():
                     with self.subTest(case=case, name=name, expr=expr):
                         fixture.write_text(
                             f"fn f() {{\n    let mut {name} = {reexec};\n    {body}\n    {wait}\n}}\n"
                         )
                         result = self.run_guard("check-test-child-runners.py")
-                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                # A branch sees its own replacement, not a sibling branch's.
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [4])
+                # A replacement does not clear the re-exec inside its own branch either.
                 with self.subTest(case="inside_branches", name=name, expr=expr):
                     fixture.write_text(
                         f"fn f() {{\n    let mut {name} = {reexec};\n"
@@ -2360,8 +2405,8 @@ qa.main()
                     )
                     result = self.run_guard("check-test-child-runners.py")
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [8])
-                # Parameters and deferred initialisation have no tracked `let`.
+                    self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [5, 8])
+                # Parameters have no `let`, and a deferred `let` has no initialiser.
                 for case, head in (("parameter", f"fn f(mut {name}: T) {{\n\n"),
                                    ("deferred", f"fn f() {{\n    let {name};\n")):
                     with self.subTest(case=case, name=name, expr=expr):
