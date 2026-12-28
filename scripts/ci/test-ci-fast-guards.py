@@ -2234,6 +2234,18 @@ qa.main()
                     "negated_condition_block_body": (reexec, f"if !{{ flag }} {{ {name} = {ordinary}; }}"),
                     "while_block_condition_body": (reexec, f"while {{ flag }} {{ {name} = {ordinary}; }}"),
                     "for_block_iter_body": (reexec, f"for _ in {{ 0..count }} {{ {name} = {ordinary}; }}"),
+                    "numeric_comparison": (reexec, f"if count > 0 {{ {name} = {ordinary}; }}"),
+                    "numeric_equality": (reexec, f"if count == 0 {{ {name} = {ordinary}; }}"),
+                    "inclusive_range": (reexec, f"for _ in 0..=3 {{ {name} = {ordinary}; }}"),
+                    "char_equality": (reexec, f"if ch == 'a' {{ {name} = {ordinary}; }}"),
+                    "byte_char_equality": (reexec, f"if ch == b'a' {{ {name} = {ordinary}; }}"),
+                    "turbofish_scrutinee": (reexec, f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{}} }}"),
+                    "nested_turbofish_scrutinee": (reexec, f"match None::<Option<i32>> {{ Some(_) => {name} = {ordinary}, None => {{}} }}"),
+                    "const_block_turbofish_scrutinee": (reexec, f"match foo::<{{ 1 }}> {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "if_let_turbofish_scrutinee": (reexec, f"if let Some(_) = None::<i32> {{ {name} = {ordinary}; }}"),
+                    "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
+                    "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
                 }
                 accepted = {
                     "unconditional": f"{name} = {ordinary};",
@@ -2248,6 +2260,9 @@ qa.main()
                     "while_condition_block": f"while {{ {name} = {ordinary}; flag }} {{}}",
                     "for_iter_block": f"for _ in {{ {name} = {ordinary}; 0..count }} {{}}",
                     "labeled_condition_block": f"if 'cond: {{ {name} = {ordinary}; break 'cond flag }} {{}}",
+                    "comparison_block_operand": f"if count > {{ {name} = {ordinary}; limit }} {{}}",
+                    "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
+                    "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
                 }
                 for case, (initial, body) in rejected.items():
                     with self.subTest(case=case, name=name, expr=expr):
