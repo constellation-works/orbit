@@ -148,7 +148,7 @@ Activity-scoped `proc.spawn` uses `NoSandbox` at this seam. The runtime still su
 - **Orbit SSH control sockets.** macOS and Linux mask `~/.orbit/ssh/` from sandboxed
   agents so they cannot use Orbit's authenticated SSH masters. Host-side remote and
   federated sessions retain access.
-- **Linux Landlock and new files.** Landlock rules bind to existing inodes. A wildcard
+- **Linux Landlock and new files (plugin boundary).** Landlock rules bind to existing inodes. A wildcard
   read exclusion covers matches present when the ruleset is compiled. A matching file
   created afterward can remain readable under a granted directory. Exact-path and
   subtree exclusions also cover paths created after launch.
@@ -176,7 +176,7 @@ No grant gives a backend an Orbit store. `orbit_tools` adds read roots only, and
 
 Granted write roots are created before the child spawns, because a rule binds to an inode: a grant naming a directory that does not exist yet would otherwise silently grant nothing. `/dev/null` and the other write-side character devices are always granted, so an ordinary `>/dev/null` in a backend script is not a denial. The full manifest-to-profile mapping, including the macOS half, is in [plugins §4.3](../plugins/2_design.md#43-sandboxing). [ORB-12736]
 
-**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` exercises the retained Landlock read primitive against the real kernel, although `proc.spawn` no longer calls it. The same file tests the active plugin boundary: an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, nor does a write root or file nested inside one unless a read root re-allows it there, a wildcard caller exclusion is carved out of a host tool-state grant, and a `deny_tcp` child cannot connect to a live loopback listener. These kernel tests report a skip where the required ABI is unavailable; `crates/orbit-exec/src/linux_landlock/tests/` covers the host path table on any platform and, on Linux, opens the compiled ruleset on the running kernel. The carve-out has its own tests in `cw-sandbox`. `crates/orbit-exec/tests/sandbox/crate_parity.rs` holds the crate's reading of a glob and of a path equal to Orbit's.
+**Evidence.** `crates/orbit-exec/tests/sandbox/linux_landlock.rs` contains the plugin boundary's kernel integration tests, spawning real children through `spawn_under_linux_landlock_boundary` against the real kernel (`proc.spawn` does not call it; `proc.spawn` inherits its worker's sandbox — §7.3): an outside-root write does not reach disk, a granted one does, a write root above a read deny or caller read exclusion does not make the excluded file readable, nor does a write root or file nested inside one unless a read root re-allows it there, a wildcard caller exclusion is carved out of a host tool-state grant, and a `deny_tcp` child cannot connect to a live loopback listener. A standalone truncate outside the write roots is refused, and `/proc/self` and other processes' `/proc/<pid>` entries are withheld while machine-wide `/proc` files stay readable. These kernel tests report a skip where the required ABI is unavailable. They are distinct from the shared-crate ruleset tests in `crates/orbit-exec/src/linux_landlock/tests/ruleset.rs` (Linux only), which open a `cw-sandbox` `Ruleset` directly from Orbit-compiled grants — a vanished enumerated grant is skipped, a missing named grant is refused, and shared-`TMPDIR` siblings stay readable while a denied store beneath a granted root stays unreadable — and from the host-grant tests in `crates/orbit-exec/src/linux_landlock/tests/host.rs` (any platform), which prove a tool-state variable naming `$HOME` or an ancestor cannot widen `host_read_grants` to the home directory. `crates/orbit-exec/tests/sandbox/crate_parity.rs` holds the crate's reading of a glob and of a path equal to Orbit's.
 
 `ExecutionResult { success, timed_out, stdout, stderr, exit_code, duration_ms, output }` is defined in `orbit-types/src/tool/definition.rs` and re-exported from `orbit_types::tool`. Captured bytes use `String::from_utf8_lossy`, so non-UTF-8 output becomes replacement characters instead of failing the call.
 
@@ -607,17 +607,35 @@ not beside the implementations they guard ([T20260509-7]):
   exceptions intersect profile authority, workspace exceptions cannot exceed
   the host surface, and later workspace denies still win ([ORB-10560]).
   The traversal cases live in `crates/orbit-policy/tests/policy/admission.rs`.
-- `crates/orbit-exec/src/linux_landlock/tests/` and
-  `crates/orbit-exec/tests/sandbox/linux_landlock.rs` — grant compilation decides the
-  workspace and host tables without applying a ruleset, while the integration
-  suite applies the real ruleset to real children: a host sentinel and a
-  `denyRead` match are withheld from a `git` shell alias, a denied file survives
-  neither an in-place rename nor a move into a readable directory, a generated
-  file stays readable, another process's `environ` is not, declared tool state
-  is readable while its publish token is not, and `git` / `rg` / `cargo` /
-  `make` / `gh` still run. These exercise the retained Landlock primitive,
-  not the `proc.spawn` boundary (§7.3).
-  `crates/orbit-tools/tests/tools/proc_spawn_lockdown.rs` exercises the public
+- `crates/orbit-exec/tests/sandbox/linux_landlock.rs` — the plugin boundary's
+  kernel integration tests. They spawn real children through
+  `spawn_under_linux_landlock_boundary` against the running kernel: writes
+  (and a standalone truncate) land only inside granted roots, `/proc/self`
+  and other processes' `/proc/<pid>` entries are withheld while machine-wide
+  `/proc` files stay readable, a `deny_tcp` child cannot connect to a live
+  loopback listener, a write root or file at, above, or inside a read deny
+  or caller read exclusion does not become readable unless a read root
+  re-allows it, a read deny is carved out of the host tool-state grants, and
+  wildcard caller exclusions — including through a symlink prefix and on
+  backslash/non-UTF-8 names — are carved out, while one beneath a regular
+  file matches nothing and one beneath a symlink loop or without a slash
+  before the wildcard is refused. These tests skip where the required ABI
+  is unavailable. They do not exercise a `proc.spawn` read boundary:
+  `proc.spawn` inherits its enclosing worker's Bubblewrap/Seatbelt sandbox
+  (§7.3), and the `proc_spawn_lockdown.rs` entry below covers that surface.
+- `crates/orbit-exec/src/linux_landlock/tests/ruleset.rs` — the shared-crate
+  ruleset tests (Linux only). They open a `cw-sandbox` `Ruleset` directly
+  from grants compiled by `linux_landlock_boundary_grants`: a vanished
+  enumerated grant is skipped when the ruleset opens, a missing named grant
+  is refused, and shared-`TMPDIR` siblings found by walking the directory
+  are readable while a denied store beneath a granted root stays unreadable
+  to a confined child.
+- `crates/orbit-exec/src/linux_landlock/tests/host.rs` — the host-grant
+  tests (any platform). Grant compilation decides the host table without
+  applying a ruleset: a tool-state variable naming `$HOME` itself or an
+  ancestor (`/`) cannot widen `host_read_grants` so that, for example,
+  `~/.ssh/id_ed25519` becomes readable.
+- `crates/orbit-tools/tests/tools/proc_spawn_lockdown.rs` — the public
   tool registry: program-policy refusals, explicit environment admission,
   Git configuration-write refusals, and inherited parent reads. Without an
   enclosing OS mask, its children can read a benign host file, a `denyRead`
@@ -671,7 +689,7 @@ database/lock and asserts 100 collision-free dense IDs per artifact kind ([ORB-1
 10. **Glob syntax is narrow.** Character classes, brace expansion, and POSIX bracket expressions are unsupported.
 11. **Empty rule sets are safe but opaque.** A profile with only deny rules reports `matched_rule = "[]"` when none matches; a matching deny reports its pattern (§3).
 12. **Signal handling is process-global.** SIGINT/SIGTERM dispositions are shared across concurrent waits (refcounted install, lock-free pgid fan-out). Every waiter reads the shared `PENDING_FORWARD` state without consuming it, so a waiter that cannot claim a pgid slot or starts after the signal still runs the ordinary termination path on its next poll.
-13. **Linux `denyRead` has no generic child read boundary.** Linux Bubblewrap masks selected paths but does not enforce arbitrary unbounded `denyRead` globs for `proc.spawn`. A child can read a matching path if its enclosing worker can read it (§7.3). The retained Landlock primitive's name and inode limits apply only to callers that explicitly choose it, not to this tool.
+13. **Linux `denyRead` has no generic child read boundary.** Linux Bubblewrap masks selected paths but does not enforce arbitrary unbounded `denyRead` globs for `proc.spawn`. A child can read a matching path if its enclosing worker can read it (§7.3). Landlock's name and inode limits apply to the explicit plugin boundary, which chooses Landlock, not to `proc.spawn`, which inherits its worker's sandbox.
 14. **Workspace canonicalization errors collapse to denial.** A missing workspace root can surface as `PolicyDenied("path is outside workspace")` rather than a clearer root-missing error.
 
 ---
