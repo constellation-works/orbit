@@ -77,6 +77,9 @@ pub struct ConfigUnsetRefusal {
     pub message: String,
 }
 
+/// The setting that lets an agent session link a pull request to a task.
+const AGENT_LINK_KEY: &str = "machine.delivery.agent_link";
+
 /// Result of a guarded config key removal that requires preserving the
 /// effective value.
 #[derive(Debug, Clone)]
@@ -87,9 +90,6 @@ pub enum GuardedConfigUnset {
     /// the effective value.
     Refused(ConfigUnsetRefusal),
 }
-
-/// The setting that lets an agent session link a pull request to a task.
-const AGENT_LINK_KEY: &str = "machine.delivery.agent_link";
 
 /// Only the operator's own command changes [`AGENT_LINK_KEY`]. The setting
 /// widens who may write a delivery link, so a session, a tool call or an

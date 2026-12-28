@@ -148,7 +148,7 @@ pub use base_update::{
     HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
 };
 pub(in crate::executor::automation::vcs) use base_update::{
-    fetch_provider_head, verify_published_base_update,
+    fetch_merged_pull, verify_published_base_update,
 };
 pub(in crate::executor::automation::vcs) use classify::{BaseComparison, unmoved_red_base};
 pub(in crate::executor::automation::vcs) use head::{

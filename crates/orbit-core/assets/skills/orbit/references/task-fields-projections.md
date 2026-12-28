@@ -172,12 +172,11 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--delivery-pr <number>` with `--delivery-head <full commit>` links a pull
   request opened by hand as the task's delivery, alone or with
   `--status review`. `orbit.task.update` takes the same `delivery_pr` and
-  `delivery_head`, and `delivery_reading` for where the reading of that head
-  stands (recorded, not verified). An operator may link: their own command, or
-  a session served with `orbit mcp serve --operator`. Where the owner host sets
+  `delivery_head`; `delivery_reading` records where that head's reading is.
+- Only an operator may link (their own command, or a session served with
+  `orbit mcp serve --operator`), or, where the owner host sets
   `machine.delivery.agent_link`, an agent session that reports its agent and
-  model may link too, and gains nothing else. Any other caller gets
-  `capability_denied`.
+  model, which gains nothing else. Any other caller gets `capability_denied`.
 - A session's link is no review and never replaces an operator's. Its merge
   closes the task only when the link was written while the pull request was
   open (else `not_approved`), and no `completion.hold` rule, task hold, open

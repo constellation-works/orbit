@@ -45,20 +45,16 @@ A merged head with any other commit does not, unless it is such a replacement.
 An owed post-deploy measurement still needs the operator's met record.
 
 A PR opened by hand is not a delivery PR, whatever its branch or body says, and
-settlement refuses with `Orbit recorded no delivery pull request for it`. An
-operator links it, as part of the handoff: `orbit task update <task-id>
---delivery-pr <number> --delivery-head <commit>`, or `orbit.task.update` with
-`delivery_pr` and `delivery_head` from a session served with `orbit mcp serve
---operator` (alone or with the move to `review`).
+settlement refuses with `Orbit recorded no delivery pull request for it`. Link
+it at handoff: `orbit task update <task-id> --delivery-pr <number>
+--delivery-head <commit>` (operator), or `orbit.task.update` with `delivery_pr`
+and `delivery_head` from an `orbit mcp serve --operator` session, or any agent
+session where the owner host sets `machine.delivery.agent_link` (that link can
+need an operator to close).
 
-Where the owner host sets `machine.delivery.agent_link`, an identified agent
-session may link the open pull request with the same call. Its link closes less:
-the merge stays `not_approved` or `approval_insufficient` where an operator's
-approval is still needed.
-
-Any other session gets `capability_denied`: raise the refused update as an
-`orbit` act for the operator, and never set an authority variable. The PR must
-target the task's delivery branch; no input names another base.
+Others get `capability_denied`: raise the update as an `orbit` act for the
+operator, and never set an authority variable. The PR must target the task's
+delivery branch.
 
 Once linked, the same pass and command settle the task from a merge of exactly
 that head, with a readable check policy and no failed, pending, unreported,

@@ -44,7 +44,7 @@ macro_rules! with_housekeeping_keys {
     },
     machine_delivery_agent_link: bool => bool {
         key: "machine.delivery.agent_link", value_type: "bool",
-        description: "Let an identified agent session link a hand-built pull request to its task before the merge.",
+        description: "Let an agent session link a hand-built pull request to its task.",
         section: ConfigSection::Machine, order: 90,
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
