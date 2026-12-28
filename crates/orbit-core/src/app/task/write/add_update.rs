@@ -569,6 +569,7 @@ fn update_without_repilot(
             reject_fields_for_approval_transition(input)?;
         }
         if starts_work(current.status, target, input, operator)? {
+            reject_lands_nothing_for_start(input)?;
             if manual_delivery.is_some() {
                 return Err(OrbitError::InvalidInput(format!(
                     "task '{id}' cannot link a manually opened pull request in the write that \
@@ -809,4 +810,14 @@ fn reject_fields_for_approval_transition(input: &Value) -> Result<(), OrbitError
         "status 'backlog' on a proposed task runs the guarded approval transition and cannot be combined with field edits: {}",
         extras.join(", ")
     )))
+}
+
+fn reject_lands_nothing_for_start(input: &Value) -> Result<(), OrbitError> {
+    if update_object_fields(input)?.contains_key("lands_nothing") {
+        return Err(OrbitError::InvalidInput(
+            "`lands_nothing` is only valid when closing a task in review as done; remove it from a start request"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
