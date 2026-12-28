@@ -683,12 +683,13 @@ pub enum OrbitError {
     /// its busy timeout (`SQLITE_BUSY` or `SQLITE_LOCKED`). Classified from
     /// SQLite's result code where the error is translated, so callers answer
     /// it with [`Self::is_lock_busy`] instead of reading message text.
-    /// Displays, reports and serializes exactly as the `layer` variant it
-    /// stands in for.
+    /// Displays and serializes exactly as the `layer` variant it stands in
+    /// for, with the `lock_busy` wire code so remote callers classify it with
+    /// [`Self::is_lock_busy`].
     #[error("{layer}: {message}")]
     #[serde(untagged, serialize_with = "serialize_as_storage_layer")]
     StorageLockBusy {
-        /// Layer whose display and wire identity the lock failure retains.
+        /// Layer whose display and serde identity the lock failure retains.
         layer: StorageLayer,
         /// Diagnostic produced by the blocked storage operation.
         message: String,

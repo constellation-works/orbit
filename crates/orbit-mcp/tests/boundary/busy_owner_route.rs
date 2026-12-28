@@ -12,8 +12,8 @@
 //! `OrbitError` values the destination would fail with, so a change to their
 //! display cannot silently stop the classification.
 
-use orbit_common::OrbitError;
 use orbit_common::fs::file_lock::FileLockTimeout;
+use orbit_common::{OrbitError, StorageLayer};
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{Destination, DestinationProbe, SshDestinationProbe};
 use orbit_types::tool::ToolSessionContext;
@@ -123,6 +123,14 @@ fn file_lock_timeout() -> OrbitError {
     }))
 }
 
+fn readers_busy_store() -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: StorageLayer::Store,
+        message: "every one of the 16 database readers stayed busy for 5s; retry in a moment"
+            .into(),
+    }
+}
+
 #[test]
 fn a_session_that_ends_on_the_destinations_locked_store_is_lock_busy() {
     if std::env::var_os(CHILD).is_some() {
@@ -169,6 +177,20 @@ fn a_session_that_ends_on_the_destinations_locked_store_is_lock_busy() {
             orbit_error(&file_lock_timeout()),
             1,
             "initialize",
+            "lock_busy",
+        ),
+        (
+            "prefixed-file-lock-timeout",
+            orbit_error(&OrbitError::Store(file_lock_timeout().to_string())),
+            1,
+            "start",
+            "lock_busy",
+        ),
+        (
+            "readers-busy",
+            orbit_error(&readers_busy_store()),
+            1,
+            "start",
             "lock_busy",
         ),
         // ssh's own failure, whatever the remote printed before it.
