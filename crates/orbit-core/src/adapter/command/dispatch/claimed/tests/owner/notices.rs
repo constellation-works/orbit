@@ -17,7 +17,6 @@ use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixtur
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::adapter::command::execute_tool_command_with_session_context;
 use crate::runtime::Run;
-use crate::runtime::plugin::broker::PeerAnchor::Ancestor;
 use crate::runtime::plugin::broker::PluginBroker;
 use crate::runtime::plugin::broker::{BrokerDispatch as _, BrokerRequest, EntryPoint};
 
@@ -123,9 +122,7 @@ impl NoticeFixture {
         run.task_id = Some(self.fixture.binding.task_id.clone());
         let dispatch = Arc::new(RunDispatch::new(self.fixture.runtime.clone(), run.clone()));
         let broker = PluginBroker::start(&self.fixture.global_root, &run.run_id, dispatch).unwrap();
-        broker.bind_anchor(Ancestor(
-            orbit_common::process::ancestry::process_start_key(std::process::id()).unwrap(),
-        ));
+        broker.bind_own_process().unwrap();
         broker
     }
 

@@ -334,6 +334,7 @@ impl Pair {
             .prefix("odd")
             .tempdir_in("/tmp")
             .unwrap();
+        orbit_common::test_env::harden_dir_chain(root.path(), &format!("{FOLLOWER}/global/state"));
         Self::in_root(root, owner_config, follower_config, crews, |owner| owner)
     }
 

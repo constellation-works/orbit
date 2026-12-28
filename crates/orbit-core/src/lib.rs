@@ -398,15 +398,12 @@ pub mod test_support {
         runtime: &crate::runtime::Run,
         run: orbit_engine::PluginBrokerRun,
     ) -> Result<PluginBroker, orbit_common::OrbitError> {
-        use crate::runtime::plugin::broker::PeerAnchor;
-        let peer = orbit_common::process::ancestry::process_start_key(std::process::id())
-            .ok_or_else(|| orbit_common::OrbitError::Execution("test process has exited".into()))?;
         let run_id = run.run_id.clone();
         let dispatch = RunDispatch::new(runtime.clone(), run);
         let broker = runtime
             .host()
             .plugin_broker(&run_id, std::sync::Arc::new(dispatch))?;
-        broker.bind_anchor(PeerAnchor::Ancestor(peer));
+        broker.bind_own_process()?;
         Ok(broker)
     }
 

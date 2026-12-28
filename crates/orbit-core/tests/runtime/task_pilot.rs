@@ -137,6 +137,7 @@ impl Workspace {
     fn with_config_in(config: &str, parent: PathBuf) -> Self {
         crate::scenarios::require_isolated_mutable_fixture("task_pilot::Workspace::with_config");
         let root = TempDir::new_in(parent).unwrap();
+        orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
         let global = root.path().join("home/.orbit");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&global).unwrap();

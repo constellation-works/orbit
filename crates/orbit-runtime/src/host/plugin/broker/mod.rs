@@ -10,16 +10,15 @@
 //! authority.
 
 mod client;
-mod peer;
 mod protocol;
 mod server;
 mod socket;
 
+use cw_sandbox::broker::{Anchor, Limits, Server};
 use orbit_common::OrbitError;
 use orbit_engine::PluginBrokerHandle;
 use serde_json::Value;
-use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::policy;
@@ -28,15 +27,14 @@ use crate::base::policy::{
     TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID, WORKFLOW_LAND_OPERATION_ID,
     WORKFLOW_REFRESH_OPERATION_ID, WORKFLOW_SHIP_OPERATION_ID,
 };
-use server::{AnchorSlot, BrokerServer};
-use socket::RunSocketDir;
+use server::RunHandler;
+use socket::broker_error;
 
 pub use client::{
     ForwardCallError, PipelineWaitCheck, call_state, forward_call_with_status, pipeline_wait_check,
     refuse_unbrokered_call, refuse_unbrokered_host_read, report_invocation,
 };
 pub use orbit_tools::runs_in_caller;
-pub use peer::PeerAnchor;
 pub use protocol::{
     BrokerRequest, CALL_STATE_TOOL, EntryPoint, INVOCATION_REPORT_TOOL, InvocationReport,
     RequestKind,
@@ -180,69 +178,76 @@ pub trait BrokerDispatch: Send + Sync {
     }
 }
 
-/// One run's broker. Dropping it stops the listener and removes the socket
-/// and its directory.
+/// One run's broker. Dropping it stops the listener, cancels and joins the
+/// calls it admitted, and removes the socket and its directory.
 pub struct PluginBroker {
-    socket: RunSocketDir,
-    anchor: Arc<AnchorSlot>,
-    server: Option<BrokerServer>,
+    /// Taken only by [`Drop`], which reports a directory it had to leave.
+    server: Option<Server>,
+    socket: PathBuf,
     run_id: String,
 }
 
 impl PluginBroker {
     /// Bind this run's socket under `global_root` and start listening,
     /// answering requests through `dispatch`. Every connection is refused
-    /// until [`Self::bind_anchor`] names the sandbox.
+    /// until [`PluginBrokerHandle::bind_sandbox`] names the sandbox.
     pub fn start(
         global_root: &Path,
         run_id: &str,
         dispatch: Arc<dyn BrokerDispatch>,
     ) -> Result<Self, OrbitError> {
-        let socket = RunSocketDir::create(global_root)?;
-        let listener = match UnixListener::bind(socket.socket_path()) {
-            Ok(listener) => listener,
-            Err(error) => {
-                let _ = socket.remove();
-                return Err(OrbitError::Execution(format!(
-                    "bind plugin broker socket `{}`: {error}",
-                    socket.socket_path().display()
-                )));
-            }
-        };
-        let anchor = Arc::new(AnchorSlot::default());
-        let server = match BrokerServer::spawn(listener, Arc::clone(&anchor), dispatch, run_id) {
-            Ok(server) => server,
-            Err(error) => {
-                let _ = socket.remove();
-                return Err(OrbitError::Execution(format!(
-                    "start plugin broker listener: {error}"
-                )));
-            }
-        };
+        Self::start_within(global_root, run_id, dispatch, server::limits())
+    }
+
+    fn start_within(
+        global_root: &Path,
+        run_id: &str,
+        dispatch: Arc<dyn BrokerDispatch>,
+        limits: Limits,
+    ) -> Result<Self, OrbitError> {
+        let handler = Arc::new(RunHandler::new(dispatch, run_id));
+        let server =
+            Server::bind(socket::create(global_root)?, handler, limits).map_err(broker_error)?;
+        let socket = server.socket().to_path_buf();
         Ok(Self {
-            socket,
-            anchor,
             server: Some(server),
+            socket,
             run_id: run_id.to_string(),
         })
     }
 
-    /// Accept peers that belong to `anchor` from now on.
-    pub fn bind_anchor(&self, anchor: PeerAnchor) {
-        self.anchor.bind(anchor);
+    /// Accept this process and its descendants, as a test that runs the
+    /// broker without a sandbox needs. Weaker than a sandbox's anchor.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bind_own_process(&self) -> Result<(), OrbitError> {
+        self.anchor(Anchor::for_ancestor(std::process::id()))
+    }
+
+    /// Accept only peers inside `anchor`, or nobody when there is none.
+    fn anchor(&self, anchor: Result<Anchor, cw_sandbox::Error>) -> Result<(), OrbitError> {
+        let Some(server) = &self.server else {
+            return Ok(());
+        };
+        match anchor {
+            Ok(anchor) => {
+                server.anchor(anchor);
+                Ok(())
+            }
+            Err(error) => {
+                server.refuse_all();
+                Err(broker_error(error))
+            }
+        }
     }
 }
 
 impl Drop for PluginBroker {
     fn drop(&mut self) {
-        self.anchor.close();
-        drop(self.server.take());
-        if let Err(error) = self.socket.remove() {
+        if let Some(Err(error)) = self.server.take().map(Server::shutdown) {
             tracing::warn!(
                 target: "orbit.plugin_broker",
                 run_id = %self.run_id,
-                dir = %self.socket.dir().display(),
-                error = %error,
+                error = %broker_error(error),
                 "could not remove the plugin broker socket directory"
             );
         }
@@ -251,20 +256,14 @@ impl Drop for PluginBroker {
 
 impl PluginBrokerHandle for PluginBroker {
     fn socket_path(&self) -> &Path {
-        self.socket.socket_path()
+        &self.socket
     }
 
     fn bind_sandbox(&self, sandbox_pid: u32) -> Result<(), OrbitError> {
-        match PeerAnchor::for_sandbox(sandbox_pid) {
-            Ok(anchor) => {
-                self.bind_anchor(anchor);
-                Ok(())
-            }
-            Err(error) => {
-                self.anchor.close();
-                Err(error)
-            }
+        if self.server.is_none() {
+            return Ok(());
         }
+        self.anchor(Anchor::for_sandbox(sandbox_pid))
     }
 }
 

@@ -26,7 +26,6 @@ use crate::adapter::command::dispatch::claimed::owner::{
 use crate::adapter::command::dispatch::claimed::tests::review::{FOLLOWER, Fixture, GET, PUT};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::adapter::command::execute_tool_command;
-use crate::runtime::plugin::broker::PeerAnchor::Ancestor;
 use crate::runtime::plugin::broker::PluginBroker;
 
 /// The claimed task and a related task in the same workspace, each with a
@@ -214,9 +213,7 @@ fn a_remote_owners_claimed_worker_reads_any_task_of_its_claimed_workspace() {
     run.task_id = Some(fixture.binding.task_id.clone());
     let dispatch = Arc::new(RunDispatch::new(fixture.runtime.clone(), run.clone()));
     let broker = PluginBroker::start(&fixture.global_root, &run.run_id, dispatch).unwrap();
-    broker.bind_anchor(Ancestor(
-        orbit_common::process::ancestry::process_start_key(std::process::id()).unwrap(),
-    ));
+    broker.bind_own_process().unwrap();
 
     for (name, input) in workspace
         .reads()

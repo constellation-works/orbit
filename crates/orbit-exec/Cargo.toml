@@ -25,8 +25,8 @@ test-support = []
 # file; `cw-sandbox` brings in the other three.
 cw-base = "=0.1.1"
 cw-fs = "=0.1.1"
-cw-sandbox = "=0.2.0"
-cw-supervise = "=0.1.1"
+cw-sandbox = "=0.2.1"
+cw-supervise = "=0.1.2"
 orbit-common = { path = "../orbit-common" }
 orbit-types = { path = "../orbit-types" }
 regex.workspace = true

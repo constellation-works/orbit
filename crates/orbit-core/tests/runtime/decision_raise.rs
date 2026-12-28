@@ -62,6 +62,7 @@ impl Fixture {
 
     /// The workspace under `root`: a Git checkout of its one commit when `git`.
     fn with_root(root: TempDir, git: bool) -> Self {
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         let global = root.path().join("global");
         let repo = root.path().join("repo");
         let workspace = repo.join(".orbit");

@@ -2,7 +2,6 @@
 //! process, anchored by ancestry so the checks run without a sandbox; the
 //! sandboxed paths are covered in `sandbox.rs`.
 
-use orbit_common::process::ancestry::process_start_key;
 use orbit_engine::PluginBrokerHandle;
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
@@ -11,11 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-use super::broker::EchoDispatch;
+use super::broker::{EchoDispatch, read_frame, write_frame};
 use crate::host::plugin::broker::PluginBroker;
-use crate::host::plugin::broker::peer::PeerAnchor;
-use crate::host::plugin::broker::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
-use crate::host::plugin::broker::server::with_request_timeout;
+use crate::host::plugin::broker::server::limits;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 
@@ -27,22 +24,22 @@ struct Running {
     _root: TempDir,
 }
 
-fn start(anchor: PeerAnchor) -> Running {
+/// A broker whose peers have `request_timeout` to send a whole request.
+fn start(request_timeout: Duration) -> Running {
     let root = super::broker::short_tempdir();
+    orbit_common::test_env::harden_dir_chain(root.path(), "state");
     let global = root.path().canonicalize().expect("canonical global root");
     let dispatch = EchoDispatch::shared();
-    let broker =
-        PluginBroker::start(&global, "run-under-test", dispatch.clone()).expect("start broker");
-    broker.bind_anchor(anchor);
+    let mut limits = limits();
+    limits.request = request_timeout;
+    let broker = PluginBroker::start_within(&global, "run-under-test", dispatch.clone(), limits)
+        .expect("start broker");
+    broker.bind_own_process().expect("anchor this process");
     Running {
         broker,
         dispatch,
         _root: root,
     }
-}
-
-fn own_anchor() -> PeerAnchor {
-    PeerAnchor::Ancestor(process_start_key(std::process::id()).expect("own start key"))
 }
 
 fn connect(running: &Running) -> UnixStream {
@@ -60,7 +57,7 @@ fn call(running: &Running, request: &[u8]) -> Value {
 }
 
 fn reply(stream: &mut UnixStream) -> Value {
-    let body = read_frame(stream, MAX_REQUEST_BYTES).expect("broker reply");
+    let body = read_frame(stream).expect("broker reply");
     serde_json::from_slice(&body).expect("reply is JSON")
 }
 
@@ -93,7 +90,7 @@ fn closed_without_reply(stream: &mut UnixStream) -> bool {
 /// Keep making progress until the server closes, with a bounded writer lifetime
 /// even if the assertion fails. All bytes belong to a valid request frame.
 fn assert_trickle_expires(interval: Duration) {
-    let running = with_request_timeout(REQUEST_TIMEOUT, || start(own_anchor()));
+    let running = start(REQUEST_TIMEOUT);
     // The worker can start its deadline as soon as the connection is accepted.
     let started = Instant::now();
     let mut stream = connect(&running);

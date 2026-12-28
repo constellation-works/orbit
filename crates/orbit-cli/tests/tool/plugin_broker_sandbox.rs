@@ -147,6 +147,7 @@ for line in sys.stdin:
         fn in_temp(temp: TempDir) -> Self {
             let root = temp.path().canonicalize().unwrap();
             let (home, work) = (root.join("home"), root.join("work"));
+            orbit_common::test_env::harden_dir_chain(&root, "home/.orbit/state");
             std::fs::create_dir_all(&home).expect("home");
             git_repo::init(&work);
             let host = Self {
@@ -1365,6 +1366,7 @@ fn cli_and_mcp_reach_host_backends_with_authoritative_identity() {
         .prefix("obe")
         .tempdir_in("/var/tmp")
         .unwrap();
+    orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
     let mut child = Command::new(std::env::current_exe().expect("test binary"));
     test_env::clear_inherited_authority(|name| {
         child.env_remove(name);

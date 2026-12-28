@@ -25,8 +25,6 @@ mod worker;
 pub use certificate::RecoveryAuthority;
 pub use root::append_recovery_authority_denies;
 pub(crate) use worker::current_worker_binding;
-#[cfg(target_os = "linux")]
-pub(crate) use worker::{PROC_ROOT, namespace_key, worker_namespace_leader};
 
 impl crate::Stored {
     /// Open only for recovery and worker binding. Recheck path and file
