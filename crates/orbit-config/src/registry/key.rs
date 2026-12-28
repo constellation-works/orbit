@@ -235,6 +235,7 @@ pub fn admit_config_key(key: &str) -> Result<(), OrbitError> {
             message: format!("unknown config key '{key}'"),
             did_you_mean: nearby_config_key_names(key),
             unknown_config_key: true,
+            unknown_crew: None,
         }),
     }
 }
