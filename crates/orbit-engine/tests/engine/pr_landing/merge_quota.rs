@@ -239,9 +239,23 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         assert!(!ran("test_failure"));
                         assert_eq!(ran("test_recovery"), recovery);
                         assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+                        assert!(
+                            comments.iter().any(|c| {
+                                c.message.contains("is held")
+                                    && c.message.contains(&reset)
+                                    && c.message.contains(&format!("orbit job resume {RUN_ID}"))
+                            }),
+                            "{comments:?}"
+                        );
                         if !recovery {
                             assert!(
-                                comments.iter().any(|c| c.message.contains("is held")),
+                                comments.iter().any(|c| {
+                                    c.message
+                                        .contains("Pull request lookup was refused locally")
+                                        && c.message.contains(&reset)
+                                        && !c.message.contains("is held")
+                                        && !c.message.contains("resume")
+                                }),
                                 "{comments:?}"
                             );
                         }
@@ -417,12 +431,30 @@ fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
                 assert!(!message.contains("is held"), "{message}");
                 assert!(!message.contains("orbit job resume"), "{message}");
 
+                let comments = host.comments(TASK_ID);
+                assert!(
+                    comments.iter().any(|c| {
+                        c.message
+                            .contains("Pull request lookup was refused locally")
+                            && c.message.contains(reset)
+                            && !c.message.contains("is held")
+                            && !c.message.contains("resume")
+                    }),
+                    "{comments:?}"
+                );
+
                 if sibling_succeeds {
                     assert!(
                         result.as_ref().is_ok_and(|outcome| outcome.success),
                         "{result:?}"
                     );
                     assert_eq!(finished("handoff").0, "success");
+                    assert!(
+                        comments.iter().all(
+                            |c| !c.message.contains("is held") && !c.message.contains("resume")
+                        ),
+                        "{comments:?}"
+                    );
                     continue;
                 }
                 let Err(
@@ -438,6 +470,14 @@ fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
                 let held = error.to_string();
                 assert!(held.contains(reset), "{held}");
                 assert!(held.contains(&resume), "{held}");
+                assert!(
+                    comments.iter().any(|c| {
+                        c.message.contains("is held")
+                            && c.message.contains(reset)
+                            && c.message.contains(&resume)
+                    }),
+                    "{comments:?}"
+                );
                 assert_eq!(
                     finished("handoff"),
                     (

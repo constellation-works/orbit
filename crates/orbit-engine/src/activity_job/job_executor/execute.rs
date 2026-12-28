@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::activity_job::cli_runner::task_ids_from_input;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
+use crate::context::TaskAutomationUpdate;
 use crate::executor::automation::vcs;
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -522,21 +523,88 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
         DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
             message,
-        } if !is_claimed_run(&ctx.input) => DispatchError::DeliveryRefused {
-            cause: None,
-            action: "pr_open".into(),
-            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-            message: format!(
-                "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
-                 resume at {reset}; the run is held and the task stays in progress; after the \
-                 reset, `orbit job resume {}` looks for an open pull request again before \
-                 creating one",
-                orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code(),
-                ctx.run_id,
-                reset = quota_reset_text(reset_epoch_seconds),
-            ),
-        },
+        } if !is_claimed_run(&ctx.input) => {
+            let reset = quota_reset_text(reset_epoch_seconds);
+            record_pr_open_quota_hold_comment(ctx, &reset);
+            DispatchError::DeliveryRefused {
+                cause: None,
+                action: "pr_open".into(),
+                refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                message: format!(
+                    "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
+                     resume at {reset}; the run is held and the task stays in progress; after the \
+                     reset, `orbit job resume {}` looks for an open pull request again before \
+                     creating one",
+                    orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+                        .error_code(),
+                    ctx.run_id,
+                ),
+            }
+        }
         other => other,
+    }
+}
+
+/// Record the held-handoff task comment only when a local `pr_open` quota
+/// refusal reaches a top-level step and stops the run.
+fn record_pr_open_quota_hold_comment(ctx: &ExecCtx<'_>, reset: &str) {
+    match ctx.terminal_run_state() {
+        Ok(None) => {}
+        Ok(Some(_)) => return,
+        Err(error) => {
+            tracing::warn!(
+                run_id = ctx.run_id,
+                %error,
+                "run state unreadable; pr_open quota hold comment not recorded",
+            );
+            return;
+        }
+    }
+    let operation_id = format!("pr-open-quota-hold:{}", ctx.run_id);
+    let message = format!(
+        "Pull request handoff is held because the pull request could not be read; \
+         `graphql` reads may resume at {reset}; after the reset, run `orbit job resume {}`.",
+        ctx.run_id
+    );
+    for task_id in task_ids_from_input(&ctx.input) {
+        let comments = match ctx.host.get_task_comments(&task_id) {
+            Ok(comments) => comments,
+            Err(error) => {
+                tracing::warn!(
+                    run_id = ctx.run_id,
+                    task_id,
+                    %error,
+                    "pr_open quota hold comment not checked",
+                );
+                continue;
+            }
+        };
+        if comments
+            .iter()
+            .any(|comment| comment.operation_id.as_deref() == Some(operation_id.as_str()))
+        {
+            continue;
+        }
+        if let Err(error) = ctx.host.apply_task_automation_update(
+            &task_id,
+            TaskAutomationUpdate {
+                append_comments: vec![orbit_types::task::TaskComment {
+                    actor: None,
+                    at: chrono::Utc::now(),
+                    by: "system".to_string(),
+                    message: message.clone(),
+                    operation_id: Some(operation_id.clone()),
+                }],
+                ..TaskAutomationUpdate::default()
+            },
+        ) {
+            tracing::warn!(
+                run_id = ctx.run_id,
+                task_id,
+                %error,
+                "pr_open quota hold comment not recorded",
+            );
+        }
     }
 }
 

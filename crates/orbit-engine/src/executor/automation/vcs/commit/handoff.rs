@@ -347,23 +347,43 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             FailedHandoffPhase::StaleReviewGate => "the review no longer matches the candidate",
         }
     };
-    // An owner-local run also holds when the local GraphQL quota guard refused
-    // the pull request lookup.
+    // A local GraphQL lookup refusal may occur on a branch that does not stop
+    // the job; only the top-level run hold records held-handoff and resume
+    // guidance. Record the lookup refusal and reset here without claiming a hold.
+    let local_graphql_pr_list_quota = host.worker_claim().is_none().then(|| {
+        error.private_vcs_failure().filter(|failure| {
+            failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+        })
+    });
+    let local_graphql_pr_list_quota = local_graphql_pr_list_quota.flatten();
     let held = matches!(
         error,
         OrbitError::DeliveryRefused {
             refusal: DeliveryRefusal::ForgeObservationUnavailable,
             ..
         }
-    ) || (host.worker_claim().is_none()
-        && error.private_vcs_failure().is_some_and(|failure| {
-            failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
-        }));
+    );
     let message = if held {
         format!(
             "Pull request handoff is held because the pull request could not be read; inspect `orbit run show {} --json` for when reads resume.",
             context.batch_id
         )
+    } else if let Some(failure) = local_graphql_pr_list_quota {
+        match failure
+            .read_throttle
+            .as_ref()
+            .and_then(|throttle| throttle.reset_epoch_seconds)
+            .map(quota_reset_text)
+        {
+            Some(reset) => format!(
+                "Pull request lookup was refused locally on GitHub `graphql` quota (`graphql` resets at {reset}); inspect `orbit run show {} --json` for the step and job outcome.",
+                context.batch_id
+            ),
+            None => format!(
+                "Pull request lookup was refused locally on GitHub `graphql` quota; inspect `orbit run show {} --json` for the step and job outcome.",
+                context.batch_id
+            ),
+        }
     } else {
         format!(
             "Pull request handoff failed because {reason}; inspect `orbit run show {} --json` before retrying.",
@@ -410,6 +430,14 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
         )?;
     }
     Ok(())
+}
+
+/// A quota reset as RFC 3339, or the raw epoch seconds when out of range.
+fn quota_reset_text(reset_epoch_seconds: u64) -> String {
+    i64::try_from(reset_epoch_seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }
 
 /// The operator recipe inside `error`, starting at its typed marker.
