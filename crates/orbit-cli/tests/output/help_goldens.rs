@@ -862,13 +862,28 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
     }
     install_plugin("plug-a", &big_tools);
 
-    // Second plugin: exactly 10 read-only verbs -> stays flat under Commands:.
+    // Second plugin: exactly 10 mixed verbs -> stays flat under Commands:.
+    // A mutating verb (`add`) is declared first and sorts before every read
+    // name, so the flat list must partition reads ahead of mutating verbs.
+    let ten_verbs: [(&str, &str, bool); 10] = [
+        ("add", "Create an item.", true),
+        ("show", "Show one item.", false),
+        ("archive", "Archive an item.", true),
+        ("list", "List items.", false),
+        ("delete", "Remove an item.", true),
+        ("stats", "Show stats.", false),
+        ("update", "Edit an item.", true),
+        ("search", "Search items.", false),
+        ("sync", "Sync items.", true),
+        ("purge", "Purge items.", true),
+    ];
     let mut ten_tools = String::new();
-    for index in 1..=10 {
+    for (name, description, mutating) in ten_verbs {
         ten_tools.push_str(&format!(
-            "    - name: read-{index}\n      description: Read verb {index}.\n      \
-             execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        \
-             type: object\n"
+            "    - name: {name}\n      description: {description}\n      \
+             execution_kind: {}\n      mcp_scope: workspace\n      input_schema:\n        \
+             type: object\n",
+            if mutating { "mutating" } else { "read_only" }
         ));
     }
     install_plugin("plug-b", &ten_tools);
@@ -929,7 +944,8 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
             ],
         );
 
-        // 10-verb plugin namespace page stays flat under `Commands:`.
+        // 10-verb mixed plugin namespace page stays flat under `Commands:`,
+        // listing reads before mutating verbs in exact partitioned order.
         let ten_output = fixture_command()
             .args(["plug-b", flag])
             .output()
@@ -939,6 +955,23 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
         assert!(
             ten_help.contains("\nCommands:\n"),
             "10-verb plugin page should stay flat:\n{ten_help}"
+        );
+        let ten_expected = [
+            "show", "list", "stats", "search", "add", "archive", "delete", "update", "sync",
+            "purge",
+        ];
+        check_grouped_sections_aligned("plug-b", flag, &ten_help, &[("Commands", &ten_expected)]);
+        let ten_seen: Vec<&str> = ten_help
+            .lines()
+            .skip_while(|line| *line != "Commands:")
+            .skip(1)
+            .take_while(|line| line.starts_with("  ") && !line.trim().is_empty())
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| *name != "help")
+            .collect();
+        assert_eq!(
+            ten_seen, ten_expected,
+            "`orbit plug-b {flag}` flat order must list reads before mutating verbs:\n{ten_help}"
         );
 
         // Short plugin namespace page stays flat under `Commands:`.

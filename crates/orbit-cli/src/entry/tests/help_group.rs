@@ -947,11 +947,24 @@ fn fixture_plugin_groups_long_verb_lists_and_caps_root_plugins_heading() {
             })
             .collect(),
     );
+    // Exactly ten mixed verbs stays flat. A mutating verb (`add`) is declared
+    // first and sorts before every read name, so flat order must partition
+    // reads (in manifest order) ahead of mutating verbs (in manifest order)
+    // rather than follow declaration or alphabetical order.
     let flat_ten = fixture_plugin(
         "delta-ten",
-        (1..=10)
-            .map(|i| fixture_verb("delta-ten", &format!("cmd-{i}"), "Flat verb.", false))
-            .collect(),
+        vec![
+            fixture_verb("delta-ten", "add", "Create an item.", true),
+            fixture_verb("delta-ten", "show", "Show one item.", false),
+            fixture_verb("delta-ten", "archive", "Archive an item.", true),
+            fixture_verb("delta-ten", "list", "List items.", false),
+            fixture_verb("delta-ten", "delete", "Remove an item.", true),
+            fixture_verb("delta-ten", "stats", "Show stats.", false),
+            fixture_verb("delta-ten", "update", "Edit an item.", true),
+            fixture_verb("delta-ten", "search", "Search items.", false),
+            fixture_verb("delta-ten", "sync", "Sync items.", true),
+            fixture_verb("delta-ten", "purge", "Purge items.", true),
+        ],
     );
     // Crosses 10 verbs with 10 reads + 1 write: singleton write merges into Read.
     let mut read_heavy_verbs: Vec<PluginCliVerb> = (1..=10)
@@ -1070,13 +1083,39 @@ fn fixture_plugin_groups_long_verb_lists_and_caps_root_plugins_heading() {
         "unexpected gamma-writes groups:\n{writes_help}"
     );
 
-    // 10-verb plugin stays flat under `Commands:`.
+    // 10-verb mixed plugin stays flat under `Commands:`, with reads before
+    // mutating verbs in exact partitioned manifest order on both help flags.
     let (ten_help, ten_summary) = summary_of("delta-ten");
     assert_eq!(
         ten_summary,
         vec![(Some("Commands".to_string()), 10)],
         "10-verb plugin must stay flat:\n{ten_help}"
     );
+    let ten_expected: Vec<String> = [
+        "show", "list", "stats", "search", "add", "archive", "delete", "update", "sync", "purge",
+    ]
+    .iter()
+    .map(|name| (*name).to_string())
+    .collect();
+    let mut ten_command = tree
+        .find_subcommand("delta-ten")
+        .unwrap_or_else(|| panic!("delta-ten subcommand"))
+        .clone();
+    for rendered in [
+        ten_command.clone().render_long_help().to_string(),
+        ten_command.render_help().to_string(),
+    ] {
+        let groups = parse_command_groups(&rendered);
+        assert_eq!(
+            groups.len(),
+            1,
+            "delta-ten must have one Commands list:\n{rendered}"
+        );
+        assert_eq!(
+            groups[0].commands, ten_expected,
+            "delta-ten flat order must list reads before mutating verbs:\n{rendered}"
+        );
+    }
 
     // 10 read + 1 write merges the singleton into `Read 1:` (6) and `Read 2:` (5).
     let (rh_help, rh_summary) = summary_of("epsilon-mix");
