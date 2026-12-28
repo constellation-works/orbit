@@ -1627,6 +1627,7 @@ fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy
             candidate_ref: None,
             retained_patch: None,
             base_only_merge: None,
+            held_resume_tip: None,
         },
         diagnosis: "Fix compiler defect on PR #17".into(),
         unmet_acceptance: None,
