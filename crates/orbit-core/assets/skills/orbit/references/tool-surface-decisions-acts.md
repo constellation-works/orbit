@@ -165,10 +165,13 @@ preview where the tool has one, and whether a dry run would admit the call.
 
 Each call's `approval` line says who may release it under the host's `[acts]`
 table. It reads the kind's threshold (`single`, `quorum` or `all`) only when
-`acts.machine_approval` is `on` and no floor applies. An `orbit` act is off the
-floor only as a plain `orbit.auto_task` `add` or `update`. Otherwise it reads
+`acts.machine_approval` is `on` and no floor applies. Otherwise it reads
 `operator`, with a reason; under `shadow` the reason names the threshold a
 council's ballots are recorded against.
+
+An `orbit` act is off the floor only as a plain `orbit.auto_task` `add` or
+`update`: one without `granted_tools`, `expected_enabled` or `waive_batch`, and
+not setting `enabled` to `false` on a review Orbit ships.
 
 The line gives the configured threshold, not whether a council sits. A council
 seats only while the `act-council` routine is enabled in the workspace holding

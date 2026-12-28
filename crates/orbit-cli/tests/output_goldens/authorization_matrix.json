@@ -1039,6 +1039,19 @@
   },
   {
     "surface": "tool",
+    "operation": "orbit.auto_task.stop_review",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "tool",
     "operation": "orbit.auto_task.toggle",
     "required_any": [],
     "verdicts": {

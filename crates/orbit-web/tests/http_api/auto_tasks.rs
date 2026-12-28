@@ -1088,3 +1088,35 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
         },
     );
 }
+
+/// Switching off a shipped review from the dashboard takes its operator
+/// session, as on the CLI and MCP routes.
+#[test]
+fn a_shipped_review_is_switched_off_only_by_the_operator_session() {
+    isolated(
+        "auto_tasks::a_shipped_review_is_switched_off_only_by_the_operator_session",
+        || {
+            const TOGGLE_URL: &str = "/api/auto-tasks/toggle?workspace=ws_http_fixture";
+            let fixture = Fixture::new();
+            definition(&fixture, "code-review");
+            let enabled = || {
+                orbit_core::app::auto_task::auto_task_show(fixture.runtime.base(), "code-review")
+                    .unwrap()
+                    .unwrap()
+                    .enabled
+            };
+            let off = json!({"name":"code-review","expected_enabled":true,"enabled":false});
+
+            let agent = fixture.server(false);
+            error_code(
+                agent.send("POST", TOGGLE_URL, off.clone()),
+                403,
+                "authorization_denied",
+            );
+            assert!(enabled(), "a refused toggle changes nothing");
+
+            json_ok(fixture.server(true).send("POST", TOGGLE_URL, off));
+            assert!(!enabled());
+        },
+    );
+}

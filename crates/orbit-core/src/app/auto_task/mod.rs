@@ -53,6 +53,8 @@
 //! - `delete` — audited delete, and restore of a deleted shipped default.
 //! - `mint` — manual mint admission (unconditional vs acknowledged) and
 //!   surface receipt projections.
+//! - `review_stop` — which shipped definitions are Orbit's own reviews, and
+//!   the operator authority that switching one off or waiving a batch needs.
 //! - `setting` — operator settings layered over bundled bodies, and the
 //!   sync migration of settings-only forks.
 //!
@@ -74,6 +76,7 @@ mod operation;
 mod projection;
 mod read;
 mod retired;
+mod review_stop;
 mod schedule_display;
 mod schedule_edit;
 mod scheduler;
@@ -102,6 +105,7 @@ pub(crate) use job_step::{
     admit_step, checkpoint_branch, checkpoint_step_record, observe_step, park_run,
 };
 pub(crate) use retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask, retire_replaced_auto_tasks};
+pub(crate) use review_stop::{TaskPort, admit_switch_off};
 pub use schedule_display::ScheduleDisplayState;
 pub(crate) use scheduler::run_auto_task_scheduler_with_cache;
 pub(crate) use setting::{
@@ -335,7 +339,7 @@ impl App for AutoTaskApp {
                 core,
                 verb,
                 input,
-                |_runtime, input, _caller| operation::dispatch(core, verb, input),
+                |_runtime, input, caller| operation::dispatch(core, verb, input, caller),
             )?),
             Command::AcknowledgedMint {
                 name,

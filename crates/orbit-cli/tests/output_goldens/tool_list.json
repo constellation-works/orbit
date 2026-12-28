@@ -780,13 +780,13 @@
       },
       {
         "name": "waive_batch",
-        "description": "update: Settled-batch waiver {batch_id, reason}; no other edits.",
+        "description": "update: Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
         "param_type": "object",
         "required": false
       },
       {
         "name": "enabled",
-        "description": "update: Enable (`true`) or disable (`false`).",
+        "description": "update: Enable (`true`) or disable (`false`; operator only on a shipped review).",
         "param_type": "boolean",
         "required": false
       },
