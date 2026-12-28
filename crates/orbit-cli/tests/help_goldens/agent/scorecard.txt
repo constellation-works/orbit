@@ -1,6 +1,6 @@
 Show one role's scorecard rows by model and recorded effort. Details: the installed orbit skill reference `cli-command-details.md`.
 
-Usage: orbit agents scorecard [OPTIONS] --role <ROLE>
+Usage: orbit agent scorecard [OPTIONS] --role <ROLE>
 
 Options:
       --role <ROLE>      Agent role to score [values: implementers, reviewers, pilots]
@@ -25,4 +25,4 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.
+Follow a row with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.

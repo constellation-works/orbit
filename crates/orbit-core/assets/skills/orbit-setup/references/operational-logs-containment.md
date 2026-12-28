@@ -133,7 +133,7 @@ configuration and Linux logs one warning per Orbit process.
 With the default `warn` mode, if Linux's systemd-scope availability check cannot
 reach a user manager (containers, sandboxes, no `XDG_RUNTIME_DIR`), Orbit
 launches the worker in the caller's cgroup and logs one warning per Orbit
-process (`orbit log tail --level warn --target orbit.core.job_run`: "pipeline
+process (`orbit log --level warn --target orbit.core.job_run`: "pipeline
 workers launch without a bounded systemd scope").
 
 If the check succeeds but the selected scoped launcher later fails, worker

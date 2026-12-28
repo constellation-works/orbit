@@ -93,7 +93,7 @@ impl UnadmittableDefinition {
     pub fn reason(&self) -> String {
         let fix = if self.ownership.owner_machine.is_some() {
             "set `schedule.deliveries_landed.owner_machine` to this host, or disable it here \
-             with `orbit auto-task toggle <name> off`"
+             with `orbit auto-task disable <name>`"
         } else {
             "register this workspace's owner machine, or set \
              `schedule.deliveries_landed.owner_machine` explicitly"

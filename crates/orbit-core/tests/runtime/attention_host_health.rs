@@ -304,7 +304,7 @@ fn doctor_host_unhealthy_next_summary_keeps_whole_hint_up_to_full_bound() {
         repo_root: root.path().join("repo"),
     };
 
-    let trailing_cmd = "orbit auto-task toggle delivery-review off";
+    let trailing_cmd = "orbit auto-task disable delivery-review";
     let medium_hint = format!(
         "`delivery-review` is refused because its resolved owner is another host; \
          `orbit auto-task show delivery-review --preview` reports the coverage debt it is \

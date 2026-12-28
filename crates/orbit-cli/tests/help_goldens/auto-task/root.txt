@@ -5,9 +5,10 @@ Usage: orbit auto-task [OPTIONS] <COMMAND>
 Definitions:
   add      Create a new auto-task definition
   update   Update an existing definition (present fields only)
-  toggle   Enable or disable a definition (the kill-switch; not a delete)
-  delete   Delete a definition with its scheduler cursor and delivery consumer state
-  restore  Reinstate a deleted shipped default with its shipped content
+  enable   Enable a definition
+  disable  Disable a definition (the kill-switch; it is kept, not removed)
+  remove   Remove a definition with its scheduler cursor and delivery consumer state
+  restore  Reinstate a removed shipped default with its shipped content
 
 Inspect:
   list     List every auto-task definition in this workspace

@@ -329,7 +329,7 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     let output = fixture
         .orbit()
         .env("ORBIT_OPERATOR", "1")
-        .args(["job", "run", "store_gc_pipeline", "--wait", "--json"])
+        .args(["run", "job", "store_gc_pipeline", "--wait", "--json"])
         .output()
         .unwrap();
     let completed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -358,7 +358,7 @@ fn audit_retention_plans_then_prunes_rows_and_unreferenced_blobs() {
     fixture
         .orbit()
         .env("ORBIT_OPERATOR", "1")
-        .args(["job", "run", "store_gc_pipeline", "--wait", "--json"])
+        .args(["run", "job", "store_gc_pipeline", "--wait", "--json"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("crew 'missing' is not defined"));

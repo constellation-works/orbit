@@ -17,7 +17,6 @@ use std::ffi::OsStr;
 use std::path::Path;
 
 use super::breaker::RoutineBreakerArgs;
-use super::init::RoutineInitArgs;
 use super::list::RoutineListArgs;
 use super::pause::RoutinePauseArgs;
 use super::resume::RoutineResumeArgs;
@@ -92,8 +91,6 @@ pub enum RoutineSubcommand {
     Resume(RoutineResumeArgs),
     /// Reset or bypass a routine's circuit breaker on this host
     Breaker(RoutineBreakerArgs),
-    /// Read this host's identity and optionally install the OS clock unit
-    Init(RoutineInitArgs),
 }
 
 impl RoutineSubcommand {
@@ -112,7 +109,6 @@ impl RoutineSubcommand {
             Self::Pause(args) => args.execute_without_runtime(env, global_root),
             Self::Resume(args) => args.execute_without_runtime(env, global_root),
             Self::Breaker(args) => args.execute_without_runtime(env, global_root),
-            Self::Init(args) => args.execute_without_runtime(global_root),
         }
     }
 }

@@ -760,7 +760,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: agent_executions::apply_agent_execution_identity,
     },
-    // `orbit experiment delete`: experiment events stay append-only while
+    // `orbit experiment remove`: experiment events stay append-only while
     // their experiment exists, so a deletion can remove them after the
     // experiment row. An older binary never deletes experiments, and reads a
     // deleted one as never defined.

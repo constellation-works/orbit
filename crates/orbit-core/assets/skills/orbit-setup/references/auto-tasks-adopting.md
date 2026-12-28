@@ -120,7 +120,7 @@ action `update` with `enabled` is the kill-switch.
 
 Adding `expected_enabled` (the observed state) makes it a checked, atomic
 toggle, refused if the definition no longer matches; it needs operator authority
-and an explicit `workspace`, and accepts no other edits. `toggle`, `delete`,
+and an explicit `workspace`, and accepts no other edits. `enable`, `disable`, `remove`,
 `show`, `restore`, `recover` and `reset` are CLI-only (`orbit auto-task`).
 
 `delete` and `reset` need operator authority on every surface; a non-interactive

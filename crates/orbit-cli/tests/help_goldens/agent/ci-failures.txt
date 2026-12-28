@@ -4,7 +4,7 @@ Classes: code (the failure cites a file the head changed, or the same head faile
 
 Details: the installed orbit skill reference `cli-command-details.md`.
 
-Usage: orbit agents ci-failures [OPTIONS]
+Usage: orbit agent ci-failures [OPTIONS]
 
 Options:
       --window <WINDOW>  Failures first recorded in this period: all or e.g. 14d [default: 30d]

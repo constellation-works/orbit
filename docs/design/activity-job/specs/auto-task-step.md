@@ -455,7 +455,7 @@ enablement, provider work and release timing remain operator decisions.
   `orbit job show` lists the new fields. Both report `schema_version`.
 - **Older binaries.** Every older loader admits only `schemaVersion: 2`, so it
   refuses a `schemaVersion: 3` file before any effect. Its catalog skips the
-  file with a per-file diagnostic, and `orbit job run <path>` fails with
+  file with a per-file diagnostic, and `orbit run job <path>` fails with
   `unsupported schemaVersion: 3`. Orbit 0.39.0 does this for disabled,
   enabled and nested specimens, recording no run and no task. A workspace
   this binary opens is also at layout version 5 (`auto-task-job-schema`, a
@@ -473,7 +473,7 @@ enablement, provider work and release timing remain operator decisions.
   step requires `release-readiness/v1` (refused if it cannot be pinned).
   A resume keeps its source's checkpoint, so deadlines include queue time and
   downtime. Only a detached submission runs such a job; the foreground
-  `orbit job run <path>` refuses it.
+  `orbit run job <path>` refuses it.
 - **Step pass.** The engine (`job_executor/auto_task.rs`) asks the host to
   observe the step, then checkpoints before each effect: activation, a
   reservation, then admission. Observation reads the bound task's terminal

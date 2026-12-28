@@ -341,13 +341,13 @@ fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
             "orbit auto-task list",
         ),
         (
-            vec!["auto-task", "toggle", "nope", "on"],
+            vec!["auto-task", "enable", "nope"],
             "nope",
             "invalid_input",
             "orbit auto-task list",
         ),
         (
-            vec!["auto-task", "toggle", "nope", "on", "--dry-run"],
+            vec!["auto-task", "enable", "nope", "--dry-run"],
             "nope",
             "invalid_input",
             "orbit auto-task list",
@@ -359,7 +359,7 @@ fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
             "orbit auto-task list",
         ),
         (
-            vec!["auto-task", "delete", "nope"],
+            vec!["auto-task", "remove", "nope"],
             "nope",
             "invalid_input",
             "orbit auto-task list",
@@ -432,7 +432,7 @@ fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
         ),
     ] {
         let env: &[(&str, &str)] = match args.as_slice() {
-            ["auto-task", "delete", ..] | ["notice", "close", ..] => &[("ORBIT_OPERATOR", "1")],
+            ["auto-task", "remove", ..] | ["notice", "close", ..] => &[("ORBIT_OPERATOR", "1")],
             _ => &[],
         };
         let plain = fixture.run(&args, env);
@@ -462,7 +462,7 @@ fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
         );
     }
 
-    // `auto-task toggle` and `auto-task update` give the same not-found guidance as
+    // `auto-task enable` and `auto-task update` give the same not-found guidance as
     // `auto-task show`.
     let show = json_failure(
         &["auto-task", "show", "nope", "--json"],
@@ -470,8 +470,8 @@ fn missing_domain_records_repeat_name_list_remedy_and_keep_codes() {
         1,
     );
     let toggle = json_failure(
-        &["auto-task", "toggle", "nope", "on", "--json"],
-        &fixture.run(&["auto-task", "toggle", "nope", "on", "--json"], &[]),
+        &["auto-task", "enable", "nope", "--json"],
+        &fixture.run(&["auto-task", "enable", "nope", "--json"], &[]),
         1,
     );
     let update = json_failure(

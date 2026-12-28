@@ -345,7 +345,7 @@ fn auto_task_restore_manifest_failure_leaves_no_definition_and_allows_retry() {
     let original = fs::read(&path).unwrap();
     operator_json(
         &fixture,
-        &["auto-task", "delete", "friction-curation", "--json"],
+        &["auto-task", "remove", "friction-curation", "--json"],
     );
     let manifest = path.parent().unwrap().join(".orbit-managed-assets.json");
     let saved_manifest = fs::read(&manifest).unwrap();

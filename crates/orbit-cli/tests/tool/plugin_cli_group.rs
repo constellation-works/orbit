@@ -928,7 +928,7 @@ fn an_activity_naming_an_unregistered_tool_is_withdrawn_alone() {
     );
 
     let unrelated = fixture
-        .command(["job", "run", "unrelated_nap", "--wait", "--json"])
+        .command(["run", "job", "unrelated_nap", "--wait", "--json"])
         .output()
         .expect("run unrelated job");
     let unrelated_json = stdout_json(&unrelated);
@@ -940,7 +940,7 @@ fn an_activity_naming_an_unregistered_tool_is_withdrawn_alone() {
     );
 
     let refused = fixture
-        .command(["job", "run", "uses_lonely", "--wait", "--json"])
+        .command(["run", "job", "uses_lonely", "--wait", "--json"])
         .output()
         .expect("run dependent job");
     let refusal = format!(

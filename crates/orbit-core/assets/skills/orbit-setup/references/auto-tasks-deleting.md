@@ -7,7 +7,7 @@
 
 ## Deleting a definition
 
-`toggle off` pauses a definition and keeps it listed. `delete` removes the YAML
+`disable` pauses a definition and keeps it listed. `remove` deletes the YAML
 file, its scheduler cursor and, for a `deliveries_landed` definition, its
 consumer state. Every delete writes an audit record of who deleted what and the
 optional `--reason`. A failed delete leaves the definition and cursor in place;
@@ -47,8 +47,8 @@ as its own audited reset.
   has its format.
 
 A user-authored definition records no opt-out; delete just removes it.
-`delete` and `restore` are not on MCP; there (with `--toolset automation`),
-disable the definition, or use `orbit auto-task toggle <name> off`.
+`remove` and `restore` are not on MCP; there (with `--toolset automation`),
+disable the definition, or use `orbit auto-task disable <name>`.
 
 Required tools in a template extend an allowlist activity's baseline; in a
 deny-list activity they cannot override `tool_disallow_list`. `agent_implement`
@@ -98,7 +98,7 @@ credentials. That is unavailable evidence, not a clean CI result.
 `orbit plugin enable <ns>` seeds each plugin-shipped definition as
 `.orbit/auto_tasks/<ns>-<name>.yaml` with `enabled: false` and a
 `# provenance: plugin:<ns>@<version>` header; a plugin may not ship an enabled
-definition. Review it, then `orbit auto-task toggle <ns>-<name> on`.
+definition. Review it, then `orbit auto-task enable <ns>-<name>`.
 
 An upgrade re-seeds a file only while it matches what the plugin wrote; an
 edited file is preserved with a warning until `orbit plugin enable <ns>

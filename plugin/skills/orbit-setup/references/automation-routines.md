@@ -113,7 +113,7 @@ clock can repeat. An auto-task files one task; a routine submits one job run
 with subject and fire in its input. Unknown values never fire.
 
 Enabling baselines subjects already true unless `on_enable: fire_existing`;
-`orbit auto-task toggle <name> on --dry-run` previews the count, and an enable
+`orbit auto-task enable <name> --dry-run` previews the count, and an enable
 over `max_matches` is refused (a routine stalls as `too_many_matches`).
 
 Fire caps and cooldown defer fires; a match storm, a chain deeper than 5

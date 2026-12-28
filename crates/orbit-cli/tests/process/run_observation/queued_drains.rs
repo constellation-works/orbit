@@ -611,7 +611,7 @@ fn queued_worker_starts_after_predecessor_exits() {
     );
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
     clear_std_authority(&mut cmd);
-    cmd.args(["job", "run", "workspace_auto_pipeline", "--wait", "--json"])
+    cmd.args(["run", "job", "workspace_auto_pipeline", "--wait", "--json"])
         .current_dir(&fixture.work)
         .env("HOME", &fixture.home)
         .env("USERPROFILE", &fixture.home)

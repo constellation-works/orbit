@@ -1,0 +1,6 @@
+[
+  {"argv": ["agent"], "golden": "agent/root.txt"},
+  {"argv": ["agent", "scorecard"], "golden": "agent/scorecard.txt"},
+  {"argv": ["agent", "show"], "golden": "agent/show.txt"},
+  {"argv": ["agent", "ci-failures"], "golden": "agent/ci-failures.txt"}
+]

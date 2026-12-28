@@ -1,0 +1,16 @@
+Disable a definition (the kill-switch; it is kept, not removed)
+
+Usage: orbit auto-task disable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Definition name
+
+Options:
+  -h, --help  Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

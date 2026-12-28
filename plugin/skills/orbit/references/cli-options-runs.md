@@ -5,7 +5,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## Contents
 
-- [`orbit agents`](#orbit-agents)
+- [`orbit agent`](#orbit-agent)
 - [`orbit audit`](#orbit-audit)
 - [`orbit auto-task`](#orbit-auto-task)
 - [`orbit automation`](#orbit-automation)
@@ -19,12 +19,12 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - [`orbit run`](#orbit-run)
 - [`orbit script`](#orbit-script)
 
-## `orbit agents`
+## `orbit agent`
 
 - `scorecard --window <WINDOW>`: Count work in this period, or over the newest delivery attempts. Also on `orbit
-  agents show`.
+  agent show`.
 - `scorecard --execution <EXECUTION>`: Which implementer tasks to count: managed, all or interactive. Also on `orbit
-  agents show`.
+  agent show`.
 - `show --effort <EFFORT>`: The row's recorded effort; optional when the crew and model name one row.
 
 ## `orbit audit`
@@ -60,7 +60,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `reset --reason <REASON>`: Operator explanation, retained in the audit record. Required to apply; without it the
   command previews and writes nothing.
 - `reset --force`: Reset even while an action is executing. The admitted task or run is abandoned, not cancelled.
-- `toggle --dry-run`: With `on` for a condition definition: show what enabling would do, without enabling it. Shows
+- `enable --dry-run`: For a condition definition: show what enabling would do, without enabling it. Shows
   what it would baseline or fire, and whether max_matches refuses it.
 - `update --description <DESCRIPTION>`: New description of this definition, not of its minted tasks (those take
   `--body`).
@@ -99,18 +99,14 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 - `resume --wait`: Wait for a terminal run state, up to 3600 seconds by default. Exit nonzero on wait expiry or an
   unsuccessful run; expiry reports wait_timeout=true with the actual run state and leaves the run active. Also on
-  `orbit job run`, `orbit run job`, `orbit run task-pilot`.
-- `run --input <INPUT>`: Input key=value pairs passed to all job steps (repeatable). Example: --input task_id=T123
-  --input base=main. Also on `orbit run job`.
-- `run --binding <NAME>`: Issue a global run binding that permits operator dispatch (operator terminal only). Also on
-  `orbit run job`.
+  `orbit run job`, `orbit run task-pilot`.
 
 ## `orbit log`
 
-- `tail --target <TARGET>`: Filter by tracing target prefix (e.g. `--target orbit.policy` matches
+- `--target <TARGET>`: Filter by tracing target prefix (e.g. `--target orbit.policy` matches
   `orbit.policy.deny`).
-- `tail --level <LEVEL>`: Filter by minimum log level. `error > warn > info > debug > trace`.
-- `tail --path <PATH>`: Override the JSONL path (default: `$ORBIT_LOG_PATH`, then the host log). The host log is
+- `--level <LEVEL>`: Filter by minimum log level. `error > warn > info > debug > trace`.
+- `--path <PATH>`: Override the JSONL path (default: `$ORBIT_LOG_PATH`, then the host log). The host log is
   `$HOME/.orbit/state/logs/orbit.jsonl`. Provided primarily for tests.
 
 ## `orbit resident`
@@ -148,6 +144,9 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `history --state <STATE>`: Filter to comma-separated run states. States: pending, running, success, failed, timeout,
   skipped, retrying, cancelled, interrupted, held.
 - `history --since <SINCE>`: Only runs created at or after this RFC 3339 time or relative duration (24h, 7d).
+- `job --input <INPUT>`: Input key=value pairs passed to all job steps (repeatable). Example: --input task_id=T123
+  --input base=main.
+- `job --binding <NAME>`: Issue a global run binding that permits operator dispatch (operator terminal only).
 - `profiles --since <TIMESTAMP>`: Include forecasts at or after this RFC3339 timestamp; without --last, every one of
   them (accuracy only).
 - `readiness --concurrency <N>`: Leaf-run concurrency to evaluate. Omit for the live local drain's ceiling, else a

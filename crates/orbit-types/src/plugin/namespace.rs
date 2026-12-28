@@ -39,7 +39,7 @@ pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "log",
     "doctor",
     "ps",
-    "agents",
+    "agent",
     "codebase",
     "clock",
     "sweep",
@@ -54,7 +54,8 @@ pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "experiment",
     "resident",
     "skill",
-    // Retain the retired command and help as reserved compatibility names.
+    // Retain the retired commands and help as reserved compatibility names.
+    "agents",
     "artifacts",
     "help",
 ];

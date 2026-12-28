@@ -199,4 +199,4 @@ Orbit no longer seeds a demoted default, but an existing copy stays:
 `orbit workspace sync` leaves the file, settings and schedule, reports it once
 as `migrated`, and drops its managed provenance. It is then workspace-local,
 sync no longer refreshes it, and `seeding.auto_tasks` still accepts its name.
-Remove it with `orbit auto-task delete <name>`.
+Remove it with `orbit auto-task remove <name>`.

@@ -179,7 +179,7 @@ pub(super) fn toggle(fixture: &Fixture, state: &str) {
         return;
     }
     fixture
-        .command(&["auto-task", "toggle", CONSUMER, state])
+        .command(&["auto-task", "enable", CONSUMER])
         .assert()
         .success();
 }
@@ -667,7 +667,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
         &fixture,
         &[
             "auto-task",
-            "delete",
+            "remove",
             CONSUMER,
             "--reason",
             "Disposable opt-out",

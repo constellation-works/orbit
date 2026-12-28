@@ -1,4 +1,4 @@
-//! `orbit job run <yaml-path>` — schemaVersion 2 job entrypoint.
+//! `orbit run job <yaml-path>` — schemaVersion 2 job entrypoint.
 //!
 //! Reads the YAML, routes through the two-pass loader, and dispatches via the
 //! Phase 3 DAG executor.
