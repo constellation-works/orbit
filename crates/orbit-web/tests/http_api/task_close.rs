@@ -406,3 +406,71 @@ fn dashboard_task_close_releases_the_stopped_local_execution_claim() {
         },
     );
 }
+
+#[test]
+fn dashboard_close_of_an_unlanded_review_task_asks_first_and_records_the_answer() {
+    isolated(
+        "task_close::dashboard_close_of_an_unlanded_review_task_asks_first_and_records_the_answer",
+        || {
+            let fixture = Fixture::new();
+            let repo = fixture.work.parent().unwrap();
+            let git = |args: &[&str]| {
+                let identity = [
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=f@example.invalid",
+                ];
+                let output = crate::git_test_support::command()
+                    .args(identity)
+                    .args(args)
+                    .current_dir(repo)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "git {args:?}: {output:?}");
+            };
+            git(&["init", "-q", "-b", "scratch"]);
+            let id = seed_task(&fixture, "Never landed", TaskStatus::Review);
+            let server = fixture.server(true);
+            let uri = format!("/api/tasks/{id}/close?workspace=ws_http_fixture");
+            let mut request = json!({
+                "expected_status": "review", "status": "done", "review_approval": true,
+            });
+
+            // The repository has no landing branch yet, so it cannot be read.
+            let preview = json_ok(server.send("POST", &uri, request.clone()));
+            assert_eq!(preview["landing"]["status"], "unknown");
+            let detail = preview["landing"]["detail"].as_str().unwrap();
+            assert!(detail.contains("not known"), "{detail}");
+
+            git(&["commit", "-q", "--allow-empty", "-m", "chore: other work"]);
+            git(&["branch", "agent-main"]);
+            let preview = json_ok(server.send("POST", &uri, request.clone()));
+            assert_eq!(preview["landing"]["status"], "nothing");
+            let detail = preview["landing"]["detail"].as_str().unwrap().to_string();
+            assert!(detail.contains("Nothing landed"), "{detail}");
+
+            // A commit without the answer, or with one to another question.
+            request["confirmed_runs"] = json!([]);
+            for answer in [Value::Null, json!("unknown")] {
+                request["confirmed_landing"] = answer;
+                let refused = server.send("POST", &uri, request.clone());
+                assert_eq!(refused.status().as_u16(), 400);
+                let body: Value = refused.json().unwrap();
+                assert!(body["error"].as_str().unwrap().contains("Nothing landed"));
+            }
+            request["confirmed_landing"] = json!("nothing");
+            json_ok(server.send("POST", &uri, request));
+            let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+            let note = history
+                .iter()
+                .find(|entry| entry.event == "operator_task_closed")
+                .and_then(|entry| entry.note.as_deref())
+                .unwrap();
+            assert!(
+                note.contains("asked and confirmed") && note.contains(&detail),
+                "{note}"
+            );
+        },
+    );
+}

@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use super::block_cause::{SettledFailure, classify_block, entry_marks_run};
 use super::scan::entered;
 use super::types::{Anchor, Block};
-use crate::app::codebase::landed;
 use crate::app::codebase::pilot::PilotInputs;
 use crate::app::codebase::pilot::inputs;
 use crate::app::task;
@@ -90,7 +89,7 @@ impl HistoryFacts {
         // Preserve event order at equal timestamps. A repeated status is not a re-entry.
         backlog_changes.sort_by_key(|&(at, _)| at);
         backlog_changes.dedup_by_key(|(_, eligible)| *eligible);
-        let receipt = landed::receipt(&history);
+        let receipt = task::landing_receipt(&history);
         let pilot = receipt
             .is_some()
             .then(|| {

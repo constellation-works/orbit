@@ -112,6 +112,7 @@ mod update_input;
 mod upgrade_readmission;
 mod validation_tool;
 mod web;
+mod what_landed;
 mod write;
 
 #[cfg(not(feature = "test-support"))]
@@ -518,6 +519,7 @@ pub(crate) use update_input::{
 };
 pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
+pub(crate) use what_landed::{landing_receipt, refuse_unlanded, task_landing};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use write::TaskWriteMetadata;
 pub(crate) use write::{

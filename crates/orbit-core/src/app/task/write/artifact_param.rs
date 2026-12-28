@@ -212,6 +212,7 @@ pub(super) fn assemble_task_update_from_input(
         execution_summary: optional_raw_string(input, "execution_summary")?,
         comment: optional_string(input, "comment")?,
         status,
+        lands_nothing: optional_string(input, "lands_nothing")?,
         force: extras.force,
         priority: optional_string(input, "priority")?
             .map(|value| parse_task_priority("priority", &value))

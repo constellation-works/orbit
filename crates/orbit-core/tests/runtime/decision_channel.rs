@@ -1500,7 +1500,8 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
             .unwrap(),
         "channel approve",
     );
-    task::approve_task_screened(&fx.runtime, &direct, None, None, Default::default()).unwrap();
+    task::approve_task_screened(&fx.runtime, &direct, None, None, None, Default::default())
+        .unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     fx.is_status(&decided, Backlog, "channel approve");
     fx.sub_m(&request_for(&d.raised, &rejected), "reject")

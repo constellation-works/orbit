@@ -7,6 +7,7 @@ mod auto_landing;
 #[cfg(unix)]
 mod base_ci_run;
 mod close_refusal;
+mod close_without_landing;
 mod landing_stop;
 mod manual_link;
 mod owed_evidence;

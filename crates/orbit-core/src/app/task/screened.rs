@@ -355,10 +355,12 @@ pub fn approve_task_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, identity)?;
+    let task =
+        task::approve_task_guarding_run_ownership(rt, id, note, comment, lands_nothing, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
@@ -368,10 +370,11 @@ pub(crate) fn approve_task_dashboard_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
+    lands_nothing: Option<String>,
     identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_for_dashboard(rt, id, note, comment, identity)?;
+    let task = task::approve_task_for_dashboard(rt, id, note, comment, lands_nothing, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 

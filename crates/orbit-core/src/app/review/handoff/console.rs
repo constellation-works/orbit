@@ -430,11 +430,15 @@ pub fn recover_claim_as_operator<'a>(
     // already revoked skips the check, so an identical request replays
     // its receipt even after the task moved on.
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
-        ensure_claim_recovery_target(
-            rt,
-            &task::get_task(rt.stored(), &claim.claim.task_id)?,
-            status,
-        )?;
+        let task = task::get_task(rt.stored(), &claim.claim.task_id)?;
+        ensure_claim_recovery_target(rt, &task, status)?;
+        if status == TaskStatus::Done {
+            task::refuse_unlanded(
+                &task.id,
+                &task::task_landing(rt, &task)?,
+                "recover the claim to `review`",
+            )?;
+        }
     }
     let observed = task::execution_claim_phase_label(claim.claim.phase);
     let Some(expected_phase) = phase_from_label(expected_phase) else {

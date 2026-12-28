@@ -203,8 +203,10 @@ fn an_agent_cannot_close_a_human_crew_task_and_an_operator_can() {
 
     fx.update(json!({ "id": task, "status": "done" }))
         .expect_err("a caller nothing identifies is not the operator");
-    fx.operator_update(json!({ "id": task, "status": "done" }))
-        .expect("the operator closes it");
+    fx.operator_update(json!({
+        "id": task, "status": "done", "lands_nothing": "Renewed by hand",
+    }))
+    .expect("the operator closes it");
     assert_eq!(
         task::get_task(fx.runtime.stored(), &task).unwrap().status,
         TaskStatus::Done
@@ -633,8 +635,10 @@ fn crew_analytics_leave_human_crew_tasks_out() {
             .unwrap();
         fx.update(json!({ "id": task, "status": "review", "execution_summary": "Done." }))
             .unwrap();
-        fx.operator_update(json!({ "id": task, "status": "done" }))
-            .unwrap();
+        fx.operator_update(json!({
+            "id": task, "status": "done", "lands_nothing": "Fixture close",
+        }))
+        .unwrap();
     }
     let export = orbit_core::app::agent::per_task_export(
         &fx.runtime,

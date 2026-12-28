@@ -609,6 +609,7 @@ fn dashboard(
             id,
             note: None,
             comment: None,
+            lands_nothing: None,
         };
         return dashboard_write(server, session, "approve", action);
     }
