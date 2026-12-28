@@ -31,6 +31,8 @@ use crate::app::task::pilot::{
 use crate::app::task::{AdmissionClosure, PromotionDecision, TaskRunReadPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::ActorIdentity;
+use crate::runtime::with_actor;
 
 pub(super) const DRAIN_JOB: &str = "workspace_auto_pipeline";
 
@@ -234,15 +236,26 @@ pub(super) fn approve_as_drain(
     operation_id: Option<&str>,
 ) -> Result<(), OrbitError> {
     let note = approval_note(drain_run_id);
-    task::approve_task_with_decision(
-        runtime,
-        task_id,
-        Some(note),
-        Some(TaskDecision::DrainApproved {
-            drain_run_id: drain_run_id.to_string(),
-            operation_id: operation_id.map(str::to_string),
-        }),
-    )?;
+    let drain_runtime = with_actor(runtime.clone(), ActorIdentity::program("drain"));
+    let provenance = orbit_types::task::TaskWriteProvenance {
+        actor: Some(Box::new(orbit_types::identity::RecordActor::new(
+            orbit_types::identity::RecordActorKind::Routine,
+            "program:drain",
+        ))),
+        surface: None,
+        caller: None,
+    };
+    task::with_task_write_provenance(provenance, || {
+        task::approve_task_with_decision(
+            &drain_runtime,
+            task_id,
+            Some(note),
+            Some(TaskDecision::DrainApproved {
+                drain_run_id: drain_run_id.to_string(),
+                operation_id: operation_id.map(str::to_string),
+            }),
+        )
+    })?;
     Ok(())
 }
 

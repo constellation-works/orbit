@@ -15,7 +15,7 @@ use super::model::{
     DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
     DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS,
     DecisionApplied, DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
-    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR, reader_window_start,
+    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
@@ -249,8 +249,7 @@ pub fn decision_requests_from_history(
                 continue;
             };
             if confirmation.confirmed_by != entry.by
-                || crate::identity::is_automation_actor(&entry.by)
-                || entry.by.trim() == PRECEDENT_ACTOR
+                || !crate::task::is_human_attributed_task_actor(&entry.by)
             {
                 continue;
             }

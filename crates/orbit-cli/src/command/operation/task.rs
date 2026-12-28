@@ -79,6 +79,7 @@ pub(super) fn task_command_operation(command: &TaskCommand) -> CommandOperation 
     );
     operation.retry_owner_workspace =
         retry_owner_workspace(&command.command).map(ToOwned::to_owned);
+    operation.warn_unidentified_write = matches!(operation.runtime_need, RuntimeNeed::Required);
     operation.reads_when(match &command.command {
         TaskSubcommand::Operation(TaskInvocation::Contention(_)) => true,
         TaskSubcommand::Publication(command) => matches!(

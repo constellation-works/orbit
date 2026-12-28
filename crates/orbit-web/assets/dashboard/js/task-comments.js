@@ -214,7 +214,9 @@ export function commentAnchorId(taskId, index) {
 }
 
 function commentInitial(name) {
-  const match = /[a-z0-9]/i.exec(String(name ?? ""));
+  const trimmed = String(name ?? "").trim().toLowerCase();
+  if (trimmed === "unidentified" || trimmed === "unknown") return "?";
+  const match = /[a-z0-9]/i.exec(trimmed);
   return match ? match[0].toUpperCase() : "?";
 }
 

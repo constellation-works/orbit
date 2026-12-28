@@ -16,6 +16,7 @@ export function recordActorDetails(actor) {
     actor.session_id && `session ${actor.session_id}`,
     actor.job_run_id,
     actor.task_id,
+    actor.os_user && `os user ${actor.os_user}`,
   ].filter(Boolean).join(" · ");
 }
 

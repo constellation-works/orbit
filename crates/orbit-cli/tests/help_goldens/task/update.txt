@@ -76,3 +76,5 @@ Global options (see 'orbit --help' for descriptions):
   --header
 
 Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).
+
+Without a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.

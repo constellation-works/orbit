@@ -173,12 +173,11 @@ impl DefaultRightsGrant<'_> {
             }
         };
         let record = read_record(&record_path)?;
-        let Some(human_setter) = record
-            .set_by
-            .as_deref()
-            .map(str::trim)
-            .filter(|setter| !setter.is_empty() && !is_automation_actor(setter))
-        else {
+        let Some(human_setter) = record.set_by.as_deref().map(str::trim).filter(|setter| {
+            !setter.is_empty()
+                && !is_automation_actor(setter)
+                && !orbit_types::identity::is_unattributed_actor(setter)
+        }) else {
             return Err(OrbitError::PolicyDenied(
                 "resident.default_rights has no recorded human setter; set it as the operator at a terminal or answer its resident_authority request"
                     .into(),
@@ -769,7 +768,7 @@ fn resolve_writer(
     operator: bool,
 ) -> Result<String, OrbitError> {
     let writer = actor.resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
-    if operator && writer == "unknown" {
+    if operator && orbit_types::identity::is_unattributed_actor(&writer) {
         Ok("operator".to_string())
     } else {
         Ok(writer)
