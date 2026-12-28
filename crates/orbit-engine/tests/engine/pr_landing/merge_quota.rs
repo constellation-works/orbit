@@ -16,6 +16,8 @@ use super::*;
 /// Core calls left when the merge is requested: exactly the delivery reserve.
 const RESERVE_AFTER_POLL: u64 = 100;
 
+const JOB_ONLY_TASK: &str = "ORB-JOB-ONLY";
+
 #[derive(Clone, Copy)]
 enum PrList {
     Owner,
@@ -138,7 +140,8 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
                         execute_job_with_resume(
                             &job,
-                            json!({"task_ids":[TASK_ID],"claimed":claimed}),
+                            // The job names another task than the step delivers.
+                            json!({"task_ids":[JOB_ONLY_TASK],"claimed":claimed}),
                             RUN_ID,
                             writer.clone(),
                             &host,
@@ -182,6 +185,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                 assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
                 let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
                 let comments = host.comments(TASK_ID);
+                assert!(host.comments(JOB_ONLY_TASK).is_empty(), "{result:?}");
                 match case {
                     PrList::Owner | PrList::OwnerAfterRecovery => {
                         let Err(
@@ -208,7 +212,8 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         assert_eq!(
                             *cause,
                             Some(HeldStepCause::PrOpenGraphqlQuota {
-                                reset_epoch_seconds: reset
+                                reset_epoch_seconds: reset,
+                                delivery_task_ids: vec![TASK_ID.to_string()],
                             })
                         );
                         let reset =

@@ -574,10 +574,12 @@ fn post_recovery_attempt(
         // quota resets. A claimed leaf keeps the ordinary failure below.
         Err(DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
+            delivery_task_ids,
             message,
         }) if !is_claimed_run(&ctx.input) => {
             PostRecovery::Settled(Err(DispatchError::PrOpenGraphqlQuota {
                 reset_epoch_seconds,
+                delivery_task_ids,
                 message: format!(
                     "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
                 ),

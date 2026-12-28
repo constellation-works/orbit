@@ -177,6 +177,7 @@ pub enum DispatchError {
     #[error("deterministic action `pr_open` failed: execution failed: {message}")]
     PrOpenGraphqlQuota {
         reset_epoch_seconds: u64,
+        delivery_task_ids: Vec<String>,
         message: String,
     },
 

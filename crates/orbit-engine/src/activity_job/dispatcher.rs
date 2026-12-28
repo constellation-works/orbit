@@ -299,6 +299,10 @@ fn run_deterministic(
             {
                 return DispatchError::PrOpenGraphqlQuota {
                     reset_epoch_seconds,
+                    // The lookup follows handoff admission, which verified
+                    // every task this step input names against the delivery.
+                    delivery_task_ids: automation::vcs::completed_task_ids_from_input(input)
+                        .unwrap_or_default(),
                     message: failure.message.clone(),
                 };
             }

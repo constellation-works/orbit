@@ -522,12 +522,14 @@ pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> Dis
     match error {
         DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
+            delivery_task_ids,
             message,
         } if !is_claimed_run(&ctx.input) => {
             let reset = github_quota_reset_text(reset_epoch_seconds);
             DispatchError::DeliveryRefused {
                 cause: Some(HeldStepCause::PrOpenGraphqlQuota {
                     reset_epoch_seconds,
+                    delivery_task_ids,
                 }),
                 action: "pr_open".into(),
                 refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
