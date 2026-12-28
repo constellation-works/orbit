@@ -40,8 +40,9 @@ other list-level fields.
 
 An empty list that emits only rows writes nothing to stdout under NDJSON. `orbit attention --format ndjson`
 is an exception: it always appends a summary record (counts, cursor and degradation metadata), so it can
-emit that summary even with zero items. Truncation notices and other notices go to stderr in every mode,
-so stdout stays one record per line.
+emit that summary even with zero items. Ordinary and table truncation notices go to stderr in every mode,
+but a notice already in the JSON envelope stays only there under `--json` (such as `orbit search` notes)
+and goes to stderr when NDJSON replaces the envelope with rows.
 
 Verify the contrast on any list command, for example `orbit routine list --format ndjson` (one routine object per
 line, nothing when the list is empty) against `orbit routine list --json` (the single envelope object).
