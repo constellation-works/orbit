@@ -436,7 +436,9 @@ root only inside the plugin's `{{plugin_state}}` (§4.3) [ORB-12778].
 
 - Grant and build witnesses use private files. The loader requires an owner-only regular file
   and host-owned, non-symlink directories beneath the global root. Reauthorization replaces
-  a regular witness with owner-only permissions.
+  a regular witness with owner-only permissions. When other users can write to one of
+  these directories, the refusal leaves its mode alone and names the directory and the `chmod`
+  that repairs it; both doctor commands show the same text.
 - An enabled row with no witness is refused, even without grants. Witnesses are not back-filled
   from existing rows; re-run `orbit plugin enable <ns>` (with its required grants) to authorize
   a legacy installation. A new disabled install records a disabled, empty-grant witness.

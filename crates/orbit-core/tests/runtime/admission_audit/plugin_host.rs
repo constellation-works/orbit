@@ -2,7 +2,11 @@
 //! runtime, the built-ins, or another plugin down with it (design §4.9).
 
 use orbit_core::app::doctor::doctor_report_probes;
-use orbit_core::runtime::plugin::grants::{record_authorized_grants, verify_install_path};
+use orbit_core::app::plugin::plugin_doctor;
+use orbit_core::runtime::plugin::build_witness::{record_build_witness, verify_build_record};
+use orbit_core::runtime::plugin::grants::{
+    record_authorized_grants, verify_install_path, verify_recorded_grants,
+};
 use orbit_core::runtime::plugin::host::{PluginHostLoad, RegisteredPlugin, load_host_plugins};
 use orbit_core::runtime::plugin::paths::plugin_install_path;
 use orbit_store::Store;
@@ -752,11 +756,121 @@ fn a_standing_refusal_is_one_audit_row_and_counts_its_repeats() {
     );
 }
 
+/// A witness directory other users can write to is refused for every read and
+/// write. The refusal and both doctor commands name one repair that works.
+#[cfg(unix)]
+fn a_writable_witness_directory_is_refused_with_the_command_that_repairs_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    // The space makes the repair work only when its paths are quoted.
+    let global_root = temp.path().join("global root");
+    let orbit_dir = temp.path().join("repo/.orbit");
+    std::fs::create_dir_all(&orbit_dir).expect("create orbit dir");
+    let store = Store::open(&global_root.join("orbit.db")).expect("open store");
+    write_plugin(&plugin_install_path(&global_root, "a", "1.0.0"), "a", "");
+    let authorize = || record_authorized_grants(&global_root, "a", true, &[]);
+    authorize().expect("authorize fixture");
+    let installed = record(&global_root, "a");
+    store
+        .write(|tx| tx.plugin().put(&installed))
+        .expect("record the install");
+
+    let plugins_dir = global_root.join("plugins");
+    let grants_dir = plugins_dir.join(".grants");
+    let witness = grants_dir.join("a.json");
+    let recorded = std::fs::read(&witness).expect("read the witness");
+    let set_mode = |dir: &Path, mode| {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("set mode");
+    };
+    let modes = || {
+        [&plugins_dir, &grants_dir]
+            .map(|dir| dir.metadata().expect("metadata").permissions().mode() & 0o777)
+    };
+    let doctors = || {
+        let runtime =
+            orbit_core::composition::from_roots(&global_root, &orbit_dir).expect("runtime");
+        let probe = doctor_report_probes()
+            .find(|probe| probe.name == "plugin-load")
+            .expect("the doctor reports plugin loads");
+        let doctor = probe.run(&runtime, &orbit_common::Env::capture(), false, &NoHost);
+        let plugin = plugin_doctor(runtime.host())
+            .expect("plugin doctor")
+            .into_iter()
+            .find(|row| row.plugin == "a")
+            .expect("plugin doctor reports the plugin");
+        [doctor[0].message.clone(), plugin.message]
+    };
+
+    for unsafe_modes in [
+        [0o775, 0o700],
+        [0o700, 0o770],
+        [0o775, 0o775],
+        [0o757, 0o702],
+    ] {
+        set_mode(&plugins_dir, unsafe_modes[0]);
+        set_mode(&grants_dir, unsafe_modes[1]);
+        let named = [&plugins_dir, &grants_dir]
+            .into_iter()
+            .zip(unsafe_modes)
+            .filter(|(_, mode)| mode & 0o022 != 0)
+            .map(|(dir, _)| format!(" '{}'", dir.display()))
+            .collect::<String>();
+        let command = format!("chmod go-w{named}");
+
+        let mut refusals = doctors().to_vec();
+        refusals.push(verify_recorded_grants(&global_root, &installed).expect_err("read"));
+        refusals.push(verify_build_record(&global_root, &installed).expect_err("read build"));
+        refusals.push(authorize().expect_err("write").to_string());
+        let forget_build = record_build_witness(&global_root, "a", None);
+        refusals.push(forget_build.expect_err("remove").to_string());
+        for refusal in refusals {
+            assert!(refusal.contains(&format!("`{command}`")), "{refusal}");
+            assert!(!refusal.contains("orbit plugin"), "{refusal}");
+        }
+        assert_eq!(modes(), unsafe_modes, "a refusal never changes a mode");
+        assert_eq!(std::fs::read(&witness).expect("read"), recorded);
+
+        let repaired = std::process::Command::new("sh")
+            .args(["-c", &command])
+            .status()
+            .expect("run the named repair");
+        assert!(repaired.success());
+        verify_recorded_grants(&global_root, &installed).expect("the grants verify again");
+        for message in doctors() {
+            assert!(!message.contains("refused:"), "{message}");
+        }
+    }
+
+    // A missing witness directory is not created below one others can write.
+    std::fs::remove_dir_all(&grants_dir).expect("drop the witness directory");
+    set_mode(&plugins_dir, 0o775);
+    authorize().expect_err("an unsafe parent refuses the write");
+    assert!(!grants_dir.exists());
+
+    // Every other cause keeps the guidance to authorize or remove.
+    set_mode(&plugins_dir, 0o755);
+    let missing = verify_recorded_grants(&global_root, &installed).expect_err("missing");
+    std::fs::write(&grants_dir, "").expect("put a file in its place");
+    let not_a_directory = verify_recorded_grants(&global_root, &installed).expect_err("a file");
+    for refusal in [missing, not_a_directory] {
+        assert!(
+            refusal.contains("`orbit plugin enable a --grant <grants>`"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("`orbit plugin remove a`"), "{refusal}");
+        assert!(!refusal.contains("chmod"), "{refusal}");
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool_scenarios,
     a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_active_tool,
     a_standing_refusal_is_one_audit_row_and_counts_its_repeats,
+    #[cfg(unix)]
+    a_writable_witness_directory_is_refused_with_the_command_that_repairs_it,
     fs_write_covering_the_plugin_root_is_refused_at_registration,
     fs_write_traversal_to_a_protected_global_path_is_refused_at_registration,
     tampered_host_disabled_rows_are_never_loaded_by_inactive_job_owner,
