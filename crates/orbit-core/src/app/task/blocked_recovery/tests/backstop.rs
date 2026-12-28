@@ -1628,6 +1628,22 @@ fn assert_run_failure_block_typed_and_legacy_reads() {
     assert_eq!(elided_found[0].program, "/opt/bin/codex");
     assert_eq!(elided_found[0].provider, "codex");
 
+    // A sensitive value inside a defined code does not hide the operator's
+    // hold from recovery.
+    let _env = orbit_common::test_env::scoped([("EXAMPLE_TOKEN", Some("repair"))]);
+    let held = orbit_engine::blocked_workflow_held_update(
+        "task_pr_pipeline",
+        "jrun-held",
+        Some("delivery_source_repair_decision"),
+        None,
+    );
+    let held_entry = blocked_entry(
+        "workflow_run_failed",
+        held.status_note.as_deref(),
+        held.status_decision,
+    );
+    assert!(BlockEpisode::current(&blocked_task(Some("jrun-held")), &[held_entry]).is_none());
+
     // 3. `claim_failed` reads run_id through `ClaimFailedNote::parse`, with
     //    today's fallback only for notes that do not parse.
     let parsed_claim = blocked_entry(

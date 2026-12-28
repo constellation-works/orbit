@@ -2,7 +2,9 @@
 
 use orbit_common::text::floor_char_boundary;
 use orbit_types::task::{RunFailureBlock, TaskDecision, TaskStatus, missing_launcher_in};
-use orbit_types::workflow::{BASELINE_RED_HOLD_EVENT, BaselineRedHold};
+use orbit_types::workflow::{
+    BASELINE_RED_HOLD_EVENT, BaselineRedHold, HeldFailure, ReviewGateRefusal, StepFailureCode,
+};
 
 use super::hosts::TaskAutomationUpdate;
 
@@ -41,7 +43,7 @@ fn workflow_run_outcome(
     let error_code = error_code
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(orbit_common::security::redaction::redact_all);
+        .map(recorded_failure_code);
     let note_error_code = error_code.as_deref().unwrap_or("-");
     let error_message = error_message
         .map(str::trim)
@@ -60,6 +62,22 @@ fn workflow_run_outcome(
         missing_launcher,
     };
     (note, failure)
+}
+
+/// The code as it is recorded. One Orbit defines is a constant, not a secret,
+/// and its readers need it exact, while redaction also replaces a sensitive
+/// value found inside a longer word. Any other code is free text.
+fn recorded_failure_code(code: &str) -> String {
+    let held = HeldFailure::of_local(Some(code), None)
+        .or_else(|| HeldFailure::of_claimed_leaf(Some(code), None));
+    let defined = held.is_some_and(|held| held.error_code() == code)
+        || ReviewGateRefusal::from_error_code(code).is_some()
+        || !matches!(StepFailureCode::parse(code), StepFailureCode::Other(_));
+    if defined {
+        code.to_string()
+    } else {
+        orbit_common::security::redaction::redact_all(code)
+    }
 }
 
 /// Keep the head of an oversized `error_message` and replace the tail with the
