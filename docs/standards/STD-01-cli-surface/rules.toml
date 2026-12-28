@@ -345,6 +345,7 @@ partial = true
 state = "live"
 cluster = "Help and public-surface stability"
 added = { version = 8, date = "2026-12-22" }
+changed = { version = 9, date = "2026-12-28" }
 origin = "direction"
 refs = ["standard-54"]
 check = "local"
@@ -354,6 +355,8 @@ partial = true
 state = "live"
 cluster = "Help and public-surface stability"
 added = { version = 8, date = "2026-12-22" }
+changed = { version = 9, date = "2026-12-28" }
 origin = "direction"
 refs = ["standard-55"]
 check = "local"
+partial = true
