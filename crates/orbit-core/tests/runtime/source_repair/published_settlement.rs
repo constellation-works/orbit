@@ -86,7 +86,14 @@ fn runtime_with_merge(
 }
 
 fn requeued_publisher() -> Fixture {
+    requeued_publisher_after(|_| {})
+}
+
+/// [`requeued_publisher`], running `before_requeue` while the publisher still
+/// holds the task, so the preserved record covers what it changes.
+fn requeued_publisher_after(before_requeue: impl FnOnce(&Fixture)) -> Fixture {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
+    before_requeue(&f);
     let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
         .unwrap()
         .unwrap();
@@ -264,6 +271,85 @@ fn final_recovery_publication_settles_through_both_entry_points() {
             .unwrap();
         assert!(entry.note.as_ref().unwrap().contains(&merge.merge_commit));
     }
+}
+
+/// What Orbit does to a requeued task on its own, or a hold that only delays
+/// its next start, leaves the delivery it published as it was. The merge of
+/// that pull request must still settle the task from the backlog.
+fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
+    for (released, held) in [(true, false), (false, true), (true, true)] {
+        let case = format!("released={released} held={held}");
+        let f = requeued_publisher_after(|f| {
+            if released {
+                std::fs::write(f.repo.join("stale.txt"), "not in the candidate\n").unwrap();
+                orbit_core::test_support::EngineHost::new(&f.runtime)
+                    .widen_task_context_files(
+                        &f.task,
+                        &f.source.run_id,
+                        orbit_types::task::ContextWideningStep::Recovery,
+                        "step_failure_recovery",
+                        &["stale.txt".into()],
+                    )
+                    .unwrap();
+            }
+        });
+        if released {
+            release_recovery_context(&f);
+        }
+        if held {
+            hold_from_drains(&f);
+        }
+        let merge = external_merge(&f);
+        let runtime = runtime_with_merge(&f, Some(merge.clone()), None);
+        let settled = task::settle_externally_merged_task(&runtime, &f.task)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        assert_eq!(settled.previous_status, TaskStatus::Backlog, "{case}");
+        assert_eq!(settled.merge_commit, merge.merge_commit, "{case}");
+        assert_eq!(
+            task::get_task(runtime.stored(), &f.task).unwrap().status,
+            TaskStatus::Done,
+            "{case}"
+        );
+    }
+}
+
+/// The admission pass that takes a recovery-added selector off the task once
+/// the published candidate does not need it.
+fn release_recovery_context(f: &Fixture) {
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefName"] = json!(f.branch);
+    answer["headRefOid"] = json!(f.head);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let runtime = runtime_with_merge(f, None, None);
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .run_deterministic(
+            "list_backlog_tasks",
+            &json!({}),
+            &json!({}),
+            orbit_tools::ToolContext::default(),
+        )
+        .unwrap();
+    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert!(
+        !task.context_files.contains(&"file:stale.txt".to_string()),
+        "{:?}",
+        task.context_files
+    );
+}
+
+fn hold_from_drains(f: &Fixture) {
+    let mut tags = task::get_task(f.runtime.stored(), &f.task).unwrap().tags;
+    tags.push(orbit_types::task::NO_DRAIN_TAG.into());
+    orbit_core::adapter::tool_execution::run_tool(
+        &f.runtime,
+        "orbit.task.update",
+        json!({
+            "id": f.task,
+            "tags": tags,
+            "hold": {"reason": "Landed by hand", "until": "The merge settles the task"},
+        }),
+    )
+    .unwrap();
 }
 
 fn local_base_refresh_without_publication_checkpoint_stays_unsettled() {
@@ -622,4 +708,9 @@ crate::scenario_table!(
     an_empty_policy_holds_settlement_on_every_reported_check,
     an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
     unreported_checks_from_apply_configured_gates_are_not_overwritten
+);
+
+crate::scenario_table!(
+    published_settlement_after_system_changes,
+    a_requeued_publication_settles_after_its_context_is_released_or_held,
 );
