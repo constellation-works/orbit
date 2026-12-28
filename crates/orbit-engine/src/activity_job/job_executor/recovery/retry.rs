@@ -462,6 +462,12 @@ fn post_recovery_attempt(
         Err(error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }) => {
             ("held", Some(error.to_string()))
         }
+        // An owner-local quota refusal holds the run, as its settlement arm
+        // below and the terminal `StepFinished` record it. A claimed leaf
+        // keeps the ordinary error outcome its owner settles.
+        Err(error @ DispatchError::PrOpenGraphqlQuota { .. }) if !is_claimed_run(&ctx.input) => {
+            ("held", Some(error.to_string()))
+        }
         Err(error @ DispatchError::ChildRunCancelled { .. }) => {
             ("cancelled", Some(error.to_string()))
         }
