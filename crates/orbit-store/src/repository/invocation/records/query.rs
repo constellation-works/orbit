@@ -6,7 +6,6 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::TokenUsage;
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
-use std::collections::HashMap;
 
 use super::hydrate::{
     derived_cost, hydrate_invocation_records, load_invocation_task_ids,
@@ -162,8 +161,11 @@ pub(in crate::repository::invocation) fn list_accounting_facts(
         "SELECT i.id, i.ts, i.model, i.input_tokens, i.cache_read_tokens, \
                 i.cache_create_tokens, i.cache_create_1h_tokens, i.output_tokens, \
                 i.provider_cost_usd, i.activity_id, i.duration_ms, i.job_run_id, \
-                i.long_prompt_requests_json, e.identity_json, COALESCE(i.provider, e.provider) \
-         FROM invocations i LEFT JOIN agent_executions e ON e.id = i.agent_execution_id AND e.workspace_id = i.workspace_id AND e.run_id = i.job_run_id AND e.activity_id = i.activity_id {} ORDER BY i.ts ASC, i.id ASC",
+                i.long_prompt_requests_json, e.identity_json, COALESCE(i.provider, e.provider), \
+                json_extract(r.executed_on_json, '$.machine_id') \
+         FROM invocations i LEFT JOIN agent_executions e ON e.id = i.agent_execution_id AND e.workspace_id = i.workspace_id AND e.run_id = i.job_run_id AND e.activity_id = i.activity_id \
+         LEFT JOIN job_runs r ON r.workspace_id = i.workspace_id AND r.run_id = i.job_run_id \
+         {} ORDER BY i.ts ASC, i.id ASC",
         filters.where_clause()
     );
     let param_refs = filters
@@ -195,9 +197,8 @@ pub(in crate::repository::invocation) fn list_accounting_facts(
 }
 
 /// Project follower-reported leaf invocations from `task_coordination_rows`
-/// into `facts` for the queried workspace and half-open window. Any leaf run
-/// already present in this host's local `invocations` table (such as an
-/// owner-local drain) is skipped so it is never double-counted.
+/// into `facts` for the queried workspace and half-open window. A local run
+/// suppresses a report only when its recorded machine also matches.
 fn append_follower_accounting_facts(
     conn: &Connection,
     query: &InvocationAccountingQuery,
@@ -247,9 +248,13 @@ fn append_follower_accounting_facts(
     }
 
     let mut local_run_probe = conn
-        .prepare("SELECT 1 FROM invocations WHERE workspace_id = ?1 AND job_run_id = ?2 LIMIT 1")
+        .prepare(
+            "SELECT 1 FROM invocations i JOIN job_runs r \
+             ON r.workspace_id = i.workspace_id AND r.run_id = i.job_run_id \
+             WHERE i.workspace_id = ?1 AND i.job_run_id = ?2 \
+             AND json_extract(r.executed_on_json, '$.machine_id') = ?3 LIMIT 1",
+        )
         .map_err(sqlite_store_error)?;
-    let mut local_run_cache: HashMap<(String, String), bool> = HashMap::new();
     let mut next_synthetic_id: i64 = -1;
     let mut appended = false;
 
@@ -267,18 +272,14 @@ fn append_follower_accounting_facts(
                 continue;
             }
         };
-        let key = (workspace_id.clone(), record.run_id.clone());
-        let has_local = match local_run_cache.get(&key) {
-            Some(&present) => present,
-            None => {
-                let present = local_run_probe
-                    .exists(rusqlite::params![&workspace_id, &record.run_id])
-                    .map_err(sqlite_store_error)?;
-                local_run_cache.insert(key, present);
-                present
-            }
-        };
-        if has_local {
+        if local_run_probe
+            .exists(rusqlite::params![
+                &workspace_id,
+                &record.run_id,
+                &record.machine_id
+            ])
+            .map_err(sqlite_store_error)?
+        {
             continue;
         }
         for inv in record.invocations {
@@ -323,6 +324,8 @@ fn append_follower_accounting_facts(
                 activity_id: Some(inv.activity_id),
                 duration_ms: inv.duration_ms,
                 follower_reported: true,
+                follower_machine_id: Some(record.machine_id.clone()),
+                local_machine_id: None,
             });
             appended = true;
         }

@@ -101,6 +101,9 @@ pub(in crate::app::agent) struct Runner {
     pub(in crate::app::agent) crew: Option<String>,
     pub(in crate::app::agent) model: Option<String>,
     pub(in crate::app::agent) run_id: Option<String>,
+    /// Internal accounting identity for a follower run.
+    #[serde(default)]
+    pub(in crate::app::agent) accounting_run_id: Option<String>,
     /// The reasoning effort a pulled attempt's follower reported on its claim
     /// settlement, in the shared encoding (`Some(None)` is the provider
     /// default); `None` when it reported none. Used only when the owner holds
@@ -115,6 +118,12 @@ pub(in crate::app::agent) struct Runner {
         deserialize_with = "reported_effort_three_state"
     )]
     pub(in crate::app::agent) reported_effort: Option<Option<String>>,
+}
+
+impl Runner {
+    pub(in crate::app::agent) fn accounting_run_id(&self) -> Option<&str> {
+        self.accounting_run_id.as_deref().or(self.run_id.as_deref())
+    }
 }
 
 /// One implementation attempt: a run span from task history, and the job
