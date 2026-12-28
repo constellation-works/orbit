@@ -18,7 +18,7 @@ use crate::app::automation::source::Source;
 use crate::runtime::Run;
 use crate::unit::crew_pool::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_task::DuplicateTaskLookup;
-use crate::unit::sweep_filing::{digest, display, full_revision, landed_task_commit};
+use crate::unit::sweep_filing::{digest, full_revision, landed_task_commit};
 
 /// Why a cluster was deferred rather than filed.
 pub(super) const DESCENDANT_LANDING_REASON: &str = "repaired_by_descendant_landing";
@@ -115,7 +115,11 @@ fn same_root_cause(
             // Compiler tasks carry a display signature too; only their cause
             // digest proves a completed repair, as in the original renderer.
             record.identity.compiler_cause_digest.is_none()
-                && record.identity.signature.as_deref() == Some(display(&cluster.signature))
+                && record
+                    .identity
+                    .signature
+                    .as_deref()
+                    .is_some_and(|recorded| cluster.matches_recorded_signature(recorded))
         }
     })
 }

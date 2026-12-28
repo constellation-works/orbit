@@ -437,6 +437,16 @@ fn unavailable_collection_breaks_a_consecutive_error_streak() {
     assert!(after_gap.persistent.is_empty());
 }
 
+fn notes_about_missing_heads(evidence: &Value) -> Vec<&str> {
+    evidence["truncation"]["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|note| note.contains("has no head on origin"))
+        .collect()
+}
+
 #[test]
 fn query_errors_in_snapshot_notes_are_redacted_without_losing_operation_context() {
     // Synthetic credential; no host credentials or GitHub processes are used.
@@ -507,6 +517,32 @@ fn query_errors_in_snapshot_notes_are_redacted_without_losing_operation_context(
                 }]),
             )
     };
+    let landing_unread = json!(
+        collect(
+            &FakeQueries::authenticated()
+                .with_head("main", HEAD)
+                .with_head_error("topic", &error),
+            &input(),
+            &mut RetryableHistory::default(),
+        )
+        .expect("collect without the landing head")
+    );
+    assert_eq!(
+        error_operations(&landing_unread, "retryable_errors"),
+        ["remote_branch_head"]
+    );
+    assert_eq!(notes_about_missing_heads(&landing_unread), [""; 0]);
+    let landing_absent = json!(
+        collect(
+            &FakeQueries::authenticated().with_head("main", HEAD),
+            &input(),
+            &mut RetryableHistory::default(),
+        )
+        .expect("collect with an absent landing head")
+    );
+    assert!(error_operations(&landing_absent, "retryable_errors").is_empty());
+    assert_eq!(notes_about_missing_heads(&landing_absent).len(), 1);
+
     let cases = [
         (
             "closed PR list",

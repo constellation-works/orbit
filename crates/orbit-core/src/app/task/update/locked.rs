@@ -101,7 +101,10 @@ pub(super) fn update_task_applied(
     // admitted by an audit that proved the landed commit.
     let asks_landing = context.asks_landing && params.shortfall_acceptance.is_none();
     let landing = if asks_landing {
-        observe_for_done(rt, id, params.status)?
+        match context.observed_landing.clone() {
+            Some(observed) => observed,
+            None => observe_for_done(rt, id, params.status)?,
+        }
     } else {
         None
     };
@@ -343,6 +346,7 @@ pub(super) fn update_task_locked(
         guard_work_start,
         tool_surface,
         asks_landing: _,
+        observed_landing: _,
     } = context;
     let ForgeObservations {
         manual_delivery,

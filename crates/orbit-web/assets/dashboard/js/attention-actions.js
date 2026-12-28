@@ -582,55 +582,72 @@ function nextActionBlock(item, next, alsoIndex, hooks) {
   return el("div", { class: alsoIndex == null ? "attention-next-primary" : "attention-next-also-item" }, children);
 }
 
-function subjectLinks(item) {
+function subjectLinks(item, omitKeys = null) {
   const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
   const links = [];
   const host = linkHostFor(item);
   const workspace = item?.workspace?.id || null;
+  const skip = (key, id) => omitKeys && omitKeys.has(`${key}:${id}`);
 
   if (typeof refs.task_id === "string" && refs.task_id.trim()) {
     const id = refs.task_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
-    links.push(a);
+    if (!skip("task_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, `#tasks/${encodeURIComponent(id)}`, item);
+      links.push(a);
+    }
   }
   if (typeof refs.run_id === "string" && refs.run_id.trim()) {
     const id = refs.run_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindRunLink(a, id, { host, workspace });
-    links.push(a);
+    if (!skip("run_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindRunLink(a, id, { host, workspace });
+      links.push(a);
+    }
   }
   if (typeof refs.decision_id === "string" && refs.decision_id.trim()) {
     const id = refs.decision_id.trim();
-    if (typeof refs.task_id === "string" && refs.task_id.trim()) {
-      const a = el("a", { class: "attention-link mono", text: id });
-      bindItemNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
-      links.push(a);
-    } else {
-      links.push(el("span", { class: "mono attention-ref-plain", text: id }));
+    if (!skip("decision_id", id)) {
+      if (typeof refs.task_id === "string" && refs.task_id.trim()) {
+        const a = el("a", { class: "attention-link mono", text: id });
+        bindItemNavLink(a, `#tasks/${encodeURIComponent(refs.task_id.trim())}`, item);
+        links.push(a);
+      } else {
+        links.push(el("span", { class: "mono attention-ref-plain", text: id }));
+      }
     }
   }
   if (typeof refs.notice_id === "string" && refs.notice_id.trim()) {
     const id = refs.notice_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, "#tasks?dock=notices", item);
-    links.push(a);
+    if (!skip("notice_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#tasks?dock=notices", item);
+      links.push(a);
+    }
   }
   if (typeof refs.friction_id === "string" && refs.friction_id.trim()) {
     const id = refs.friction_id.trim();
-    const a = el("a", { class: "attention-link mono", text: id });
-    bindItemNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
-    links.push(a);
+    if (!skip("friction_id", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, `#knowledge/frictions/${encodeURIComponent(id)}`, item);
+      links.push(a);
+    }
   }
   if (typeof refs.routine === "string" && refs.routine.trim()) {
-    const a = el("a", { class: "attention-link mono", text: refs.routine.trim() });
-    bindItemNavLink(a, "#operations/routines", item);
-    links.push(a);
+    const id = refs.routine.trim();
+    if (!skip("routine", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#operations/routines", item);
+      links.push(a);
+    }
   }
   if (typeof refs.seat === "string" && refs.seat.trim()) {
-    const a = el("a", { class: "attention-link mono", text: refs.seat.trim() });
-    bindItemNavLink(a, "#tasks/residents", item);
-    links.push(a);
+    const id = refs.seat.trim();
+    if (!skip("seat", id)) {
+      const a = el("a", { class: "attention-link mono", text: id });
+      bindItemNavLink(a, "#tasks/residents", item);
+      links.push(a);
+    }
   }
   if (item.kind === "host_unhealthy" && item.detail?.cause === "doctor" && workspace) {
     const a = el("a", { class: "attention-link", text: "Open Doctor" });
@@ -640,6 +657,16 @@ function subjectLinks(item) {
   return links;
 }
 
+function sharedRefKeys(item) {
+  const refs = item?.refs && typeof item.refs === "object" ? item.refs : {};
+  const keys = new Set();
+  for (const key of ["task_id", "run_id", "decision_id", "notice_id", "friction_id", "routine", "seat"]) {
+    const val = refs[key];
+    if (typeof val === "string" && val.trim()) keys.add(`${key}:${val.trim()}`);
+  }
+  return keys;
+}
+
 function factRow(label, value, { mono = false } = {}) {
   const dd = el("dd", { class: mono ? "attention-fact-value mono" : "attention-fact-value" });
   if (value instanceof Node) dd.appendChild(value);
@@ -647,6 +674,25 @@ function factRow(label, value, { mono = false } = {}) {
   return el("div", { class: "attention-fact" }, [
     el("dt", { class: "attention-fact-label", text: label }),
     dd,
+  ]);
+}
+
+function nextBlock(item, hasDecision, hooks) {
+  if (!item.next) return null;
+  const also = Array.isArray(item.next.also) ? item.next.also : [];
+  // When the live decision/act card is already shown above, keep the CLI
+  // command quiet and omit redundant `decision answer` CLI duplicates.
+  const visibleAlso = hasDecision
+    ? also
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
+    : also.map((entry, index) => ({ entry, index }));
+  return el("div", { class: "attention-next" }, [
+    el("span", { class: "attention-next-label", text: "Next step" }),
+    el("div", { class: "attention-next-body" }, [
+      nextActionBlock(item, item.next, null, hooks),
+      ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
+    ]),
   ]);
 }
 
@@ -699,34 +745,74 @@ export function buildAttentionDetailParts(item, hooks) {
 
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
   const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
-  const parts = {
+  return {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
     // A card that says the exact finding under its Details needs no copy above it.
     reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
     decision,
-    next: null,
+    next: nextBlock(item, hasDecision, hooks),
   };
+}
 
-  if (item.next) {
-    const also = Array.isArray(item.next.also) ? item.next.also : [];
-    // When the live decision/act card is already shown above, keep the CLI
-    // command quiet and omit redundant `decision answer` CLI duplicates.
-    const visibleAlso = hasDecision
-      ? also
-        .map((entry, index) => ({ entry, index }))
-        .filter(({ entry }) => !String(entry?.command || "").includes(" decision answer "))
-      : also.map((entry, index) => ({ entry, index }));
-    parts.next = el("div", { class: "attention-next" }, [
-      el("span", { class: "attention-next-label", text: "Next step" }),
-      el("div", { class: "attention-next-body" }, [
-        nextActionBlock(item, item.next, null, hooks),
-        ...visibleAlso.map(({ entry, index }) => nextActionBlock(item, entry, index, hooks)),
-      ]),
-    ]);
+/// Detail block for a secondary condition grouped under a task's lead row,
+/// omitting host, workspace, task and link facts already shown on `primary`.
+export function buildSecondaryAttentionDetail(item, primary, headline, hooks) {
+  const age = itemAgeText(item);
+  const head = el("div", { class: "attention-other-head" }, [
+    severityPill(item.severity),
+    el("h4", { class: "attention-other-kind mono", text: item.kind || "-" }),
+    age
+      ? el("span", {
+        class: "attention-detail-age mono",
+        text: `age ${age}`,
+        title: item.since ? `Since ${formatDateTime(item.since, { seconds: true })}` : "",
+      })
+      : null,
+  ]);
+
+  const facts = [];
+  const hostId = item.host?.machine_id || item.host?.name || "";
+  const primaryHostId = primary?.host?.machine_id || primary?.host?.name || "";
+  if (hostId && hostId !== primaryHostId) {
+    facts.push(factRow("Host", item.host?.name || item.host?.machine_id || "-", { mono: true }));
+  }
+  const wsId = item.workspace?.id || item.workspace?.name || "";
+  const primaryWsId = primary?.workspace?.id || primary?.workspace?.name || "";
+  if (wsId && wsId !== primaryWsId) {
+    const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
+      ? `${item.workspace.name} (${item.workspace.id})`
+      : item.workspace?.name || item.workspace?.id || "Host-level";
+    facts.push(factRow("Workspace", wsLabel));
+  }
+  const links = subjectLinks(item, primary ? sharedRefKeys(primary) : null);
+  if (links.length) {
+    const linkList = el("span", { class: "attention-links" });
+    links.forEach((node, index) => {
+      if (index > 0) linkList.append(document.createTextNode(", "));
+      linkList.append(node);
+    });
+    facts.push(factRow("Open", linkList));
+  }
+  if (item.expires_at) {
+    facts.push(factRow("Expires", formatDateTime(item.expires_at), { mono: true }));
   }
 
-  return parts;
+  const hasDecision = Boolean(item.refs?.decision_id && typeof item.refs.decision_id === "string");
+  const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
+  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const showReason = !decision?.querySelector(".decision-details")
+    && Boolean(reasonText.trim())
+    && reasonText.trim() !== String(headline || "").trim();
+
+  return el("div", { class: "attention-other" }, [
+    head,
+    headline ? el("p", { class: "attention-other-sentence", text: headline }) : null,
+    facts.length ? el("dl", { class: "attention-facts" }, facts) : null,
+    showReason ? el("p", { class: "attention-reason", text: reasonText }) : null,
+    decision,
+    nextBlock(item, hasDecision, hooks),
+  ].filter(Boolean));
 }
 
 export function buildAttentionDetail(item, hooks) {
