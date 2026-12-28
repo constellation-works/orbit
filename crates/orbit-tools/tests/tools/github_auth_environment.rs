@@ -505,19 +505,19 @@ BCHfmiJz+zMwgBzvMH4=\n\
         );
         let (env, app) = write_app_env(&fixture);
         seed_installation_cache(&app, "stale-token").unwrap();
-        let api = FakeAppApi::start(
-            RouteBehavior::Delay(Duration::from_millis(120)),
-            RouteBehavior::Ok,
-            "fresh-token",
-        );
+        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
         let req = orbit_tools::github_cli::gh_exec_request(
             vec!["api".into(), "repos/acme/orbit".into()],
             None,
             350,
         );
         let started = Instant::now();
-        let res = with_api_base(api.url(), || {
-            github_quota::run_gh_request(&env, Delivery, &req)
+        let res = github_quota::with_fixed_clock(|| {
+            with_clock_advance_after_identity(Duration::from_millis(120), || {
+                with_api_base(api.url(), || {
+                    github_quota::run_gh_request(&env, Delivery, &req)
+                })
+            })
         })
         .unwrap();
         assert!(
@@ -529,6 +529,14 @@ BCHfmiJz+zMwgBzvMH4=\n\
         assert_eq!(
             std::fs::read_to_string(&calls).unwrap(),
             "stale-token\nfresh-token\n"
+        );
+        assert_eq!(
+            api.requests(),
+            vec![
+                "GET /app".to_string(),
+                "POST /app/installations/99/access_tokens".to_string(),
+            ],
+            "the successful refresh must complete both mint requests"
         );
 
         // 3) guarded_log_read: exhausted 401 refresh returns ProcessTimeout without retry child;
