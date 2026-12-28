@@ -15,8 +15,9 @@ mod provenance;
 mod workspace;
 
 pub use actor::{
-    ActorIdentity, agent_from_model, is_automation_actor, normalize_attribution_label,
-    normalize_optional_attribution_label, provider_for_agent_family,
+    ActorIdentity, PROGRAM_ACTOR_PREFIX, UNIDENTIFIED_ACTOR_LABEL, agent_from_model,
+    is_automation_actor, is_program_actor, is_unattributed_actor, normalize_attribution_label,
+    normalize_optional_attribution_label, parse_program_actor_name, provider_for_agent_family,
 };
 pub use agent_family::AgentFamily;
 pub use agent_pair::{

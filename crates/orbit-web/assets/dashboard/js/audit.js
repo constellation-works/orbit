@@ -73,7 +73,7 @@ function clearExactIncidentScope() {
 const AUDIT_COLUMNS = [
   { key: "time", label: "time" },
   { key: "status", label: "status" },
-  { key: "role", label: "actor", title: "Recorded role: unverified = MCP caller without a trusted managed identity; unknown = unattributed CLI caller; agent names identify the recorded process; admin = operator; hook = hook process." },
+  { key: "role", label: "actor", title: "Recorded role: unverified = MCP caller without a trusted managed identity; unidentified = non-terminal CLI caller without a name; unknown = unattributed CLI caller; program:* = named program; agent names identify the recorded process; admin = operator; hook = hook process." },
   { key: "command", label: "tool / command" },
   { key: "target", label: "target" },
   { key: "duration", label: "duration", num: true },

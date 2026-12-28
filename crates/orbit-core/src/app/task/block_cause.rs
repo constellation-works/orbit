@@ -9,7 +9,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
 use orbit_store::contract::{ClaimFailedNote, ClaimSettlementEvidence};
-use orbit_types::identity::all_agent_families;
+use orbit_types::identity::{all_agent_families, is_program_actor, is_unattributed_actor};
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     BUBBLEWRAP_NAMESPACE_REFUSALS, ClaimFailureClass, FORGE_UNAVAILABLE_EXPIRED_EVENT,
@@ -192,16 +192,17 @@ fn settled_failure(
 }
 
 /// The kind of actor a history entry's `by` label names: an agent family, an
-/// Orbit automation (`system`, `system:*`), an unattributed write, or else a
-/// person (`human:<user>`, `operator`, an `ORBIT_ACTOR` label, or the
-/// machine of an operator's claim recovery).
+/// Orbit automation (`system`, `system:*`, `program:*`), an unattributed write
+/// (`unknown`, `unidentified`, `anonymous`), or else a person (`human:<user>`,
+/// `operator`, an `ORBIT_ACTOR` label, or the machine of an operator's claim
+/// recovery).
 pub(crate) fn actor_kind(by: &str) -> &'static str {
     let by = by.trim();
     if all_agent_families().contains(&by) {
         "agent"
-    } else if by == "system" || by.starts_with("system:") {
+    } else if by == "system" || by.starts_with("system:") || is_program_actor(by) {
         "system"
-    } else if by.is_empty() || by == "unknown" || by == "anonymous" {
+    } else if by.is_empty() || is_unattributed_actor(by) {
         "unknown"
     } else {
         "operator"

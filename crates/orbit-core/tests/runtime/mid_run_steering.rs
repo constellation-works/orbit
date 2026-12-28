@@ -387,6 +387,36 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     )
     .unwrap();
     fx.comment("AGENT-NOISE: implementation started.");
+    let unidentified_rt = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::unidentified(Some("daniel".into())),
+    );
+    task::update_task_with_identity(
+        &unidentified_rt,
+        &fx.task,
+        TaskUpdateParams {
+            comment: Some("UNIDENTIFIED-NOISE: ssh caller without a name.".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let program_rt = orbit_core::runtime::with_actor(
+        fx.runtime.clone(),
+        orbit_core::runtime::context::ActorIdentity::program("weekly-drain"),
+    );
+    task::update_task_with_identity(
+        &program_rt,
+        &fx.task,
+        TaskUpdateParams {
+            comment: Some("PROGRAM-NOISE: scripted maintenance note.".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let second = fx.operator_comment("STEER-TWO: also cover the error path.");
 
     let recovery = fx.prompt(&run, "step_failure_recovery");
@@ -402,6 +432,8 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
         "PILOT-NOISE",
         "HISTORY-NOISE",
         "AGENT-NOISE",
+        "UNIDENTIFIED-NOISE",
+        "PROGRAM-NOISE",
     ] {
         assert!(
             !text.contains(excluded),
@@ -412,9 +444,9 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     assert_eq!(deliveries.len(), 1);
     assert_eq!(deliveries[0]["run_id"], json!(run));
     assert_eq!(deliveries[0]["step_id"], json!("step_failure_recovery"));
-    assert_eq!(marks(&deliveries[0], "delivered"), [1, 4]);
+    assert_eq!(marks(&deliveries[0], "delivered"), [1, 6]);
     assert_eq!(marks(&deliveries[0], "truncated"), Vec::<u64>::new());
-    assert_eq!(fx.watermark(&run).comment, mark(4, second));
+    assert_eq!(fx.watermark(&run).comment, mark(6, second));
 
     // A safe point with nothing new builds the prompt as steering off does.
     let quiet = fx.prompt(&run, "final_recovery");
@@ -428,7 +460,7 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     let off = fx.prompt(&run, "final_recovery");
     assert!(off.get("steering").is_none());
     assert_eq!(fx.deliveries().len(), 1);
-    assert_eq!(fx.watermark(&run).comment, mark(4, second));
+    assert_eq!(fx.watermark(&run).comment, mark(6, second));
 }
 
 fn a_cut_block_advances_only_past_comments_it_carried_in_full() {

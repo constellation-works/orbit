@@ -128,7 +128,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_ACTIVITY_TOOLS` | Comma-separated callable tools stamped by the managed dispatcher. | Unset when no list is stamped. | — |
 | `ORBIT_ACTIVITY_TOOLS_DENY` | Comma-separated disallowed tools used with managed deny-mode tool policy. | Unset. The dispatcher allowlist supplies the fallback policy. | — |
 | `ORBIT_ACTIVITY_TOOL_POLICY` | Managed tool policy marker. `deny` selects the deny policy when its list is present. | The managed dispatcher allowlist. | — |
-| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. | Derived from the caller identity. | — |
+| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. Values prefixed with `program:` (such as `program:weekly-drain`) record a program actor; other non-empty values record a named human actor. | At an interactive terminal, `human:<user>`; without a terminal and without another name, `unidentified` with the operating system user kept as a detail. | — |
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
 | `ORBIT_AGENT_CREW` | Resolved activity crew stamped by Orbit for managed record attribution. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |

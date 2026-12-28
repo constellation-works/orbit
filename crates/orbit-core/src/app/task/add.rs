@@ -359,7 +359,15 @@ pub fn add_task_with_options(
                 let mut provenance = task::record_actor::write_provenance(&create_label);
                 if record_actor.is_none() {
                     let actor = rt.host().local_record_actor();
-                    if actor.job_run_id.is_some() {
+                    if actor.job_run_id.is_some()
+                        || (!uses_system_identity
+                            && canonical_agent.is_none()
+                            && canonical_model.is_none()
+                            && (actor.actor_kind == orbit_types::identity::RecordActorKind::Human
+                                || actor.actor_kind
+                                    == orbit_types::identity::RecordActorKind::Routine
+                                || actor.os_user.is_some()))
+                    {
                         provenance.actor = Some(Box::new(actor));
                     }
                 }

@@ -898,6 +898,240 @@ fn lock_contention_cli_reports_shared_backlog_surface_without_reserving() {
 }
 
 #[test]
+fn unidentified_cli_writes_record_os_user_detail_and_naming_note() {
+    const NOTE_PREFIX: &str = "note: caller recorded as unidentified;";
+    let fixture = Fixture::new();
+
+    // Non-terminal task filing with no caller name: recorded as unidentified,
+    // keeps OS user as detail, and prints the one-line naming note on stderr.
+    let add_out = fixture
+        .command(&[
+            "task",
+            "add",
+            "--title",
+            "Unidentified caller filing",
+            "--complexity",
+            "low",
+            "--acceptance-criteria",
+            "Recorded as unidentified",
+            "--json",
+        ])
+        .env("USER", "fixture-user")
+        .env("USERNAME", "fixture-user")
+        .env("LOGNAME", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(add_out.status.success(), "{add_out:?}");
+    let add_stderr = String::from_utf8_lossy(&add_out.stderr);
+    assert!(
+        add_stderr.contains(NOTE_PREFIX),
+        "expected unidentified caller note on stderr: {add_stderr}"
+    );
+    let created: Value = serde_json::from_slice(&add_out.stdout).unwrap();
+    let id = created["id"].as_str().unwrap();
+    assert_eq!(created["created_by"], "unidentified", "{created}");
+    assert_eq!(created["actor"]["actor_kind"], "unknown", "{created}");
+    assert_eq!(created["actor"]["label"], "unidentified", "{created}");
+    assert_eq!(created["actor"]["os_user"], "fixture-user", "{created}");
+
+    // Non-terminal task comment and update with no caller name.
+    let update_out = fixture
+        .command(&[
+            "task",
+            "update",
+            id,
+            "--priority",
+            "high",
+            "--comment",
+            "Comment from non-terminal caller",
+            "--json",
+        ])
+        .env("USER", "fixture-user")
+        .env("USERNAME", "fixture-user")
+        .env("LOGNAME", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(update_out.status.success(), "{update_out:?}");
+    let update_stderr = String::from_utf8_lossy(&update_out.stderr);
+    assert!(
+        update_stderr.contains(NOTE_PREFIX),
+        "expected unidentified caller note on stderr: {update_stderr}"
+    );
+    let updated: Value = serde_json::from_slice(&update_out.stdout).unwrap();
+    let comment = updated["comments"].as_array().unwrap().last().unwrap();
+    assert_eq!(comment["by"], "unidentified", "{comment}");
+    assert_eq!(comment["actor"]["actor_kind"], "unknown", "{comment}");
+    assert_eq!(comment["actor"]["label"], "unidentified", "{comment}");
+    assert_eq!(comment["actor"]["os_user"], "fixture-user", "{comment}");
+
+    // Human `task show` displays `unidentified · os user fixture-user` and emits
+    // no unidentified-write note on reads.
+    let show_out = fixture
+        .command(&["task", "show", id])
+        .env("USER", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(show_out.status.success(), "{show_out:?}");
+    let show_stdout = String::from_utf8_lossy(&show_out.stdout);
+    let show_stderr = String::from_utf8_lossy(&show_out.stderr);
+    assert!(
+        show_stdout.contains("unidentified · os user fixture-user"),
+        "expected os user detail in task show: {show_stdout}"
+    );
+    assert!(
+        !show_stderr.contains(NOTE_PREFIX),
+        "read-only command must not emit unidentified write note: {show_stderr}"
+    );
+
+    // Named callers (model flag, ORBIT_ACTOR=program:<name>, ORBIT_ACTOR=<name>,
+    // ORBIT_OPERATOR=1) keep their expected attribution and emit no note.
+    struct NamedCallerCase<'a> {
+        envs: &'a [(&'a str, &'a str)],
+        extra_args: &'a [&'a str],
+        expected_by: &'a str,
+        expected_kind: &'a str,
+    }
+    let cases = [
+        NamedCallerCase {
+            envs: &[],
+            extra_args: &["--model", "claude-sonnet-5", "--comment", "Named model"],
+            expected_by: "claude-sonnet-5",
+            expected_kind: "agent_session",
+        },
+        NamedCallerCase {
+            envs: &[("ORBIT_ACTOR", "program:weekly-drain")],
+            extra_args: &["--comment", "Named program"],
+            expected_by: "program:weekly-drain",
+            expected_kind: "routine",
+        },
+        NamedCallerCase {
+            envs: &[("ORBIT_ACTOR", "named-human")],
+            extra_args: &["--comment", "Named human"],
+            expected_by: "named-human",
+            expected_kind: "human",
+        },
+        NamedCallerCase {
+            envs: &[("ORBIT_OPERATOR", "1")],
+            extra_args: &["--comment", "Explicit operator"],
+            expected_by: "operator",
+            expected_kind: "human",
+        },
+    ];
+    for case in &cases {
+        let mut args = vec!["task", "update", id];
+        args.extend_from_slice(case.extra_args);
+        args.push("--json");
+        let mut cmd = fixture.command(&args);
+        cmd.env("USER", "fixture-user")
+            .env("USERNAME", "fixture-user")
+            .env("LOGNAME", "fixture-user");
+        for (k, v) in case.envs {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{}: {out:?}", case.expected_by);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains(NOTE_PREFIX),
+            "{} must not emit unidentified note: {stderr}",
+            case.expected_by
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let last_comment = doc["comments"].as_array().unwrap().last().unwrap();
+        assert_eq!(last_comment["by"], case.expected_by, "{last_comment}");
+        assert_eq!(
+            last_comment["actor"]["actor_kind"], case.expected_kind,
+            "{last_comment}"
+        );
+    }
+
+    // Auto-task update without a terminal or name records `updated_by: unidentified`
+    // and prints the note; with `ORBIT_AGENT_MODEL` it records the agent family
+    // with no note.
+    let at_add = fixture
+        .command(&[
+            "auto-task",
+            "add",
+            "--name",
+            "attr-check",
+            "--description",
+            "Check auto-task attribution",
+            "--cron",
+            "0 0 * * *",
+            "--title",
+            "Auto attribution",
+            "--body",
+            "Body",
+            "--complexity",
+            "low",
+            "--json",
+        ])
+        .env("USER", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(at_add.status.success(), "{at_add:?}");
+    assert!(
+        String::from_utf8_lossy(&at_add.stderr).contains(NOTE_PREFIX),
+        "auto-task add without name must emit note: {}",
+        String::from_utf8_lossy(&at_add.stderr)
+    );
+    let at_upd = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "attr-check",
+            "--description",
+            "Updated without name",
+            "--json",
+        ])
+        .env("USER", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(at_upd.status.success(), "{at_upd:?}");
+    assert!(
+        String::from_utf8_lossy(&at_upd.stderr).contains(NOTE_PREFIX),
+        "auto-task update without name must emit note: {}",
+        String::from_utf8_lossy(&at_upd.stderr)
+    );
+    let at_doc: Value = serde_json::from_slice(&at_upd.stdout).unwrap();
+    assert_eq!(at_doc["updated_by"], "unidentified", "{at_doc}");
+
+    let at_named = fixture
+        .command(&[
+            "auto-task",
+            "update",
+            "attr-check",
+            "--description",
+            "Updated with model env",
+            "--json",
+        ])
+        .env("USER", "fixture-user")
+        .env("ORBIT_AGENT_MODEL", "claude-opus-5-6")
+        .output()
+        .unwrap();
+    assert!(at_named.status.success(), "{at_named:?}");
+    assert!(
+        !String::from_utf8_lossy(&at_named.stderr).contains(NOTE_PREFIX),
+        "auto-task update with ORBIT_AGENT_MODEL must not emit note"
+    );
+    let at_named_doc: Value = serde_json::from_slice(&at_named.stdout).unwrap();
+    assert_eq!(at_named_doc["updated_by"], "claude", "{at_named_doc}");
+
+    // `orbit clock tick` carries its own program:clock identity and emits no note.
+    let tick_out = fixture
+        .command(&["clock", "tick", "--dry-run", "--json"])
+        .env("USER", "fixture-user")
+        .output()
+        .unwrap();
+    assert!(tick_out.status.success(), "{tick_out:?}");
+    assert!(
+        !String::from_utf8_lossy(&tick_out.stderr).contains(NOTE_PREFIX),
+        "clock tick must not emit unidentified note: {}",
+        String::from_utf8_lossy(&tick_out.stderr)
+    );
+}
+
+#[test]
 fn task_admin_persistence_and_conflicts() {
     for (name, check) in [
         (

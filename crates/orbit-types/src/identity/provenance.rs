@@ -35,6 +35,10 @@ pub struct RecordActor {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine: Option<String>,
+    /// Operating system user recorded as a detail when a caller had no
+    /// terminal and no name (`unidentified`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_user: Option<String>,
     /// The write route recorded with the actor. Task comment projections expose
     /// it separately from actor identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +63,7 @@ impl RecordActor {
             provider: None,
             model: None,
             routine: None,
+            os_user: None,
             write_surface: None,
             write_caller: None,
         }
@@ -86,6 +91,9 @@ impl std::fmt::Display for RecordActor {
         }
         if let Some(task) = &self.task_id {
             write!(out, " · {task}")?;
+        }
+        if let Some(os_user) = &self.os_user {
+            write!(out, " · os user {os_user}")?;
         }
         Ok(())
     }
