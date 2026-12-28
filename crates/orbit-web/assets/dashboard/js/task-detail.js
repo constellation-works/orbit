@@ -5,6 +5,7 @@ import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTa
 import { lastKnownConsole } from './distributed.js';
 import { buildDeliveryPanel } from './delivery-panel.js';
 import { buildDeliveryWarning } from './delivery-section.js';
+import { deliveryShowsHold } from './delivery-state.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
 import { forgetTaskDetailLoad, taskDetailState } from './task-data.js';
@@ -246,8 +247,8 @@ export function buildTaskDetail(task, context, drain = null) {
   const holdRow = { node: null };
   let deliverySignature = null;
   const paintDelivery = (console) => {
-    // A claimed task's hold is told in Delivery, with what to do about it.
-    if (holdRow.node) holdRow.node.hidden = console.claims.length > 0;
+    // Hide the Overview hold row only when Delivery shows this same hold.
+    if (holdRow.node) holdRow.node.hidden = deliveryShowsHold(console.claims, task.completion_hold, { completion: console.completion });
     // The age grows with every read and is shown nowhere.
     const signature = JSON.stringify(console, (key, value) => (key === "age_seconds" ? undefined : value));
     if (signature === deliverySignature) return;
@@ -332,7 +333,7 @@ export function buildTaskDetail(task, context, drain = null) {
       el("p", { text: taskHistory.completionHoldSummary(hold) }),
       el("p", { class: "muted", text: `Run ${hold.run_id || "?"} was authorized to complete this task; approve it to finish.` }),
     ]), true, false);
-    holdRow.node.hidden = Boolean(known && known.claims.length);
+    holdRow.node.hidden = Boolean(known && deliveryShowsHold(known.claims, task.completion_hold, { completion: known.completion }));
   }
   if (Array.isArray(task.owed_criteria) && task.owed_criteria.length) {
     const hasOutstandingCriteria = task.owed_criteria.some((entry) => entry.state !== "met");
