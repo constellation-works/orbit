@@ -27,9 +27,11 @@ they differ in what they can project:
   their output cannot be projected through the direct verb. `reject` is not a CLI verb.
 - The CLI tool runner, `orbit tool run <tool> --input '<json>'`, passes the JSON
   to the tool as its input, so `fields` and `field` work there for the ordinary
-  task tools. Its own `--fields` flag keeps only the named top-level keys of the
-  output after the call; naming `comments` or `history` also asks the tool to
-  include them on a task write.
+  task tools. Its own `--fields` flag filters the output after the call: for a
+  keyed or full object answer it keeps only the named top-level keys, and for a
+  bare single-field answer it first keys the value under the input `field` name
+  (see below). Naming `comments` or `history` also asks the tool to include
+  them on a task write.
 
 The ordinary task-record projection catalogue is:
 
@@ -78,8 +80,10 @@ that default bounds two sidecars:
   `assessment_artifact` carries the pilot summary as its `message`. Read the
   stored receipt text with `fields: ["comments"]`.
 
-Put `fields` in the tool input: the runner's `--fields` flag only filters the
-bounded answer. `orbit task show` prints the whole record.
+Put `fields` in the tool input when you need the unbounded sidecars: the
+runner's `--fields` flag filters the bounded answer the tool already returned
+(for a bare answer it first constructs the one key described below) rather
+than asking the tool for more. `orbit task show` prints the whole record.
 
 A projection returns only
 the requested fields, and its shape depends on the surface and on whether
@@ -97,6 +101,39 @@ the names came from `fields` or from the `field` alias:
 - A single derived `terminal` selection remains keyed as
   `{"terminal": ...}` under both forms. It is read-only and reports
   whether the task refuses implementer writes.
+
+The tool-input `field` alias and the runner's `--fields` flag are separate
+selections, and combining them needs care. The alias projects inside the
+tool, so it returns one field's bare value. The runner flag projects after
+the call, on whatever the tool returned.
+
+When both are used on an ordinary task tool (`orbit.task.show`,
+`orbit.task.add`, `orbit.task.update` or `orbit.task.reject`), the runner
+first wraps the bare value as `{"<field>": <value>}` under the input alias's
+name — a key the tool never returned — and then applies `--fields` to that
+object:
+
+- With no `--fields`, no wrapping or filtering happens, so the bare value
+  is returned unchanged: `field: "status"` returns `"proposed"`, and
+  `field: "relations"` returns the bare array.
+- With a matching `--fields` (the selection names the input field, alone or
+  among others), the wrapped entry survives whole as a keyed object:
+  `field: "status"` with `--fields status` or `--fields status,id` returns
+  `{"status": ...}`. An object (`readiness`) or array (`relations`) value is
+  likewise kept whole under its name. Other named keys are simply absent,
+  because the bare answer contained only that one field.
+- With a mismatched `--fields` (the selection does not name the input
+  field), the wrapped key is filtered out and the result is `{}`:
+  `field: "status"` with `--fields id` returns `{}`. The bare value is
+  never relabeled under a selected name it did not project.
+
+This wrapping applies only to a bare answer. An input `fields` array already
+returns a keyed object, so `--fields` filters its keys directly. A write
+whose `--fields` names `comments` or `history` has that selection folded
+into the input `fields` before the call, so no bare answer arises; guarded
+outcome receipts likewise pass through unfiltered (below). On
+`orbit.task.show`, `field: "terminal"` already answers keyed, so no wrapping
+is needed and `--fields` applies to that key as usual.
 
 On the CLI, `orbit task show --fields` takes the same names, repeated or
 comma-separated. Without `--json`, a single field prints its bare value and
@@ -122,7 +159,8 @@ orbit tool run orbit.task.update --input '{"id":"<task-id>","plan":"<plan>","fie
 ```
 
 Or send the write's input unchanged and add the runner's `--fields` filter. The
-filter returns the keyed object, and naming `comments` or `history` requests them
+filter returns the keyed object (with no input projection there is no bare
+value to wrap, as above), and naming `comments` or `history` requests them
 from the tool in the same call:
 
 ```sh
