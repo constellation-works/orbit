@@ -627,14 +627,6 @@ impl InterruptedFixture {
     }
 }
 
-/// Run `operation` on a source clock that does not advance. Review proof reads
-/// git under a wall-clock budget that a loaded test host can overrun, and these
-/// scenarios assert verdicts, not that budget.
-pub(super) fn with_steady_source_clock<T>(operation: impl FnOnce() -> T) -> T {
-    let now = std::time::Instant::now();
-    orbit_core::test_support::with_delivery_source_clock(move || now, operation)
-}
-
 fn install_fake_gh(gh_path: &Path, forge: &HermeticForgeFiles) {
     let script = format!(
         r#"#!/bin/sh

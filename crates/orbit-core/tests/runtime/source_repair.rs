@@ -167,7 +167,7 @@ use failed_successors::{
     failed_pre_adoption_chain_rebinds_the_original_publication,
     failed_successor_chain_keeps_every_neighboring_refusal,
 };
-use fixture::{Fixture, git};
+use fixture::{Fixture, git, with_steady_source_clock};
 use generations::cancelled_published_repair_accepts_fresh_generation;
 use published_owner::{
     auto_fix_advanced_publication_is_adopted_at_its_recorded_head,
