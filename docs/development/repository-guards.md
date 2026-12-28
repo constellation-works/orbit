@@ -75,6 +75,13 @@ A pool member that exits without reporting completion, such as one killed by a s
 
 Each script's output is captured separately and printed in launch order, with per-script wall times. Every failing script is named before the first failure's exit code is returned.
 
+That captured output waits until the guards finish, so progress lines go to stderr as the run goes. `make ci-guards` prints them too:
+
+- `ci-guardrails-progress: <name> finished in <seconds> s` when a guard finishes, whether it passed or failed;
+- `ci-guardrails-progress: still running: <name> <name>` every 30 seconds, naming the guards that have not finished. `ORBIT_GUARD_PROGRESS_SECONDS` changes the interval.
+
+A guard that exits without reporting completion gets `ci-guardrails-progress: <name> exited without signaling completion` instead of a finish line, once the pool notices it.
+
 The MSRV compile check is timed on its own, separate from those scripts. Make prints `ci-fast: MSRV check <seconds> s` for `cargo +<MSRV> check --workspace --locked`. Each guardrail keeps its own `ci-guardrails: <name> <seconds> s` line.
 
 ### Which changes run the fixture self-tests

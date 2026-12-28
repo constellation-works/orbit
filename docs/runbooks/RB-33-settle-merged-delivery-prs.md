@@ -257,7 +257,7 @@ An owner sweep tick (`orbit clock tick`) attempts the same merge and settlement 
 - Any other criterion, unobserved evidence (`base_ci`, `bubblewrap_tests` or checks unobserved after merge), an unreadable report, or an independent hold such as outstanding post-deploy criteria still holds.
 - Under `workflow.distributed_completion = "done"`, an owner landing of a claimed pull request handoff attaches observed `merged`, (when owed and readable) `required_checks`, and (when owed) `bubblewrap_tests` when hosted Linux evidence proves the named deferred tests on the exact merged head with all required checks explicitly passed. It records matching partials met in `unmet_criteria_met_by_pipeline`, and reaches `done` when none remain and no post-deploy hold applies.
 - Unlike the sweep, in that case any remaining criterion, unobserved evidence (including non-PR local, no-diff or already-landed landings) or unreadable report does not stop the merge, with one exception. For a handoff without operator approval, a readable newest report that owes `bubblewrap_tests` is checked before the merge request. Orbit sends no merge, and the pull request stays open, unless hosted Linux CI passed every named test on the exact head with required checks explicitly passed and settling the report with that coverage, `merged` and `required_checks` leaves no criterion held. That refusal is not the post-merge hold and writes no `unmet_criteria_held` entry. Otherwise the owner lands the candidate, and any criterion still held leaves the task in `review` with an `unmet_criteria_held` entry.
-- Operator handoff approval (`review` policy / **Approve handoff**) accepts a readable shortfall: it is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold. It does not accept an unreadable newest report: approving that handoff names the unreadable report (with the unreadability reason) on the approval, the change may still land, and after the merge the task stays in `review` under an `unmet_criteria_held` entry naming the unreadable report until a person resolves it.
+- Operator handoff approval (`review` policy / **Approve for landing**) accepts a readable shortfall: it is exempt from the unmet-criteria hold and from the Bubblewrap preflight, while outstanding post-deploy criteria still hold. It does not accept an unreadable newest report: approving that handoff names the unreadable report (with the unreadability reason) on the approval, the change may still land, and after the merge the task stays in `review` under an `unmet_criteria_held` entry naming the unreadable report until a person resolves it.
 
 See [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
@@ -365,19 +365,19 @@ Without a configured human crew no holder can be filed and the stop stays an att
 
 ## After revoking a claimed handoff
 
-Revoking a claimed handoff's completion authority cannot be undone, and nothing lands that handoff afterwards. You revoke it with the dashboard's **Revoke authority** or with this command:
+Revoking a claimed handoff's completion authority cannot be undone, and nothing lands that handoff afterwards. You revoke it with the dashboard's **Withdraw approval** or with this command:
 
 ```bash
 orbit task revoke-handoff <handoff-id> --candidate <commit> --base <commit> --reason <reason> --request <key>
 ```
 
-The claim stays `handed_off` and keeps the task in `review`, so **Approve** and a plain status write are both refused. The owner console's authority line names the way out:
+The claim stays `handed_off` and keeps the task in `review`, so **Approve** and a plain status write are both refused. The task's Delivery section on the owner's dashboard names the way out:
 
 - If the handoff's pull request merged outside Orbit, `orbit task settle-merged <task-id>` (or the next `orbit run auto` pass) settles the task.
   - It must be exactly the handoff's own pull request, merged into the handoff's landing branch and naming the task.
   - One owner store write ends the claim as `revoked` and moves the task `review → done` with the usual landing note.
   - The write grants no completion authority, records no merge intent or landing attempt, and leaves the revoked request revoked.
-- Otherwise, recover the claim from the dashboard's claim panel (**Recover claim** with a target status: `blocked`, `backlog` or any other status the task lifecycle allows), or with this command, or another `--status`:
+- Otherwise, recover the claim from the task's Delivery section on the dashboard (**End this attempt**, with a target status: `blocked`, `backlog` or any other status the task lifecycle allows), or with this command, or another `--status`:
 
 ```bash
 orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>
@@ -401,7 +401,7 @@ For **Mark done**, the first matching row applies:
 | The accepted work merged, and a post-deploy measurement is owed | Measure it. See [A post-deploy measurement is owed](#a-post-deploy-measurement-is-owed). |
 | The accepted work merged, and a criterion is unmet or partial that settlement cannot prove and no standing operator approval covers | Recover the claim. The refusal names the criterion and the proof still missing. See [the next section](#when-an-unmet-criteria-hold-refuses-the-settlement). |
 | The accepted work merged, and nothing is owed, or settlement can still prove or accept what is | Run `orbit task settle-merged <task-id>`. If a check is missing or failed, its refusal names it. |
-| The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Retry landing** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
+| The pull request has not merged, and the handoff still holds completion authority | Retry the landing with **Try landing again** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
 | The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
 
 #### A post-deploy measurement is owed

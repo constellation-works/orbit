@@ -253,7 +253,16 @@ impl DeliveryRefusal {
             )
             .into(),
             Self::RequirementsUnsatisfied => {
-                "Satisfy the named gate. A stopped authorized owner landing with typed waiting_gate evidence resumes automatically after a fresh observation confirms the gate cleared, for at most three retries with 60/120/240-second minimum backoffs; explicit retries count toward that ceiling. Use Retry landing or orbit task retry-handoff for other stops and after the automatic retry budget is exhausted. Other deliveries need a new attempt.".into()
+                concat!(
+                    "Satisfy the named gate. A stopped authorized owner landing with typed ",
+                    "waiting_gate evidence resumes automatically after a fresh observation ",
+                    "confirms the gate cleared, for at most three retries with ",
+                    "60/120/240-second minimum backoffs; explicit retries count toward that ",
+                    "ceiling. Use Try landing again or orbit task retry-handoff for other ",
+                    "stops and after the automatic retry budget is exhausted. Other deliveries ",
+                    "need a new attempt."
+                )
+                .into()
             }
             Self::BaseChecksPending => {
                 "Wait for the base's own check result; do not run candidate recovery first.".into()

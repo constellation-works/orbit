@@ -286,6 +286,8 @@ fn distributed_claim_console_filtered_at(
         "refusal_detail": serde_json::Value::Null,
         "distributed_execution_enabled":
             DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED,
+        // `review` asks an operator to approve every handoff; `done` lands it.
+        "distributed_completion": rt.stored().base().workflow_distributed_completion(),
         "claims": rows,
     }))
 }

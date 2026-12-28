@@ -22,16 +22,13 @@ export function isLongCriteria(criteria) {
   return isLongDescription(taskFields.linesToText(criteria));
 }
 
-// The attention callout's Retry landing goes to the claim panel's own control,
-// which asks for the reason and sends the request; nothing is sent from here.
-export function goToLandingRetry(detail, claim) {
-  if (typeof detail.activateTab === "function") detail.activateTab("delivery");
-  const panel = Array.from(detail.querySelectorAll(".claim-panel"))
-    .find((node) => node.getAttribute("data-claim-id") === String((claim && claim.claim_id) || ""));
-  const target = panel && (panel.querySelector('[data-reason-for~="retry-handoff"]') || panel.querySelector(".claim-actions"));
-  if (!target) return;
-  if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center", behavior: "smooth" });
-  if (target.tagName === "INPUT") target.focus({ preventScroll: true });
+// The warning above the tabs sends nothing itself: its button opens the
+// Delivery tab and presses the section's own, which asks for the reason.
+export function pressDeliveryAction(detail, action) {
+  detail.activateTab("delivery");
+  const button = detail.querySelector(`.delivery-attempt .delivery-button[data-action="${action}"]`);
+  button?.scrollIntoView({ block: "center" });
+  button?.click();
 }
 
 // The five facts an operator needs before deciding what to do with a blocked

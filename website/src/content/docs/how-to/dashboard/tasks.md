@@ -92,9 +92,14 @@ A selector with a retained grant also needs no checkbox. Check **allow missing c
 
 ### Distributed tasks
 
-On the owner of a [distributed drain](/how-to/distributed-drain/), a task with an execution claim has a **Delivery** tab in its detail showing the claim's attempt and **Owner actions** (**Recovery** when nothing awaits approval). **approve** on a `review` task with a handed-off claim sends **Approve handoff** for the shown candidate.
+On the owner of a [distributed drain](/how-to/distributed-drain/), a task with an execution claim has a **Delivery** tab. It opens with what is happening now, and a box means that you must act. Below are the review, the validation commands, the held files, **Technical detail** and any earlier attempts.
 
-**Revoke authority** and **Recover claim** both require a reason; **Recover claim** moves the task to the status you pick. A replica refuses all three actions.
+- **Approve for landing** lets Orbit land the submitted version. **approve** on a `review` task with submitted work does the same.
+- **Try landing again** repeats a landing that stopped. While Orbit waits by itself, for example for checks, the button reads **Try landing now**.
+- **Withdraw approval** keeps the submitted version from landing. It cannot be approved again.
+- **End this attempt** gives up the attempt's work and moves the task to the status you pick. After a failed attempt it reads **Move the task**.
+
+All but the first ask for a reason. A replica refuses these actions.
 
 ### Diagnose and recover blocked work
 
