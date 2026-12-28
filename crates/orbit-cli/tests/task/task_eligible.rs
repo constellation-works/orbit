@@ -23,11 +23,31 @@ fn add(fixture: &Fixture, title: &str, extra: &[&str]) -> String {
 }
 
 fn park(fixture: &Fixture, id: &str, status: &str) {
-    fixture
-        .command(&["task", "update", id, "--status", status, "--force"])
-        .env("ORBIT_OPERATOR", "1")
-        .assert()
-        .success();
+    fixture.json(&["task", "update", id, "--status", "backlog", "--json"]);
+    if status != "backlog" {
+        fixture.json(&[
+            "task",
+            "update",
+            id,
+            "--plan",
+            "Fixture work",
+            "--status",
+            "in-progress",
+            "--json",
+        ]);
+    }
+    if status == "review" {
+        fixture.json(&[
+            "task",
+            "update",
+            id,
+            "--execution-summary",
+            "Fixture complete",
+            "--status",
+            "review",
+            "--json",
+        ]);
+    }
 }
 
 fn ids(rows: &Value) -> BTreeSet<String> {

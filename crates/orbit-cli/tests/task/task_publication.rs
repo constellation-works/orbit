@@ -1019,6 +1019,10 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         refused_before,
         "foreign sources, symlinks, roots/workspaces and protected receipts must not mutate the held task"
     );
+    if crate::confined_answer::defer_confined_answer(TEST) {
+        return;
+    }
+
     for (source, path) in [
         (&result, "evidence/native.json"),
         (&log, "evidence/native.log.json"),

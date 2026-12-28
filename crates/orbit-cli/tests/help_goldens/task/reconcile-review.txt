@@ -4,8 +4,8 @@ Usage: orbit task reconcile-review [OPTIONS] <COMMAND>
 
 Commands:
   inspect          Show whether the task's merged delivery can be reconciled, and why not
-  submit           Admit a reconciliation run; resubmitting the same key replays it
   status           Show reconciliation outcomes, their runs and the next step
+  submit           Admit a reconciliation run; resubmitting the same key replays it
   accept-baseline  Record an audited disposition of a failure the base already had
 
 Options:
