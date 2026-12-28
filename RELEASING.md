@@ -372,13 +372,17 @@ git push origin "${release}:refs/heads/promote/${tag}"
 
 The gate checks that the release is on `agent-main`, and that merging `main` into the release yields exactly the release's tree. So `main` holds nothing the release lacks. `git merge-tree --write-tree` needs Git 2.38 or later.
 
-Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
+Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**, as described below. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
 
 Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails` and `CI QA guardrails`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
 
 `CI guardrails` runs all its usual guards, with a different base for two of them. The source-style diff and removed-code-identifier guards compare against the tagged commit itself, not `main`. Against `main` they would judge the whole release as one new change, although its commits passed them on `agent-main`. Source-style rules that cover the whole tree still apply. The job log says which base they used, in a line that starts `ci-guardrails: this pull request into main promotes v<X.Y.Z>`. Without that line, the head is not a release tag's commit on `agent-main`: check what you pushed.
 
 Every other guard keeps its usual base. In particular, the removed-dashboard-label guard still compares against `main`, so a finding from it covers the whole release.
+
+GitHub shows this pull request as `BLOCKED` by design, even when every check is green. The ruleset `main-branch` protects `main`: it blocks deletion and force pushes, restricts updates of `main` to one account, allows only merge commits, asks for zero approving reviews, asks for CodeQL results (security alerts high or higher, other alerts errors) and for code quality results without errors. One account may always bypass it. The ruleset has no required status checks, so `BLOCKED` does not mean a red check, and passing checks do not clear it for anyone else. Only the release operator on that account can merge the promotion pull request. Anyone else who sees `BLOCKED` should hand the pull request to that operator rather than rerun checks. Read the ruleset with `gh api repos/constellation-works/orbit/rules/branches/main`.
+
+Before merging, confirm the two results that decide it: the pull request's `CI` workflow, as above, and the post-publish `smoke-npm-install` run that [step 10](#10-tag-and-publish) requires, which must be green on the tagged commit. The tag-triggered smoke run that failed before npm had the version stays visible as a red check on that commit. An earlier red smoke run does not count. When both results are green and the pull request still shows `BLOCKED`, that is expected: open the merge menu, choose **Create a merge commit**, tick the box for bypassing the rules where GitHub offers it, and merge. The ruleset refuses squash and rebase merges, so the merge commit is the only method that lands. Never merge over a red `CI` or smoke result, even though the bypass would allow it.
 
 Promote the tagged commit, never the `agent-main` tip. The tag is the commit that release CI and the artifacts validated. Development work that landed on `agent-main` after the tag was cut has not been through those checks, so it waits for the next release. v0.50.0 is the exception: it promoted the tip at promotion time (`da9501ec7a`, nine commits past its tag).
 
