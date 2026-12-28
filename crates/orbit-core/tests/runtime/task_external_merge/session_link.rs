@@ -586,4 +586,6 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
             "the hold also stands against an operator's link",
         );
     }
+    task::approve_task(&fx.runtime, &task, None, None).expect("approval answers the hold");
+    fx.assert_done(&task, "the operator answered the hold");
 }
