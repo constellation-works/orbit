@@ -6,6 +6,7 @@ use orbit_core::app::plugin;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 
 use super::support::{Fixture, error_code, isolated, json_ok, write_json};
 
@@ -109,14 +110,19 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
     isolated(
         "plugins::plugin_program_paths_abbreviate_home_on_http_only",
         || {
-            // The server child's HOME is the fixture root, so a program under
-            // `.local/bin` is a home-directory program on the HTTP surface.
             let fixture = Fixture::new();
-            let bin = fixture.path(".local/bin");
+            let home = fixture.path("real-home");
+            let home_link = fixture.path("home-link");
+            let sibling = fixture.path("real-home-sibling");
+            let bin = home.join(".local/bin");
             fs::create_dir_all(&bin).unwrap();
+            let sibling_bin = sibling.join("bin");
+            fs::create_dir_all(&sibling_bin).unwrap();
+            symlink(&home, &home_link).unwrap();
             let uv = bin.join("uv-fixture");
             let shadow_sh = bin.join("sh");
-            for file in [&uv, &shadow_sh] {
+            let outside = sibling_bin.join("outside-fixture");
+            for file in [&uv, &shadow_sh, &outside] {
                 fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
                 fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
             }
@@ -126,7 +132,11 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
             // executable under the home directory.
             install(
                 &fixture,
-                &format!("  requires:\n    programs: [\"{}\", sh]\n", uv.display()),
+                &format!(
+                    "  requires:\n    programs: [\"{}\", \"{}\", sh]\n",
+                    uv.display(),
+                    outside.display()
+                ),
             );
             plugin::enable_plugin(
                 fixture.runtime.host(),
@@ -136,7 +146,8 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
             .unwrap();
 
             // Operator mode, so the enable call below is authorized.
-            let server = fixture.server_with_path(true, &bin);
+            let home_env = home_link.as_os_str();
+            let server = fixture.server_with_path_envs(true, &bin, &[("HOME", home_env)]);
             let listed = json_ok(server.get("/api/plugins?workspace=ws_http_fixture"));
             let http = &listed[0]["programs"];
             assert_eq!(http[0]["name"], uv.display().to_string());
@@ -145,7 +156,12 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
                 "HTTP program paths abbreviate the home directory like source and install_path"
             );
             assert_eq!(
-                http[1]["resolves_to"], "~/.local/bin/sh",
+                http[1]["path"],
+                fs::canonicalize(&outside).unwrap().to_str().unwrap(),
+                "a sibling path that shares the home's text prefix stays unchanged"
+            );
+            assert_eq!(
+                http[2]["resolves_to"], "~/.local/bin/sh",
                 "HTTP resolves_to abbreviates the home directory like source and install_path"
             );
 
@@ -155,7 +171,7 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
             // the PATH the consent was recorded under; the shadowing server would
             // correctly refuse it as changed consent.
             plugin::disable_plugin(fixture.runtime.host(), "http-fixture").unwrap();
-            let plain = fixture.server(true);
+            let plain = fixture.server_with_envs(true, &[("HOME", home_env)]);
             let enabled = json_ok(plain.send(
                 "POST",
                 "/api/plugins/http-fixture/enable?workspace=ws_http_fixture",
@@ -177,7 +193,7 @@ fn plugin_program_paths_abbreviate_home_on_http_only() {
                 "CLI plugin JSON keeps the literal filesystem path"
             );
             assert_eq!(
-                http[1]["path"], cli["programs"][1]["path"],
+                http[2]["path"], cli["programs"][2]["path"],
                 "a program outside the home directory reads the same on both surfaces"
             );
         },
