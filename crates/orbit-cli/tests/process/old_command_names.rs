@@ -206,7 +206,12 @@ fn names(old: &str, new: &str) -> (String, String) {
     let name = |line: &str| {
         let words = words(line)
             .into_iter()
-            .filter(|word| !matches!(*word, "--install-clock" | "ci-failures" | "qa-sweep" | "on" | "off"))
+            .filter(|word| {
+                !matches!(
+                    *word,
+                    "--install-clock" | "ci-failures" | "qa-sweep" | "on" | "off"
+                )
+            })
             .collect::<Vec<_>>();
         words.join(" ")
     };
