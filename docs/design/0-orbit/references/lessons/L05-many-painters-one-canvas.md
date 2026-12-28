@@ -2,7 +2,7 @@
 type: context
 summary: Each model has its own tendencies, so an agent-driven project needs enforceable rules, conventions and guiding principles to keep the whole coherent.
 created_date: 2026-12-06
-last_validated: 2026-12-06
+last_validated: 2026-12-28
 ---
 
 # L05. Many painters, one canvas
