@@ -366,6 +366,18 @@ EXEMPT_INLINE = (
     "// crate::a::b::Item\n"
     "pub fn noted() {}\n"
 )
+NESTED_MACRO_RULES = (
+    "cfg_if::cfg_if! {\n"
+    "    if #[cfg(unix)] {\n"
+    "macro_rules! m {\n"
+    "    () => {\n"
+    "        crate::a::b::Item\n"
+    "    };\n"
+    "}\n"
+    "    }\n"
+    "}\n"
+    "pub fn outside() { let _ = crate::a::b::Item; }\n"
+)
 
 
 def run_git(root, *args):
@@ -1846,6 +1858,18 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertIn("no new findings", result.stdout)
         self.assertNotIn("R28", result.stderr)
 
+    def test_nested_macro_rules_exemption_works_in_gate(self):
+        root, base = make_repo(self)
+        commit(root, {"src/nested.rs": NESTED_MACRO_RULES}, "add a nested macro definition")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = [
+            line.split(": R28:", 1)[0]
+            for line in result.stderr.splitlines()
+            if ": R28: " in line
+        ]
+        self.assertEqual(reported, ["src/nested.rs:10"], result.stderr)
+
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
         commit(root, {"src/kept.rs": KEPT_INLINE}, "record an inline crate path")
@@ -2088,6 +2112,10 @@ class InlineCratePathRules(unittest.TestCase):
             "}\n"
         )
         self.assertEqual(self.findings(source), [])
+
+    def test_macro_rules_inside_macro_invocation_is_exempt(self):
+        found = self.findings(NESTED_MACRO_RULES)
+        self.assertEqual([(row, rule) for _, row, rule, _ in found], [(10, "R28")])
 
     def test_macro_definition_with_comment_before_bang_is_opaque(self):
         self.assertEqual(
