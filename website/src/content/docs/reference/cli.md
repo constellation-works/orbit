@@ -350,7 +350,8 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 | `orbit agent show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
 | `orbit agent scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
 | `orbit agent ci-failures` | List required-check failures on candidate heads by cause: `code`, `flaky`, `infrastructure`, or `unknown`. |
-| `orbit codebase show <path>` \| `analytics` \| `related <path>` | Show one path's place in every ranking with backing tasks, rank risky repository paths, or list files that usually change alongside one file. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
+| `orbit codebase show <path>` \| `analytics` | Show one path's place in every ranking with backing tasks, or rank risky repository paths. `--window` (default `90d`), `--min-support`, and `--rollup file\|dir\|crate` select. |
+| `orbit codebase related <path>` | List files that usually change alongside one file. `--window` (default `30d`), `--min-support`, and `--top` select. |
 
 See [Investigate failures from the terminal](/how-to/diagnostics/).
 
