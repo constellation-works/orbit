@@ -30,7 +30,8 @@ impl WritableWitnessDirectories {
 
 impl std::fmt::Display for WritableWitnessDirectories {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut command = "chmod go-w".to_string();
+        // `--` stands before the mode: BSD `chmod` reads one after it as a file.
+        let mut command = "chmod -- go-w".to_string();
         for (index, dir) in self.0.iter().enumerate() {
             let dir = dir.to_string_lossy();
             if index > 0 {
@@ -50,7 +51,9 @@ impl std::fmt::Display for WritableWitnessDirectories {
         write!(
             f,
             " must be writable only by this user, but the mode lets other users write there; run \
-             `{command}` to repair it"
+             `{command}` to repair it. That only stops later writes: if other users could write \
+             there while it was open, check what is below the directory or reinstall the affected \
+             plugins"
         )
     }
 }

@@ -817,7 +817,7 @@ fn a_writable_witness_directory_is_refused_with_the_command_that_repairs_it() {
             .filter(|(_, mode)| mode & 0o022 != 0)
             .map(|(dir, _)| format!(" '{}'", dir.display()))
             .collect::<String>();
-        let command = format!("chmod go-w{named}");
+        let command = format!("chmod -- go-w{named}");
 
         let mut refusals = doctors().to_vec();
         refusals.push(verify_recorded_grants(&global_root, &installed).expect_err("read"));
@@ -827,6 +827,10 @@ fn a_writable_witness_directory_is_refused_with_the_command_that_repairs_it() {
         refusals.push(forget_build.expect_err("remove").to_string());
         for refusal in refusals {
             assert!(refusal.contains(&format!("`{command}`")), "{refusal}");
+            assert!(
+                refusal.contains("reinstall the affected plugins"),
+                "{refusal}"
+            );
             assert!(!refusal.contains("orbit plugin"), "{refusal}");
         }
         assert_eq!(modes(), unsafe_modes, "a refusal never changes a mode");
@@ -843,6 +847,25 @@ fn a_writable_witness_directory_is_refused_with_the_command_that_repairs_it() {
         }
     }
 
+    // The row runs in its own directory, so a root can start with a dash. The
+    // printed command must not read it as an option.
+    let dashed = Path::new("-orbit");
+    std::fs::create_dir(dashed).expect("create the dashed root");
+    record_authorized_grants(dashed, "a", true, &[]).expect("authorize below a dashed root");
+    set_mode(&dashed.join("plugins"), 0o775);
+    let refusal = verify_recorded_grants(dashed, &installed).expect_err("a dashed root");
+    let command = refusal
+        .split('`')
+        .nth(1)
+        .expect("the refusal prints a command");
+    assert!(command.ends_with(" -orbit/plugins"), "{refusal}");
+    let repaired = std::process::Command::new("sh")
+        .args(["-c", command])
+        .status()
+        .expect("run the printed repair");
+    assert!(repaired.success());
+    verify_recorded_grants(dashed, &installed).expect("the grants verify below a dashed root");
+
     // A missing witness directory is not created below one others can write.
     std::fs::remove_dir_all(&grants_dir).expect("drop the witness directory");
     set_mode(&plugins_dir, 0o775);
@@ -854,7 +877,10 @@ fn a_writable_witness_directory_is_refused_with_the_command_that_repairs_it() {
     let missing = verify_recorded_grants(&global_root, &installed).expect_err("missing");
     std::fs::write(&grants_dir, "").expect("put a file in its place");
     let not_a_directory = verify_recorded_grants(&global_root, &installed).expect_err("a file");
-    for refusal in [missing, not_a_directory] {
+    std::fs::remove_file(&grants_dir).expect("drop the file");
+    std::os::unix::fs::symlink(&temp, &grants_dir).expect("link elsewhere in its place");
+    let linked = verify_recorded_grants(&global_root, &installed).expect_err("a link");
+    for refusal in [missing, not_a_directory, linked] {
         assert!(
             refusal.contains("`orbit plugin enable a --grant <grants>`"),
             "{refusal}"
