@@ -298,7 +298,7 @@ The same hold ends a run in these cases:
 - its job has no final recovery;
 - a read happened after the completion budget expired;
 - a read that repair, reservation or source-repair provenance kept from the authenticated retry;
-- the local `graphql` quota guard refused `pr_open`'s pull request lookup in a local run. The task stays `in-progress`; [resume it after the reset](../config/30-validation-holds.md#delivery_forge_observation_unavailable);
+- the local `graphql` quota guard refused `pr_open`'s pull request lookup in a local run and that refusal stopped the job. The task stays `in-progress`; [resume it after the reset](../config/30-validation-holds.md#delivery_forge_observation_unavailable). A nested branch refusal whose join still succeeds records only the lookup refusal and reset on the step and task comment without held-handoff or resume guidance; generic `orbit job resume` refuses a succeeded run;
 - the local `core` quota guard refused a completion read in an unrepaired publication or a source-repair run, with no merge or auto-merge request recorded, and Orbit declined the [authenticated quota record](../config/30-validation-holds.md#delivery_forge_observation_unavailable).
 
 ### Holds after a merge request or in auto-fix
