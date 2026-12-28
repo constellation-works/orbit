@@ -168,6 +168,19 @@ rm "$HOME/.cargo/bin/sccache"
 unset ORBIT_COMPILER_CACHE SCCACHE_DIR
 export ORBIT_COMPILER_CACHE_BIN="$TMP/sccache"
 
+# Status with a cache folder that cannot be written: the wrapper falls back to
+# rustc, so status names that fallback, omits the daemon stats note and asks
+# sccache only for its version.
+assert_status_unusable() {
+  local label="$1" log="$TMP/status-unusable.log"
+  rm -f "$FAKE_SCCACHE_LOG"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$log"
+  grep -Fq 'sccache present but cache not usable; wrapper falls back to rustc' "$log" \
+    || fail "$label: status must report the cache as not usable"
+  grep -Fq 'daemon stats:' "$log" && fail "$label: status must omit the daemon stats note"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "$label: status must invoke only --version"
+}
+
 # 3c. A worker's view: the Orbit folder is read-only and the cache below it is
 # not. Unwritable cache dir -> rustc, not sccache. Root ignores directory mode
 # bits, so neither can be staged there (containers and cloud sessions).
@@ -195,8 +208,16 @@ else
   "$WRAPPER" "$TMP/bin/rustc" --emit metadata
   [[ -f "$FAKE_RUSTC_LOG" ]] || fail "unwritable cache did not exec rustc"
   [[ ! -f "$FAKE_SCCACHE_LOG" ]] || fail "unwritable cache must not exec sccache"
+  assert_status_unusable "worker with an unwritable cache"
   chmod u+w "$HOME/.orbit/cache/compiler"
   chmod u+w "$HOME/.orbit"
+  # A measurement outside a sandbox whose SCCACHE_DIR cannot be written.
+  unwritable_measure="$TMP/unwritable-measure-cache"
+  mkdir -p "$unwritable_measure"
+  chmod a-w "$unwritable_measure"
+  ORBIT_COMPILER_CACHE=1 SCCACHE_DIR="$unwritable_measure" \
+    assert_status_unusable "measurement with an unwritable SCCACHE_DIR"
+  chmod u+w "$unwritable_measure"
 fi
 
 # Status outside a sandbox says that builds there are not cached, starts no
