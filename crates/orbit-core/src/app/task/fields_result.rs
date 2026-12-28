@@ -33,16 +33,17 @@ pub struct TaskFieldsResultPolicy {
 }
 
 impl TaskFieldsResultPolicy {
-    /// The policy for calling `tool_name` with `input`.
-    pub fn for_call(tool_name: &str, input: &Value) -> Result<Self, OrbitError> {
+    /// The policy for calling `tool_name` with `input`. It never refuses the
+    /// input: a malformed projection is left for the tool's own validation, so
+    /// the refusal keeps its audited diagnostics.
+    pub fn for_call(tool_name: &str, input: &Value) -> Self {
         let write = TASK_WRITE_TOOLS.contains(&tool_name);
-        let bare_field =
-            (write || tool_name == TASK_SHOW_TOOL) && answers_bare_field(input, write)?;
-        Ok(Self {
+        let bare_field = (write || tool_name == TASK_SHOW_TOOL) && answers_bare_field(input, write);
+        Self {
             write,
             bare_field,
             guarded_write: write && input.get("request_id").is_some(),
-        })
+        }
     }
 
     /// Make a task write return the omitted fields named in `selected`, the
@@ -61,8 +62,11 @@ impl TaskFieldsResultPolicy {
         {
             return Ok(());
         }
-        let mut merged =
-            optional_csv_or_string_list_alias(input, &["fields", "field"])?.unwrap_or_default();
+        // A malformed selection stays in the input for the tool's own validation to refuse.
+        let Ok(projection) = projection_list(input, &["fields", "field"]) else {
+            return Ok(());
+        };
+        let mut merged = projection.unwrap_or_default();
         for field in selected {
             if is_task_show_projection_field(field) && !merged.contains(field) {
                 merged.push(field.clone());
@@ -121,15 +125,29 @@ impl TaskFieldsResultPolicy {
     }
 }
 
-/// Writes return `terminal` bare too, unlike task show.
-fn answers_bare_field(input: &Value, write: bool) -> Result<bool, OrbitError> {
-    if input.get("fields").is_some() {
-        return Ok(false);
+/// Writes return `terminal` bare too, unlike task show. A malformed `field` is
+/// not bare here; the tool's input validation refuses it.
+fn answers_bare_field(input: &Value, write: bool) -> bool {
+    if has_projection_key(input, "fields") {
+        return false;
     }
-    Ok(matches!(
-        optional_csv_or_string_list_alias(input, &["field"])?.as_deref(),
+    matches!(
+        projection_list(input, &["field"]).ok().flatten().as_deref(),
         Some([field]) if write || field != "terminal"
-    ))
+    )
+}
+
+/// The list under the first of `keys` that the input carries with a value.
+/// JSON `null` is an absent key, as `OperationSpec::parse_input_fields` treats it.
+fn projection_list(input: &Value, keys: &[&str]) -> Result<Option<Vec<String>>, OrbitError> {
+    match keys.iter().find(|key| has_projection_key(input, key)) {
+        Some(key) => optional_csv_or_string_list_alias(input, &[*key]),
+        None => Ok(None),
+    }
+}
+
+fn has_projection_key(input: &Value, key: &str) -> bool {
+    input.get(key).is_some_and(|value| !value.is_null())
 }
 
 fn missing_write_sidecar_message(field: &str) -> String {

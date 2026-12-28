@@ -104,7 +104,7 @@ impl ToolRunArgs {
             operation_name: tool_operation_name(&self.name, execution_input).to_owned(),
             full: self.full,
             fields: self.fields.clone(),
-            fields_policy: TaskFieldsResultPolicy::for_call(&self.name, execution_input)?,
+            fields_policy: TaskFieldsResultPolicy::for_call(&self.name, execution_input),
             list_policy: TaskListResultPolicy::for_call(
                 &self.name,
                 execution_input,
