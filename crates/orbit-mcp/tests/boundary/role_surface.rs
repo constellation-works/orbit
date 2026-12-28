@@ -3,7 +3,7 @@
 //! the always-on core stays limited to workspace discovery.
 
 use orbit_mcp::{canonical_mcp_tool_definitions, mcp_surface_report};
-use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
+use orbit_types::tool::{McpRole, McpToolRules, McpToolset, McpToolsetSelection};
 use serde_json::Value;
 
 const BUDGETS: &str = include_str!("mcp_role_budgets.json");
@@ -118,6 +118,58 @@ fn per_action_filter_respects_inner_host() {
         .expect("enabled action");
     let host = orbit_mcp::with_mcp_toolsets(std::sync::Arc::new(RefusingHost), selection);
     assert!(!host.serves_tool_call(&definition.schema.name, Some(&action.0)));
+}
+
+/// Family dispatch trims `action` before resolving it, so the per-action
+/// toolset filter must trim too: a padded action resolves to its own
+/// toolset (never the family's first), and an explicit `family:action`
+/// grant admits the padded spelling.
+#[test]
+fn padded_action_resolves_to_its_trimmed_toolset_and_grant() {
+    let artifact_rules = McpToolRules {
+        toolset: McpToolset::TasksRead,
+        action_toolsets: vec![
+            ("get".to_string(), McpToolset::TasksRead),
+            ("put".to_string(), McpToolset::TasksWrite),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        artifact_rules.toolset_for_action(Some(" put ")),
+        McpToolset::TasksWrite
+    );
+    assert_eq!(
+        artifact_rules.toolset_for_action(Some(" get ")),
+        McpToolset::TasksRead
+    );
+    assert_eq!(
+        artifact_rules.toolset_for_action(None),
+        McpToolset::TasksRead
+    );
+
+    let reader = McpToolsetSelection::for_role(McpRole::Reader);
+    assert!(!reader.enables_call(&artifact_rules, "orbit.task.artifact", Some(" put ")));
+    assert!(reader.enables_call(&artifact_rules, "orbit.task.artifact", Some(" get ")));
+
+    let run_rules = McpToolRules {
+        toolset: McpToolset::Runs,
+        action_toolsets: vec![
+            ("list".to_string(), McpToolset::Runs),
+            ("resume".to_string(), McpToolset::Dispatch),
+        ],
+        ..Default::default()
+    };
+    // Only the action's own toolset enabled: the padded action is admitted
+    // by that toolset, not refused under the family's first (`runs`).
+    let dispatch = McpToolsetSelection::default_only()
+        .with_names(["dispatch"])
+        .expect("dispatch selection");
+    assert!(dispatch.enables_call(&run_rules, "orbit.run", Some(" resume ")));
+    // An explicit grant names the trimmed action.
+    let granted = McpToolsetSelection::default_only()
+        .with_names(["tool:orbit.run:resume"])
+        .expect("grant selection");
+    assert!(granted.enables_call(&run_rules, "orbit.run", Some(" resume ")));
 }
 
 #[test]
