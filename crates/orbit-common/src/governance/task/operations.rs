@@ -154,6 +154,11 @@ const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
     Redaction::None,
 );
 
+/// The route for a text filter `orbit.task.list` does not take: `query` and its
+/// `q` shorthand are the `orbit.search` names.
+const LIST_TEXT_SEARCH_HINT: &str =
+    "use `search` for key or title filtering, or `orbit.search` with `query` for full-text search";
+
 const LIST: TaskOperation = TaskOperation {
     verb: TaskVerb::List,
     cli_path: &["list"],
@@ -416,6 +421,8 @@ const LIST: TaskOperation = TaskOperation {
             "all",
             "omit `status` to list every status, or use `orbit.search` with `all: true`",
         ),
+        RetiredField::unknown_field("query", LIST_TEXT_SEARCH_HINT),
+        RetiredField::unknown_field("q", LIST_TEXT_SEARCH_HINT),
     ],
     unknown_fields: UnknownFields::Refuse,
     additional_properties: false,
