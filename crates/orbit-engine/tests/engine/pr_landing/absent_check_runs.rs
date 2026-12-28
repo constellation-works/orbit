@@ -17,24 +17,40 @@ fn absent_check_runs(sandbox: &Path) -> (Fixture, DeliveryHost, Value) {
     (fx, host, input)
 }
 
-fn retriggers(host: &DeliveryHost) -> Vec<PrChecksRetrigger> {
+fn retriggers(host: &DeliveryHost) -> Vec<TaskHistoryEntry> {
     host.history(TASK_ID)
-        .iter()
-        .filter_map(|entry| {
-            let record = PrChecksRetrigger::from_ledger_entry(entry).unwrap()?;
-            assert_eq!(
-                entry.decision,
-                Some(TaskDecision::PrChecksRetrigger(record.clone())),
-                "new re-trigger entries carry the typed decision"
-            );
-            assert_eq!(
-                entry.note.as_deref(),
-                Some(serde_json::to_string(&record).unwrap().as_str()),
-                "new re-trigger entries keep the exact JSON note bytes"
-            );
-            Some(record)
-        })
+        .into_iter()
+        .filter(|entry| entry.event == PR_CHECKS_RETRIGGER_EVENT)
         .collect()
+}
+
+/// The note `record_retrigger` writes: the same keys and order as the
+/// untyped record, with `run_id` null when the attempt had none.
+fn retrigger_note(record: &PrChecksRetrigger) -> String {
+    let run_id = match &record.run_id {
+        Some(run_id) => format!("\"{run_id}\""),
+        None => "null".to_string(),
+    };
+    format!(
+        r#"{{"pr_number":"{}","head_sha":"{}","requested_at_ms":{},"run_id":{run_id}}}"#,
+        record.pr_number, record.head_sha, record.requested_at_ms
+    )
+}
+
+fn assert_recorded_retrigger(entry: &TaskHistoryEntry, head: &str) {
+    let record = PrChecksRetrigger::from_ledger_entry(entry)
+        .expect("a written re-trigger decodes")
+        .expect("the entry is a re-trigger record");
+    assert_eq!(record.pr_number, PR_NUMBER);
+    assert_eq!(record.head_sha, head);
+    assert_eq!(
+        entry.note.as_deref(),
+        Some(retrigger_note(&record).as_str())
+    );
+    assert_eq!(
+        entry.decision.as_ref(),
+        Some(&TaskDecision::PrChecksRetrigger(record))
+    );
 }
 
 fn remote_head(fx: &Fixture) -> String {
@@ -88,8 +104,7 @@ fn a_head_without_any_required_check_run_is_retriggered_once_then_held() {
             assert_eq!(fx.forge_lines("mutations"), ["close", "reopen"]);
             let records = retriggers(&host);
             assert_eq!(records.len(), 1, "{records:?}");
-            assert_eq!(records[0].pr_number, PR_NUMBER);
-            assert_eq!(records[0].head_sha, fx.candidate);
+            assert_recorded_retrigger(&records[0], &fx.candidate);
             assert_eq!(remote_head(&fx), fx.candidate, "the head never moves");
             assert_eq!(host.status(TASK_ID), TaskStatus::Review);
             assert!(
@@ -182,33 +197,40 @@ fn a_queued_or_in_progress_workflow_with_no_check_runs_waits_out_the_budget() {
     );
 }
 
+/// An entry of this event with no decision and no readable note is the
+/// bound itself: completion fails before it asks the forge again.
 #[test]
 fn a_missing_or_malformed_retrigger_record_fails_before_asking_the_forge() {
     isolated(
         "absent_check_runs::a_missing_or_malformed_retrigger_record_fails_before_asking_the_forge",
         |sandbox| {
-            for note in [None, Some("{")] {
-                let (fx, host, mut input) = absent_check_runs(sandbox);
-                input["poll_interval_seconds"] = json!(300);
-                let bad_entry =
-                    TaskHistoryEntry::new(Utc::now(), "system", PR_CHECKS_RETRIGGER_EVENT)
-                        .with_note(note.map(str::to_string));
-                let at = bad_entry.at.to_rfc3339();
+            for note in [None, Some("{".to_string())] {
+                let (fx, host, input) = absent_check_runs(sandbox);
+                let entry = TaskHistoryEntry::new(
+                    "2026-12-20T00:00:00Z".parse().unwrap(),
+                    "system",
+                    PR_CHECKS_RETRIGGER_EVENT,
+                )
+                .with_note(note.clone());
+                let at = entry.at.to_rfc3339();
                 locked(&host.history)
                     .entry(TASK_ID.to_string())
                     .or_default()
-                    .push(bad_entry);
-
+                    .push(entry);
                 let error = complete_with_logical_clock(&host, &input)
-                    .expect_err("an unreadable re-trigger entry must fail completion");
-                let message = error.to_string();
-                assert!(
-                    message.contains(PR_CHECKS_RETRIGGER_EVENT) && message.contains(&at),
-                    "note {note:?}: {message}"
-                );
+                    .expect_err("an unreadable re-trigger record fails closed");
+                match &error {
+                    OrbitError::Store(message) => {
+                        assert!(
+                            message.contains(PR_CHECKS_RETRIGGER_EVENT) && message.contains(&at),
+                            "{note:?}: {message}"
+                        );
+                    }
+                    other => panic!("{note:?}: expected the ledger store error, got {other}"),
+                }
                 assert!(
                     fx.forge_lines("mutations").is_empty(),
-                    "note {note:?}: the forge must not be asked to re-trigger: {:?}",
+                    "{note:?}: the forge was asked: {:?}",
                     fx.forge_lines("mutations")
                 );
             }

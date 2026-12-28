@@ -1,5 +1,6 @@
 //! Mutation provenance that disqualifies read-only completion continuation,
-//! and the audit of a drain resuming a completion the quota guard held.
+//! the audit of a drain resuming a completion the quota guard held, and the
+//! one check re-trigger recorded for a pull request head.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -22,8 +23,9 @@ pub const PR_COMPLETION_MUTATION_UNSENT_EVENT: &str = "pr_completion_mutation_un
 /// guard refused, so the resumed worker never acts unaudited.
 pub const MERGE_QUOTA_RECOVERY_EVENT: &str = "pr_merge_quota_recovered";
 
-/// Task event recording one check re-trigger for a pull request head,
-/// written before the forge is asked.
+/// Written before completion asks the forge to re-request hosted checks for
+/// a pull request head that never started a required check run. One entry
+/// per head bounds every later completion attempt.
 pub const PR_CHECKS_RETRIGGER_EVENT: &str = "pr_checks_retrigger_requested";
 
 /// One check re-trigger requested for a pull request head, recorded on

@@ -167,23 +167,31 @@ pub(super) struct AbsentCheckRunPoll<'a> {
 /// The re-trigger already recorded for `head` of pull request `pr` on any
 /// of `task_ids`. An unreadable entry fails the completion before any forge
 /// request is made.
+///
+/// # Errors
+///
+/// An entry of this event with no decision and no readable note. What it
+/// recorded is unknown, so completion stops before asking the forge again.
 fn recorded_retrigger<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
     pr: &str,
     head: &str,
 ) -> Result<Option<PrChecksRetrigger>, OrbitError> {
+    let mut matched = None;
     for task in task_ids {
         for entry in host.get_task_history(task)? {
             match PrChecksRetrigger::from_ledger_entry(&entry)? {
-                Some(record) if record.pr_number == pr && record.head_sha == head => {
-                    return Ok(Some(record));
+                Some(record)
+                    if matched.is_none() && record.pr_number == pr && record.head_sha == head =>
+                {
+                    matched = Some(record);
                 }
                 Some(_) | None => {}
             }
         }
     }
-    Ok(None)
+    Ok(matched)
 }
 
 /// Record the re-trigger on every owning task before the forge is asked, so

@@ -17,6 +17,13 @@ const ADMITTED_NOTE: &str = concat!(
     r#""budget":3,"run_id":"run-a","crew":"fixer","crew_source":"pool"}"#,
 );
 
+/// The note a re-trigger was recorded with before the typed decision.
+const RETRIGGER_NOTE: &str =
+    r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1,"run_id":null}"#;
+
+const RETRIGGER_NOTE_WITH_RUN: &str =
+    r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1,"run_id":"run-a"}"#;
+
 fn attempt(number: u32, head: &str, run: &str) -> PrAutoFixAttempt {
     PrAutoFixAttempt {
         pr_number: "7".into(),
@@ -133,6 +140,22 @@ fn out_of_run_entry(note: Option<&str>, decision: Option<TaskDecision>) -> TaskH
     )
     .with_note(note.map(str::to_string))
     .with_decision(decision)
+}
+
+fn retrigger(run_id: Option<&str>) -> PrChecksRetrigger {
+    PrChecksRetrigger {
+        pr_number: "7".into(),
+        head_sha: "h1".into(),
+        requested_at_ms: 1,
+        run_id: run_id.map(str::to_string),
+    }
+}
+
+fn retrigger_entry(note: Option<&str>, decision: Option<TaskDecision>) -> TaskHistoryEntry {
+    TaskHistoryEntry {
+        event: PR_CHECKS_RETRIGGER_EVENT.into(),
+        ..out_of_run_entry(note, decision)
+    }
 }
 
 #[test]
@@ -338,7 +361,7 @@ fn pr_auto_fix_ledger_refuses_an_unreadable_note_by_event_and_time() {
         ),
         (
             PR_CHECKS_RETRIGGER_EVENT,
-            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":null}"#,
+            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1,"run_id":null}"#,
             |history, _| {
                 let mut read = 0;
                 for entry in history {
@@ -431,113 +454,122 @@ fn pr_auto_fix_ledger_attempt_survives_a_reader_that_does_not_know_it() {
     assert_eq!(read, first, "the note alone still holds the attempt");
 }
 
-fn retrigger_entry(note: Option<&str>, decision: Option<TaskDecision>) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        event: PR_CHECKS_RETRIGGER_EVENT.into(),
-        ..out_of_run_entry(note, decision)
-    }
-}
-
+/// An old JSON note with no decision still decodes. A matching decision wins
+/// over a disagreeing, missing or malformed note. Another decision is not a
+/// re-trigger. A missing or malformed note with no decision is refused. A
+/// host that does not know the kind keeps the decision and still has the note.
 #[test]
 fn pr_checks_retrigger_ledger_reads_decision_or_legacy_note_and_survives_unknown_kind() {
-    let cases = [
-        (
-            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":null}"#,
-            PrChecksRetrigger {
-                pr_number: "7".into(),
-                head_sha: "h1".into(),
-                requested_at_ms: 1_700_000_000_000,
-                run_id: None,
-            },
-        ),
-        (
-            r#"{"pr_number":"7","head_sha":"h1","requested_at_ms":1700000000000,"run_id":"run-a"}"#,
-            PrChecksRetrigger {
-                pr_number: "7".into(),
-                head_sha: "h1".into(),
-                requested_at_ms: 1_700_000_000_000,
-                run_id: Some("run-a".into()),
-            },
-        ),
-    ];
+    let legacy_record = retrigger(None);
+    let with_run = retrigger(Some("run-a"));
+    assert_eq!(
+        serde_json::to_string(&legacy_record).unwrap(),
+        RETRIGGER_NOTE
+    );
+    assert_eq!(
+        serde_json::to_string(&with_run).unwrap(),
+        RETRIGGER_NOTE_WITH_RUN
+    );
 
-    for (note, record) in &cases {
-        assert_eq!(
-            serde_json::to_string(record).unwrap(),
-            *note,
-            "the record serializes to the exact legacy note bytes"
+    let legacy: TaskHistoryEntry = serde_json::from_value(json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": PR_CHECKS_RETRIGGER_EVENT,
+        "note": RETRIGGER_NOTE,
+    }))
+    .unwrap();
+    assert_eq!(
+        PrChecksRetrigger::from_ledger_entry(&legacy).unwrap(),
+        Some(legacy_record.clone())
+    );
+    let legacy_with_run = retrigger_entry(Some(RETRIGGER_NOTE_WITH_RUN), None);
+    assert_eq!(
+        PrChecksRetrigger::from_ledger_entry(&legacy_with_run).unwrap(),
+        Some(with_run)
+    );
+
+    let authoritative = PrChecksRetrigger {
+        head_sha: "h2".into(),
+        requested_at_ms: 9,
+        ..legacy_record.clone()
+    };
+    for beside in [
+        Some(RETRIGGER_NOTE),
+        Some(RETRIGGER_NOTE_WITH_RUN),
+        Some("not json"),
+        Some("{"),
+        None,
+    ] {
+        let typed = retrigger_entry(
+            beside,
+            Some(TaskDecision::PrChecksRetrigger(authoritative.clone())),
         );
-        let legacy: TaskHistoryEntry = serde_json::from_value(json!({
-            "at": "2026-12-20T00:00:00Z",
-            "by": "system",
-            "event": "pr_checks_retrigger_requested",
-            "note": note,
-        }))
-        .unwrap();
         assert_eq!(
-            PrChecksRetrigger::from_ledger_entry(&legacy).unwrap(),
-            Some(record.clone())
+            PrChecksRetrigger::from_ledger_entry(&typed).unwrap(),
+            Some(authoritative.clone()),
+            "decision beside {beside:?}"
         );
-
-        let disagreeing =
-            r#"{"pr_number":"99","head_sha":"other","requested_at_ms":1,"run_id":"other"}"#;
-        for beside in [Some(*note), Some(disagreeing), Some("not json"), None] {
-            let typed = retrigger_entry(
-                beside,
-                Some(TaskDecision::PrChecksRetrigger(record.clone())),
-            );
-            assert_eq!(
-                PrChecksRetrigger::from_ledger_entry(&typed).unwrap(),
-                Some(record.clone()),
-                "matching decision wins over note {beside:?}"
-            );
-        }
-
-        // Unknown kind preserves the entry unchanged and still exposes the note.
-        let written = serde_json::to_value(retrigger_entry(
-            Some(note),
-            Some(TaskDecision::PrChecksRetrigger(record.clone())),
-        ))
-        .unwrap();
-        assert_eq!(written["note"], *note);
-        let mut expected: Value = serde_json::from_str(note).unwrap();
-        expected["kind"] = json!("pr_checks_retrigger");
-        assert_eq!(written["decision"], expected);
-
-        let mut unknown = written;
-        unknown["decision"]["kind"] = json!("pr_checks_retrigger_unknown");
-        let loaded: Vec<TaskHistoryEntry> = serde_json::from_value(json!([unknown])).unwrap();
-        assert!(matches!(loaded[0].decision, Some(TaskDecision::Unknown(_))));
-        let from_note: PrChecksRetrigger =
-            serde_json::from_str(loaded[0].note.as_deref().unwrap()).unwrap();
-        assert_eq!(&from_note, record);
     }
 
-    let (note, record) = &cases[0];
     let foreign = TaskDecision::RunTransition {
         run_id: "run-a".into(),
         failure: None,
     };
     let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
     let mut other_event = retrigger_entry(
-        Some(note),
-        Some(TaskDecision::PrChecksRetrigger(record.clone())),
+        Some(RETRIGGER_NOTE),
+        Some(TaskDecision::PrChecksRetrigger(authoritative.clone())),
     );
     other_event.event = PR_AUTO_FIX_ADMITTED_EVENT.into();
     for entry in [
-        retrigger_entry(Some(note), Some(foreign)),
-        retrigger_entry(Some(note), Some(unknown)),
+        retrigger_entry(Some(RETRIGGER_NOTE), Some(foreign)),
+        retrigger_entry(Some(RETRIGGER_NOTE), Some(unknown)),
         other_event,
     ] {
-        assert_eq!(PrChecksRetrigger::from_ledger_entry(&entry).unwrap(), None);
+        assert_eq!(
+            PrChecksRetrigger::from_ledger_entry(&entry).unwrap(),
+            None,
+            "{entry:?}"
+        );
     }
 
-    for bad_note in [
-        None,
-        Some("{"),
-        Some(r#"{"pr_number":"7","head_sha":"h1"}"#),
-    ] {
-        let entry = retrigger_entry(bad_note, None);
-        PrChecksRetrigger::from_ledger_entry(&entry).unwrap_err();
+    for note in [None, Some("{"), Some("{}"), Some("one line")] {
+        let unreadable = retrigger_entry(note, None);
+        let error = PrChecksRetrigger::from_ledger_entry(&unreadable)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(PR_CHECKS_RETRIGGER_EVENT)
+                && error.contains(&unreadable.at.to_rfc3339()),
+            "{note:?}: {error}"
+        );
     }
+
+    let written = serde_json::to_value(retrigger_entry(
+        Some(RETRIGGER_NOTE),
+        Some(TaskDecision::PrChecksRetrigger(legacy_record.clone())),
+    ))
+    .unwrap();
+    assert_eq!(written["note"], RETRIGGER_NOTE);
+    let mut expected: Value = serde_json::from_str(RETRIGGER_NOTE).unwrap();
+    expected["kind"] = json!("pr_checks_retrigger");
+    assert_eq!(written["decision"], expected);
+
+    let mut unknown_kind = written;
+    unknown_kind["decision"]["kind"] = json!("pr_checks_retrigger_unknown");
+    let history = json!([
+        {"at": "2026-12-19T00:00:00Z", "by": "system", "event": "created", "note": "legacy"},
+        unknown_kind,
+    ]);
+    let loaded: Vec<TaskHistoryEntry> = serde_json::from_value(history.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&loaded).unwrap(), history);
+    assert!(matches!(loaded[1].decision, Some(TaskDecision::Unknown(_))));
+    assert_eq!(loaded[1].note.as_deref(), Some(RETRIGGER_NOTE));
+    let mut note_only = loaded[1].clone();
+    note_only.decision = None;
+    assert_eq!(
+        PrChecksRetrigger::from_ledger_entry(&note_only).unwrap(),
+        Some(legacy_record),
+        "a host that does not know the kind still reads the note"
+    );
 }
