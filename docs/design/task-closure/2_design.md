@@ -185,9 +185,11 @@ That stays. A session's link does not count:
 
 - in place of a review, where the workspace reviews before the pull request or before landing,
   where the task carries the tag that asks for a security review, or where its run was admitted
-  under review. The doubt is `approval_insufficient`, and Orbit's certificate for that head or
-  the operator's own approval ends it. On the owner host no workspace reviews by timing today
-  (the second reader's reading), so this holds none of the listed tasks;
+  under review. The doubt is `approval_insufficient`. In step 1 only Orbit's certificate for
+  that head meets a required review when a merge settles the task; the operator may separately
+  approve a task that is in review, and an approval of one head that settlement reads is step 3.
+  On the owner host no workspace reviews by timing today (the second reader's reading), so this
+  holds none of the listed tasks;
 - over a hold rule that matches the diff, a hold recorded on the task, or an open decision;
 - over a delivery Orbit recorded itself: a session cannot name another head for a task whose
   run published one;

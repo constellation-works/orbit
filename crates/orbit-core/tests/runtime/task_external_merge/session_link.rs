@@ -407,6 +407,14 @@ fn a_session_link_written_late_closes_nothing() {
     fx.assert_done(&task, "closed on the first link");
 }
 
+fn require_review(fx: &Fixture, task: &str) {
+    let params = task::TaskUpdateParams {
+        tags: Some(vec!["security-state-review".into()]),
+        ..Default::default()
+    };
+    task::update_task_as_human(&fx.runtime, task, params, "human:fixture".to_string()).unwrap();
+}
+
 fn a_session_link_stands_over_no_hold_decision_or_review() {
     let session_linked = |fx: &Fixture, title: &str| {
         let task = open_review_task(fx, title);
@@ -418,16 +426,7 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
 
     let fx = Fixture::new();
     let task = session_linked(&fx, "Security review asked for");
-    task::update_task_as_human(
-        &fx.runtime,
-        &task,
-        task::TaskUpdateParams {
-            tags: Some(vec!["security-state-review".into()]),
-            ..Default::default()
-        },
-        "human:fixture".to_string(),
-    )
-    .unwrap();
+    require_review(&fx, &task);
     merge_linked(&fx);
     let why = "the required review does not cover that head";
     assert_doubt(&fx, &task, code, why, "a required review");
@@ -441,6 +440,16 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     record_review(&fx, &task, REVIEW_HEAD, |_| {});
     assert_eq!(fx.settle_all().len(), 1, "Orbit's certificate ends it");
     fx.assert_done(&task, "reviewed at the linked head");
+
+    // The operator may still approve the task itself, which certifies no head.
+    let fx = Fixture::new();
+    let task = session_linked(&fx, "Approved by the operator");
+    require_review(&fx, &task);
+    merge_linked(&fx);
+    assert_doubt(&fx, &task, code, why, "held before the approval");
+    let approve = json!({TASK_CLI_OPTIONS_PARAM: {"approve": true}});
+    cli_upd(&fx, &task, approve).expect("the guarded approval");
+    fx.assert_done(&task, "approved from review");
 
     let fx = Fixture::new();
     let task = session_linked(&fx, "Waiting on a decision");
