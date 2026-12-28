@@ -63,7 +63,7 @@ For a diff that changes something a user sees (dashboard, web pages, docs site, 
 
 List the task's artifacts with `orbit.task.show` (`field: "artifacts"`), fetch the screenshots with `orbit.task.artifact` action `get` and look at them against the criteria: each changed view, in every theme it supports, and at 375px when the layout is responsive ([task-execution-ui-checks.md](task-execution-ui-checks.md#screenshots-of-a-ui-change)).
 
-That action returns the bytes inline (text as `content`, binary as `content_base64`, raster images as viewable images) and cannot write a file. A CLI reviewer that needs a screenshot on disk saves it with `orbit task artifact get <id> <path> --out .orbit/tmp/<file>`, then inspects that file.
+That action returns bytes inline (text as `content`, other bytes including images as `content_base64`) and cannot write a file. Only over MCP does a supported raster (PNG, JPEG, GIF, WebP) matching its declared type also arrive as a viewable image block; BMP, mismatched, SVG, and HTML stay opaque base64, and shell `orbit tool run` JSON adds no image block. For a screenshot on disk, a CLI reviewer uses `orbit task artifact get <id> <path> --out .orbit/tmp/<file>`, then inspects that file.
 
 When screenshots are attached and the task is tagged `ui`, check that the PR's `## Screenshots` table shows the Before/After shots Orbit published. An empty optional section with `No screenshots attached.` is not a required-section gap and must not itself be treated as missing evidence. Missing task-artifact screenshots where the workspace guide requires them remain a spec-compliance finding, whether or not the task is tagged `ui`.
 
