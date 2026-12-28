@@ -59,7 +59,7 @@ pub(super) fn classify_operator_claim_comment(
         [] => Some(OperatorClaimComment::CommentOnly),
         [entry]
             if entry.event == orbit_types::workflow::POST_DEPLOY_RECORDED_EVENT
-                && !orbit_types::identity::is_automation_actor(&entry.by)
+                && orbit_types::task::is_human_attributed_task_actor(&entry.by)
                 && !orbit_types::identity::is_automation_actor(&fields.actor) =>
         {
             match &entry.decision {

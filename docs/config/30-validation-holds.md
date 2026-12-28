@@ -244,7 +244,7 @@ If no check run appears, confirm the forge runs workflows for the repository, th
 
 `candidate_resume` refused a published candidate that needs an operator to inspect explicit source repair for the publishing run, or discard the candidate (`orbit task update <task-id> --status backlog --discard-candidate`) so the next run implements fresh.
 
-The held reasons are: no unique requeue binding, a publication that predates the current binding, a pushed head that is not the reviewed publication head, a retained local branch that moved, a source that is not an exact owner-local single-task execution, and a source that is live, discarded, changed, or lacks an applied requeue. The refusal message is unchanged and names that next step. The task stays as the refusing action left it.
+The held reasons are: no unique requeue binding, a publication that predates the current binding, a pushed head that is not the reviewed publication head, a retained local branch that moved, a source that is not an exact owner-local single-task execution, and a source that is live, discarded, changed, or lacks an applied requeue. The refusal message is unchanged and names that next step. A task the run left `in-progress` is blocked under that message, so that it shows as waiting for an operator; a task in any other status stays as the refusing action left it.
 
 Nothing requeues, discards, or resumes the run. Untrusted publication preservation, a missing operator reservation, a changed remote or pull-request identity, a missing local identity, and other authority refusals stay failures.
 

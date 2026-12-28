@@ -245,6 +245,56 @@ impl McpHost for LockBusyHost {
     }
 }
 
+struct WorkspaceListSurfaceHost {
+    advertise_workspace_list: bool,
+}
+
+impl McpHost for WorkspaceListSurfaceHost {
+    fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
+        let mut tools = vec![
+            definition("demo.missing_workspace"),
+            definition("demo.unbound_workspace"),
+            definition("demo.unknown_selector"),
+            definition("demo.storage_lock_busy"),
+        ];
+        if self.advertise_workspace_list {
+            tools.push(definition("orbit.workspace.list"));
+        }
+        Ok(tools)
+    }
+
+    fn call_tool(
+        &self,
+        name: &str,
+        input: Value,
+        _: ToolSessionContext,
+    ) -> Result<Value, OrbitError> {
+        match name {
+            "demo.missing_workspace" => Err(OrbitError::not_found(
+                orbit_common::NotFoundKind::Workspace,
+                "ws_missing-project",
+            )),
+            "demo.unbound_workspace" => Err(OrbitError::not_found(
+                orbit_common::NotFoundKind::Workspace,
+                "ws_unbound-data-dir",
+            )),
+            "demo.unknown_selector" => Err(OrbitError::unknown_workspace_selector(
+                input["selector"].as_str().unwrap_or_default(),
+            )),
+            "demo.storage_lock_busy" => Err(OrbitError::StorageLockBusy {
+                layer: orbit_common::StorageLayer::Store,
+                message:
+                    "every one of the 16 database readers stayed busy for 5s; retry in a moment"
+                        .into(),
+            }),
+            other => Err(OrbitError::not_found(
+                orbit_common::NotFoundKind::Tool,
+                other.to_owned(),
+            )),
+        }
+    }
+}
+
 /// A host declares transport behavior on a name the adapter has never seen.
 struct MetadataHost {
     calls: Mutex<Vec<String>>,
@@ -804,6 +854,11 @@ async fn generic_kernel_round_trips_initialize_list_call_and_error() {
         .as_str()
         .expect("structured missing workspace message");
     assert!(message.contains("ws_missing-project"), "{message}");
+    assert!(
+        message.contains("ask an operator to list registered workspaces"),
+        "{message}"
+    );
+    assert!(!message.contains("orbit workspace list"), "{message}");
 
     let contexts = host.contexts.lock().expect("contexts");
     assert_eq!(contexts.len(), 1);
@@ -1570,4 +1625,128 @@ async fn refusals_advertise_canonical_tool_names() {
     assert!(!message.contains("`orbit.task.show`"), "{message}");
     client.cancel().await.unwrap();
     server_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn workspace_not_found_and_storage_lock_busy_cross_the_mcp_wire() {
+    let selector = "bad: run `orbit workspace list` now";
+
+    for advertise in [true, false] {
+        let server = OrbitToolServer::new(Arc::new(WorkspaceListSurfaceHost {
+            advertise_workspace_list: advertise,
+        }));
+        let (client_io, server_io) = duplex(64 * 1024);
+        let server_task = tokio::spawn(async move {
+            server
+                .serve(server_io)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+                .unwrap();
+        });
+        let client = ClientConfig::default().serve(client_io).await.unwrap();
+
+        let missing = client
+            .peer()
+            .call_tool(call("demo_missing_workspace", json!({})))
+            .await
+            .unwrap();
+        assert_eq!(missing.is_error, Some(true));
+        let missing_msg = missing.structured_content.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(missing_msg.contains("ws_missing-project"), "{missing_msg}");
+        assert!(
+            !missing_msg.contains("orbit workspace list"),
+            "{missing_msg}"
+        );
+        if advertise {
+            assert!(
+                missing_msg.contains("orbit_workspace_list {}"),
+                "{missing_msg}"
+            );
+        } else {
+            assert!(
+                missing_msg.contains("ask an operator to list registered workspaces"),
+                "{missing_msg}"
+            );
+        }
+
+        let unbound = client
+            .peer()
+            .call_tool(call("demo_unbound_workspace", json!({})))
+            .await
+            .unwrap();
+        assert_eq!(unbound.is_error, Some(true));
+        let unbound_msg = unbound.structured_content.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            unbound_msg.contains("orbit workspace init"),
+            "{unbound_msg}"
+        );
+        assert!(unbound_msg.contains("--workspace"), "{unbound_msg}");
+        assert!(
+            !unbound_msg.contains("ws_unbound-data-dir"),
+            "{unbound_msg}"
+        );
+
+        let unknown = client
+            .peer()
+            .call_tool(call(
+                "demo_unknown_selector",
+                json!({ "selector": selector }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(unknown.is_error, Some(true));
+        let unknown_msg = unknown.structured_content.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            unknown_msg.contains(&format!("unknown workspace selector '{selector}';")),
+            "{unknown_msg}"
+        );
+        if advertise {
+            assert!(
+                unknown_msg.contains("call `orbit_workspace_list {}`"),
+                "{unknown_msg}"
+            );
+        } else {
+            assert!(
+                unknown_msg.contains("ask an operator to list registered workspaces"),
+                "{unknown_msg}"
+            );
+        }
+
+        let busy = client
+            .peer()
+            .call_tool(call("demo_storage_lock_busy", json!({})))
+            .await
+            .unwrap();
+        assert_eq!(busy.is_error, Some(true));
+        let payload = busy.structured_content.unwrap();
+        assert_eq!(
+            payload["code"],
+            orbit_common::LOCK_BUSY_ERROR_CODE,
+            "{payload}"
+        );
+        let code = orbit_common::RemoteToolCode::from(payload["code"].as_str().unwrap());
+        assert_eq!(code, orbit_common::RemoteToolCode::LockBusy);
+        assert!(
+            OrbitError::RemoteTool {
+                code,
+                message: payload["message"].as_str().unwrap().to_owned(),
+                payload: payload.clone(),
+            }
+            .is_lock_busy()
+        );
+
+        client.cancel().await.unwrap();
+        server_task.await.unwrap();
+    }
 }

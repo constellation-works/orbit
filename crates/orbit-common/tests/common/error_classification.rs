@@ -733,3 +733,184 @@ fn task_bundle_payload_fault_survives_rebuilds_and_stays_off_the_wire() {
         );
     }
 }
+
+#[test]
+fn storage_lock_busy_wire_code_and_lock_busy_messages() {
+    use orbit_common::{LOCK_BUSY_ERROR_CODE, RemoteToolCode, is_lock_busy_message};
+
+    for (layer, plain) in [
+        (StorageLayer::Io, OrbitError::Io("busy".into())),
+        (StorageLayer::Store, OrbitError::Store("busy".into())),
+        (
+            StorageLayer::Migration,
+            OrbitError::Migration("busy".into()),
+        ),
+    ] {
+        let busy = OrbitError::StorageLockBusy {
+            layer,
+            message: "busy".into(),
+        };
+        assert!(busy.is_lock_busy(), "{layer:?}");
+        assert_eq!(busy.wire_code(), LOCK_BUSY_ERROR_CODE, "{layer:?}");
+        assert_eq!(busy.to_string(), plain.to_string(), "{layer:?}");
+        assert_eq!(
+            serde_json::to_value(&busy).expect("serialize busy"),
+            serde_json::to_value(&plain).expect("serialize plain"),
+            "{layer:?}: StorageLockBusy must serialize identically to its layer"
+        );
+        let remote = OrbitError::RemoteTool {
+            code: RemoteToolCode::from(busy.wire_code()),
+            message: format!("owner: {busy}"),
+            payload: json!({
+                "code": busy.wire_code(),
+                "message": busy.to_string(),
+            }),
+        };
+        assert!(
+            matches!(
+                &remote,
+                OrbitError::RemoteTool {
+                    code: RemoteToolCode::LockBusy,
+                    ..
+                }
+            ),
+            "{remote:?}"
+        );
+        assert!(remote.is_lock_busy(), "{remote:?}");
+    }
+
+    assert!(is_lock_busy_message(
+        "timed out after 500ms acquiring task commit boundary lock '/state/.lock'"
+    ));
+    assert!(is_lock_busy_message(
+        "store error: timed out after 500ms acquiring task commit boundary lock '/state/.lock'"
+    ));
+    assert!(is_lock_busy_message(
+        "store error: every one of the 16 database readers stayed busy for 5s; retry in a moment"
+    ));
+    assert!(!is_lock_busy_message(
+        "timed out after 500ms waiting for subprocess"
+    ));
+    assert!(!is_lock_busy_message("store error: disk full"));
+}
+
+#[test]
+fn mcp_error_message_rewrites_workspace_not_found_and_preserves_selector() {
+    use orbit_common::{BoundWorkspaceRemedy, McpErrorSurface, NotFoundKind};
+
+    let advertised = McpErrorSurface {
+        workspace_list: true,
+        ..McpErrorSurface::default()
+    };
+    let hidden = McpErrorSurface::default();
+
+    let missing = OrbitError::not_found(NotFoundKind::Workspace, "ws_missing");
+    let shown_advertised = missing.mcp_error_message_for_surface(advertised);
+    assert_eq!(
+        shown_advertised,
+        "workspace not found: ws_missing; see `orbit_workspace_list {}` for registered workspaces"
+    );
+    assert!(!shown_advertised.contains("orbit workspace list"));
+
+    let shown_hidden = missing.mcp_error_message_for_surface(hidden);
+    assert_eq!(
+        shown_hidden,
+        "workspace not found: ws_missing; ask an operator to list registered workspaces"
+    );
+    assert!(!shown_hidden.contains("orbit workspace list"));
+
+    let unbound = OrbitError::not_found(NotFoundKind::Workspace, "ws_unbound-data-dir");
+    for surface in [advertised, hidden] {
+        let message = unbound.mcp_error_message_for_surface(surface);
+        assert!(message.contains("orbit workspace init"), "{message}");
+        assert!(message.contains("--workspace"), "{message}");
+        assert!(!message.contains("ws_unbound-data-dir"), "{message}");
+    }
+
+    let explicit = OrbitError::NotFound {
+        kind: NotFoundKind::Workspace,
+        id: "ws_missing".into(),
+        guidance: Some("; custom guidance".into()),
+    };
+    assert_eq!(
+        explicit.mcp_error_message_for_surface(advertised),
+        "workspace not found: ws_missing; custom guidance"
+    );
+
+    let selector = "bad: run `orbit workspace list` now";
+    let unknown = OrbitError::unknown_workspace_selector(selector);
+    let rendered_advertised = unknown.mcp_error_message_for_surface(advertised);
+    assert!(
+        rendered_advertised.contains(&format!("unknown workspace selector '{selector}';")),
+        "{rendered_advertised}"
+    );
+    assert!(
+        rendered_advertised
+            .contains("; call `orbit_workspace_list {}` to see registered workspaces"),
+        "{rendered_advertised}"
+    );
+
+    let rendered_hidden = unknown.mcp_error_message_for_surface(hidden);
+    assert!(
+        rendered_hidden.contains(&format!("unknown workspace selector '{selector}';")),
+        "{rendered_hidden}"
+    );
+    assert!(
+        rendered_hidden.contains(
+            "; ask an operator to list registered workspaces to see registered workspaces"
+        ),
+        "{rendered_hidden}"
+    );
+
+    let bound = OrbitError::unknown_workspace_selector(selector)
+        .with_bound_workspace("bound-ws", BoundWorkspaceRemedy::OmitSelector);
+    let rendered_bound = bound.mcp_error_message_for_surface(advertised);
+    assert!(
+        rendered_bound.contains(&format!("unknown workspace selector '{selector}';")),
+        "{rendered_bound}"
+    );
+    assert!(
+        rendered_bound.contains("call `orbit_workspace_list {}`"),
+        "{rendered_bound}"
+    );
+    assert!(
+        rendered_bound.contains("this session is bound to workspace 'bound-ws'; omit `workspace`"),
+        "{rendered_bound}"
+    );
+}
+
+#[test]
+fn not_found_with_message_suffix_preserves_default_guidance() {
+    use orbit_common::NotFoundKind;
+
+    for (kind, id) in [
+        (NotFoundKind::Task, "ORB-1"),
+        (NotFoundKind::Friction, "F2026-10-1"),
+        (NotFoundKind::Job, "job-1"),
+        (NotFoundKind::JobRun, "jrun-1"),
+        (NotFoundKind::JobRun, "ORB-1"),
+        (NotFoundKind::Tool, "orbit.nope"),
+        (NotFoundKind::Workspace, "ws_missing"),
+    ] {
+        let base = OrbitError::not_found(kind, id).to_string();
+        let suffixed = OrbitError::not_found(kind, id)
+            .with_message_suffix("; extra")
+            .to_string();
+        assert_eq!(suffixed, format!("{base}; extra"), "{kind:?} {id}");
+    }
+
+    let explicit = OrbitError::NotFound {
+        kind: NotFoundKind::Task,
+        id: "ORB-1".into(),
+        guidance: Some("; custom".into()),
+    }
+    .with_message_suffix("; extra");
+    assert_eq!(explicit.to_string(), "task not found: ORB-1; custom; extra");
+
+    let artifact = OrbitError::not_found(NotFoundKind::Artifact, "art-1")
+        .with_message_suffix("; extra");
+    assert_eq!(
+        artifact.to_string(),
+        "task artifact not found: art-1; extra"
+    );
+}

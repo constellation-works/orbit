@@ -29,9 +29,7 @@ use crate::app::task::{
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
 use crate::runtime::Run;
-use crate::runtime::context::ActorIdentity;
 use crate::runtime::record_actor::{actor_for_label, is_human_label};
-use crate::runtime::with_actor;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -81,20 +79,6 @@ pub(super) fn write(
         action,
         ..
     } = write;
-    // A headless `orbit web serve --operator` runs with no terminal, so its
-    // process actor resolved to `unidentified`. An enrolled operator press on
-    // the dashboard is still the operator's act, attributed to the host user
-    // (or `operator` when no OS user is present), not an unidentified CLI call.
-    let operator_runtime =
-        (caller.is_dashboard_operator() && runtime.base().actor().is_unidentified()).then(|| {
-            let label = runtime
-                .base()
-                .actor()
-                .os_user()
-                .map_or_else(|| "operator".to_string(), |user| format!("human:{user}"));
-            with_actor(runtime.clone(), ActorIdentity::human(label))
-        });
-    let runtime = operator_runtime.as_ref().unwrap_or(runtime);
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
         let mut actor = runtime.host().local_record_actor();

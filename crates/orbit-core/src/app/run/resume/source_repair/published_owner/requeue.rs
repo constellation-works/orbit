@@ -111,6 +111,17 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
     run: &JobRun,
     observational: bool,
 ) -> Result<Option<String>, OrbitError> {
+    Ok(footprint_held_adoption(rt, run, observational)?.map(|binding| binding.source_run_id))
+}
+
+/// The authenticated adoption of a footprint-held resumed delivery that
+/// recorded no push or pull request of its own
+/// ([`footprint_held_adopted_source`]).
+pub(in crate::app::run::resume::source_repair) fn footprint_held_adoption(
+    rt: &Host,
+    run: &JobRun,
+    observational: bool,
+) -> Result<Option<SourceRepairBinding>, OrbitError> {
     if !footprint_held(run) {
         return Ok(None);
     }
@@ -126,8 +137,7 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
     Ok(
         read_owner_publication_binding_with(rt, &run.run_id, false, observational, None)
             .ok()
-            .flatten()
-            .map(|binding| binding.source_run_id),
+            .flatten(),
     )
 }
 

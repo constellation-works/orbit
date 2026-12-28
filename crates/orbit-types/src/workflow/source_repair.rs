@@ -116,6 +116,12 @@ pub struct SourceRepairBinding {
     /// where `candidate_head_sha` is preserved when it is not on `origin/<branch>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_ref: Option<String>,
+    /// The tip a resume held on its deferred footprint left on the
+    /// publication's local branch: the base it was set up on, to which it
+    /// renamed its own unedited run branch. Adoption may move the branch from
+    /// this tip. Absent unless such a held run proves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_resume_tip: Option<String>,
     /// Uncommitted edits the stopped source's final recovery left in its
     /// retained checkout, which the operator adopts explicitly. The successor
     /// applies these exact bytes over the candidate head. Absent unless the

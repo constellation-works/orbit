@@ -89,6 +89,28 @@ pub(super) fn bind_source_publication_with(
                 )
                 .unwrap_or(false)
             });
+    // [ORB-42769] A resume held on its footprint before any commit left the
+    // branch at its own base: it renamed its unedited run branch there. That
+    // tip carries nothing, so the publication stands as if the branch were
+    // still at P. A publication with an unpublished tip is not covered.
+    let held_resume_tip = raw_tip.as_deref().filter(|tip| {
+        *tip != head
+            && !held_same_tree_tip
+            && !adoption_conflict_tip
+            && certified_tip.is_none()
+            && completion_repair_tip.is_none()
+            && preserved_review_tip.is_none()
+            && held_resume_left_tip_with(
+                rt.host(),
+                &task.id,
+                &source.run_id,
+                (branch, head),
+                tip,
+                observational,
+            )
+            .unwrap_or(false)
+    });
+    let held_resume_tip = held_resume_tip.map(str::to_string);
     let remote_read_failure = if observational {
         observation::RemoteReadFailure::Operational
     } else {
@@ -113,7 +135,7 @@ pub(super) fn bind_source_publication_with(
     // onto its immutable worktree base and left conflict markers uncommitted
     // without advancing `origin` or the open PR.
     let (candidate_head, completion_repair, preserved_review, pre_authenticated_merge) =
-        if held_same_tree_tip || adoption_conflict_tip {
+        if held_same_tree_tip || adoption_conflict_tip || held_resume_tip.is_some() {
             (None, None, None, None)
         } else {
             match &local_lookup {
@@ -305,6 +327,7 @@ pub(super) fn bind_source_publication_with(
         candidate_ref: preserved_review.map(|tip| tip.durable_ref.clone()),
         retained_patch: None,
         base_only_merge,
+        held_resume_tip,
     };
     Ok((source, task, binding))
 }
@@ -321,19 +344,8 @@ fn held_commit_explains_tip_with(
     tip: &str,
     observational: bool,
 ) -> Result<bool, OrbitError> {
-    let runs = rt.stored().stores().jobs().list_job_runs_filtered(
-        &orbit_store::contract::JobRunQuery {
-            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
-            task_id: Some(task_id.into()),
-            limit: Some(super::successor::SUCCESSOR_CHAIN_WINDOW),
-            include_steps: false,
-            ..Default::default()
-        },
-    )?;
-    for listed in runs {
-        // The filtered list omits steps; `footprint_held` judges them, so
-        // reload the full run exactly as `predecessor()` does.
-        let Some(run) = get_job_run_backend(rt.stored(), &listed.run_id)? else {
+    for run_id in recent_delivery_ids(rt, task_id)? {
+        let Some(run) = get_job_run_backend(rt.stored(), &run_id)? else {
             continue;
         };
         if !super::published_owner::footprint_held(&run) {
@@ -353,6 +365,66 @@ fn held_commit_explains_tip_with(
             .and_then(|c| c.get("commit_sha"))
             .and_then(|v| v.as_str())
             == Some(tip)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The ids of the task's recent delivery runs, newest first. The filtered list
+/// omits the steps `footprint_held` judges, so callers reload each run in full,
+/// as `predecessor()` does.
+fn recent_delivery_ids(rt: &Host, task_id: &str) -> Result<Vec<String>, OrbitError> {
+    let listed = rt.stored().stores().jobs().list_job_runs_filtered(
+        &orbit_store::contract::JobRunQuery {
+            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
+            task_id: Some(task_id.into()),
+            limit: Some(super::successor::SUCCESSOR_CHAIN_WINDOW),
+            include_steps: false,
+            ..Default::default()
+        },
+    )?;
+    Ok(listed.into_iter().map(|run| run.run_id).collect())
+}
+
+/// Whether `tip` is the worktree base of a footprint-held resume that adopted
+/// the publication `source_id` made on `branch` at `head`. That resume's
+/// adoption must still authenticate and have taken `head` itself as its
+/// candidate, and the run must have recorded no commit, push or pull request.
+/// Anything unproven answers `false`, so the caller keeps its refusal.
+fn held_resume_left_tip_with(
+    rt: &Host,
+    task_id: &str,
+    source_id: &str,
+    (branch, head): (&str, &str),
+    tip: &str,
+    observational: bool,
+) -> Result<bool, OrbitError> {
+    for run_id in recent_delivery_ids(rt, task_id)? {
+        let Some(run) = get_job_run_backend(rt.stored(), &run_id)? else {
+            continue;
+        };
+        let Some(adoption) = footprint_held_adoption(rt, &run, observational)? else {
+            continue;
+        };
+        if adoption.source_run_id != source_id
+            || adoption.branch != branch
+            || adoption.head_sha != head
+            || adoption.candidate_head() != head
+            || adoption.candidate_ref.is_some()
+        {
+            continue;
+        }
+        let Some(state) = read_run_state(rt.stored(), &run.run_id)? else {
+            continue;
+        };
+        if state.pipeline.get("commit").is_some_and(|v| !v.is_null()) {
+            continue;
+        }
+        let definition = source_repair_definition(rt, &run)?;
+        if observation::authenticated_checkpoint(&definition, &state, "worktree", "worktree_setup")
+            .is_ok_and(|worktree| worktree["base_sha"] == tip)
         {
             return Ok(true);
         }

@@ -19,7 +19,7 @@ use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, complete, record, refuse_pr,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    hold_forge_unavailable, quota_failure, transport_failure,
+    completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
 };
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
@@ -64,7 +64,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             diagnose,
         )
         .map_err(|error| {
-            if transport_failure(&error) || quota_failure(&error).is_some() {
+            if transport_failure(&error)
+                || quota_failure(&error).is_some()
+                || completion_budget_expired(&error)
+            {
                 error
             } else {
                 self.stop_on(error)

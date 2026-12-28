@@ -239,6 +239,7 @@ pub(crate) fn post_deploy_resolution(
     if !owes {
         return Err(criterion_not_owed(&task.id, record.criterion));
     }
+    task::require_person_writer(actor)?;
     let result = PostDeployResult {
         criterion: record.criterion,
         outcome: record.outcome,
