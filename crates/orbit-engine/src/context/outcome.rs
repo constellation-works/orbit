@@ -4,6 +4,7 @@ use orbit_common::text::floor_char_boundary;
 use orbit_types::task::{RunFailureBlock, TaskDecision, TaskStatus, missing_launcher_in};
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, HeldFailure, ReviewGateRefusal, StepFailureCode,
+    TASK_AUTO_PIPELINE_JOB, TASK_GATE_PIPELINE_JOB,
 };
 
 use super::hosts::TaskAutomationUpdate;
@@ -39,7 +40,7 @@ fn workflow_run_outcome(
     error_message: Option<&str>,
 ) -> (String, RunFailureBlock) {
     // The typed block is persisted as built, so its text is redacted here.
-    let job_id = orbit_common::security::redaction::redact_all(job_id);
+    let note_job_id = orbit_common::security::redaction::redact_all(job_id);
     let error_code = error_code
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -54,14 +55,24 @@ fn workflow_run_outcome(
     let elided_error = elide_note_error(run_id, &redacted_error);
 
     let note = format!(
-        "workflow run {outcome}: job={job_id}, run_id={run_id}, error_code={note_error_code}, error={elided_error}"
+        "workflow run {outcome}: job={note_job_id}, run_id={run_id}, error_code={note_error_code}, error={elided_error}"
     );
     let failure = RunFailureBlock {
-        job_id,
+        job_id: recorded_job_id(job_id),
         error_code: error_code.filter(|value| value != "-"),
         missing_launcher,
     };
     (note, failure)
+}
+
+/// The job id as it is recorded. Recovery tells a gate failure from a run
+/// failure by these two built-in ids; any other id is free text.
+fn recorded_job_id(job_id: &str) -> String {
+    if [TASK_AUTO_PIPELINE_JOB, TASK_GATE_PIPELINE_JOB].contains(&job_id) {
+        job_id.to_string()
+    } else {
+        orbit_common::security::redaction::redact_all(job_id)
+    }
 }
 
 /// The code as it is recorded. One Orbit defines is a constant, not a secret,
