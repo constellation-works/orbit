@@ -348,6 +348,16 @@ fn load_layered_resolved_with_staged(
             .as_deref(),
     );
     resolved.plugin_enablement = plugin_enablement;
+    if let (Some(global_document), Some(workspace_document)) = (&global, &workspace) {
+        let global_pass: Vec<&str> =
+            config_document::config_value_at_path(&global_document.value, "execution.env.pass")
+                .and_then(toml::Value::as_array)
+                .map(|names| names.iter().filter_map(toml::Value::as_str).collect())
+                .unwrap_or_default();
+        resolved
+            .execution_env
+            .record_dropped_credentials(&global_pass, &workspace_document.path);
+    }
     Ok(LoadedResolvedConfig {
         resolved,
         global,

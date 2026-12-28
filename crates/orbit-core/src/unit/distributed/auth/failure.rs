@@ -424,11 +424,30 @@ fn project_provider_auth_failures(
         if runs.is_empty() {
             continue;
         }
+        // Only this host's config explains this host's failures.
+        let local = host_key
+            == fallback_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .unwrap_or(&fallback_name);
         let host = host_displays.get(&host_key).cloned().unwrap_or(host_key);
-        let fix_command = match &account {
+        let mut fix_command = match &account {
             Some(account) => super::recovery::account_relogin_hint(rt.base(), account),
             None => fix_command(rt, &provider),
         };
+        if local {
+            let crew_env = account
+                .as_deref()
+                .and_then(|account| rt.base().settings().crews().get(account))
+                .map(|crew| crew.env.as_slice())
+                .unwrap_or_default();
+            fix_command = super::recovery::naming_dropped_credential(
+                rt.base(),
+                &provider,
+                crew_env,
+                fix_command,
+            );
+        }
         items.push(ProviderAuthFailure {
             host,
             provider,

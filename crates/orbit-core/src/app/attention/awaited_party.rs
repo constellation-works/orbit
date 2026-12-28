@@ -29,9 +29,13 @@ enum Rule {
     ByDetail(fn(&Value) -> AttentionAwaits),
 }
 
-/// Whether a failing host check is a sign-in only a person can do.
+/// Whether a failing host check is a sign-in or credential edit only a person
+/// can do.
 pub(super) fn is_sign_in_check(check: &str) -> bool {
-    check == "github-auth" || check == "claude-worker-token" || check.starts_with("provider-auth")
+    matches!(
+        check,
+        "github-auth" | "claude-worker-token" | "env-pass-dropped"
+    ) || check.starts_with("provider-auth")
 }
 
 /// Who `item` waits for.
