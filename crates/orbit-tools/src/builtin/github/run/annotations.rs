@@ -12,6 +12,7 @@ use orbit_exec::ExecRequest;
 use serde_json::Value;
 
 use crate::TIMEOUT_DEFAULT_MS;
+use crate::builtin::github;
 
 /// A job carries a handful of annotations; one page is ample.
 const ANNOTATIONS_PAGE_SIZE: u32 = 50;
@@ -21,10 +22,10 @@ const CONCURRENCY_CANCELLATION_PREFIX: &str = "Canceling since a higher priority
 
 /// `gh api repos/{owner}/{repo}/check-runs/<job>/annotations`.
 pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
-    let job = crate::builtin::github::require_numeric_id(input, "job")?;
+    let job = github::require_numeric_id(input, "job")?;
     let endpoint = format!(
         "repos/{}/check-runs/{job}/annotations",
-        crate::builtin::github::repository_path(input)?
+        github::repository_path(input)?
     );
     let args = vec![
         "api".to_string(),
@@ -34,11 +35,7 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
         "-F".to_string(),
         format!("per_page={ANNOTATIONS_PAGE_SIZE}"),
     ];
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_DEFAULT_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 /// The concurrency-cancellation annotation in one job's listing, if any.

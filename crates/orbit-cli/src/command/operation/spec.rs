@@ -22,8 +22,10 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::args::Invocation;
-use crate::command::tool::{ToolRunArgs, ToolRunBootstrap};
-use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore};
+use crate::command::browser_kit::BrowserKitCommand;
+use crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS;
+use crate::command::tool::{ToolCommand, ToolRunArgs, ToolRunBootstrap};
+use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore, web};
 use crate::entry::resolved::Resolved;
 use crate::output::common::sink::OutputMode;
 use crate::plugin_cli::PluginGroupInvocation;
@@ -429,7 +431,7 @@ pub(super) fn task_operation(
     dispatch: CommandDispatch,
 ) -> CommandOperation {
     let mut operation = registry_operation(invocation, dispatch);
-    if crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS.contains(&invocation.spec.tool_name) {
+    if ID_RESOLVED_WORKSPACE_TOOLS.contains(&invocation.spec.tool_name) {
         operation = operation.with_task_owner_id(invocation.target_id().map(ToOwned::to_owned));
     }
     match invocation.spec.verb {
@@ -664,7 +666,7 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
         }
         Commands::Web(WebCommand {
             command: WebSubcommand::Open(args),
-        }) => Ok(crate::command::web::open_output(orbit_web::open_dashboard(
+        }) => Ok(web::open_output(orbit_web::open_dashboard(
             &args,
             context.root_override,
             context.env,
@@ -675,9 +677,7 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
 
 /// The one operation behind `orbit config browser-kit`. Audit rows keep the
 /// `browser-kit` command name, so history reads the same across the move.
-pub(super) fn browser_kit_operation(
-    command: &crate::command::browser_kit::BrowserKitCommand,
-) -> CommandOperation {
+pub(super) fn browser_kit_operation(command: &BrowserKitCommand) -> CommandOperation {
     use crate::command::browser_kit::BrowserKitSubcommand;
     let subcommand = match &command.command {
         BrowserKitSubcommand::Status(_) => "status",
@@ -711,10 +711,7 @@ pub(super) fn browser_kit_operation(
     operation
 }
 
-pub(super) fn tool_operation(
-    command: &crate::command::tool::ToolCommand,
-    env: &Env,
-) -> CommandOperation {
+pub(super) fn tool_operation(command: &ToolCommand, env: &Env) -> CommandOperation {
     use crate::command::tool::ToolSubcommand;
     let (subcommand, tool_name, target_type, target_id, role, json_output) = match &command.command
     {

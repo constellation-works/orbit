@@ -24,6 +24,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use crate::git_repo;
+use crate::host_dashboard::Dashboard;
 use crate::host_fleet::{Fleet, Install};
 
 /// `cmd!` splits the formatted command on whitespace and appends extra arguments.
@@ -957,7 +958,7 @@ fn attention_clients_cover_live_and_unavailable_hosts() {
     let cli = routed.json_with(&all, OPERATOR);
     let mut mcp = StdioClient::spawn(&routed.fleet, FEDERATED_OPERATOR);
     let server = mcp.call_ok("orbit_attention", json!({"all": true}));
-    let dashboard = crate::host_dashboard::Dashboard::start(&routed.fleet, true);
+    let dashboard = Dashboard::start(&routed.fleet, true);
     let http = crate::host_dashboard::ok(dashboard.get("/api/attention?workspace=all"));
     for result in [&cli, &server, &http] {
         let hosts = result["hosts"].as_array().unwrap();

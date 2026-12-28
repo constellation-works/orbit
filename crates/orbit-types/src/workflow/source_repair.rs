@@ -66,7 +66,7 @@ impl PreservedPublication {
             )));
         }
         match &entry.decision {
-            Some(crate::task::TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
+            Some(TaskDecision::PreservedPublication(record)) => Ok(record.clone()),
             Some(_) => Err(serde_json::Error::custom(
                 "published_owner_requeued entry carries a mismatched decision",
             )),
@@ -274,7 +274,7 @@ fn decode_source_repair_reservation(
 ) -> Result<SourceRepairAdmission, serde_json::Error> {
     use serde::de::Error;
     match &entry.decision {
-        Some(crate::task::TaskDecision::SourceRepairReserved(record)) => Ok((**record).clone()),
+        Some(TaskDecision::SourceRepairReserved(record)) => Ok((**record).clone()),
         Some(_) => Err(serde_json::Error::custom(
             "source_repair_reserved entry carries a mismatched decision",
         )),
@@ -287,7 +287,7 @@ fn decode_source_repair_reconciliation(
 ) -> Result<SourceRepairReconciliation, serde_json::Error> {
     use serde::de::Error;
     match &entry.decision {
-        Some(crate::task::TaskDecision::SourceRepairReconciled(record)) => Ok((**record).clone()),
+        Some(TaskDecision::SourceRepairReconciled(record)) => Ok((**record).clone()),
         Some(_) => Err(serde_json::Error::custom(
             "source_repair_reconciled entry carries a mismatched decision",
         )),

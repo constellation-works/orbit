@@ -21,6 +21,8 @@ use orbit_types::workflow::{
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::host::exec::assets::{DEFAULT_ACTIVITY_FILES, DEFAULT_JOB_FILES};
+
 /// The comment key a seeded definition carries, so a later pass can tell which
 /// plugin wrote it.
 ///
@@ -343,16 +345,13 @@ fn refusal(path: &Path, message: String) -> String {
 /// The job names this binary ships, which a plugin routine may target beside
 /// the jobs its own plugin ships (§4.5).
 pub fn shipped_job_names() -> Vec<&'static str> {
-    crate::host::exec::assets::DEFAULT_JOB_FILES
-        .iter()
-        .map(|(name, _)| *name)
-        .collect()
+    DEFAULT_JOB_FILES.iter().map(|(name, _)| *name).collect()
 }
 
 /// The activity names this binary ships, which a plugin job may reference
 /// beside the activities its own plugin ships (§4.5).
 pub(crate) fn shipped_activity_names() -> Vec<&'static str> {
-    crate::host::exec::assets::DEFAULT_ACTIVITY_FILES
+    DEFAULT_ACTIVITY_FILES
         .iter()
         .map(|(name, _)| *name)
         .collect()

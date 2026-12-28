@@ -17,6 +17,7 @@ use super::steps::RunRead;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::render::detail_text;
 use crate::output::common::sink::OutputMode;
+use crate::output::common::{pipe, sink};
 
 #[derive(Args)]
 #[command(
@@ -97,11 +98,7 @@ fn follow_logs_payload(
             let json = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
             let result = follow_logs(&follower, &log_path, json, writer, ready);
             match result {
-                Err(FollowError::Io(error))
-                    if crate::output::common::pipe::is_broken_pipe(&error) =>
-                {
-                    Ok(())
-                }
+                Err(FollowError::Io(error)) if pipe::is_broken_pipe(&error) => Ok(()),
                 Err(FollowError::Io(error)) => Err(error.into()),
                 Err(FollowError::Runtime(error)) => Err(error),
                 Ok(()) => Ok(()),
@@ -173,7 +170,7 @@ fn follow_logs(
                 // a following reader never silently loses retained evidence.
                 if prefix.is_some() && remainder.is_none() {
                     writeln!(
-                        crate::output::common::sink::stderr().lock(),
+                        sink::stderr().lock(),
                         "Live logs differ from the retained capture; replaying captured {stream} for {provider}."
                     )?;
                 }
@@ -278,7 +275,7 @@ fn emit_follow_record(
         })?;
         writeln!(writer)?;
     } else if stream == "stderr" {
-        crate::output::common::sink::stderr()
+        sink::stderr()
             .lock()
             .write_all(detail_text(text).as_bytes())?;
     } else {

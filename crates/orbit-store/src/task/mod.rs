@@ -46,6 +46,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::boundary::TaskCommitBoundary;
+use crate::claim::TaskCoordination;
 use crate::contract::{RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams};
 #[cfg(doc)]
 use crate::repository::task_bundle::envelope_cache;
@@ -100,7 +101,7 @@ impl TaskV2Store {
             workspace_id,
             envelope_cache: EnvelopeCache::default(),
             row_cache: RowCache::default(),
-            coordination: crate::claim::TaskCoordination::new(coordination),
+            coordination: TaskCoordination::new(coordination),
         }
     }
 

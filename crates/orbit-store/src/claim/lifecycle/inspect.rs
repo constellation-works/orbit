@@ -10,7 +10,7 @@ use super::late_effort::{attach_late_leaf_crew, attach_late_leaf_effort, attach_
 use super::{decode, decode_state, invalid};
 use crate::Snapshot;
 use crate::claim::TaskCoordination;
-use crate::claim::admission::decode_claim;
+use crate::claim::admission::{ADMISSION_RESERVATION_TTL_SECONDS, decode_claim};
 use crate::contract::*;
 use crate::repository::PartitionRows;
 
@@ -284,9 +284,7 @@ fn claim_state_from_payload(
         None => {
             let created = chrono::DateTime::parse_from_rfc3339(&claim.reservation_expires_at)
                 .map_err(|e| OrbitError::Store(e.to_string()))?
-                - chrono::Duration::seconds(
-                    crate::claim::admission::ADMISSION_RESERVATION_TTL_SECONDS.into(),
-                );
+                - chrono::Duration::seconds(ADMISSION_RESERVATION_TTL_SECONDS.into());
             ClaimInspection {
                 claim: claim.clone(),
                 bound_run: None,

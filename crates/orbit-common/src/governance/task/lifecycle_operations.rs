@@ -19,6 +19,7 @@ use crate::governance::operation::{
     CliAction, CliArgKind, CliHelp, Effect, EnumValue, ParamSpec, ParamType, RETIRED_AGENT_FIELD,
     UnknownFields, both, cli_actions, cli_only, free_text, mcp_only, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// `--host`, inherited by every reconcile-review action.
 const HOST_PARAM: ParamSpec = cli_only(
@@ -39,7 +40,7 @@ const HOST_PARAM: ParamSpec = cli_only(
 const WORKSPACE_PARAM: ParamSpec = mcp_only(
     "workspace",
     ParamType::String,
-    crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+    WORKSPACE_SELECTOR_DESCRIPTION,
 );
 
 const RECONCILE_ACTION_VALUES: &[EnumValue] = &[
@@ -672,7 +673,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
         required(mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         )),
         required(both(
             "handoff_id",

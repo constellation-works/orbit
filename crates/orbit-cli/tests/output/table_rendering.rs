@@ -1687,7 +1687,7 @@ fn render_attention_ref_priority_child() {
         "cursor": {"next": "atc1.x"},
         "degraded": []
     });
-    let output = crate::output::attention::envelope_output(envelope).expect("envelope");
+    let output = attention::envelope_output(envelope).expect("envelope");
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
     render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");

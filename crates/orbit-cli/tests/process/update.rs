@@ -32,6 +32,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::git_repo::SeededRepo;
 use image::Image;
 
 // Integration-test crate roots resolve modules beside `tests/`, not in a
@@ -173,7 +175,7 @@ fn update_preserves_explicit_and_environment_roots_from_another_checkout(executa
     let root_a = temp.path().join("root-a");
     let root_b = temp.path().join("root-b");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&checkout_b)
+    SeededRepo::new(&checkout_b)
         .host_default_branch()
         .readme("# update root test\n")
         .build();
@@ -272,7 +274,7 @@ fn update_without_a_root_override_retains_default_workspace_routing(executable: 
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .host_default_branch()
         .readme("# update root test\n")
         .build();
@@ -330,7 +332,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     let repo = temp.path().join("repo");
     let scratch = temp.path().join("scratch");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .host_default_branch()
         .readme("# update root test\n")
         .build();
@@ -440,7 +442,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     let repo = temp.path().join("repo");
     let scratch = temp.path().join("scratch");
     fs::create_dir_all(&home).expect("create home");
-    crate::git_repo::SeededRepo::new(&repo)
+    SeededRepo::new(&repo)
         .host_default_branch()
         .readme("# update root test\n")
         .build();

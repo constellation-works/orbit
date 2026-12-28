@@ -6,6 +6,8 @@ use orbit_common::test_env;
 use serde_json::Value;
 use std::process::Output;
 
+use crate::git_repo::WorkCheckout;
+
 fn run(checkout: &crate::git_repo::WorkCheckout, args: &[&str]) -> Output {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
@@ -29,7 +31,7 @@ fn run(checkout: &crate::git_repo::WorkCheckout, args: &[&str]) -> Output {
 
 #[test]
 fn newly_covered_commands_emit_one_json_document_at_every_flag_position() {
-    let checkout = crate::git_repo::WorkCheckout::new();
+    let checkout = WorkCheckout::new();
     // The output-option contract is independent of whether the host has a
     // queryable user scheduler. Isolated children see an absent native unit.
     #[cfg(unix)]
@@ -93,7 +95,7 @@ fn install_native_clock_fixture(checkout: &crate::git_repo::WorkCheckout) {
 
 #[test]
 fn conflicting_output_formats_are_json_usage_errors_across_command_levels() {
-    let checkout = crate::git_repo::WorkCheckout::new();
+    let checkout = WorkCheckout::new();
     for args in [
         &["task", "list", "--json", "--format", "table"][..],
         &["--json", "task", "list", "--format", "table"],
@@ -114,7 +116,7 @@ fn conflicting_output_formats_are_json_usage_errors_across_command_levels() {
 
 #[test]
 fn json_shorthand_preserves_the_local_audit_export_file_format() {
-    let checkout = crate::git_repo::WorkCheckout::new();
+    let checkout = WorkCheckout::new();
     let path = checkout.work.join("audit.csv");
     let export_path = path.to_str().expect("export path");
     let output = run(

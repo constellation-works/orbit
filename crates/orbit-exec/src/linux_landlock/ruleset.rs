@@ -11,7 +11,7 @@ use std::process::Child;
 
 use super::grants::{LandlockGrant, LandlockPathGrant};
 use super::probe::RulesetScope;
-use crate::runner::ExecRequest;
+use crate::runner::{EnvironmentMode, ExecRequest};
 
 const ACCESS_FS_EXECUTE: u64 = 1 << 0;
 
@@ -278,10 +278,7 @@ fn spawn_with_ruleset(
     let ruleset = ruleset.clear_of_targets(inherited_fds)?;
 
     let mut command = crate::process::command(req);
-    if matches!(
-        req.environment_mode,
-        crate::runner::EnvironmentMode::Inherit
-    ) {
+    if matches!(req.environment_mode, EnvironmentMode::Inherit) {
         command.env_clear().envs(env.vars());
     }
     // Before the ruleset, so a credential descriptor is in place whatever the

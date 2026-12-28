@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use super::{
     ACTIVITY_REF_PREFIX, AUTO_TASK_REF_PREFIX, ResolveError, SCRIPT_REF_PREFIX, V2ActivityCatalog,
 };
+use crate::activity_job::script_catalog::V2ScriptCatalog;
 
 /// Walk `job` and rewrite every `activity:` [`JobV2StepBody::TargetRef`]
 /// into a [`JobV2StepBody::Target`] using the named [`ActivityV2`] from
@@ -21,8 +22,7 @@ pub fn resolve_job_target_refs(
     job: &mut JobV2,
     catalog: &V2ActivityCatalog,
 ) -> Result<(), ResolveError> {
-    let scripts =
-        crate::activity_job::script_catalog::V2ScriptCatalog::new(PathBuf::new(), PathBuf::new());
+    let scripts = V2ScriptCatalog::new(PathBuf::new(), PathBuf::new());
     resolve_job_target_refs_with_scripts(job, catalog, &scripts)
 }
 
@@ -36,7 +36,7 @@ pub fn resolve_job_target_refs(
 pub fn resolve_job_target_refs_with_scripts(
     job: &mut JobV2,
     catalog: &V2ActivityCatalog,
-    scripts: &crate::activity_job::script_catalog::V2ScriptCatalog,
+    scripts: &V2ScriptCatalog,
 ) -> Result<(), ResolveError> {
     job.resolved_recovery_activity = match job.recovery_activity.as_deref() {
         Some(name) => Some(
@@ -90,7 +90,7 @@ pub fn resolve_job_target_refs_with_scripts(
 fn resolve_step(
     step: &mut JobV2Step,
     catalog: &V2ActivityCatalog,
-    scripts: &crate::activity_job::script_catalog::V2ScriptCatalog,
+    scripts: &V2ScriptCatalog,
 ) -> Result<(), ResolveError> {
     step.resolved_recovery_activity = match step.recovery_activity.as_deref() {
         Some(name) => Some(
@@ -169,7 +169,7 @@ fn resolve_step(
 fn resolve_loop(
     block: &mut LoopBlock,
     catalog: &V2ActivityCatalog,
-    scripts: &crate::activity_job::script_catalog::V2ScriptCatalog,
+    scripts: &V2ScriptCatalog,
 ) -> Result<(), ResolveError> {
     for step in &mut block.steps {
         resolve_step(step, catalog, scripts)?;
@@ -182,7 +182,7 @@ fn resolve_loop(
 fn resolve_script_ref(
     step_id: &str,
     target: &str,
-    scripts: &crate::activity_job::script_catalog::V2ScriptCatalog,
+    scripts: &V2ScriptCatalog,
 ) -> Result<(), ResolveError> {
     let name = target.strip_prefix(SCRIPT_REF_PREFIX).unwrap_or(target);
     if let Some(reason) = scripts.unavailable_script(name) {

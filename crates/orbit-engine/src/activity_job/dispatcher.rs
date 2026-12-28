@@ -14,7 +14,8 @@ use super::audit_writer::V2AuditWriter;
 use super::cli_runner::{CliDispatchContext, run_cli_backend_for_step, task_id_from_input};
 use super::step_child::StepProcessRecord;
 use crate::context::RuntimeHost;
-use crate::executor::automation::dispatch_local_shell;
+use crate::executor::automation;
+use crate::executor::automation::{StateExecutionContext, dispatch_local_shell};
 
 // Compatibility paths for existing callers; migrate them before retiring this shim.
 pub use crate::context::dispatch_contract::{
@@ -255,7 +256,7 @@ fn run_deterministic(
     if let Some(binding) = tool_context.activity_binding.as_mut() {
         binding.task_id = task_id_from_input(input).map(ToOwned::to_owned);
     }
-    let state_context = crate::executor::automation::StateExecutionContext {
+    let state_context = StateExecutionContext {
         run_id: input
             .get("run_id")
             .and_then(Value::as_str)
@@ -263,7 +264,7 @@ fn run_deterministic(
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned),
         fs_profile: dispatch.fs_profile.map(ToOwned::to_owned),
-        ..crate::executor::automation::StateExecutionContext::default()
+        ..StateExecutionContext::default()
     };
     let output = match DeterministicAction::parse(&spec.action) {
         Some(DeterministicAction::Engine(
@@ -279,123 +280,120 @@ fn run_deterministic(
                 Launch::recorded(&|pid| process.record(pid)),
             )?
         }
-        Some(DeterministicAction::Engine(action)) => {
-            crate::executor::automation::execute_engine_action(
-                host,
-                action,
-                &spec.config,
-                input,
-                Some(&state_context),
-                followup,
-            )
-            .map_err(|error| {
-                if action == orbit_types::workflow::EngineDeterministicAction::PrOpen
-                    && let Some(failure) = error.private_vcs_failure()
-                    && failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
-                    && let Some(reset_epoch_seconds) = failure
-                        .read_throttle
-                        .as_ref()
-                        .and_then(|throttle| throttle.reset_epoch_seconds)
+        Some(DeterministicAction::Engine(action)) => automation::execute_engine_action(
+            host,
+            action,
+            &spec.config,
+            input,
+            Some(&state_context),
+            followup,
+        )
+        .map_err(|error| {
+            if action == orbit_types::workflow::EngineDeterministicAction::PrOpen
+                && let Some(failure) = error.private_vcs_failure()
+                && failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+                && let Some(reset_epoch_seconds) = failure
+                    .read_throttle
+                    .as_ref()
+                    .and_then(|throttle| throttle.reset_epoch_seconds)
+            {
+                return DispatchError::PrOpenGraphqlQuota {
+                    reset_epoch_seconds,
+                    message: failure.message.clone(),
+                };
+            }
+            if let Some(failure) = error.private_vcs_failure()
+                && let Some(hold) = failure
+                    .read_throttle
+                    .as_ref()
+                    .and_then(|throttle| throttle.local_core_hold.as_ref())
+            {
+                if action == orbit_types::workflow::EngineDeterministicAction::PrComplete
+                    && run_completion(input) == Some(RunCompletion::Done)
                 {
-                    return DispatchError::PrOpenGraphqlQuota {
-                        reset_epoch_seconds,
+                    return DispatchError::CompletionCoreQuota {
+                        hold: hold.clone(),
                         message: failure.message.clone(),
                     };
                 }
-                if let Some(failure) = error.private_vcs_failure()
-                    && let Some(hold) = failure
-                        .read_throttle
-                        .as_ref()
-                        .and_then(|throttle| throttle.local_core_hold.as_ref())
-                {
-                    if action == orbit_types::workflow::EngineDeterministicAction::PrComplete
-                        && run_completion(input) == Some(RunCompletion::Done)
-                    {
-                        return DispatchError::CompletionCoreQuota {
-                            hold: hold.clone(),
-                            message: failure.message.clone(),
-                        };
-                    }
-                    if let Some(refusal) = hold.fallback {
-                        return DispatchError::DeliveryRefused {
-                            cause: None,
-                            action: spec.action.clone(),
-                            refusal,
-                            message: failure.message.clone(),
-                        };
-                    }
-                }
-                match error {
-                    OrbitError::WorktreeMetadataUnavailable(message) => {
-                        DispatchError::WorktreeMetadataUnavailable {
-                            action: spec.action.clone(),
-                            message,
-                        }
-                    }
-                    OrbitError::DeliveryRefused {
-                        cause,
-                        refusal,
-                        message,
-                    } => DispatchError::DeliveryRefused {
-                        cause,
+                if let Some(refusal) = hold.fallback {
+                    return DispatchError::DeliveryRefused {
+                        cause: None,
                         action: spec.action.clone(),
                         refusal,
+                        message: failure.message.clone(),
+                    };
+                }
+            }
+            match error {
+                OrbitError::WorktreeMetadataUnavailable(message) => {
+                    DispatchError::WorktreeMetadataUnavailable {
+                        action: spec.action.clone(),
                         message,
-                    },
-                    OrbitError::RecoverableVcsConflict(conflict) => {
-                        DispatchError::RecoverableVcsConflict(conflict)
                     }
-                    OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
-                        message: format!(
-                            "deterministic action `{}` failed: execution failed: {candidate}",
-                            spec.action
-                        ),
-                        candidate,
-                    },
-                    OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
-                        DispatchError::TaskCompletionLiveRun { task_id, run_id }
-                    }
-                    OrbitError::ForgeUnavailable(failure) => {
-                        DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
-                    }
-                    error
-                        if error.private_vcs_failure().is_some_and(|failure| {
-                            failure.class
-                                == PrivateVcsFailureClass::CompletionObservationUnavailable
-                        }) =>
-                    {
-                        DispatchError::CompletionObservationUnavailable {
-                            action: spec.action.clone(),
-                            message: error.to_string(),
-                        }
-                    }
-                    error
-                        if error
-                            .step_failure_code()
-                            .is_some_and(|code| code.is_owner_route_unavailable()) =>
-                    {
-                        DispatchError::OwnerRouteUnavailable {
-                            action: spec.action.clone(),
-                            message: error.to_string(),
-                        }
-                    }
-                    error
-                        if action
-                            == orbit_types::workflow::EngineDeterministicAction::CandidateResume
-                            && is_non_retryable_candidate_resume_authority_error(&error) =>
-                    {
-                        DispatchError::DeterministicActionRefused {
-                            action: spec.action.clone(),
-                            message: error.to_string(),
-                        }
-                    }
-                    error => DispatchError::DeterministicActionFailed {
+                }
+                OrbitError::DeliveryRefused {
+                    cause,
+                    refusal,
+                    message,
+                } => DispatchError::DeliveryRefused {
+                    cause,
+                    action: spec.action.clone(),
+                    refusal,
+                    message,
+                },
+                OrbitError::RecoverableVcsConflict(conflict) => {
+                    DispatchError::RecoverableVcsConflict(conflict)
+                }
+                OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
+                    message: format!(
+                        "deterministic action `{}` failed: execution failed: {candidate}",
+                        spec.action
+                    ),
+                    candidate,
+                },
+                OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
+                    DispatchError::TaskCompletionLiveRun { task_id, run_id }
+                }
+                OrbitError::ForgeUnavailable(failure) => {
+                    DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
+                }
+                error
+                    if error.private_vcs_failure().is_some_and(|failure| {
+                        failure.class == PrivateVcsFailureClass::CompletionObservationUnavailable
+                    }) =>
+                {
+                    DispatchError::CompletionObservationUnavailable {
                         action: spec.action.clone(),
                         message: error.to_string(),
-                    },
+                    }
                 }
-            })?
-        }
+                error
+                    if error
+                        .step_failure_code()
+                        .is_some_and(|code| code.is_owner_route_unavailable()) =>
+                {
+                    DispatchError::OwnerRouteUnavailable {
+                        action: spec.action.clone(),
+                        message: error.to_string(),
+                    }
+                }
+                error
+                    if action
+                        == orbit_types::workflow::EngineDeterministicAction::CandidateResume
+                        && is_non_retryable_candidate_resume_authority_error(&error) =>
+                {
+                    DispatchError::DeterministicActionRefused {
+                        action: spec.action.clone(),
+                        message: error.to_string(),
+                    }
+                }
+                error => DispatchError::DeterministicActionFailed {
+                    action: spec.action.clone(),
+                    message: error.to_string(),
+                },
+            }
+        })?,
         Some(DeterministicAction::Core(_)) | None => host.run_deterministic(
             &spec.action,
             &spec.config,

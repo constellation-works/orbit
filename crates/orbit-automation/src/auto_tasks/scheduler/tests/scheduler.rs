@@ -12,8 +12,9 @@ use tempfile::tempdir;
 
 use crate::auto_tasks::loader::auto_tasks_dir;
 use crate::auto_tasks::scheduler::{
-    AutoTaskDispatch, ChangeProbe, SchedulerFault, SchedulerOptions, inject_scheduler_fault,
-    run_auto_task_scheduler_at, set_admission_overlap_barrier, set_after_load_barriers,
+    AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe, SchedulerFault, SchedulerOptions,
+    inject_scheduler_fault, run_auto_task_scheduler_at, set_admission_overlap_barrier,
+    set_after_load_barriers,
 };
 
 struct TestDispatch {
@@ -100,7 +101,7 @@ impl AutoTaskDispatch for TestDispatch {
         &self,
         _definition: &AutoTaskDefinition,
         _now: DateTime<Utc>,
-    ) -> Result<crate::auto_tasks::scheduler::BlockedCandidateProbe, OrbitError> {
+    ) -> Result<BlockedCandidateProbe, OrbitError> {
         panic!("definition without skip_unless_blocked_candidates must not probe")
     }
 

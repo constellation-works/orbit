@@ -6,6 +6,7 @@ use std::path::Path;
 
 use super::checkpoint::{RecoveryCheckpointLookup, recovery_checkpoint_lookup, recovery_run_id};
 use super::divergence::original_base_sha;
+use crate::context::dispatch_contract::DispatchError;
 use crate::context::{
     HostEnvironment, RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostRunSettings,
     VcsEnvironment,
@@ -85,9 +86,7 @@ pub(super) fn certify_empty_rebase<H: Recovery + RuntimeHostRunSettings + ?Sized
     })?;
     let run_id = recovery_run_id(input, context);
     let workspace_path = workspace.to_string_lossy().into_owned();
-    let dispatch = |error: crate::context::dispatch_contract::DispatchError| {
-        OrbitError::Execution(error.to_string())
-    };
+    let dispatch = |error: DispatchError| OrbitError::Execution(error.to_string());
     let attempt = host
         .begin_rebase_recovery_attempt(
             run_id,
@@ -484,13 +483,7 @@ fn base_overtook_recovery(
     {
         return Ok(false);
     }
-    Ok(prepared != landed
-        && crate::executor::automation::vcs::git::is_ancestor(
-            process_env,
-            workspace,
-            &landed,
-            &prepared,
-        )?)
+    Ok(prepared != landed && git::is_ancestor(process_env, workspace, &landed, &prepared)?)
 }
 
 /// Whether a recovery checkpoint was produced for the prepared base pin.

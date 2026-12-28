@@ -1,6 +1,7 @@
 //! Explicit repilot commands submit one pending run through the operator CLI.
 
 use crate::isolated_cli_fixture::Fixture;
+use crate::workflow_gate::WorkflowGate;
 
 /// Successful `orbit.task.repilot` authorization rows recorded so far.
 fn repilot_decisions(fixture: &Fixture) -> usize {
@@ -36,7 +37,7 @@ fn repilot_and_update_flag_submit_once_and_refuse_pending_duplicates() {
         return;
     }
     let fixture = Fixture::new();
-    let gate = crate::workflow_gate::WorkflowGate::new();
+    let gate = WorkflowGate::new();
     let jobs = fixture.root.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let job = serde_json::json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "task_pilot_pipeline"},
@@ -145,7 +146,7 @@ fn repilot_full_requests_a_full_assessment() {
         return;
     }
     let fixture = Fixture::new();
-    let gate = crate::workflow_gate::WorkflowGate::new();
+    let gate = WorkflowGate::new();
     let jobs = fixture.root.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let job = serde_json::json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "task_pilot_pipeline"},
@@ -205,7 +206,7 @@ fn repilot_allows_no_diff_tasks_and_refuses_no_pilot_unless_forced() {
         return;
     }
     let fixture = Fixture::new();
-    let gate = crate::workflow_gate::WorkflowGate::new();
+    let gate = WorkflowGate::new();
     let jobs = fixture.root.join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
     let job = serde_json::json!({

@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::Path;
 
 use super::*;
-use crate::context::VcsEnvironment;
+use crate::context::{TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::RecoveryCommitRefusal;
 use crate::executor::automation::vcs::git::{git_output, git_output_paths};
 
@@ -373,7 +373,7 @@ fn record_no_edit_rerun(
         ctx.host
             .apply_task_automation_update(
                 task,
-                crate::context::TaskAutomationUpdate {
+                TaskAutomationUpdate {
                     append_history: vec![
                         orbit_types::task::TaskHistoryEntry::new(
                             chrono::Utc::now(),
@@ -382,7 +382,7 @@ fn record_no_edit_rerun(
                         )
                         .with_note(Some(note)),
                     ],
-                    ..crate::context::TaskAutomationUpdate::default()
+                    ..TaskAutomationUpdate::default()
                 },
             )
             .map_err(refused)?;

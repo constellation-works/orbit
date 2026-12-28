@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::OrbitError;
+use crate::fs::io;
 
 /// Set to an absolute directory to share image digests between the processes
 /// of a debug build's test run.
@@ -160,7 +161,7 @@ fn store(path: &Path, key: ImageKey, digest: &str, now: SystemTime) {
     };
     if let Ok(encoded) = serde_json::to_string(&cache) {
         // Losing the rename to a crash only costs one more hash.
-        let _ = crate::fs::io::atomic_write_text_volatile(path, &encoded);
+        let _ = io::atomic_write_text_volatile(path, &encoded);
     }
 }
 
@@ -240,6 +241,6 @@ fn shared_test_cache_path(
     if !directory.is_absolute() || !plain {
         return None;
     }
-    crate::fs::io::create_private_dir_all(directory).ok()?;
+    io::create_private_dir_all(directory).ok()?;
     Some(directory.join(format!("{name}.json")))
 }

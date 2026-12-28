@@ -24,6 +24,8 @@ use super::image::Image;
 use super::integrity::{
     ReapedChild, backup_path, mkfifo, open_fifo_writer, staging_remains, wait_exit,
 };
+use crate::child_guard::ChildGuard;
+use crate::git_repo::SeededRepo;
 
 const COMMIT_B: &str = "b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9b0";
 
@@ -57,7 +59,7 @@ impl LocalInstall {
         for directory in [&home, &builds, &mirror] {
             fs::create_dir_all(directory).expect("fixture directory");
         }
-        crate::git_repo::SeededRepo::new(&repo)
+        SeededRepo::new(&repo)
             .host_default_branch()
             // Discovery needs a real Git boundary, but candidate provenance
             // is operator-attested, not inferred from a fixture seed commit.
@@ -253,7 +255,7 @@ fn idle_federated_stdio_sessions_survive_an_already_current_update() {
         let child = orbit_common::test_process::retry_executable_busy(|| command.spawn());
         #[cfg(not(target_os = "linux"))]
         let child = command.spawn();
-        let mut server = crate::child_guard::ChildGuard::new(child.expect("stdio server"));
+        let mut server = ChildGuard::new(child.expect("stdio server"));
         let pid = server.id();
         let mut stdin = server.stdin.take().expect("client input");
         let stdout = server.stdout.take().expect("client output");

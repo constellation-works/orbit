@@ -28,8 +28,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::api::OptionalJson;
 use crate::api::routines::dashboard_caller;
+use crate::api::{OptionalJson, helpers, routines};
 use crate::state::{DashboardState, WsCore};
 
 /// The actor every dashboard experiment event records, as conclude does.
@@ -98,7 +98,7 @@ pub(super) fn experiment_authoring(
     operator_session: bool,
 ) -> Result<Value, orbit_common::OrbitError> {
     let capability = |operation: &'static GovernedOperation| {
-        crate::api::routines::action_capability(operation, operator_session)
+        routines::action_capability(operation, operator_session)
     };
     let (settings, registry) =
         experiment::exec(runtime, Command::experiment_authoring())?.into_value();
@@ -288,7 +288,7 @@ pub(super) async fn governed_bad_request(
     response: Response,
 ) -> Response {
     let core = Arc::clone(core);
-    match crate::api::helpers::blocking_join("experiment malformed request admission", move || {
+    match helpers::blocking_join("experiment malformed request admission", move || {
         experiment::admit_malformed_dashboard(&core, operation, target, origin)
     })
     .await

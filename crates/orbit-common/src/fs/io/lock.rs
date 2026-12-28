@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use super::private::create_private_dir_all;
 use super::write_access_error_message;
 use crate::fs::file_lock::{
-    FileLockOptions, LockReportScope, acquire_exclusive_file_lock, acquire_shared_file_lock,
-    try_acquire_exclusive_file_lock,
+    FileLockGuard, FileLockOptions, LockReportScope, acquire_exclusive_file_lock,
+    acquire_shared_file_lock, try_acquire_exclusive_file_lock,
 };
+use crate::fs::path;
 
 thread_local! {
     /// Lock files this thread currently holds, by lock-file path.
@@ -51,7 +52,7 @@ impl Drop for HeldLockPath {
 pub struct HeldFileLock {
     // Declared before `held`, so the lock is released before this thread
     // stops recording it as held, as the closure helpers do.
-    lock: Option<crate::fs::file_lock::FileLockGuard>,
+    lock: Option<FileLockGuard>,
     held: Option<HeldLockPath>,
     not_send: std::marker::PhantomData<*const ()>,
 }
@@ -302,7 +303,7 @@ where
 /// sibling lock file to the resolved directory while still accepting a trusted
 /// parent alias (such as a checkout projection symlink).
 fn validated_existing_lock_parent(target_path: &Path) -> Option<PathBuf> {
-    crate::fs::path::parent_dir_or_current(target_path)?
+    path::parent_dir_or_current(target_path)?
         .canonicalize()
         .ok()
 }
@@ -356,7 +357,7 @@ fn resolved_lock_path(target_path: &Path) -> io::Result<PathBuf> {
     let Some(file_name) = lock_path.file_name() else {
         return Ok(lock_path);
     };
-    match crate::fs::path::parent_dir_or_current(&lock_path).map(fs::canonicalize) {
+    match path::parent_dir_or_current(&lock_path).map(fs::canonicalize) {
         Some(Ok(parent)) => Ok(parent.join(file_name)),
         _ => Ok(lock_path),
     }

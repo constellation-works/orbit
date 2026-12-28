@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::operator_env::read_secret_file;
 use crate::env_vars;
+use crate::process::build_budget::WAIT_DIRECTORY_ENV;
 
 /// The managed activity's wall-clock deadline, in milliseconds since the Unix
 /// epoch. The CLI runner stamps it from the provider's own supervision bound,
@@ -127,7 +128,7 @@ pub const MCP_MANAGED_BINDING_ENV_VARS: &[&str] = &[
     ACTIVITY_DEADLINE_ENV,
     ACTIVITY_TIMEOUT_ENV,
     ACTIVITY_MCP_TOOLSETS_ENV,
-    crate::process::build_budget::WAIT_DIRECTORY_ENV,
+    WAIT_DIRECTORY_ENV,
     env_vars::ORBIT_ACTIVITY_FS_PROFILE,
     env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
     env_vars::ORBIT_PROC_PROGRAM_POLICY,

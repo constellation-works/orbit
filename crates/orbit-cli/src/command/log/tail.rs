@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use super::format::{self, LevelFilter};
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::pipe;
 use crate::output::common::sink::OutputMode;
 
 // Excludes the newline delimiter. Oversized records are silently skipped,
@@ -95,7 +96,7 @@ impl ExecuteCore for TailArgs {
                         Ok(()) => Ok(()),
                         // The reader closing the pipe is how `orbit log tail -f |
                         // head` ends, not a failure to report (spec §5).
-                        Err(err) if crate::output::common::pipe::is_broken_pipe(&err) => Ok(()),
+                        Err(err) if pipe::is_broken_pipe(&err) => Ok(()),
                         Err(err) => Err(io_to_orbit(err)),
                     }
                 })

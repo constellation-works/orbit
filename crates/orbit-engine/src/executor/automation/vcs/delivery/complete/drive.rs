@@ -12,6 +12,8 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::checks::rerun_diagnostic;
+use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::delivery::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
@@ -84,14 +86,10 @@ where
     let mut diagnostic = None;
     let auto_fix = drive.auto_fix;
     let result = drive_pr_to_merged_observed(host, drive, &mut diagnostic);
-    let result = result.map_err(|error| {
-        crate::executor::automation::vcs::checks::rerun_diagnostic::append_ci_rerun_diagnostic(
-            error,
-            diagnostic.as_ref(),
-        )
-    });
+    let result = result
+        .map_err(|error| rerun_diagnostic::append_ci_rerun_diagnostic(error, diagnostic.as_ref()));
     if let Some(auto_fix) = auto_fix {
-        crate::executor::automation::vcs::checks::rerun_diagnostic::record_ci_rerun_outcome(
+        rerun_diagnostic::record_ci_rerun_outcome(
             host,
             &auto_fix.task_ids,
             &auto_fix.run_id,
@@ -104,9 +102,7 @@ where
 fn drive_pr_to_merged_observed<H>(
     host: &H,
     drive: CompletionDrive<'_>,
-    diagnostic: &mut Option<
-        crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic,
-    >,
+    diagnostic: &mut Option<CiRerunDiagnostic>,
 ) -> Result<Delivery, OrbitError>
 where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,

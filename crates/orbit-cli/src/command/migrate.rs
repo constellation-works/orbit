@@ -13,6 +13,8 @@ use orbit_core::app::workspace::{self, Command, Outcome};
 use serde_json::json;
 
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
+use crate::output::common::color::Role;
 use crate::output::common::render::detail_text;
 
 // ORB-10012: source provenance for the versioned migration surface.
@@ -496,10 +498,7 @@ fn status_trailer(status: &MigrateStatus) -> String {
         if status.pending_total() == 0 {
             trailer.push_str(&format!(
                 "\n\n{}",
-                crate::output::common::color::text(
-                    "Workspace is up to date.",
-                    crate::output::common::color::Role::Ok
-                )
+                color::text("Workspace is up to date.", Role::Ok)
             ));
         } else {
             trailer.push_str("\n\nPending migrations:");

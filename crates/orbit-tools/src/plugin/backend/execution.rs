@@ -4,6 +4,7 @@ use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_
 use super::model::wildcard_spelling;
 use super::write_folder::{WriteFolder, moved, refuse_writable_tree_symlink_escape};
 use super::*;
+use crate::plugin::loader;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
 /// Whether a child environment also writes the host program-link directory.
@@ -195,9 +196,9 @@ impl PluginBackendSpec {
             .chain(scoped_files.iter().map(|root| (root, true)))
         {
             let check = if exact_file {
-                crate::plugin::loader::fs_write_file_covers
+                loader::fs_write_file_covers
             } else {
-                crate::plugin::loader::fs_write_root_covers
+                loader::fs_write_root_covers
             };
             if let Some(protected) = check(
                 &root.physical,

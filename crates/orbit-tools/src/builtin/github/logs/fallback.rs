@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use super::read::*;
 use super::selection::*;
 use super::stream::*;
+use crate::builtin::github;
 use crate::builtin::github::StreamedLog;
 use crate::builtin::github::log_cache::LogCacheKey;
+use crate::builtin::github::run::view;
 use crate::builtin::github::throttle::{check_read_result, throttle_of};
 
 /// One job whose own log may stand in for an empty run-scoped read.
@@ -268,8 +270,8 @@ fn fallback_jobs(
             .map_err(JobLogFailure::into_error)
             .map_err(FallbackGap::from_error)?;
             check_read_result(&result, "gh run view").map_err(FallbackGap::from_error)?;
-            owned = crate::builtin::github::parse_gh_json(&result.stdout, "gh run view")
-                .map(|parsed| crate::builtin::github::run::view::project_run_view(&parsed))
+            owned = github::parse_gh_json(&result.stdout, "gh run view")
+                .map(|parsed| view::project_run_view(&parsed))
                 .map_err(|error| error.to_string())?;
             &owned
         }
@@ -381,8 +383,7 @@ fn earlier_attempt_job(
         .as_deref()
         .and_then(url_run_id)
         .is_some_and(|run| run != requests.run_id);
-    let scope_ok = requests.scope == LogScope::All
-        || crate::builtin::github::run::view::is_unsuccessful(&metadata.conclusion);
+    let scope_ok = requests.scope == LogScope::All || view::is_unsuccessful(&metadata.conclusion);
     if metadata.id.to_string() != job
         || metadata.run_id.to_string() != requests.run_id
         || other_run
@@ -415,9 +416,7 @@ fn collect_jobs(
         // A running job's API can serve a partial stream. Only a completed
         // job is evidence complete enough to diagnose or file from.
         .filter(|job| job.get("status").and_then(Value::as_str) == Some("completed"))
-        .filter(|job| {
-            crate::builtin::github::run::view::is_unsuccessful(&job["conclusion"]) == unsuccessful
-        })
+        .filter(|job| view::is_unsuccessful(&job["conclusion"]) == unsuccessful)
         .filter_map(|job| {
             let id = job.get("job_id").and_then(Value::as_u64)?;
             if requests

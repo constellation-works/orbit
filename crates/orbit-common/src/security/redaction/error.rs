@@ -4,6 +4,7 @@ use std::path::{Component, Path};
 
 use super::pattern::redact_all;
 use crate::error::FrictionNotLocal;
+use crate::fs::io::FileLockTimeout;
 use crate::{
     ArtifactOrigin, DependencyNotDelivered, OrbitError, RecoverableVcsConflict, WorkspaceClaimHeld,
 };
@@ -451,9 +452,9 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
 }
 
 fn redact_file_lock_timeout(
-    mut timeout: crate::fs::io::FileLockTimeout,
+    mut timeout: FileLockTimeout,
     redact: fn(&str) -> String,
-) -> Box<crate::fs::io::FileLockTimeout> {
+) -> Box<FileLockTimeout> {
     timeout.lock_path = redact(&timeout.lock_path.to_string_lossy()).into();
     timeout.label = redact(&timeout.label);
     for holder in timeout.holder.iter_mut().chain(&mut timeout.shared_holders) {

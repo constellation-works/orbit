@@ -8,6 +8,7 @@ use crate::governance::operation::{
     CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, RetiredField,
     UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactPut,
@@ -131,7 +132,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         &[mcp_only(
             "workspace",
             ParamType::String,
-            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+            WORKSPACE_SELECTOR_DESCRIPTION,
         )],
     ],
     at_least_one_of: &[],

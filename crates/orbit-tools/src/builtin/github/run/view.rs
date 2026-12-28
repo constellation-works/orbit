@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::builtin::github;
 use crate::builtin::github::{push_attempt_flag, tool_param, without_attempt_suffix};
 use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
@@ -42,12 +43,12 @@ crate::builtin::github::gh_tool! {
             &["run", "attempt", "repo"],
         )?;
         build_exec_request(input)
-            .map(|request| crate::builtin::github::in_tool_workspace(request, ctx))
+            .map(|request| github::in_tool_workspace(request, ctx))
     }
     response: |_ctx, _input, result| {
         check_exec_result(result, "gh run view")?;
 
-        let run = crate::builtin::github::parse_gh_json(&result.stdout, "gh run view")?;
+        let run = github::parse_gh_json(&result.stdout, "gh run view")?;
         Ok(project_run_view(&run))
     }
 }
@@ -56,18 +57,14 @@ pub fn build_exec_request(input: &Value) -> Result<ExecRequest, OrbitError> {
     let mut args = vec![
         "run".to_string(),
         "view".to_string(),
-        crate::builtin::github::require_numeric_id(input, "run")?,
+        github::require_numeric_id(input, "run")?,
     ];
-    crate::builtin::github::push_repo_flag(&mut args, input)?;
+    github::push_repo_flag(&mut args, input)?;
     push_attempt_flag(&mut args, input)?;
     args.push("--json".to_string());
     args.push(RUN_VIEW_FIELDS.to_string());
 
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_DEFAULT_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_DEFAULT_MS))
 }
 
 fn project_step(step: &Value) -> Value {

@@ -9,6 +9,7 @@ use orbit_types::workflow::automation::members::BatchMember;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+use crate::command::clock::tick;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::timestamp::short_utc_str;
 
@@ -157,7 +158,7 @@ impl RoutineShowArgs {
                     "Batch ({} of up to {}): {}",
                     batch.len(),
                     trigger.effective_batch_size(),
-                    crate::command::clock::tick::format_batch(&batch)
+                    tick::format_batch(&batch)
                 );
             }
         } else if let Some(condition) = &definition.trigger.condition {

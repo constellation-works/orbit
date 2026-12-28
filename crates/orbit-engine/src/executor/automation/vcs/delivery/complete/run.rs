@@ -15,6 +15,7 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::commit;
 use crate::executor::automation::vcs::commit::handoff::{HandoffContext, load_handoff_context};
 use crate::executor::automation::vcs::delivery::auto_fix::AutoFix;
 use crate::executor::automation::vcs::delivery::completion_hold::{
@@ -65,10 +66,8 @@ where
     // Post-handoff evidence this completion observed on the landed head.
     let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
-        if let Some(checkpoint) =
-            crate::executor::automation::vcs::commit::verified_clean_tree_checkpoint(input)
-        {
-            crate::executor::automation::vcs::commit::verify_clean_tree_handoff(
+        if let Some(checkpoint) = commit::verified_clean_tree_checkpoint(input) {
+            commit::verify_clean_tree_handoff(
                 host,
                 &context.tasks,
                 &context.workspace_path,

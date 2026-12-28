@@ -7,6 +7,7 @@ use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
 
 use super::*;
+use crate::child_guard::ChildGuard;
 use crate::git_repo::SeededRepo;
 
 pub(super) struct HostOutput {
@@ -423,7 +424,7 @@ fn start_run(runtime: &Run) -> (String, crate::child_guard::ChildGuard) {
     test_env::clear_inherited_authority(|name| {
         child.env_remove(name);
     });
-    let owner = crate::child_guard::ChildGuard::new(
+    let owner = ChildGuard::new(
         child
             .args(["-c", "read -r release; exit 0"])
             .stdin(std::process::Stdio::piped())

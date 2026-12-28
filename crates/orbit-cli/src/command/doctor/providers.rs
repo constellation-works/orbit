@@ -3,6 +3,7 @@ use orbit_core::Core;
 use orbit_core::app::doctor::{Command, Outcome, exec};
 
 use crate::command::CommandOut;
+use crate::output::doctor;
 
 #[derive(Args)]
 pub struct ProvidersArgs {}
@@ -14,5 +15,5 @@ pub(super) fn provider_diagnostics(core: &Core) -> CommandOut {
     let Outcome::Providers(providers) = exec(core, Command::Providers)? else {
         unreachable!("a providers command answers with its executors")
     };
-    Ok(crate::output::doctor::providers_payload(providers).into())
+    Ok(doctor::providers_payload(providers).into())
 }

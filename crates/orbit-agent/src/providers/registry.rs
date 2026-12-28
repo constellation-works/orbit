@@ -3,6 +3,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::providers::antigravity::AntigravityFactory;
+use crate::providers::claude::ClaudeFactory;
+use crate::providers::codex::CodexFactory;
+use crate::providers::copilot::CopilotFactory;
+use crate::providers::gemini::GeminiFactory;
+use crate::providers::grok::GrokFactory;
+use crate::providers::muse::MuseFactory;
+use crate::providers::ollama::OllamaFactory;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::AgentConfig;
 
@@ -64,14 +72,14 @@ impl ProviderRegistry {
 impl Default for ProviderRegistry {
     fn default() -> Self {
         let mut registry = Self::new();
-        let _ = registry.register(Arc::new(crate::providers::codex::CodexFactory));
-        let _ = registry.register(Arc::new(crate::providers::claude::ClaudeFactory));
-        let _ = registry.register(Arc::new(crate::providers::gemini::GeminiFactory));
-        let _ = registry.register(Arc::new(crate::providers::antigravity::AntigravityFactory));
-        let _ = registry.register(Arc::new(crate::providers::grok::GrokFactory));
-        let _ = registry.register(Arc::new(crate::providers::copilot::CopilotFactory));
-        let _ = registry.register(Arc::new(crate::providers::ollama::OllamaFactory));
-        let _ = registry.register(Arc::new(crate::providers::muse::MuseFactory));
+        let _ = registry.register(Arc::new(CodexFactory));
+        let _ = registry.register(Arc::new(ClaudeFactory));
+        let _ = registry.register(Arc::new(GeminiFactory));
+        let _ = registry.register(Arc::new(AntigravityFactory));
+        let _ = registry.register(Arc::new(GrokFactory));
+        let _ = registry.register(Arc::new(CopilotFactory));
+        let _ = registry.register(Arc::new(OllamaFactory));
+        let _ = registry.register(Arc::new(MuseFactory));
         registry
     }
 }

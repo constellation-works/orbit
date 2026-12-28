@@ -22,6 +22,7 @@ use crate::driver::file::task_bundle::{
     jsonl_valid_prefix_len, truncate_jsonl_file, validate_log_bound,
 };
 use crate::repository;
+use crate::repository::task_bundle;
 use crate::repository::task_bundle::{TaskBundleV2, next_sequence, tags_changed_event};
 use crate::repository::task_commit_journal::JournalCommitOutcome;
 
@@ -481,7 +482,7 @@ impl TaskCommitBoundary {
         bundle: &TaskBundleV2,
         actor: &str,
     ) -> Result<(), OrbitError> {
-        let (sealed, event) = crate::repository::task_bundle::make_creation_grant(
+        let (sealed, event) = task_bundle::make_creation_grant(
             bundle,
             &intent.events,
             &intent.envelope.context_files,

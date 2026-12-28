@@ -1,6 +1,7 @@
 use orbit_types::workflow::activity_job::ScriptOutputSet;
 
 use super::*;
+use crate::activity_job::cli_runner;
 
 pub(super) const CONFLICT_DIAGNOSTIC_KEYS: [&str; 2] = ["conflicting_paths", "conflicting_files"];
 
@@ -101,7 +102,7 @@ impl<H: ?Sized> ExecCtx<'_, H> {
     /// Resolved task id for the activity input, if any. Threaded onto every
     /// job-lifecycle tracing emission so subprocess and step events correlate.
     pub(super) fn task_id(&self) -> Option<&str> {
-        crate::activity_job::cli_runner::task_id_from_input(&self.input)
+        cli_runner::task_id_from_input(&self.input)
     }
 
     /// Current step-output map as a shared snapshot. Cheap: bumps one

@@ -3,6 +3,7 @@
 use orbit_engine::test_support::impl_test_host;
 
 use super::*;
+use crate::pr_landing;
 
 #[cfg(unix)]
 const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\n\
@@ -910,7 +911,7 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
                 &self,
                 _task_id: &str,
             ) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
-                Ok(crate::pr_landing::task(crate::pr_landing::TaskStatus::Review))
+                Ok(crate::pr_landing::task(pr_landing::TaskStatus::Review))
             }
 
             fn get_job_run(

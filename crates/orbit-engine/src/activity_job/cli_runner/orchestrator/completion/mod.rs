@@ -14,6 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::limit::UsageWindowContext;
+use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::supervisor::CapturedOutput;
 use crate::activity_job::dispatcher::ResolvedSandbox;
 use crate::activity_job::workspace::WorktreeBoundaryGuard;
@@ -26,7 +27,7 @@ pub(super) use projection::project_completion;
 /// Everything a provider subprocess left behind once it exited, plus the
 /// run state its completion projection reads.
 pub(super) struct ProviderExit<'a, H: ?Sized> {
-    pub(super) audit: &'a crate::activity_job::audit_writer::V2AuditWriter,
+    pub(super) audit: &'a V2AuditWriter,
     pub(super) started_at: chrono::DateTime<chrono::Utc>,
     pub(super) finished_at: chrono::DateTime<chrono::Utc>,
     pub(super) host: &'a H,

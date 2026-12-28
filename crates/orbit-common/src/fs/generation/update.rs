@@ -50,6 +50,7 @@ use super::refusal::{
 use super::registry::{
     self, ParticipantRecord, ParticipantRole, PendingClaim, PendingSwitch, pending_switch,
 };
+use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 /// How often an updater looks again for short-lived participants to exit.
@@ -370,7 +371,7 @@ impl GenerationUpdate {
         self.generation.file.set_len(67).map_err(|error| {
             refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
         })?;
-        crate::fs::io::sync_file(&self.generation.file).map_err(|error| {
+        io::sync_file(&self.generation.file).map_err(|error| {
             refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
         })?;
         FileExt::lock_shared(&self.generation.file).map_err(|error| {

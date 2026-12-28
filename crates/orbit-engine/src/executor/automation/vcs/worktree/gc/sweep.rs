@@ -19,8 +19,10 @@ use super::reclaim::reclaim_patterns;
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::git::{git_success, rebase_in_progress};
+use crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport;
+use crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery;
 use crate::executor::automation::vcs::worktree::{
-    path_is_registered, registered_worktree_paths, rescue,
+    path_is_registered, reclaim, registered_worktree_paths, rescue,
 };
 
 /// What an operator can do about a directory Git does not list as a
@@ -77,10 +79,10 @@ pub struct WorktreeGcReport {
     pub detail: Option<String>,
     /// Per-pattern output retained, measured or reclaimed inside this worktree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reclaim: Vec<crate::executor::automation::vcs::worktree::reclaim::WorktreeReclaimReport>,
+    pub reclaim: Vec<WorktreeReclaimReport>,
     /// Where a removed dirty worktree's uncommitted candidate can be recovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery>,
+    pub recovery: Option<WorktreeGcRecovery>,
     /// What a kept worktree still occupies after this sweep, measured when the
     /// sweep deletes or estimates; absent for a live run's worktree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,12 +472,7 @@ fn classify_candidate<H: HostEnvironment + ?Sized>(
         && fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
     {
-        match crate::executor::automation::vcs::worktree::reclaim::collect(
-            process_env,
-            path,
-            reclaim_patterns(options),
-            options.delete,
-        ) {
+        match reclaim::collect(process_env, path, reclaim_patterns(options), options.delete) {
             Ok(paths) => {
                 report.bytes_reclaimed = paths.iter().map(|path| path.bytes_reclaimed).sum();
                 report.reclaim = paths;

@@ -15,6 +15,7 @@ use super::prerequisite::{
 };
 use super::workflow_dependency::job_names;
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
 fn git(
@@ -297,9 +298,7 @@ fn evidence_once(
         workspace,
         &["remote", "get-url", "origin"],
     )?;
-    if crate::executor::automation::vcs::git::slug(&origin).as_deref()
-        != Some(current.repository.as_str())
-    {
+    if git::slug(&origin).as_deref() != Some(current.repository.as_str()) {
         return Err(unreadable("workflow repository differs from Git origin"));
     }
     let lease = git(
@@ -316,7 +315,7 @@ fn evidence_once(
     if lease.split_whitespace().next() != Some(head) {
         return Err(unreadable("emission remote head lease"));
     }
-    crate::executor::automation::vcs::git::fetch_remote_base(process_env, workspace, base)?;
+    git::fetch_remote_base(process_env, workspace, base)?;
     let base_sha = git(
         process_env,
         deadline,
@@ -330,22 +329,10 @@ fn evidence_once(
         unreadable,
     )?;
     let old_base = required_string(input, "accepted_base")?;
-    if !crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace,
-        old_base,
-        &base_sha,
-    )? || !crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace,
-        old_base,
-        head,
-    )? || crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace,
-        &base_sha,
-        head,
-    )? {
+    if !git::is_ancestor(process_env, workspace, old_base, &base_sha)?
+        || !git::is_ancestor(process_env, workspace, old_base, head)?
+        || git::is_ancestor(process_env, workspace, &base_sha, head)?
+    {
         return Err(unreadable("base is not a fresh descendant advance"));
     }
     let merged = git(

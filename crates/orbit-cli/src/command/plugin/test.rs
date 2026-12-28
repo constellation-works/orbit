@@ -8,6 +8,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use crate::command::{Block, CommandOut, Payload};
+use crate::output::common::color;
 use crate::output::common::color::Domain;
 
 #[derive(Args)]
@@ -77,7 +78,7 @@ impl PluginTestArgs {
             table.add_row(vec![
                 Cell::new(&result.name),
                 Cell::new(&result.tool),
-                crate::output::common::color::cell(
+                color::cell(
                     if result.updated {
                         "updated"
                     } else if result.deferred {

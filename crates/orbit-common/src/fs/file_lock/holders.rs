@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::FileLockOptions;
 use crate::error::{FileLockHolderInfo, describe_shared_holders};
 use crate::fs::io::open_private_file;
+use crate::fs::path;
+#[cfg(unix)]
+use crate::process::identity;
 
 /// Infix after the lock file's name that names a shared holder's record
 /// beside it: `<lock>.holder-<pid>-<seq>`. Records are files, not a
@@ -71,7 +74,7 @@ pub(super) fn read_shared_file_lock_holders(lock_path: &Path) -> Vec<FileLockHol
 fn holder_process_gone(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        !crate::process::identity::process_is_alive(pid)
+        !identity::process_is_alive(pid)
     }
     #[cfg(not(unix))]
     {
@@ -149,9 +152,7 @@ fn read_file_lock_holder_with_hook(
 /// and handing back a path left a window between this check and the caller's
 /// open where the final component could be swapped for a symlink [ORB-12029].
 fn validated_lock_holder_parent(lock_path: &Path) -> Option<PathBuf> {
-    crate::fs::path::parent_dir_or_current(lock_path)?
-        .canonicalize()
-        .ok()
+    path::parent_dir_or_current(lock_path)?.canonicalize().ok()
 }
 
 fn validated_single_normal_child(parent: &Path, leaf: &OsStr) -> Option<PathBuf> {

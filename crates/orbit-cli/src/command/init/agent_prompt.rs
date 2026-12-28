@@ -14,6 +14,7 @@ use std::io::{self, Write};
 
 use super::agent_detect::DetectedAgents;
 use super::prompt_stdin;
+use crate::output::common::sink;
 
 const AGENT_FAMILY_LABELS: [&str; 8] = [
     "Claude CLI",
@@ -30,14 +31,14 @@ pub struct StdinPrompter;
 
 impl StdinPrompter {
     pub fn message(&mut self, text: &str) -> io::Result<()> {
-        let stderr = crate::output::common::sink::stderr();
+        let stderr = sink::stderr();
         let mut out = stderr.lock();
         writeln!(out, "{text}")?;
         Ok(())
     }
 
     pub fn prompt(&mut self, prompt: &str) -> io::Result<String> {
-        let stderr = crate::output::common::sink::stderr();
+        let stderr = sink::stderr();
         let mut out = stderr.lock();
         prompt_stdin::read_trimmed_line(prompt, &mut out)
             .map_err(|error| prompt_stdin::with_remedy(error, prompt_stdin::PROMPT_REMEDY))

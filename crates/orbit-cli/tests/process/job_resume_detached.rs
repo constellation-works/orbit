@@ -23,6 +23,7 @@ mod unix {
 
     use super::fixture_crew;
     use super::worker::DetachedWorkers;
+    use crate::child_guard::ChildGuard;
 
     /// Declared fields drop after [`Drop::drop`], so `temp` outlives the
     /// worker settling below and is removed only once every worker has stopped.
@@ -755,7 +756,7 @@ spec:
             command.env_remove(name);
         });
         let output_file = tempfile::NamedTempFile::new().unwrap();
-        let mut child = crate::child_guard::ChildGuard::new(
+        let mut child = ChildGuard::new(
             command
                 .current_dir(&fixture.repo)
                 .env("HOME", &fixture.home)
@@ -796,7 +797,7 @@ spec:
             command.env_remove(name);
         });
         let output_file = tempfile::NamedTempFile::new().unwrap();
-        let mut child = crate::child_guard::ChildGuard::new(
+        let mut child = ChildGuard::new(
             command
                 .current_dir(&fixture.repo)
                 .env("HOME", &fixture.home)

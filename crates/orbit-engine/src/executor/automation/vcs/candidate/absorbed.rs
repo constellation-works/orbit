@@ -31,6 +31,7 @@ use std::path::Path;
 use super::recorded_workspace_matches;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{Recovery, RunLifecycle, VcsEnvironment};
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{
     git_command_success, git_output, git_output_paths, git_output_raw, rebase_in_progress,
 };
@@ -303,7 +304,7 @@ pub(crate) fn verify_absorbed_candidate<
     )?;
     if head != landed
         || head_sha != landed
-        || !crate::executor::automation::vcs::git::is_ancestor(
+        || !git::is_ancestor(
             &host.run_settings().execution.delivery,
             workspace,
             &pinned,
@@ -350,7 +351,7 @@ pub(crate) fn verify_absorbed_candidate<
         workspace,
         &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
     )?;
-    if !crate::executor::automation::vcs::git::is_ancestor(
+    if !git::is_ancestor(
         &host.run_settings().execution.delivery,
         workspace,
         &covering,

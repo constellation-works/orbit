@@ -17,6 +17,8 @@ use super::hardening::{
 use super::header::{database_uses_wal, try_lock_shared};
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
+use crate::fs::io as fs_io;
+use crate::fs::io::sqlite_synchronous;
 use crate::{OrbitError, StorageLayer};
 
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
@@ -205,11 +207,7 @@ fn apply_default_pragmas_inner(
         .map_err(|error| sqlite_operation_error(path, "set busy_timeout", &error))?;
     pragma::set(conn, "foreign_keys", &"ON")
         .map_err(|error| sqlite_operation_error(path, "enable foreign keys", &error))?;
-    if let Err(error) = pragma::set(
-        conn,
-        "synchronous",
-        &crate::fs::io::sqlite_synchronous("NORMAL"),
-    ) {
+    if let Err(error) = pragma::set(conn, "synchronous", &sqlite_synchronous("NORMAL")) {
         let mapped = sqlite_operation_error(path, "set synchronous=NORMAL", &error);
         if mapped.is_readonly_or_access_failure() {
             write_denied = true;
@@ -605,7 +603,7 @@ pub fn filesystem_is_read_only(path: &Path) -> Result<bool, OrbitError> {
         let error = std::io::Error::last_os_error();
         return Err(OrbitError::storage(
             StorageLayer::Store,
-            crate::fs::io::is_readonly_or_access_error(&error),
+            fs_io::is_readonly_or_access_error(&error),
             format!(
                 "cannot inspect SQLite filesystem for '{}': {error}",
                 path.to_string_lossy(),

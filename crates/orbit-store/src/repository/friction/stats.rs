@@ -12,7 +12,7 @@ use rusqlite::Connection;
 use std::collections::BTreeMap;
 
 use super::queries::encode_timestamp;
-use crate::contract::{FrictionReportedCount, FrictionTagExclusions};
+use crate::contract::{FrictionCounts, FrictionReportedCount, FrictionTagExclusions};
 
 /// Counts the records in `friction_records r` that no tag cell can hold.
 const TAG_EXCLUSION_COLUMNS: &str = "
@@ -162,7 +162,7 @@ pub(super) fn visible_counts(
     let mut rows = statement
         .query(rusqlite::params_from_iter(&params))
         .map_err(sqlite_store_error)?;
-    let mut counts = crate::contract::FrictionCounts::default();
+    let mut counts = FrictionCounts::default();
     while let Some(row) = rows.next().map_err(sqlite_store_error)? {
         let status = row.get::<_, String>(0).map_err(sqlite_store_error)?;
         let model = row.get(1).map_err(sqlite_store_error)?;

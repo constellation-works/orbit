@@ -4,6 +4,7 @@
 )]
 
 use super::*;
+use crate::github_quota::GithubCaller;
 
 pub use crate::gh_request::gh_exec_request;
 pub(super) use crate::tool::tool_param;
@@ -33,8 +34,8 @@ pub(super) fn in_tool_workspace(mut request: ExecRequest, ctx: &ToolContext) -> 
 /// host dispatched it as a deterministic job step.
 pub(crate) fn quota_caller(ctx: &ToolContext) -> crate::github_quota::GithubCaller {
     match ctx.caller {
-        crate::ToolCaller::Agent => crate::github_quota::GithubCaller::Agent,
-        crate::ToolCaller::DeterministicStep(_) => crate::github_quota::GithubCaller::Background,
+        crate::ToolCaller::Agent => GithubCaller::Agent,
+        crate::ToolCaller::DeterministicStep(_) => GithubCaller::Background,
     }
 }
 

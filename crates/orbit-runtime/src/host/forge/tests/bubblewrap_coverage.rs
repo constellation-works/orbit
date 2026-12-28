@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use crate::host::forge;
 use crate::host::forge::{GhTaskPrForge, TaskPrForge};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -77,13 +78,7 @@ pub(crate) fn task_forge_gh_request_as(
             .expect("real gh is forbidden in forge unit tests");
         gh.callers.push(caller);
         if gh.guard {
-            crate::host::forge::task_forge_gh_request_as(
-                env,
-                caller,
-                request.clone(),
-                repo_root,
-                "fixture",
-            )?;
+            forge::task_forge_gh_request_as(env, caller, request.clone(), repo_root, "fixture")?;
         }
         let args: Vec<&str> = request.args.iter().map(String::as_str).collect();
         match args.as_slice() {

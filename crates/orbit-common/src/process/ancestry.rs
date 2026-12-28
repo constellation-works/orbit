@@ -12,6 +12,7 @@ pub(super) mod darwin_tree {
     use std::mem::{MaybeUninit, size_of};
 
     use super::{ProcessStartKey, ProcessTreeProcess};
+    use crate::process::identity;
 
     /// launchd, which adopts a process whose parent exits.
     const LAUNCHD_PID: u32 = 1;
@@ -243,13 +244,10 @@ pub(super) mod darwin_tree {
     }
 
     fn read_start(pid: u32) -> Result<(u64, u32), ReadError> {
-        let info = crate::process::identity::darwin_bsd_info(pid, true)
+        let info = identity::darwin_bsd_info(pid, true)
             .map_err(|_| ReadError::Unreadable)?
             .ok_or(ReadError::Gone)?;
-        Ok((
-            crate::process::identity::darwin_start_time(&info),
-            info.ppid,
-        ))
+        Ok((identity::darwin_start_time(&info), info.ppid))
     }
 
     /// Own CPU time, reaped children's CPU time and physical footprint. The

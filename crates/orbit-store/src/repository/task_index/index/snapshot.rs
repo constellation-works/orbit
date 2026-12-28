@@ -10,6 +10,7 @@ use orbit_common::OrbitError;
 use std::sync::{Arc, Mutex};
 
 use crate::contract::{EnvelopeStampRecord, IndexedTaskRow, TaskBundleBinding};
+use crate::repository::task_index::VersionedReader;
 use crate::repository::task_index::store::TaskRegistryStore;
 
 pub(crate) struct TaskIndexSnapshot {
@@ -32,7 +33,7 @@ type CachedSnapshot = (String, i64, Arc<TaskIndexSnapshot>);
 /// One retained partition snapshot per registry handle, shared by its clones.
 #[derive(Default)]
 pub(in crate::repository::task_index) struct TaskIndexSnapshots {
-    reader: crate::repository::task_index::VersionedReader<TaskIndexSnapshot>,
+    reader: VersionedReader<TaskIndexSnapshot>,
     /// Cache for read-only handles, keyed by `PRAGMA data_version` on the
     /// handle's own connection so immutable mounts open no second connection.
     read_only: Mutex<Option<CachedSnapshot>>,

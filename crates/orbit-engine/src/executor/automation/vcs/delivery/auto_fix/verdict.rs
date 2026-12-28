@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_CHECK_REPAIR_MARKER, PrAutoFixAttempt};
 
 use crate::executor::automation::vcs::delivery::gate::UNSETTLED_BLOCKED_POLLS;
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus};
 use crate::executor::automation::vcs::pr::merge_state::{BlockedCheckRefusal, blocked_checks};
 
@@ -102,7 +103,7 @@ pub(in crate::executor::automation::vcs::delivery) fn stopped_by(
     reason: &str,
     cause: &OrbitError,
 ) -> OrbitError {
-    crate::executor::automation::vcs::operations::carry_class(cause, stopped(pr_number, reason))
+    operations::carry_class(cause, stopped(pr_number, reason))
 }
 
 /// The failure that hands an admitted check repair to the step's repair

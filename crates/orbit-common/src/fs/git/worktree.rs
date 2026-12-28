@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use super::{GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT, git_stderr_detail, run_git_bytes_within};
-use crate::OrbitError;
+use crate::{OrbitError, fs};
 
 /// One entry decoded from `git worktree list --porcelain -z`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +80,7 @@ fn ensure_legacy_worktree_paths_are_single_line(common_output: &[u8]) -> Result<
         // Refuse missing, redirected or special files; a FIFO must never hang
         // this inventory and a link must not redirect reads outside Git state.
         let (file, opened_path) =
-            crate::fs::io::open_read_only_no_follow_with_path(&gitdir).map_err(|_| refuse())?;
+            fs::io::open_read_only_no_follow_with_path(&gitdir).map_err(|_| refuse())?;
         if !opened_path.starts_with(&worktrees) || !file.metadata().map_err(|_| refuse())?.is_file()
         {
             return Err(refuse());
@@ -98,7 +98,7 @@ fn ensure_legacy_worktree_paths_are_single_line(common_output: &[u8]) -> Result<
         }
 
         let locked = entry.path().join("locked");
-        let (file, opened_path) = match crate::fs::io::open_read_only_no_follow_with_path(&locked) {
+        let (file, opened_path) = match fs::io::open_read_only_no_follow_with_path(&locked) {
             Ok(opened) => opened,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => return Err(refuse()),

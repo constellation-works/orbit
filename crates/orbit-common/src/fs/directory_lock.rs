@@ -11,6 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::io::{create_private_dir, create_private_dir_all, open_read_only_no_follow};
+use crate::fs::path;
 
 static DIRECTORY_LOCK_WAIT_OBSERVER: Mutex<Option<DirectoryLockWaitObserver>> = Mutex::new(None);
 
@@ -230,7 +231,7 @@ where
             io::Error::new(io::ErrorKind::InvalidInput, "invalid directory lock timing").into(),
         );
     }
-    let parent = crate::fs::path::parent_dir_or_current(target_path).ok_or_else(|| {
+    let parent = path::parent_dir_or_current(target_path).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "directory lock target has no parent",

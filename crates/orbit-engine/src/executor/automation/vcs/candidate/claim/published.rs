@@ -10,6 +10,7 @@ use crate::executor::automation::vcs::git::{git_output, git_success, slug};
 use crate::executor::automation::vcs::pr::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
+use crate::executor::automation::vcs::{checks, git};
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].
@@ -105,12 +106,7 @@ pub fn verify_handoff_pull_request_head(
     candidate: &HandoffCandidate,
     status: &PullRequestStatus,
 ) -> Result<(), OrbitError> {
-    crate::executor::automation::vcs::checks::verify_published_base_update(
-        process_env,
-        workspace,
-        candidate,
-        status,
-    )?;
+    checks::verify_published_base_update(process_env, workspace, candidate, status)?;
     observe_accepted_revision(
         process_env,
         workspace,
@@ -172,7 +168,7 @@ fn observe_published<H: HostEnvironment + ?Sized>(
         &submitted.candidate.commit,
     );
     if accepted && status.head_sha.as_deref() != Some(&submitted.candidate.commit) {
-        crate::executor::automation::vcs::checks::verify_published_base_update(
+        checks::verify_published_base_update(
             &host.run_settings().execution.delivery,
             workspace_path,
             submitted,
@@ -224,7 +220,7 @@ fn observe_published<H: HostEnvironment + ?Sized>(
         "base",
         &context,
     )?;
-    if !crate::executor::automation::vcs::git::is_ancestor(
+    if !git::is_ancestor(
         &host.run_settings().execution.delivery,
         workspace_path,
         &base.commit,

@@ -5,6 +5,7 @@ use orbit_types::plugin::is_full_commit_id;
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::{git_command_success, git_output};
 use crate::executor::automation::vcs::pr::DeliveryPin;
 use crate::executor::automation::vcs::pr::PrMergeState;
@@ -35,8 +36,7 @@ pub(super) fn contains(
     ancestor: &str,
     descendant: &str,
 ) -> bool {
-    crate::executor::automation::vcs::git::is_ancestor(process_env, workspace, ancestor, descendant)
-        .unwrap_or(false)
+    git::is_ancestor(process_env, workspace, ancestor, descendant).unwrap_or(false)
 }
 
 /// Whether `head` is a provider branch update of the validated `candidate`:
@@ -118,12 +118,8 @@ pub fn verify_refreshed_head_from_base(
     let has_remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])
         .unwrap_or(false);
     let landing_ref = if has_remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            base_branch,
-        )
-        .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
+        git::fetch_remote_base(process_env, workspace, base_branch)
+            .map_err(|error| format!("could not fetch base branch '{base_branch}': {error}"))?;
         format!("origin/{base_branch}")
     } else {
         base_branch.to_string()
@@ -229,11 +225,7 @@ pub(in crate::executor::automation::vcs) fn verify_published_base_update(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            &candidate.landing_branch,
-        )?;
+        git::fetch_remote_base(process_env, workspace, &candidate.landing_branch)?;
         format!("origin/{}", candidate.landing_branch)
     } else {
         candidate.landing_branch.clone()
@@ -419,11 +411,7 @@ pub fn verify_merged_base_refresh(
     }
     let remote = git_command_success(process_env, workspace, &["remote", "get-url", "origin"])?;
     let landing_ref = if remote {
-        crate::executor::automation::vcs::git::fetch_remote_base(
-            process_env,
-            workspace,
-            refresh.landing_branch,
-        )?;
+        git::fetch_remote_base(process_env, workspace, refresh.landing_branch)?;
         fetch_provider_head(
             process_env,
             workspace,

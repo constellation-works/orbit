@@ -1,7 +1,9 @@
 //! Admitted CPU counter/time/wait matrices. Public disk observations live in runtime integration tests.
 
-fn ticks(millis: i64, counters: [u32; 4]) -> crate::host::resource::platform::CpuTickSample {
-    crate::host::resource::platform::CpuTickSample {
+use crate::host::resource::platform::CpuTickSample;
+
+fn ticks(millis: i64, counters: [u32; 4]) -> CpuTickSample {
+    CpuTickSample {
         sampled_at: chrono::DateTime::from_timestamp_millis(1_700_000_000_000 + millis).unwrap(),
         ticks: counters,
     }

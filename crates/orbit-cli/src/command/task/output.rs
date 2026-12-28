@@ -3,8 +3,10 @@ use orbit_types::task::TaskHistoryEntry;
 use serde_json::Value;
 use std::fmt::Write as _;
 
+use crate::output::common::color;
 use crate::output::common::color::Domain;
 use crate::output::common::render::detail_text;
+use crate::output::common::table::Table;
 use crate::output::common::timestamp::short_utc_str;
 
 /// Which columns the caller filtered on, and so must keep even when the filter
@@ -108,11 +110,7 @@ fn runs_on_cell(task: &Value, crew_unassigned: bool) -> String {
     cell
 }
 
-pub(super) fn task_table(
-    tasks: &[Value],
-    full: bool,
-    filtered: TaskTableFilters,
-) -> crate::output::common::table::Table {
+pub(super) fn task_table(tasks: &[Value], full: bool, filtered: TaskTableFilters) -> Table {
     use crate::output::common::table::{Cell, Column};
     // `orbit task show <id>` prints the untruncated title and body of any row.
     let mut columns = vec![
@@ -151,16 +149,15 @@ pub(super) fn task_table(
             Column::new("UPDATED_AT").fixed(),
         ]);
     }
-    let mut table = crate::output::common::table::Table::new(columns)
-        .empty_message("no tasks matching the given filters");
+    let mut table = Table::new(columns).empty_message("no tasks matching the given filters");
     for task in tasks {
         let field = |key: &str| task.get(key).and_then(Value::as_str).unwrap_or_default();
         let mut row = vec![
             Cell::new(field("id")),
             Cell::new(field("title")),
-            crate::output::common::color::cell(field("status"), Domain::TaskStatus),
-            crate::output::common::color::cell(field("priority"), Domain::Priority),
-            crate::output::common::color::cell(field("type"), Domain::TaskType),
+            color::cell(field("status"), Domain::TaskStatus),
+            color::cell(field("priority"), Domain::Priority),
+            color::cell(field("type"), Domain::TaskType),
             Cell::new(runs_on_cell(task, field("crew").is_empty())),
         ];
         row.push(Cell::new(field("not_before")));

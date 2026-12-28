@@ -8,6 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::OrbitError;
+#[cfg(unix)]
+use crate::process::identity;
 use crate::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use crate::process::shell::quote_posix_arg;
 use crate::process::{run_bounded, run_bounded_capped};
@@ -468,7 +470,7 @@ fn argv_from_procargs2(buf: &[u8]) -> io::Result<Vec<u8>> {
 fn inspect_argv(pid: u32) -> ArgvInspection {
     // Zombies remain visible to `kill(pid, 0)` but can no longer run. Treat
     // them as exited, the same way `process_is_alive` does.
-    if !crate::process::identity::process_is_alive(pid) {
+    if !identity::process_is_alive(pid) {
         return ArgvInspection::NoProcess;
     }
     let result = read_argv_bytes(pid);

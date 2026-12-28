@@ -8,6 +8,8 @@ use orbit_types::tool::WorkerInvocation;
 use std::sync::Arc;
 
 use super::Run;
+use crate::base::role::Role;
+use crate::stored::recovery_authority;
 
 #[cfg(feature = "test-support")]
 thread_local! {
@@ -46,7 +48,7 @@ impl crate::Run {
                 "worker binding is immutable".into(),
             ));
         }
-        let role = crate::base::role::Role::resolve(
+        let role = Role::resolve(
             self.base().workspace_binding.as_deref(),
             Some(Arc::new(invocation)),
         );
@@ -80,8 +82,7 @@ impl Run {
     /// worker's claim dropped, so task reads and writes are local.
     pub fn without_worker_routing(&self) -> Self {
         let mut owner = self.clone();
-        let role =
-            crate::base::role::Role::resolve(owner.base().workspace_binding.as_deref(), None);
+        let role = Role::resolve(owner.base().workspace_binding.as_deref(), None);
         owner.host_mut().stored_mut().set_role(role);
         owner
     }
@@ -117,9 +118,7 @@ pub(crate) fn restore_process_binding(
     let required = env.orbit_worker_context_required().is_some();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        if let Some(binding) =
-            crate::stored::recovery_authority::current_worker_binding(global_root)?
-        {
+        if let Some(binding) = recovery_authority::current_worker_binding(global_root)? {
             return Ok(Some(Arc::new(binding)));
         }
         if !required {

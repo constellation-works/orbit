@@ -14,6 +14,7 @@ use super::format::{format_duration, format_history_role, format_timestamp, form
 use super::job::cli_job_run_to_json;
 use super::steps::RunRead;
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color;
 use crate::output::common::color::Domain;
 
 const DEFAULT_HISTORY_LIMIT: usize = 50;
@@ -208,7 +209,7 @@ pub(crate) fn run_history_payload(
                 task_ids.join(", ")
             }),
             Cell::new(run.attempt.to_string()),
-            crate::output::common::color::cell(&run.state.to_string(), Domain::JobState),
+            color::cell(&run.state.to_string(), Domain::JobState),
             Cell::new(format_timestamp(run.started_at)),
             Cell::new(format_timestamp(run.finished_at)),
             Cell::new(format_duration(run.duration_ms)),

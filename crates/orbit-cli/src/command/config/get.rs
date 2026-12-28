@@ -4,6 +4,7 @@ use orbit_core::app::config::{Command, Outcome, exec};
 
 use super::support::ConfigScopeArg;
 use crate::command::{CommandOut, ExecuteCore};
+use crate::output::config;
 
 #[derive(Args)]
 pub struct ConfigGetArgs {
@@ -26,6 +27,6 @@ impl ExecuteCore for ConfigGetArgs {
         else {
             unreachable!("config get returned an unrelated outcome");
         };
-        Ok(crate::output::config::get_payload(&self.key, result).into())
+        Ok(config::get_payload(&self.key, result).into())
     }
 }

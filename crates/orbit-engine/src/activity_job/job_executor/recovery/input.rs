@@ -4,6 +4,8 @@ use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
 use orbit_types::workflow::SYNC_BASE_STEP_ID;
 
 use super::*;
+use crate::executor::automation::vcs;
+use crate::executor::automation::vcs::AUTHENTICATED_PUBLISHED_HEAD_SHA;
 
 /// Largest `error_message` the recovery input may carry, in bytes.
 ///
@@ -49,7 +51,7 @@ pub(super) fn bind_recovery_context(
             .is_some_and(|v| !v.is_null())
     {
         failed_input["run_id"] = Value::String(ctx.run_id.clone());
-        failed_input = crate::executor::automation::vcs::refreshed_input(ctx.host, &failed_input)
+        failed_input = vcs::refreshed_input(ctx.host, &failed_input)
             .map_err(|error| DispatchError::JobExecution(error.to_string()))?;
     }
     for key in ["task_id", "task_ids", "workspace_path", "repo_root"] {
@@ -97,26 +99,20 @@ pub(super) fn bind_recovery_context(
     // in head_sha / published_head_sha so receipts remain the original input.
     // Admission recomputes the chain and does not read the pin.
     if input.get("recovery_kind").and_then(Value::as_str) == Some("vcs_conflict") {
-        let pin = crate::executor::automation::vcs::provider_authenticated_published_head(
-            ctx.host,
-            &ctx.run_id,
-            input,
-            &failed_input,
-        )
-        .ok()
-        .flatten();
+        let pin =
+            vcs::provider_authenticated_published_head(ctx.host, &ctx.run_id, input, &failed_input)
+                .ok()
+                .flatten();
         if let Some(object) = failed_input.as_object_mut() {
             match pin {
                 Some(head) => {
                     object.insert(
-                        crate::executor::automation::vcs::AUTHENTICATED_PUBLISHED_HEAD_SHA
-                            .to_string(),
+                        AUTHENTICATED_PUBLISHED_HEAD_SHA.to_string(),
                         Value::String(head),
                     );
                 }
                 None => {
-                    object
-                        .remove(crate::executor::automation::vcs::AUTHENTICATED_PUBLISHED_HEAD_SHA);
+                    object.remove(AUTHENTICATED_PUBLISHED_HEAD_SHA);
                 }
             }
         }

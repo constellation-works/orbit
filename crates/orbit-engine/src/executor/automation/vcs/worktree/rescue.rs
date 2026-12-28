@@ -27,6 +27,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::CANDIDATE_REF_PREFIX;
 use crate::executor::automation::vcs::git::{
     git_output, git_output_with_env, git_run_bytes, git_success, with_scratch_index,
@@ -317,13 +318,7 @@ pub(super) fn committed_recovery(
     }
     let contains_head = |recovery: &WorktreeGcRecovery| {
         recovery.commit == head
-            || crate::executor::automation::vcs::git::is_ancestor(
-                process_env,
-                worktree,
-                &head,
-                &recovery.commit,
-            )
-            .unwrap_or(false)
+            || git::is_ancestor(process_env, worktree, &head, &recovery.commit).unwrap_or(false)
     };
     if let Some(recovery) = origin_run_refs(process_env, worktree, branch, task_ids, run_id)
         .unwrap_or_default()

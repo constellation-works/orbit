@@ -4,6 +4,9 @@ use std::path::PathBuf;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(unix)]
+use crate::fs::io;
+
 /// Safe bound on a Unix-domain socket path under a created `tempfile::tempdir_in` directory.
 ///
 /// Linux `sun_path` is 108 bytes and macOS is 104 bytes including the trailing NUL; `fits` adds 12
@@ -19,7 +22,7 @@ fn is_writable_dir(dir: &Path) -> bool {
         std::process::id(),
         PROBES.fetch_add(1, Ordering::Relaxed)
     ));
-    let created = crate::fs::io::create_private_dir(&probe).is_ok();
+    let created = io::create_private_dir(&probe).is_ok();
     created && std::fs::remove_dir(&probe).is_ok()
 }
 

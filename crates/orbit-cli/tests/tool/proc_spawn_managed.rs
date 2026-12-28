@@ -11,6 +11,8 @@ use std::path::Path;
 use std::process::Output;
 use tempfile::tempdir;
 
+use crate::git_repo::SeededRepo;
+
 /// A managed CLI worker already runs inside its OS sandbox, and its
 /// `proc.spawn` children inherit that view: the activity `fsProfile` neither
 /// refuses a path argument nor is required at all. What the managed context
@@ -25,7 +27,7 @@ fn managed_cli_proc_spawn_enforces_program_policy_and_inherits_parent_reads() {
     fs::create_dir_all(workspace.join("denied")).expect("create denied directory");
     fs::write(workspace.join("allowed/visible.txt"), "visible").expect("write allowed fixture");
     fs::write(workspace.join("denied/private.txt"), "private").expect("write denied fixture");
-    crate::git_repo::SeededRepo::new(&workspace)
+    SeededRepo::new(&workspace)
         .host_default_branch()
         .readme("# fixture\n")
         .build();
@@ -101,7 +103,7 @@ fn managed_proc_spawn_timeout_ceiling_follows_the_activity_deadline() {
     let workspace = temp.path().join("workspace");
     fs::create_dir_all(&home).expect("create home");
     fs::create_dir_all(&workspace).expect("create workspace");
-    crate::git_repo::SeededRepo::new(&workspace)
+    SeededRepo::new(&workspace)
         .host_default_branch()
         .readme("# fixture\n")
         .build();
@@ -191,7 +193,7 @@ fn managed_pilot_proc_spawn_inspects_the_pinned_checkout_not_the_primary() {
     let primary = temp.path().join("primary");
     fs::create_dir_all(&home).expect("create home");
     fs::create_dir_all(&primary).expect("create primary");
-    crate::git_repo::SeededRepo::new(&primary)
+    SeededRepo::new(&primary)
         .host_default_branch()
         .readme("# fixture\n")
         .build();

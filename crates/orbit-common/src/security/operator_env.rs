@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
+use crate::fs::{io, path};
 
 /// File name of the clock environment file under the global Orbit root.
 pub const CLOCK_ENV_FILE_NAME: &str = "clock.env";
@@ -67,7 +68,7 @@ pub fn read_env_file(
     if is_null_device_mask(path) {
         return Ok(None);
     }
-    let file = match crate::fs::io::open_read_only_no_follow(path) {
+    let file = match io::open_read_only_no_follow(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -149,7 +150,7 @@ pub fn read_secret_file(env: &crate::Env, path: &str) -> Result<String, SecretFi
         Err(error) => return Err(SecretFileError::Unreadable(error.to_string())),
     }
     // `O_NOFOLLOW` closes the race between the check above and this open.
-    let file = crate::fs::io::open_read_only_no_follow(&path)
+    let file = io::open_read_only_no_follow(&path)
         .map_err(|error| SecretFileError::Unreadable(error.to_string()))?;
     let metadata = file
         .metadata()
@@ -173,8 +174,9 @@ pub fn read_secret_file(env: &crate::Env, path: &str) -> Result<String, SecretFi
 /// cannot be expanded is returned as written and reads as missing.
 fn expand_home(env: &crate::Env, path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => crate::fs::path::home_dir(env)
-            .map_or_else(|_| PathBuf::from(path), |home| home.join(rest)),
+        Some(rest) => {
+            path::home_dir(env).map_or_else(|_| PathBuf::from(path), |home| home.join(rest))
+        }
         None => PathBuf::from(path),
     }
 }

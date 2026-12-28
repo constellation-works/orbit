@@ -6,8 +6,12 @@ use std::time::Duration;
 use super::test_support::{process_is_live, read_pid, wait_until};
 use super::test_support::{spawn_test_request, stdin_trace};
 #[cfg(target_os = "linux")]
+use crate::activity_job::cli_runner::supervisor;
+#[cfg(target_os = "linux")]
 use crate::activity_job::cli_runner::supervisor::SpawnTraceContext;
-use crate::activity_job::cli_runner::supervisor::{SpawnWithTimeoutRequest, spawn_with_timeout};
+use crate::activity_job::cli_runner::supervisor::{
+    SpawnWithTimeoutRequest, spawn, spawn_with_timeout,
+};
 use crate::activity_job::cli_runner::tests::test_support::sh_args;
 
 const STDIN_CHILD: &str =
@@ -103,73 +107,70 @@ fn stdin_lifecycle_child() {
         orbit_common::test_env::assert_child_test_exists(STDIN_HOLDER);
         orbit_common::test_env::assert_child_test_exists(STDIN_PROVIDER);
     }
-    crate::activity_job::cli_runner::supervisor::spawn::with_output_drain_budget(
-        Duration::from_millis(50),
-        || {
-            for without_wakeup in [false, true] {
-                let seam = || SupervisorSeam {
-                    no_wakeup_pair: without_wakeup,
-                    ..SupervisorSeam::default()
-                };
-                // Exercise partial writes and EOF with an arbitrary oversized binary
-                // payload; cat cannot exit successfully until it receives all bytes.
-                for payload in [Vec::new(), (0..4 * 1024 * 1024).map(|n| n as u8).collect()] {
-                    let args = Vec::new();
-                    let (stdout, stderr, exit_code, _, timed_out, _) =
-                        with_supervisor_seam(seam(), || {
-                            spawn_with_timeout(
-                                &orbit_common::Env::capture(),
-                                SpawnWithTimeoutRequest {
-                                    stdin_bytes: &payload,
-                                    output_capture_limit: Some(payload.len() + 1),
-                                    ..spawn_test_request(
-                                        "/bin/cat",
-                                        &args,
-                                        None,
-                                        Duration::from_secs(10),
-                                        stdin_trace(),
-                                    )
-                                },
-                            )
-                        })
-                        .expect("normal stdin delivery");
-                    assert_eq!(
-                        stdout.bytes(),
-                        payload,
-                        "deliver the complete stdin payload"
-                    );
-                    assert!(stderr.bytes().is_empty());
-                    assert_eq!(exit_code, Some(0));
-                    assert!(!timed_out);
-                }
-                // An early stdin close still reports the provider's status/stderr.
-                let args = sh_args("printf 'early exit\\n' >&2; exit 7");
-                let payload = vec![b'x'; 4 * 1024 * 1024];
-                let (_, stderr, code, _, timed_out, _) = with_supervisor_seam(seam(), || {
-                    spawn_with_timeout(
-                        &orbit_common::Env::capture(),
-                        SpawnWithTimeoutRequest {
-                            stdin_bytes: &payload,
-                            ..spawn_test_request(
-                                "/bin/sh",
-                                &args,
-                                None,
-                                Duration::from_secs(10),
-                                stdin_trace(),
-                            )
-                        },
-                    )
-                })
-                .expect("broken stdin pipe preserves provider outcome");
-                assert_eq!(code, Some(7));
-                assert_eq!(stderr.bytes(), b"early exit\n");
+    spawn::with_output_drain_budget(Duration::from_millis(50), || {
+        for without_wakeup in [false, true] {
+            let seam = || SupervisorSeam {
+                no_wakeup_pair: without_wakeup,
+                ..SupervisorSeam::default()
+            };
+            // Exercise partial writes and EOF with an arbitrary oversized binary
+            // payload; cat cannot exit successfully until it receives all bytes.
+            for payload in [Vec::new(), (0..4 * 1024 * 1024).map(|n| n as u8).collect()] {
+                let args = Vec::new();
+                let (stdout, stderr, exit_code, _, timed_out, _) =
+                    with_supervisor_seam(seam(), || {
+                        spawn_with_timeout(
+                            &orbit_common::Env::capture(),
+                            SpawnWithTimeoutRequest {
+                                stdin_bytes: &payload,
+                                output_capture_limit: Some(payload.len() + 1),
+                                ..spawn_test_request(
+                                    "/bin/cat",
+                                    &args,
+                                    None,
+                                    Duration::from_secs(10),
+                                    stdin_trace(),
+                                )
+                            },
+                        )
+                    })
+                    .expect("normal stdin delivery");
+                assert_eq!(
+                    stdout.bytes(),
+                    payload,
+                    "deliver the complete stdin payload"
+                );
+                assert!(stderr.bytes().is_empty());
+                assert_eq!(exit_code, Some(0));
                 assert!(!timed_out);
-
-                #[cfg(target_os = "linux")]
-                exercise_escaped_stdin(Path::new(&root), without_wakeup);
             }
-        },
-    );
+            // An early stdin close still reports the provider's status/stderr.
+            let args = sh_args("printf 'early exit\\n' >&2; exit 7");
+            let payload = vec![b'x'; 4 * 1024 * 1024];
+            let (_, stderr, code, _, timed_out, _) = with_supervisor_seam(seam(), || {
+                spawn_with_timeout(
+                    &orbit_common::Env::capture(),
+                    SpawnWithTimeoutRequest {
+                        stdin_bytes: &payload,
+                        ..spawn_test_request(
+                            "/bin/sh",
+                            &args,
+                            None,
+                            Duration::from_secs(10),
+                            stdin_trace(),
+                        )
+                    },
+                )
+            })
+            .expect("broken stdin pipe preserves provider outcome");
+            assert_eq!(code, Some(7));
+            assert_eq!(stderr.bytes(), b"early exit\n");
+            assert!(!timed_out);
+
+            #[cfg(target_os = "linux")]
+            exercise_escaped_stdin(Path::new(&root), without_wakeup);
+        }
+    });
     #[cfg(not(target_os = "linux"))]
     let _ = root;
 }
@@ -235,7 +236,7 @@ fn exercise_escaped_stdin(root: &Path, without_wakeup: bool) {
         let payload = vec![b'x'; 4 * 1024 * 1024];
         let started = Instant::now();
         let origin = Instant::now();
-        let result = crate::activity_job::cli_runner::supervisor::with_cli_supervision_clock(
+        let result = supervisor::with_cli_supervision_clock(
             move || {
                 if mode == "timeout" && timeout_ready.exists() {
                     origin + Duration::from_secs(3)

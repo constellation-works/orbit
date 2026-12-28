@@ -16,6 +16,7 @@ use std::str::FromStr;
 
 use super::agent_family;
 use super::{AgentFamily, CrewEnvVar, IdentityError, ProviderModelError};
+use crate::workflow::activity_job::activity_v2::Provider;
 
 /// Separates a crew reference's crew name from the reasoning effort it runs at:
 /// `opus@medium`. Crew names may not contain it.
@@ -365,11 +366,9 @@ pub fn find_crew(name: &str, registry: &BTreeMap<String, Crew>) -> Option<Crew> 
 }
 
 fn crew_at_effort(mut crew: Crew, raw: &str, reference: &str) -> Result<Crew, IdentityError> {
-    let provider = crate::workflow::activity_job::activity_v2::Provider::resolve_name(
-        &crew.assignment.provider,
-    )
-    .map(|identity| identity.provider.as_str())
-    .unwrap_or(crew.assignment.provider.as_str());
+    let provider = Provider::resolve_name(&crew.assignment.provider)
+        .map(|identity| identity.provider.as_str())
+        .unwrap_or(crew.assignment.provider.as_str());
     let model = Some(crew.assignment.model.as_str());
     let accepted = ReasoningEffort::accepted_for_provider_model(provider, model);
     let refusal = |reason: String| {

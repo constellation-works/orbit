@@ -5,6 +5,9 @@ use orbit_core::runtime::Run;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
+use crate::child_guard::ChildGuard;
+use crate::git_repo::SeededRepo;
+
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
 
@@ -661,7 +664,7 @@ fn federated_attention_preserves_healthy_sibling_when_first_checkout_has_pending
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
-            let mut child = crate::child_guard::ChildGuard::new(cmd.spawn().expect("spawn mcp"));
+            let mut child = ChildGuard::new(cmd.spawn().expect("spawn mcp"));
             let stdin = child.stdin.take().expect("mcp stdin");
             let stdout = BufReader::new(child.stdout.take().expect("mcp stdout"));
             let mut client = Self {
@@ -795,9 +798,7 @@ fn federated_attention_preserves_healthy_sibling_when_first_checkout_has_pending
         (&alpha, "alpha", "https://example.com/alpha.git"),
         (&beta, "beta", "https://example.com/beta.git"),
     ] {
-        crate::git_repo::SeededRepo::new(repo)
-            .readme(&format!("# {name}\n"))
-            .build();
+        SeededRepo::new(repo).readme(&format!("# {name}\n")).build();
         crate::git_repo::run(repo, &["config", "maintenance.auto", "false"]);
         crate::git_repo::run(repo, &["remote", "add", "origin", origin]);
     }

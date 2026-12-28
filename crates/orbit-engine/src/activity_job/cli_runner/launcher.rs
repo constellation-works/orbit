@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+use crate::context::LauncherSettings;
 use crate::sandbox_spawn::SpawnError;
 
 /// Conventional `$HOME` bin directories searched when a provider launcher
@@ -70,7 +71,7 @@ pub fn locate_provider_launcher(
     program: &str,
     cwd: Option<&Path>,
 ) -> Option<PathBuf> {
-    let settings = crate::context::LauncherSettings::resolve(env);
+    let settings = LauncherSettings::resolve(env);
     let resolved = PathBuf::from(resolve_provider_launcher(&settings, program, program, cwd).ok()?);
     let resolved = match cwd {
         Some(cwd) if resolved.is_relative() => cwd.join(resolved),

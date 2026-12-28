@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
-use crate::connect::DEFAULT_DASHBOARD_PORT;
+use crate::connect::{DEFAULT_DASHBOARD_PORT, ProbeIdle};
 use crate::host_api_error::HostApiErrorCode;
 use crate::ssh_tunnel::{self, SshTunnel, TunnelOrigin, TunnelSpec, Unattended};
 
@@ -716,7 +716,7 @@ fn http_get(
         Instant::now() + timeout,
         cancel,
         IDENTITY_MAX_BODY_BYTES,
-        crate::connect::ProbeIdle::UntilDeadline,
+        ProbeIdle::UntilDeadline,
     )?;
     Ok((response.status, response.body))
 }

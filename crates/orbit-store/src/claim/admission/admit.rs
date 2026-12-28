@@ -12,6 +12,8 @@ use super::{
 };
 use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::{codec, fresh_offer_history};
+#[cfg(test)]
+use crate::claim::selection::after_selection;
 use crate::claim::selection::{AdmissionSnapshot, DependencyReach, Screen};
 use crate::contract::*;
 use crate::repository::task_bundle::{
@@ -84,7 +86,7 @@ impl TaskCoordination {
             snapshot.backlog.clear();
         }
         #[cfg(test)]
-        crate::claim::selection::after_selection::run();
+        after_selection::run();
         let census = identity.is_remote().then(|| ExecutorCensusEntry {
             machine_id: identity.location().machine_id.clone(),
             capability: ExecutorCapability::of_request(request),

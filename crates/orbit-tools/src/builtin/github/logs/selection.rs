@@ -3,8 +3,10 @@ use orbit_exec::ExecRequest;
 use serde_json::Value;
 
 use crate::TIMEOUT_LONG_MS;
+use crate::builtin::github;
 use crate::builtin::github::LogSelection;
 use crate::builtin::github::log_cache::LogCache;
+use crate::builtin::github::run::view;
 use crate::builtin::github::{optional_attempt, push_attempt_flag};
 
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
@@ -121,17 +123,17 @@ pub struct RunLogRequests {
 impl RunLogRequests {
     pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
         let job = match input.get("job") {
-            Some(_) => Some(crate::builtin::github::require_numeric_id(input, "job")?),
+            Some(_) => Some(github::require_numeric_id(input, "job")?),
             None => None,
         };
         Ok(Self {
             run_log: run_log_request(input)?,
-            run_view: crate::builtin::github::run::view::build_exec_request(input)?,
-            run_id: crate::builtin::github::require_numeric_id(input, "run")?,
+            run_view: view::build_exec_request(input)?,
+            run_id: github::require_numeric_id(input, "run")?,
             job,
             attempt: optional_attempt(input)?,
             scope: LogScope::from_input(input)?,
-            repository: crate::builtin::github::repository_path(input)?,
+            repository: github::repository_path(input)?,
             selection: log_selection_from_input(input)?,
             cache: None,
         })
@@ -288,21 +290,17 @@ pub(in crate::builtin::github) fn run_log_request(
     let mut args = vec![
         "run".to_string(),
         "view".to_string(),
-        crate::builtin::github::require_numeric_id(input, "run")?,
+        github::require_numeric_id(input, "run")?,
     ];
     if input.get("job").is_some() {
         args.push("--job".to_string());
-        args.push(crate::builtin::github::require_numeric_id(input, "job")?);
+        args.push(github::require_numeric_id(input, "job")?);
     }
-    crate::builtin::github::push_repo_flag(&mut args, input)?;
+    github::push_repo_flag(&mut args, input)?;
     push_attempt_flag(&mut args, input)?;
     args.push(LogScope::from_input(input)?.flag().to_string());
 
-    Ok(crate::builtin::github::gh_exec_request(
-        args,
-        None,
-        TIMEOUT_LONG_MS,
-    ))
+    Ok(github::gh_exec_request(args, None, TIMEOUT_LONG_MS))
 }
 
 /// Bind a whole-run `gh run view --log*` request to one `attempt`, so a

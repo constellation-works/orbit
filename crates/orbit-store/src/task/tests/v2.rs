@@ -1,3 +1,5 @@
+use crate::boundary::TaskCommitBoundary;
+
 pub(super) use crate::contract::TaskCreateParams;
 pub(super) use crate::repository::task_index::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
@@ -48,12 +50,8 @@ pub(super) fn bound_store_at(
         .expect("bind workspace");
     let store = crate::Store::open(&root.join("orbit.db")).expect("open store");
     let boundary = std::sync::Arc::new(
-        crate::boundary::TaskCommitBoundary::new(
-            store,
-            registry.clone(),
-            binding.partition_id.clone(),
-        )
-        .expect("open commit boundary"),
+        TaskCommitBoundary::new(store, registry.clone(), binding.partition_id.clone())
+            .expect("open commit boundary"),
     );
     TaskV2Store::with_commit_boundary(registry.clone(), binding.partition_id, boundary)
 }

@@ -11,7 +11,6 @@ use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment};
 use crate::executor::automation::vcs::candidate::{fork_point, refreshed_base_ref};
-use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::pr::ReviewDecision;
 use crate::executor::automation::vcs::pr::{
@@ -21,6 +20,7 @@ use crate::executor::automation::vcs::pr::{
 use crate::executor::automation::vcs::worktree::{
     commit_tree, commit_with_parents, find_origin_repository, revision_at,
 };
+use crate::executor::automation::vcs::{checks, operations};
 
 pub(in crate::executor::automation::vcs) enum RefreshStep {
     None,
@@ -104,7 +104,7 @@ pub(in crate::executor::automation::vcs) fn recover<
             }
             return Ok(RefreshStep::Changed);
         }
-        crate::executor::automation::vcs::checks::verify_published_base_update(
+        checks::verify_published_base_update(
             &host.run_settings().execution.delivery,
             workspace,
             candidate,
@@ -251,7 +251,7 @@ pub(in crate::executor::automation::vcs) fn recover<
             // Even an error may be an applied write with a lost response.
             let observed = read_pr_status_before(host, workspace, &number, deadline_ms)?;
             if observed.head_sha.as_deref() != Some(&request.head_sha) {
-                crate::executor::automation::vcs::checks::verify_published_base_update(
+                checks::verify_published_base_update(
                     &host.run_settings().execution.delivery,
                     workspace,
                     candidate,

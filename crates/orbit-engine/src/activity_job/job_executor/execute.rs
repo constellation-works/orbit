@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
+use crate::executor::automation::vcs;
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -102,9 +103,7 @@ pub fn execute_job_with_resume(
     let (pipeline, output_sets) = seed_pipeline_from_resume(job, resume);
     verify_resumed_output_sets(host, run_id, &output_sets)?;
     let preparation_refresh = if let Some(resume) = resume {
-        crate::executor::automation::vcs::reconcile_resumed_failure_handoff(
-            host, job, run_id, resume, &pipeline,
-        )?
+        vcs::reconcile_resumed_failure_handoff(host, job, run_id, resume, &pipeline)?
     } else {
         None
     };
@@ -402,9 +401,7 @@ pub fn execute_job_with_resume(
                         action: action.clone(),
                         refusal:
                             orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
-                        message: crate::executor::automation::vcs::forge_observation_hold_message(
-                            message,
-                        ),
+                        message: vcs::forge_observation_hold_message(message),
                     });
                 }
                 if verdict.runs_failure_activity() {

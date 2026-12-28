@@ -1,6 +1,8 @@
 //! Positive production-stdio proofs with disposable records and deterministic jobs.
 
 use super::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::workflow_gate::WorkflowGate;
 
 // Keep every process-sensitive scenario in the same isolated child harness.
 macro_rules! isolated_scenario {
@@ -2269,7 +2271,7 @@ fn a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted() {
     }
     isolated_scenario!(a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted);
     for teardown in ["complete", "cwd", "fixture"] {
-        let gate = crate::workflow_gate::WorkflowGate::new();
+        let gate = WorkflowGate::new();
         let workspace = McpWorkspace::init();
         let jobs = workspace.home.join(".orbit/resources/jobs");
         std::fs::write(

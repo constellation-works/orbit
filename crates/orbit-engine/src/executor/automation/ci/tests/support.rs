@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use crate::executor::automation::ci::query;
 use crate::executor::automation::ci::query::{CiQueries, LogScope, RemoteBranchHeads, RunLog};
 use crate::executor::automation::github_host::AuthStatus;
 
@@ -396,7 +397,7 @@ impl CiQueries for FakeQueries {
                     .map(|(text, source_complete)| (text.as_str(), *source_complete))
             });
         let (text, source_complete) = scripted.unwrap_or(("", true));
-        let mut log = crate::executor::automation::ci::query::bounded_run_log(text, max_bytes);
+        let mut log = query::bounded_run_log(text, max_bytes);
         log.source_complete = source_complete;
         Ok(log)
     }

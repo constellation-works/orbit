@@ -348,7 +348,7 @@ pub(super) fn resolved_capabilities(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"
             ));
-            crate::executor::automation::vcs::operations::carry_class(&error, wrapper)
+            operations::carry_class(&error, wrapper)
         })?;
     *selected = Some(capabilities.clone());
     Ok(capabilities)

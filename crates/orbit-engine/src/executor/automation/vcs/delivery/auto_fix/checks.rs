@@ -11,10 +11,11 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{PrBase, PrBaseError, resolve_pr_base};
+use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
-    BaseComparison, BaseTipOutcome, CheckReadGap, CiRerunStep, DeferredLogRead, HeadCheckEvidence,
-    HeadCheckRead, RerunLanding, dependency_base, head_check_evidence,
+    BaseComparison, BaseTipOutcome, CheckReadGap, CiRerunPlanInputs, CiRerunStep, DeferredLogRead,
+    HeadCheckEvidence, HeadCheckRead, RerunLanding, dependency_base, head_check_evidence,
     request_no_edit_repair_rerun, unmoved_red_base,
 };
 use crate::executor::automation::vcs::pr::answer::{
@@ -247,7 +248,7 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
     if status.head_branch.is_none() {
         return Ok(CiRerunRecovery::NotEligible);
     }
-    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
+    let failed = checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(CiRerunRecovery::NotEligible);
     }
@@ -275,9 +276,9 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
         Err(error) => return Ok(CiRerunRecovery::Stopped(error.to_string())),
     };
     if no_edit_repair {
-        match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
+        match checks::request_no_edit_repair_rerun(
             host,
-            crate::executor::automation::vcs::checks::RerunLanding {
+            RerunLanding {
                 workspace,
                 tasks: &auto_fix.task_ids,
                 status,
@@ -288,14 +289,13 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             &failed,
             false,
         )? {
-            crate::executor::automation::vcs::checks::CiRerunStep::Backoff(reason) => {
+            CiRerunStep::Backoff(reason) => {
                 return Ok(CiRerunRecovery::BackingOff(reason));
             }
-            crate::executor::automation::vcs::checks::CiRerunStep::ReservedWait(reason) => {
+            CiRerunStep::ReservedWait(reason) => {
                 return Ok(CiRerunRecovery::ReservedWaiting(reason));
             }
-            crate::executor::automation::vcs::checks::CiRerunStep::Wait(reason)
-            | crate::executor::automation::vcs::checks::CiRerunStep::Unreadable(reason) => {
+            CiRerunStep::Wait(reason) | CiRerunStep::Unreadable(reason) => {
                 return Ok(CiRerunRecovery::Waiting(reason));
             }
             CiRerunStep::Acted { .. } => {
@@ -305,7 +305,7 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             // spent (legacy CI history or an exhausted classification). That
             // proves no rerun result, so it is a typed hold, not a failed
             // retry and not a generic stop that finalizes the run as failed.
-            crate::executor::automation::vcs::checks::CiRerunStep::BudgetSpent(reason) => {
+            CiRerunStep::BudgetSpent(reason) => {
                 return Ok(CiRerunRecovery::Held {
                     refusal: DeliveryRefusal::RepairDispatched,
                     reason,
@@ -313,15 +313,15 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
             }
             // [ORB-26860] The completion decides whether this failure is
             // base-inherited and refreshes the head once, or holds.
-            crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason) => {
+            CiRerunStep::NoEditRerunFailed(reason) => {
                 return Ok(CiRerunRecovery::NoEditRerunFailed(reason));
             }
-            crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {}
+            CiRerunStep::NotEligible => {}
         }
     }
-    match crate::executor::automation::vcs::checks::plan_ci_rerun(
+    match checks::plan_ci_rerun(
         host,
-        crate::executor::automation::vcs::checks::CiRerunPlanInputs {
+        CiRerunPlanInputs {
             workspace,
             tasks: &auto_fix.task_ids,
             handoff: None,
@@ -337,31 +337,20 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
         &auto_fix.run_id,
         observation,
     )? {
-        crate::executor::automation::vcs::checks::CiRerunStep::Backoff(reason) => {
-            Ok(CiRerunRecovery::BackingOff(reason))
-        }
-        crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {
-            Ok(CiRerunRecovery::NotEligible)
-        }
-        crate::executor::automation::vcs::checks::CiRerunStep::ReservedWait(reason) => {
-            Ok(CiRerunRecovery::ReservedWaiting(reason))
-        }
-        crate::executor::automation::vcs::checks::CiRerunStep::Wait(reason)
-        | crate::executor::automation::vcs::checks::CiRerunStep::Unreadable(reason) => {
+        CiRerunStep::Backoff(reason) => Ok(CiRerunRecovery::BackingOff(reason)),
+        CiRerunStep::NotEligible => Ok(CiRerunRecovery::NotEligible),
+        CiRerunStep::ReservedWait(reason) => Ok(CiRerunRecovery::ReservedWaiting(reason)),
+        CiRerunStep::Wait(reason) | CiRerunStep::Unreadable(reason) => {
             // The shared bounded journal retains this observation; the caller
             // records the hold on the task and bounds it.
             Ok(CiRerunRecovery::Waiting(reason))
         }
         CiRerunStep::Acted { .. } => Ok(CiRerunRecovery::Retried),
-        crate::executor::automation::vcs::checks::CiRerunStep::BudgetSpent(reason) => {
-            Ok(CiRerunRecovery::Stopped(reason))
-        }
-        crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason) => {
-            Ok(CiRerunRecovery::Held {
-                refusal: DeliveryRefusal::RepairDispatched,
-                reason,
-            })
-        }
+        CiRerunStep::BudgetSpent(reason) => Ok(CiRerunRecovery::Stopped(reason)),
+        CiRerunStep::NoEditRerunFailed(reason) => Ok(CiRerunRecovery::Held {
+            refusal: DeliveryRefusal::RepairDispatched,
+            reason,
+        }),
     }
 }
 
@@ -392,7 +381,7 @@ pub(in crate::executor::automation::vcs::delivery) fn failed_no_edit_rerun<
     if !no_edit_repair_recorded(host, auto_fix, pr_number, head)? {
         return Ok(None);
     }
-    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
+    let failed = checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(None);
     }
@@ -631,15 +620,7 @@ pub(in crate::executor::automation::vcs::delivery) fn base_tip_checks<
     let Ok(PrBase { branch, tip, .. }) = resolve_base(host, workspace, input, &base, None) else {
         return Ok(None);
     };
-    crate::executor::automation::vcs::checks::base_tip_check_evidence(
-        host,
-        workspace,
-        head,
-        &branch,
-        &tip,
-        &failed,
-        deadline_ms,
-    )
+    checks::base_tip_check_evidence(host, workspace, head, &branch, &tip, &failed, deadline_ms)
 }
 
 /// The failed checks branch protection requires on `head_sha`. The rollup

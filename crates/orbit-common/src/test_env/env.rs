@@ -3,6 +3,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::env_vars;
+use crate::fs::io::DURABLE_SYNC_HOLDS;
+use crate::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
 
 thread_local! {
     static SCOPED_ENV_HELD: Cell<bool> = const { Cell::new(false) };
@@ -105,7 +107,7 @@ pub const INHERITED_AUTHORITY_ENV: &[&str] = &[
     // Advertised toolsets for the enclosing activity. Inherited, this changes
     // a fixture's default `tools/list`. A fixture that wants the stamp sets
     // it after this scrub.
-    crate::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV,
+    ACTIVITY_MCP_TOOLSETS_ENV,
     env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
     env_vars::ORBIT_PROC_PROGRAM_POLICY,
     env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS,
@@ -148,7 +150,7 @@ pub struct DurableSyncs(());
 
 impl Drop for DurableSyncs {
     fn drop(&mut self) {
-        crate::fs::io::DURABLE_SYNC_HOLDS.fetch_sub(1, Ordering::SeqCst);
+        DURABLE_SYNC_HOLDS.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -196,7 +198,7 @@ impl Drop for ScopedEnv {
 /// variable from that child's command instead.
 #[must_use = "real syncs last only while the guard lives"]
 pub fn require_durable_syncs() -> DurableSyncs {
-    crate::fs::io::DURABLE_SYNC_HOLDS.fetch_add(1, Ordering::SeqCst);
+    DURABLE_SYNC_HOLDS.fetch_add(1, Ordering::SeqCst);
     DurableSyncs(())
 }
 

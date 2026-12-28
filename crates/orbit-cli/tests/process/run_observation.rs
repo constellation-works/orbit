@@ -40,6 +40,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::child_guard::ChildGuard;
 use crate::{fixture_crew, git_repo};
 
 macro_rules! contract {
@@ -1556,7 +1558,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome(fx: &Fix
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
-    let mut launcher = crate::child_guard::ChildGuard::new(cmd.spawn().unwrap());
+    let mut launcher = ChildGuard::new(cmd.spawn().unwrap());
     let log_text = || fs::read_to_string(&log_path).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(30);
     let (rid, wpid) = loop {

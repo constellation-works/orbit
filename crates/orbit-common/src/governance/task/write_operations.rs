@@ -31,6 +31,7 @@ use crate::governance::operation::{
     RetiredField, UnknownFields, both, cli_only, cli_required, defaulted, free_text, mcp_only,
     preserve_empty, required,
 };
+use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The hidden wire field that carries `orbit task add` and `orbit task update`
 /// options no tool field expresses. The tool entry admits it only from those
@@ -206,7 +207,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             mcp_only(
                 "workspace",
                 ParamType::String,
-                crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+                WORKSPACE_SELECTOR_DESCRIPTION,
             ),
             free_text(both(
                 "acceptance_criteria",

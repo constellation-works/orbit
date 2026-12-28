@@ -11,8 +11,10 @@ use super::{
     ForecastSeries, HostLoad, HostLoadForecast, MemoryTerms, ReservedAdmission, RunningDelivery,
 };
 use crate::host::resource::delivery::{resource_class_in, singular_task_id_from_input};
+use crate::host::resource::forecast::PENDING_PULL_PREFIX;
 use crate::host::resource::profile::{
-    BaseClass, ProfileLookup, ProfileMatch, ProfileMinute, ProfilePeak, ProfileSet, ResourceProfile,
+    BaseClass, ProfileLookup, ProfileMatch, ProfileMinute, ProfilePeak, ProfileSet, ProfileSource,
+    ResourceProfile,
 };
 
 /// The class of a run whose delivery recorded none: assumed to change code,
@@ -104,10 +106,7 @@ pub(crate) fn build_forecast(
             for (t, minute) in profile.series[age..].iter().take(points).enumerate() {
                 let alive = minute.alive / alive_now;
                 let cores = minute.cpu_cores * alive;
-                if reservation
-                    .task_id
-                    .starts_with(crate::host::resource::forecast::PENDING_PULL_PREFIX)
-                {
+                if reservation.task_id.starts_with(PENDING_PULL_PREFIX) {
                     let (cpu, memory) = pending
                         .entry((&reservation.workspace_id, &reservation.task_id))
                         .or_insert_with(|| (vec![0.0; points], vec![None; points]));
@@ -292,7 +291,7 @@ fn running_deliveries(load: &AdmissionLoad, now: DateTime<Utc>) -> Vec<RunningDe
                 complexity: None,
                 admitted_at: run.created_at,
                 age_minutes: 0,
-                profile_source: crate::host::resource::profile::ProfileSource::None,
+                profile_source: ProfileSource::None,
                 profile_key: None,
                 crew_model: None,
                 current_cpu_cores: 0.0,
