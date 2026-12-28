@@ -35,6 +35,11 @@ td .rel-rate { font-size: var(--text-sm); }
   border: 1px solid var(--border); border-radius: var(--radius-xs);
   overflow-x: auto;
 }
+.rel-value-axis {
+  align-self: stretch; display: flex; flex-direction: column; justify-content: space-between;
+  flex: none; padding-right: var(--space-6);
+  color: var(--fg-dim); font: var(--text-2xs)/1 var(--font-mono);
+}
 .rel-bar-slot {
   flex: 1 1 auto; min-width: 4px; height: 100%;
   display: flex; align-items: flex-end;
@@ -51,6 +56,7 @@ td .rel-rate { font-size: var(--text-sm); }
   );
 }
 .rel-bar-empty { background: var(--border); }
+.rel-bar-zero { background: var(--state-success); }
 .rel-chart-axis {
   margin-top: var(--space-6);
   font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--fg-dim);

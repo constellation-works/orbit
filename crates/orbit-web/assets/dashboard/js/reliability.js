@@ -467,6 +467,19 @@ function renderOverTime(payload) {
     return;
   }
 
+  // A shared linear scale keeps small rates visible and comparable.
+  const maxRate = Math.max(0, ...series.map((point) => {
+    const settled = point.succeeded + point.failed;
+    return settled && !point.low_sample ? point.failed / settled : 0;
+  }));
+  const scaleMax = Math.min(1, Math.max(0.05, Math.ceil(maxRate * 20) / 20));
+  const valueAxis = el("div", { class: "rel-value-axis", "aria-hidden": "true" }, [
+    el("span", { text: pctFormatter.format(scaleMax) }),
+    el("span", { text: "0%" }),
+  ]);
+  valueAxis.dataset.key = "value-axis";
+  valueAxis.dataset.hash = String(scaleMax);
+
   const bars = series.map((point) => {
     const settled = point.succeeded + point.failed;
     const lowSample = settled > 0 && Boolean(point.low_sample);
@@ -480,16 +493,16 @@ function renderOverTime(payload) {
     const label = `${formatUtcDateTime(point.bucket_start)} — ${reading}${echoNote}`;
     const bar = el("div", { class: "rel-bar-slot", role: "img", title: label, "aria-label": label, tabindex: "0" });
     const fill = el("div", {
-      class: `rel-bar${lowSample ? " rel-bar-low" : rate == null ? " rel-bar-empty" : ""}`,
+      class: `rel-bar${lowSample ? " rel-bar-low" : rate == null ? " rel-bar-empty" : rate === 0 ? " rel-bar-zero" : ""}`,
     });
-    fill.style.height = lowSample ? "6px" : rate == null ? "2px" : `${Math.max(2, rate * 100)}%`;
+    fill.style.height = lowSample ? "6px" : rate == null || rate === 0 ? "2px" : `${rate / scaleMax * 100}%`;
     bar.appendChild(fill);
     bar.dataset.key = `bucket-${point.bucket_start}`;
-    bar.dataset.hash = `${point.failed}-${settled}-${point.cascaded}`;
+    bar.dataset.hash = `${point.failed}-${settled}-${point.cascaded}-${lowSample}-${scaleMax}`;
     return bar;
   });
 
-  syncNodes(host, bars);
+  syncNodes(host, [valueAxis, ...bars]);
   const axis = $("reliability-over-time-axis");
   if (axis && series.length > 0) {
     axis.textContent = formatUtcRange(series[0].bucket_start, series[series.length - 1].bucket_start);
