@@ -447,5 +447,5 @@
   #auto-drain-phase { display: none; }
   .drain-forecast[data-forecast-state="none"] > .drain-forecast-head { display: none; }
   .drain-forecast[data-forecast-state="none"]:not(:has(> :not(.drain-forecast-head))) { display: none; }
-  #auto-drain-body > .drain-backlog-forecast[data-forecast="unavailable"] { display: none; }
+  #auto-drain-body > .drain-backlog-forecast[data-forecast="unavailable"]:not(:has(.drain-backlog-forecast-bars.baseline)) { display: none; }
 }
