@@ -53,7 +53,7 @@ It needs Python 3.11 or later, PyYAML, ripgrep and an installed Cargo toolchain 
 
 Cargo is used only for metadata, with `CARGO_NET_OFFLINE=true`. No compilation, formatting, Rust tests or network requests run. The QA inventory uses `--check --static`, to omit its fixture self-tests and explicitly request offline metadata.
 
-The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The other fixture self-tests stay there too. `make ci-guards` prints one line saying those self-tests were not run and that they run in `make ci-fast` and full CI.
+The networked workflow action-pin check, the Node UI behavior tests and scratch plugin installation stay in `make ci-fast` and full CI. The static lane runs the pilot fixtures, the bytecode ignore check and the Rust parser regressions that require no compilation or formatting. The remaining self-tests run in `make ci-fast` and full CI.
 
 ### Body history in a shallow checkout
 
@@ -188,6 +188,8 @@ Action-pin fixtures record interleaved curl attempts and exact sleep requests, i
 | Inline `crate::` path | An added line names an item as `crate::a::b::Item` (three or more segments after `crate`) |
 
 Check a change locally with `CI_TEST_BASE=<base commit> python3 scripts/rust-style/check-source-style-diff.py`.
+
+The checker uses Node to run the checked-in Tree-sitter Rust parser. It takes comment, literal, item and import boundaries from the syntax tree and applies the layout rules to the original lines. The same spans drive `--fix`. The parser runs offline and its inputs are SHA-256 pinned alongside the checker and formatter configuration. See the [parser vendor notes](../../scripts/rust-style/source_style/vendor/README.md) for updates.
 
 Existing findings for the diff-gated rules are recorded debt in [the architecture decisions](../design/architecture-restructure/4_decisions.md#shared-source-style-checker-gates-new-findings).
 

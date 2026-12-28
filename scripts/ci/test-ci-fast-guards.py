@@ -391,7 +391,7 @@ jobs:
         """Assert which self-tests ran. `changed` names the candidate's self-test
         inputs; the hosted core route runs only the suites whose declared
         inputs match them, every other route runs all of them. The static lane
-        always runs the pilot-fixture and .gitignore checks and no other self-test."""
+        always runs offline pilot-fixture, .gitignore and Rust parser checks."""
         everything = {path.name for path in SCRIPTS_ROOT.glob("*/test-*")
                       if path.is_file() and path.suffix in (".py", ".sh")
                       and path.relative_to(SCRIPTS_ROOT).as_posix() not in self.NON_GUARD_TEST_FILES
@@ -402,7 +402,8 @@ jobs:
             if selected is not None:
                 expected = {Path(relative).name for relative in selected} & everything
         if mode == "--static":
-            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py"}
+            expected = {"test-pilot-fixtures.py", "test-gitignore-bytecode.py",
+                        "test-check-source-style-diff.py"}
         actual = {path.name for path in self.guard_calls.iterdir()} & everything
         self.assertEqual(actual, expected)
         self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").exists(),
@@ -1611,6 +1612,7 @@ sys.exit(3)
                         "test-qa-full-sweep.py",
                         "test-pilot-fixtures.py",
                         "test-gitignore-bytecode.py",
+                        "test-check-source-style-diff.py",
                     }}
         expected -= {"check-workflow-action-pins.sh", "check-desktop-ui.sh", "smoke-plugin-install.sh"}
         self.log.unlink()
