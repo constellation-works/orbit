@@ -20,7 +20,7 @@ use crate::executor::automation::vcs::pr::{PrMergeState, diagnostics};
 
 /// What a waiting stop adds once the sweep has no automatic attempt left.
 const AUTOMATIC_RETRIES_SPENT: &str = "the automatic landing attempts for this handoff are used \
-     up, so the owner waiting-gate sweep will not retry it; use Retry landing or \
+     up, so the owner waiting-gate sweep will not retry it; use Try landing again or \
      `orbit task retry-handoff`";
 
 pub(super) fn record<H: ReviewGate + ?Sized>(

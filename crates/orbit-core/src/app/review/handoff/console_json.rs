@@ -266,6 +266,8 @@ pub(super) fn handoff_json(
             "state": landing_state,
             "summary": landing_summary,
             "attempt": attempt.map(|attempt| attempt.attempt),
+            // Until then a stop on a waiting gate resumes by itself.
+            "automatic_retries_spent": attempt.is_some_and(LandingAttempt::automatic_retries_spent),
             "job_run_id": attempt.and_then(|attempt| attempt.job_run_id.clone()),
             "evidence": attempt.and_then(|attempt| attempt.evidence.clone()),
             "merged": !no_diff && matches!(attempt.map(|attempt| attempt.state), Some(LandingAttemptState::Merged)),

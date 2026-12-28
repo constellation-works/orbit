@@ -23,5 +23,30 @@
     "label": "Orbit cannot be reached",
     "doc": "docs/design/user-interface/2_design.md",
     "reason": "The dashboard still says it, as a whole sentence with its period, from readFailureCause in common.js."
+  },
+  {
+    "label": "bound run",
+    "doc": "*",
+    "reason": "Ordinary term for the run a claim is bound to, not the removed Delivery fact label."
+  },
+  {
+    "label": "completion authority",
+    "doc": "*",
+    "reason": "Ordinary term for the authorization to land, not the removed Delivery fact label."
+  },
+  {
+    "label": "handed off",
+    "doc": "*",
+    "reason": "Ordinary prose for submitted work, not the removed Delivery state label."
+  },
+  {
+    "label": "uncertain merge intent",
+    "doc": "*",
+    "reason": "Ordinary term for a merge whose outcome is unknown, not the removed Delivery warning label."
+  },
+  {
+    "label": "Open pull request",
+    "doc": "*",
+    "reason": "Prose naming open pull requests, not the removed warning link."
   }
 ]

@@ -58,10 +58,8 @@
 }
 .split-layout.detail-overview:not(:has(> .detail-side)) { grid-template-columns: minmax(0, 1fr); }
 
-/* What needs the operator, above the tabs: a stopped landing, an uncertain
-   merge, invalidated authority. Empty slots take no room. */
-.task-attention-slot:empty,
-.delivery-progress-slot:empty { display: none; }
+/* What the delivery needs from the operator, above the other tabs. */
+.task-attention-slot:empty { display: none; }
 .task-attention {
   /* The icon belongs to the title row only: the title sits beside it while
      every row under it spans the full width, so body rows share the same
@@ -1187,6 +1185,8 @@
 /* Plan, execution summary and the other folded sections read as one group
    of disclosure rows, the chevron leading each. */
 .detail-disclosures { overflow: hidden; }
+/* Every section can be hidden, and then the card has nothing to frame. */
+.detail-disclosures:not(:has(> :not([hidden]))) { display: none; }
 .detail-disclosures > .field-block + .field-block { border-top: 1px solid var(--hair); }
 .detail-disclosures > .field-block > h4 {
   margin: 0;
