@@ -3,14 +3,15 @@
 //!
 //! A task write omits `comments` and `history` unless its input's
 //! `fields`/`field` projection asks for them, and `orbit.task.show` answers
-//! its `field` alias with that field's bare value. A transport that selects
-//! fields from the output (CLI `--fields`) passes its selection here and
-//! keeps no copy of either rule. MCP callers put `fields` in the tool input,
+//! its `field` alias with that field's bare value, unless the selection
+//! answers with a response of its own. A transport that selects fields from
+//! the output (CLI `--fields`) passes its selection here and keeps no copy of
+//! either rule. MCP callers put `fields` in the tool input,
 //! so that transport never applies this policy.
 
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
-use orbit_types::task::is_task_show_projection_field;
+use orbit_types::task::{TASK_SHOW_DELIVERY_FIELD, is_task_show_projection_field};
 use serde_json::Value;
 
 const TASK_SHOW_TOOL: &str = "orbit.task.show";
@@ -135,8 +136,11 @@ impl TaskFieldsResultPolicy {
     }
 }
 
-/// Writes return `terminal` bare too, unlike task show. A malformed `field` is
-/// not bare here; the tool's input validation refuses it.
+/// Writes return `terminal` bare too, unlike task show. Task show also answers
+/// two selections with an object that is not the named field's value: the
+/// delivery observation, and a snapshot that adds a `note` about its ignored
+/// `limit`. A malformed `field` is not bare here; the tool's input validation
+/// refuses it.
 fn bare_field_name(input: &Value, write: bool) -> Option<String> {
     if has_projection_key(input, "fields") {
         return None;
@@ -144,10 +148,19 @@ fn bare_field_name(input: &Value, write: bool) -> Option<String> {
     match projection_list(input, &["field"]).ok().flatten() {
         Some(fields) if fields.len() == 1 => {
             let field = fields.into_iter().next()?;
-            (write || field != "terminal").then_some(field)
+            let own_response = !write
+                && (field == "terminal"
+                    || field == TASK_SHOW_DELIVERY_FIELD
+                    || is_annotated_snapshot(input));
+            (!own_response).then_some(field)
         }
         _ => None,
     }
+}
+
+/// Whether task show answers with a snapshot annotated for an ignored `limit`.
+fn is_annotated_snapshot(input: &Value) -> bool {
+    input.get("snapshot") == Some(&Value::Bool(true)) && has_projection_key(input, "limit")
 }
 
 /// The list under the first of `keys` that the input carries with a value.
