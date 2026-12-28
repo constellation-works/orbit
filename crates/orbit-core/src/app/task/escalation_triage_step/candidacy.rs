@@ -2,8 +2,9 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::identity::is_automation_actor;
-use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus, is_human_attributed_task_actor,
+};
 use serde_json::Value;
 
 use super::PILOT_WARNING_TRIAGED_EVENT;
@@ -136,8 +137,7 @@ fn classify_pilot_warning_candidacy(
     // Only a person decides admission: an agent-authored decision, like an
     // agent's `task-pilot-admission:` comment, is never one.
     if let Some(entry) = history.iter().find(|entry| {
-        !entry.by.trim().is_empty()
-            && !is_automation_actor(&entry.by)
+        is_human_attributed_task_actor(&entry.by)
             && matches!(
                 &entry.decision,
                 Some(TaskDecision::PilotAdmission { operation_id, .. })

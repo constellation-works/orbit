@@ -92,11 +92,14 @@ silent reinterpretation of history.
 
 Bump the version when a label's canonical resolution changes — a new alias, a re-kinded
 label, a corrected family. Do **not** bump it for a model that an existing rule already
-resolves. A bump requires a new append-only ledger migration with its own private
-backfill helper, which re-derives exactly the rows whose stamped version is not current.
+resolves. When rows already stored must read differently in aggregates, the bump also
+takes a new append-only ledger migration with its own private backfill helper, which
+re-derives exactly the rows whose stamped version is not current. Otherwise stored rows keep
+the classification and version they were written with.
 The shipped v16 and v18 helpers are private to their versions; their current domain-map
 calls remain valid because they stamp the derivation version on every affected row. Map history: v2 (migration v18 `audit_actor_alias_v2`) promoted `fable`
-from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`); v4 classifies `unidentified` as unattributed, `operator` as human, and `program:<name>` as system (no historical rows are rewritten).
+from a shorthand alias to a family rule so versioned Fable labels resolve to `claude`; v3 registers `muse` as a canonical family, so `muse` and `muse-*` labels resolve to the `muse` family (vendor `meta`); v4 classifies `unidentified` as unattributed, `operator` as human, and `program:<name>` as system. It has no migration: no reader needs the
+older rows re-derived, so they keep what they were written with.
 
 ## Process Attribution Cases
 
@@ -113,7 +116,16 @@ from a shorthand alias to a family rule so versioned Fable labels resolve to `cl
 | Interactive terminal (`stdin` and `stderr` are TTYs) | `human:<user>` | `human` | `human` | `unknown` if no OS user is set |
 | No terminal and no name | `unidentified` | `unknown` | `unidentified` | `RecordActor.os_user = <user>`; mutating CLI commands print one line on stderr showing how to name the caller |
 
-Readers that distinguish a person from automation (`is_human_attributed_task_actor`, pilot admission holds, resident wake, mid-run steering, manual pull-request links, intervention metrics, block-cause classification and the dashboard) treat `unidentified` as unattributed (never a person) and `program:<name>` as automation/routine. Old entries are not rewritten.
+### Whether a stored label is a person's
+
+One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: the label is not automation, not unattributed, not the precedent actor and not an `application` label. So `unidentified` and `unknown` are never a person, and `program:<name>` is automation. Old entries are not rewritten.
+
+- **Writes.** A pilot admission decision or a post-deploy result that would be stored under a label that names no person is refused, with the way to give a name, and nothing is stored. Operator authority still comes from the caller's capabilities; the label only decides whether the record can be read.
+- **Replay and triage.** Hold replay, pilot-warning triage and the post-deploy readers apply the same rule, so a stored decision either releases its hold everywhere or nowhere.
+- **Stored creators.** A resident does not archive a task whose creator is `program:<name>`: a person's `ORBIT_ACTOR=program:<name>` once counted as that person's, and the record does not say which rule wrote it.
+- **Headless dashboard.** A request over an operator session on a server with no terminal and no name records `human:<user>` (or `operator` with no OS user) on every dashboard write. A request without operator capability stays `unidentified`.
+
+Checks that ask only whether someone other than automation acted, such as recovery's look for a later operator touch, count `unidentified` as such an act, which stops the automated step.
 
 ## Persistence
 

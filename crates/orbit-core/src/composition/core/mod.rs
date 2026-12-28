@@ -8,7 +8,8 @@ use super::Opening;
 use crate::app::exec::{Caller, Session};
 use crate::app::run::reconcile_stale_job_runs_on_open;
 use crate::migrate::tool_name::migrate_pre_family_tool_names_on_open;
-use crate::runtime::{Base, Host, Run, Stored};
+use crate::runtime::context::ActorIdentity;
+use crate::runtime::{Base, Host, Run, Stored, with_actor};
 
 /// Nested tool calls already own a run. Reuse it, including all of its
 /// injected capabilities, without repeating opening or maintenance.
@@ -123,16 +124,36 @@ pub fn core_for_service(runtime: Run) -> Core {
 }
 
 pub fn core_for_session(runtime: Run, session: Session) -> Core {
-    Core {
-        layers: Arc::new(Layers::Ready(runtime)),
-        caller: Caller::Session(session),
-    }
+    for_session(Arc::new(Layers::Ready(runtime)), session)
 }
 
 pub fn core_for_request(workspace: &Core, session: Session) -> Core {
-    Core {
-        layers: workspace.layers.clone(),
+    for_session(workspace.layers.clone(), session)
+}
+
+/// A dashboard server started without a terminal names nobody, yet a press on
+/// it over an operator session is the operator's own. Name it here, so every
+/// write the request makes records the same person. The session alone grants
+/// authority; the name adds none.
+fn for_session(layers: Arc<Layers>, session: Session) -> Core {
+    let core = Core {
+        layers,
         caller: Caller::Session(session),
+    };
+    if !core.caller.is_dashboard_operator() || !core.base().actor().is_unidentified() {
+        return core;
+    }
+    // A workspace that does not open reports that where the request uses it.
+    let Ok(run) = core.run() else { return core };
+    let label = core
+        .base()
+        .actor()
+        .os_user()
+        .map_or_else(|| "operator".to_string(), |user| format!("human:{user}"));
+    let named = with_actor(run.clone(), ActorIdentity::human(label));
+    Core {
+        layers: Arc::new(Layers::Ready(named)),
+        caller: core.caller,
     }
 }
 
