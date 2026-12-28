@@ -237,11 +237,11 @@ Automation replays the typed `source_repair_publication` decision on each entry.
 
 A read that GitHub quota refuses shows no identity, so it is not a refused one. This covers a refusal by the local quota guard and a rate-limit answer from GitHub. The run waits inside `pr_open` until the recorded reset. It then repeats every identity, authority and merge check before it writes to the PR. It does not push again, and it spends no requeue, final recovery or auto-fix attempt.
 
-One task comment per run says that the PR could not be read and when reads resume. Each wait adds a `source_repair_publication_observed` entry whose `quota_hold` names the resource, the reset, `not_before` and the attempt. These waits do not use the stale-metadata budget above.
+One task comment per run says that the PR could not be read and when reads resume. The publication check's PR-status read (`read_pr_status` in `verify_publication`) records each wait as a `source_repair_publication_observed` entry whose `quota_hold` names the resource, the reset, `not_before` and the attempt. The later PR-view read that reuses the published PR (`read_view(...).numbered(...)` in `pr_open`) records no such entry: its wait only posts that hold comment, then re-runs `verify_publication` before any write, so the history's next entry is that recheck's own observation. These waits do not use the stale-metadata budget above.
 
-The waits of one `pr_open` step total at most two hours. When GitHub names no reset, or still refuses after the one it named, they back off from 60 to 300 seconds. If the next wait would pass the bound, the run ends `held` as [`delivery_forge_observation_unavailable`](../config/30-validation-holds.md#delivery_forge_observation_unavailable), without final recovery.
+The waits of one `pr_open` step total at most two hours. When GitHub names no reset, or still refuses after the one it named, they back off from 60 to 300 seconds. If the next wait would pass the bound, the run ends `held` as [`delivery_forge_observation_unavailable`](../config/30-validation-holds.md#delivery_forge_observation_unavailable), without final recovery. On the PR-status read that exhausted wait is a `source_repair_publication_refused` entry with `refusal_reason` `quota_hold_exhausted`; on the PR-view read the hold ends the run the same way, with no refused entry.
 
-An unreadable answer with no rate limit is refused at once. The error says that the PR could not be read, and the entry's `refusal_reason` is `pull_request_unreadable`.
+An unreadable answer with no rate limit on the PR-status read is refused at once. The error says that the PR could not be read, and the entry's `refusal_reason` is `pull_request_unreadable`. On the PR-view read the same answer returns at once as an error, with no `source_repair_publication_refused` entry.
 
 ### Refused PR identity
 
