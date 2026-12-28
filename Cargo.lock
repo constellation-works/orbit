@@ -763,9 +763,9 @@ dependencies = [
 
 [[package]]
 name = "cw-sandbox"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ce040e2f2430889d244dbfaaa2d863d8d9adfca385af8413728d8c81c15eb4f"
+checksum = "b48d910fc1680cd0910420c792ebeb039d46b009dfbcafcd91a1ea54a2ee9967"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -778,9 +778,9 @@ dependencies = [
 
 [[package]]
 name = "cw-supervise"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5e0e02d090003f69f2b1955e3774940e04ce02b696185678af4bc762f7107ba"
+checksum = "55ccf4bb98e854363684d2ef8e16e5f227dd001235f98923da250cedb63e5e4f"
 dependencies = [
  "libc",
  "rustix",

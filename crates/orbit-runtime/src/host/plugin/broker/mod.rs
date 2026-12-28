@@ -220,7 +220,24 @@ impl PluginBroker {
     /// broker without a sandbox needs. Weaker than a sandbox's anchor.
     #[cfg(any(test, feature = "test-support"))]
     pub fn bind_own_process(&self) -> Result<(), OrbitError> {
-        self.bind_sandbox(std::process::id())
+        self.anchor(Anchor::for_ancestor(std::process::id()))
+    }
+
+    /// Accept only peers inside `anchor`, or nobody when there is none.
+    fn anchor(&self, anchor: Result<Anchor, cw_sandbox::Error>) -> Result<(), OrbitError> {
+        let Some(server) = &self.server else {
+            return Ok(());
+        };
+        match anchor {
+            Ok(anchor) => {
+                server.anchor(anchor);
+                Ok(())
+            }
+            Err(error) => {
+                server.refuse_all();
+                Err(broker_error(error))
+            }
+        }
     }
 }
 
@@ -243,19 +260,10 @@ impl PluginBrokerHandle for PluginBroker {
     }
 
     fn bind_sandbox(&self, sandbox_pid: u32) -> Result<(), OrbitError> {
-        let Some(server) = &self.server else {
+        if self.server.is_none() {
             return Ok(());
-        };
-        match Anchor::for_sandbox(sandbox_pid) {
-            Ok(anchor) => {
-                server.anchor(anchor);
-                Ok(())
-            }
-            Err(error) => {
-                server.refuse_all();
-                Err(broker_error(error))
-            }
         }
+        self.anchor(Anchor::for_sandbox(sandbox_pid))
     }
 }
 
