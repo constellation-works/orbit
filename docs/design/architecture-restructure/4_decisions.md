@@ -418,10 +418,12 @@ Three tiers of apps above a frame that names none: leaf apps, the core chain and
   not the digest of Orbit's checker at the time of the later path move. The checker was
   subsequently extended for STD-12@6 R12 and R27. Immediately before relocation, it was
   already 60,736 bytes with SHA-256
-  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. Until
+  `f3345970f23a40f83690325b87295d7d37998ed9220ecfe14bcfa5cbd1284b10`. At
+  [ORB-34369] (`ff1c667b1e`) it was 60,749 bytes with SHA-256
+  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. Until
   [ORB-39956] (`fa6ecc964c`) split the checker into rule modules under
-  `scripts/rust-style/source_style/`, it was 60,749 bytes with SHA-256
-  `626e3dd521d9d68c9dd5e6c8b702cc7b14b89f1251c8b205219b9c51c1c1f487`. The live pins
+  `scripts/rust-style/source_style/`, it was 71,717 bytes with SHA-256
+  `68604f24a524d6feb9208667f0859c93d7a442087dbe84407c9657c2a51cf3c8`. The live pins
   are listed in the `PINNED` table in `scripts/rust-style/check-source-style-diff.py`;
   the wrapper fails if any listed file changes. The table covers
   `scripts/rust-style/check-source-style.py`, seven Python modules in
