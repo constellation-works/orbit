@@ -29,6 +29,7 @@ use crate::executor::automation::vcs::delivery::gate::{
 };
 use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollObservation;
 use crate::executor::automation::vcs::delivery::workflow_failure;
+use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::StatusQuery;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{
@@ -84,7 +85,16 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
-        self.budget.sleep_unless_changed(seen);
+        let limit_ms = if base_red_reason.is_some() {
+            self.checks
+                .red_base_hold
+                .as_ref()
+                .map(|hold| now_ms().map(|now| hold.reread_at_ms().saturating_sub(now)))
+                .transpose()?
+        } else {
+            None
+        };
+        self.budget.sleep_unless_changed(seen, limit_ms);
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
@@ -164,7 +174,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 head_sha,
                 base_branch,
             },
-            &mut || self.budget.sleep_unless_changed(seen),
+            &mut || self.budget.sleep_unless_changed(seen, None),
         )?;
         if self.merge.operator_merge_pending {
             self.checks.pending_check_wait = None;

@@ -424,6 +424,15 @@ pub(super) fn with_observed_process_timeouts<T>(body: impl FnOnce() -> T) -> (T,
     observed_timeout::with(body)
 }
 
+fn run_bound_process(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+) -> Result<ExecutionResult, OrbitError> {
+    #[cfg(any(test, feature = "test-support"))]
+    observed_timeout::record(request.timeout_ms);
+    run_process(env, request, &NoSandbox)
+}
+
 fn run_bound(
     env: &orbit_common::Env,
     caller: GithubCaller,
@@ -442,9 +451,7 @@ fn run_bound(
         return Ok(timed_out_before_start(elapsed_millis(started)));
     };
     admitted.map_err(|decided| decided.deliver(request))?;
-    #[cfg(any(test, feature = "test-support"))]
-    observed_timeout::record(bounded_request.timeout_ms);
-    let result = run_process(env, &bounded_request, &NoSandbox)?;
+    let result = run_bound_process(env, &bounded_request)?;
     if !result.success {
         observe_gh_failure_by_deadline(env, &bounded_request, &result.stderr, deadline);
     }

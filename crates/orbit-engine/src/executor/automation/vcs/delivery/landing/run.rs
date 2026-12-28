@@ -279,6 +279,17 @@ pub(super) fn quota_failure(error: &OrbitError) -> Option<&ProviderReadThrottle>
     error.private_vcs_failure()?.read_throttle.as_ref()
 }
 
+/// A deadline-bounded prerequisite read whose completion budget expired.
+pub(super) fn completion_budget_expired(error: &OrbitError) -> bool {
+    matches!(
+        error,
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::CompletionBudgetExpired,
+            ..
+        }
+    )
+}
+
 /// Record the stop a failed run left unrecorded, and return the error the run
 /// fails with. An intent this owner published and could not resolve is left
 /// as it is: the store refuses a stop past it, and the next attempt
@@ -382,15 +393,7 @@ pub(super) fn settle_failure<H: ReviewGate + ?Sized>(
     // A completion deadline that escaped without an open merge intent or an
     // unknown external write decided nothing about the candidate: hold the run
     // behind the waiting gate instead of recording an unheld failure stop.
-    if !pass.write_outcome_unknown()
-        && matches!(
-            error,
-            OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::CompletionBudgetExpired,
-                ..
-            }
-        )
-    {
+    if !pass.write_outcome_unknown() && completion_budget_expired(&error) {
         let target = held_target(pass);
         let no_write = if pass.wrote() {
             "no merge was sent"
