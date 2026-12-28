@@ -93,18 +93,27 @@ fn fallback_job_log(
     const LABEL: &str = "gh api job logs";
     let shape = ExcerptShape::TailWeighted;
     let selection = requests.selection.clone();
-    let plain = || {
-        stream_log_source(
-            env,
-            request,
-            bounds,
-            (shape, LABEL),
-            selection.clone(),
-            false,
-            guard,
-        )
-        .map(|(log, _)| log)
+    let download = |keep_source: bool| {
+        let read = |request: &ExecRequest| {
+            stream_log_source(
+                env,
+                request,
+                bounds,
+                (shape, LABEL),
+                selection.clone(),
+                keep_source,
+                guard,
+            )
+        };
+        match read(request) {
+            Err(JobLogFailure::Read(error)) => match without_unknown_escape_flag(request, &error) {
+                Some(older_cli) => read(&older_cli),
+                None => Err(JobLogFailure::Read(error)),
+            },
+            result => result,
+        }
     };
+    let plain = || download(false).map(|(log, _)| log);
     let Some(cache) = &requests.cache else {
         return plain();
     };
@@ -116,15 +125,7 @@ fn fallback_job_log(
     if let Some(cached) = cache.get(&key) {
         return Ok(replay_cached_log(bounds, shape, selection, &cached));
     }
-    let read = stream_log_source(
-        env,
-        request,
-        bounds,
-        (shape, LABEL),
-        selection.clone(),
-        true,
-        guard,
-    )?;
+    let read = download(true)?;
     Ok(store_completed_log(
         &key, cache, bounds, shape, selection, read,
     ))

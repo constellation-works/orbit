@@ -204,7 +204,7 @@
           "failure_key": "a7a31c90509fc265",
           "signature": "fail [ <n>.<n>s] orbit-core truncated_escape_case",
           "step_fallback": false,
-          "excerpt": "build\tRun CI\t2026-09-07T07:24:42.8592482Z ##[group]Run cargo nextest run\nbuild\tRun CI\t2026-09-07T07:24:42.8592482Z ───────────\nbuild\tRun CI\t2026-09-07T07:24:42.8592482Z     FAIL [   1.399s] orbit-core truncated_escape_case",
+          "excerpt": "build\tRun CI\t2026-09-07T07:24:42.8592482Z ##[group]Run cargo nextest run\nbuild\tRun CI\t2026-09-07T07:24:42.8592482Z ────────────\nbuild\tRun CI\t2026-09-07T07:24:42.8592482Z     FAIL [   1.399s] orbit-core truncated_escape_case",
           "excerpt_has_note": false
         }
       ],
