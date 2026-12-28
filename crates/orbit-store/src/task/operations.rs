@@ -257,18 +257,17 @@ impl TaskV2Store {
             .record_hydrated_leaf_evidence(claim_id, report)
     }
 
-    /// Record a follower's late report of a settled claim's leaf effort.
+    /// Record a follower's late report of a settled claim's leaf effort,
+    /// model, crew and completed invocations.
     pub fn record_late_leaf_report(
         &self,
         claim_id: &str,
         machine_id: &str,
         run_id: &str,
-        effort: Option<String>,
-        crew: Option<String>,
-        model: Option<String>,
+        report: crate::contract::LateLeafReport,
     ) -> Result<crate::contract::LateLeafReportWrite, OrbitError> {
         self.coordination
-            .record_late_leaf_report(claim_id, machine_id, run_id, effort, crew, model)
+            .record_late_leaf_report(claim_id, machine_id, run_id, report)
     }
 
     /// Keep the executing machine's newest report of a live claimed leaf.

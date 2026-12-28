@@ -1286,6 +1286,12 @@
         "description": "The crew the leaf run actually used, read from this machine's own run record. Sent with the same report as `crew_model`, so the owner keys the attempt to this crew and model together when the task was re-crewed between claims. Omitted when unknown; an owner that predates it ignores the field.",
         "param_type": "string",
         "required": false
+      },
+      {
+        "name": "invocations",
+        "description": "Optional. Completed invocations of the leaf run (timestamps, activity, model, token buckets, provider cost, duration and dispatch identity), recorded idempotently beside the claim. Omitted when none exist.",
+        "param_type": "object_array",
+        "required": false
       }
     ],
     "mcp_toolset": "local"
@@ -1373,6 +1379,12 @@
         "name": "reasoning_effort",
         "description": "Optional. The effective reasoning effort of the leaf's main implementing invocation: its name (`low`, `medium`, `high`, `xhigh` or `max`), or `provider_default` when the provider's default applied. Omit it when the effort is unknown. Attribution only, like `crew`: the owner's agent scorecards count the attempt under it.",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "invocations",
+        "description": "Optional. Completed invocations of the leaf run (timestamps, activity, model, token buckets, provider cost, duration and dispatch identity). Attribution only, like `crew`: older followers omit it.",
+        "param_type": "object_array",
         "required": false
       }
     ],

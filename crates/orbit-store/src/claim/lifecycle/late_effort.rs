@@ -4,7 +4,9 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use super::codec::{CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL};
+use super::codec::{
+    CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL, LEAF_INVOCATIONS,
+};
 use super::{decode, invalid, row};
 use crate::claim::TaskCoordination;
 use crate::contract::*;
@@ -34,10 +36,14 @@ impl TaskCoordination {
         claim_id: &str,
         machine_id: &str,
         run_id: &str,
-        effort: Option<String>,
-        crew: Option<String>,
-        model: Option<String>,
+        report: LateLeafReport,
     ) -> Result<LateLeafReportWrite, OrbitError> {
+        let LateLeafReport {
+            effort,
+            crew,
+            model,
+            invocations,
+        } = report;
         self.boundary.with_admission(|| {
             let claim: ExecutionClaim = self
                 .boundary
@@ -132,7 +138,7 @@ impl TaskCoordination {
                 machine_id: machine_id.to_string(),
                 run_id: run_id.to_string(),
                 crew_model,
-                recorded_at,
+                recorded_at: recorded_at.clone(),
             });
             let model_write = match &model_report {
                 None => None,
@@ -155,8 +161,29 @@ impl TaskCoordination {
                     },
                 ),
             };
+            let sanitized_invocations = sanitize_leaf_invocations(invocations);
+            let invocations_report = (!sanitized_invocations.is_empty()).then(|| LeafInvocations {
+                machine_id: machine_id.to_string(),
+                run_id: run_id.to_string(),
+                task_id: claim.task_id.clone(),
+                invocations: sanitized_invocations,
+                recorded_at,
+            });
+            let invocations_write = match &invocations_report {
+                None => None,
+                Some(report) => Some(
+                    match self.late_row::<LeafInvocations>(LEAF_INVOCATIONS, claim_id)? {
+                        Some(existing) if existing.same_fact(report) => {
+                            LateLeafInvocationsWrite::Replayed
+                        }
+                        Some(_) => LateLeafInvocationsWrite::Conflict,
+                        None => LateLeafInvocationsWrite::Recorded,
+                    },
+                ),
+            };
             let conflict = matches!(effort_write, LateLeafEffortWrite::Conflict { .. })
-                || matches!(model_write, Some(LateLeafModelWrite::Conflict { .. }));
+                || matches!(model_write, Some(LateLeafModelWrite::Conflict { .. }))
+                || matches!(invocations_write, Some(LateLeafInvocationsWrite::Conflict));
             if !conflict {
                 if effort_write == LateLeafEffortWrite::Recorded {
                     self.boundary.insert_task_coordination_row(
@@ -178,10 +205,19 @@ impl TaskCoordination {
                         None,
                     )?;
                 }
+                if let (Some(LateLeafInvocationsWrite::Recorded), Some(report)) =
+                    (&invocations_write, &invocations_report)
+                {
+                    self.boundary.insert_task_coordination_row(
+                        &row(LEAF_INVOCATIONS, claim_id, report)?,
+                        None,
+                    )?;
+                }
             }
             Ok(LateLeafReportWrite {
                 effort: effort_write,
                 model: model_write,
+                invocations: invocations_write,
             })
         })
     }
