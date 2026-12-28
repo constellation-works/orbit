@@ -8,7 +8,7 @@
 
 import { clockStamp, el, formatDateTime, getWorkspace, hostWriteRefusal, openModalDialog, pinnedInfoHint, runHref } from './common.js';
 import { registeredMachineHost } from './distributed.js';
-import { SUBJECT, claimActions, currentClaim, deliveryState, deliverySteps, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
+import { SUBJECT, canEnd, claimActions, currentClaim, deliveryState, deliverySteps, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
 import { buildProgressStrip } from './progress-strip.js';
 
 // --- words ------------------------------------------------------------------
@@ -182,6 +182,11 @@ function offersFor(claim, capabilities) {
     const entry = capabilities?.[CAPABILITIES[key]];
     if (refusal || !entry?.authorized) {
       offers[key] = { allowed: false, reason: refusal || entry?.reason || "the owner did not say that it is allowed" };
+    } else if (key === "end" && !canEnd(claim)) {
+      const text = claim.phase === "failed"
+        ? "The task cannot be moved: no status is valid for it from here."
+        : "This attempt cannot be ended: no status is valid for the task from here.";
+      offers[key] = { allowed: false, reason: text, text };
     } else {
       offers[key] = { allowed: true };
     }
@@ -192,15 +197,21 @@ function offersFor(claim, capabilities) {
 /// One sentence per reason for the actions the operator may not take here.
 function refusalTexts(offers, keys, told = new Set()) {
   const byReason = new Map();
+  const texts = [];
   for (const key of keys) {
     const offer = offers[key];
     if (!offer || offer.allowed || told.has(offer.reason)) continue;
+    if (offer.text) {
+      told.add(offer.reason);
+      texts.push(offer.text);
+      continue;
+    }
     byReason.set(offer.reason, [...(byReason.get(offer.reason) || []), ACTION_WORDS[key]]);
   }
-  return [...byReason].map(([reason, actions]) => {
+  return [...texts, ...[...byReason].map(([reason, actions]) => {
     told.add(reason);
     return sentence(`You cannot ${actions.join(" or ")} here: ${reason}`);
-  });
+  })];
 }
 
 function actionButton(key, text, onPress, className = "") {
@@ -480,13 +491,8 @@ function buildFoot(claim, state, offers, press, told) {
   const button = (key, text, className) =>
     (keys.includes(key) && offers[key].allowed ? actionButton(key, text, (node) => press(key, node), className) : null);
   const next = [button("approve", "Approve for landing", "go"), button("retry", "Try landing now…")].filter(Boolean);
-  const noTarget = offers.end?.allowed && recoverTargets(claim).length === 0;
-  const final = [
-    button("withdraw", "Withdraw approval…", "revoke"),
-    noTarget ? null : button("end", "End this attempt…", "recover"),
-  ].filter(Boolean);
+  const final = [button("withdraw", "Withdraw approval…", "revoke"), button("end", "End this attempt…", "recover")].filter(Boolean);
   const texts = refusalTexts(offers, keys, told);
-  if (noTarget) texts.push("This attempt cannot be ended: no status is valid for the task from here.");
   if (!next.length && !final.length && !texts.length) return null;
   return el("div", { class: "delivery-foot" }, [
     ...next,

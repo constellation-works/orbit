@@ -88,10 +88,11 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   };
 
   // Take focus for the rebuilt copy of an outcome, only while focus is still on
-  // the old line or has fallen to the page.
+  // the old line or has fallen to the page. A section already replaced by
+  // another leaves it to that one.
   const carryFocus = (note) => {
     const previous = lastFeedback.focused;
-    if (!previous) return;
+    if (!previous || latest !== own) return;
     lastFeedback.focused = null;
     // A render from the cached read runs before the caller has placed the
     // rebuilt section on the page, where it could not take focus yet.
@@ -140,17 +141,24 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     return announce(true);
   };
 
-  const refresh = (recorded) => (!visit.isCurrent() ? Promise.resolve(false)
-    : loadDistributedConsole({ taskId, force: true }).then(
+  // A read that began before an action can answer after the one that followed
+  // it, so only the newest read may paint.
+  let reads = 0;
+  const read = (options, recorded) => {
+    const ticket = ++reads;
+    return loadDistributedConsole({ taskId, ...options }).then(
       (payload) => {
-        render(payload);
+        if (ticket === reads) render(payload);
         return true;
       },
       (error) => {
-        failed(error, recorded);
+        if (ticket === reads) failed(error, recorded);
         return false;
       },
-    ));
+    );
+  };
+
+  const refresh = (recorded) => (visit.isCurrent() ? read({ force: true }, recorded) : Promise.resolve(false));
 
   const lock = (button) => {
     const buttons = [...container.querySelectorAll("button.delivery-button")];
@@ -164,7 +172,10 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   };
 
   const act = async (key, claim, request, onAnswer, button) => {
-    if (!visit.isCurrent()) return;
+    if (!visit.isCurrent()) {
+      onAnswer();
+      return;
+    }
     const unlock = lock(button);
     const shown = () => (latest?.taskId === taskId ? latest : own);
     try {
@@ -201,7 +212,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     render(cached);
   } else {
     container.append(el("p", { class: "delivery-dim", text: "Reading delivery state…" }));
-    loadDistributedConsole({ taskId }).then(render, (error) => failed(error));
+    read();
   }
   return container;
 }

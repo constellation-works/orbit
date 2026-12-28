@@ -84,6 +84,12 @@ export function claimActions(claim) {
   };
 }
 
+/// Whether this claim can be ended or its task moved: the action applies, and
+/// there is a status to move the task to.
+export function canEnd(claim) {
+  return claimActions(claim).end && recoverTargets(claim).length > 0;
+}
+
 /// Server text as a sentence: a capital first letter and a stop.
 export function sentence(text) {
   const value = text ? String(text).trim() : "";
@@ -99,25 +105,20 @@ function firstLine(text) {
   return sentence(value.length > 240 ? `${value.slice(0, 239)}…` : value);
 }
 
-const HELD_BY_RULE = /held for review by rule (.+)$/;
-
 /// Whether a completion rule holds this stopped landing for a person: the only
-/// place that decides it. `hold` is the task's record, which can be about an
-/// earlier try, so it counts only for the run that stopped; older stops carry
-/// the rule in their text.
+/// place that decides it. `hold` is the task's record. It can be about an
+/// earlier try, so it counts only for the run that stopped; without it the
+/// landing reads as stopped, whatever its message says.
 export function heldForPerson(claim, hold) {
-  const { job_run_id: run, evidence } = claim.handoff.landing;
-  const record = hold && hold.run_id && hold.run_id === run ? hold : null;
-  const rule = record?.rule || (HELD_BY_RULE.exec(readLandingEvidence(evidence)?.reason || "") || [])[1];
-  return rule ? { rule, record } : null;
+  const run = claim.handoff.landing.job_run_id;
+  return Boolean(hold?.rule && run && hold.run_id === run);
 }
 
 /// Why a completion rule held the landing, in parts the view can set: strings,
 /// and `{ mono }` for the names.
-function holdReason({ rule: name, record: hold }, taskId) {
+function holdReason(hold, taskId) {
   const settle = [" After the merge, run ", { mono: `orbit task settle-merged ${taskId}` }, "."];
-  const rule = ["Rule ", { mono: name }];
-  if (!hold) return [...rule, " holds it.", ...settle];
+  const rule = ["Rule ", { mono: hold.rule }];
   const subject = hold.matched_task_id ? ["Task ", { mono: hold.matched_task_id }] : ["This one"];
   if (hold.field === "paths") {
     const unread = /^changed files unreadable/.test(hold.matched);
@@ -144,20 +145,20 @@ function stoppedLanding(claim, evidence, hold) {
   if (claim.phase === "repair_pending") {
     return { kind: "repairing", tone: "active", title: ["Landing of ", SUBJECT, " stopped"], next: "Orbit is repairing it.", landing: "failed" };
   }
-  const held = heldForPerson(claim, hold);
-  if (held) {
+  if (heldForPerson(claim, hold)) {
     return {
       kind: "held", tone: "warn", needs: "person", title: [SUBJECT, " is held for a person"],
-      next: "Review it, then merge it yourself.", why: holdReason(held, claim.task_id), landing: "held",
+      next: "Review it, then merge it yourself.", why: holdReason(hold, claim.task_id), landing: "held",
     };
   }
   const stopped = { kind: "stopped", tone: "danger", needs: "retry", title: ["Landing of ", SUBJECT, " stopped"], landing: "failed" };
   if (evidence?.waitingGate) {
     const wait = WAITS[evidence.waitingGate];
-    if (landing.automatic_retries_spent !== true && landingRetryOffered(claim)) {
+    // Only the owner can promise another try; an older one does not say.
+    if (landing.automatic_retries_spent === false && landingRetryOffered(claim)) {
       return { kind: "waiting", tone: "active", title: ["Landing of ", SUBJECT, " waits"], next: "Orbit looks again by itself.", ...wait, landing: "active" };
     }
-    return { ...stopped, next: "Orbit has stopped trying by itself.", why: [firstLine(evidence.reason)] };
+    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: [firstLine(evidence.reason)] };
   }
   if (evidence?.check) {
     const failure = evidence.test
@@ -197,14 +198,17 @@ export function deliveryState(claim, { completion = null, hold = null } = {}) {
       landing: "done",
     };
   }
-  if (phase === "failed") return { kind: "failed", tone: "danger", needs: "end", title: ["The attempt failed"], next: claimActions(claim).end ? "Choose where the task goes." : null };
+  if (phase === "failed") return { kind: "failed", tone: "danger", needs: "end", title: ["The attempt failed"], next: canEnd(claim) ? "Choose where the task goes." : null };
   if (phase === "revoked") return { kind: "ended", tone: "muted", title: ["The attempt was ended"] };
   if (!handoff) return { kind: "running", tone: "active", title: [phase === "claimed" ? "Starting" : "Running"] };
   if (claim.landing_invalidated || authority === "revoked") {
     const settle = handoff.authority?.settle_command;
     return {
       kind: "withdrawn", tone: "warn", needs: "end", title: ["Approval of ", SUBJECT, " withdrawn"], next: "Orbit will not land it.",
-      why: settle ? ["If it was merged outside Orbit, run ", { mono: settle }, ". Otherwise end this attempt."] : ["End this attempt to move the task."],
+      why: [
+        ...(settle ? ["If it was merged outside Orbit, run ", { mono: settle }, "."] : []),
+        canEnd(claim) ? (settle ? " Otherwise end this attempt." : "End this attempt to move the task.") : null,
+      ].filter(Boolean),
     };
   }
   if (landing === "stopped") return stoppedLanding(claim, evidence, hold);
