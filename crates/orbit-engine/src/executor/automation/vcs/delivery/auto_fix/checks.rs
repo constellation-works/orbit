@@ -86,20 +86,20 @@ pub(super) struct RequiredFailuresStop {
 }
 
 impl RequiredFailuresStop {
-    /// Whether the required-check policy itself went unread. No other
-    /// recovery path can answer that, so it ends the poll, held for a quota
-    /// or transport refusal and unheld for a permanent one. A verdict on a
-    /// policy that was read leaves the caller's own recovery to run.
-    pub(super) fn is_unread_policy(&self) -> bool {
-        self.cause.is_some()
-    }
-
     fn held(refusal: DeliveryRefusal, reason: String) -> Self {
         Self {
             reason,
             hold: Some(refusal),
             cause: None,
         }
+    }
+
+    /// Whether the required-check policy itself went unread. No other
+    /// recovery path can answer that, so it ends the poll, held for a quota
+    /// or transport refusal and unheld for a permanent one. A verdict on a
+    /// policy that was read leaves the caller's own recovery to run.
+    pub(super) fn is_unread_policy(&self) -> bool {
+        self.cause.is_some()
     }
 
     /// The stop for `pr_number`: a typed hold when the evidence is
@@ -126,9 +126,7 @@ impl RequiredFailuresStop {
             None => error,
         }
     }
-}
 
-impl RequiredFailuresStop {
     /// The stop as base evidence: an unread policy ends the poll, anything
     /// else is evidence this comparison could not gather.
     fn into_gap(self, pr_number: &str) -> RequiredCheckGap {
