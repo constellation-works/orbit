@@ -73,7 +73,7 @@ It does **not** share `CARGO_TARGET_DIR`. Per-worktree test binaries and dirty-s
 
 Treat the cache as effective only when `effective: enabled` and a subsequent `cargo` build reports sccache hits.
 
-Outside a worker's sandbox, status says `effective: off for builds started here` and tells under `worker sandboxes:` whether workers can use the cache. It asks no daemon there. The steps below run inside a managed worker:
+Outside a worker's sandbox, status says `effective: off for builds started here` and tells under `worker sandboxes:` whether workers can use the cache. It asks no daemon there. With `ORBIT_COMPILER_CACHE=0`, status says `effective: disabled by ORBIT_COMPILER_CACHE=0` and asks no daemon either, inside or outside a sandbox. The steps below run inside a managed worker:
 
 1. Run `make compiler-cache-status`, the first command on this page, and look for `effective: enabled`.
 2. Run any cargo check, build or clippy.

@@ -172,8 +172,15 @@ else
   grep -Fxq "SCCACHE_DIR=$HOME/.orbit/cache/compiler" "$FAKE_SCCACHE_ENV" || fail "a worker must use the shared cache folder"
   grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker must default to a private /tmp UDS"
   ORBIT_COMPILER_CACHE_BIN="$HOME/.orbit/cache/bin/sccache" assert_starts rustc "worker with a program in the shared folder"
+  rm -f "$FAKE_SCCACHE_LOG"
   "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker.log"
   grep -Fq 'effective:          enabled' "$TMP/status-worker.log" || fail "status in a worker must report the cache"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status in a worker must query its own daemon's stats"
+  grep -Fxq 'SCCACHE_SERVER_UDS=/tmp/orbit-sccache.sock' "$FAKE_SCCACHE_ENV" || fail "a worker's status must query its private /tmp UDS"
+  rm -f "$FAKE_SCCACHE_LOG"
+  ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-worker-off.log"
+  grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-worker-off.log" || fail "an opted-out worker must report the opt-out"
+  assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "an opted-out worker's status must not query stats"
   chmod a-w "$HOME/.orbit/cache/compiler"
   export FAKE_SCCACHE_LOG="$TMP/sccache-unwritable.log"
   export FAKE_RUSTC_LOG="$TMP/rustc-unwritable.log"
@@ -227,8 +234,12 @@ assert_status_env() {
   done
 }
 cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+rm -f "$FAKE_SCCACHE_LOG"
 ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-disabled.log"
 grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-disabled.log" || fail "status must identify the opt-out"
+# The stub keeps only its last invocation, so this is the disabled call's own record.
+assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--version' "disabled status must probe only the version, not the stats"
+rm -f "$FAKE_SCCACHE_LOG"
 "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-default.log"
 assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status must query sccache stats"
 assert_status_env
