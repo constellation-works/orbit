@@ -2266,6 +2266,10 @@ qa.main()
                     "match_as_const_generic_scrutinee": (reexec, f"match p as *const Array<{{ 1 }}> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "match_as_char_const_generic_scrutinee": (reexec, f"match p as *const Tag<'x'> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "match_as_byte_const_generic_scrutinee": (reexec, f"match p as *const Tag<b'x'> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_positive_const_generic_scrutinee": (reexec, f"match p as *const Tag<1> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_signed_const_generic_scrutinee": (reexec, f"match p as *const Tag<-1> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "if_let_as_signed_const_generic_scrutinee": (reexec, f"if let Some(_) = opt as Tag<-1> {{ {name} = {ordinary}; }}"),
+                    "signed_cast_less_than_if": (reexec, f"if x as i32 < -1 {{ {name} = {ordinary}; }}"),
                     "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
                     "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
                     "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
@@ -2316,6 +2320,7 @@ qa.main()
                     "generic_cast_comparison_operand": f"if p as *const Vec<u8> < {{ {name} = {ordinary}; q }} {{}}",
                     "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
                     "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
+                    "every_signed_const_generic_match_arm": f"match p as *const Tag<-1> {{ x if x.is_null() => {name} = {ordinary}, _ => {{ {name} = {ordinary}; }} }}",
                 }
                 for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
                                         ("%", "remainder"), ("^", "xor")):

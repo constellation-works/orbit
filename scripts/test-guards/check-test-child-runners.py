@@ -742,6 +742,10 @@ def cast_type_end(tokens, start, end):
                         break
                     candidate = after
                     continue
+                # A signed literal const argument (`Tag<-1>`) is not a minus operator.
+                elif text == "-" and candidate + 1 < end and tokens[candidate + 1].kind == "number":
+                    candidate += 1
+                    continue
                 # Literal const arguments (`Tag<'x'>`, `Tag<b'x'>`) are type-like too.
                 elif tokens[candidate].kind not in ("ident", "number", "char") and text not in (
                     "::", ",", "&", "*", "=", "+", "?", "->", ":"
