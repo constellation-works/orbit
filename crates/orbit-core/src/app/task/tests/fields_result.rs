@@ -45,4 +45,48 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
             checked.unwrap();
         }
     }
+
+    for tool in ["orbit.task.add", "orbit.task.update", "orbit.task.reject"] {
+        for field in ["id", "tags", "relations", "readiness", "terminal"] {
+            let policy = TaskFieldsResultPolicy::for_call(tool, &json!({"field": field})).unwrap();
+            assert!(policy.answers_bare_field(), "{tool} {field}");
+            assert!(
+                policy
+                    .ensure_selected_fields(&["history".into()], &json!({}))
+                    .is_err()
+            );
+        }
+        let keyed =
+            TaskFieldsResultPolicy::for_call(tool, &json!({"field": "id", "fields": ["id"]}))
+                .unwrap();
+        assert!(!keyed.answers_bare_field());
+    }
+    assert!(
+        !TaskFieldsResultPolicy::for_call("orbit.task.show", &json!({"field":"terminal"}))
+            .unwrap()
+            .answers_bare_field()
+    );
+    assert!(
+        TaskFieldsResultPolicy::for_call("orbit.task.show", &json!({"field":"readiness"}))
+            .unwrap()
+            .answers_bare_field()
+    );
+
+    let policy = TaskFieldsResultPolicy::for_call(
+        "orbit.task.update",
+        &json!({"request_id":"r", "field":"artifacts"}),
+    )
+    .unwrap();
+    for receipt in [
+        json!({"conflict": {"code":"revision_conflict"}}),
+        json!({"mutation_applied": false}),
+        json!({"accepted": true, "refresh_error":"failed"}),
+    ] {
+        assert!(policy.is_guarded_outcome(&receipt));
+    }
+    assert!(!policy.is_guarded_outcome(&json!({"items": [1]})));
+    let ordinary =
+        TaskFieldsResultPolicy::for_call("orbit.task.update", &json!({"field":"readiness"}))
+            .unwrap();
+    assert!(!ordinary.is_guarded_outcome(&json!({"accepted":true})));
 }

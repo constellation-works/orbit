@@ -360,6 +360,10 @@ fn shape_tool_output(
         return Ok(output);
     }
 
+    if fields_policy.is_guarded_outcome(&output) {
+        return Ok(output);
+    }
+
     if !fields.is_empty() {
         // A bare single-field tool projection returns the raw value (a
         // `field`-alias `comments` → the comments array). CLI `--fields` is
