@@ -6411,8 +6411,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
         |case, row| {
             let (fx, host) = failed_checks_without_prerequisite(row);
             // The reads up to and including the base-tip comparison settle.
-            // The current-base recheck, red-base evaluation and repair
-            // admission read after it and see the changed answer, which repeats.
+            // The next current-base recheck sees the changed answer and
+            // returns its typed stop without further policy reads.
             let settled = REQUIRED_READS_BEFORE_REPAIR_ADMISSION;
             let mut outcomes = vec!["success"; settled];
             outcomes.push(case);
@@ -6441,8 +6441,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
             assert_held_refusal(&error, refusal, case);
             assert_eq!(
                 fx.required_check_reads(),
-                settled + 3,
-                "{case}: the current-base recheck, red-base read and repair admission held"
+                settled + 1,
+                "{case}: the current-base recheck held before further reads"
             );
             assert!(repair_attempts(&host).is_empty(), "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
@@ -6462,6 +6462,41 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
                 assert_eq!(repair_attempts(&host).len(), 1, "{case}");
                 assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
             }
+        },
+    );
+}
+
+/// A quota refusal at the failed-head policy read keeps its local hold;
+/// an ordinary policy refusal remains an unheld stop.
+#[test]
+fn auto_fix_required_policy_read_preserves_quota_hold() {
+    auto_fix_table(
+        "auto_fix::auto_fix_required_policy_read_preserves_quota_hold",
+        "quota permanent",
+        |case, row| {
+            let (fx, host) = failed_checks_without_prerequisite(row);
+            host.script(
+                "required_check_refusal",
+                json!({"at": 4, "quota": case == "quota"}),
+            );
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
+            if case == "quota" {
+                let hold = error
+                    .private_vcs_failure()
+                    .and_then(|failure| failure.read_throttle.as_ref())
+                    .and_then(|throttle| throttle.local_core_hold.as_ref())
+                    .expect("local quota hold must survive auto-fix");
+                assert_eq!(hold.reset_epoch_seconds, 12345);
+                assert_eq!(
+                    hold.fallback,
+                    Some(DeliveryRefusal::ForgeObservationUnavailable)
+                );
+            } else {
+                assert!(matches!(error, OrbitError::Execution(_)), "{error}");
+            }
+            assert!(error.to_string().contains("auto_fix_stopped"), "{error}");
+            assert!(repair_attempts(&host).is_empty());
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );
 }

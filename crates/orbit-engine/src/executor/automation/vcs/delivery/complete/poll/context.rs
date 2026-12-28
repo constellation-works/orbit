@@ -10,7 +10,7 @@ use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HostEnvironment, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::PrBase;
-use crate::executor::automation::vcs::checks::DeferredLogRead;
+use crate::executor::automation::vcs::checks::{CheckReadGap, DeferredLogRead};
 use crate::executor::automation::vcs::delivery::auto_fix::{
     self, AutoFix, defer_throttled_read, red_base_wait, stopped,
 };
@@ -120,7 +120,11 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
             self.budget.observation_budget(),
         ) {
             Ok(reason) => reason,
-            Err(deferred) => {
+            Err(auto_fix::RequiredCheckGap::Stop(error)) => return Err(error),
+            Err(auto_fix::RequiredCheckGap::Read(CheckReadGap::Unavailable(reason))) => {
+                return Err(stopped(scope.pr_number, &reason));
+            }
+            Err(auto_fix::RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
                 self.repoll_after_throttled_read(auto_fix, &deferred)?;
                 return Ok(RedBaseStep::Deferred);
             }

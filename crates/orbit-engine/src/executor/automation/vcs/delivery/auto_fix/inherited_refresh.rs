@@ -83,7 +83,7 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
     let failed = checks::failed_checks(status);
     let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
         Ok(found) => found,
-        Err(reason) => return hold(reason),
+        Err(stop) => return Err(stop.into_error(pr_number)),
     };
     let Some(base_name) = input_string_field(input, "base") else {
         return hold("the input names no base".to_string());

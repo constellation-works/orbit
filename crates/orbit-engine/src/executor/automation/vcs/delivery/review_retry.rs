@@ -59,6 +59,7 @@ pub(in crate::executor::automation::vcs) fn recover_review_ci(
         false,
         &mut diagnostic,
     ) {
+        Ok(CiRerunRecovery::RequiredStop(error)) => Err(error),
         Ok(CiRerunRecovery::Retried | CiRerunRecovery::BackingOff(_)) => {
             Ok(ReviewCiRetryStep::PollAgain)
         }

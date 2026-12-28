@@ -169,6 +169,35 @@ impl_test_host! {
                     before_merge();
                 }
             }
+            if operation == "pr.required_checks"
+                && input["policy_rest_only"] != true
+                && let Some(script) = locked(&self.scripted).get("required_check_refusal").cloned()
+            {
+                let mut calls = locked(&self.scripted_inputs);
+                let seen = calls.get("required_check_calls")
+                    .and_then(Value::as_u64).unwrap_or(0) + 1;
+                calls.insert("required_check_calls".into(), json!(seen));
+                if seen >= script["at"].as_u64().unwrap_or(1) {
+                    let quota = script["quota"] == true;
+                    return Err(OrbitError::PrivateVcs(Box::new(orbit_common::PrivateVcsFailure {
+                        operation: operation.into(),
+                        class: orbit_common::PrivateVcsFailureClass::Other,
+                        message: if quota {
+                            "local core quota exhausted"
+                        } else {
+                            "policy permission denied"
+                        }.into(),
+                        read_throttle: quota.then(|| orbit_common::ProviderReadThrottle {
+                            local_core_hold: Some(orbit_common::GithubCoreQuotaHold {
+                                account: "test-account".into(),
+                                reset_epoch_seconds: 12345,
+                                fallback: None,
+                            }),
+                            ..Default::default()
+                        }),
+                    })));
+                }
+            }
             // A scripted branch-policy answer stands in for the provider's
             // rules and protection reads; the head-bound read stays real.
             if operation == "pr.required_checks"
