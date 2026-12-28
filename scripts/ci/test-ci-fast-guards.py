@@ -2262,9 +2262,17 @@ qa.main()
                     "while_let_as_generic_scrutinee": (reexec, f"while let Some(_) = opt as &Option<i32> {{ {name} = {ordinary}; break; }}"),
                     "match_as_dyn_generic_scrutinee": (reexec, f"match s as &dyn AsRef<str> {{ x if x.as_ref().is_empty() => {name} = {ordinary}, _ => {{}} }}"),
                     "for_as_generic_iterator": (reexec, f"for _ in v as &Vec<i32> {{ {name} = {ordinary}; }}"),
+                    "match_as_nested_generic_scrutinee": (reexec, f"match p as *const Vec<Option<u8>> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
+                    "match_as_const_generic_scrutinee": (reexec, f"match p as *const Array<{{ 1 }}> {{ x if x.is_null() => {name} = {ordinary}, _ => {{}} }}"),
                     "while_numeric_comparison": (reexec, f"while count > 0 {{ {name} = {ordinary}; }}"),
                     "comparison_block_operand_body": (reexec, f"if count > {{ limit }} {{ {name} = {ordinary}; }}"),
                     "turbofish_comparison_block_operand_body": (reexec, f"if a::<T> > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_if": (reexec, f"if x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_while": (reexec, f"while x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_comparisons_match": (reexec, f"match x as i32 == 0 && a < b && c > {{ limit }} {{ true => {name} = {ordinary}, _ => {{}} }}"),
+                    "cast_comparisons_let_chain": (reexec, f"if let Some(_) = opt && x as i32 == 0 && a < b && c > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "generic_cast_comparisons": (reexec, f"if p as *const Vec<u8> < q && b > {{ limit }} {{ {name} = {ordinary}; }}"),
+                    "cast_cross_statement": (reexec, f"if x as i32 == 0 && a < b {{ {name} = {ordinary}; }} let _ = c > {{ limit }};"),
                 }
                 for operator, label in (("+", "add"), ("-", "subtract"), ("/", "divide"),
                                         ("%", "remainder"), ("^", "xor")):
@@ -2302,6 +2310,8 @@ qa.main()
                     "comparison_block_operand": f"if count > {{ {name} = {ordinary}; limit }} {{}}",
                     "as_cast_less_than_block_operand": f"if x as i32 < {{ {name} = {ordinary}; limit }} {{}}",
                     "as_cast_greater_than_block_operand": f"if x as i32 > {{ {name} = {ordinary}; limit }} {{}}",
+                    "cast_cross_statement_operand": f"if x as i32 == 0 && a < b {{ let _ = 1; }} let _ = c > {{ {name} = {ordinary}; limit }};",
+                    "generic_cast_comparison_operand": f"if p as *const Vec<u8> < {{ {name} = {ordinary}; q }} {{}}",
                     "turbofish_comparison_block_operand": f"if a::<T> > {{ {name} = {ordinary}; limit }} {{}}",
                     "every_turbofish_match_arm": f"match None::<i32> {{ Some(_) => {name} = {ordinary}, None => {{ {name} = {ordinary}; }} }}",
                 }
