@@ -62,12 +62,15 @@ read only paths present in the returned metadata array (MCP may wrap it in
 `value`).
 
 Read `comments` (chronological, each with `by` and `at`) alongside the
-canonical description. A `task-pilot` receipt comment's `pilot` object is
-comment metadata, not an `orbit.task.show` field; it carries a one-line
-`assessment_artifact` path, and the default read carries the one-line summary
-as its `message`. Fetch its full audit with `orbit.task.artifact`
-action `get`, passing the task's `id` and that `path`, when you need its findings
-or post-deploy requirements.
+canonical description.
+
+A `task-pilot` receipt comment's `pilot` object is comment metadata, not an
+`orbit.task.show` field. It names the `assessment_artifact` path and its
+`assessment_sha256`; the default read moves the one-line `summary` into the
+comment's `message`. Fetch the full audit with `orbit.task.artifact` action
+`get`, passing the task's `id` and that `path`, when you need its findings or
+post-deploy requirements. `fields: ["comments"]` returns the stored receipt
+text and `pilot.summary`.
 
 Older receipts contain the assessment JSON inline. An orchestrator or operator refinement posted after the
 description supersedes a stale "Suggested direction"/"Suggested fix" section
