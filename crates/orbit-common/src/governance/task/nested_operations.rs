@@ -316,3 +316,18 @@ pub(super) const LOCKS_RELEASE: TaskOperation = TaskOperation {
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+/// Recovery for an artifact-get write-target field, or `None` when `field` is not one.
+///
+/// The names are the registry's write targets (`out`, `destination_path` and
+/// the rest). The text says the tool returns the artifact inline and names
+/// `orbit task artifact get <id> <path> --out <file>`.
+pub fn artifact_get_write_target_route(field: &str) -> Option<&'static str> {
+    ARTIFACT_GET.retired_fields.iter().find_map(|retired| {
+        if retired.name == field && retired.replacement == ARTIFACT_FILE_ROUTE {
+            Some(ARTIFACT_FILE_ROUTE)
+        } else {
+            None
+        }
+    })
+}

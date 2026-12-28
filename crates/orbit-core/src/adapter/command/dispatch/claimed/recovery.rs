@@ -105,7 +105,7 @@ pub(super) fn execute_review_read(
         )));
     }
     let leaf = recovering_leaf(runtime, run).map_err(|why| super::review::denied(&why))?;
-    owner::accept_task_fields(object, &["id", "path", "model"])?;
+    owner::accept_artifact_get_fields(object)?;
     require_claimed_task(object, binding)?;
     let spelled = object.get("path").and_then(Value::as_str);
     if tool != GET || spelled != Some(path) || !RECOVERY_REVIEW_READS.contains(&path) {
