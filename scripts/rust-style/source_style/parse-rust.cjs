@@ -34,8 +34,7 @@ function spans(tree, source) {
         } else if (type === "macro_definition" || splitMacroDefinition(node)) {
             macros.push([start, end]);
         } else if (type === "token_tree") {
-            const nested = nestedMacroDefinition(node);
-            if (nested) {
+            for (const nested of nestedMacroDefinition(node)) {
                 macros.push(nested);
             }
         }
@@ -63,9 +62,10 @@ function splitMacroDefinition(node) {
 
 function nestedMacroDefinition(node) {
     // Macro invocation bodies are token trees, so a macro_rules! nested in one
-    // has no macro_definition node. Recognize its direct token sequence while
+    // has no macro_definition node. Recognize each direct token sequence while
     // the outer visit still walks nested token trees recursively.
     const children = node.children;
+    const found = [];
     const next = (index) => {
         let cursor = index + 1;
         while (cursor < children.length &&
@@ -85,10 +85,11 @@ function nestedMacroDefinition(node) {
         if (children[bangIndex]?.type === "!" &&
             children[nameIndex]?.type === "identifier" &&
             children[bodyIndex]?.type === "token_tree") {
-            return [keyword.startIndex, children[bodyIndex].endIndex];
+            found.push([keyword.startIndex, children[bodyIndex].endIndex]);
+            index = bodyIndex;
         }
     }
-    return null;
+    return found;
 }
 
 async function main() {
