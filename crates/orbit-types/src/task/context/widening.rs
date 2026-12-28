@@ -8,10 +8,9 @@
 //! [`ContextFilesWidening`] naming the step that introduced the paths. Its note
 //! is the same record as JSON, for people and older binaries.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::task::{TaskDecision, TaskHistoryEntry};
 

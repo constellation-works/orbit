@@ -196,6 +196,9 @@ impl TaskPrForge for Forge {
     }
 }
 
+/// Turns the merged pull request the forge reports into another case.
+type ForgeChange = fn(&mut ForgeState);
+
 struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
     merged: Option<MergedPullRequest>,
@@ -801,7 +804,7 @@ fn requeued_failure_handoff_without_its_required_review_stays_open() {
 /// proof of its checks. Only a merge of the recorded head, with its required
 /// checks passed and no open decision, settles the task.
 fn requeued_failure_handoff_needs_its_head_and_checks_to_settle() {
-    let cases: [(&str, fn(&mut ForgeState), &str); 6] = [
+    let cases: [(&str, ForgeChange, &str); 6] = [
         (
             "failed",
             |state| {
