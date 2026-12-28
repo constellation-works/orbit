@@ -83,6 +83,17 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
                 "{tool} {field}"
             );
         }
+        for input in [
+            json!({"fields": null}),
+            json!({"fields": 123}),
+            json!({"fields": ""}),
+            json!({"fields": ["a", 1]}),
+            json!({"fields": 123, "field": "status"}),
+        ] {
+            let policy = TaskFieldsResultPolicy::for_call(tool, &input);
+            assert!(!policy.answers_bare_field(), "{tool} {input}");
+            assert_eq!(policy.bare_field_name(), None, "{tool} {input}");
+        }
     }
 
     let mut null_projection = json!({"field": null, "fields": null});
@@ -97,6 +108,14 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
     TaskFieldsResultPolicy::request_selected_fields("orbit.task.update", &mut malformed, &selected)
         .unwrap();
     assert_eq!(malformed, json!({"request_id": "r", "field": 123}));
+    let mut malformed_fields = json!({"fields": 123});
+    TaskFieldsResultPolicy::request_selected_fields(
+        "orbit.task.update",
+        &mut malformed_fields,
+        &selected,
+    )
+    .unwrap();
+    assert_eq!(malformed_fields, json!({"fields": 123}));
 
     for tool in ["orbit.task.add", "orbit.task.update"] {
         for field in [json!(null), json!(123), json!("")] {
@@ -177,6 +196,17 @@ fn a_write_never_silently_drops_a_selected_sidecar() {
         ("orbit.task.update", json!({"field": null})),
         ("orbit.task.update", json!({"field": 123})),
         ("orbit.task.update", json!({"field": ""})),
+        ("orbit.task.update", json!({"fields": null})),
+        ("orbit.task.update", json!({"fields": 123})),
+        (
+            "orbit.task.update",
+            json!({"fields": 123, "field": "status"}),
+        ),
+        ("orbit.task.show", json!({"field": 123})),
+        ("orbit.task.show", json!({"field": ""})),
+        ("orbit.task.show", json!({"fields": null})),
+        ("orbit.task.show", json!({"fields": 123})),
+        ("orbit.task.show", json!({"fields": 123, "field": "status"})),
         ("orbit.task.update", json!({})),
         ("orbit.task.list", json!({"field": "status"})),
         ("orbit.search", json!({"field": "status"})),
