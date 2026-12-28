@@ -106,6 +106,12 @@ impl PluginFileGuard for InstalledFileGuard {
     }
 }
 
+/// Canonicalize `path`, keeping it as written when resolution fails so
+/// callers still inspect or report missing, dangling, or unreadable entries.
+fn resolve_or_keep(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// The programs `plugin` runs that are not files of its own folder.
 fn outside_programs(plugin: &LoadedPlugin, programs: &PluginProgramGrants) -> BTreeSet<PathBuf> {
     programs
@@ -114,8 +120,47 @@ fn outside_programs(plugin: &LoadedPlugin, programs: &PluginProgramGrants) -> BT
         .chain([&plugin.backend_command])
         .filter(|path| !path.starts_with(&plugin.root))
         // A backend command may be a link; its content is what runs.
-        .filter_map(|path| path.canonicalize().ok())
+        // Keep unreadable paths so the doctor reports them instead of dropping them.
+        .map(|path| resolve_or_keep(path))
         .collect()
+}
+
+/// Whether every outside reference to `path` is a followed program whose
+/// consented symlink now resolves to a different readable regular file.
+///
+/// An auto-updated CLI routinely moves its symlink to a new version and removes
+/// the old executable before the plugin runs again; the next call refreshes the
+/// witness, and `orbit plugin doctor` validates the symlink target directly.
+fn is_superseded_followed_program(
+    path: &Path,
+    plugin: &LoadedPlugin,
+    programs: &PluginProgramGrants,
+) -> bool {
+    if !plugin.backend_command.starts_with(&plugin.root)
+        && resolve_or_keep(&plugin.backend_command) == path
+    {
+        return false;
+    }
+    let mut matched = false;
+    for (program, recorded) in &programs.programs {
+        if recorded.starts_with(&plugin.root) || resolve_or_keep(recorded) != path {
+            continue;
+        }
+        matched = true;
+        let Some(link) = programs.followed_programs.get(program) else {
+            return false;
+        };
+        if !std::fs::symlink_metadata(link).is_ok_and(|meta| meta.is_symlink()) {
+            return false;
+        }
+        let Ok(current) = link.canonicalize() else {
+            return false;
+        };
+        if current == path || plugin_program_digest(&current).is_err() {
+            return false;
+        }
+    }
+    matched
 }
 
 /// Compare an enabled row's folder with the digest it was granted with.
@@ -227,6 +272,7 @@ pub fn plugin_content_findings(
                      program; the plugin keeps running it. Run `orbit plugin enable {name}` to \
                      record one"
                 )),
+                (Err(_), _) if is_superseded_followed_program(&path, plugin, programs) => None,
                 (Err(error), _) => Some(format!(
                     "plugin '{name}' runs {shown}, which Orbit cannot read to compare with its \
                      grant: {error}"

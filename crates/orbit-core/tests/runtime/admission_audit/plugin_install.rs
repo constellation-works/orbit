@@ -661,3 +661,278 @@ fn an_upgrade_that_asks_for_more_stops_a_plugin_that_had_no_grants() {
     assert_eq!(upgraded.summary.status, PluginStatus::Disabled);
     assert!(!upgraded.code_change.expect("the files changed").granted);
 }
+
+/// Deleting or dangling a granted external `requires.programs` binary must be
+/// reported by `plugin_content_findings`, `plugin_file_doctor`, and the
+/// `plugin-files` doctor probe rather than silently dropped from
+/// `outside_programs`.
+#[cfg(unix)]
+#[test]
+fn doctor_reports_deleted_and_dangling_external_plugin_programs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let test = "doctor_reports_deleted_and_dangling_external_plugin_programs";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let ext_dir = fixture.sources.join("ext-bin");
+    std::fs::create_dir_all(&ext_dir).expect("create external program dir");
+    let ext = ext_dir.join("helper");
+    std::fs::write(&ext, "#!/bin/sh\nexit 0\n").expect("write external program");
+    std::fs::set_permissions(&ext, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod external program");
+    let ext = ext.canonicalize().expect("canonical external program");
+    let ext_shown = ext.display().to_string();
+
+    let programs_yaml = format!("[\"{ext_shown}\"]");
+    let mut spec = PluginSpecFixture::new("demo-ext", "demo");
+    spec.requires_programs = Some(&programs_yaml);
+    let source = fixture.write_plugin(spec);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions {
+            enable: true,
+            ..PluginAddOptions::default()
+        },
+    )
+    .expect("install and enable plugin");
+    assert_eq!(installed.status, PluginStatus::Active);
+
+    let probe = orbit_core::app::doctor::doctor_report_probes()
+        .find(|probe| probe.name == "plugin-files")
+        .expect("plugin-files doctor probe");
+    let assert_unreadable_reported = |label: &str| {
+        let reopened = fixture.reopen();
+        let host = reopened.host();
+        let load = host.plugin_load();
+        let row = load
+            .installed
+            .iter()
+            .find(|row| row.name == "demo")
+            .expect("installed demo row");
+        let loaded = load
+            .registered
+            .iter()
+            .find(|entry| entry.name == "demo")
+            .and_then(|entry| entry.loaded.as_deref())
+            .expect("demo still loads");
+        let programs = orbit_core::runtime::plugin::grants::recorded_program_grants(
+            &fixture.global_root,
+            "demo",
+        );
+
+        let findings = orbit_core::runtime::plugin::content::plugin_content_findings(
+            &fixture.global_root,
+            row,
+            loaded,
+            &programs,
+        );
+        assert_eq!(findings.len(), 1, "{label}: {findings:?}");
+        assert!(
+            findings[0].contains("demo")
+                && findings[0].contains(&ext_shown)
+                && findings[0].contains("cannot read to compare with its grant"),
+            "{label}: unexpected finding: {}",
+            findings[0]
+        );
+
+        let checks = probe.run(
+            &reopened,
+            &orbit_common::Env::capture(),
+            false,
+            &crate::attention_host_health::NoHost,
+        );
+        assert_eq!(checks.len(), 1, "{label}: {checks:?}");
+        assert_eq!(
+            checks[0].status,
+            orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
+            "{label}: expected warning, got {:?}",
+            checks[0]
+        );
+        assert!(
+            checks[0].message.contains("demo")
+                && checks[0].message.contains(&ext_shown)
+                && checks[0]
+                    .message
+                    .contains("cannot read to compare with its grant"),
+            "{label}: unexpected probe message: {}",
+            checks[0].message
+        );
+
+        let consent = orbit_core::runtime::plugin::content::PluginContentConsent::granting(
+            "sha256:test".to_string(),
+            loaded,
+            &programs,
+        );
+        assert!(consent.files.is_some(), "{label}: files consent recorded");
+        assert!(
+            !consent.program_digests.contains_key(&ext),
+            "{label}: unreadable program must not record a digest: {:?}",
+            consent.program_digests
+        );
+    };
+
+    // Baseline: readable external program matches its grant.
+    let baseline = fixture.reopen();
+    let baseline_checks = probe.run(
+        &baseline,
+        &orbit_common::Env::capture(),
+        false,
+        &crate::attention_host_health::NoHost,
+    );
+    assert_eq!(
+        baseline_checks[0].status,
+        orbit_core::app::doctor::WorkspaceDoctorStatus::Ok
+    );
+
+    // Deleting the granted external program must be reported.
+    std::fs::remove_file(&ext).expect("delete external program");
+    assert_unreadable_reported("deleted");
+
+    // Replacing it with a dangling symlink must also be reported.
+    std::os::unix::fs::symlink(ext_dir.join("missing-target"), &ext)
+        .expect("create dangling symlink");
+    assert_unreadable_reported("dangling symlink");
+}
+
+/// A followed external program whose symlink moved to a new readable target
+/// before the witness refreshed must not report the retired target as missing,
+/// while a broken, removed, non-symlink, or unreadable link must still report.
+#[cfg(unix)]
+#[test]
+fn doctor_skips_superseded_followed_external_plugin_program() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let test = "doctor_skips_superseded_followed_external_plugin_program";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let ext_dir = fixture.sources.join("ext-follow");
+    std::fs::create_dir_all(&ext_dir).expect("create external program dir");
+    let first = ext_dir.join("first");
+    let second = ext_dir.join("second");
+    let link = ext_dir.join("followprog");
+    for path in [&first, &second] {
+        std::fs::write(path, "#!/bin/sh\nexit 0\n").expect("write external program");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod external program");
+    }
+    let first = first.canonicalize().expect("canonical first");
+    let second = second.canonicalize().expect("canonical second");
+    std::os::unix::fs::symlink(&first, &link).expect("initial symlink");
+
+    let programs_yaml = format!("[\"{}\"]", first.display());
+    let mut spec = PluginSpecFixture::new("demo-follow", "demo");
+    spec.requires_programs = Some(&programs_yaml);
+    let source = fixture.write_plugin(spec);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions {
+            enable: true,
+            ..PluginAddOptions::default()
+        },
+    )
+    .expect("install and enable plugin");
+    assert_eq!(installed.status, PluginStatus::Active);
+
+    let reopened = fixture.reopen();
+    let load = reopened.host().plugin_load();
+    let row = load
+        .installed
+        .iter()
+        .find(|row| row.name == "demo")
+        .expect("installed demo row");
+    let loaded = load
+        .registered
+        .iter()
+        .find(|entry| entry.name == "demo")
+        .and_then(|entry| entry.loaded.as_deref())
+        .expect("demo still loads");
+    let mut programs =
+        orbit_core::runtime::plugin::grants::recorded_program_grants(&fixture.global_root, "demo");
+    let program_key = programs
+        .programs
+        .keys()
+        .next()
+        .cloned()
+        .expect("recorded program key");
+    programs.followed_programs.insert(program_key, link.clone());
+
+    // Move symlink to `second` and remove `first`: no false warning on `first`.
+    std::fs::remove_file(&link).expect("remove initial symlink");
+    std::os::unix::fs::symlink(&second, &link).expect("updated symlink");
+    std::fs::remove_file(&first).expect("remove retired target");
+    let findings = orbit_core::runtime::plugin::content::plugin_content_findings(
+        &fixture.global_root,
+        row,
+        loaded,
+        &programs,
+    );
+    assert!(
+        findings.is_empty(),
+        "expected no finding for superseded followed target: {findings:?}"
+    );
+
+    // A dangling followed symlink must still be reported.
+    std::fs::remove_file(&link).expect("remove updated symlink");
+    std::os::unix::fs::symlink(ext_dir.join("missing"), &link).expect("dangling symlink");
+    let findings = orbit_core::runtime::plugin::content::plugin_content_findings(
+        &fixture.global_root,
+        row,
+        loaded,
+        &programs,
+    );
+    assert_eq!(findings.len(), 1, "expected dangling finding: {findings:?}");
+    assert!(
+        findings[0].contains(&first.display().to_string())
+            && findings[0].contains("cannot read to compare with its grant"),
+        "unexpected dangling finding: {}",
+        findings[0]
+    );
+
+    // A regular file replacing the followed symlink must still be reported.
+    std::fs::remove_file(&link).expect("remove dangling symlink");
+    std::fs::write(&link, "#!/bin/sh\nexit 0\n").expect("write regular file at link");
+    let findings = orbit_core::runtime::plugin::content::plugin_content_findings(
+        &fixture.global_root,
+        row,
+        loaded,
+        &programs,
+    );
+    assert_eq!(
+        findings.len(),
+        1,
+        "expected non-symlink finding: {findings:?}"
+    );
+    assert!(
+        findings[0].contains(&first.display().to_string())
+            && findings[0].contains("cannot read to compare with its grant"),
+        "unexpected non-symlink finding: {}",
+        findings[0]
+    );
+
+    // A followed symlink pointing to a non-regular target (directory) must still be reported.
+    std::fs::remove_file(&link).expect("remove regular file");
+    std::os::unix::fs::symlink(&ext_dir, &link).expect("symlink to directory");
+    let findings = orbit_core::runtime::plugin::content::plugin_content_findings(
+        &fixture.global_root,
+        row,
+        loaded,
+        &programs,
+    );
+    assert_eq!(
+        findings.len(),
+        1,
+        "expected unreadable-target finding: {findings:?}"
+    );
+    assert!(
+        findings[0].contains(&first.display().to_string())
+            && findings[0].contains("cannot read to compare with its grant"),
+        "unexpected unreadable-target finding: {}",
+        findings[0]
+    );
+}
