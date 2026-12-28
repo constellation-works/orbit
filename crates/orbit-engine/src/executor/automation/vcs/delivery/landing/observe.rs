@@ -22,6 +22,14 @@ use crate::executor::automation::vcs::worktree::{
     commit_at, is_contained_in, names_commit, refresh_from_origin,
 };
 
+/// What the forge's answer says about an earlier recorded delivery.
+enum EarlierDelivery {
+    MergedHere,
+    /// Positively open, closed without a merge, or merged into another branch.
+    NotMergedHere,
+    Unread(&'static str),
+}
+
 /// Observe the candidate, recording a durable stop when it cannot be confirmed.
 ///
 /// A rewritten candidate, an unreachable base or a landing branch that no
@@ -229,14 +237,6 @@ pub(super) fn pin_for(candidate: &HandoffCandidate) -> DeliveryPin {
         &candidate.base_branch,
         &candidate.candidate.commit,
     )
-}
-
-/// What the forge's answer says about an earlier recorded delivery.
-enum EarlierDelivery {
-    MergedHere,
-    /// Positively open, closed without a merge, or merged into another branch.
-    NotMergedHere,
-    Unread(&'static str),
 }
 
 fn earlier_delivery(
