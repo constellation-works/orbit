@@ -3,7 +3,7 @@ title: Auto-concurrency — Design
 type: design
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-12-22
+updated_date: 2026-12-28
 last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency
@@ -532,9 +532,10 @@ For each minute `m` since admission, the profile holds:
 
 CPU uses the mean and memory uses a tail estimate because the costs
 differ. Too much CPU only slows everyone down. Too much memory kills a
-process. The memory mean and spread give a normal-model estimate of summed
-memory, floored by the maximum survival-weighted profile p90
-(§4.1), rather than adding percentiles.
+process. The memory mean and spread give a calibrated tail estimate of summed
+memory: the mean plus an empirical multiplier of 2.6 standard deviations,
+floored by the largest survival-weighted profile p90, with flat memory added
+afterward and no p90-sum ceiling (§4.1), rather than adding percentiles.
 
 `alive` gives the duration distribution. The candidate's **horizon** `H` is
 the minute at which `alive` falls below 0.1, the 90th-percentile duration,
@@ -664,9 +665,10 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   it was written, and is priced like a running delivery of that age, so a
   reservation a pass keeps does not restart at minute 0. A task holds one
   reservation (§5.2).
-- **Memory sums use a calibrated tail estimate.** The estimate for profiled
-  deliveries and reservations is floored by their largest survival-weighted
-  profile p90 (§4.1).
+- **Memory sums use a calibrated tail estimate.** Profiled deliveries and
+  reservations use their mean plus an empirical multiplier of 2.6 standard
+  deviations, floored by their largest survival-weighted profile p90, with
+  no p90-sum ceiling. Flat memory is added afterward (§4.1).
 
 Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
@@ -987,10 +989,10 @@ every `t` in `0 … H_c`:
 
 ```
 F_cpu(t) + P_c.cpu(t) · alive_c(t) ≤ admit_cpu_percent    × host cores
-F_mem(t) with P_c added under §4.1's bounded estimate ≤ 75%    × host memory
+F_mem(t) with P_c added under §4.1's calibrated tail estimate ≤ 75%    × host memory
 ```
 
-The candidate joins §4.1's bounded estimate as one more delivery with
+The candidate joins §4.1's calibrated tail estimate as one more delivery with
 `s_c = alive_c(t)`; alone, it is `P_c.mem(t) · alive_c(t)`.
 
 When a candidate is admitted, its profile is added to `F` before the next
@@ -1109,8 +1111,10 @@ over `Tx::admission_load()`:
   deleted when the next lock is taken. A pending pull holds the alternatives
   in its final admissible set under one `pending:<request_id>` key. Its CPU
   contribution is the maximum at each minute across those alternatives, and
-  its memory the worst combination of one alternative per pending request in
-  §4.1's estimate, recalculated when fitting a candidate:
+  its memory the worst combination of one alternative per pending request under
+  §4.1's calibrated tail estimate (empirical multiplier 2.6, floored at the
+  largest survival-weighted profile p90, flat memory added afterward, no
+  p90-sum ceiling), recalculated when fitting a candidate:
   exactly one task can be granted. This covers different CPU and memory
   peaks without assuming one profile dominates both.
 - **One reservation per task.** Writing a decision's reservations replaces
@@ -1541,16 +1545,17 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
 - **Averaging blurs spikes.** Tasks of one class and complexity differ in
   length, so the validation build lands at different minutes. A per-minute average of
   misaligned spikes is a lower, wider hump. The forecast then underestimates
-  peaks and overestimates how long moderate load lasts. The bounded memory
-  estimate and throttle backstop absorb part of this. Profiles aligned
+  peaks and overestimates how long moderate load lasts. The calibrated memory
+  tail estimate and throttle backstop absorb part of this. Profiles aligned
   to pipeline steps instead of minutes would fix it
   ([3_vision.md §1](./3_vision.md#1-open-questions), question 1). The
   profiles report in step 2 shows how bad it is before anything enforces.
-- **Summed memory assumes independence.** The normal-model estimate in §4.1
-  assumes deliveries' memory is independent. Deliveries that peak together, such as
-  validation builds started in the same minute, can exceed it; the floor at
-  the largest survival-weighted profile p90 and the throttle backstop bound
-  the miss.
+- **Summed memory assumes independence.** The calibrated tail estimate in §4.1
+  (mean plus an empirical multiplier of 2.6 standard deviations, flat memory
+  added afterward, no p90-sum ceiling) assumes deliveries' memory is
+  independent. Deliveries that peak together, such as validation builds started
+  in the same minute, can exceed it; the floor at the largest survival-weighted
+  profile p90 and the throttle backstop limit the miss.
 - **Labels are coarse.** Complexity is set at filing or by the task pilot,
   and is sometimes wrong. A code change filed without its real size, or a
   task that writes code while tagged `no-diff-expected`, carries the wrong
