@@ -256,6 +256,28 @@ grep -Fq "Max cache size $default_size" "$TMP/status-default.log" || fail "statu
   assert_status_env
 )
 
+# A stable source alias must not change the endpoint used by status. The
+# override is under the checkout even when this suite's scratch is elsewhere.
+(
+  ln -s "$ROOT" "$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_STABLE_SRC="$TMP/stable-source"
+  export ORBIT_COMPILER_CACHE_SERVER_UDS="$ROOT/cache-override.sock"
+  unset SCCACHE_SERVER_UDS SCCACHE_SERVER_PORT
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$ORBIT_COMPILER_CACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve the socket override under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias.log"
+  assert_status_env
+  export SCCACHE_SERVER_UDS="$ROOT/explicit.sock"
+  "$WRAPPER" "$TMP/bin/rustc" --crate-name alias_explicit_socket
+  cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+  grep -Fxq "SCCACHE_SERVER_UDS=$SCCACHE_SERVER_UDS" "$wrapper_env" \
+    || fail "wrapper must preserve an explicit socket under a stable alias"
+  "$ROOT/scripts/build/compiler-cache.sh" status >"$TMP/status-alias-explicit.log"
+  assert_status_env
+)
+
 # Installer failures must reject a local archive before extraction, preserve an
 # existing binary, and remove temporary downloads. No network or host install.
 (
