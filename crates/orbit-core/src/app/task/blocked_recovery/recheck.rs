@@ -83,11 +83,12 @@ pub struct BlockedRecheckSettlement {
 
 /// Settle every blocked task whose block cleared by itself, without an
 /// agent. Stands down off the coordination owner, like every task write.
+#[cfg(feature = "test-support")]
 pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
     Ok(recheck_blocked_tasks_with_rows(rt)?.0)
 }
 
-/// [`recheck_blocked_tasks`] returning the blocked rows it read when no task
+/// `recheck_blocked_tasks` returning the blocked rows it read when no task
 /// settled, so a caller that also inspects blocked episodes reuses them
 /// without reading again.
 pub(super) fn recheck_blocked_tasks_with_rows(
