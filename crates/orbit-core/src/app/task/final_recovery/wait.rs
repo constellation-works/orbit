@@ -272,12 +272,9 @@ impl RecoveryWaitInventory for Run {
         deadline: Option<Instant>,
     ) -> Result<Vec<(String, RecoveryWait)>, OrbitError> {
         let mut waits = Vec::new();
-        for task in task::observe_open_task_metadata(self.stored())? {
+        for task in task::observe_backlog_metadata(self.stored())? {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 break;
-            }
-            if task.status != TaskStatus::Backlog {
-                continue;
             }
             match task::observe_listed_task_row(self.stored(), &task.id) {
                 Ok(Some(row)) => {

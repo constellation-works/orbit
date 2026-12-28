@@ -19,6 +19,11 @@ pub struct JobRunQuery {
     /// Applied before ordering and limiting; pair it with `job_id` so the
     /// scan stays inside one job's history.
     pub trigger_routine: Option<String>,
+    /// Look only among this many newest runs of `job_id`, by creation time,
+    /// whatever the other filters keep of them. It bounds a filter no index
+    /// serves, such as `trigger_routine`, on a job with a long history.
+    /// Ignored without `job_id`.
+    pub among_newest_of_job: Option<usize>,
     pub state: Option<JobRunState>,
     /// Match any listed state before ordering and limiting. Empty means
     /// unrestricted; other state predicates are intersected with this set.
@@ -59,6 +64,7 @@ impl Default for JobRunQuery {
             task_id: None,
             taskless_only: false,
             trigger_routine: None,
+            among_newest_of_job: None,
             state: None,
             states: Vec::new(),
             terminal_only: false,

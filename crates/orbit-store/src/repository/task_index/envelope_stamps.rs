@@ -12,9 +12,11 @@
 
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::{is_lock_busy_sqlite_error, sqlite_store_error};
-use rusqlite::{Connection, TransactionBehavior, params};
+use orbit_types::task::TaskStatus;
+use rusqlite::{Connection, TransactionBehavior, params, params_from_iter};
 use std::collections::HashMap;
 
+use super::listing::indexed_status_sql;
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;
 use crate::contract::EnvelopeStampRecord;
@@ -41,6 +43,45 @@ impl TaskRegistryStore {
             .map_err(sqlite_store_error)?;
         let rows = stmt
             .query_map([&partition_id], |row| {
+                Ok(EnvelopeStampRecord {
+                    task_id: row.get(0)?,
+                    stamp: row.get(1)?,
+                    fingerprint: row.get(2)?,
+                })
+            })
+            .map_err(sqlite_store_error)?;
+        rows.map(|row| {
+            row.map(|record| (record.task_id.clone(), record))
+                .map_err(sqlite_store_error)
+        })
+        .collect()
+    }
+
+    /// [`Self::envelope_stamps_for_workspace`] for the tasks the index holds
+    /// under one of `statuses`. The join order is fixed so the status index
+    /// drives it and no other task's stamp is read.
+    pub(crate) fn envelope_stamps_for_statuses(
+        &self,
+        partition_id: &str,
+        statuses: &[TaskStatus],
+    ) -> Result<HashMap<String, EnvelopeStampRecord>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        if self.db.ledger_version() == 0 && !has_envelope_stamps(&conn)? {
+            return Ok(HashMap::new());
+        }
+        let (status_predicate, values) = indexed_status_sql(&partition_id, statuses);
+        let mut stmt = conn
+            .prepare_cached(&format!(
+                "SELECT s.task_id, s.stamp, s.fingerprint
+                 FROM task_bundle_index i
+                 CROSS JOIN task_envelope_stamps s
+                   ON s.task_id = i.task_id AND +s.workspace_id = i.workspace_id
+                 WHERE i.workspace_id = ?{status_predicate}"
+            ))
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(params_from_iter(values.iter()), |row| {
                 Ok(EnvelopeStampRecord {
                     task_id: row.get(0)?,
                     stamp: row.get(1)?,

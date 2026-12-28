@@ -41,6 +41,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
+use orbit_store::contract::TaskRow;
 use orbit_types::task::{RecordedFinalRecovery, Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     MAX_TRANSIENT_INFRA_REQUEUES, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT,
@@ -267,9 +268,37 @@ fn transient_infrastructure_clear_for(rt: &Stored, class: TransientInfrastructur
 pub fn requeue_cleared_transient_infra_blocks(
     rt: &Run,
 ) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
+    requeue_scanned_transient_infra_blocks(rt, transient_infra_blocked_tasks(rt)?)
+}
+
+/// [`requeue_cleared_transient_infra_blocks`] over blocked `rows` the pass
+/// already read. Only a task whose history records a transient-infrastructure
+/// block is read again.
+pub(crate) fn requeue_cleared_transient_infra_blocks_among(
+    rt: &Run,
+    rows: &[TaskRow],
+) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
+    let mut scanned = Vec::new();
+    for row in rows {
+        if row
+            .history
+            .iter()
+            .any(|entry| TransientInfraBlock::from_entry(entry).is_some())
+            && let Some(block) = transient_infra_block_of(rt, &row.task.id)?
+        {
+            scanned.push(block);
+        }
+    }
+    requeue_scanned_transient_infra_blocks(rt, scanned)
+}
+
+fn requeue_scanned_transient_infra_blocks(
+    rt: &Run,
+    blocks: Vec<TransientInfraBlockedTask>,
+) -> Result<Vec<TransientInfraBlockedTask>, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let mut requeued = Vec::new();
-    for scanned in transient_infra_blocked_tasks(rt)? {
+    for scanned in blocks {
         if !scanned.cleared || scanned.exhausted || scanned.held.is_some() {
             continue;
         }

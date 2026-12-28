@@ -449,7 +449,7 @@ fn child_dispatch_token(
 }
 
 fn blocked_candidates(runtime: &Stored) -> Result<TaskCandidates, AutomationError> {
-    let candidates = task::task_candidates(
+    let candidates = task::open_task_candidates(
         runtime,
         &orbit_store::contract::TaskListFilter {
             statuses: Some(vec![TaskStatus::Blocked]),

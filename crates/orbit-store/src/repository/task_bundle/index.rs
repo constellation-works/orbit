@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::envelope_cache::{self, EnvelopeCache, EnvelopeStamp};
 use super::repair_gate::{RepairEvidence, RepairGate, RepairTicket, TaskRepairTicket};
 use super::{TaskBundleStoreV2, TaskBundleV2, parallel_chunks};
-use crate::contract::{EnvelopeStampRecord, sort_task_created_desc_id_asc};
+use crate::contract::{EnvelopeStampRecord, TaskListFilter, sort_task_created_desc_id_asc};
 use crate::driver::file::task_bundle::bundle_writer_holds;
 use crate::repository::task_index::{
     TaskIndexFilter, TaskIndexProofRow, TaskIndexSnapshot, TaskRegistryStore,
@@ -56,6 +56,33 @@ const MAX_STAMP_THREADS: usize = 4;
 /// workspace scan. Stays well under SQLite's variable limit (999) and switches
 /// to a single bulk rebuild when most of a workspace is stale.
 const MAX_TOLERATED_INDEX_EXCLUSIONS: usize = 256;
+
+/// Which tasks a freshness scan compares with their envelopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexScope {
+    /// Every registered task.
+    Registered,
+    /// The tasks the index holds under a non-terminal status, so the scan
+    /// costs nothing per finished task. It serves only a selection of
+    /// non-terminal statuses, and cannot see a task the index lacks or still
+    /// calls finished after its file was reopened: a commit whose index write
+    /// failed leaves one. The next scan of [`Self::Registered`] repairs it.
+    Open,
+}
+
+impl IndexScope {
+    /// [`Self::Open`] when `filter` selects non-terminal statuses only.
+    pub(crate) fn narrowest(filter: &TaskListFilter) -> Self {
+        match &filter.statuses {
+            Some(statuses)
+                if !statuses.is_empty() && statuses.iter().all(|status| !status.is_terminal()) =>
+            {
+                Self::Open
+            }
+            _ => Self::Registered,
+        }
+    }
+}
 
 /// What an accepted freshness scan leaves the selection to handle.
 pub(crate) struct IndexUsable {
@@ -151,8 +178,9 @@ impl<'a> TaskIndexSelector<'a> {
 
     pub(crate) fn validate_index_tolerating_stale(
         &self,
+        scope: IndexScope,
     ) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(true, true)
+        self.validate_index_scan(scope, true, true)
     }
 
     pub(crate) fn read_and_repair_stale_task_envelope(
@@ -236,7 +264,7 @@ impl<'a> TaskIndexSelector<'a> {
     }
 
     pub(crate) fn validate_index_with_snapshot(&self) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(true, false)
+        self.validate_index_scan(IndexScope::Registered, true, false)
     }
 
     pub(crate) fn validate_index_with_proofs(
@@ -244,12 +272,15 @@ impl<'a> TaskIndexSelector<'a> {
         persist_proofs: bool,
     ) -> Result<Option<Vec<String>>, OrbitError> {
         Ok(self
-            .validate_index_scan(persist_proofs, false)?
+            .validate_index_scan(IndexScope::Registered, persist_proofs, false)?
             .map(|usable| usable.unsettled))
     }
 
-    pub(crate) fn observe_index_tolerating_stale(&self) -> Result<Option<IndexUsable>, OrbitError> {
-        self.validate_index_scan(false, true)
+    pub(crate) fn observe_index_tolerating_stale(
+        &self,
+        scope: IndexScope,
+    ) -> Result<Option<IndexUsable>, OrbitError> {
+        self.validate_index_scan(scope, false, true)
     }
 
     pub(crate) fn bundle_writer_holds(&self, task_id: &str) -> bool {
@@ -357,6 +388,7 @@ impl<'a> TaskIndexSelector<'a> {
 
     fn validate_index_scan(
         &self,
+        scope: IndexScope,
         persist_proofs: bool,
         tolerate_stale: bool,
     ) -> Result<Option<IndexUsable>, OrbitError> {
@@ -369,7 +401,7 @@ impl<'a> TaskIndexSelector<'a> {
         hold_step(INDEX_FRESHNESS_STEP, || {
             let mut awaited = None;
             for _ in 0..INDEX_FRESHNESS_ATTEMPTS {
-                match self.validate_index_once(persist_proofs, tolerate_stale)? {
+                match self.validate_index_once(scope, persist_proofs, tolerate_stale)? {
                     IndexFreshness::Usable {
                         snapshot,
                         unsettled,
@@ -448,13 +480,23 @@ impl<'a> TaskIndexSelector<'a> {
 
     fn validate_index_once(
         &self,
+        scope: IndexScope,
         persist_proofs: bool,
         tolerate_stale: bool,
     ) -> Result<IndexFreshness, OrbitError> {
-        let snapshot = hold_step(INDEX_SNAPSHOT_STEP, || {
-            self.registry.task_index_snapshot(self.workspace_id)
+        let snapshot = hold_step(INDEX_SNAPSHOT_STEP, || match scope {
+            IndexScope::Registered => self
+                .registry
+                .task_index_snapshot(self.workspace_id)
+                .map(Some),
+            IndexScope::Open => Ok(self
+                .registry
+                .open_task_index_snapshot(self.workspace_id)?
+                .map(Arc::new)),
         })?;
-        let registered = &snapshot.registered;
+        let Some(snapshot) = snapshot else {
+            return Ok(IndexFreshness::Incomplete);
+        };
         orbit_common::tracing::debug!(
             target: "orbit.store.task_query",
             workspace_id = %self.workspace_id,
@@ -464,7 +506,10 @@ impl<'a> TaskIndexSelector<'a> {
         let Some(rows) = &snapshot.rows else {
             return Ok(IndexFreshness::Incomplete);
         };
-        self.envelope_cache.retain_registered(registered);
+        // The open rows cannot name every registration, so they evict nothing.
+        if scope == IndexScope::Registered {
+            self.envelope_cache.retain_registered(&snapshot.registered);
+        }
 
         let mut unsettled = Vec::new();
         let mut stale = Vec::new();
