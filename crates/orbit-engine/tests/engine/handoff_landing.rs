@@ -5859,7 +5859,13 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
         });
         let (result, _waits) = land_poll(&forge, 10, 5);
         result.expect_err("a check that stays pending ends the wait");
-        let checks = evidence_of(&forge)["observation"]["checks"].clone();
+        forge.assert_sent("pr.required_checks", 1, label);
+        let observation = evidence_of(&forge)["observation"].clone();
+        assert_eq!(
+            observation["required_checks"]["reused"], true,
+            "{label}: {observation}"
+        );
+        let checks = &observation["checks"];
         assert_eq!(
             check_names(&checks["required"]),
             vec![
@@ -5868,6 +5874,54 @@ fn optional_check_failure_is_consistent_across_event_orders_and_preserves_gating
             ],
             "{label}: {checks}"
         );
+    }
+
+    // Two apps report a check under one name, and only the first is required.
+    // The required-checks read says which is which, also where the status read
+    // names no app: the required one passed, so the landing goes on and the
+    // other's failure is recorded as optional.
+    for (label, apps_reported) in [
+        ("same_name_from_an_optional_app", true),
+        ("same_name_with_apps_only_in_the_required_read", false),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(false, false);
+        let done = ("COMPLETED", "SUCCESS", true);
+        let mut policy = formation_policy(&head, done, done, ("COMPLETED", "FAILURE"));
+        let commit = &mut policy["pull_request"]["commits"]["nodes"][0]["commit"];
+        commit["statusCheckRollup"]["contexts"]["nodes"] = json!([
+            check_node("Test", Some(1), true, "SUCCESS"),
+            check_node("Test", Some(2), false, "FAILURE"),
+        ]);
+        let reported = |app: u64, conclusion: &str| {
+            let mut row = check_run("Test", "CI", "COMPLETED", conclusion);
+            if apps_reported {
+                row["checkSuite"] = json!({"app": {"databaseId": app}});
+            }
+            row
+        };
+        forge.with_state(|s| {
+            s.observations = VecDeque::from([json!({
+                "mergeStateStatus": "UNSTABLE",
+                "statusCheckRollup": [reported(1, "SUCCESS"), reported(2, "FAILURE")],
+            })]);
+            s.policies = VecDeque::from([policy]);
+            s.rest_policy = Some(json!({
+                "effective_rules": [],
+                "classic_protection": {
+                    "required_status_checks": {"checks": [{"context": "Test", "app_id": 1}]}
+                }
+            }));
+        });
+        let (result, _waits) = land_poll(&forge, 30, 5);
+        let landed = result.unwrap_or_else(|e| panic!("{label}: must merge: {e}"));
+        let checks = &landed["evidence"]["checks"];
+        for (category, app, state) in [("required", 1, "Passed"), ("optional", 2, "Failed")] {
+            let entries = checks[category]["items"].as_array().expect("entries");
+            assert_eq!(entries.len(), 1, "{label} {category}: {checks}");
+            assert_eq!(entries[0]["app_id"], app, "{label} {category}: {checks}");
+            assert_eq!(entries[0]["state"], state, "{label} {category}: {checks}");
+        }
+        forge.assert_sent("pr.merge", 1, label);
     }
 
     // 4. Still-failing required check beside an optional failure: preserves the

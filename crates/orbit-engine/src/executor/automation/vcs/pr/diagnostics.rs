@@ -99,6 +99,7 @@ pub(in crate::executor::automation::vcs) fn check_category_entry(check: &StatusC
     json!({
         "name": optional_category(check.name.as_deref()),
         "workflow": optional_category(check.workflow_name.as_deref()),
+        "app_id": check.app_id,
         "state": state,
         "owed_state": owed_state,
     })

@@ -50,9 +50,11 @@ impl ObservedCheckPolicy {
                 required_checks,
                 configured,
             } => {
-                if check.name.as_deref().is_some_and(|name| {
-                    required_checks.requires(check.workflow_name.as_deref(), name)
-                }) {
+                if required_checks
+                    .checks
+                    .iter()
+                    .any(|required| answers_required(check, required))
+                {
                     return true;
                 }
                 configured.iter().any(|gate| {
@@ -237,12 +239,12 @@ impl ObservedCheckPolicy {
                             .any(|ctx| ctx.proves(gate) && same_rollup_entry(ctx, check)))
             });
             if !reported {
-                required_entries.push(missing_check_entry(&gate.context));
+                required_entries.push(missing_check_entry(&gate.context, gate.app_id));
             }
         }
         for owed_name in owed {
             if !observed.iter().any(|check| check.matches_name(owed_name)) {
-                review_owed_entries.push(missing_check_entry(owed_name));
+                review_owed_entries.push(missing_check_entry(owed_name, None));
             }
         }
         json!({
@@ -255,10 +257,11 @@ impl ObservedCheckPolicy {
     }
 }
 
-fn missing_check_entry(name: &str) -> Value {
+fn missing_check_entry(name: &str, app_id: Option<u64>) -> Value {
     json!({
         "name": diagnostics::category_text(name),
         "workflow": {"state": "missing"},
+        "app_id": app_id,
         "state": "missing",
         "owed_state": "missing",
     })
@@ -280,12 +283,26 @@ fn add_unseen<'a>(
     }
 }
 
-/// The same check in two reads. Two apps may report under one name, so known
-/// app identities have to agree.
+/// Whether `check` is the check the forge marked `required`. The forge answers
+/// per check, so another known app's check of the same name is not it. A check
+/// without a workflow or an app matches on what is known.
+fn answers_required(check: &StatusCheck, required: &StatusCheck) -> bool {
+    check.name.is_some()
+        && check.name == required.name
+        && apps_agree(check, required)
+        && (check.workflow_name.is_none() || check.workflow_name == required.workflow_name)
+}
+
+/// Two apps may report under one name, so known app identities have to agree.
+fn apps_agree(left: &StatusCheck, right: &StatusCheck) -> bool {
+    left.app_id.is_none() || right.app_id.is_none() || left.app_id == right.app_id
+}
+
+/// The same check in two reads.
 fn same_rollup_entry(left: &StatusCheck, right: &StatusCheck) -> bool {
     left.name.is_some()
         && left.name == right.name
-        && (left.app_id.is_none() || right.app_id.is_none() || left.app_id == right.app_id)
+        && apps_agree(left, right)
         && (left.workflow_name.is_none()
             || right.workflow_name.is_none()
             || left.workflow_name == right.workflow_name)
