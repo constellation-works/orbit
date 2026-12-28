@@ -18,11 +18,11 @@ use clap::Args;
                        orbit gc runs --confirm"
 )]
 pub struct RunGcArgs {
-    /// Drop what the plan lists; without this flag the command only reports
+    /// Drop what the plan lists; without it, only report
     #[arg(long, visible_alias = "apply")]
     pub confirm: bool,
 
-    /// Retention window in days, overriding `retention.runs_days` (default 30, minimum 30)
+    /// Days to keep, over `retention.runs_days` (default and minimum 30)
     #[arg(long, value_name = "DAYS")]
     pub older_than_days: Option<u32>,
 }

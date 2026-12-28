@@ -2,7 +2,9 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
-use orbit_types::workflow::{DeliveryRefusal, RunCompletion, run_completion};
+use orbit_types::workflow::{
+    CompletionHold, DeliveryRefusal, RunCompletion, is_pr_auto_fix_check_repair, run_completion,
+};
 use serde_json::{Value, json};
 
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
@@ -13,13 +15,13 @@ use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::commit::handoff::{HandoffContext, load_handoff_context};
 use crate::executor::automation::vcs::delivery::auto_fix::AutoFix;
 use crate::executor::automation::vcs::delivery::completion_hold::{
     ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
     record_completion_hold,
 };
-use crate::executor::automation::vcs::handoff::{HandoffContext, load_handoff_context};
-use crate::executor::automation::vcs::unmet_criteria::{
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
     completion_preflight_bubblewrap, landed_pull_request_evidence,
 };
 
@@ -59,6 +61,7 @@ where
         Vec::new()
     };
     let mut delivery_fragment = None;
+    let mut delivery_decision = None;
     // Post-handoff evidence this completion observed on the landed head.
     let mut observed = Vec::new();
     let merge_outcome = if no_diff_expected {
@@ -235,6 +238,20 @@ where
             })?;
         }
         delivery_fragment = Some(delivered.evidence.authorization_fragment());
+        delivery_decision = delivered
+            .evidence
+            .pr_number()
+            .parse::<u64>()
+            .ok()
+            .filter(|&number| number > 0)
+            .map(|pr_number| {
+                orbit_types::task::TaskDecision::PullRequestDelivered(
+                    orbit_types::task::PullRequestDeliveryEvidence {
+                        pr_number,
+                        merge_commit: delivered.evidence.merge_commit().to_string(),
+                    },
+                )
+            });
         let preflight_bubblewrap = delivered.preflight_bubblewrap.or_else(|| {
             completion_preflight_bubblewrap(
                 host,
@@ -290,6 +307,7 @@ where
         &context.batch_id,
         &task_ids,
         &authorization,
+        delivery_decision,
         &observed,
     )?;
 
@@ -309,7 +327,8 @@ where
 /// A held pull request completion: the PR stays ready and unmerged, and the
 /// tasks stay in review, exactly as a run without completion authority leaves
 /// them. An auto-fix run still watches and repairs the PR, as it does without
-/// `--complete`.
+/// `--complete`. The hold stands when that watch fails; see
+/// [`held_watch_failure`].
 fn held_without_merge<H>(
     host: &H,
     observation: &Observation<'_>,
@@ -317,7 +336,7 @@ fn held_without_merge<H>(
     context: &HandoffContext,
     task_ids: &[String],
     pr_number: &str,
-    hold: &orbit_types::workflow::CompletionHold,
+    hold: &CompletionHold,
 ) -> Result<Value, OrbitError>
 where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ?Sized,
@@ -335,37 +354,77 @@ where
         return Ok(held_output(false, unmerged, task_ids, hold, false, None));
     };
     let workspace_path = context.workspace_path.to_string_lossy();
-    Ok(
-        match drive_pr_to_merged(
-            host,
-            CompletionDrive {
-                observation,
-                input: &watch_input,
-                workspace_path: &workspace_path,
-                pr_number,
-                task_ids,
-                auto_fix: Some(&auto_fix),
-                hold_check: None,
-                exact_review_required: false,
-            },
-        )? {
-            Delivery::Watched(outcome) => held_output(false, outcome, task_ids, hold, false, None),
-            // A watch carries no hold check, so this arm is unreachable;
-            // keep the tasks in review either way.
-            Delivery::Held(_) => held_output(false, unmerged, task_ids, hold, false, None),
-            Delivery::RebasedForReview { rebased, reason } => {
-                let mut merge = unmerged;
-                merge["reason"] = json!(reason);
-                held_output(false, merge, task_ids, hold, true, Some(rebased))
-            }
-            // A watch never merges; a merge someone else made is reported
-            // as watched, so this arm is unreachable in practice. Keep the
-            // tasks in review either way.
-            Delivery::Merged(delivered) => {
-                held_output(false, delivered.outcome, task_ids, hold, false, None)
-            }
+    let delivery = match drive_pr_to_merged(
+        host,
+        CompletionDrive {
+            observation,
+            input: &watch_input,
+            workspace_path: &workspace_path,
+            pr_number,
+            task_ids,
+            auto_fix: Some(&auto_fix),
+            hold_check: None,
+            exact_review_required: false,
         },
-    )
+    ) {
+        Ok(delivery) => delivery,
+        Err(error) => return held_watch_failure(error, unmerged, task_ids, hold),
+    };
+    Ok(match delivery {
+        Delivery::Watched(outcome) => held_output(false, outcome, task_ids, hold, false, None),
+        // A watch carries no hold check, so this arm is unreachable;
+        // keep the tasks in review either way.
+        Delivery::Held(_) => held_output(false, unmerged, task_ids, hold, false, None),
+        Delivery::RebasedForReview { rebased, reason } => {
+            let mut merge = unmerged;
+            merge["reason"] = json!(reason);
+            held_output(false, merge, task_ids, hold, true, Some(rebased))
+        }
+        // A watch never merges; a merge someone else made is reported
+        // as watched, so this arm is unreachable in practice. Keep the
+        // tasks in review either way.
+        Delivery::Merged(delivered) => {
+            held_output(false, delivered.outcome, task_ids, hold, false, None)
+        }
+    })
+}
+
+/// Report a failed watch of a held pull request: the hold is the outcome and
+/// the watch error is secondary to it. Only a typed delivery refusal and a
+/// timeout count as a failed watch. Every other error still fails this step,
+/// a plain execution failure included: that text also carries refused
+/// publications and failures that the engine routes to a repair or a retry.
+/// The step evaluates the hold again when it reruns.
+fn held_watch_failure(
+    error: OrbitError,
+    unmerged: Value,
+    task_ids: &[String],
+    hold: &CompletionHold,
+) -> Result<Value, OrbitError> {
+    let advice = format!(
+        "{}. A person must decide this hold before the change can be completed.",
+        hold.summary()
+    );
+    match error {
+        OrbitError::Execution(message) if is_pr_auto_fix_check_repair(&message) => {
+            Err(OrbitError::Execution(format!("{advice} {message}")))
+        }
+        OrbitError::DeliveryRefused { .. }
+        | OrbitError::ExecutionTimeout { .. }
+        | OrbitError::ProcessTimeout { .. }
+        | OrbitError::GitDeadlineExhausted => {
+            let mut output = held_output(false, unmerged, task_ids, hold, false, None);
+            output["advice"] = json!(format!(
+                "{advice} The pull request watch also failed: {error}"
+            ));
+            output["watch_error"] = json!({
+                "code": error.wire_code(),
+                "message": error.to_string(),
+            });
+            Ok(output)
+        }
+        error => Err(error),
+    }
 }
 
 /// The `pr_complete` output of a held completion: nothing completed, every
@@ -374,7 +433,7 @@ fn held_output(
     no_diff_expected: bool,
     merge: Value,
     task_ids: &[String],
-    hold: &orbit_types::workflow::CompletionHold,
+    hold: &CompletionHold,
     re_review_required: bool,
     rebased: Option<Value>,
 ) -> Value {

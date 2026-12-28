@@ -156,7 +156,7 @@ pub(in crate::executor::automation::vcs) use inherited::{
 pub(super) use log::failed_job_logs_readable;
 pub(in crate::executor::automation::vcs) use log::{CheckReadGap, DeferredLogRead};
 pub(in crate::executor::automation::vcs) use read_wait::{
-    ReadWait, landing_log_read_wait, landing_read_wait,
+    ReadWait, landing_log_read_wait, landing_read_wait, log_hold_outcome,
 };
 pub(in crate::executor::automation::vcs) use recovery::{
     CheckRecovery, CheckRecoveryStep, failed_checks, recover_failed_checks,

@@ -163,6 +163,24 @@ pub struct BaseBranchChecks {
     pub green: bool,
 }
 
+/// One GitHub Actions run of the base branch's CI on a merge commit, for an
+/// operator to read. It is no proof: it carries no
+/// [`ObservedEvidence`](orbit_types::workflow::ObservedEvidence), so nothing
+/// settles a criterion on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseCiRun {
+    /// The workflow's name, else its file.
+    pub workflow: String,
+    /// The forge's run ID.
+    pub run_id: u64,
+    /// The newest attempt, which `result` describes.
+    pub attempt: Option<u64>,
+    /// What started it: `push` or `workflow_dispatch`.
+    pub event: String,
+    /// Its conclusion, or its status while it has none.
+    pub result: String,
+}
+
 /// Open pull request state needed for an operator's failure-handoff landing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffLandingPullRequest {
@@ -341,6 +359,18 @@ pub trait TaskPrForge: Send + Sync {
         Ok(None)
     }
 
+    /// The base CI runs on exactly `merge_commit` that the workspace's own
+    /// repository started by a push to `landing_branch` or by hand. An
+    /// incomplete listing is an error. `None` when this forge cannot tell.
+    fn base_ci_runs(
+        &self,
+        _repo_root: &Path,
+        _merge_commit: &str,
+        _landing_branch: &str,
+    ) -> Result<Option<Vec<BaseCiRun>>, OrbitError> {
+        Ok(None)
+    }
+
     /// Current PR evidence for the owner-side review attention read. An
     /// unsupported forge returns no observation.
     fn review_delivery(
@@ -356,6 +386,13 @@ pub trait TaskPrForge: Send + Sync {
     /// including one older than a live read's freshness window. Never calls
     /// the forge. `None` when this forge has no observation cached.
     fn cached_review_delivery(&self, _repo_root: &Path, _number: u64) -> Option<ReviewDelivery> {
+        None
+    }
+
+    /// The cached review-delivery observation for pull request `number` while
+    /// it is still fresh enough to answer a live read without calling the
+    /// forge. `None` when no fresh observation is cached.
+    fn fresh_review_delivery(&self, _repo_root: &Path, _number: u64) -> Option<ReviewDelivery> {
         None
     }
 

@@ -2,7 +2,8 @@
 """Inventory unit tests per crate and ratchet them against a checked-in baseline.
 
 A unit test is a `#[test]` (including `#[r#test]`) or `#[<path>::test]`
-attribute (such as `#[tokio::test]`) under `crates/<crate>/src/**`, whether it
+attribute (such as `#[tokio::test]` or `#[::core::prelude::v1::test]`) under
+`crates/<crate>/src/**`, whether it
 sits inline or in a sibling `tests/` directory. Other attributes on the same
 line, such as `#[cfg(test)]` or `#[allow(dead_code)]`, do not hide it. This is
 the measure the boundary-first retirement used (see
@@ -25,7 +26,7 @@ from pathlib import Path
 
 SCHEMA_VERSION = 2
 # Not anchored at the start of the line: `#[cfg(test)] #[test]` is still a test.
-TEST_ATTRIBUTE = re.compile(r"#\[(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*::)*(?:r#)?test\b")
+TEST_ATTRIBUTE = re.compile(r"#\[(?:::)?(?:(?:r#)?[A-Za-z_][A-Za-z0-9_]*::)*(?:r#)?test\b")
 FUNCTION = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?"
     # The header is matched against `rust_code_only` output, where every

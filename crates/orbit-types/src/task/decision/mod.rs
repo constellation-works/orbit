@@ -62,12 +62,12 @@ pub use publication::{
     PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
 };
 pub use record::{
-    FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, PILOT_ADMISSION_DECIDED_EVENT, TaskDecision,
-    UnknownTaskDecision,
+    FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, PILOT_ADMISSION_DECIDED_EVENT,
+    PullRequestDeliveryEvidence, TaskDecision, UnknownTaskDecision,
 };
 pub use recovery::{
-    PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict,
-    RecordedFinalRecovery,
+    FINAL_RECOVERY_COMPLETED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
+    PilotAdmissionVerdict, RecordedFinalRecovery, paired_final_recovery_entry,
 };
 pub use request::{
     ACCEPT_FINDINGS_ANSWER_ID, ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ACT_COUNCIL_APPROVE,

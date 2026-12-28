@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 use super::card;
-use super::support::{apply_line, text};
+use super::support::{apply_line, safe_json, safe_str, text};
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 
@@ -31,7 +31,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         text(&value["category"]),
     );
     if let Some(actor) = crate::output::common::record_actor::read_actor(&value["actor"]) {
-        let _ = write!(out, "\nrequester: {actor}");
+        let _ = write!(out, "\nrequester: {}", safe_str(&actor.to_string()));
     }
     // A request whose options carry acts shows Orbit's account of each call
     // first and the raiser's label, consequence and topic last.
@@ -57,7 +57,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         let _ = write!(out, "\ntopic: {}", text(topic));
     }
     if let Some(binding) = value.get("binding") {
-        let _ = write!(out, "\nbinding: {binding}");
+        let _ = write!(out, "\nbinding: {}", safe_json(binding));
     }
     if acts {
         card::calls_section(&mut out, value);
@@ -68,7 +68,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         script_grant_section(&mut out, grant);
     }
     if let Some(apply) = value.get("plugin_apply").filter(|value| value.is_object()) {
-        let _ = write!(out, "\nplugin apply: {apply}");
+        let _ = write!(out, "\nplugin apply: {}", safe_json(apply));
     }
     if let Some(call) = value
         .get("consensus_call")
@@ -85,6 +85,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            .map(safe_str)
             .collect::<Vec<_>>()
             .join(", ");
         let _ = write!(
@@ -105,7 +106,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         let _ = write!(out, "\nquorum: {needed} of {seats}");
         if let Some(tally) = panel["tally"].as_object() {
             for (answer, count) in tally {
-                let _ = write!(out, "\n  `{answer}`: {count}");
+                let _ = write!(out, "\n  `{}`: {}", safe_str(answer), safe_json(count));
             }
         }
     }
@@ -118,13 +119,13 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             text(&resolution["answered_at"]),
         );
         if let Some(actor) = crate::output::common::record_actor::read_actor(&resolution["actor"]) {
-            let _ = write!(out, "\nanswerer: {actor}");
+            let _ = write!(out, "\nanswerer: {}", safe_str(&actor.to_string()));
         }
         if let Some(source) = consensus_source_label(value, resolution) {
-            let _ = write!(out, "\nsource: {source}");
+            let _ = write!(out, "\nsource: {}", safe_str(&source));
         }
         if let Some(note) = resolution["note"].as_str() {
-            let _ = write!(out, "\nnote: {note}");
+            let _ = write!(out, "\nnote: {}", safe_str(note));
         }
         if let Some(allowed) = resolution.get("allowed").filter(|value| !value.is_null()) {
             let words = allowed["words"]
@@ -132,7 +133,7 @@ fn show_blocks(value: &Value) -> Vec<Block> {
                 .map(|words| {
                     words
                         .iter()
-                        .map(|word| format!("`{}`", word.as_str().unwrap_or_default()))
+                        .map(|word| format!("`{}`", safe_str(word.as_str().unwrap_or_default())))
                         .collect::<Vec<_>>()
                         .join(" ")
                 })
@@ -159,8 +160,8 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             let _ = write!(
                 out,
                 "\nmodel: probability {} (threshold {}), {} cited precedent(s), category {}",
-                model["probability"],
-                model["threshold"],
+                safe_json(&model["probability"]),
+                safe_json(&model["threshold"]),
                 model["cited_precedents"].as_array().map_or(0, Vec::len),
                 text(&model["category"]),
             );
@@ -211,19 +212,25 @@ fn script_grant_section(out: &mut String, grant: &Value) {
         text(&grant["name"]),
         text(&grant["entry"]),
         text(&grant["digest"]),
-        grant["granted_digest"].as_str().unwrap_or("none"),
+        safe_str(grant["granted_digest"].as_str().unwrap_or("none")),
         text(&grant["refusal"]),
         text(&grant["refusal_message"]),
-        grant["requested"],
+        safe_json(&grant["requested"]),
         if grant["granted"].is_null() {
             "none".to_string()
         } else {
-            grant["granted"].to_string()
+            safe_json(&grant["granted"])
         },
     );
-    let diff = text(&grant["diff"]);
-    if !diff.is_empty() {
-        let _ = write!(out, "\ndiff:\n{}", diff.trim_end());
+    if let Some(diff) = grant["diff"]
+        .as_str()
+        .map(|diff| diff.trim_end_matches('\n'))
+        .filter(|diff| !diff.is_empty())
+    {
+        out.push_str("\ndiff:");
+        for line in diff.split('\n') {
+            let _ = write!(out, "\n{}", safe_str(line));
+        }
     }
     if grant["diff_truncated"].as_bool() == Some(true) {
         out.push_str("\n(diff truncated)");
@@ -243,7 +250,7 @@ fn consensus_call_section(out: &mut String, call: &Value) {
         text(&call["route"]["decided_by"]),
     );
     if let Some(reason) = call["reason"].as_str().filter(|reason| !reason.is_empty()) {
-        let _ = write!(out, "\nreason: {reason}");
+        let _ = write!(out, "\nreason: {}", safe_str(reason));
     }
     if let Some(evidence) = call["evidence"]
         .as_array()
@@ -252,17 +259,18 @@ fn consensus_call_section(out: &mut String, call: &Value) {
         let joined = evidence
             .iter()
             .filter_map(Value::as_str)
+            .map(safe_str)
             .collect::<Vec<_>>()
             .join(", ");
         let _ = write!(out, "\nevidence: {joined}");
     }
     let _ = write!(out, "\nundo: {}", text(&call["undo"]));
-    let _ = write!(out, "\ninput: {}", call["input"]);
+    let _ = write!(out, "\ninput: {}", safe_json(&call["input"]));
     if let Some(action_key) = call["action_key"].as_str() {
-        let _ = write!(out, "\naction: {action_key}");
+        let _ = write!(out, "\naction: {}", safe_str(action_key));
     }
     if let Some(lapse) = call["lapse_reason"].as_str() {
-        let _ = write!(out, "\nlapsed: {lapse}");
+        let _ = write!(out, "\nlapsed: {}", safe_str(lapse));
     }
 }
 

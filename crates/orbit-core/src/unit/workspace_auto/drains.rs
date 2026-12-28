@@ -392,7 +392,7 @@ fn read_drain_worker_limit(runtime: &Stored, run_id: &str) -> Option<DrainWorker
 /// A durable run-input ceiling. The generic job surface persists every
 /// `--input key=value` as a JSON string, so `"7"` must parse the same as `7`
 /// ([ORB-11273]). Matches `job_input_u32` on the worker-limit write path.
-fn json_u32(value: &Value) -> Option<u32> {
+pub(super) fn json_u32(value: &Value) -> Option<u32> {
     match value {
         Value::Number(number) => number.as_u64().and_then(|value| u32::try_from(value).ok()),
         Value::String(text) => text.trim().parse::<u32>().ok(),

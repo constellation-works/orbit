@@ -178,7 +178,8 @@ impl Stored {
                 output: None,
             }),
             Err(BoundedRunError::Spawn(error)) => {
-                if is_arg_list_too_long(&error) {
+                // E2BIG at spawn; std maps it to `ArgumentListTooLong` on Unix.
+                if error.kind() == std::io::ErrorKind::ArgumentListTooLong {
                     Err(OrbitError::Execution(ARG_LIST_TOO_LONG_MESSAGE.to_string()))
                 } else {
                     Err(OrbitError::Execution(format!(
@@ -262,22 +263,4 @@ fn command_exec_child_env(env: &orbit_common::Env) -> Vec<(String, String)> {
         .map(|name| (*name).to_string())
         .collect::<Vec<_>>();
     allowlisted_child_env(env, &pass, &[])
-}
-
-/// True when `error` is the OS argument/environment size refusal (E2BIG).
-fn is_arg_list_too_long(error: &std::io::Error) -> bool {
-    if error.kind() == std::io::ErrorKind::ArgumentListTooLong {
-        return true;
-    }
-    error.raw_os_error().is_some_and(is_e2big_errno)
-}
-
-#[cfg(unix)]
-fn is_e2big_errno(code: i32) -> bool {
-    code == libc::E2BIG
-}
-
-#[cfg(not(unix))]
-fn is_e2big_errno(_code: i32) -> bool {
-    false
 }

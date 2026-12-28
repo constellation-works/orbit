@@ -13,6 +13,7 @@ use serde_json::json;
 use std::fmt::Write as _;
 
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::timestamp::short_utc;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -34,17 +35,17 @@ pub struct RunProfilesArgs {
     /// Compare recorded admission forecasts with the host's measured load
     #[arg(long)]
     pub accuracy: bool,
-    /// Include forecasts at or after this RFC3339 timestamp; without --last, every one of them (accuracy only)
+    /// Accuracy only: forecasts at or after this RFC 3339 time
     #[arg(long, requires = "accuracy", value_name = "TIMESTAMP")]
     pub since: Option<DateTime<Utc>>,
-    /// Include only the newest N matching forecasts, whatever their age (accuracy only)
+    /// Only the newest N matching forecasts, whatever their age (accuracy only)
     #[arg(long, requires = "accuracy", value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub last: Option<u32>,
     /// Select an exact drain run id (accuracy only)
     #[arg(long, requires = "accuracy", value_name = "RUN")]
     pub drain: Option<String>,
-    /// Select the recorded admission mode: shadow or enforce (accuracy only)
-    #[arg(long, requires = "accuracy", value_parser = ["shadow", "enforce"], hide_possible_values = true)]
+    /// Select the recorded admission mode (accuracy only)
+    #[arg(long, requires = "accuracy", value_parser = ["shadow", "enforce"])]
     pub mode: Option<String>,
     /// Print every per-offset accuracy column instead of the summary (accuracy only)
     #[arg(long, requires = "accuracy")]
@@ -86,8 +87,6 @@ impl ExecuteCore for RunProfilesArgs {
                 })?,
         });
 
-        use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("WORKSPACE").fixed(),
             Column::new("CLASS").fixed(),
@@ -206,8 +205,6 @@ fn accuracy(
     report_at: DateTime<Utc>,
     wide: bool,
 ) -> CommandOut {
-    use crate::output::common::table::{Column, Table};
-    use comfy_table::Cell;
     use orbit_types::workflow::DrainPassOutcome;
 
     let report = exec(core, drain::accuracy(selection, report_at))?.value;
@@ -297,10 +294,7 @@ fn accuracy(
 
 /// Every per-offset column: maturity counts, raw and attributed errors with
 /// their worst misses (`--accuracy --wide`).
-fn wide_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Table {
-    use crate::output::common::table::{Column, Table};
-    use comfy_table::Cell;
-
+fn wide_offsets(report: &ForecastAccuracy) -> Table {
     let mut offsets = Table::new(vec![
         Column::new("OFFSET").fixed(),
         Column::new("PAIRS").fixed(),
@@ -362,10 +356,7 @@ fn wide_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Tabl
 /// The per-offset summary `--accuracy` prints by default: pairs and the raw
 /// CPU and memory errors an operator reads first, with each unit named once
 /// in its header.
-fn summary_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Table {
-    use crate::output::common::table::{Column, Table};
-    use comfy_table::Cell;
-
+fn summary_offsets(report: &ForecastAccuracy) -> Table {
     let mut offsets = Table::new(vec![
         Column::new("OFFSET").fixed(),
         Column::new("PAIRS").number(),
@@ -409,8 +400,7 @@ fn summary(report: &ForecastAccuracy) -> String {
 }
 
 /// Mean error, MAE, under-forecast rate and worst miss, or `-` without pairs.
-fn error_cells(summary: &ErrorSummary, value: impl Fn(f64) -> String) -> Vec<comfy_table::Cell> {
-    use comfy_table::Cell;
+fn error_cells(summary: &ErrorSummary, value: impl Fn(f64) -> String) -> Vec<Cell> {
     let (Some(mean), Some(mae), Some(under), Some(worst)) = (
         summary.mean_error,
         summary.mean_absolute_error,

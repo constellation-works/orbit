@@ -41,6 +41,8 @@ pub(in crate::app::codebase) struct RegressionRows<'a> {
     population: usize,
     unsited_tasks: usize,
     unsited_links: usize,
+    /// Done tasks counted under at least one path.
+    placed: usize,
 }
 
 pub(in crate::app::codebase) fn crew_of(task: &TaskFacts) -> String {
@@ -148,11 +150,17 @@ pub(in crate::app::codebase) fn regression_rows<'a>(
             row.sites.insert(task.id.as_str(), key_sites);
         }
     }
+    let placed = rows
+        .values()
+        .flat_map(|row| row.touching.iter().map(|task| task.id.as_str()))
+        .collect::<BTreeSet<_>>()
+        .len();
     RegressionRows {
         rows,
         population,
         unsited_tasks,
         unsited_links,
+        placed,
     }
 }
 
@@ -162,10 +170,14 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
         population,
         unsited_tasks,
         unsited_links,
+        placed,
     } = regression_rows(facts, params);
+    let groups = rows.len();
     let (ranked, below_support) = rank(rows, params.min_support, |row| {
         (row.tally.numerator, row.tally.denominator)
     });
+    let coverage = ranking_coverage("done_task", placed, groups, ranked.len(), below_support)
+        .excluding(NO_PATH, (population - placed) as u64);
     let rows: Vec<Value> = ranked
         .into_iter()
         .take(ROW_LIMIT)
@@ -184,6 +196,7 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
                 })
                 .collect();
             let mut sites = site_entries(&row, &params.filter);
+            let sites_omitted = sites.len().saturating_sub(DRILLDOWN_LIMIT);
             sites.truncate(DRILLDOWN_LIMIT);
             let mut by_crew: Vec<(String, Tally)> = row.by_crew.into_iter().collect();
             by_crew.sort_by(|(left_crew, left), (right_crew, right)| {
@@ -199,6 +212,7 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
                     "path": path,
                     "regressed_tasks": regressed,
                     "sites": sites,
+                    "sites_omitted": sites_omitted,
                     "by_crew": by_crew
                         .into_iter()
                         .map(|(crew, tally)| merge(
@@ -215,6 +229,7 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
             "rows": rows,
             "below_support": below_support,
             "population": population,
+            "coverage": coverage,
             "attribution": "sites",
             "unsited": { "tasks": unsited_tasks, "links": unsited_links },
         }),

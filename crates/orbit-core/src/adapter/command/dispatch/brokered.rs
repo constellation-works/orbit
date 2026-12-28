@@ -21,6 +21,7 @@ use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::protocol::canonical_call_digest;
+use orbit_common::protocol::tool_input::optional_string;
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_engine::PluginBrokerRun;
 use orbit_store::contract::{
@@ -304,10 +305,6 @@ impl RunDispatch {
         spellings.contains(selector)
     }
 
-    /// The run's own activity policy, applied fail-closed: an allowlist
-    /// that names nothing admits nothing here, where an in-process caller
-    /// with no activity would be unrestricted. A non-empty list and a deny
-    /// policy are enforced again, and recorded, by the tool chokepoint.
     /// Who this broker's call keys belong to: the run it serves, in that
     /// run's workspace, as the broker authenticated them.
     fn call_scope(&self) -> AuditCallScope {
@@ -337,6 +334,10 @@ impl RunDispatch {
         })
     }
 
+    /// The run's own activity policy, applied fail-closed: an allowlist
+    /// that names nothing admits nothing here, where an in-process caller
+    /// with no activity would be unrestricted. A non-empty list and a deny
+    /// policy are enforced again, and recorded, by the tool chokepoint.
     fn refuse_outside_activity_policy(&self, tool: &str) -> Result<(), OrbitError> {
         if self.run.tool_deny_policy.is_none() && !tool_allowed(tool, &self.run.allowed_tools) {
             return Err(OrbitError::PolicyDenied(format!(
@@ -641,13 +642,14 @@ impl BrokerDispatch for RunDispatch {
             .as_deref()
             .is_some_and(|run_id| self.runtime.stored().is_resident_cycle_run(run_id));
         let workspace_right = resident_workspace_write_right(&tool).filter(|_| resident_cycle);
+        // A write that may reach another covered workspace takes its target
+        // from its input's `workspace`. Without one it writes the run's own,
+        // so a request opened elsewhere is refused like any other call's.
+        let input_names_target =
+            workspace_right.is_some() && !matches!(optional_string(&input, "workspace"), Ok(None));
         let checked = self.checked_cwd(
             &cwd,
-            if workspace_right.is_some() {
-                None
-            } else {
-                workspace.as_deref()
-            },
+            workspace.as_deref().filter(|_| !input_names_target),
             dry_run,
         );
         let cwd = checked.as_ref().map_or(cwd, Clone::clone);
@@ -675,6 +677,7 @@ impl BrokerDispatch for RunDispatch {
         // The agent's sandbox is what the broker authenticated, so the call
         // runs with an agent's authority — never the host's.
         let session_context = ToolSessionContext {
+            workspace: run.workspace.clone(),
             workspace_id: run.workspace.clone(),
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             // One call: its authorization decision and audit row share it.

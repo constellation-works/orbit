@@ -139,32 +139,24 @@ impl V2AuditWriter {
     /// Emit a v2 envelope event of the given kind. Returns the event_id so
     /// callers can use it as a parent for nested events.
     pub fn emit(&self, kind: V2AuditEventKind) -> Result<String, WriteError> {
-        let event_id = self.next_event_id()?;
-        let parent_event_id = self.current_parent_event_id()?;
-        let event_type = event_type_of(&kind).to_string();
-        let envelope = V2AuditEnvelope {
-            schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
-            event_type,
-            event_id: event_id.clone(),
-            ts: Utc::now(),
-            run_id: self.run_id.clone(),
-            agent_identity: self.agent_identity.clone(),
-            parent_event_id,
-            workspace_path: self.workspace_path.clone(),
-        };
-        let event = V2AuditEvent { envelope, kind };
-        if let Some(sink) = &self.envelope_sink
-            && let Err(error) = sink.write_envelope(&event)
-        {
+        let event_type = event_type_of(&kind);
+        let (event_id, stored) = self.write(kind)?;
+        if let Err(error) = stored {
             // [ORB-00414] SQLite persistence failures should not crash the run,
             // but must be observable: record the failure (counter + tracing
-            // error) instead of swallowing it. Emitting the event to the
-            // Event emission is still counted below, so run results reflect
-            // the complete set of attempted envelope writes.
-            self.note_audit_failure(event.envelope.event_type.as_str(), &error);
+            // error) instead of swallowing it.
+            self.note_audit_failure(event_type, &error);
         }
-        self.emitted_event_count.fetch_add(1, Ordering::Relaxed);
         Ok(event_id)
+    }
+
+    /// As [`Self::emit`], for an event whose reader must find it: a failure to
+    /// store it is the caller's error.
+    pub(crate) fn emit_stored(&self, kind: V2AuditEventKind) -> Result<(), OrbitError> {
+        let (_, stored) = self
+            .write(kind)
+            .map_err(|error| OrbitError::Execution(error.to_string()))?;
+        stored
     }
 
     /// [ORB-00414] Record a non-fatal audit-write failure: bump the per-run
@@ -356,6 +348,35 @@ impl V2AuditWriter {
             }
             None => Some(blob_ref),
         }
+    }
+
+    /// The event's id, and whether the attached sink stored it.
+    fn write(
+        &self,
+        kind: V2AuditEventKind,
+    ) -> Result<(String, Result<(), OrbitError>), WriteError> {
+        let event_id = self.next_event_id()?;
+        let parent_event_id = self.current_parent_event_id()?;
+        let event_type = event_type_of(&kind).to_string();
+        let envelope = V2AuditEnvelope {
+            schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
+            event_type,
+            event_id: event_id.clone(),
+            ts: Utc::now(),
+            run_id: self.run_id.clone(),
+            agent_identity: self.agent_identity.clone(),
+            parent_event_id,
+            workspace_path: self.workspace_path.clone(),
+        };
+        let event = V2AuditEvent { envelope, kind };
+        let stored = match &self.envelope_sink {
+            Some(sink) => sink.write_envelope(&event),
+            None => Ok(()),
+        };
+        // Counted even when not stored, so run results reflect the complete
+        // set of attempted envelope writes.
+        self.emitted_event_count.fetch_add(1, Ordering::Relaxed);
+        Ok((event_id, stored))
     }
 
     fn next_event_id(&self) -> Result<String, WriteError> {

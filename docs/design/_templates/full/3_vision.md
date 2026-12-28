@@ -17,29 +17,26 @@ related_artifacts: [ORB-NNNNN]
 
 # <Feature> — Vision
 
-<!-- Scope paragraph: forward-looking. Open directions, what could change, what
-     is intentionally not built yet. Keep speculation labelled as speculation. -->
+<!-- Scope paragraph: forward-looking. Draw the high-level picture of where
+     the work is heading — a direction, not a commitment. Keep speculation
+     labelled as speculation. Who it is for, what it deliberately excludes,
+     how it will be proved and what would change course belong in the
+     overview or the design, not here. -->
 
-## 1. Open Questions
+## 1. Where This Is Heading
+
+<!-- The outcome this feature is moving towards, at the high level. Leave
+     mechanisms, measures and audience to 1_overview.md and 2_design.md. -->
+
+<The high-level picture of where the work is heading.>
+
+## 2. Open Questions
 
 <!-- Numbered. Each one a question the team has not yet answered. -->
 
 1. <Open question.>
 
-## 2. Prior Work
-
-<!-- Subsections by category. Prior art that informs this direction. -->
-
-### <Category>
-
-<Prior art and how it relates.>
-
-## 3. What May Be Distinctive
-
-<!-- What, if anything, is novel about Orbit's approach here. Honest "nothing
-     yet" is acceptable. -->
-
-## 4. References
+## 3. References
 
 **Orbit-internal**
 

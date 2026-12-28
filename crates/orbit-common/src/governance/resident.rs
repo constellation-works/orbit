@@ -85,7 +85,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add, repeatable\n\nOne of dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task, accept_shortfall, archive_superseded",
+        "Right to add (repeatable)",
     ),
     both(
         "workspaces",
@@ -99,7 +99,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to remove. Narrowing: open to any caller that can write the assignment.",
         CliArgKind::flag("remove"),
-        "Right to remove, repeatable",
+        "Right to remove (repeatable)",
     ),
     both(
         "drop_workspaces",
@@ -217,7 +217,7 @@ const METRICS_PARAMS: &[ParamSpec] = &[
         ParamType::String,
         "Window start: a span such as 7d, 24h or 2w, or an RFC 3339 instant. Defaults to 30d.",
         CliArgKind::flag("since"),
-        "Window: a span such as 7d, 24h or 2w, or an RFC 3339 instant (default 30d)",
+        "Window: a span (7d, 24h, 2w) or an RFC 3339 instant (default 30d)",
     ),
     both(
         "baseline",
@@ -370,7 +370,7 @@ const CONTROL_PARAMS: &[ParamSpec] = &[
         ParamType::Enum(CONTROL_ACTIONS),
         "Mandate or seat control action (state rules: Orbit skill `references/manager-oversight.md`).",
         CliArgKind::Positional,
-        "pause, resume, stop, wake, takeover or release",
+        "What to do",
     )),
     required(free_text(both(
         "reason",

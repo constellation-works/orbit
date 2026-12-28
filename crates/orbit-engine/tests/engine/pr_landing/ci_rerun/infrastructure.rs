@@ -51,7 +51,9 @@ fn declared_signature_reruns_without_auto_fix_and_undeclared_repairs() {
                     vec!["run rerun 700 --failed".to_string()]
                 );
                 assert!(
-                    pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty(),
+                    pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                        .unwrap()
+                        .is_empty(),
                     "no repair attempt: {:?}",
                     host.history(TASK_ID)
                 );
@@ -135,7 +137,11 @@ fn review_watch_retries_after_the_outage_clears() {
             assert_eq!(watched["observation"]["state"], "passed", "{watched}");
             assert_eq!(fx.forge_lines("retry-sends").len(), 2);
             assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
             let history = host.history(TASK_ID);
             let reservations = history
                 .iter()
@@ -188,7 +194,7 @@ fn infrastructure_retry_budget_survives_completion_restarts_and_records_hold() {
             let note: Value = serde_json::from_str(held[0].note.as_deref().unwrap()).unwrap();
             assert_eq!(note["classification"], "transient");
             assert_eq!(note["attempts"], 2);
-            assert!(pr_auto_fix_attempts(&history, "42").is_empty());
+            assert!(pr_auto_fix_attempts(&history, "42").unwrap().is_empty());
         },
     );
 }
@@ -291,7 +297,7 @@ fn throttled_infrastructure_log_read_defers_then_retries() {
             let record = orbit_types::workflow::PrAutoFixReadDeferral::from_entry(deferred[0])
                 .expect("the wait is a typed decision");
             assert_eq!(record.retry_after_seconds, Some(10));
-            assert!(pr_auto_fix_attempts(&history, "42").is_empty());
+            assert!(pr_auto_fix_attempts(&history, "42").unwrap().is_empty());
         },
     );
 }
@@ -329,7 +335,11 @@ fn claimed_landing_retries_transient_failures_then_lands() {
             assert!(landed.is_ok(), "{landed:?}; {:?}", locked(&claimed.steps));
             assert_eq!(fx.forge_lines("retry-sends").len(), 2);
             assert!(fx.forge.join("retry-merged").exists());
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -354,7 +364,11 @@ fn completion_retries_transient_failure_then_returns_to_review() {
             assert!(completed.is_ok(), "{completed:?}");
             assert_eq!(fx.forge_lines("retry-sends").len(), 2);
             assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }

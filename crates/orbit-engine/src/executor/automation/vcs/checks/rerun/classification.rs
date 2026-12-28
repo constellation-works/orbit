@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::conclusion::conclusion_root;
-use super::send::{RerunPurpose, admit_rerun, send_reserved_rerun};
+use super::send::{RerunPurpose, RerunSend, admit_rerun, send_reserved_rerun};
 use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::vcs::checks::jobs::{
@@ -45,7 +45,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     target: RerunLanding<'_>,
     handoff: Option<&str>,
     failed: &[crate::executor::automation::vcs::checks::failure::FailedJob],
-) -> Result<Option<Box<CiRerunPlan>>, OrbitError> {
+) -> Result<Option<(Box<CiRerunPlan>, bool)>, OrbitError> {
     let RerunLanding {
         workspace,
         tasks,
@@ -94,10 +94,12 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
         Ok(Err(PlanError::Unreadable(error))) | Err(error) => return Err(error),
     };
     match host.admit_ci_rerun(tasks, handoff, &plan, now_ms()?)? {
-        CiRerunAdmission::Reserved
-            if send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? =>
-        {
-            Ok(Some(Box::new(plan)))
+        CiRerunAdmission::Reserved => {
+            match send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? {
+                RerunSend::Answered => Ok(Some((Box::new(plan), true))),
+                RerunSend::UnknownOutcome => Ok(Some((Box::new(plan), false))),
+                RerunSend::NotSent => Ok(None),
+            }
         }
         _ => Ok(None),
     }

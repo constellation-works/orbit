@@ -3,20 +3,12 @@ Preview or apply the audited reset of a delivery consumer: forget its coverage d
 Usage: orbit auto-task reset [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Definition name
+  <NAME>  Definition name
 
 Options:
-      --reason <REASON>
-          Operator explanation, retained in the audit record
-          
-          Required to apply; without it the command previews and writes nothing
-
-      --force
-          Reset even while an action is executing. The admitted task or run is abandoned, not cancelled
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --reason <REASON>  Why, for the audit record; without it the command only previews
+      --force            Reset even while an action executes; its task or run is abandoned
+  -h, --help             Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

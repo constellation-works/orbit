@@ -27,6 +27,15 @@ pub const CPU_ACCOUNTING_MACOS_TREE_ONLY: &str = "macos-mach-ns-v2";
 /// exclude deliveries carrying it.
 pub const CPU_ACCOUNTING_MACOS_OWN_ONLY: &str = "macos-mach-ns-v1";
 
+/// How long an observation of a run stands without being repeated: the
+/// worker's own reading of its stall, and the owner's copy of a follower's
+/// report. Three missed reports ([`LEAF_REPORT_INTERVAL_MINUTES`]); past it
+/// the run's condition is unknown, so nothing is claimed about it.
+pub const RUN_OBSERVATION_TTL_MINUTES: i64 = 15;
+
+/// How often a follower repeats a report of one live leaf to its owner.
+pub const LEAF_REPORT_INTERVAL_MINUTES: i64 = 5;
+
 /// One minute of one run's worker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunResourceMinute {
@@ -178,6 +187,27 @@ pub struct AdmissionForecastPoint {
     pub offset_minutes: u32,
     pub cpu_cores: f64,
     pub memory_bytes: u64,
+    /// What `memory_bytes` was computed from, so another formula can be
+    /// replayed over it. Absent on historical rows and from older writers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_terms: Option<ForecastMemoryTerms>,
+}
+
+/// The memory terms of one forecast minute, each in bytes unless named. A
+/// profiled delivery `i` alive with chance `s_i` has p90 `p_i`, mean `μ_i`
+/// and standard deviation `σ_i`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ForecastMemoryTerms {
+    /// Memory counted as is: baseline and deliveries held at current use.
+    pub flat: f64,
+    /// `Σ μ_i·s_i`.
+    pub mean_sum: f64,
+    /// `Σ s_i·σ_i² + s_i·(1 − s_i)·μ_i²`, in bytes².
+    pub variance_sum: f64,
+    /// `Σ p_i·s_i`.
+    pub p90_sum: f64,
+    /// `max p_i·s_i`.
+    pub p90_max: f64,
 }
 
 /// One drain admission pass's forecast and decisions.
@@ -296,4 +326,30 @@ pub struct WorkerResourceLimitEvidence {
     pub tasks_max: u32,
     /// The eight largest physical footprints, descending; no argv or env.
     pub top_processes: Vec<WorkerProcessResources>,
+}
+
+/// A run's stall on its own memory limit, as its worker last recorded it, and
+/// what its follower has told the claim's owner about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunMemoryPressure {
+    /// When the sustained stall began; absent while the run is not stalled.
+    pub stalled_since: Option<DateTime<Utc>>,
+    /// When the worker last confirmed the stall.
+    pub observed_at: Option<DateTime<Utc>>,
+    /// When the follower last tried to report the run to the claim's owner.
+    pub report_attempted_at: Option<DateTime<Utc>>,
+    /// Whether the last report the owner accepted named a stall.
+    pub reported_stall: bool,
+}
+
+impl RunMemoryPressure {
+    /// The stall in force at `now`: recorded, and confirmed recently enough
+    /// that a worker which died without clearing it no longer counts.
+    #[must_use]
+    pub fn stalled_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let observed_at = self.observed_at?;
+        (now - observed_at < chrono::TimeDelta::minutes(RUN_OBSERVATION_TTL_MINUTES))
+            .then_some(self.stalled_since)
+            .flatten()
+    }
 }

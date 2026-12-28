@@ -47,7 +47,7 @@ pub use probe::{
     bwrap_deferral_notice, bwrap_path, bwrap_program_for_audit, probe_bwrap, probe_bwrap_fresh,
     report_bwrap_deferral,
 };
-pub use spawn::spawn_under_linux_bwrap;
+pub use spawn::{launch_under_linux_bwrap, spawn_under_linux_bwrap};
 pub use types::{
     BwrapProbeOutcome, LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand,
     LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan, LinuxBwrapPostRunGuard,
@@ -61,6 +61,8 @@ pub use write_grants::{
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use argv::compile_linux_bwrap_golden_argv;
+#[cfg(feature = "test-support")]
+pub use probe::{defer_in_worker_sandbox, defer_in_worker_sandbox_on, is_nested_sandbox_refusal};
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use root::render_test_host_entries;
 

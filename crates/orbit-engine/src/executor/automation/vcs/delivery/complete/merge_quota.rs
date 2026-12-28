@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::mutation;
 use crate::context::{RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations::completion_deadline;
 use crate::executor::automation::vcs::operations::process;
 

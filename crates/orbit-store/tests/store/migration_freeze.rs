@@ -278,7 +278,8 @@ fn path_lease_removal_drops_notices_and_leaves_reservation_rows() {
     )
     .unwrap();
     conn.execute_batch(
-        "CREATE TABLE lease_notices (
+        "DROP TABLE run_memory_pressure;
+         CREATE TABLE lease_notices (
              seq INTEGER PRIMARY KEY AUTOINCREMENT,
              workspace_id TEXT,
              workspace_orbit_dir TEXT NOT NULL,
@@ -365,6 +366,7 @@ fn consensus_lease_removal_migrates_from_v114_and_drops_lease_row() {
          );
          CREATE INDEX lease_notices_workspace_seq ON lease_notices(workspace_id, seq);
          CREATE INDEX lease_notices_dir_seq ON lease_notices(workspace_orbit_dir, seq);
+         DROP TABLE run_memory_pressure;
          CREATE TABLE consensus_lease (
              id INTEGER PRIMARY KEY CHECK (id = 1),
              seat TEXT NOT NULL,

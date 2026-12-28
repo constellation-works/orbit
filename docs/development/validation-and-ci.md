@@ -55,7 +55,7 @@ Run the tests of the behavior you changed, and the rows below that match your ch
 
 | Your change | Run |
 |---|---|
-| A golden surface: CLI help, the CLI environment reference, MCP text (including the per-role surface budget and the short-help/MCP description length bounds), sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
+| A golden surface: CLI help, the CLI environment reference, MCP text (including the per-role surface budget and the help row and MCP description length bounds), sandbox profiles or ledger schemas | `make goldens`. To regenerate, `make goldens UPDATE=1`, then review the diff |
 | Only the environment documentation | The environment-reference command [below](#regenerate-the-environment-reference) |
 | A generated row in `docs/INDEX.md` or `docs/design/FEATURES.md` | `make docs-index`, then `scripts/docs/generate-doc-indexes.sh --check`. [Details](#regenerate-the-docs-indexes) |
 | A test that macOS CI selects, renamed or merged | Update the filter in `.github/workflows/ci-macos.yml`, then run `make check-ci-macos` |
@@ -137,9 +137,9 @@ The wrapper fails on compiler warnings, except the recorded [STD-12 ordering deb
 
 ### Rustdoc fails with EPERM on a macOS agent lane
 
-On a macOS agent lane, the warnings-denied rustdoc command can fail with `EPERM`. Its output path matches the agent sandbox's case-insensitive secret-file deny, `**/*.env.*`. An agent lane is the sandbox an agent run executes in.
+On a macOS agent lane, the warnings-denied rustdoc command can fail with `EPERM` when a rustdoc output path matches the agent sandbox's case-insensitive secret-file deny, `**/*.env.*`. An agent lane is the sandbox an agent run executes in.
 
-The example is orbit-common's `Env` page, `struct.Env.html` in the `env` module. Rustdoc tries to create it, the deny refuses the write, and the command exits 101.
+orbit-common emits no matching page. Its `Env` type is a `#[doc(hidden)]` alias of `EnvSnapshot` (`crates/orbit-common/src/env.rs`), so rustdoc writes `struct.EnvSnapshot.html` and no `struct.Env.html`. A future rustdoc page that matches the deny fails the same way: rustdoc tries to create it, the deny refuses the write, and the command exits 101.
 
 The deny is correct and stays. Do not add a sandbox policy or test exception for it.
 
@@ -191,7 +191,7 @@ A diff touching neither skips the check. A replayed `ORBIT_VALIDATION_SELECTION`
 
 Nextest runs with `--success-output immediate`. The gate archives its complete merged stdout and stderr in a unique `ci-test-affected-nextest-*.log` under `.orbit/tmp/`. It streams progress, summaries, diagnostics and failing-test blocks.
 
-Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. So a full selection stays within the executor's default capture limit, while the host judge still sees every refusal.
+Passing-test blocks stream only host-evidence notices: `DEFERRED:`, `SKIP:`, `skipping:` or `skipping `, and sandbox-unavailable markers. They also stream a Git-feature note, `test-note: git feature unavailable:` ([why](testing.md#git-features-the-installed-git-lacks)), but it is relayed without being listed in the summary's `notices`. So a full selection stays within the executor's default capture limit, while the host judge still sees every refusal.
 
 The gate reads the runner in 64 KiB chunks and writes each chunk to the log before decoding it. It judges and relays a longer line in pieces of at most that size, so one endless line cannot grow gate memory.
 

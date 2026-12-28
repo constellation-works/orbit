@@ -22,7 +22,7 @@ use orbit_core::app::gc::DEFAULT_DEPLOYMENT_KEEP;
                        orbit gc deployments --keep 1 --confirm --json"
 )]
 pub struct DeploymentGcArgs {
-    /// Remove what the report lists; without this flag the command only reports
+    /// Remove what the report lists; without it, only report
     #[arg(long, visible_alias = "yes", conflicts_with = "dry_run")]
     pub confirm: bool,
 
@@ -30,7 +30,7 @@ pub struct DeploymentGcArgs {
     #[arg(long, conflicts_with = "confirm")]
     pub dry_run: bool,
 
-    /// Newest entries to keep in each class, besides the rollback-pinned ones
+    /// Newest entries to keep per class, besides rollback-pinned ones
     #[arg(
         long,
         value_name = "N",

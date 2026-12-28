@@ -11,7 +11,7 @@ pub use machine::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings, MachineWebSettings,
-    ResourceThrottleSettings, WorkerContainmentSettings,
+    ResourceThrottleSettings, ScriptCeilingSettings, WorkerContainmentSettings,
 };
 pub use resolve::parse_resident_shift_start;
 pub(crate) use resolve::resolve_bounded_range;

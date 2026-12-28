@@ -12,7 +12,7 @@ use std::process::Command;
 use super::*;
 
 fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
-    let workspace = Workspace::new();
+    let workspace = Workspace::new_for_broker_socket();
     workspace.install_pilot_job();
     let task = workspace.task("inspect README");
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");

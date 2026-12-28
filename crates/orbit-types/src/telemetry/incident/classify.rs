@@ -61,6 +61,21 @@ const DECISION_LOOKUP_NOT_FOUND_CODES: &[&str] = &["request_not_found"];
 /// superseded-answer refusal.
 const DECISION_SUPERSEDED_CODES: &[&str] = &["request_superseded"];
 
+/// Wire name of `DecisionRefusalCode::AnswerNotApplicable` in `orbit-common`
+/// with the separator its refusal renders: the request cannot accept this
+/// answer as things stand. It matches only at the start of the failure text
+/// (past the dispatch wrappers), so a quoted code is not a refusal.
+const ANSWER_NOT_APPLICABLE_PREFIX: &str = "answer_not_applicable:";
+
+/// Lead of the one `answer_not_applicable` message that also carries real
+/// faults: a handoff landing renders `the handoff cannot land (<cause>)` around
+/// forge-read, merge and store errors as well as its own preconditions.
+const HANDOFF_CANNOT_LAND_PREFIX: &str = "the handoff cannot land (";
+
+/// Wire prefix of `OrbitError::PolicyDenied`, the typed refusal the landing
+/// preflight raises and a handoff-landing message can wrap.
+const POLICY_DENIED_PREFIX: &str = "policy denied:";
+
 /// Wire name of `NoticeRefusalCode::InvalidField` in `orbit-common`, which
 /// renders a refusal as the message prefix `{code}: {message}`. Like the
 /// decision-lookup codes it matches only at the start of the failure text
@@ -84,10 +99,31 @@ const DENIAL_MARKERS: &[&str] = &["policy denied", "capability denied", "permiss
 /// diagnostic or another failure's text does not make that failure a denial.
 const DESTINATION_CAPABILITY_REFUSED_PREFIX: &str = "destination capability refused:";
 
+/// Wire prefixes of the documented `orbit.attention` authority and scope
+/// refusals in `orbit-common` (`attention_candidate_read_refusal`,
+/// `attention_scope_refusal`, and `attention_wait_grant_refusal`), which render
+/// via `OrbitError::RemoteTool` as `remote tool failed (<code>): {message}`.
+/// Match only at the start of the failure text (past dispatch wrappers): a
+/// refusal quoted inside another failure's message or `stderr tail:` does not
+/// make that failure a denial.
+const ATTENTION_WIRE_REFUSAL_PREFIXES: &[&str] = &[
+    "remote tool failed (candidate_read_not_permitted):",
+    "remote tool failed (scope_not_permitted):",
+    "remote tool failed (wait_grant_not_permitted):",
+];
+
 /// Reason the engine renders when a read runs past the completion deadline: the
 /// typed `CompletionBudgetExpired` hold, whose text the audit row keeps.
 const COMPLETION_DEADLINE_REASON: &str =
     "workflow prerequisite evidence is unavailable (completion deadline expired)";
+
+/// Message prefix of a bounded source-inspection fetch that ran past its
+/// deadline. The engine's `fetch_within` wraps the process timeout as
+/// `source inspection: {error}`, and the typed `SourceInspectionFetchTimeout`
+/// displays that text bare, so the audit row keeps this prefix rather than a
+/// typed code. `orbit-types` cannot depend on the engine, so the classifier
+/// test pins the rendered message.
+const SOURCE_INSPECTION_FETCH_TIMEOUT_PREFIX: &str = "source inspection: process timed out after ";
 
 /// Classifies one failed audit row. A deferral wins outright, then a
 /// failure-only diagnostic surface, then denial status; otherwise the
@@ -151,8 +187,18 @@ pub fn classify_failure(
     if is_baseline_red_hold(&message) {
         return FailureClass::Expected;
     }
+    if is_source_inspection_fetch_timeout_hold(&message) {
+        return FailureClass::Expected;
+    }
+    let not_applicable = answer_not_applicable_reason(&message);
+    // Decided before the marker scans: a wrapped forge, merge or store error
+    // often says "not found" or "permission denied" and is still a fault.
+    if not_applicable.is_some_and(is_untyped_handoff_landing_cause) {
+        return FailureClass::Unexpected;
+    }
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker))
         || is_destination_capability_refusal(&message)
+        || is_attention_wire_refusal(&message)
     {
         return FailureClass::Denied;
     }
@@ -163,6 +209,7 @@ pub fn classify_failure(
         || is_decision_lookup_miss(&message)
         || is_decision_superseded_refusal(&message)
         || is_notice_invalid_field_refusal(&message)
+        || not_applicable.is_some()
     {
         return FailureClass::Expected;
     }
@@ -184,6 +231,28 @@ fn is_destination_capability_refusal(message: &str) -> bool {
         let Some(tail) =
             strip_dispatch_wrapper(rest).or_else(|| strip_action_refusal_wrapper(rest))
         else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when the failure is a documented `orbit.attention` authority or scope
+/// refusal as the primary error: it begins with
+/// `remote tool failed (<code>):` for one of the three `*_not_permitted` wire
+/// codes after stripping dispatch wrappers (`execution failed: `,
+/// `v2 job dispatch: `, and `deterministic action <name> failed: `), so a
+/// refusal quoted inside another failure's text does not match.
+fn is_attention_wire_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if ATTENTION_WIRE_REFUSAL_PREFIXES
+            .iter()
+            .any(|prefix| rest.starts_with(prefix))
+        {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
             return false;
         };
         rest = tail.trim_start();
@@ -253,6 +322,29 @@ fn is_decision_superseded_refusal(message: &str) -> bool {
         };
         rest = tail.trim_start();
     }
+}
+
+/// The reason of an `answer_not_applicable` refusal that is the primary error,
+/// past the dispatch wrappers the dispatcher adds around an action's error, or
+/// `None` when the failure does not lead with the code.
+fn answer_not_applicable_reason(message: &str) -> Option<&str> {
+    let mut rest = message.trim_start();
+    loop {
+        if let Some(reason) = rest.strip_prefix(ANSWER_NOT_APPLICABLE_PREFIX) {
+            return Some(reason.trim_start());
+        }
+        rest = strip_dispatch_wrapper(rest)?.trim_start();
+    }
+}
+
+/// True when an `answer_not_applicable` reason is a handoff landing around a
+/// cause that is not itself a typed refusal. The message does not tell a
+/// forge, merge or store error from a plain-text precondition, so both stay
+/// unexpected.
+fn is_untyped_handoff_landing_cause(reason: &str) -> bool {
+    reason
+        .strip_prefix(HANDOFF_CANNOT_LAND_PREFIX)
+        .is_some_and(|cause| !cause.starts_with(POLICY_DENIED_PREFIX))
 }
 
 /// True when the failure is a documented notice-validation refusal as the
@@ -380,10 +472,40 @@ fn is_delivery_outcome(message: &str) -> bool {
             .iter()
             .any(|marker| tail.contains(marker))
         }
+        // [ORB-41750] A completion.hold rule stopped the owner landing
+        // (`delivery_completion_held`, ORB-40893): the task stays in review
+        // for a person instead of failing. The hold was first rendered as
+        // `handoff_land: held for review: <hold>; the owner's landing
+        // stopped before merging anything, so the candidate stays in
+        // review for a person`; ORB-41828 shortened the reason to
+        // `handoff_land: the owner's landing stopped before merging, held
+        // for review by rule <rule>`. Accept either complete rendering
+        // (past the anchored refusal only), so a suffixless held-for-review
+        // mention, or a copy quoted inside another failure, stays
+        // unexpected.
+        fn is_completion_held(reason: &str) -> bool {
+            const HELD_FOR_REVIEW_PREFIX: &str = "handoff_land: held for review: ";
+            const OWNER_LANDING_HOLD_SUFFIX: &str = "; the owner's landing stopped before \
+                 merging anything, so the candidate stays in review for a person";
+            const SHORTENED_HELD_PREFIX: &str = concat!(
+                "handoff_land: the owner's landing stopped before merging, held for review ",
+                "by rule ",
+            );
+            let reason = reason.trim_end();
+            if let Some(hold) = reason.strip_prefix(HELD_FOR_REVIEW_PREFIX) {
+                return hold
+                    .strip_suffix(OWNER_LANDING_HOLD_SUFFIX)
+                    .is_some_and(|detail| !detail.trim().is_empty());
+            }
+            reason
+                .strip_prefix(SHORTENED_HELD_PREFIX)
+                .is_some_and(|rule| !rule.trim().is_empty())
+        }
         let is_required_check = reason.starts_with("handoff_land: pull request #")
             && reason.contains("cannot be merged (status check")
             && (reason.contains(CANDIDATE_OUTCOME) || reason.contains(REQUEUE_OUTCOME));
-        return is_required_check
+        return is_completion_held(reason)
+            || is_required_check
             || is_owed_hosted_check_requeue(reason, CANDIDATE_OUTCOME, REQUEUE_OUTCOME);
     }
     let Some(reason) = refusal(message, "pr_complete") else {
@@ -485,6 +607,25 @@ fn is_baseline_red_hold(message: &str) -> bool {
         rest = tail.trim_start();
     }
     true
+}
+
+/// True when the held source-inspection fetch timeout leads the failure: the
+/// bounded full-ancestry fetch ran past its deadline before the provider
+/// started, so the run holds (`source_inspection_fetch_timeout`) for a later
+/// admission instead of failing. [ORB-40576] The prefix must lead once the
+/// dispatch wrappers are stripped, so a copy quoted after another failure's
+/// own text, such as a plugin's stderr, is not the hold.
+fn is_source_inspection_fetch_timeout_hold(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if rest.starts_with(SOURCE_INSPECTION_FETCH_TIMEOUT_PREFIX) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
 }
 
 /// The text after one wrapper the job dispatcher adds around an action's error,

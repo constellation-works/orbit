@@ -512,7 +512,11 @@ pub(in crate::app::task::external_merge) fn settlement_hold_detail(
     })
 }
 
-fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &str) -> String {
+pub(in crate::app::task::external_merge) fn recover_handed_off_claim_hint(
+    claim_id: &str,
+    primary_status: &str,
+    detail: &str,
+) -> String {
     format!(
         "recover the claim with `orbit task recover-claim {claim_id} --phase handed_off \
          --status {primary_status} --reason <reason> --request <key>` {detail}"
@@ -555,13 +559,20 @@ fn blocked_unmet_criteria_remedy(task_id: &str, context: &BlockedRecoveryContext
 }
 
 /// [`unmet_criteria_hold`] for `task`, whose stopped or revoked `handoff` still
-/// holds its claim, before any landing evidence is observed.
+/// holds its claim, less what settlement can still observe on its merge.
 pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
     history: &[TaskHistoryEntry],
     task: &Task,
     handoff: &RevokedHandoff,
 ) -> Option<String> {
-    unmet_criteria_hold(history, &task.id, task.status, Some(handoff), None, &[])
+    unmet_criteria_hold(
+        history,
+        &task.id,
+        task.status,
+        Some(handoff),
+        None,
+        &handoff.anticipated_evidence(history),
+    )
 }
 
 /// Why the newest unmet-criteria report holds settlement, or `None` when it
@@ -574,7 +585,9 @@ pub(in crate::app::task::external_merge) fn handed_off_criteria_hold(
 /// names runnable routes back to work with their plan and preservation
 /// prerequisites; an unreadable report on an unclaimed task returns only
 /// the unreadability reason. Only the criteria `observed` does not meet
-/// hold, and only they are named.
+/// hold, and only they are named. An operator's approval of a stopped handoff
+/// accepted the shortfall it could read, as the owner landing treats it, so
+/// only an unreadable report holds one.
 fn unmet_criteria_hold(
     history: &[TaskHistoryEntry],
     task_id: &str,
@@ -587,6 +600,7 @@ fn unmet_criteria_hold(
         .map(|report| report.and_then(|report| report.settle_with(observed).remaining));
     match current {
         Ok(None) => None,
+        Ok(Some(_)) if revoked.is_some_and(|handoff| handoff.operator_approved) => None,
         Ok(Some(report)) => Some(match revoked {
             Some(revoked) => format!(
                 "held for review: the implementer of run {} handed off {}; {}",

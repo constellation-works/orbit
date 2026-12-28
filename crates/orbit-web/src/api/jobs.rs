@@ -79,9 +79,10 @@ pub(super) async fn run_job_action(
     .await
     {
         Ok(Err(message)) => bad_request(message),
-        Ok(Ok(invoke)) => Json(
+        Ok(Ok((invoke, notices))) => Json(
             invoke
                 .receipt(PipelineSubmissionProfile::HttpCatalog)
+                .with_notices(&notices)
                 .fields(),
         )
         .into_response(),

@@ -294,7 +294,7 @@ impl TaskCoordination {
         if merge.note.trim().is_empty() {
             return Err(invalid("external merge settlement requires a landing note"));
         }
-        self.check_external_merge_settlement(
+        let met = self.check_external_merge_settlement(
             auth,
             state,
             handoff_id,
@@ -308,6 +308,14 @@ impl TaskCoordination {
             self.complete_external_merge_attempt(handoff_id, merge.note, handoff_effects)?;
             state.claim.phase = ExecutionClaimPhase::Landed;
         }
+        params.append_history.extend(met.map(|met| {
+            TaskHistoryEntry::new(
+                Utc::now(),
+                "system",
+                orbit_types::workflow::UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
+            )
+            .with_note(Some(met.note()))
+        }));
         *release = true;
         params.status = Some(TaskStatus::Done);
         params.status_note = Some(merge.note.to_string());

@@ -71,9 +71,12 @@ use crate::repository::landed_diff::LandedDiffRepository;
 use crate::repository::local_pull::LocalPullRepository;
 use crate::repository::notice::NoticeRepository;
 use crate::repository::plugin::PluginRepository;
+use crate::repository::plugin_load_refusal::PluginLoadRefusalRepository;
 use crate::repository::provider_limit::ProviderLimitRepository;
 use crate::repository::reliability::ReliabilityRepository;
-use crate::repository::resource_usage::{ResourceUsageRepository, WorkerResourceLimitRepository};
+use crate::repository::resource_usage::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};
 use crate::repository::retention::RetentionRepository;
 use crate::repository::review::ReviewRepository;
 use crate::repository::routine::RoutineRepository;
@@ -120,6 +123,11 @@ impl Snapshot<'_> {
     /// this snapshot.
     pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
         AuditStepRepository::for_snapshot(self)
+    }
+
+    /// Read-only access to refused plugin loads in this snapshot.
+    pub fn plugin_load_refusal(&self) -> PluginLoadRefusalRepository<'_, Self> {
+        PluginLoadRefusalRepository::for_snapshot(self)
     }
 
     /// Read-only access to v2 workflow audit-envelope records in this snapshot.
@@ -243,6 +251,11 @@ impl Snapshot<'_> {
         WorkerResourceLimitRepository::for_snapshot(self)
     }
 
+    /// Read-only access to runs stalled on their memory limit in this snapshot.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_snapshot(self)
+    }
+
     /// Read-only access to host-local installed-plugin records in this snapshot.
     pub fn plugin(&self) -> PluginRepository<'_, Self> {
         PluginRepository::for_snapshot(self)
@@ -311,6 +324,11 @@ impl Tx<'_> {
     /// resolution of an unresolved call, inside this transaction.
     pub fn audit_step(&self) -> AuditStepRepository<'_, Self> {
         AuditStepRepository::for_tx(self)
+    }
+
+    /// Read-write access to refused plugin loads inside this transaction.
+    pub fn plugin_load_refusal(&self) -> PluginLoadRefusalRepository<'_, Self> {
+        PluginLoadRefusalRepository::for_tx(self)
     }
 
     /// Read-write access to v2 workflow audit-envelope records inside this transaction.
@@ -433,6 +451,11 @@ impl Tx<'_> {
         WorkerResourceLimitRepository::for_tx(self)
     }
 
+    /// Read-write access to runs stalled on their memory limit inside this transaction.
+    pub fn run_memory_pressure(&self) -> RunMemoryPressureRepository<'_, Self> {
+        RunMemoryPressureRepository::for_tx(self)
+    }
+
     /// Read-write access to host-local installed-plugin records inside this transaction.
     pub fn plugin(&self) -> PluginRepository<'_, Self> {
         PluginRepository::for_tx(self)
@@ -492,14 +515,39 @@ impl Store {
 
     /// Open one consistent read view (`BEGIN DEFERRED`) over the host store.
     ///
-    /// File-backed stores use the read-only connection pool (`query_only=ON`);
-    /// in-memory stores borrow the writer connection, so callers must not open
-    /// a [`Snapshot`] while already inside [`Store::write`].
+    /// File-backed stores use the read-only connection pool (`query_only=ON`),
+    /// and one thread may hold several snapshots.
+    ///
+    /// In-memory stores have one connection, which a [`Snapshot`] holds until
+    /// it is dropped. There a thread must not open a second snapshot, or open
+    /// one inside [`Store::write`]: the call returns an error. A temporary
+    /// lives to the end of its expression, so two `store.read()?` in one tuple
+    /// or call are nested; read into a `let` first, or share one snapshot.
+    /// Another thread's read waits its turn. A read-only open that keeps to
+    /// one connection follows the same rule.
     pub fn read(&self) -> Result<Snapshot<'_>, OrbitError> {
         let conn = self.read_connection()?;
         conn.execute_batch("BEGIN DEFERRED")
             .map_err(sqlite_store_error)?;
         Ok(Snapshot { conn })
+    }
+
+    /// [`Self::read`] whose view is fixed before this returns.
+    ///
+    /// A deferred transaction takes its view at its first read, so a snapshot
+    /// opened under a lock and first read after it would see commits made in
+    /// between. This one reads once, so the caller may release the lock.
+    pub(crate) fn read_pinned(&self) -> Result<Snapshot<'_>, OrbitError> {
+        let snapshot = self.read()?;
+        snapshot
+            .connection()
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_schema)",
+                [],
+                |_| Ok(()),
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(snapshot)
     }
 
     /// Execute `op` inside one `IMMEDIATE` write transaction.

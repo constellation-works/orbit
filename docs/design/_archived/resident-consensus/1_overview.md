@@ -1,8 +1,9 @@
 ---
 title: Resident Consensus — Overview
+id: DS-78
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 status: Deprecated
 feature: resident-consensus
 doc_role: overview
@@ -15,7 +16,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074, ORB-32076]
 
 # Resident Consensus — Overview
 
-Removed at Orbit 1.0.0 by the admiral's order of 2026-12-19 ([retirement decision](./4_decisions.md#retire-resident-consensus-at-100)); Polity's planned replacement ([ORB-35544]) was archived as not planned on 2026-12-19, so nothing replaces peer review. Residents act within their rights, irreversible and spend decisions go to the operator, and residents reach config set, auto-task add/update and store GC through act requests to the act council or operator ([operator act](../../operator-act/1_overview.md)). The following sections describe the former design.
+Removed in v0.62.0 by the admiral's order of 2026-12-19 ([retirement decision](./4_decisions.md#retire-resident-consensus-at-100)); Polity's planned replacement ([ORB-35544]) was archived as not planned on 2026-12-19, so nothing replaces peer review. Residents act within their rights, irreversible and spend decisions go to the operator, and residents reach config set, auto-task add/update and store GC through act requests to the act council or operator ([operator act](../../operator-act/1_overview.md)). The following sections describe the former design.
 
 Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. The guard classifies and holds listed calls as `consensus_call` requests. Leader and quorum readers answer through addressed wakes, and tags route `consensus_decision` requests. A seat can dispute a peer settlement and call an election of the leader.
 

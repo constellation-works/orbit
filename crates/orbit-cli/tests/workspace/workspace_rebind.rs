@@ -203,7 +203,8 @@ fn torn_rebind_retry_survives_registry_normalization() {
         return;
     }
 
-    let temp = tempdir().expect("fixture root");
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).expect("fixture root");
     let home = temp.path().join("home");
     let repo = temp.path().join("repo");
     fs::create_dir_all(&home).expect("home");

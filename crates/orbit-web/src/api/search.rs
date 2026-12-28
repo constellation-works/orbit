@@ -6,7 +6,6 @@ use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::search::{
     self, Command, GlobalSearchKind, GlobalSearchResponse, Outcome, SearchRequest,
-    SearchRequestProfile,
 };
 use std::str::FromStr;
 
@@ -38,15 +37,12 @@ pub(super) fn dashboard_search(
 }
 
 /// Decode the raw `/api/search` query string, accepting repeated and
-/// comma-separated filters. Limit capping, defaults and the retired
-/// `hybrid`/`semantic` refusal are the core Http profile's policy.
+/// comma-separated filters. Limit capping and defaults are the core Http
+/// profile's policy.
 pub(super) fn parse_search_query(raw: Option<&str>) -> Result<SearchRequest, String> {
     let mut request = SearchRequest::default();
 
     for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
-        if let Some(message) = SearchRequestProfile::Http.http_retired_parameter(key.as_ref()) {
-            return Err(message);
-        }
         match key.as_ref() {
             "query" | "q" => request.query = non_empty_string(&value),
             "kind" => {

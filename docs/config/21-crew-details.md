@@ -474,6 +474,11 @@ reading without a `resets_at` stays live for the first usage-limit backoff inste
 limited model removes an older `error` row early; a reading at 100%, of another account,
 not covering the limited model, or older than the failure leaves it.
 
+A reading that names no model covers every model, except on Claude. Claude can report a
+model's window, such as `seven_day_opus`, only while that window is the limiting one. So a
+limit on a Claude model is covered only by a reading of that model, and a later snapshot
+that does not name the model's window neither removes nor ungates it.
+
 | Reading | Gates crews until |
 |---|---|
 | Exhausted | The end of its full lifetime, or until a newer reading of the same account below 100% covering its model removes an `error` row |
@@ -703,26 +708,32 @@ credential is its own chip.
   with neutral `×1` pressure. Raw observations, standalone Claude and Codex,
   readiness, doctor, gates and scheduling keep every window.
 - A login with no reading stays its own chip, reading `no usage reported`.
+- Each login's chip and summary row pick their headline from fresh readings before stale
+  ones, and from gating windows before non-gating ones (falling back when a login only
+  has stale or non-gating readings). A stale reading that is still `gated` competes with
+  the fresh ones, so an active gate shows on the chip. A login whose only readings are
+  stale still shows its headline marked `old`.
 - The strip shows the pressure beside the readings.
 
 Open a provider chip to see its dialog. It lists that login's usage windows and resets,
-including the binding window. When a reset is known, its relative time appears in the
-window row, and its absolute time in the reset label's tooltip. On narrow bars, open the
-summary chip to see a dialog listing every login with its worst window.
+including the binding window, with fresh gating windows first and any older reading
+marked `old`. When a reset is known, its relative time appears in the window row, and
+its absolute time in the reset label's tooltip. On narrow bars, open the summary chip
+to see a dialog listing every login with its worst window.
 
 The Settings › Crews **Limit** column shows the tightest window, the used percent, the
 reset, and a `gated` badge. It shows `gating off` when the provider's gate is off.
 
 The Drain card shows:
 
-- the gated readings, by name;
-- every live reading, with its age: `today` for a reading that is not stale, otherwise
-  how long ago;
-- a stale marker when `stale` is set, and `gating off` for a reading whose gate is off;
-- each standing `provider_auth_failures` item, with its host, provider, run links,
-  fix command and a per-group dismiss button (browser-local per workspace, host,
-  provider, account and failing runs; a fresh failure reappears, and dismissing does
-  not mutate drains, credentials, audit history or Fleet holds);
+- one line per provider account with a gated reading, with when it resets. Open the line
+  for each window's use, threshold, reset and skipped crews. Readings below their
+  threshold are not shown;
+- each standing `provider_auth_failures` item, led by its fix command, then its host,
+  provider and latest run link. Earlier run links open on demand. The dismiss button is
+  per group (browser-local per workspace, host, provider, account and failing runs; a
+  fresh failure reappears, and dismissing does not mutate drains, credentials, audit
+  history or Fleet holds);
 - tasks waiting with `provider_limit`.
 
 ## Usage pressure

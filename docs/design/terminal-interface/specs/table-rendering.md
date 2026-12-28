@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Table Rendering"
-last_validated: 2026-12-19
+last_validated: 2026-12-27
 created_date: 2026-08-01
 ---
 
@@ -18,7 +18,9 @@ Before [ORB-10567], `build_table` paired `UTF8_BORDERS_ONLY` with `ContentArrang
 - **Header.** One row, uppercase, dim, no rule beneath it. Present in `table` mode; absent in the plain (piped) form so consumers need not skip a line, unless the global `--header` asks for it there. Suppress the header when the result set is empty — print the empty-state line from §6 instead.
 - **Body.** One line per record. No leading indent, no outer border, no column separators.
 - **Gutter.** Exactly two spaces between columns. Padding is spaces only; never tabs in `table` mode.
-- **Plain field encoding.** The plain form separates fields with a tab and records with a line feed, so a value may contain neither. Each plain field is escaped: a backslash becomes `\\`, a tab `\t`, a line feed `\n`, and a carriage return `\r`. A title stored as `first line`⏎`second`⇥`field` is piped as the single field `first line\nsecond\tfield`. A value without those four characters renders unchanged, and the escape is reversible. Only the plain form is encoded: `json` and `ndjson` carry the stored value, and the `table` rendering keeps its one-line truncation (§4).
+- **Plain field encoding.** The plain form separates fields with a tab and records with a line feed, so a value may contain neither. Each plain field is escaped: a backslash becomes `\\`, a tab `\t`, a line feed `\n`, and a carriage return `\r`. The backslash is escaped first, so every backslash in plain output starts one of these escapes. Every other control character, and every invisible or bidirectional formatting character, is written as a `\u{hex}` escape; the set is `is_unsafe_terminal_char` in `orbit-types`. ESC is `\u{1b}` and U+202E is `\u{202e}`. A title stored as `first line`⏎`second`⇥`field` is piped as the single field `first line\nsecond\tfield`. A value with none of these characters renders unchanged, and the escape is reversible: a reader decodes `\\`, `\t`, `\n`, `\r` and `\u{…}` back to the stored value.
+- **Table cell encoding.** In `table` mode each header and cell is escaped before its width is measured and before any truncation (§2, §4). Control and formatting characters take the same `\t`, `\n`, `\r` and `\u{hex}` forms, but a backslash is left as it is, so table text is for reading and does not reverse. A tab counts as two display columns, and a `…` cut falls in the escaped text.
+- **Stored content.** `json` and `ndjson` carry the stored value unchanged, with no escaping, at any width; they take a separate serialization path. The escapes above apply to the human `table` and plain forms. The `table` rendering keeps its one-line truncation (§4).
 - **No table footer.** Counts, totals, and pagination hints are presented separately from table rows, never as records in the table body. For the aggregate `orbit doctor` report, the human status and count notices go to stderr in table and plain modes. A failing aggregate run also writes its count to stderr in JSON and NDJSON; a healthy or warning-only aggregate run's summary notices add nothing to JSON/NDJSON stderr. JSON stdout is then an array of check rows, while NDJSON adds a structured summary record after those rows. A named check (`orbit doctor --check <name>`) is not the aggregate report: JSON returns the one check as a single object and NDJSON as a single record, with no summary record and no count notice in any mode — exit 1 when the named check failed carries the verdict. The aggregate summary silence covers the summary notices only: each completed repair still writes its prose line to stderr in every mode [ORB-11597], and logged diagnostics may appear on stderr regardless of mode. In the human table, aggregate doctor rows are ordered by severity: errors, warnings, ok, info, then skipped. `--problems` limits human output to errors and warnings. In terminal table mode, doctor appends a separate findings section for every check that is neither ok nor info, with errors before warnings and then skipped; finding messages and `Fix:` actions wrap to the sink width. Whenever terminal-width fitting shortens cells or removes columns, the full-output hint names `--format plain` and `--json` and appears once on stderr after the table and any findings section. Uniform-value suppression in an otherwise fitting table does not trigger the hint. The hint is advisory: when stderr is closed it is dropped, and the command's exit status is unchanged [ORB-26711]. An all-ok table has no findings section, but still gets the hint if its cells were shortened or columns were removed to fit.
 
 ## 2. Column Widths
@@ -92,5 +94,6 @@ The single-record commands for truncatable columns, including diagnostic and par
 - [ORB-21575] — Add full detail recovery for audited truncated views.
 - [ORB-21576] — Move non-record health/status trailers off stdout to stderr in every mode.
 - [ORB-26711] — Drop the advisory terminal-table shortening hint instead of panicking when stderr is closed.
+- [ORB-42188] — Escape terminal control characters in table, plain and stored-text views.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

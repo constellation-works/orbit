@@ -74,10 +74,10 @@ fn edit_requirements(workspace: &Workspace, task: &Task, field: &str) {
 }
 
 fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for field in ["description", "acceptance_criteria"] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = assessed_backlog(&workspace);
         let routine = bundled_routine(&workspace);
         let now = Utc::now();
@@ -183,10 +183,10 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
 fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
     use orbit_types::workflow::JobRunTrigger;
 
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for field in ["acceptance_criteria", "context_files", "comment"] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = assessed_backlog(&workspace);
         update_as(&workspace, &task, "tags", json!(["no-drain"]));
         let routine = bundled_routine(&workspace);
@@ -425,9 +425,9 @@ fn live_execution_claim_keeps_edited_backlog_settled() {
 }
 
 fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    let workspace = Workspace::new();
+    let mut workspace = Workspace::new();
     workspace.install_pilot_job();
+    workspace.own_substitute_workers();
     let task = assessed_backlog(&workspace);
     edit_requirements(&workspace, &task, "description");
     let routine = bundled_routine(&workspace);
@@ -553,10 +553,10 @@ fn update_as(workspace: &Workspace, task: &Task, field: &str, value: Value) {
 }
 
 fn held_selector_edit_is_admitted_by_the_bundled_routine() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
-        let workspace = Workspace::new();
+        let mut workspace = Workspace::new();
         workspace.install_pilot_job();
+        workspace.own_substitute_workers();
         let task = workspace.task("held selector edit");
         freshness::apply_explicit_pilot_assessment(&workspace, &task, true);
         if status == TaskStatus::Backlog {
@@ -822,6 +822,27 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
             "After editing the description, acceptance criteria or context_files, run `task repilot`; automatic re-pilot depends on the routine. A comment alone does not clear the hold.",
             "{item}"
         );
+        if kind == "pilot_hold" {
+            let reason = item["reason"].as_str().unwrap();
+            assert_eq!(
+                reason.chars().count(),
+                orbit_types::tool::ATTENTION_REASON_MAX_CHARS,
+                "{item}"
+            );
+            assert!(reason.ends_with('…'), "{item}");
+            let reason_full = item["reason_full"]
+                .as_str()
+                .expect("long pilot_hold reason must populate reason_full");
+            let expected_cmd = format!("orbit task update {id} --tag no-pilot");
+            assert!(
+                reason_full.contains(&expected_cmd),
+                "expected full command `{expected_cmd}` in reason_full: {item}"
+            );
+            assert!(
+                reason_full.starts_with(reason.trim_end_matches('…')),
+                "{item}"
+            );
+        }
     }
 }
 

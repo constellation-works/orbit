@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use super::ledger::SUPPORTED_REGISTRY_VERSION;
 use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
 use crate::driver::sqlite::commit_step::{self, REGISTRY_COMMIT_STEP};
+use crate::driver::sqlite::host::connection::WriterGuard;
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 
 /// Task index database handle: one writer connection behind a mutex plus a
@@ -111,23 +112,16 @@ impl TaskIndexDb {
         })
     }
 
-    /// Whether this registry was opened for observation only. Answered from
-    /// how it was opened, without the writer mutex: every freshness scan
-    /// asks, and asking the writer connection queued a task read behind
-    /// whichever write held it.
-    pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
-        Ok(self.readers.is_none())
-    }
-
     /// Open an existing registry without creating files, applying schema, or
     /// taking a writer connection. Used by a differing-generation read-only join.
     /// An absent registry over retained partitions is refused as lost, naming its
     /// recovery; see [`refuse_lost_registry`].
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
+        Self::refuse_lost(path)?;
         let workspaces_dir = workspaces_dir_of(path);
-        refuse_lost_registry(path, &workspaces_dir)?;
         let conn =
-            orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?;
+            orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?
+                .connection;
         let ledger_version = assert_readable_schema(&conn, path)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -136,6 +130,26 @@ impl TaskIndexDb {
             workspaces_dir,
             ledger_version,
         })
+    }
+
+    /// Refuse an absent registry over retained partitions as lost; see
+    /// [`refuse_lost_registry`].
+    pub(crate) fn refuse_lost(path: &Path) -> Result<(), OrbitError> {
+        refuse_lost_registry(path, &workspaces_dir_of(path))
+    }
+
+    /// Whether this registry was opened for observation only. Answered from
+    /// how it was opened, without the writer mutex: every freshness scan
+    /// asks, and asking the writer connection queued a task read behind
+    /// whichever write held it.
+    pub(crate) fn is_read_only(&self) -> Result<bool, OrbitError> {
+        Ok(self.readers.is_none())
+    }
+
+    /// The pool behind [`Self::read`]; `None` when reads share the writer
+    /// connection.
+    pub(crate) fn reader_pool(&self) -> Option<&Arc<ReadPool>> {
+        self.readers.as_ref()
     }
 
     /// Check out a read connection: a pooled query-only reader for writable
@@ -151,7 +165,7 @@ impl TaskIndexDb {
             None => {
                 let guard = orbit_common::fs::lock_wait::mutex(&self.conn)
                     .map_err(|e| OrbitError::Store(format!("mutex poisoned: {e}")))?;
-                Ok(ReadGuard::Writer(guard))
+                Ok(ReadGuard::Writer(WriterGuard::untracked(guard)))
             }
         }
     }

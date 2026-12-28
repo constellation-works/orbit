@@ -8,11 +8,11 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::activity_job::cli_runner::inspection::SourceInspection;
-use crate::activity_job::cli_runner::spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
 use crate::activity_job::cli_runner::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::activity_job::workspace::resolve_subprocess_cwd;
 use crate::context::{Dispatch, Recovery, VcsEnvironment};
+use crate::sandbox_spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
 
 /// The checkout a provider runs in: the assigned source cwd, or the
 /// temporary checkout of a source inspection with its rebound inputs.

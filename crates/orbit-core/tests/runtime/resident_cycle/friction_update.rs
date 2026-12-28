@@ -74,7 +74,11 @@ fn update_friction(runtime: &Run, input: Value) -> Result<Value, String> {
     call(runtime, "orbit.friction", input, McpCapability::Agent)
 }
 
-fn cycle_action_rows(fx: &Fixture, mandate: &str, cycle: &str) -> Vec<ResidentActionRow> {
+pub(super) fn cycle_action_rows(
+    fx: &Fixture,
+    mandate: &str,
+    cycle: &str,
+) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
     for row in task::get_task_history(fx.runtime.stored(), mandate)
         .unwrap()
@@ -644,10 +648,6 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_u
         .repo_root
         .to_string_lossy()
         .into_owned();
-    let distinct_uncovered_path = uncovered_distinct_name
-        .repo_root
-        .to_string_lossy()
-        .into_owned();
 
     fx.as_cycle_agent(&run, || {
         // Covered cross-workspace update succeeds without a `workspace` field, as well
@@ -698,19 +698,33 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_u
             format!("resident:{mandate}:{cycle}:3")
         );
 
-        let home_list_ok = update_friction(
+        // `workspaces` is not an `update` field: a covered list passes the
+        // grant and is then refused by the tool.
+        let listed = update_friction(
             &fx.runtime,
             json!({
                 "action": "update",
                 "id": home_fric,
                 "status": "resolved",
-                "workspaces": [home_id, covered_other.name],
-                "body": "Updated home with covered workspaces list."
+                "workspaces": [home_id, covered_other.name]
             }),
         )
-        .expect("covered home runtime with covered workspaces array should succeed");
+        .expect_err("an undeclared field must be refused");
+        assert!(listed.contains("unknown field 'workspaces'"), "{listed}");
+
+        let home_ok = update_friction(
+            &fx.runtime,
+            json!({
+                "action": "update",
+                "id": home_fric,
+                "status": "resolved",
+                "workspace": home_id,
+                "body": "Updated home via its own workspace."
+            }),
+        )
+        .expect("covered home runtime naming its own workspace should succeed");
         assert_eq!(
-            home_list_ok["resident_action_key"],
+            home_ok["resident_action_key"],
             format!("resident:{mandate}:{cycle}:4")
         );
 
@@ -806,26 +820,6 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_friction_u
                     "id": home_fric,
                     "status": "triaged",
                     "workspace": uncovered_distinct_name.id
-                }),
-            ),
-            (
-                "home runtime naming uncovered checkout path in workspaces array",
-                &fx.runtime,
-                json!({
-                    "action": "update",
-                    "id": home_fric,
-                    "status": "triaged",
-                    "workspaces": [home_id, distinct_uncovered_path]
-                }),
-            ),
-            (
-                "home runtime naming colliding label in workspaces array",
-                &fx.runtime,
-                json!({
-                    "action": "update",
-                    "id": home_fric,
-                    "status": "triaged",
-                    "workspaces": [covered_other.name, uncovered_label_collision.name]
                 }),
             ),
         ] {

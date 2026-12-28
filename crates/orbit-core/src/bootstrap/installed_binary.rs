@@ -34,7 +34,8 @@ struct Advance {
 
 /// Refuse, before writing, a migration of the workspace layout under
 /// `shared_root` or the store schema under `global_root` that the installed
-/// Orbit could no longer write through, when this process is not the
+/// Orbit could no longer write through (`shared_root` is `None` for an open
+/// that migrates no workspace layout), when this process is not the
 /// installed executable. Without an installed executable, or when it does not
 /// report its compatibility, no migration verdict is refused.
 ///
@@ -46,7 +47,7 @@ struct Advance {
 pub(crate) fn verify_installed_binary_keeps_state(
     env: &orbit_common::Env,
     global_root: &Path,
-    shared_root: &Path,
+    shared_root: Option<&Path>,
     opener: StoreOpener,
 ) -> Result<(), OrbitError> {
     let Some(installed) = installed_executable_other_than_this_process(env) else {
@@ -54,15 +55,17 @@ pub(crate) fn verify_installed_binary_keeps_state(
     };
     let compiled = compiled_compatibility();
     let mut advances = Vec::new();
-    let layout = current_layout_version(shared_root)?;
-    if let Some(breaking) = breaking_advance(layout, compiled.workspace_layout) {
-        advances.push(Advance {
-            ledger: "workspace layout",
-            location: shared_root.display().to_string(),
-            current: layout,
-            breaking,
-            select: |identity| identity.workspace_layout,
-        });
+    if let Some(shared_root) = shared_root {
+        let layout = current_layout_version(shared_root)?;
+        if let Some(breaking) = breaking_advance(layout, compiled.workspace_layout) {
+            advances.push(Advance {
+                ledger: "workspace layout",
+                location: shared_root.display().to_string(),
+                current: layout,
+                breaking,
+                select: |identity| identity.workspace_layout,
+            });
+        }
     }
     // Derive the database under the validated authority root, so a caller-
     // selected root cannot redirect this observational open through traversal

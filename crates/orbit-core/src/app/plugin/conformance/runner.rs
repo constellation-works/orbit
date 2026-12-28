@@ -161,7 +161,7 @@ pub fn test_plugin_dir(
     let profile = backend
         .spec()
         .sandbox_profile(runtime.base().env(), Some(&workspace_root))?;
-    let external_writes = writes_outside(&profile.write, &profile.write_files, &sandbox_path);
+    let external_writes = writes_outside(&profile.write(), &profile.write_files, &sandbox_path);
     authorize_conformance_run(
         &plugin,
         options,

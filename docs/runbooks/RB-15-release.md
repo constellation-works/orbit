@@ -141,8 +141,8 @@ Homebrew formula inputs pass through environment variables and are validated bef
 | Job | What it does |
 |---|---|
 | `build-release` | Builds four platform CLI tarballs. |
-| `prepare-release` | Checks required assets and signs the combined checksum manifest. |
-| `verify-install` | Installs the signed candidate and matches its version to the tag on each supported CLI target. |
+| `prepare-release` | Checks required assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release) and signs the combined checksum manifest. |
+| `verify-install` | Installs the signed candidate and matches its version and the signed `orbit-version.txt` entry to the tag on each supported CLI target. |
 | `publish-release` | Rechecks the signed assets and tag commit before creating the GitHub Release. An existing release stops publication. |
 | `build-bundled-bwrap` | Builds static bundled Bubblewrap for Linux hosts missing `bwrap` or `--bind-fd` ([RB-11-linux-sandbox.md](RB-11-linux-sandbox.md)). |
 | `bump-homebrew-tap` | Updates the Homebrew tap on stable tags; skipped by design when `prerelease` is not `false`. |
@@ -322,6 +322,24 @@ GitHub Releases require Actions secret `ORBIT_RELEASE_SIGNING_KEY_PEM`, a PEM-en
 The same key signs `orbit-desktop-checksums.txt` for the desktop app (Orbit's Tauri dashboard shell). The app verifies that signature before offering an update ([desktop/README.md](../../desktop/README.md#auto-update)).
 
 Desktop release jobs run on every release tag unless repository variable `ORBIT_DESKTOP_RELEASE` is `false`. Linux bundles need no extra secret. The macOS bundle needs six Apple signing and notarization secrets ([desktop/README.md](../../desktop/README.md#one-time-setup)); without all six, the release skips only macOS and warns which secrets are missing.
+
+<a id="signed-release-version"></a>
+
+### Signed release version
+
+`orbit-checksums.txt` lists `orbit-version.txt`, a file with the release's version and a newline. After the signature check, and before anything is unpacked, run or replaced, each installer uses that entry to confirm the list belongs to the release it asked for:
+
+| Installer | Version it expects | When the entry is missing |
+|---|---|---|
+| `orbit update` | The target version | Refuses |
+| Bundled Bubblewrap (`orbit init`) | The running Orbit's version | Refuses |
+| npm postinstall | The package version | Refuses |
+| `install.sh` with `ORBIT_VERSION` | `ORBIT_VERSION` | Refuses a version after 0.62.0. For 0.62.0 and older, the unpacked program must report that version before it replaces the installed one |
+| `install.sh` without `ORBIT_VERSION` | None. It downloads `orbit-version.txt`, checks it against the list, and refuses to replace a newer installed Orbit | Refuses |
+
+Releases up to 0.62.0 have no entry. All of these, and the desktop app, also refuse a list that names a file twice. A refusal leaves the installed program as it was.
+
+`install.sh` follows a redirect from an https address only to another https address. `file://` and plain `http://` base URLs still work when `ORBIT_INSTALL_BASE_URL` names one.
 
 ### Shipped release-signing trust sets
 

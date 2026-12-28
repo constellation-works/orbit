@@ -10,6 +10,7 @@ macro_rules! maintenance_actions {
             core {
                 StoreGc = 42 => "store_gc",
                 TaskPublication = 43 => "task_publication",
+                RecordBacklogForecast = 47 => "record_backlog_forecast",
             }
             engine {
                 WorktreeGc = 21 => "worktree_gc",

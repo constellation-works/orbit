@@ -23,6 +23,7 @@ use orbit_types::workflow::handoff::{
 use serde_json::{Value, json};
 use std::fs;
 
+use super::figure_coverage::assert_reconciles;
 use super::support::{Fixture, isolated, json_ok};
 use fixtures::*;
 
@@ -576,6 +577,121 @@ analytics_test!(
     }
 );
 
+analytics_test!(
+    codebase_coverage_reconciles_shared_missing_and_cut_paths,
+    |fixture| {
+        let now = Utc::now();
+        // One record of each kind touches all of these paths, two more than a
+        // ranking lists, and one of each kind names no path.
+        let paths: Vec<String> = (0..27).map(|index| format!("src/p{index:02}.rs")).collect();
+        let files: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let sites: Vec<String> = paths.iter().map(|path| format!("file:{path}")).collect();
+        let sites: Vec<&str> = sites.iter().map(String::as_str).collect();
+
+        let regressed = done(&fixture, "regressed", &files);
+        done(&fixture, "done without paths", &[]);
+        // A link records at most eight sites.
+        for sites in sites.chunks(8) {
+            add(&fixture, "fix", &[], sited_link(&regressed, sites));
+        }
+        let fix = add(&fixture, "widened", &[], vec![]);
+        for path in &files {
+            widen(&fixture, &fix, path, true);
+        }
+        let blocked = add(&fixture, "blocked", &files, vec![]);
+        block_on_run_failure(&fixture, &blocked, "jrun-work", "-", "tests failed");
+        block_on_run_failure(
+            &fixture,
+            &blocked,
+            "jrun-auth",
+            "provider_unavailable",
+            "OAuth token expired",
+        );
+        let rejected = add_with_status(&fixture, "rejected", &files, vec![], TaskStatus::Rejected);
+        reject_after_run(&fixture, &rejected, now);
+        let bare = add_with_status(&fixture, "bare", &[], vec![], TaskStatus::Rejected);
+        reject_after_run(&fixture, &bare, now);
+        for (index, path) in files.iter().enumerate() {
+            lock_denial(&fixture, index, Some("HF-901"), None, path);
+        }
+        // Eight paths pair 28 ways; one path pairs with nothing.
+        reserve(&fixture, "res-pairs", "HF-902", &files[..8], now);
+        reserve(&fixture, "res-single", "HF-903", &files[..1], now);
+        reserve(&fixture, "res-large", "HF-904", &files, now);
+
+        let server = fixture.server(false);
+        let body = analytics(&server, "window=all&min_support=1");
+        for (key, cut) in [
+            ("regressions", 2),
+            ("footprint_misses", 2),
+            ("blocked", 2),
+            ("rejected", 2),
+            ("lock_contention", 2),
+            ("change_coupling", 3),
+        ] {
+            let section = &body[key];
+            let coverage = &section["coverage"];
+            assert_eq!(items(&section["rows"]).len(), 25, "{key}");
+            assert_reconciles(coverage, 25);
+            assert_eq!(
+                coverage["groups_omitted"]["row_limit"], cut,
+                "{key}: {coverage}"
+            );
+            assert_eq!(coverage["groups_overlap"], true, "{key}");
+        }
+        assert_eq!(body["regressions"]["coverage"]["population"], 2);
+        assert_eq!(body["regressions"]["coverage"]["excluded"]["no_path"], 1);
+        for (key, no_run) in [
+            ("footprint_misses", None),
+            ("blocked", None),
+            ("rejected", Some(6)),
+        ] {
+            let coverage = &body[key]["coverage"];
+            assert_eq!(coverage["population"], body["tasks_scanned"], "{key}");
+            assert_eq!(
+                coverage["excluded"].get("no_run").and_then(Value::as_u64),
+                no_run
+            );
+            assert!(
+                coverage["excluded"]["no_path"].as_u64().unwrap() >= 1,
+                "{key}: {coverage}"
+            );
+        }
+        assert_eq!(body["lock_contention"]["coverage"]["population"], 4);
+        assert_eq!(
+            body["change_coupling"]["coverage"]["excluded"],
+            json!({"large_footprint": 1, "single_path": 1})
+        );
+        let waits = &body["lock_contention"]["wait_coverage"];
+        assert_reconciles(waits, items(&body["lock_contention"]["rows_by_wait"]).len());
+
+        // One task blocked for two causes is one blocked task.
+        let causes = &body["blocked"]["causes_coverage"];
+        assert_reconciles(causes, items(&body["blocked"]["causes"]).len());
+        assert_eq!(causes["groups_overlap"], true);
+        assert_eq!(causes["population"], 1);
+        assert_eq!(cause_counts(&body["blocked"]).values().sum::<u64>(), 2);
+
+        for slice in ["by_crew", "by_complexity"] {
+            let slice = &body["regressions"][slice];
+            assert_reconciles(&slice["coverage"], items(&slice["rows"]).len());
+            assert_eq!(slice["coverage"]["population"], 2);
+        }
+        let mut tool = codebase_tool(
+            &fixture,
+            json!({"action": "analytics", "window": "all", "min_support": 1}),
+        );
+        for key in ["regressions", "blocked", "rejected", "change_coupling"] {
+            assert_eq!(tool[key]["coverage"].take(), body[key]["coverage"], "{key}");
+        }
+
+        let strict = analytics(&server, "window=all&min_support=9");
+        let coverage = &strict["blocked"]["coverage"];
+        assert_reconciles(coverage, 0);
+        assert_eq!(coverage["groups_omitted"]["below_support"], 27);
+    }
+);
+
 analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
     let work_failures = WORK_FAILURES;
     for (index, error) in work_failures.iter().enumerate() {
@@ -631,6 +747,66 @@ analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
     let actual_causes = cause_counts(blocked);
     assert_eq!(actual_causes, expected_causes);
 });
+
+// A task under two infrastructure causes counts under both cause rows, but
+// the blocks note reads distinct tasks, so it counts once there.
+analytics_test!(
+    codebase_blocked_infrastructure_tasks_count_each_task_once,
+    |fixture| {
+        let both = add(
+            &fixture,
+            "two infrastructure causes",
+            &["src/both.rs"],
+            vec![],
+        );
+        block_on_run_failure(
+            &fixture,
+            &both,
+            "jrun-sandbox",
+            "execution_failed",
+            "bwrap: No permissions to create new namespace",
+        );
+        block_on_run_failure(
+            &fixture,
+            &both,
+            "jrun-auth",
+            "execution_failed",
+            "HTTP 401 Unauthorized",
+        );
+        let auth = add(
+            &fixture,
+            "one infrastructure cause",
+            &["src/auth.rs"],
+            vec![],
+        );
+        block_on_run_failure(
+            &fixture,
+            &auth,
+            "jrun-auth-only",
+            "execution_failed",
+            "HTTP 401 Unauthorized",
+        );
+        let manual = add(&fixture, "manual block", &["src/manual.rs"], vec![]);
+        transition_and_return(
+            &fixture,
+            &manual,
+            "status_changed",
+            Some("needs investigation of sandbox authentication module".into()),
+            TaskStatus::Blocked,
+        );
+        let server = fixture.server(false);
+        let response = analytics(&server, "window=all&min_support=1");
+        let blocked = &response["blocked"];
+        let counts = cause_counts(blocked);
+        assert_eq!(counts["sandbox"], 1, "{blocked}");
+        assert_eq!(counts["auth"], 2, "{blocked}");
+        assert_eq!(counts["manual:system"], 1, "{blocked}");
+        assert_eq!(blocked["infrastructure_tasks"], 2, "{blocked}");
+        assert_eq!(blocked["manual_tasks"], 1, "{blocked}");
+        assert_eq!(blocked["causes_coverage"]["population"], 3, "{blocked}");
+        assert_eq!(blocked["causes_coverage"]["groups_overlap"], true);
+    }
+);
 
 // [ORB-16793] Every recorded cause of a block is classified from its event
 // and typed fields: a claimed leaf's settlement classes, run failure
@@ -2072,6 +2248,13 @@ analytics_test!(
             payload["unavailable_landed_tasks"], 0,
             "an old landing receipt is outside the window even when the task was updated recently"
         );
+        let coverage = &payload["coverage"];
+        assert_reconciles(coverage, 1);
+        assert_eq!(coverage["counted"], 2, "{coverage}");
+        assert_eq!(coverage["excluded"]["bulk_change"], 1);
+        assert_eq!(coverage["excluded"]["changed_alone"], 1);
+        assert_eq!(coverage["excluded"]["path_not_changed"], 2);
+        assert_eq!(coverage["groups_omitted"]["row_limit"], 1);
         let all = related(&server, "path=src/a.rs&window=all&min_support=1");
         assert_eq!(all["path_support"], 4);
         let c = row(&all, "src/c.rs").unwrap();
@@ -2141,6 +2324,12 @@ analytics_test!(
                 merge_commit: merge_commit.into(),
             })
         }
+        fn delivered(pr_number: u64, merge_commit: &str) -> TaskDecision {
+            TaskDecision::PullRequestDelivered(orbit_types::task::PullRequestDeliveryEvidence {
+                pr_number,
+                merge_commit: merge_commit.into(),
+            })
+        }
         type Typed = Option<fn(&str) -> TaskDecision>;
         let verified = |pr: u64| {
             format!(
@@ -2154,61 +2343,90 @@ analytics_test!(
         };
         let mut resolved = Vec::new();
         let mut unresolved = Vec::new();
-        let landings: [(&str, &str, String, Typed, bool); 9] = [
+        let landings: [(&str, &str, Option<String>, Typed, bool); 12] = [
             (
                 "completed by its pull request",
                 "status_changed",
-                "completed by run jrun-1; delivered by pull request #41 merged as {c}".to_string(),
+                Some(
+                    "completed by run jrun-1; delivered by pull request #41 merged as {c}"
+                        .to_string(),
+                ),
                 None,
                 true,
             ),
             (
+                "typed pull request delivery without note",
+                "status_changed",
+                None,
+                Some(|c| delivered(50, c)),
+                true,
+            ),
+            (
+                "typed pull request delivery with empty commit",
+                "status_changed",
+                None,
+                Some(|_| delivered(51, "")),
+                false,
+            ),
+            (
+                "typed pull request delivery with abbreviated commit",
+                "status_changed",
+                None,
+                Some(|c| delivered(52, &c[..12])),
+                false,
+            ),
+            (
                 "settled from its pull request",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                "settled from pull request #42, merged into agent-main as {c} outside Orbit".into(),
+                Some(
+                    "settled from pull request #42, merged into agent-main as {c} outside Orbit"
+                        .into(),
+                ),
                 None,
                 true,
             ),
             (
                 "legacy verified-head settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                verified(44),
+                Some(verified(44)),
                 None,
                 true,
             ),
             (
                 "legacy owner-decision settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                "settled from pull request #45, merged into agent-main as {c} by owner decision"
-                    .into(),
+                Some(
+                    "settled from pull request #45, merged into agent-main as {c} by owner decision"
+                        .into(),
+                ),
                 None,
                 true,
             ),
             (
                 "typed external merge settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                verified(46),
+                Some(verified(46)),
                 Some(|c| external(46, c)),
                 true,
             ),
             (
                 "malformed settlement suffix",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                format!("{}; unexpected", plain(47)),
+                Some(format!("{}; unexpected", plain(47))),
                 None,
                 false,
             ),
             (
                 "malformed typed settlement decision",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                plain(48),
+                Some(plain(48)),
                 Some(|c| external(48, &c[..12])),
                 false,
             ),
             (
                 "unrelated typed decision on settlement",
                 EXTERNAL_MERGE_SETTLED_EVENT,
-                plain(49),
+                Some(plain(49)),
                 Some(|_| TaskDecision::DrainApprovalHeld {
                     classification: "other".into(),
                 }),
@@ -2217,7 +2435,7 @@ analytics_test!(
             (
                 "abbreviated commit",
                 "status_changed",
-                "completed; delivered by pull request #43 merged as {s}".into(),
+                Some("completed; delivered by pull request #43 merged as {s}".into()),
                 None,
                 false,
             ),
@@ -2226,9 +2444,9 @@ analytics_test!(
             let task = done(title, &[]);
             let commit = commit_files(&repo, &task, &["CHANGELOG.md", "Cargo.toml"]);
             let decision = typed.map(|typed| typed(&commit));
-            let note = note.replace("{c}", &commit).replace("{s}", &commit[..12]);
+            let note = note.map(|note| note.replace("{c}", &commit).replace("{s}", &commit[..12]));
             let to_done = Some(TaskStatus::Done);
-            append_decided_event(&fixture, &task, now, event, Some(note), to_done, decision);
+            append_decided_event(&fixture, &task, now, event, note, to_done, decision);
             if resolves {
                 resolved.push((task, commit));
             } else {
@@ -2260,17 +2478,17 @@ analytics_test!(
         let related = |query: &str| related(&fixture.server(false), &format!("window=30d&{query}"));
 
         let payload = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(payload["path_support"], 6, "{payload}");
+        assert_eq!(payload["path_support"], 7, "{payload}");
         assert_eq!(payload["excluded_large"], 1, "{payload}");
         assert_eq!(payload["large_footprint_cap"], 20);
         assert_eq!(
-            payload["unavailable_landed_tasks"], 5,
+            payload["unavailable_landed_tasks"], 7,
             "the abbreviated commit, hand-finished task, malformed suffix, and malformed/unrelated typed decisions lack evidence; the no-diff survey misses nothing: {payload}"
         );
         assert!(payload["empty_reason"].is_null(), "{payload}");
         let partner =
             row(&payload, "Cargo.toml").unwrap_or_else(|| panic!("Cargo.toml partner: {payload}"));
-        assert_eq!(partner["support"]["both"], 6, "{partner}");
+        assert_eq!(partner["support"]["both"], 7, "{partner}");
         let commits: Vec<(&str, &str)> = items(&partner["tasks"])
             .iter()
             .map(|task| {
@@ -2301,7 +2519,7 @@ analytics_test!(
         for (query, expected) in [
             (
                 "path=CHANGELOG.md&min_support=15",
-                json!({"kind": "path_below_minimum", "path_support": 6, "min_support": 15}),
+                json!({"kind": "path_below_minimum", "path_support": 7, "min_support": 15}),
             ),
             (
                 "path=solo.rs&min_support=2",
@@ -2335,8 +2553,8 @@ analytics_test!(
         .unwrap();
         assert_eq!(stale, 1, "the scan stored the completed task's facts");
         let recomputed = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(recomputed["path_support"], 6, "{recomputed}");
-        assert_eq!(recomputed["unavailable_landed_tasks"], 5, "{recomputed}");
+        assert_eq!(recomputed["path_support"], 7, "{recomputed}");
+        assert_eq!(recomputed["unavailable_landed_tasks"], 7, "{recomputed}");
     }
 );
 

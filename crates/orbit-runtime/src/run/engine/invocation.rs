@@ -6,7 +6,7 @@ use orbit_store::contract::{
     InvocationInsertParams, InvocationQuery, InvocationRecord, InvocationSample,
     ProviderLedgerEntry, TaskInvocationMetrics, TaskListFilter, ToolInvocationMetrics,
 };
-use orbit_types::telemetry::{ProviderLimitObservation, TokenUsage};
+use orbit_types::telemetry::{FigureCoverage, ProviderLimitObservation, TokenUsage};
 use orbit_types::workflow::ProviderCrewOutage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -237,6 +237,13 @@ impl TokenAccumulator {
     }
 }
 
+/// Invocation aggregates per activity, agent and model, and what they cover.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityMetrics {
+    pub rows: Vec<ActivityInvocationMetrics>,
+    pub coverage: FigureCoverage,
+}
+
 #[derive(Debug, Clone, Default)]
 struct ActivityMetricBucket {
     invocation_count: u64,
@@ -428,12 +435,11 @@ impl Stored {
             .list_provider_ledger_entries(provider_names, account, since)
     }
 
-    /// Activity aggregates for this runtime's workspace partition, all time.
+    /// Activity aggregates for this runtime's workspace partition, all time,
+    /// with the invocations no group holds because they record no model.
     /// The partition is the job-run store's persisted identity, the same one
     /// invocation writes use, not the logical workspace binding.
-    pub fn activity_invocation_metrics(
-        &self,
-    ) -> Result<Vec<ActivityInvocationMetrics>, OrbitError> {
+    pub fn activity_invocation_metrics(&self) -> Result<ActivityMetrics, OrbitError> {
         let samples = self
             .stores()
             .host
@@ -442,7 +448,8 @@ impl Stored {
             .list_model_attributed_samples(self.stores().jobs().workspace_id())?;
         let mut grouped: BTreeMap<(String, String, Option<String>), ActivityMetricBucket> =
             BTreeMap::new();
-        for sample in samples {
+        let counted = samples.attributed.len() as u64;
+        for sample in samples.attributed {
             let key = (
                 sample.activity_id.clone(),
                 sample.agent.clone(),
@@ -480,7 +487,9 @@ impl Stored {
                 .then_with(|| left.agent.cmp(&right.agent))
                 .then_with(|| left.model.cmp(&right.model))
         });
-        Ok(rows)
+        let coverage = FigureCoverage::new("invocation", counted, rows.len() as u64)
+            .excluding("no_model", samples.no_model);
+        Ok(ActivityMetrics { rows, coverage })
     }
 
     /// Tool aggregates for this runtime's workspace partition, all time.

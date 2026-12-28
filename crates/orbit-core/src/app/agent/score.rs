@@ -124,6 +124,37 @@ pub(super) struct Stat {
     pub(super) value: Value,
 }
 
+/// Row-task observations and their severity-weighted escapes.
+pub(super) type EscapePool = (usize, f64);
+
+/// One peer row's escape observations across all tiers, this row's tiers, and
+/// this row's `(tier, size)` buckets, stored as ranges into flat buffers on
+/// [`PeerResample`] so resampling does no per-draw allocation.
+pub(super) struct PeerRowCounts {
+    pub(super) all: EscapePool,
+    pub(super) tiers: std::ops::Range<usize>,
+    pub(super) buckets: std::ops::Range<usize>,
+}
+
+/// Whole-row peer pools used to recompute one term's expected counts in each
+/// bootstrap draw (implementer escaped regressions).
+pub(super) struct PeerResample {
+    pub(super) term_key: &'static str,
+    pub(super) min_peer_tasks: usize,
+    /// Number of distinct tiers among this row's tasks.
+    pub(super) tier_count: usize,
+    /// For each bucket index used by this row's tasks, its tier index in
+    /// `0..tier_count`.
+    pub(super) bucket_tiers: Vec<usize>,
+    /// One entry per peer row (every other row in the window), in
+    /// deterministic row order.
+    pub(super) peers: Vec<PeerRowCounts>,
+    /// Flat `(tier_index, units, escapes)` entries indexed by `PeerRowCounts::tiers`.
+    pub(super) tier_entries: Vec<(usize, usize, f64)>,
+    /// Flat `(bucket_index, units, escapes)` entries indexed by `PeerRowCounts::buckets`.
+    pub(super) bucket_entries: Vec<(usize, usize, f64)>,
+}
+
 /// The peer evidence behind an implementer row's escaped-regression
 /// expectation.
 pub(super) struct EscapeSupport {
@@ -197,6 +228,11 @@ pub(super) struct RowInput<'a> {
     /// second stratum, so the interval describes the same evidence as the
     /// score; they never change `units`.
     pub(super) exposure_units: Vec<SampleUnit>,
+    /// Whole-row peer pools for terms whose expected count comes from other
+    /// rows' bucketed rates (implementer escaped regressions). Resampled as
+    /// whole rows alongside `sample_units` so the interval reflects peer-rate
+    /// uncertainty; `None` for roles without peer expectations.
+    pub(super) peer_resample: Option<PeerResample>,
     /// Tasks with a settled review behind them (implementers only):
     /// the population of the review terms' rates and expectations.
     /// Zero means unmeasured, with null rates and neutral contributions.
@@ -240,6 +276,8 @@ pub(super) struct SampleUnit {
     counts: BTreeMap<&'static str, f64>,
     pub(super) expected: BTreeMap<&'static str, f64>,
     pub(super) denominator_terms: BTreeMap<&'static str, usize>,
+    /// Index into [`PeerResample::bucket_tiers`] for implementer units.
+    pub(super) escape_bucket: Option<usize>,
 }
 
 /// A row with its rates and scores.
@@ -439,6 +477,31 @@ impl Scored<'_> {
     }
 }
 
+/// The escape rate expected from pools of other rows' observations, given
+/// broadest first, each contained in the one before: all tiers, the task's
+/// tier, its `(tier, size)` bucket. A pool below `min_peer_tasks` fills the
+/// shortfall at the broader rate, so the result is continuous at the floor. A
+/// pool as large as the one before is the same evidence and is not borrowed
+/// from twice. Without any peers the rate is zero.
+pub(super) fn escape_peer_rate([all, tier, bucket]: [EscapePool; 3], min_peer_tasks: usize) -> f64 {
+    let (mut broader, mut rate) = match all {
+        (0, _) => (0, 0.0),
+        (units, count) => (units, count / units as f64),
+    };
+    for (units, count) in [tier, bucket] {
+        if units == broader {
+            continue;
+        }
+        rate = if units >= min_peer_tasks {
+            count / units as f64
+        } else {
+            (count + (min_peer_tasks - units) as f64 * rate) / min_peer_tasks as f64
+        };
+        broader = units;
+    }
+    rate
+}
+
 /// Build one sample unit for each unit in the row and attach its observed
 /// term counts from the tallies.
 pub(super) fn sample_units<'a>(
@@ -559,10 +622,13 @@ pub(super) fn score<'a>(
 }
 
 /// A ranked row's interval: its own units are resampled with replacement,
-/// rescoring observed counts and expectations for those units against the
-/// fixed fleet references. Term-specific denominators are resampled with
-/// their units; smoothing and the fleet average stay fixed. The 10th and
-/// 90th percentiles of the draws bound it.
+/// rescoring observed counts and expectations for those units. When the row
+/// supplies [`PeerResample`] (implementer escaped regressions), whole peer
+/// rows are resampled with replacement in the same draws and that term's
+/// expected count is recomputed from the drawn peers' bucket, tier and
+/// all-tiers pools; other fleet references, smoothing and the fleet average
+/// stay fixed. Term-specific denominators are resampled with their units.
+/// The 10th and 90th percentiles of the draws bound it.
 fn resampled_interval(
     terms: &[Term],
     input: &RowInput<'_>,
@@ -575,6 +641,7 @@ fn resampled_interval(
         counts: Vec<f64>,
         expected: Vec<f64>,
         denominator_units: Vec<usize>,
+        escape_bucket: Option<usize>,
     }
     let draw_unit = |unit: &SampleUnit| DrawUnit {
         counts: terms
@@ -595,9 +662,26 @@ fn resampled_interval(
                 }
             })
             .collect(),
+        escape_bucket: unit.escape_bucket,
     };
     let pool: Vec<_> = input.sample_units.iter().map(draw_unit).collect();
     let exposure_pool: Vec<_> = input.exposure_units.iter().map(draw_unit).collect();
+    let peer_resample = input.peer_resample.as_ref().and_then(|peers| {
+        let term_index = terms.iter().position(|term| term.key == peers.term_key)?;
+        Some((term_index, peers))
+    });
+    let mut peer_counts = peer_resample
+        .map(|(_, peers)| vec![0u32; peers.peers.len()])
+        .unwrap_or_default();
+    let mut tier_pools = peer_resample
+        .map(|(_, peers)| vec![(0usize, 0.0); peers.tier_count])
+        .unwrap_or_default();
+    let mut bucket_pools = peer_resample
+        .map(|(_, peers)| vec![(0usize, 0.0); peers.bucket_tiers.len()])
+        .unwrap_or_default();
+    let mut drawn_buckets = peer_resample
+        .map(|(_, peers)| vec![0usize; peers.bucket_tiers.len()])
+        .unwrap_or_default();
     let units = input.units as f64;
     let mut rng = SplitMix64::seeded(INTERVAL_SEED);
     let mut sums = vec![0.0; terms.len()];
@@ -605,12 +689,21 @@ fn resampled_interval(
     let mut sampled_denominators = vec![0usize; terms.len()];
     let mut scores = Vec::with_capacity(INTERVAL_DRAWS);
     for _ in 0..INTERVAL_DRAWS {
-        sums.iter_mut().for_each(|sum| *sum = 0.0);
-        expected_sums.iter_mut().for_each(|sum| *sum = 0.0);
-        sampled_denominators.iter_mut().for_each(|count| *count = 0);
+        sums.fill(0.0);
+        expected_sums.fill(0.0);
+        sampled_denominators.fill(0);
+        if peer_resample.is_some() {
+            drawn_buckets.fill(0);
+        }
         for step in 0..input.units + exposure_pool.len() {
             let unit = if step < input.units {
-                &pool[rng.index(pool.len())]
+                let unit = &pool[rng.index(pool.len())];
+                if let Some(bucket) = unit.escape_bucket
+                    && let Some(slot) = drawn_buckets.get_mut(bucket)
+                {
+                    *slot += 1;
+                }
+                unit
             } else {
                 &exposure_pool[rng.index(exposure_pool.len())]
             };
@@ -619,6 +712,47 @@ fn resampled_interval(
                 expected_sums[index] += unit.expected[index];
                 sampled_denominators[index] += unit.denominator_units[index];
             }
+        }
+        if let Some((term_index, peers)) = peer_resample
+            && !peers.peers.is_empty()
+        {
+            peer_counts.fill(0);
+            tier_pools.fill((0, 0.0));
+            bucket_pools.fill((0, 0.0));
+            let mut all = (0usize, 0.0);
+            for _ in 0..peers.peers.len() {
+                peer_counts[rng.index(peers.peers.len())] += 1;
+            }
+            for (peer, &count) in peers.peers.iter().zip(&peer_counts) {
+                if count == 0 {
+                    continue;
+                }
+                let mult = count as usize;
+                let mult_f = count as f64;
+                all.0 += peer.all.0 * mult;
+                all.1 += peer.all.1 * mult_f;
+                for &(tier, units, escapes) in &peers.tier_entries[peer.tiers.clone()] {
+                    tier_pools[tier].0 += units * mult;
+                    tier_pools[tier].1 += escapes * mult_f;
+                }
+                for &(bucket, units, escapes) in &peers.bucket_entries[peer.buckets.clone()] {
+                    bucket_pools[bucket].0 += units * mult;
+                    bucket_pools[bucket].1 += escapes * mult_f;
+                }
+            }
+            let mut expected = 0.0;
+            for (bucket, &drawn) in drawn_buckets.iter().enumerate() {
+                if drawn == 0 {
+                    continue;
+                }
+                let tier = peers.bucket_tiers[bucket];
+                let rate = escape_peer_rate(
+                    [all, tier_pools[tier], bucket_pools[bucket]],
+                    peers.min_peer_tasks,
+                );
+                expected += drawn as f64 * rate;
+            }
+            expected_sums[term_index] = expected;
         }
         let mut raw = if input.expected.is_some() { 100.0 } else { 0.0 };
         for (index, term) in terms.iter().enumerate() {

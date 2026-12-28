@@ -3,31 +3,15 @@ Preflight proposed/backlog tasks and persist validated selectors
 Usage: orbit run task-pilot [<TASK_ID>...] [OPTIONS]
 
 Arguments:
-  [TASK_ID]...
-          Optional task IDs to audit (default: automatic discovery)
-          
-          Discovery finds proposed/backlog tasks with empty context_files or unassessed complexity.
+  [TASK_ID]...  Optional task IDs to audit (default: automatic discovery)
 
 Options:
-      --base-branch <BRANCH>
-          Base branch to inspect. Omit to use the registered workspace base branch, else `[workflow] base_branch`
-
-      --max-tasks <N>
-          Maximum tasks to select. Omit to use the job default (50)
-
-      --max-partition-size <N>
-          Maximum tasks per pilot partition. Omit to use the job default (5)
-
-      --wait
-          Wait for a terminal run state, up to 3600 seconds by default
-          
-          Exit nonzero on wait expiry or an unsuccessful run; expiry reports wait_timeout=true with the actual run state and leaves the run active.
-
-      --timeout-seconds <TIMEOUT_SECONDS>
-          Wait deadline in seconds (0..=86400); requires --wait
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --base-branch <BRANCH>    Base branch (default: workspace's, else `[workflow] base_branch`)
+      --max-tasks <N>           Maximum tasks to select. Omit to use the job default (50)
+      --max-partition-size <N>  Maximum tasks per pilot partition. Omit to use the job default (5)
+      --wait                    Wait for a terminal run state, up to 3600 seconds by default
+      --timeout-seconds <TIMEOUT_SECONDS>  Wait deadline in seconds (0..=86400); requires --wait
+  -h, --help                    Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

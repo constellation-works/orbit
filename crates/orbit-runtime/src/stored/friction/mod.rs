@@ -13,7 +13,6 @@ use orbit_store::contract::{FrictionRehomeOutcome, FrictionRehomeParams, Frictio
 use orbit_store::migrate::friction::prepare_workspace_frictions;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::Task;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -22,7 +21,7 @@ use crate::stored::Stored;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
-pub use metrics::{completed_tasks_by_family, current_month, render_stats};
+pub use metrics::{CompletedTasks, completed_tasks_by_family, current_month, render_stats};
 pub use reference::{
     FrictionPartition, FrictionReach, ResolvedFriction, parse_canonical_friction_id,
 };
@@ -38,7 +37,7 @@ pub struct TaskSnapshot {
     /// The completed tasks' metadata.
     pub tasks: Arc<Vec<Task>>,
     /// Completed tasks counted by family.
-    pub tasks_done_by_family: Arc<BTreeMap<String, u64>>,
+    pub tasks_done_by_family: Arc<CompletedTasks>,
 }
 
 /// Where a long-lived server keeps its [`TaskSnapshot`] between reads. Clones

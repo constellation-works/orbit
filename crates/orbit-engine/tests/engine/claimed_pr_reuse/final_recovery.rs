@@ -784,6 +784,19 @@ fn scenario(sandbox: &Path, mode: &'static str) {
         "replay reuses the original PR"
     );
     assert_eq!(handoffs[0].regression_from, ["ORB-2"]);
+    // The claimed run writes no task summary; its handoff carries the entry.
+    let summary = &handoffs[0].execution_summary;
+    assert!(summary.starts_with("Outcome: success\nChanges: implemented candidate."));
+    let repaired = matches!(mode, "files" | "restart-files");
+    assert_eq!(
+        summary.matches("## Repair ").count(),
+        usize::from(repaired),
+        "{mode}: {summary}"
+    );
+    if repaired {
+        assert!(summary.contains(&format!("in commit `{}`", validations[1])));
+        assert!(summary.ends_with("- `src/feature.txt`"), "{summary}");
+    }
     assert_eq!(handoffs[0].candidate.candidate.commit, validations[1]);
     match &handoffs[0].review.disposition {
         orbit_types::workflow::handoff::HandoffReviewDisposition::BeforeLanding(evidence) => {

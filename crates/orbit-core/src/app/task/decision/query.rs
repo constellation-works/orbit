@@ -2,10 +2,12 @@
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ArtifactManifestFileV2, DecisionRequest, Task, TaskComment, TaskHistoryEntry, TaskStatus,
+    ArtifactManifestFileV2, DecisionBinding, DecisionRequest, DecisionRequestState, Task,
+    TaskComment, TaskHistoryEntry, TaskStatus,
 };
 
 use crate::app::task;
+use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::latest_pilot_operation_id;
 use crate::app::task::pilot::observe_task_pilot_audit;
 use crate::app::task::pilot::pilot_admission_hold_with_audit;
@@ -13,8 +15,24 @@ use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::task_pilot_audit_with_reader;
 use crate::runtime::Run;
 
+/// How a decision read handles unreadable pilot evidence when checking a
+/// backlog task's pilot admission hold.
+#[derive(Clone, Copy)]
+pub(super) enum PilotEvidencePolicy {
+    /// Admission, approval and answering fail closed on unreadable evidence.
+    Strict,
+    /// Read projections degrade unreadable pilot evidence per task while
+    /// propagating every unrelated error.
+    DegradeUnreadable,
+    /// Multi-task listings read no request of a task whose pilot evidence
+    /// is unreadable and report its cause; I/O and unrelated errors still
+    /// propagate.
+    IsolateUnreadable,
+}
+
 /// Where a decision read takes artifact manifests from (the manifest it has
-/// already loaded, if any) and whether it derives evidence-dependent answers.
+/// already loaded, if any), whether it derives evidence-dependent answers,
+/// and whether unreadable pilot evidence degrades or fails closed.
 #[derive(Clone, Copy)]
 struct ArtifactReads<'a> {
     manifest: Option<&'a [ArtifactManifestFileV2]>,
@@ -22,6 +40,7 @@ struct ArtifactReads<'a> {
     /// forge evidence (`land`, `accept-findings`, discard disclosure).
     /// A local projection folds the same requests without them.
     derive: bool,
+    pilot_evidence: PilotEvidencePolicy,
 }
 
 /// A digest of the local records that decide derived answer eligibility:
@@ -44,6 +63,16 @@ impl DecisionInputs {
     }
 }
 
+/// A task's decision requests folded for a read projection, together with the
+/// pilot-evidence error when unreadable evidence prevented checking at least
+/// one otherwise-pending `PilotOperation` decision request. Under
+/// [`PilotEvidencePolicy::IsolateUnreadable`] the error is set, and no request
+/// read, whatever requests the task carries.
+pub(crate) struct ProjectedDecisionRequests {
+    pub(crate) requests: Vec<DecisionRequest>,
+    pub(crate) unreadable_pilot_evidence: Option<String>,
+}
+
 /// A task's decision requests folded from local records, with the digest of
 /// the records a derived answer is judged on.
 pub(crate) struct LocalDecisions {
@@ -54,15 +83,37 @@ pub(crate) struct LocalDecisions {
 /// Read effective human-decision requests, rechecking the current task,
 /// block episode and pilot admission hold without changing task records.
 pub fn get_task_decision_requests(rt: &Run, id: &str) -> Result<Vec<DecisionRequest>, OrbitError> {
+    Ok(read_task_decision_requests(rt, id, PilotEvidencePolicy::Strict)?.requests)
+}
+
+/// [`get_task_decision_requests`] under `pilot_evidence`, recording the
+/// decision snapshot of a task whose evidence was read.
+pub(super) fn read_task_decision_requests(
+    rt: &Run,
+    id: &str,
+    pilot_evidence: PilotEvidencePolicy,
+) -> Result<ProjectedDecisionRequests, OrbitError> {
     // Owner-routed reads retain their authority and transport contract.
     if rt.stored().task().held_by_owner() {
         let task = task::get_task(rt.stored(), id)?;
         let history = task::get_task_history(rt.stored(), id)?;
         let comments = task::get_task_comments(rt.stored(), id)?;
-        return task_decision_requests_in(rt, &task, &history, &comments, chrono::Utc::now());
+        return derived_task_decision_requests(
+            rt,
+            &task,
+            &history,
+            &comments,
+            chrono::Utc::now(),
+            pilot_evidence,
+        );
     }
     let stamps = task::task_bundle_stamps(rt.stored(), &[id.to_string()]);
-    let (requests, observed_at) = get_task_decision_requests_for_scan(rt, id, true)?;
+    let (projected, observed_at) =
+        get_task_decision_requests_for_scan(rt, id, true, pilot_evidence)?;
+    if projected.unreadable_pilot_evidence.is_some() {
+        return Ok(projected);
+    }
+    let requests = &projected.requests;
     if !requests.is_empty() || stamps.contains_key(id) {
         super::listing::record_decision_snapshots(
             rt.stored(),
@@ -81,25 +132,26 @@ pub fn get_task_decision_requests(rt: &Run, id: &str) -> Result<Vec<DecisionRequ
             }],
         );
     }
-    Ok(requests)
+    Ok(projected)
 }
 
 /// One lightweight bundle read supplies the current task, history and
 /// comments together. Worker reads stay on the owner's existing route.
 /// Without `derive` the requests are folded from local records only (see
 /// [`local_task_decision_requests`]).
-pub(crate) fn get_task_decision_requests_for_scan(
+pub(super) fn get_task_decision_requests_for_scan(
     rt: &Run,
     id: &str,
     derive: bool,
-) -> Result<(Vec<DecisionRequest>, chrono::DateTime<chrono::Utc>), OrbitError> {
+    pilot_evidence: PilotEvidencePolicy,
+) -> Result<(ProjectedDecisionRequests, chrono::DateTime<chrono::Utc>), OrbitError> {
     if rt.stored().task().held_by_owner() {
-        let requests = if derive {
-            get_task_decision_requests(rt, id)?
+        let projected = if derive {
+            read_task_decision_requests(rt, id, pilot_evidence)?
         } else {
-            local_task_decision_requests(rt, id)?.requests
+            read_local_task_decision_requests(rt, id, pilot_evidence)?.0
         };
-        return Ok((requests, chrono::Utc::now()));
+        return Ok((projected, chrono::Utc::now()));
     }
     // Keep the row and its immutable payload checks in one task read
     // section, so an ordinary bundle rewrite cannot interleave them.
@@ -123,7 +175,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
                 .read_manifest_artifact(id, file)?;
         }
         let observed_at = chrono::Utc::now();
-        let requests = task_decision_requests_with_audit(
+        let projected = task_decision_requests_with_audit(
             rt,
             &row.task,
             &row.history,
@@ -132,6 +184,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
             ArtifactReads {
                 manifest: Some(&row.artifacts),
                 derive,
+                pilot_evidence,
             },
             &|receipt| {
                 task_pilot_audit_with_reader(rt.base(), id, receipt, &|path| match row
@@ -149,7 +202,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
                 })
             },
         )?;
-        Ok((requests, observed_at))
+        Ok((projected, observed_at))
     })
 }
 
@@ -163,6 +216,46 @@ pub(crate) fn task_decision_requests_in(
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
+    Ok(derived_task_decision_requests(
+        rt,
+        task,
+        history,
+        comments,
+        now,
+        PilotEvidencePolicy::Strict,
+    )?
+    .requests)
+}
+
+/// Read-projection [`task_decision_requests_in`] for task show: degrades
+/// unreadable pilot evidence per task while reporting the cause whenever a
+/// pending pilot-backed decision request depended on it, and propagating
+/// unrelated errors.
+pub(crate) fn show_task_decision_requests_in(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<ProjectedDecisionRequests, OrbitError> {
+    derived_task_decision_requests(
+        rt,
+        task,
+        history,
+        comments,
+        now,
+        PilotEvidencePolicy::DegradeUnreadable,
+    )
+}
+
+fn derived_task_decision_requests(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    now: chrono::DateTime<chrono::Utc>,
+    pilot_evidence: PilotEvidencePolicy,
+) -> Result<ProjectedDecisionRequests, OrbitError> {
     task_decision_requests_with_audit(
         rt,
         task,
@@ -172,6 +265,7 @@ pub(crate) fn task_decision_requests_in(
         ArtifactReads {
             manifest: None,
             derive: true,
+            pilot_evidence,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -186,11 +280,24 @@ pub(crate) fn local_task_decision_requests(
     rt: &Run,
     task_id: &str,
 ) -> Result<LocalDecisions, OrbitError> {
+    let (projected, inputs) =
+        read_local_task_decision_requests(rt, task_id, PilotEvidencePolicy::Strict)?;
+    Ok(LocalDecisions {
+        requests: projected.requests,
+        inputs,
+    })
+}
+
+fn read_local_task_decision_requests(
+    rt: &Run,
+    task_id: &str,
+    pilot_evidence: PilotEvidencePolicy,
+) -> Result<(ProjectedDecisionRequests, DecisionInputs), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
     let history = task::get_task_history(rt.stored(), task_id)?;
     let comments = task::get_task_comments(rt.stored(), task_id)?;
     let artifacts = task::get_task_artifact_manifest(rt.stored(), task_id)?;
-    let requests = task_decision_requests_with_audit(
+    let projected = task_decision_requests_with_audit(
         rt,
         &task,
         &history,
@@ -199,17 +306,18 @@ pub(crate) fn local_task_decision_requests(
         ArtifactReads {
             manifest: None,
             derive: false,
+            pilot_evidence,
         },
         &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
     )?;
-    Ok(LocalDecisions {
-        requests,
-        inputs: DecisionInputs::of(&task, &history, &artifacts)?,
-    })
+    Ok((projected, DecisionInputs::of(&task, &history, &artifacts)?))
 }
 
 /// Observational [`local_task_decision_requests`] over records a board
-/// read already loaded: the projection behind board decision summaries.
+/// read already loaded: the projection behind board decision summaries and
+/// dashboard details. Degrades unreadable pilot evidence per task while
+/// reporting the cause whenever a pending pilot-backed decision request
+/// depended on it, and propagating unrelated errors.
 pub(crate) fn observe_local_task_decision_requests_in(
     rt: &Run,
     task: &Task,
@@ -217,7 +325,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
     comments: &[TaskComment],
     artifacts: &[ArtifactManifestFileV2],
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Vec<DecisionRequest>, OrbitError> {
+) -> Result<ProjectedDecisionRequests, OrbitError> {
     task_decision_requests_with_audit(
         rt,
         task,
@@ -227,6 +335,7 @@ pub(crate) fn observe_local_task_decision_requests_in(
         ArtifactReads {
             manifest: Some(artifacts),
             derive: false,
+            pilot_evidence: PilotEvidencePolicy::DegradeUnreadable,
         },
         &|receipt| observe_task_pilot_audit(rt.stored(), &task.id, receipt),
     )
@@ -239,29 +348,77 @@ fn task_decision_requests_with_audit(
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
     reads: ArtifactReads<'_>,
-    audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<serde_json::Value, OrbitError>,
-) -> Result<Vec<DecisionRequest>, OrbitError> {
-    let ArtifactReads { manifest, derive } = reads;
-    let pilot_operation = if task.status == TaskStatus::Backlog
-        && pilot_admission_hold_with_audit(
+    audit: &dyn Fn(
+        orbit_types::task::CommentReceipt<'_>,
+    ) -> Result<serde_json::Value, PilotAuditReadError>,
+) -> Result<ProjectedDecisionRequests, OrbitError> {
+    let ArtifactReads {
+        manifest,
+        derive,
+        pilot_evidence,
+    } = reads;
+    let mut degraded_pilot_error = None;
+    let has_pilot_hold = if task.status == TaskStatus::Backlog {
+        match pilot_admission_hold_with_audit(
             rt.host(),
             task,
             comments,
             &|| Ok(history.to_vec()),
             audit,
-        )?
-        .is_some()
-    {
+        ) {
+            Ok(hold) => hold.is_some(),
+            Err(error) => match pilot_evidence {
+                PilotEvidencePolicy::Strict => return Err(error.into()),
+                PilotEvidencePolicy::DegradeUnreadable => {
+                    degraded_pilot_error = Some(error.degrade_read_projection()?);
+                    false
+                }
+                PilotEvidencePolicy::IsolateUnreadable => {
+                    return Ok(ProjectedDecisionRequests {
+                        requests: Vec::new(),
+                        unreadable_pilot_evidence: Some(error.isolate_in_scan()?),
+                    });
+                }
+            },
+        }
+    } else {
+        false
+    };
+    let pilot_operation = if has_pilot_hold {
         latest_pilot_operation_id(comments)
     } else {
         None
     };
     let mut requests =
         orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
+    let unreadable_pilot_evidence = degraded_pilot_error.filter(|reason| {
+        let affected = orbit_types::task::decision_requests_from_history(
+            task,
+            history,
+            latest_pilot_operation_id(comments),
+            now,
+        )
+        .iter()
+        .any(|request| {
+            request.state == DecisionRequestState::Open
+                && matches!(request.binding, DecisionBinding::PilotOperation { .. })
+        });
+        if affected {
+            tracing::warn!(
+                task_id = %task.id,
+                error = %reason,
+                "pilot evidence unreadable; open decisions degraded"
+            );
+        }
+        affected
+    });
     super::raise::refresh_plugin_decision_states(rt.stored(), &mut requests)?;
     if !derive {
         super::handoff_landing::strip_stored_landing_answers(&mut requests);
-        return Ok(requests);
+        return Ok(ProjectedDecisionRequests {
+            requests,
+            unreadable_pilot_evidence,
+        });
     }
     super::handoff_landing::add_handoff_landing_answers_with(rt, task, &mut requests, manifest)?;
     super::candidate_disposition::add_candidate_disposition_answers_with(
@@ -272,5 +429,8 @@ fn task_decision_requests_with_audit(
         manifest,
         &mut requests,
     )?;
-    Ok(requests)
+    Ok(ProjectedDecisionRequests {
+        requests,
+        unreadable_pilot_evidence,
+    })
 }

@@ -141,20 +141,24 @@ pub(crate) struct CandidateRequeue {
     pub(crate) history: Vec<TaskHistoryEntry>,
 }
 
-/// Whether `comment` is the record a requeue wrote with its reason
-/// (`<label>[ (candidate discarded)]: <reason>`). It explains the decision
-/// that starts the next run rather than amending the task, so mid-run
-/// steering does not deliver it: a run that carries a published candidate
-/// past its implementer would otherwise reimplement it for its own requeue.
-pub(crate) fn is_requeue_record(comment: &TaskComment) -> bool {
-    [OPERATOR_REQUEUE_LABEL, RESIDENT_REQUEUE_LABEL]
-        .iter()
-        .filter_map(|label| comment.message.strip_prefix(label))
-        .any(|rest| {
-            rest.strip_prefix(DISCARDED_SUFFIX)
-                .unwrap_or(rest)
-                .starts_with(": ")
-        })
+/// Whether `comment` is the record a requeue wrote with its reason: linked by
+/// its persisted `operation_id` to an `operator_requeued` history entry. It
+/// explains the decision that starts the next run rather than amending the
+/// task, so mid-run steering does not deliver it: a run that carries a
+/// published candidate past its implementer would otherwise reimplement it
+/// for its own requeue.
+pub(crate) fn is_requeue_record(comment: &TaskComment, history: &[TaskHistoryEntry]) -> bool {
+    let Some(operation_id) = comment
+        .operation_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    else {
+        return false;
+    };
+    history.iter().any(|entry| {
+        entry.event == OPERATOR_REQUEUED_EVENT
+            && entry.operation_id.as_deref() == Some(operation_id)
+    })
 }
 
 #[cfg(test)]

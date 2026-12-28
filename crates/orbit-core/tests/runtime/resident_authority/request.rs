@@ -1,6 +1,6 @@
 //! Decision request rejection, supersession, scope disclosure and reuse scenarios.
 
-use orbit_common::OrbitError;
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::Run;
@@ -8,7 +8,9 @@ use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_engine::RunLifecycle;
-use orbit_types::task::TaskArtifact;
+use orbit_types::task::{DecisionRequestState, TaskArtifact};
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -677,4 +679,152 @@ pub(super) fn grant_request_reuse_ignores_workspace_order() {
     let effective = &show(&runtime, &id)["effective_authority"];
     assert_eq!(effective["rights"], json!(["dispatch"]));
     assert_eq!(effective["workspaces"], json!([ws_a, ws_b]));
+}
+
+pub(super) fn grant_answer_keeps_workspace_refusal_expected_and_propagates_io_error() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let (id, ws_id) = mandate(&runtime, "2030-01-01T00:00:00Z");
+
+    let raised = call(
+        &runtime,
+        "orbit.resident.grant",
+        json!({
+            "task_id": id,
+            "add": ["dispatch"],
+            "workspaces": [ws_id],
+            "quote": QUOTE,
+            "model": "claude"
+        }),
+        &orchestrator(),
+    )
+    .unwrap();
+    let request_id = raised["request"]["id"].as_str().unwrap().to_string();
+
+    // 1. Precondition refusal: narrow the mandate's workspace list so the
+    //    requested workspace is no longer covered while authority revision
+    //    stays unchanged. Answering `grant` returns `AnswerNotApplicable`
+    //    (classified `Expected`), applies nothing, and keeps the request open.
+    let narrowed_mandate = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Deliver the remaining scribe v2 slices",
+        "exit_criteria": ["Every scribe-v2 task is done or rejected"],
+        "deadline": "2030-01-01T00:00:00Z",
+        "workspaces": ["ws_other"],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                narrowed_mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    let refused_err = task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            refused_err,
+            OrbitError::DecisionRefused {
+                code: DecisionRefusalCode::AnswerNotApplicable,
+                ..
+            }
+        ),
+        "expected AnswerNotApplicable for out-of-mandate workspace, got: {refused_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "decision answer",
+            AuditEventStatus::Failure,
+            Some(&refused_err.to_string()),
+        ),
+        FailureClass::Expected,
+        "{refused_err}"
+    );
+    assert_eq!(show(&runtime, &id)["authority"]["revision"], 0);
+    assert_eq!(
+        task::get_decision_request(&runtime, &request_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+
+    // 2. Runtime I/O error: restore the mandate, then replace `.orbit/config.yaml`
+    //    with a directory so `rt.base().workspace_id()` inside
+    //    `ensure_grantable_workspaces` fails with `OrbitError::Io`. The I/O error
+    //    must propagate unchanged (not wrapped as `AnswerNotApplicable`) and
+    //    classify as `Unexpected`.
+    let restored_mandate = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Deliver the remaining scribe v2 slices",
+        "exit_criteria": ["Every scribe-v2 task is done or rejected"],
+        "deadline": "2030-01-01T00:00:00Z",
+        "workspaces": [ws_id],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+    });
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                restored_mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    let config_yaml = root.path().join("repo/.orbit/config.yaml");
+    let saved_config = std::fs::read(&config_yaml).unwrap();
+    std::fs::remove_file(&config_yaml).unwrap();
+    std::fs::create_dir(&config_yaml).unwrap();
+    let io_err = task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    std::fs::remove_dir(&config_yaml).unwrap();
+    std::fs::write(&config_yaml, saved_config).unwrap();
+    assert!(
+        matches!(io_err, OrbitError::Io(_)),
+        "expected OrbitError::Io to propagate unchanged, got: {io_err:?}"
+    );
+    assert_eq!(
+        classify_failure(
+            "decision answer",
+            AuditEventStatus::Failure,
+            Some(&io_err.to_string()),
+        ),
+        FailureClass::Unexpected,
+        "{io_err}"
+    );
+    assert_eq!(show(&runtime, &id)["authority"]["revision"], 0);
+    assert_eq!(
+        task::get_decision_request(&runtime, &request_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
 }

@@ -8,6 +8,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
+    TaskDecision,
 };
 use std::sync::Arc;
 
@@ -159,7 +160,8 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
         ["dismiss"]
     );
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {run}"))
             && action.contains("delivery_forge_observation_unavailable"),
@@ -223,19 +225,54 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     assert_eq!(held_snapshot(&f).1, after.1);
 
     // The named route applies: the resume continues the held run on its
-    // published candidate and readmits the task to its delivery.
+    // published candidate and readmits the task to its delivery. The worker it
+    // starts exits at once in this fixture and may block the task again before
+    // this read, so the readmission is read from its history entry, which the
+    // resume appends before it starts that worker. Later entries only append.
     let resumed =
         orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
     let resumed =
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
-    let task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let history_after = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    let readmission = history_after
+        .iter()
+        .rev()
+        .find(|entry| {
+            matches!(
+                entry.event.as_str(),
+                "resume_readmitted" | "resume_review_restored"
+            )
+        })
+        .unwrap_or_else(|| {
+            let events: Vec<_> = history_after
+                .iter()
+                .map(|entry| entry.event.as_str())
+                .collect();
+            panic!("the resume readmits the task; history events: {events:?}")
+        });
+    assert_eq!(readmission.from_status, Some(TaskStatus::Blocked));
     assert!(
-        matches!(task.status, TaskStatus::InProgress | TaskStatus::Review),
-        "the resume readmits the task: {}",
-        task.status
+        matches!(
+            readmission.to_status,
+            Some(TaskStatus::InProgress | TaskStatus::Review)
+        ),
+        "the resume readmits the task: {readmission:?}"
     );
-    assert_eq!(task.github_pr_number(), Some("17"));
+    assert!(
+        matches!(
+            &readmission.decision,
+            Some(TaskDecision::ResumeCoupling { resumed_run_id, .. })
+                if *resumed_run_id == resumed.run_id
+        ),
+        "the readmission names the resumed run: {readmission:?}"
+    );
+    assert_eq!(
+        task::get_task(f.runtime.stored(), &f.task)
+            .unwrap()
+            .github_pr_number(),
+        Some("17")
+    );
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
 }
 
@@ -384,7 +421,7 @@ fn an_interrupted_publication_offers_an_applicable_answer() {
     assert!(request.answers[0].option.is_none());
     assert!(
         request
-            .human_action
+            .operator_detail
             .as_deref()
             .unwrap()
             .contains(&format!("orbit job resume {}", f.source.run_id))
@@ -505,7 +542,7 @@ fn interrupted_decisions_with_only_unchanged_rewrites_fall_back() {
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
     assert!(
         request
-            .human_action
+            .operator_detail
             .as_deref()
             .unwrap()
             .contains(&format!("orbit job resume {}", f.source.run_id))
@@ -550,7 +587,8 @@ fn interrupted_decisions_strip_every_backlog_return_without_rewrite() {
     );
     assert!(request.answers[0].option.is_none());
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {}", f.source.run_id)),
         "the human action names the resume: {action}"
@@ -588,7 +626,8 @@ fn interrupted_decisions_keep_the_option_that_does_not_return_the_task() {
         ["2"]
     );
     assert_eq!(request.recommended.as_deref(), Some("2"));
-    let action = request.human_action.as_deref().unwrap();
+    super::assert_card_is_plain(&request);
+    let action = request.operator_detail.as_deref().unwrap();
     assert!(
         action.contains(&format!("orbit job resume {}", f.source.run_id)),
         "the human action names the resume: {action}"

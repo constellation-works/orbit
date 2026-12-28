@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::attempt;
 use super::attempt::missing_attempt;
+use super::waiting;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -64,6 +65,8 @@ pub(crate) fn handoff_landing_context(
         owed_hosted_checks,
         // [ORB-15956] A repair claim has spent the one automatic repair.
         automatic_repair_spent: claim.claim.repair.is_some() || requeued,
+        automatic_retries_spent: attempt::landing_attempt(rt, handoff_id)?
+            .is_some_and(|attempt| waiting::automatic_retries_spent(attempt.attempt)),
         owner_distributed_completion_done: owner_completion_authority(rt.base()).is_some(),
     })
 }

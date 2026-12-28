@@ -82,7 +82,7 @@ const LIST_FILTER: &[ParamSpec] = &[
         ParamType::EnumList(STATES),
         "Open by default; all with include_closed.",
         CliArgKind::flag("state"),
-        "Only requests in this effective state, repeatable. Default: open, or every state with --all",
+        "Only this state, repeatable (default: open)",
     ),
     both(
         "gate",
@@ -117,21 +117,21 @@ const LIST_FILTER: &[ParamSpec] = &[
         ParamType::String,
         "Case-insensitive terms to match.",
         CliArgKind::flag("q"),
-        "Only requests whose question, topic, answers, note, request id or task id hold every term, case-insensitively",
+        "Only requests whose text or IDs hold every term, ignoring case",
     ),
     both(
         "projection",
         ParamType::Enum(PROJECTIONS),
         "full (default) or summary.",
         CliArgKind::flag("projection"),
-        "full returns whole records; summary returns one row per request with its answer",
+        "Whole records, or one row per request",
     ),
     both(
         "limit",
         ParamType::Integer,
         "1-200 (default: 50 closed, all open).",
         CliArgKind::flag("limit"),
-        "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
+        "Page size, 1-200 (default: 50 with closed requests, else all open ones)",
     ),
     both(
         "offset",
@@ -211,14 +211,14 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         ParamType::String,
         "Task ID (optional when raising acts).",
         CliArgKind::flag("task"),
-        "The human-crew task the decision is for (omit when raising acts with no task)",
+        "Human-crew task the decision is for; omit when raising acts without one",
     ),
     both(
         "host",
         ParamType::String,
         "Host name or machine_id.",
         CliArgKind::flag("host"),
-        "Host where the request lives and its acts run (registered host name or machine_id)",
+        "Host that holds the request and runs its acts: host name or `machine_id`",
     ),
     required(free_text(both(
         "question",
@@ -232,7 +232,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         ParamType::Array,
         "JSON options (2-4, or 1 with acts).",
         CliArgKind::flag("options"),
-        "JSON options for the decision request (2-4, or 1 with acts).\n\nSee the installed Orbit skill reference `cli-flag-details.md` for details.",
+        "JSON options for the decision request (2-4, or 1 with acts)",
     )),
     both(
         "topic",
@@ -339,7 +339,7 @@ const AUTO_SETTING: &[ParamSpec] = &[required(both(
     ParamType::Enum(AUTO_SWITCH),
     "on lets this current rule answer an exact topic match. off clears that opt-in.",
     CliArgKind::Positional,
-    "on or off",
+    "New setting of the rule's auto flag",
 ))];
 
 const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {

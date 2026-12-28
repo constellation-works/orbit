@@ -1,8 +1,9 @@
 ---
 title: Granted Tools — Overview
+id: DS-40
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-12-19
 status: Accepted
 stage: shipped
@@ -52,7 +53,7 @@ names `orbit.auto_task` action `add`, `orbit.auto_task` action `mint`, `orbit.au
 [`activity_tools.rs`](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/activity_tools.rs)
 fails implementer admission when the deny policy covers a requirement, and
 only non-implementer activities (review, recovery, pilot — see
-[`activity_tool_requirements.rs`](../../../crates/orbit-core/src/app/run/activity_tool_requirements.rs))
+[`activity_tool_requirements.rs`](../../../crates/orbit-core/src/app/run/catalog/activity_tool_requirements.rs))
 drop a covered requirement with a note instead. [ORB-15162] made "a
 requirement never overrides a disallow list" the rule; the reason is
 [operator admission](../../principles/05-operator-admission.md).

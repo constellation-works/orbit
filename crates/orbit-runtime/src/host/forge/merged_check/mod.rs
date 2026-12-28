@@ -22,7 +22,7 @@
 //!   created at or shortly after `merged_at` whose suite and every job
 //!   concluded `SKIPPED` under the same app and workflow identity.
 
-mod history;
+pub(super) mod history;
 
 use chrono::{DateTime, Datelike, Utc};
 use orbit_common::OrbitError;

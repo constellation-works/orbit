@@ -32,7 +32,7 @@ pub struct AutoCommand {
     /// Maximum tasks in flight (default 5).
     #[arg(long, value_name = "N")]
     pub concurrency: Option<u32>,
-    /// Forecast admission mode (default: `machine.auto_concurrency.mode`).
+    /// Forecast mode (default: host config)
     #[arg(long, value_name = "MODE", value_parser = ["off", "shadow", "enforce"])]
     pub auto_concurrency: Option<String>,
     /// Land shipped tasks and mark them `done` instead of leaving them in `review`.
@@ -44,10 +44,7 @@ pub struct AutoCommand {
     /// Repair failing checks and conflicts on the pull requests this drain opens.
     #[arg(long)]
     pub auto_fix: bool,
-    /// Add a review layer before landing when workspace policy has none
-    ///
-    /// `before-landing` is recommended; `before-pr` is deprecated but still
-    /// holds PR creation for a reviewer.
+    /// Add a review layer when policy has none
     #[arg(long, value_enum, value_name = "LAYER")]
     pub review: Option<orbit_types::workflow::ReviewLayer>,
     /// Start only tasks on these crews (repeatable, comma-separated).
@@ -56,16 +53,16 @@ pub struct AutoCommand {
     /// Require a systemd user scope for the coordinator and every worker.
     #[arg(long)]
     pub strict_worker_containment: bool,
-    /// Crew pool for unassigned low-complexity tasks (`crew` or `crew:weight`).
+    /// Crews for unassigned tasks: `crew` or `crew:weight`
     #[arg(long, value_name = "CREW", value_delimiter = ',', num_args = 0..)]
     pub low_complexity_crews: Option<Vec<String>>,
-    /// Crew pool for unassigned medium-complexity tasks (`crew` or `crew:weight`).
+    /// Crews for unassigned tasks: `crew` or `crew:weight`
     #[arg(long, value_name = "CREW", value_delimiter = ',', num_args = 0..)]
     pub medium_complexity_crews: Option<Vec<String>>,
-    /// Crew pool for unassigned hard-complexity tasks (`crew` or `crew:weight`).
+    /// Crews for unassigned tasks: `crew` or `crew:weight`
     #[arg(long, value_name = "CREW", value_delimiter = ',', num_args = 0..)]
     pub hard_complexity_crews: Option<Vec<String>>,
-    /// Crew pool for unassigned xhard-complexity tasks (`crew` or `crew:weight`).
+    /// Crews for unassigned tasks: `crew` or `crew:weight`
     #[arg(long, value_name = "CREW", value_delimiter = ',', num_args = 0..)]
     pub xhard_complexity_crews: Option<Vec<String>>,
     /// Claim work from this owner's backlog and hand results back as pull requests.

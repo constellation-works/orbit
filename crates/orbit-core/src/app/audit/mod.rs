@@ -13,6 +13,7 @@ use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_wit
 use orbit_common::security::redaction::redact_all;
 use orbit_store::contract::AuditOwnerResolved;
 use orbit_store::contract::FailureIncidentQuery;
+use orbit_store::migrate::compiled_compatibility;
 use orbit_types::telemetry::incident::FailureIncidentReport;
 use orbit_types::telemetry::{AuditEvent, AuditStats};
 use orbit_types::telemetry::{AuditOwnerFinding, AuditOwnerResolution};
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use super::exec::{self, App, Operation};
 use crate::Core;
+use crate::runtime::Stored;
 
 pub use denial::{DenialKind, DenialsReport};
 pub use event::{
@@ -33,7 +35,7 @@ pub use orbit_runtime::audit::reservation::{
     AuditReservationState, AuditStepOutcome, HeldAuditCall, HeldAuditReservation,
 };
 pub use orbit_runtime::context::ActorIdentity;
-pub use orbit_store::contract::{AuditStep, CallerReport, V2AuditEventFilter};
+pub use orbit_store::contract::{AuditStep, CallerReport, PluginLoadRefusal, V2AuditEventFilter};
 pub use orbit_store::{
     AuditToolAggregate, AuditToolModelAggregate, InvocationInsertParams, InvocationQuery,
     InvocationRecord,
@@ -49,6 +51,9 @@ pub use event::{
     audit_policy_denial_stats, list_audit_events, list_audit_events_by_ids,
     list_audit_events_filtered, list_audit_events_with_kind,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use summary::after_incident_scan_hook::with_change_after_incident_scan;
 
 /// The longest owner's note an audit row keeps.
 const OWNER_NOTE_MAX_BYTES: usize = 2000;
@@ -181,7 +186,7 @@ pub enum Outcome {
     Exported(Vec<AuditEvent>),
     /// Aggregate audit statistics and policy-denial counts.
     Stats {
-        /// Raw forensic event statistics.
+        /// Event statistics, a refused tool call counted once.
         stats: AuditStats,
         /// Canonical capability/policy denial counts.
         policy_denials: AuditPolicyDenialStats,
@@ -191,6 +196,9 @@ pub enum Outcome {
         /// Calls that completed while a step of theirs has no receipt,
         /// oldest first. Not narrowed by the window.
         held_calls: Vec<HeldAuditCall>,
+        /// Plugins refused at load that a load pass met in the window,
+        /// oldest first. Empty when a tool filter is set.
+        plugin_refusals: Vec<PluginLoadRefusal>,
     },
     /// Count of pruned audit rows.
     Pruned(usize),
@@ -274,43 +282,44 @@ impl App for AuditApp {
                 profile,
             } => {
                 columns.tool_name = normalize_tool_filter(columns.tool_name);
-                Outcome::Listed(event::audit_listing_page(
-                    core.stored()?,
-                    *columns,
-                    profile,
-                )?)
+                Outcome::Listed(report_read(core.stored()?, |rt| {
+                    event::audit_listing_page(rt, *columns, profile)
+                })?)
             }
             Command::ListReports { since, tool, limit } => {
-                Outcome::ReportsListed(event::list_caller_reports(
-                    core.stored()?,
-                    since,
-                    normalize_tool_filter(tool),
-                    limit,
-                )?)
+                Outcome::ReportsListed(report_read(core.stored()?, |rt| {
+                    event::list_caller_reports(rt, since, normalize_tool_filter(tool), limit)
+                })?)
             }
-            Command::Show { id } => {
-                Outcome::Shown(Box::new(event::show_audit_event(core.stored()?, id)?))
+            Command::Show { id } => Outcome::Shown(Box::new(report_read(core.stored()?, |rt| {
+                event::show_audit_event(rt, id)
+            })?)),
+            Command::Export { since, tool } => {
+                Outcome::Exported(report_read(core.stored()?, |rt| {
+                    event::export_audit_events(rt, since, normalize_tool_filter(tool))
+                })?)
             }
-            Command::Export { since, tool } => Outcome::Exported(event::export_audit_events(
-                core.stored()?,
-                since,
-                normalize_tool_filter(tool),
-            )?),
-            Command::Stats { since, tool } => {
+            Command::Stats { since, tool } => report_read(core.stored()?, |rt| {
                 let tool = normalize_tool_filter(tool);
-                let stats = event::audit_event_stats(core.stored()?, since, tool.clone())?;
-                let policy_denials = event::audit_policy_denial_stats_for_tool(
-                    core.stored()?,
-                    since.as_ref(),
-                    tool.as_deref(),
-                )?;
-                Outcome::Stats {
+                let stats = event::audit_event_stats(rt, since, tool.clone())?;
+                let policy_denials =
+                    event::audit_policy_denial_stats_for_tool(rt, since.as_ref(), tool.as_deref())?;
+                Ok(Outcome::Stats {
                     stats,
                     policy_denials,
-                    reservations: core.stored()?.held_audit_reservations()?,
-                    held_calls: core.stored()?.calls_held_by_unknown_steps()?,
-                }
-            }
+                    reservations: rt.held_audit_reservations()?,
+                    held_calls: rt.calls_held_by_unknown_steps()?,
+                    plugin_refusals: match tool {
+                        Some(_) => Vec::new(),
+                        None => rt
+                            .stores()
+                            .host_store()
+                            .read()?
+                            .plugin_load_refusal()
+                            .seen_since(since.as_ref())?,
+                    },
+                })
+            })?,
             Command::Prune {
                 older_than,
                 confirm,
@@ -373,6 +382,32 @@ impl App for AuditApp {
             Command::LogTail { .. } => unreachable!("log tail uses stream admission"),
         })
     }
+}
+
+/// Run the store read of an `orbit audit` report. A report leaves a pending
+/// host-store migration unapplied, so its query can name a table or column the
+/// store does not have yet: that failure is answered with the command that
+/// applies the migration, in place of the database's own error.
+fn report_read<T>(
+    rt: &Stored,
+    read: impl FnOnce(&Stored) -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    read(rt).map_err(|error| {
+        let older_schema = matches!(error, OrbitError::Store(_))
+            && rt
+                .sqlite_store()
+                .and_then(|store| store.schema_version())
+                .is_ok_and(|version| version < compiled_compatibility().store_schema.version);
+        if older_schema {
+            OrbitError::StoreWritableOpenOwed(
+                "this report cannot read the host store until it is migrated; \
+                 run `orbit migrate --confirm`, then retry"
+                    .to_string(),
+            )
+        } else {
+            error
+        }
+    })
 }
 
 /// The owner's note as its row stores it: trimmed, redacted, required and

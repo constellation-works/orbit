@@ -5,7 +5,7 @@ summary: Mint, execute, recover, and judge Orbit's workspace-local complete pre-
 reader: "an operator or agent running or judging Orbit's full pre-release QA sweep"
 question: "how do I mint, run, recover and judge Orbit's full pre-release QA sign-off?"
 tags: [operations, qa, release, automation]
-paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
+paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa/qa-full-sweep*", "scripts/qa/test-qa-full-sweep.py", "scripts/qa/full_sweep/*", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
 related_features: [auto-tasks, activity-job, dashboard, task-publication]
 related_artifacts: [ORB-12010, ORB-15327, ORB-25434, ORB-25557, F2026-11-348]
 last_validated: 2026-12-04
@@ -38,7 +38,7 @@ orbit auto-task show qa-full-sweep --format json
 
 `qa-full-sweep` is an **auto-task** (a saved task template) that runs Orbit's workspace-local pre-release sign-off. Its enablement, schedule and **crew** (the named provider and model that run a task) are live owner settings. Read them with `orbit auto-task show qa-full-sweep` instead of assuming them from this page.
 
-The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
+The rest of this procedure covers this workspace's owner-managed definition and QA **harness** (`scripts/qa/qa-full-sweep.sh` and `scripts/qa/test-qa-full-sweep.py`, which loads the modules in `scripts/qa/full_sweep/`). See [Tell the workspace-local sweep from the shipped default](#tell-the-workspace-local-sweep-from-the-shipped-default) for how it differs from Orbit's generic default.
 
 ### Mint one sweep task
 
@@ -116,6 +116,8 @@ The harness constructs a clean child environment, a disposable Orbit root and di
 Disposable `orbit init` calls pass `--skip-host-prerequisites`, so they never install packages, change security policy or require a supported Linux distribution. Built-in scenarios do not exercise native sandbox dispatch, which stays fail-closed until `orbit doctor providers` reports it ready.
 
 If a disposable `init` or another prerequisite fails, the report keeps that `FAIL`. It marks every scenario it blocked `NOT_RUN` with the reason in `stderr`.
+
+If a candidate-written file that a built-in snapshots (workspace config, machine identity, workspace registry or migration-root config) is missing or unreadable after its command exits zero, the report keeps one `FAIL` row for that scenario that names the file. The negative control that compares against it cannot pass, and later built-ins still run.
 
 ## Run browser, website and hosted macOS legs
 
@@ -508,6 +510,8 @@ Live website and npm freshness report as `PENDING` and stay excluded from the pr
 
 `PASS` is allowed only when every required inventory scenario supplies its complete, exact assertion set for one candidate. Any exit-zero command with empty or wrong structured output, missing assertions, duplicate mixed-candidate evidence, a declared capability gap, or any required `FAIL`, `BLOCKED` or `NOT_RUN` makes `decision` `INCOMPLETE`.
 
+The report lists each reason as a string in `findings` and, in the same order, as a record in `finding_records`: a `kind`, the `finding` text and the `scenario` it concerns (`surface` for a `capability-gap`). A required scenario with no passing evidence is `missing-evidence` (no result), `failed-evidence` or `unrun-evidence`.
+
 Cargo test scenarios also require completed test-suite summaries with at least one passing test. A renamed filter selecting zero tests cannot earn assertions. The report retains passing, failing, ignored and suite counts.
 
 Reviewed scenarios can declare `required_tests`: each named behavioral case must appear as passing in Rust output. An unrelated passing test, or a skipped, renamed or filtered-out required case, cannot satisfy the scenario. Suite and surface mappings identify selected boundary checks; they do not prove every workflow asset or subcommand ran.
@@ -647,7 +651,7 @@ The adapter treats `scripts/qa/qa-full-sweep-inventory.json` as a read-only cove
 - required local command rows naming the executed command, exit status, verified cleanup and executed-test evidence where applicable;
 - separate command rows for retired checks, retained proof for browser rows and the expected nonzero exit for builtin refusal probes.
 
-The adapter accepts an `INCOMPLETE` report decision only when each remaining finding is a required capability gap discharged that way. Anything else leaves the step unavailable. A `qa-full-sweep` task that is merely `done`, whatever its message says, is not accepted.
+The adapter judges `finding_records`, not the finding text, and refuses a report without them or whose records do not match `findings`. An authenticated macOS certificate discharges only its scenario's `unrun-evidence` record. The adapter accepts an `INCOMPLETE` report decision only when each remaining finding is a required capability gap discharged that way. Anything else leaves the step unavailable. A `qa-full-sweep` task that is merely `done`, whatever its message says, is not accepted.
 
 <a id="compact-backlog-forecast-presentation"></a>
 

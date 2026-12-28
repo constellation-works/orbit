@@ -128,7 +128,17 @@ fn sweep_alias_and_clock_tick_have_identical_json_output() {
         None,
     );
 
-    assert_eq!(sweep, tick);
+    assert_eq!(without_durations(sweep), without_durations(tick));
+}
+
+/// The report without the two fields that measure the run itself.
+fn without_durations(mut report: Value) -> Value {
+    let document = report.as_object_mut().expect("report object");
+    assert!(document.remove("timing").is_some(), "a pass is timed");
+    for row in document["reports"].as_array_mut().expect("reports") {
+        row.as_object_mut().expect("row").remove("elapsed_ms");
+    }
+    report
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -189,13 +199,148 @@ fn same_path_legacy_unit_ticks_and_warns_to_repair() {
             String::from_utf8_lossy(&tick_output.stdout)
         )
     });
-    assert_eq!(legacy_json, tick_json);
+    assert_eq!(without_durations(legacy_json), without_durations(tick_json));
     let tick_stderr = String::from_utf8_lossy(&tick_output.stderr);
     assert!(
         tick_stderr.contains("orbit sweep")
             && tick_stderr.contains("orbit clock repair")
             && !tick_stderr.contains("not this binary"),
         "expected InvocationStale warning on manual clock tick stderr, got: {tick_stderr}"
+    );
+}
+
+/// A machine-mode pass that fails writes one JSON object to stderr even beside
+/// a drifted unit; a table-mode failure, and a successful pass in any mode,
+/// still show the drift warning.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn failed_pass_beside_drifted_unit_keeps_machine_stderr_to_one_object() {
+    let fixture = Fixture::initialized();
+    let unit_invocation = write_same_path_legacy_unit(&fixture.home, env!("CARGO_BIN_EXE_orbit"));
+    // An existing directory that is not an Orbit workspace fails the pass after
+    // the drift check, as an installed unit's tick would.
+    let not_orbit = tempdir().expect("tempdir");
+    let root_arg = not_orbit.path().to_string_lossy().into_owned();
+    let root = root_arg.as_str();
+
+    let machine_cases: [&[&str]; 4] = [
+        &["clock", "tick", "--root", root, "--json"],
+        &["clock", "tick", "--root", root, "--format", "json"],
+        &["clock", "tick", "--root", root, "--format", "ndjson"],
+        &[unit_invocation.as_str(), "--root", root, "--format", "json"],
+    ];
+    for args in machine_cases {
+        let failed = command(&fixture.repo, &fixture.home, args, None)
+            .args(args)
+            .output()
+            .expect("run orbit");
+        assert!(!failed.status.success(), "{args:?}: {failed:?}");
+        assert!(failed.stdout.is_empty(), "{args:?}: {failed:?}");
+        let error: Value = serde_json::from_slice(&failed.stderr).unwrap_or_else(|err| {
+            panic!(
+                "{args:?}: stderr must be one JSON object ({err}):\n{}",
+                String::from_utf8_lossy(&failed.stderr)
+            )
+        });
+        assert!(error["error"].is_string(), "{args:?}: {error}");
+    }
+
+    let table_args = ["clock", "tick", "--root", root];
+    let failed = command(&fixture.repo, &fixture.home, &table_args, None)
+        .args(table_args)
+        .output()
+        .expect("run orbit");
+    assert!(!failed.status.success(), "{failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        stderr.contains("orbit clock repair") && stderr.contains("error:"),
+        "table failure keeps the drift warning and its error line: {stderr}"
+    );
+
+    // A successful pass keeps the warning in every output mode.
+    let ok_root = fixture.root.to_string_lossy().into_owned();
+    for format in ["json", "ndjson", "table", "plain"] {
+        let args = [
+            "clock",
+            "tick",
+            "--root",
+            ok_root.as_str(),
+            "--dry-run",
+            "--format",
+            format,
+        ];
+        let ok = command(&fixture.repo, &fixture.home, &args, None)
+            .args(args)
+            .output()
+            .expect("run orbit");
+        assert!(ok.status.success(), "{format}: {ok:?}");
+        let stderr = String::from_utf8_lossy(&ok.stderr);
+        assert!(
+            stderr.contains("orbit clock repair"),
+            "{format}: a successful pass keeps the drift warning: {stderr}"
+        );
+    }
+}
+
+/// The generation-hold summary is printed once and cleared, so a failed
+/// machine-mode pass must not print it beside its error object: a later
+/// successful tick still reports it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn failed_machine_pass_keeps_generation_hold_out_of_stderr() {
+    let fixture = Fixture::initialized();
+    let root_arg = fixture.root.to_string_lossy().into_owned();
+    let root = root_arg.as_str();
+    let digest =
+        orbit_common::fs::generation::executable_generation(Path::new(env!("CARGO_BIN_EXE_orbit")))
+            .expect("digest of the orbit binary under test");
+    orbit_common::fs::generation::record_clock_generation_hold(
+        &fixture.root,
+        &digest,
+        chrono::Utc::now(),
+    )
+    .expect("seed a clock generation hold for this binary");
+
+    // A workspace selector naming no workspace fails the pass after the clock
+    // has pinned its generation, the point where the summary would print.
+    let failed_args = [
+        "clock",
+        "tick",
+        "--root",
+        root,
+        "--workspace",
+        "no-such-workspace",
+        "--json",
+    ];
+    let failed = command(&fixture.repo, &fixture.home, &failed_args, None)
+        .args(failed_args)
+        .output()
+        .expect("run orbit");
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(failed.stdout.is_empty(), "{failed:?}");
+    let _: Value = serde_json::from_slice(&failed.stderr).unwrap_or_else(|err| {
+        panic!(
+            "failed machine pass: stderr must be one JSON object ({err}):\n{}",
+            String::from_utf8_lossy(&failed.stderr)
+        )
+    });
+
+    let later_args = [
+        "clock",
+        "tick",
+        "--root",
+        root,
+        "--dry-run",
+        "--format",
+        "json",
+    ];
+    let later = command(&fixture.repo, &fixture.home, &later_args, None)
+        .args(later_args)
+        .output()
+        .expect("run orbit");
+    assert!(later.status.success(), "{later:?}");
+    let stderr = String::from_utf8_lossy(&later.stderr);
+    assert!(
+        stderr.contains("clock executable generation changed"),
+        "the hold summary survives the failed pass and prints on the next success: {stderr}"
     );
 }
 
@@ -477,6 +622,16 @@ fn sweep_command_contracts_0() {
         (
             "same_path_legacy_unit_ticks_and_warns_to_repair",
             same_path_legacy_unit_ticks_and_warns_to_repair as fn(),
+        ),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "failed_pass_beside_drifted_unit_keeps_machine_stderr_to_one_object",
+            failed_pass_beside_drifted_unit_keeps_machine_stderr_to_one_object as fn(),
+        ),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "failed_machine_pass_keeps_generation_hold_out_of_stderr",
+            failed_machine_pass_keeps_generation_hold_out_of_stderr as fn(),
         ),
         (
             "routine_clock_is_not_a_compatibility_alias",

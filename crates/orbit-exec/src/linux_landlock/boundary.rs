@@ -69,6 +69,8 @@ pub struct LandlockBoundary {
     /// entry that itself sits strictly inside a read deny (a plugin's own
     /// state directory): the boundary already re-allowed reading that tree,
     /// so the root is read-write. A root with no overlap is granted whole.
+    ///
+    /// Each is given by its resolved path; one that leads elsewhere is refused.
     pub write: Vec<PathBuf>,
     /// Single files the child may modify, named one by one so the grant never
     /// reaches their parent directory. Unlike [`Self::write`], an entry that
@@ -165,6 +167,14 @@ pub fn linux_landlock_boundary_grants(
         // check decided on, so compiling the boundary cannot widen it
         // [ORB-12799].
         let path = crate::path_identity::create_write_root(root)?;
+        if path != *root {
+            return Err(OrbitError::PolicyDenied(format!(
+                "granted write directory `{}` now resolves to `{}`; it must be given by its \
+                 resolved path",
+                root.display(),
+                path.display()
+            )));
+        }
         warn_if_write_overlaps_read_restriction(&path, &denied, &excluded, &reallowed);
         grants.extend(workspace::carve_out_write(
             &path, &denied, &excluded, &reallowed,

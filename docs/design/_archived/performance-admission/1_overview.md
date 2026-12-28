@@ -1,8 +1,9 @@
 ---
 title: Performance admission — Overview
+id: DS-77
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 status: Deprecated
 feature: performance-admission
 doc_role: overview

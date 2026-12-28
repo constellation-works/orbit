@@ -107,8 +107,19 @@ workspace behind the installed binary's defaults.
 ## Inspect and apply migrations
 
 Orbit versions two things: the SQLite store schema and the workspace layout
-in `.orbit/`. Pending migrations apply automatically when an Orbit command
-opens the workspace, so you rarely run them yourself.
+in `.orbit/`. A command that writes to the workspace applies its pending
+migrations when it opens the workspace, so you rarely run them yourself.
+
+A report does not apply them. `orbit config show`, for example, opens the
+workspace without changing it. When a migration is pending, the report leaves
+it unapplied and prints this warning on stderr:
+
+```text
+warning: a host store migration is pending and this report left it unapplied; run `orbit migrate --confirm` to apply it
+```
+
+The subject names the pending migration: `workspace layout`, `task registry`
+or `host store`. To see the full list and apply it:
 
 ```bash
 orbit migrate              # list pending migrations; nonzero exit if any
@@ -117,19 +128,24 @@ orbit migrate --confirm    # apply them
 
 ```text
 COMPONENT         CURRENT  SUPPORTED
-workspace layout  10       10
-store schema      107      107
+workspace layout  13       13
+store schema      120      120
 
-workspace: /path/to/repo/.orbit (orbit 0.60.0)
+workspace: /path/to/repo/.orbit (orbit 0.62.0)
 
 Workspace is up to date.
 ```
 
 ### If a newer Orbit migrated the workspace
 
-When every newer migration is additive, an older binary opens the workspace
-read-only: read commands work and writes are refused. Otherwise commands
-refuse to open it. Upgrade Orbit in both cases.
+When every newer migration is additive, an older binary keeps reading and
+writing the workspace as usual. When no newer migration is breaking but at
+least one is read-compatible, an older binary gets a read-only open for the
+store schema only: read commands work and writes are refused. When the newer
+read-compatible migration is a workspace layout migration, the older binary
+is refused because the layout cannot be held read-only. For a breaking or
+unclassified migration, commands refuse to open the workspace. Upgrade Orbit
+to write or open it.
 
 ### Adopt a workspace that recorded no authority
 

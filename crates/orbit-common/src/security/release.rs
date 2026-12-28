@@ -2,10 +2,11 @@
 //!
 //! Every consumer that installs a released binary — `install.sh`, the npm
 //! installer and `orbit update` — answers the same
-//! two questions: *was this checksum manifest signed by a trusted release
-//! key*, and *does this asset hash to the digest that manifest publishes*.
+//! three questions: *was this checksum manifest signed by a trusted release
+//! key*, *does it belong to the release that was asked for*, and *does this
+//! asset hash to the digest that manifest publishes*.
 //!
-//! This module owns the Rust answer to both, plus the trusted key set itself,
+//! This module owns the Rust answer to all three, plus the trusted key set itself,
 //! so a key rotation is one edit in the workspace rather than one per consumer
 //! (L-0044). The desktop app, a separate Cargo workspace, keeps a copy that
 //! `scripts/release/check-installer-pubkey.sh` holds identical. It is deliberately
@@ -19,6 +20,7 @@ use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
 use sha2::Sha256;
+use std::collections::BTreeSet;
 
 use crate::OrbitError;
 
@@ -29,6 +31,11 @@ pub const RELEASE_CHECKSUMS_FILENAME: &str = "orbit-checksums.txt";
 
 /// Name of the detached signature over [`RELEASE_CHECKSUMS_FILENAME`].
 pub const RELEASE_CHECKSUMS_SIGNATURE_FILENAME: &str = "orbit-checksums.txt.sig";
+
+/// Name of the asset holding a release's own version and a newline.
+///
+/// The signed manifest lists it, which binds the manifest to one release.
+pub const RELEASE_VERSION_FILENAME: &str = "orbit-version.txt";
 
 /// The current release signing key. Keep this block byte-identical to
 /// `npm/release-signing.pub`; `scripts/release/check-installer-pubkey.sh` fails the
@@ -94,28 +101,62 @@ pub fn normalize_sha256(value: &str, label: &str) -> Result<String, OrbitError> 
 ///
 /// Release manifests are generated in different working directories across
 /// build jobs, so an entry may be bare (`orbit-x86_64-unknown-linux-gnu.tar.gz`)
-/// or path-qualified (`./dist/orbit-…tar.gz`). Both match on file name.
+/// or path-qualified (`./dist/orbit-…tar.gz`). Both match on file name. A
+/// manifest that lists any file name twice is refused.
 pub fn checksum_for_asset(manifest: &str, asset_name: &str) -> Result<String, OrbitError> {
+    find_checksum(manifest, asset_name)?.ok_or_else(|| {
+        OrbitError::Execution(format!(
+            "checksum entry for release asset `{asset_name}` was not found in {RELEASE_CHECKSUMS_FILENAME}"
+        ))
+    })
+}
+
+/// Require `manifest` to belong to release `version` (without a leading `v`).
+///
+/// Call this once the manifest's signature has verified and before anything it
+/// lists is unpacked, run or installed. No download is needed: the manifest
+/// must list the digest of the version file this release publishes.
+pub fn verify_release_version(manifest: &str, version: &str) -> Result<(), OrbitError> {
+    let Some(listed) = find_checksum(manifest, RELEASE_VERSION_FILENAME)? else {
+        return Err(OrbitError::Execution(format!(
+            "{RELEASE_CHECKSUMS_FILENAME} for Orbit {version} does not list {RELEASE_VERSION_FILENAME}, \
+             so its release cannot be confirmed; releases up to 0.62.0 do not have that entry, \
+             and install.sh with ORBIT_VERSION set can install them"
+        )));
+    };
+    if listed != sha256_hex(format!("{version}\n").as_bytes()) {
+        return Err(OrbitError::Execution(format!(
+            "{RELEASE_CHECKSUMS_FILENAME} belongs to another release than the requested Orbit {version}"
+        )));
+    }
+    Ok(())
+}
+
+fn find_checksum(manifest: &str, asset_name: &str) -> Result<Option<String>, OrbitError> {
+    let mut names = BTreeSet::new();
+    let mut found = None;
     for line in manifest.lines() {
         let mut fields = line.split_whitespace();
         let (Some(checksum), Some(name)) = (fields.next(), fields.next()) else {
             continue;
         };
-        if manifest_name_matches(name, asset_name) {
-            return normalize_sha256(checksum, "release checksum manifest entry");
-        }
-    }
-    Err(OrbitError::Execution(format!(
-        "checksum entry for release asset `{asset_name}` was not found in {RELEASE_CHECKSUMS_FILENAME}"
-    )))
-}
-
-fn manifest_name_matches(name: &str, asset_name: &str) -> bool {
-    name == asset_name
-        || std::path::Path::new(name)
+        let name = std::path::Path::new(name)
             .file_name()
             .and_then(|file_name| file_name.to_str())
-            .is_some_and(|file_name| file_name == asset_name)
+            .unwrap_or(name);
+        // `sha256sum` marks a file it read in binary mode with a leading `*`.
+        if !names.insert(name.trim_start_matches('*')) {
+            return Err(OrbitError::Execution(format!(
+                "{RELEASE_CHECKSUMS_FILENAME} lists `{name}` more than once"
+            )));
+        }
+        if name == asset_name {
+            found = Some(checksum);
+        }
+    }
+    found
+        .map(|checksum| normalize_sha256(checksum, "release checksum manifest entry"))
+        .transpose()
 }
 
 /// Compare an observed digest against the expected one.

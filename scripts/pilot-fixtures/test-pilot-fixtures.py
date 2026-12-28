@@ -16,6 +16,9 @@ from unittest.mock import patch
 import run
 from suite import HERE, ROOT, comparison, expand, load_cases, majority, materialize, score
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 def verdict(task_id, **fields):
     return {
@@ -27,6 +30,20 @@ def verdict(task_id, **fields):
     }
 
 
+def backticked_tags_after_tagged(line):
+    """Mirror guide_trigger_tags: backticked tags after "tagged", joined by or, and or commas."""
+    tags = []
+    for match in re.finditer(r"\btagged\b", line, re.IGNORECASE):
+        for word in line[match.end():].split():
+            word = word.rstrip(",.;")
+            if word.lower() in {"or", "and"}:
+                continue
+            if not re.fullmatch(r"`[^`]+`", word):
+                break
+            tags.append(word.strip("`").lower())
+    return tags
+
+
 class OriginFixtures(unittest.TestCase):
     def setUp(self):
         self.cases, self.exclusions = load_cases()
@@ -36,10 +53,26 @@ class OriginFixtures(unittest.TestCase):
         origins = set(re.findall(r"ORB-\d+|#\d{4,}|5cdbd62a0", spec.read_text(encoding="utf-8")))
         self.assertEqual(origins - {"ORB-33786"}, self.cases.keys() | self.exclusions.keys())
 
+    def test_codeql_guide_rules_backtick_the_trigger_tag(self):
+        # task_pilot.yaml and admit_guide_gate read only backticked tags after "tagged".
+        checked = []
+        for origin, case in self.cases.items():
+            for path, text in case["tree"].items():
+                if Path(path).name not in {"AGENTS.md", "CLAUDE.md"}:
+                    continue
+                for line in text.splitlines():
+                    if "CodeQL" not in line or not re.search(r"\btagged\b", line, re.IGNORECASE):
+                        continue
+                    checked.append(origin)
+                    with self.subTest(origin=origin, line=line):
+                        triggers = backticked_tags_after_tagged(line)
+                        self.assertTrue(triggers, "CodeQL trigger tag must be backticked after tagged")
+                        tags = {tag.lower() for tag in case["task"].get("tags", [])}
+                        self.assertLessEqual(tags, set(triggers))
+        self.assertTrue(checked, "expected CodeQL guide-rule fixtures")
+
     def test_case_trees_are_pinnable_and_a_repeat_reuses_identical_source(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             for index, (origin, case) in enumerate(self.cases.items()):
                 with self.subTest(origin=origin):
                     path = Path(directory) / str(index)
@@ -122,7 +155,7 @@ class OperatorRunner(unittest.TestCase):
         self.assertEqual(inputs["crew_config_key"], "workflow.purpose_crews.task_pilot")
         self.assertEqual(inputs["partition"]["context_creation_selectors"]["task"],
                          ["file:docs/reference/label.md"])
-        with tempfile.TemporaryDirectory(dir=ROOT / ".orbit/tmp") as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             job = Path(directory) / "job.yaml"
             run.write_job(job, inputs)
             document = run.yaml.safe_load(job.read_text(encoding="utf-8"))
@@ -131,9 +164,7 @@ class OperatorRunner(unittest.TestCase):
         ])
 
     def test_completed_run_uses_real_receipt_shape_and_counts_audit_evidence(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             root = Path(directory)
             ref = "a" * 64
             blob = root / "state/audit/blobs/aa" / ref

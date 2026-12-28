@@ -5,15 +5,24 @@
 //! operator's and the table is not read. Under `shadow` the operator still
 //! decides; a council sits at the kind's threshold and its ballots are only
 //! recorded. Under `on` the act's kind sets the threshold that releases it.
-//! A call on the floor, a press that would grant a script, and a host whose
-//! table cannot be read stay the operator's whatever the table says. The
+//! A call on the floor, a call that would release a proposal a tag holds for
+//! a person, a press that would grant a script, and a host whose table cannot
+//! be read stay the operator's whatever the table says. The
 //! operator's own press is accepted under every value.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::floor::act_call_floor_reason;
+use orbit_common::governance::operation::OperationVerb;
+use orbit_common::governance::task::{TaskVerb, task_id_alias_str};
+use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
-use orbit_types::task::{ActApproval, DecisionAct, MachineApproval};
+use orbit_types::task::{ActApproval, DecisionAct, MachineApproval, TaskStatus};
+use serde_json::Value;
+use std::borrow::Cow;
 
+use crate::app::task;
+use crate::app::task::ActFailure;
+use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
 use crate::runtime::{Base, Host};
 
 /// Who releases one act, and why: Orbit's own words.
@@ -101,24 +110,84 @@ pub(crate) fn council_release(
     }
 }
 
-/// Why `act` is on the floor, if it is: an `orbit` call that makes
-/// authority, a `script` act whose approval would grant the script, or a
-/// line that names an `ORBIT_*` variable, which could spell the operator
-/// override (operator acts §9, stage 4). A free-form name is read after
+/// Refuse the call of a council-approved `act` that is on the floor now: the
+/// floor holds where an act is called, whatever its approval was judged by.
+/// For today's [`COUNCIL_RELEASES`] the floor reads the call's own input alone,
+/// which cannot move after the ballot; this is for an entry whose floor reads
+/// a record.
+///
+/// [`COUNCIL_RELEASES`]: orbit_common::governance::floor::COUNCIL_RELEASES
+pub(crate) fn ensure_council_may_call(rt: &Host, act: &DecisionAct) -> Result<(), ActFailure> {
+    match floor_reason(rt, act) {
+        None => Ok(()),
+        Some(reason) => Err(ActFailure {
+            code: "caller_not_allowed".into(),
+            message: format!(
+                "{reason} stays the operator's under any [acts] table, so the call was not made"
+            ),
+        }),
+    }
+}
+
+/// Why `act` is on the floor, if it is: an `orbit` call that makes authority,
+/// releases a held proposal or is not on the council's list, a `script` act
+/// whose approval would grant the script, or a line that names an `ORBIT_*`
+/// variable, which could spell the operator override (operator acts §9,
+/// stage 4). An `orbit` call is judged by the operation it resolves to; one
+/// that resolves to none is on the floor. A free-form name is read after
 /// the shell removes quotes and backslashes. A line whose words cannot be
 /// read is on the floor too: its eligibility is not established.
-fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<&'static str> {
-    match act {
+fn floor_reason(rt: &Host, act: &DecisionAct) -> Option<Cow<'static, str>> {
+    let reason = match act {
         DecisionAct::Orbit(act) => {
-            let (operation, call) = rt
+            let Ok((operation, call)) = rt
                 .tool_registry()
                 .resolve_tool_call(&act.tool, act.input.clone())
-                .unwrap_or_else(|_| (act.tool.clone(), act.input.clone()));
+            else {
+                return Some(Cow::Borrowed("a call that names no tool of this host"));
+            };
+            if let Some(reason) = held_proposal_reason(rt, &operation, &call) {
+                return Some(Cow::Owned(reason));
+            }
             act_call_floor_reason(&operation, &call)
         }
         DecisionAct::Script(script) => script.grant_and_run.then_some("granting a script"),
         DecisionAct::FreeForm(act) => free_form_floor_reason(&act.command),
+    };
+    reason.map(Cow::Borrowed)
+}
+
+/// Why a task update is on the floor: it moves a proposal a tag holds for a
+/// person out of `proposed`, or takes that tag off. Read from the task as it
+/// is now, so a tag added after the raise counts. A call whose task or tags
+/// cannot be read is on the floor too.
+fn held_proposal_reason(rt: &Host, operation: &str, call: &Value) -> Option<String> {
+    if operation != TaskVerb::Update.tool_name() {
+        return None;
     }
+    let moves = call.get("status").is_some_and(|status| {
+        !status.is_null()
+            && status.as_str().map(str::trim) != Some(TaskStatus::Proposed.to_string().as_str())
+    });
+    let tags = optional_csv_or_string_list_alias(call, &["tags"]).transpose();
+    if !moves && tags.is_none() {
+        return None;
+    }
+    let Some(target) = task_id_alias_str(call).and_then(|id| task::get_task(rt.stored(), id).ok())
+    else {
+        return Some("a task update whose task cannot be read".to_string());
+    };
+    if target.status != TaskStatus::Proposed {
+        return None;
+    }
+    let hold_tags = rt.base().approval_hold_tags();
+    let hold = auto_approval_hold(hold_tags, &target.tags)?;
+    let untags = tags.is_some_and(|tags| {
+        tags.map_or(true, |tags| {
+            drops_auto_approval_hold(hold_tags, &target.tags, &tags)
+        })
+    });
+    (moves || untags).then(|| format!("releasing a proposal tagged `{}`", hold.tag))
 }
 
 /// Why a free-form line is on the floor. Quote and backslash removal can

@@ -1,7 +1,7 @@
 //! The durable execution summary the delivery gate reads, filled at commit.
 //!
 //! Delivery refuses to hand off a task whose durable execution summary is empty
-//! (see [`reject_failed_delivery`](super::super::handoff::reject_failed_delivery)),
+//! (see [`reject_failed_delivery`](super::handoff::reject_failed_delivery)),
 //! and the only writer of that field was a prose instruction asking the
 //! implementing agent to persist one. Agents skip it, so runs whose work was
 //! done wedged at commit (ORB-10603, F2026-10-267).
@@ -36,12 +36,10 @@ use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, Del
 use serde_json::{Value, json};
 use std::path::Path;
 
+use super::convention::meaningful_execution_summary;
+use super::handoff::{carries_implementer_output, implementer_summary};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
-use crate::executor::automation::vcs::candidate::claim::{
-    carries_implementer_output, implementer_summary,
-};
-use crate::executor::automation::vcs::conventions::meaningful_execution_summary;
 use crate::executor::automation::vcs::git::{
     StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
 };
@@ -87,7 +85,7 @@ pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
 /// from here on: unchanged when a meaningful summary is already persisted or
 /// none can be recovered, otherwise carrying the returned or derived summary
 /// just written to the record.
-pub(super) fn ensure_durable_execution_summary<
+pub(in crate::executor::automation::vcs) fn ensure_durable_execution_summary<
     H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,

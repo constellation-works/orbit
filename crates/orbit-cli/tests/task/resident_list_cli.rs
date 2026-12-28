@@ -7,6 +7,7 @@ use orbit_core::app::resident::{
     with_next_keeper_rights_grant_failure,
 };
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture::Fixture;
 
 /// How the keeper's one tick at the seat's start goes.
@@ -240,6 +241,11 @@ fn resident_list_text_keeps_an_empty_failed_seat_row() {
     ) {
         return;
     }
+    // This tick's fixture answers the default-rights request.
+    if defer_confined_answer("resident_list_cli::resident_list_text_keeps_an_empty_failed_seat_row")
+    {
+        return;
+    }
 
     let text = list_after(Tick::RightsUnreadable);
     assert_eq!(
@@ -334,6 +340,11 @@ fn attention_shows_unfilled_resident_seat_reference() {
     if crate::isolated_test::run_in_child(
         "resident_list_cli::attention_shows_unfilled_resident_seat_reference",
     ) {
+        return;
+    }
+    // This tick's fixture answers the default-rights request.
+    if defer_confined_answer("resident_list_cli::attention_shows_unfilled_resident_seat_reference")
+    {
         return;
     }
 

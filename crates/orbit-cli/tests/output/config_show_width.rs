@@ -103,6 +103,7 @@ fn render_fixture_text(case: &str, text: &str) -> String {
 
 #[test]
 fn render_fixture_child() {
+    use crate::output::common::render;
     use crate::output::payload::Payload;
     use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use std::io::Write as _;
@@ -126,13 +127,14 @@ fn render_fixture_child() {
         false,
     );
     writeln!(std::io::stdout(), "BEGIN_CONFIG_SHOW").expect("start marker");
-    crate::output::common::render::emit(
+    render::emit(
         Payload::blocks(
             serde_json::json!({}),
             vec![crate::output::config::config_show_block(child_text())],
         )
         .into(),
         &sink,
+        &mut || {},
     )
     .expect("emit");
     writeln!(std::io::stdout(), "END_CONFIG_SHOW").expect("end marker");

@@ -198,7 +198,7 @@ fn task_show_prints_pilot_notes_under_the_pilot_summary() {
     let block = output.split_once("Pilot notes:\n").unwrap().1;
     assert!(
         block.starts_with(
-            "  - review_focus: Read the retry loop first.\n    Then the lock order.[31m\n"
+            "  - review_focus: Read the retry loop first.\n    Then the lock order.\\u{1b}[31m\n"
         ),
         "{block}"
     );
@@ -438,10 +438,102 @@ fn task_show_summarizes_resident_comments_without_changing_json_or_fallback() {
     );
 }
 
+fn task_show_neutralizes_terminal_controls_in_title_description_and_comments() {
+    let fixture = Fixture::new();
+    let id = fixture.json(&["task", "list", "--json"])[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let title = "Probe \u{1b}[31mred\u{1b}[0m \
+        \u{1b}]8;;https://example.invalid\u{07}link\u{1b}]8;;\u{07} \u{9b}31m \u{85} end";
+    let description = "Body \u{1b}[2Khidden \
+        \u{1b}]52;c;YWJj\u{07}clipboard\nsecond\tline \u{7f}tail";
+    let comment = "Note \u{1b}[0mprobe \u{9c} \u{07}done";
+    fixture.json(&[
+        "task",
+        "update",
+        &id,
+        "--title",
+        title,
+        "--description",
+        description,
+        "--comment",
+        comment,
+        "--json",
+    ]);
+    // An imported or synced record can name a crew this host does not define;
+    // `task update` refuses one, so the crafted name goes into the stored record.
+    let crew = "remote\u{1b}]52;c;YWJj\u{07}-only\tnext";
+    store_unresolved_crew(&fixture, &id, crew);
+    let shown = fixture.json(&["task", "show", &id, "--json"]);
+    assert_eq!(shown["title"], title, "{shown}");
+    assert_eq!(shown["description"], description, "{shown}");
+    assert_eq!(shown["comments"][0]["message"], comment, "{shown}");
+    let assert_terminal_safe = |output: &str, surface: &str| {
+        let leaked: Vec<char> = output
+            .chars()
+            .filter(|character| character.is_control() && !matches!(character, '\n' | '\t'))
+            .collect();
+        assert!(leaked.is_empty(), "{surface} leaked {leaked:?}: {output:?}");
+    };
+    let run = fixture
+        .command(&["task", "show", &id])
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let output = String::from_utf8(run.stdout).unwrap();
+    assert_terminal_safe(&output, "task show");
+    // Only the unresolved-crew warning line is held here: the tracing record
+    // of the same reason on stderr is a separate call site.
+    let stderr = String::from_utf8(run.stderr).unwrap();
+    let warning = stderr
+        .lines()
+        .find(|line| line.starts_with("warning: crew for task "))
+        .unwrap_or_else(|| panic!("no unresolved-crew warning on stderr: {stderr}"));
+    assert_terminal_safe(warning, "task show unresolved-crew warning");
+    assert!(
+        warning.starts_with(&format!(
+            "warning: crew for task {id} could not be resolved"
+        )),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("remote\\u{1b}]52;c;YWJj\\u{7}-only\tnext"),
+        "{warning}"
+    );
+    for expected in [
+        r"Probe \u{1b}[31mred\u{1b}[0m",
+        r"\u{1b}]8;;https://example.invalid\u{7}link\u{1b}]8;;\u{7}",
+        r"Body \u{1b}[2Khidden",
+        "\\u{1b}]52;c;YWJj\\u{7}clipboard\nsecond\tline \\u{7f}tail",
+        r"Note \u{1b}[0mprobe \u{9c} \u{7}done",
+    ] {
+        assert!(output.contains(expected), "missing {expected:?}: {output}");
+    }
+    for field in ["title", "description", "comments"] {
+        let projected = fixture
+            .command(&["task", "show", &id, "--fields", field])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let projected = String::from_utf8(projected).unwrap();
+        assert_terminal_safe(&projected, field);
+    }
+    assert_eq!(
+        fixture.json(&["task", "show", &id, "--fields", "comments", "--json"])[0]["message"],
+        comment
+    );
+}
+
 /// Append raw comment rows to a task's comment log, below the admission that
 /// refuses synthetic resident records without a live mandate.
 fn append_stored_comments(fixture: &Fixture, task_id: &str, rows: &[(&str, &str, &str)]) {
-    let path = find_comments_log(&fixture.root, task_id);
+    let path = find_bundle_file(&fixture.root, task_id, "comments.jsonl");
     let existing = std::fs::read_to_string(&path).unwrap();
     let start: usize = existing
         .lines()
@@ -467,21 +559,227 @@ fn append_stored_comments(fixture: &Fixture, task_id: &str, rows: &[(&str, &str,
     }
 }
 
-fn find_comments_log(root: &Path, task_id: &str) -> PathBuf {
+/// Point a stored task's crew at a name this host does not define, as an
+/// imported or synced record can carry one.
+fn store_unresolved_crew(fixture: &Fixture, task_id: &str, crew: &str) {
+    let path = find_bundle_file(&fixture.root, task_id, "task.yaml");
+    let existing = std::fs::read_to_string(&path).unwrap();
+    let mut rewritten = String::with_capacity(existing.len());
+    let mut replaced = false;
+    for line in existing.lines() {
+        if !replaced && line.starts_with("crew:") {
+            // A JSON string is a valid double-quoted YAML scalar, so the
+            // control characters reach the stored record escaped.
+            rewritten.push_str(&format!("crew: {}\n", serde_json::to_string(crew).unwrap()));
+            replaced = true;
+        } else {
+            rewritten.push_str(line);
+            rewritten.push('\n');
+        }
+    }
+    assert!(replaced, "no crew key in {}", path.display());
+    std::fs::write(&path, rewritten).unwrap();
+}
+
+fn find_bundle_file(root: &Path, task_id: &str, file_name: &str) -> PathBuf {
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 pending.push(path);
-            } else if path.file_name().unwrap() == "comments.jsonl"
+            } else if path.file_name().unwrap() == file_name
                 && path.parent().unwrap().file_name().unwrap() == task_id
             {
                 return path;
             }
         }
     }
-    panic!("no comments.jsonl for {task_id} under {}", root.display());
+    panic!("no {file_name} for {task_id} under {}", root.display());
+}
+
+fn task_show_serves_backlog_task_with_decision_and_unreadable_pilot_evidence() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{
+        DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict,
+    };
+
+    let fixture = Fixture::new();
+    let shown_ws = fixture.json(&["workspace", "show", "--format", "json"]);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.root,
+        Path::new(shown_ws["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    for variant in 0..3 {
+        let created = fixture.json(&[
+            "task",
+            "add",
+            "--title",
+            &format!("Backlog unreadable pilot {variant}"),
+            "--complexity",
+            "low",
+            "--status",
+            "backlog",
+            "--json",
+        ]);
+        let id = created["id"].as_str().unwrap().to_owned();
+        let operation_id = format!("{:064x}", variant + 1);
+        let decision = DecisionRequest::new(
+            id.clone(),
+            DecisionGate::PilotAdmission,
+            PilotAdmissionVerdict::decision_answers(),
+            DecisionBinding::PilotOperation {
+                operation_id: operation_id.clone(),
+            },
+            "task_pilot".into(),
+            chrono::Utc::now(),
+        );
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &id,
+                TaskAutomationUpdate {
+                    append_history: vec![decision.history_entry("task-pilot")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let receipt_comment = match variant {
+            0 => format!("operation_id={operation_id}\n{{\"assessment\":broken"),
+            1 => format!(
+                "operation_id={operation_id}\n{}",
+                json!({
+                    "summary": "missing artifact",
+                    "assessment_artifact": format!("pilot/assessment-{operation_id}.json"),
+                    "assessment_sha256": "0".repeat(64),
+                    "operation_id": operation_id,
+                })
+            ),
+            _ => {
+                let path = "pilot/assessment.json";
+                let rel = format!("assessment-{variant}.json");
+                std::fs::write(
+                    fixture.repo.join(&rel),
+                    json!({"assessment": {"task_id": id}}).to_string(),
+                )
+                .unwrap();
+                fixture
+                    .command(&[
+                        "tool",
+                        "run",
+                        "orbit.task.artifact",
+                        "--input",
+                        &json!({
+                            "action": "put",
+                            "id": id,
+                            "path": path,
+                            "source_path": rel,
+                        })
+                        .to_string(),
+                    ])
+                    .assert()
+                    .success();
+                format!(
+                    "operation_id={operation_id}\n{}",
+                    json!({
+                        "summary": "digest mismatch",
+                        "assessment_artifact": path,
+                        "assessment_sha256": "f".repeat(64),
+                        "operation_id": operation_id,
+                    })
+                )
+            }
+        };
+        fixture
+            .command(&[
+                "task",
+                "update",
+                &id,
+                "--comment",
+                &receipt_comment,
+                "--json",
+            ])
+            .env("ORBIT_ACTOR", "task-pilot")
+            .assert()
+            .success();
+
+        let expected = match variant {
+            0 => "decode pilot assessment:",
+            1 => "not found",
+            _ => "pilot assessment artifact digest mismatch",
+        };
+        let shown = fixture.json(&["task", "show", &id, "--json"]);
+        assert_eq!(shown["id"], id);
+        assert_eq!(shown["resolvable_pilot_admission_hold"], false, "{shown}");
+        assert_eq!(
+            shown.get("open_decisions"),
+            Some(&serde_json::Value::Null),
+            "{shown}"
+        );
+        assert!(
+            shown["open_decisions_error"]
+                .as_str()
+                .is_some_and(|err| err.to_ascii_lowercase().contains(expected)),
+            "variant {variant}: expected '{expected}' in open_decisions_error: {shown}"
+        );
+
+        let text = fixture
+            .command(&["task", "show", &id])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains(&id), "{text}");
+        assert!(
+            text.contains("Open Decisions: unknown — could not be determined ("),
+            "variant {variant}: expected unknown open-decisions line in text show:\n{text}"
+        );
+        assert!(
+            text.to_ascii_lowercase().contains(expected),
+            "variant {variant}: expected '{expected}' in text show:\n{text}"
+        );
+    }
+
+    // Contrast with a backlog task that has no decision request: neither JSON
+    // nor text carries an open-decisions warning.
+    let clean = fixture.json(&[
+        "task",
+        "add",
+        "--title",
+        "Backlog without decision",
+        "--complexity",
+        "low",
+        "--status",
+        "backlog",
+        "--json",
+    ]);
+    let clean_id = clean["id"].as_str().unwrap().to_owned();
+    let clean_shown = fixture.json(&["task", "show", &clean_id, "--json"]);
+    assert!(clean_shown.get("open_decisions").is_none(), "{clean_shown}");
+    assert!(
+        clean_shown.get("open_decisions_error").is_none(),
+        "{clean_shown}"
+    );
+    let clean_text = String::from_utf8(
+        fixture
+            .command(&["task", "show", &clean_id])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(!clean_text.contains("Open Decisions:"), "{clean_text}");
 }
 
 #[test]
@@ -502,6 +800,14 @@ fn pilot_comment_rendering() {
         (
             "task_show_summarizes_resident_comments_without_changing_json_or_fallback",
             task_show_summarizes_resident_comments_without_changing_json_or_fallback as fn(),
+        ),
+        (
+            "task_show_neutralizes_terminal_controls_in_title_description_and_comments",
+            task_show_neutralizes_terminal_controls_in_title_description_and_comments as fn(),
+        ),
+        (
+            "task_show_serves_backlog_task_with_decision_and_unreadable_pilot_evidence",
+            task_show_serves_backlog_task_with_decision_and_unreadable_pilot_evidence as fn(),
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");

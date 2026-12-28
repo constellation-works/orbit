@@ -38,9 +38,9 @@ pub(crate) mod initial_artifact_write_fault {
     }
 }
 
-use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
+use orbit_common::{ArtifactPayloadFault, OrbitError};
 use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactManifestV2, TASK_ARTIFACT_FILES_DIR_NAME,
     TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME,
@@ -63,14 +63,25 @@ pub(super) enum ArtifactPayloadCheck {
 }
 
 /// Why reading one contained blob named by `file` did not yield verified
-/// bytes. Callers map each case to their own error class and message text;
-/// `Error` passes a containment or I/O refusal through unchanged.
+/// bytes. Callers map a payload fault to their own error class and message
+/// text; `Error` passes a containment or I/O refusal through unchanged.
 #[derive(Debug)]
 pub(crate) enum ManifestBlobReadFailure {
-    Missing,
-    SizeMismatch,
-    DigestMismatch,
+    Payload(ArtifactPayloadFault),
     Error(BlobReadError),
+}
+
+/// The reason a bundle read gives for `fault` in the blob at `blob_path`.
+pub(crate) fn manifest_payload_fault_message(
+    fault: ArtifactPayloadFault,
+    blob_path: &Path,
+) -> String {
+    let problem = match fault {
+        ArtifactPayloadFault::Missing => "references missing file",
+        ArtifactPayloadFault::SizeMismatch => "size mismatch for",
+        ArtifactPayloadFault::DigestMismatch => "sha256 mismatch for",
+    };
+    format!("artifact manifest {problem} {}", blob_path.display())
 }
 
 pub(super) fn read_artifact_manifest(
@@ -114,14 +125,22 @@ pub(crate) fn read_verified_manifest_blob(
 ) -> Result<Vec<u8>, ManifestBlobReadFailure> {
     let bytes = match read_contained_artifact_blob(artifact_dir, &file.blob) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(ManifestBlobReadFailure::Missing),
+        Ok(None) => {
+            return Err(ManifestBlobReadFailure::Payload(
+                ArtifactPayloadFault::Missing,
+            ));
+        }
         Err(error) => return Err(ManifestBlobReadFailure::Error(error)),
     };
     if bytes.len() as u64 != file.size_bytes {
-        return Err(ManifestBlobReadFailure::SizeMismatch);
+        return Err(ManifestBlobReadFailure::Payload(
+            ArtifactPayloadFault::SizeMismatch,
+        ));
     }
     if sha256_hex(&bytes) != file.sha256 {
-        return Err(ManifestBlobReadFailure::DigestMismatch);
+        return Err(ManifestBlobReadFailure::Payload(
+            ArtifactPayloadFault::DigestMismatch,
+        ));
     }
     Ok(bytes)
 }
@@ -152,18 +171,24 @@ pub(crate) fn copy_artifact_blobs(
         let bytes =
             read_verified_manifest_blob(&source_artifact_dir, file).map_err(
                 |failure| match failure {
-                    ManifestBlobReadFailure::Missing => OrbitError::Store(format!(
-                        "artifact source missing for blob {}",
-                        source.display()
-                    )),
-                    ManifestBlobReadFailure::SizeMismatch => OrbitError::Store(format!(
-                        "artifact source size mismatch for {}",
-                        source.display()
-                    )),
-                    ManifestBlobReadFailure::DigestMismatch => OrbitError::Store(format!(
-                        "artifact source sha256 mismatch for {}",
-                        source.display()
-                    )),
+                    ManifestBlobReadFailure::Payload(ArtifactPayloadFault::Missing) => {
+                        OrbitError::Store(format!(
+                            "artifact source missing for blob {}",
+                            source.display()
+                        ))
+                    }
+                    ManifestBlobReadFailure::Payload(ArtifactPayloadFault::SizeMismatch) => {
+                        OrbitError::Store(format!(
+                            "artifact source size mismatch for {}",
+                            source.display()
+                        ))
+                    }
+                    ManifestBlobReadFailure::Payload(ArtifactPayloadFault::DigestMismatch) => {
+                        OrbitError::Store(format!(
+                            "artifact source sha256 mismatch for {}",
+                            source.display()
+                        ))
+                    }
                     ManifestBlobReadFailure::Error(error) => error.into(),
                 },
             )?;
@@ -226,23 +251,11 @@ fn validate_artifact_manifest_files(
     manifest: &ArtifactManifestV2,
 ) -> Result<(), BlobReadError> {
     for file in &manifest.files {
-        let blob_path = artifact_dir.join(&file.blob);
         read_verified_manifest_blob(artifact_dir, file).map_err(|failure| match failure {
-            ManifestBlobReadFailure::Missing => OrbitError::Store(format!(
-                "artifact manifest references missing file {}",
-                blob_path.display()
-            ))
-            .into(),
-            ManifestBlobReadFailure::SizeMismatch => OrbitError::Store(format!(
-                "artifact manifest size mismatch for {}",
-                blob_path.display()
-            ))
-            .into(),
-            ManifestBlobReadFailure::DigestMismatch => OrbitError::Store(format!(
-                "artifact manifest sha256 mismatch for {}",
-                blob_path.display()
-            ))
-            .into(),
+            ManifestBlobReadFailure::Payload(fault) => BlobReadError::Payload {
+                fault,
+                message: manifest_payload_fault_message(fault, &artifact_dir.join(&file.blob)),
+            },
             ManifestBlobReadFailure::Error(error) => error,
         })?;
     }

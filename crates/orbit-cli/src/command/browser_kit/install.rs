@@ -26,7 +26,7 @@ use crate::command::{CommandOut, Payload};
                        orbit config browser-kit install --with-deps"
 )]
 pub struct BrowserKitInstallArgs {
-    /// Linux: install Chromium's system libraries with sudo (`playwright install-deps chromium`)
+    /// Linux: install Chromium's system libraries with sudo
     #[arg(long)]
     pub with_deps: bool,
 }

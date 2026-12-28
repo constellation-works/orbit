@@ -128,9 +128,10 @@ refused and no new request is created.
 By default, only the operator approves an act request, from `orbit decision
 answer` or the dashboard. A configured act council can approve when host
 configuration enables machine approval and the `act-council` routine is enabled
-in the workspace holding the request. The host sets the approval threshold
-separately for `orbit`, `script` and `free_form` acts; the operator can always
-approve directly. A council-approved `free_form` line runs under the sandbox
+in the workspace holding the request. Of `orbit` acts it can approve only an
+auto-task's `add` or `update`. The host sets the approval threshold separately
+for `orbit`, `script` and `free_form` acts; the operator can always approve
+directly. A council-approved `free_form` line runs under the sandbox
 described above, not on the host, unless the host sets
 `acts.council_runs = "host"`.
 

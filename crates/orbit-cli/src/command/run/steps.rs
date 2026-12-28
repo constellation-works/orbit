@@ -14,7 +14,7 @@ use crate::output::common::color::Domain;
 
 pub(crate) use orbit_core::app::run::RunRead;
 pub(crate) use orbit_core::app::run::{
-    RunDisplayStep as RunStepRecord, RunStepSource as StepSource,
+    RunDisplayStep as RunStepRecord, RunStepSource as StepSource, run_error_step,
 };
 
 pub(crate) fn run_header_text_with_lock_holders(
@@ -40,6 +40,14 @@ pub(crate) fn run_header_text_with_lock_holders(
             bold("State:"),
             text(&run.state.to_string(), Domain::JobState)
         ),
+    ]);
+    if let Some(sentence) = run_error_step(run)
+        .map(RunStepRecord::from_job_step)
+        .and_then(|step| step.error_sentence())
+    {
+        lines.push(format!("{} {sentence}", bold("What happened:")));
+    }
+    lines.extend([
         format!(
             "{} {}",
             bold("Started:"),
@@ -218,7 +226,7 @@ pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::comm
     let mut table =
         Table::new(columns).empty_message("no steps recorded in the run record or its audit trail");
     for step in steps {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         let mut cells = vec![
             // One-based, as the dashboard numbers them; `step_index` stays
             // zero-based in `--json`.
@@ -290,6 +298,11 @@ pub(crate) fn step_record_payload(
             step.exit_code
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| "-".to_string())
+        ),
+        format!(
+            "{} {}",
+            bold("What happened:"),
+            step.error_sentence().as_deref().unwrap_or("-")
         ),
         format!(
             "{} {}",

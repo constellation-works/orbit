@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::engine_support::runtime_with_workspace_config;
+use super::store_support;
 
 /// Workspace config with a before-PR reviewer crew distinct from the
 /// implementer; tests append further `[review]` keys.
@@ -134,7 +135,7 @@ impl Gated {
             Value::Null,
         );
         state.record_pipeline_output("complete_pr", output);
-        crate::admission_audit::store_support::jobs(&self.fixture.runtime)
+        store_support::jobs(&self.fixture.runtime)
             .write_run_state(&self.run_id, &state)
             .expect("checkpoint complete_pr");
     }

@@ -7,14 +7,17 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::TokenUsage;
 use rusqlite::{Connection, params};
 
-use crate::contract::{InvocationSample, TaskInvocationMetrics, ToolInvocationMetrics};
+use crate::contract::{
+    InvocationSample, InvocationSamples, TaskInvocationMetrics, ToolInvocationMetrics,
+};
 
 /// Every invocation with a resolved model in one workspace partition, in
-/// storage order. Callers group into buckets and compute quantiles.
+/// storage order, and the count of those without one. Callers group into
+/// buckets and compute quantiles.
 pub(super) fn list_model_attributed_samples(
     conn: &Connection,
     workspace_id: &str,
-) -> Result<Vec<InvocationSample>, OrbitError> {
+) -> Result<InvocationSamples, OrbitError> {
     let mut stmt = conn
         .prepare(
             r#"
@@ -46,8 +49,21 @@ pub(super) fn list_model_attributed_samples(
         })
         .map_err(sqlite_store_error)?;
 
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_store_error)
+    let attributed = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_store_error)?;
+    let no_model: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM invocations
+             WHERE workspace_id = ?1 AND (model IS NULL OR TRIM(model) = '')",
+            params![workspace_id],
+            |row| row.get(0),
+        )
+        .map_err(sqlite_store_error)?;
+    Ok(InvocationSamples {
+        attributed,
+        no_model: no_model.max(0) as u64,
+    })
 }
 
 /// Aggregates each linked invocation using its own provider and model basis.

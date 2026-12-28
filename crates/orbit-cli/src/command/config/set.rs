@@ -16,20 +16,15 @@ pub struct ConfigSetArgs {
     /// Dotted config.toml key, e.g. workflow.base_branch
     pub key: String,
     /// Value to set, parsed as a TOML literal, else stored as a plain string
-    ///
-    /// Bool, int, float and array values parse as TOML; a value that does
-    /// not parse is stored as a plain string.
     pub value: String,
     /// Target the global config (~/.orbit/config.toml) instead of the
     /// workspace one
     #[arg(long, conflicts_with_all = ["seed_from_global", "fresh"])]
     pub global: bool,
-    /// When the workspace config.toml doesn't exist yet, seed it from the
-    /// current global config before applying this edit
+    /// Seed a missing workspace config.toml from the global config first
     #[arg(long = "seed-from-global", conflicts_with = "fresh")]
     pub seed_from_global: bool,
-    /// When the workspace config.toml doesn't exist yet, start from an
-    /// empty document before applying this edit
+    /// Start a missing workspace config.toml from an empty document
     #[arg(long)]
     pub fresh: bool,
 }

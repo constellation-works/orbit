@@ -1751,10 +1751,14 @@ fn budgeted_run_view_fallback_ends_at_its_budget_when_gh_ignores_sigterm() {
 /// A timed-out fallback job-log download is a typed process failure, and the
 /// next candidate is never spawned. Run-view metadata timeouts remain ordinary
 /// fallback gaps, as pinned by the test above.
+///
+/// The fake `gh` writes its call log only after its shell has started, so the
+/// budget must cover that start. A 100 ms budget let a busy runner expire before
+/// the job-9 call was logged [ORB-41660]; 1_000 ms matches the ORB-29630 cases.
 #[test]
 fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
     let gh = FakeGh::new("{}", "fallback-job-timeout");
-    let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 100);
+    let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 1_000);
     let run_view = json!({
         "run_id": 123,
         "failed_jobs": [
@@ -1778,7 +1782,7 @@ fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
         matches!(
             &error,
             OrbitError::ProcessTimeout {
-                timeout_ms: 100,
+                timeout_ms: 1_000,
                 ..
             }
         ),

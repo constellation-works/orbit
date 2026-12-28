@@ -2,9 +2,10 @@
 summary: "Task Artifacts — Overview"
 type: design
 title: "Task Artifacts — Overview"
+id: DS-07
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-11-29
+updated_date: 2026-12-23
 last_validated: 2026-11-29
 status: Draft
 stage: shipped

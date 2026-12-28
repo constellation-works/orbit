@@ -53,8 +53,8 @@ Run the ordinary update below first. When you want something else, or see one of
 ```sh
 orbit update --check              # is a newer release published? exits 3 when yes
 orbit update                      # install the newest published release
-orbit update --version 0.19.0     # install one exact release
-orbit update --allow-downgrade --version 0.18.0
+orbit update --version <version>  # install one exact release, newer than 0.62.0
+orbit update --allow-downgrade --version <older>
 orbit update --json               # machine-readable report
 ```
 
@@ -80,7 +80,7 @@ The check downloads no release archive and does not converge workspace state.
 
    `--check` stays read-only and does not take the lock.
 
-5. Download the release archive, authenticate the checksum manifest against the trusted release signing keys, compare the archive's SHA-256, and extract its single `orbit` member into a staging file beside the installed one.
+5. Download the release archive, authenticate the checksum manifest against the trusted release signing keys, require it to name the target version ([Signed release version](RB-15-release.md#signed-release-version)), compare the archive's SHA-256, and extract its single `orbit` member into a staging file beside the installed one.
 
    Run the staged executable's `--version` and require it to match the requested release, and its `update --contract`, before copying a backup or replacing anything.
 

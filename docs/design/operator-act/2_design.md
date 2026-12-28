@@ -2,7 +2,7 @@
 title: Operator Acts — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-13
 status: Accepted
 feature: operator-act
@@ -47,8 +47,8 @@ approval.
 | Printed `git` recipes | 6: a review-repair cherry-pick, stale-branch recovery, a stranded candidate patch, `git worktree repair`, `git reset`, `git pull && make install` | `orbit-engine/.../vcs/candidate/publication.rs`, `orbit-types/.../delivery_refusal.rs`, `app/task/requeue/candidate.rs`, `app/update/channel.rs` | The two that are one line (`git worktree repair`, the source update) can be `free_form` acts Orbit raises itself. Recipes that need judgement between steps stay prose. A recipe Orbit prints often is a candidate for a shipped script |
 | Dashboard "Copy command" on a job card | 1 | `dashboard/js/operations-jobs.js` | A run button. The operator starts it, so it needs no request |
 | The fleet register drawer and its multi-host script | 2 | `dashboard/js/fleet-membership.js` | Stay copies. They run on a machine that may not have Orbit yet |
-| Printed `orbit script grant` commands | 7 lines | `app/doctor/script_grant.rs`, `app/run/script_step/step.rs` | The `script_grant` request's own button, as today, or "Grant and run" on a `script` act (§4.1) |
-| Printed `decision answer` commands | About 8 sites | `orbit-cli/src/output/config/payload.rs`, `app/resident/default_right.rs`, `app/run/script_step/grant_request.rs` | Drop the command and keep the request id. The card answers |
+| Printed `orbit script grant` commands | 7 lines | `app/doctor/script_grant.rs`, `app/run/pipeline/script_step/step.rs` | The `script_grant` request's own button, as today, or "Grant and run" on a `script` act (§4.1) |
+| Printed `decision answer` commands | About 8 sites | `orbit-cli/src/output/config/payload.rs`, `app/resident/default_right.rs`, `app/run/pipeline/script_step/grant_request.rs` | Drop the command and keep the request id. The card answers |
 | Skill text that tells an agent what to relay to the operator | 192 embedded files, not read line by line | `crates/orbit-core/assets/skills/` | The guidance changes from "ask the operator to run" to "raise an act" (§9, stage 2) |
 
 Core has no mail renderer. Mail text lives in the channel plugin, outside this repository.
@@ -355,11 +355,19 @@ but `off` fails the load.
 (`crates/orbit-common/src/governance/floor.rs`): without them
 approvers could approve each other into anything.
 
-1. **Calls that make authority stay the operator's.** An `orbit` act on the operator-only code
-   floor is `operator` under any table: granting rights, a setting under `resident.*` or a
-   credential key (plus retired `consensus.*` keys), answering a `resident_authority` request.
-   The floor also covers `acts.*`, script grants, the apply-tool allowlist, channel registration
-   and plugin install and enable.
+1. **A council releases only the `orbit` calls on a short list.** The list,
+   `COUNCIL_RELEASES`, holds `orbit.auto_task` `add` and `update`. An `orbit` act that resolves
+   to any other operation is `operator` under any table: another Orbit tool, a program or host
+   command, a setting, an external or plugin tool, and a name that resolves to none. A new tool
+   therefore starts with the operator, and an entry joins the list only once its call is traced
+   to its end. The operator-only code floor stands ahead of the list, so a listed call that
+   carries `granted_tools` or `expected_enabled` is the operator's too, and a card names the
+   exact reason where there is one: granting rights, `acts.*`, `resident.*` and credential
+   settings, a `resident_authority` answer, script grants, the apply-tool allowlist, channel
+   registration, and plugin install and enable.
+   The card also names the tag for an `orbit.task.update` that moves a proposal held by
+   `no-drain`, `no-auto-approve` or a tag in `workflow.approval_hold_tags` out of `proposed`, or
+   takes that tag off. The task is read at the raise and again when a council's ballots would approve the act.
 2. **A machine approval is never a person's.** Its writer is an automation actor. A guard that
    asks for a human resolution refuses it, so the act fails with that guard's own refusal.
 3. **Nobody approves their own act** (§6).
@@ -499,7 +507,7 @@ shows the commit.
 ### 6.1 The act council and the resident act route
 
 Resident consensus (standing-resident peer review, leases, disputes and elections) was removed
-at Orbit 1.0.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
+in v0.62.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
 approval mechanism:
 
 - **Voters:** one run on each crew listed in `acts.council`, chosen for difference and hidden
@@ -511,11 +519,10 @@ approval mechanism:
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
   the full panel, and a split or a timeout going to the operator.
-- **Resident act route:** residents reach eligible `config set` and `auto-task add`/`update`
-  changes by raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act
-  council approves. Store GC (`store_gc_pipeline`) takes the same raise, but currently only
-  the operator's approval runs it: a council-approved store GC act does not apply, because its
-  managed run has no child pipeline admission. A live cycle without `jobs` that calls
+- **Resident act route:** residents reach eligible `auto-task add`/`update` changes by
+  raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act council
+  approves. `config set` and store GC (`store_gc_pipeline`) take the same raise and only the
+  operator approves them. A live cycle without `jobs` that calls
   `store_gc_pipeline` directly never reaches the resident guard: the pre-broker pipeline
   capability check refuses it
   as `capability_denied` before dispatch forwards the call. On the forwarded branch, direct
@@ -809,10 +816,11 @@ host whose `[acts]` table cannot be read. The floor
 (`crates/orbit-common/src/governance/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
-`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too, as are
+`plugin.enable`; for acts, every operation outside `COUNCIL_RELEASES` is on it too, as are
 `orbit.task.add`/`update` and `orbit.auto_task.add`/`update` calls carrying `granted_tools` and
 `orbit.auto_task.add`/`update` calls carrying `expected_enabled` (key presence, including empty
-lists, empty strings, `false` and `null`). These points stand short of the text above:
+lists, empty strings, `false` and `null`). A council-approved act is held against the floor once
+more where it is called. These points stand short of the text above:
 
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.
@@ -837,7 +845,9 @@ capability with a caller that names the request and the table revision and an au
 own kind, `act.council_call`, written first; a call that cannot be audited is not made. The
 call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
 through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
-whole capability set, the workspace's `.orbit/` and the global root masked, or unconfined with
+whole capability set, the workspace's `.orbit/` and the global root masked, its timeout and
+scratch also capped by the host's `machine.script_*` ceilings
+([script-steps configuration](../script-steps/2_design.md#configuration)), or unconfined with
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator
 on every request both judged: by request, by act kind, and by ballot split on `same_family`.

@@ -1,8 +1,9 @@
 ---
 title: "Scope: visual review of UI changes"
+id: DS-51
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-07
+updated_date: 2026-12-23
 last_validated: 2026-11-03
 status: Deprecated
 feature: visual-review

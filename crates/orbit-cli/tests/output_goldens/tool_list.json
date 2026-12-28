@@ -112,7 +112,7 @@
     "parameters": [
       {
         "name": "branch",
-        "description": "Branch whose head commit is checked (for example main)",
+        "description": "Branch name whose head commit is checked (for example main), not a commit SHA",
         "param_type": "string",
         "required": true
       },
@@ -200,7 +200,7 @@
       },
       {
         "name": "job",
-        "description": "Numeric job ID to narrow the log to one job",
+        "description": "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
         "param_type": "string",
         "required": false
       },
@@ -609,6 +609,17 @@
         ]
       },
       {
+        "name": "awaits",
+        "description": "Who settles: operator, agent or held.",
+        "param_type": "string_list",
+        "required": false,
+        "enum": [
+          "operator",
+          "agent",
+          "held"
+        ]
+      },
+      {
         "name": "severity",
         "description": "Min severity.",
         "param_type": "string",
@@ -976,7 +987,7 @@
   },
   {
     "name": "orbit.config.set",
-    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act. `old_value` binds the call: it is refused as lapsed when the key changed. Act, resident and credential keys stay the operator's.",
+    "description": "Set one configuration key in a workspace's config file. Needs an operator; a resident raises the call as an `orbit` act, which only the operator approves. `old_value` binds the call: it is refused as lapsed when the key changed. A key on the resident settings floor is refused.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1273,6 +1284,35 @@
       {
         "name": "crew",
         "description": "The crew the leaf run actually used, read from this machine's own run record. Sent with the same report as `crew_model`, so the owner keys the attempt to this crew and model together when the task was re-crewed between claims. Omitted when unknown; an owner that predates it ignores the field.",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "local"
+  },
+  {
+    "name": "orbit.drain.claim.observe",
+    "description": "Report that a claimed leaf is still running on this machine, and whether it is stalled on its own memory limit (diagnostic only). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "claim_id",
+        "description": "The claimed or running claim whose leaf runs on this machine.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "run_id",
+        "description": "The leaf run bound to that claim.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "memory_stalled_since",
+        "description": "RFC 3339 time the run's sustained stall on its own memory limit began, read from this machine's own records. Omitted when the run is not stalled, which clears an earlier report.",
         "param_type": "string",
         "required": false
       }
@@ -1929,7 +1969,7 @@
       },
       {
         "name": "tags",
-        "description": "add: Friction tags (default: other); unknown tags refused, see `orbit friction tags`; update: Replacement friction tags; unknown tags refused, see `orbit friction tags`.",
+        "description": "add: Friction tags (default: other); unknown tags refused, see `orbit friction tags`; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling; update: Replacement tags; defaults: automation, build, docs, history-diverged, lifecycle, naming, other, policy, skill-guidance, tooling.",
         "param_type": "string_list",
         "required": false
       },
@@ -3515,12 +3555,6 @@
         "required": false
       },
       {
-        "name": "caller_review_policy",
-        "description": "Deprecated and ignored: the review-policy label distributed-drain protocol revisions before 5 sent. Accepted only so an older caller is refused as `protocol_mismatch` rather than for an unknown field.",
-        "param_type": "string",
-        "required": false
-      },
-      {
         "name": "run_context",
         "description": "The calling drain: `run_id`, `job_name`, and an optional diagnostic `machine_name`.",
         "param_type": "object",
@@ -3824,7 +3858,7 @@
     "parameters": [
       {
         "name": "repilot",
-        "description": "Repilot.",
+        "description": "Request one new pilot after the update (operator only).",
         "param_type": "boolean",
         "required": false
       },
@@ -3866,7 +3900,7 @@
       },
       {
         "name": "accept_shortfall",
-        "description": "Resident: partial criteria.",
+        "description": "Resident only: accept held partial criteria as [{criterion, reason, follow_up (task ID or none), follow_up_reason}].",
         "param_type": "object_array",
         "required": false
       },
@@ -3937,7 +3971,7 @@
       },
       {
         "name": "note",
-        "description": "Status note.",
+        "description": "Status-change note; requires `status`. Otherwise use `comment`.",
         "param_type": "string",
         "required": false
       },
@@ -4044,7 +4078,7 @@
       },
       {
         "name": "context_files",
-        "description": "Selectors (empty clears).",
+        "description": "Replaces the whole list; resend existing selectors to keep them. Empty clears.",
         "param_type": "string_list",
         "required": false
       },
@@ -4068,7 +4102,7 @@
       },
       {
         "name": "request_id",
-        "description": "Use guarded update: 'verdict','complete','comment','status'; no ordinary update.",
+        "description": "Optional retry-safe id for a guarded update ('verdict', 'complete', 'comment', 'status'); needs expected_revision. Omit for an ordinary update.",
         "param_type": "string",
         "required": false
       },
@@ -4092,7 +4126,7 @@
       },
       {
         "name": "delivery_pr",
-        "description": "Operator: manual PR, with delivery_head and no spec or run edit.",
+        "description": "Operator only: link a hand-opened PR as the delivery; needs delivery_head, and no description, criteria, run or artifact edit.",
         "param_type": "integer",
         "required": false
       },

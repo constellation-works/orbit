@@ -1,7 +1,7 @@
 //! `/metrics/*` parity endpoints for the retired CLI metrics views.
 
 use axum::extract::{Path, Query};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
 use orbit_core::app::audit::{InvocationInsertParams, InvocationQuery};
@@ -13,6 +13,10 @@ use super::{
 };
 use crate::state::run_read;
 use crate::state::{Ws, WsCore};
+
+/// Response header carrying the JSON population, counted and excluded records
+/// of a figure whose body is a bare array of rows.
+const FIGURE_COVERAGE_HEADER: &str = "x-figure-coverage";
 
 const INVOCATIONS_DEFAULT_LIMIT: usize = 20;
 
@@ -88,7 +92,23 @@ pub(super) async fn activity_metrics(Ws(runtime): Ws) -> Response {
     })
     .await
     {
-        Ok(rows) => Json(rows).into_response(),
+        Ok(metrics) => {
+            let mut response = Json(metrics.rows).into_response();
+            match serde_json::to_string(&metrics.coverage)
+                .ok()
+                .and_then(|coverage| HeaderValue::from_str(&coverage).ok())
+            {
+                Some(coverage) => {
+                    response
+                        .headers_mut()
+                        .insert(FIGURE_COVERAGE_HEADER, coverage);
+                    response
+                }
+                None => map_runtime_error(orbit_common::OrbitError::Execution(
+                    "encode activity metrics coverage".to_string(),
+                )),
+            }
+        }
         Err(response) => *response,
     }
 }

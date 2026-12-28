@@ -7,6 +7,7 @@ use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
 
 use super::*;
+use crate::git_repo::SeededRepo;
 
 pub(super) struct HostOutput {
     eligible: PathBuf,
@@ -23,17 +24,7 @@ pub(super) struct HostOutput {
 
 impl HostOutput {
     pub(super) fn seed(workspace: &Workspace, home: &Path) -> Self {
-        run_success(
-            &workspace.repo,
-            home,
-            &[
-                "config",
-                "set",
-                "workflow.validation_env.build_output_env",
-                "['BUILD_OUTPUT_DIR']",
-                "--seed-from-global",
-            ],
-        );
+        configure_build_output(workspace, home);
         // Retain undeclared output of kept sources, while removed sources
         // remain eligible. Only this disposable workspace is configured.
         run_success(
@@ -47,31 +38,9 @@ impl HostOutput {
                 "--seed-from-global",
             ],
         );
-        let runtime = orbit_cmd::test_support::open_resolved_roots(OrbitRuntimeRoots {
-            global_root: home.join(".orbit"),
-            shared_root: workspace.orbit_dir.clone(),
-            local_root: workspace.orbit_dir.clone(),
-        })
-        .and_then(orbit_core::composition::Opening::into_run)
-        .unwrap();
-        let build = |checkout: &Path| {
-            let result = fixture_engine::review_gate::run_required_validation(
-                &orbit_core::test_support::EngineHost::new(&runtime), checkout,
-                "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf 'fixture host output' > \"$BUILD_OUTPUT_DIR/debug/output\"",
-            ).unwrap();
-            assert!(result.passed, "{}", result.output);
-            PathBuf::from(
-                result.environment["build_output"]["directory"]
-                    .as_str()
-                    .unwrap(),
-            )
-        };
-        let detach = |checkout: &Path| {
-            crate::git_repo::run(
-                &workspace.repo,
-                &["worktree", "remove", "--force", checkout.to_str().unwrap()],
-            );
-        };
+        let runtime = open_runtime(workspace, home);
+        let build = |checkout: &Path| build_host_output(&runtime, checkout);
+        let detach = |checkout: &Path| detach(workspace, checkout);
         let (source, _) = seed_eligible_worktree(workspace, home, "host-orphan");
         let eligible = build(&source);
         detach(&source);
@@ -283,6 +252,148 @@ impl Drop for HostOutput {
         drop(self.owner.stdin.take());
         let _ = self.owner.wait();
     }
+}
+
+/// A full sweep deletes an orphaned host validation target, so its summary
+/// must not count that directory as kept, and `run show` must agree.
+pub(super) fn full_sweeps_count_reclaimed_host_targets_apart_from_kept() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    SeededRepo::new(&repo)
+        .readme("# worktree gc summary test\n")
+        .build();
+    run_success(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "gc-summary-fixture",
+            "--task-prefix",
+            "GS",
+        ],
+    );
+    fixture_crew::configure_sol(&home.join(".orbit"));
+    let workspace = register_workspace(&repo, &home, "gc-summary");
+    configure_build_output(&workspace, &home);
+    let runtime = open_runtime(&workspace, &home);
+    // One checkout to remove and one orphaned target to reclaim.
+    let seed = |round: &str| {
+        let (source, _) = seed_eligible_worktree(&workspace, &home, &format!("orphan-{round}"));
+        let target = build_host_output(&runtime, &source);
+        detach(&workspace, &source);
+        let (checkout, _) = seed_eligible_worktree(&workspace, &home, &format!("clean-{round}"));
+        (checkout, target)
+    };
+    fs::create_dir_all(repo.join(".orbit/state/worktrees/unrecognized")).unwrap();
+    let stdout = |args: &[&str]| -> String {
+        let output = command(&repo, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(output).unwrap()
+    };
+
+    let (checkout, target) = seed("direct");
+    let args = ["gc", "worktrees", "--older-than-hours", "0"];
+    let preview = run_json(&repo, &home, &[args.as_slice(), &["--json"]].concat());
+    assert_eq!(
+        summary_counts(&preview),
+        [1, 1, 1, 0].map(Some),
+        "{preview}"
+    );
+    let preview = stdout(&args);
+    assert!(
+        preview.contains("would_remove=1 would_reclaim=1 kept=1 failed=0"),
+        "{preview}"
+    );
+    let confirmed = stdout(&[args.as_slice(), &["--confirm"]].concat());
+    assert!(
+        confirmed.contains("removed=1 reclaimed=1 kept=1 failed=0"),
+        "{confirmed}"
+    );
+    assert!(!checkout.exists() && !target.exists());
+
+    // The routine's job over the same workspace.
+    let (checkout, target) = seed("scheduled");
+    let fired: Value = serde_json::from_str(&stdout(&[
+        "run",
+        "job",
+        "worktree_gc_pipeline",
+        "--input",
+        "older_than_hours=0",
+        "--wait",
+        "--json",
+    ]))
+    .unwrap();
+    let run_id = fired["run_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no run_id: {fired}"));
+    assert!(!checkout.exists() && !target.exists());
+    let run = run_json(&repo, &home, &["run", "show", run_id, "--json"]);
+    let reap = &run["pipeline_state"]["pipeline"]["reap"];
+    assert_eq!(summary_counts(reap), [1, 1, 1, 0].map(Some), "{reap}");
+    let shown = stdout(&["run", "show", run_id]);
+    assert!(
+        shown.contains("reports=3 removed=1 reclaimed=1 kept=1 failed=0"),
+        "{shown}"
+    );
+}
+
+fn configure_build_output(workspace: &Workspace, home: &Path) {
+    run_success(
+        &workspace.repo,
+        home,
+        &[
+            "config",
+            "set",
+            "workflow.validation_env.build_output_env",
+            "['BUILD_OUTPUT_DIR']",
+            "--seed-from-global",
+        ],
+    );
+}
+
+fn open_runtime(workspace: &Workspace, home: &Path) -> Run {
+    orbit_cmd::test_support::open_resolved_roots(OrbitRuntimeRoots {
+        global_root: home.join(".orbit"),
+        shared_root: workspace.orbit_dir.clone(),
+        local_root: workspace.orbit_dir.clone(),
+    })
+    .and_then(orbit_core::composition::Opening::into_run)
+    .unwrap()
+}
+
+/// Run a validation command in `checkout` that writes host build output, and
+/// return the target directory it used.
+fn build_host_output(runtime: &Run, checkout: &Path) -> PathBuf {
+    let result = fixture_engine::review_gate::run_required_validation(
+        &orbit_core::test_support::EngineHost::new(runtime),
+        checkout,
+        "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf 'fixture host output' > \"$BUILD_OUTPUT_DIR/debug/output\"",
+    )
+    .unwrap();
+    assert!(result.passed, "{}", result.output);
+    PathBuf::from(
+        result.environment["build_output"]["directory"]
+            .as_str()
+            .unwrap(),
+    )
+}
+
+fn detach(workspace: &Workspace, checkout: &Path) {
+    crate::git_repo::run(
+        &workspace.repo,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
 }
 
 fn attach_run(runtime: &Run, workspace: &Workspace, run_id: &str) -> PathBuf {

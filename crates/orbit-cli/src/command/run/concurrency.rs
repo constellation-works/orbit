@@ -37,7 +37,7 @@ pub struct RunConcurrencyArgs {
     /// Job run ID of the drain to retune
     pub run_id: String,
 
-    /// New admission ceiling; pull drains apply bounded before-landing review credit
+    /// Admission ceiling; pull drains add before-landing review credit
     #[arg(long = "set", value_name = "N")]
     pub set: u32,
 
@@ -49,8 +49,7 @@ pub struct RunConcurrencyArgs {
     #[arg(long = "if-revision", value_name = "N")]
     pub if_revision: Option<u32>,
 
-    /// Token for this workspace's exclusive claim, when another operator holds
-    /// one. Falls back to `ORBIT_WORKSPACE_CLAIM_TOKEN`.
+    /// Workspace claim token (default: `ORBIT_WORKSPACE_CLAIM_TOKEN`)
     #[arg(long)]
     pub claim_token: Option<String>,
 }

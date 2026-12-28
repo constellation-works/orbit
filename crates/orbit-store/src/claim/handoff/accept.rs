@@ -54,7 +54,12 @@ impl TaskCoordination {
             return Err(invalid("invalid typed handoff identity or summary"));
         }
         if let Some(unmet) = &handoff.unmet_criteria {
-            UnmetCriterion::check_all(unmet)
+            let criteria = if unmet.is_empty() {
+                Vec::new()
+            } else {
+                self.full_task(&auth.task_id)?.acceptance_criteria
+            };
+            UnmetCriterion::check_handoff(unmet, &criteria)
                 .map_err(|reason| invalid(&format!("invalid typed handoff: {reason}")))?;
         }
         let candidate = &handoff.candidate;

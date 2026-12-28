@@ -366,42 +366,13 @@ td .rel-rate { font-size: var(--text-sm); }
 }
 .diagnostics-errors-pager button:disabled { color: var(--fg-dim); opacity: 0.55; }
 .diagnostics-errors-pager button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) { .diagnostics-errors-pager button { min-height: 44px; } }
 @media (max-width: 600px) {
   .diagnostics-errors-page-status { flex: 1 1 100%; order: -1; }
-  .diagnostics-errors-pager button { min-height: 36px; }
   /* The panel header stays one line (STD-07 R39, R5): the count and the
      load-more link switch to their short forms instead of wrapping. */
   #diag-count .diag-count-full { display: none; }
   #diag-count .diag-count-compact { display: inline; }
-}
-
-/* Errors: one card per failed event on phones (see `.card-table`). */
-.diag-cell-label, .diag-empty-phone { display: none; }
-@media (max-width: 600px) {
-  table.diag-table td .diag-cell-label {
-    display: block; margin-bottom: var(--space-2); color: var(--fg-mute);
-    font: 600 var(--text-2xs)/1.3 var(--font-sans); letter-spacing: .06em; text-transform: uppercase;
-  }
-  table.diag-table td .diag-empty-desktop { display: none; }
-  table.diag-table td .diag-empty-phone { display: inline; color: var(--fg-dim); }
-  table.diag-table tbody tr {
-    grid-template-areas:
-      "source ts"
-      "run run"
-      "provider step"
-      "target target"
-      "recovery recovery"
-      "message message";
-  }
-  table.diag-table td.c-source { grid-area: source; color: var(--state-failed); font-weight: 600; }
-  table.diag-table td.c-ts { grid-area: ts; text-align: right; color: var(--fg-dim); }
-  table.diag-table td.c-job_run { grid-area: run; font-family: var(--font-mono); color: var(--fg); }
-  table.diag-table td.c-provider { grid-area: provider; color: var(--fg-dim); }
-  table.diag-table td.c-step { grid-area: step; text-align: right; color: var(--fg-dim); }
-  table.diag-table td.c-target { grid-area: target; overflow-wrap: anywhere; color: var(--fg-dim); }
-  table.diag-table td.c-recovered { grid-area: recovery; }
-  table.diag-table td.c-message { grid-area: message; font-size: var(--text-sm); }
-  .diagnostics-errors-main td.c-message { width: auto; min-width: 0; }
 }
 
 .agent-diagnostics summary { cursor: pointer; padding: var(--space-12) var(--space-14); color: var(--fg-dim); }
@@ -604,7 +575,14 @@ td .rel-rate { font-size: var(--text-sm); }
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
   gap: var(--space-8) var(--space-12);
 }
+.mx-trend-choice { display: flex; flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .mx-trend-tabs { flex: 1 1 auto; max-width: 100%; }
+.mx-trend-pick { display: none; }
+@media (max-width: 760px) {
+  .mx-trend-choice { flex-basis: 100%; }
+  .mx-trend-tabs { display: none; }
+  .mx-select.mx-trend-pick { display: block; width: 100%; max-width: none; min-height: 44px; }
+}
 .mx-tab-short { display: none; }
 @container trends (width < 1100px) {
   .mx-tab-long { display: none; }
@@ -623,6 +601,17 @@ td .rel-rate { font-size: var(--text-sm); }
 .mx-trend-tabs .band-tab:focus-visible, .mx-lines-row .stat-tile:focus-visible,
 .rp-card .stat-tile:focus-visible, .mx-seg-btn:has(.mx-swatch):focus-visible { outline-offset: -2px; }
 .mx-trend-tools { display: flex; flex-wrap: wrap; gap: var(--space-8); padding-bottom: var(--space-8); }
+/* With the trend's choices folded on a phone (filter-fold.js), the button and
+   the info hint share a row, and the open fold gives each choice its own. */
+@media (max-width: 760px) {
+  .mx-trend-tools { flex: 1 1 100%; align-items: center; min-width: 0; }
+  .mx-trend-tools > .chip.filter-fold { flex: 1 1 0; }
+  [data-fold="open"] .mx-trend-tools > [data-fold-region] { flex: 1 1 100%; max-width: 100%; min-width: 0; }
+  [data-fold="open"] .mx-trend-tools .mx-seg-wrap:has(.mx-swatch) { flex-wrap: wrap; overflow: visible; }
+  [data-fold="open"] .mx-trend-tools .mx-seg-btn { flex: 1 1 auto; min-height: 44px; }
+  [data-fold="open"] .mx-trend-tools .mx-select { min-height: 44px; }
+  [data-fold="open"] .mx-trend-tools .mx-tags .chip { min-height: 44px; }
+}
 .mx-seg {
   display: inline-flex; gap: var(--space-2); padding: var(--space-4); border-radius: var(--radius);
   background: var(--bg-sunk); box-shadow: inset 0 0 0 1px var(--border);
@@ -1110,9 +1099,55 @@ td .rel-rate { font-size: var(--text-sm); }
     padding: var(--space-12) var(--space-14) var(--space-14);
     border-left: 2px solid var(--accent); border-bottom: 1px solid var(--border);
   }
-  .attention-row[aria-expanded="true"] .attention-preview { display: none; }
   .attention-detail-head { display: none; }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .attention-row[aria-expanded="true"] .attention-preview.is-reason { display: none; }
+}
+@media (max-width: 760px) {
+  .attention-row-lead { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
+  .attention-row-lead > .attention-preview { flex: 1 1 auto; color: var(--fg); font-weight: 600; }
+  .attention-row-lead > .attention-age { flex: none; }
+  .attention-row[aria-expanded="true"] .attention-preview.is-reason { -webkit-line-clamp: none; white-space: pre-wrap; }
+  .attention-row[aria-expanded="true"]:has(.attention-preview.is-reason) + .attention-detail > .attention-reason { display: none; }
+  .attention-row > .attention-row-meta { flex-wrap: nowrap; align-items: center; gap: var(--space-8); }
+  .attention-row-meta > :not(.attention-scope) { flex: none; }
+  .attention-row-meta > .attention-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* The row holds the severity and the age; the opened item adds the kind. */
+  .attention-triage .attention-detail-head { display: flex; }
+  .attention-triage .attention-detail-head > :is(.attention-severity, .attention-detail-age) { display: none; }
 }
 @media (max-width: 600px) {
   .attention-fact { grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-6); }
+}
+
+/* Health › Incidents on a phone: the list comes first. The window and grouping
+   fold behind one button, and the class counts are one line of the classes that
+   have any. */
+.incident-tile-short, .incident-list-facts { display: none; }
+@media (max-width: 760px) {
+  #diagnostics-panel > header { flex-wrap: wrap; }
+  #diag-window:not([hidden]) { display: contents; }
+  #diag-window > .chip.filter-fold { flex: 1 1 auto; }
+  #diag-window > .scoreboard-control-group { margin-left: auto; }
+  .incident-classes .stat-tiles-row { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+  .incident-classes .stat-tile { flex-direction: row; align-items: center; gap: var(--space-6); min-height: 44px; padding: 0 var(--space-12); }
+  .incident-classes .stat-tile[data-zero] { display: none; }
+  .incident-classes .stat-tile-figure { font-size: var(--text-md); line-height: 1; }
+  .incident-classes :is(.stat-tile-label-text, .stat-tile-compare, .stat-tile-note) { display: none; }
+  .incident-classes .incident-tile-short { display: inline; }
+  .incident-classes:not(:has(.stat-tile:not([data-zero]), .incident-scan-note)) { display: none; }
+  .incident-list-facts { display: inline; color: var(--fg-mute); font: 400 var(--text-sm) var(--font-mono); }
+}
+
+/* Reliability without a report shows the reason alone. */
+#reliability-breakdown-panel[hidden], #reliability-activities-panel[hidden], .rel-chart-wrap[hidden] { display: none; }
+
+/* A phone wraps a tile's name rather than cutting it, and an empty chart is as
+   high as what it says, centred in its box. */
+@media (max-width: 760px) {
+  .stat-tile-label:not(:has(> *)),
+  .stat-tile-label-text { white-space: normal; }
+  .rel-chart:has(> .empty-state) { align-items: center; justify-content: center; height: auto; min-height: 110px; }
+  .rel-chart > .empty-state { padding: var(--space-12); }
 }

@@ -40,13 +40,13 @@ pub enum WorkspacePublicationSubcommand {
 
 #[derive(Args)]
 pub struct WorkspacePublicationBindArgs {
-    /// Dedicated publication repository URL. Credentials and source-repository reuse are refused.
+    /// Dedicated publication repository URL, without credentials
     #[arg(long, value_name = "URL")]
     remote: String,
     /// Stable opaque lineage identifier unique on this machine.
     #[arg(long, value_name = "ID")]
     publication_id: String,
-    /// Ordinary publication branch (short name or refs/heads/*).
+    /// Publication branch: short name or refs/heads/*
     #[arg(long, default_value = DEFAULT_PUBLICATION_BRANCH)]
     branch: String,
 }

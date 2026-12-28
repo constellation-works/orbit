@@ -68,7 +68,7 @@ pub trait ExecuteCore {
     fn execute(self, core: &Core) -> CommandOut;
 }
 
-// Grouped `--help` sections come from the row tables in `help.rs`, attached in `entry/discover.rs`.
+// Grouped `--help` sections come from `help/group.rs`, attached in `entry/discover.rs`.
 #[derive(Parser)]
 #[command(name = "orbit")]
 #[command(about = "Orbit CLI", version)]

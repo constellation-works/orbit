@@ -31,6 +31,29 @@ pub(crate) fn seed_executor(runtime: &Run, name: &str, sandbox: Option<ExecutorS
         .expect("seed executor");
 }
 
+/// Render the Bubblewrap plan for `profile` without the host root entries, so
+/// it compiles where `/` is not root-owned. Never launch it.
+#[cfg(target_os = "linux")]
+pub(crate) fn render_bwrap_plan(
+    profile: &orbit_types::policy::ResolvedFsProfile,
+    cwd: &std::path::Path,
+    managed_worktree: bool,
+) -> Result<orbit_exec::LinuxBwrapPlan, orbit_common::OrbitError> {
+    orbit_exec::compile_linux_bwrap_golden_argv(
+        &orbit_common::Env::capture(),
+        profile,
+        &orbit_exec::LinuxBwrapCommand {
+            program: "/bin/true",
+            args: &[],
+            cwd: Some(cwd),
+            managed_worktree,
+        },
+        Vec::new(),
+        None,
+        None,
+    )
+}
+
 pub(crate) fn runtime_with_workspace_layout() -> (tempfile::TempDir, Run, PathBuf) {
     runtime_with_workspace_config(None)
 }

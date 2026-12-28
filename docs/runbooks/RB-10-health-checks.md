@@ -8,7 +8,7 @@ tags: [operations, health, doctor, dashboard, routines]
 paths: ["crates/orbit-core/src/app/doctor/mod.rs", "crates/orbit-core/src/app/run/record/reconcile.rs"]
 related_features: [orbit-core, activity-job, routines]
 related_artifacts: [ORB-10005, ORB-10070, ORB-10473, ORB-10501, ORB-10558, ORB-10986, ORB-11791, ORB-12109, ORB-12223, ORB-12244, ORB-12968]
-last_validated: 2026-12-04
+last_validated: 2026-12-23
 created_date: 2026-07-16
 ---
 
@@ -44,15 +44,15 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 ### If the workspace stores cannot open
 
-`orbit init` and `orbit workspace init` do not create the workspace stores. What `orbit doctor` does depends on why the open failed.
+`orbit init` creates the host store database (`~/.orbit/orbit.db`), and `orbit workspace init` creates the task registry (`~/.orbit/tasks/index.sqlite`). Either file can still be missing, for example on a host where neither command ran or after a file was removed. What `orbit doctor` does depends on why the open failed.
 
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|
-| Stores were never created | Reports a `runtime` error row and leaves the stores untouched | Run an ordinary command such as `orbit task list` once, then rerun `orbit doctor` |
+| A store file is missing (`orbit.db` or `tasks/index.sqlite`) and the task registry is not lost, as described in the lost-registry row below | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor` |
 | A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
 | The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
-| The task registry is missing while task partitions remain (lost, not uncreated) | Reports a `runtime` error row without naming `orbit task list` | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
+| The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row whose message warns against `orbit task list` as recovery: running it recreates the registry empty and does not recover the tasks | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
@@ -92,7 +92,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `pull-settlements` | Replica leaf outcomes recorded locally and not yet delivered to the owner, with count and oldest age | `warning` while delivery is owed or inspection fails; `ok` otherwise, including workspaces that never pulled. Once the owner is reachable, run `orbit run auto --stop` ([distributed drain](./RB-38-claim-recovery.md#claim-inspection-and-manual-recovery)). |
 | `hosts` | Registered remote hosts, reachability, version and protocol compatibility, and missing replica-owner entries | `skipped` without machine identity; `error` on invalid registry, `host_file_conflict`, `host_identity_mismatch`, or skew on a pulled-from host; `warning` on unreachable/failed probes, other skew or missing owners; `ok` otherwise. Run `orbit host list` ([details](#hosts)). |
 | `task-reservations` | Active **task reservations** (in-store task locks) whose owner run or terminal task state proves inactivity | `warning` for conclusively stale reservations or inspection failure; `ok` otherwise. Run `orbit doctor --fix-stale-task-locks` ([details](#repair-stale-task-reservations)). |
-| `audit-reservations` | Mutating tool calls whose audit reservation is still held: a count still pending after 15 minutes (the process is alive: still running the call, or a server that finished it without recording its row), and a count unresolved (the process ended before the outcome was recorded), naming each unresolved call with its tool, target and the run's task. A call reserves its audit record before it runs and completes it with its row after | `warning` while either count is non-zero or inspection fails; `ok` otherwise. For each unresolved call, check whether its change was made; Orbit records no outcome for it and never runs it again ([audit reservations](./RB-01-audit-trail.md#audit-reservations)). |
+| `audit-reservations` | Mutating tool calls whose audit reservation is still held: a count still pending after 15 minutes (the process is alive: still running the call, or a server that finished it without recording its row), and a count unresolved (the process ended before the outcome was recorded), naming each unresolved call with its tool, target and the run's task. A call reserves its audit record before it runs and completes it with its row after. Reservations an older Orbit left for built-in read-only tools are not counted; the row says how many | `warning` while either count is non-zero or inspection fails; `ok` otherwise. For each unresolved call, check whether its change was made; Orbit records no outcome for it and never runs it again ([audit reservations](./RB-01-audit-trail.md#audit-reservations)). |
 | `task-relations` | Relation or dependency targets in canonical **task bundles** (per-task directories) missing from the task registry, blocking index rebuilds | `warning` for dangling targets, incomplete concurrent-writer audits or audit errors; `ok` when every bundle passed. Drop the edge via `orbit.task.update` `relations` or restore the target ([details](#task-relations)). |
 | `infra-blocked-tasks` | Tasks blocked by a missing provider launcher, splitting launchers that now resolve from ones still missing | `warning` for either group or classification failure; `ok` otherwise. Install any still-missing launcher, then run `orbit task recheck-blocked --confirm` to requeue cleared tasks. |
 | `blocked-task-recovery` | Final-recovery backstop counts: pending, human-intervened, too-old, unattributed and decided block episodes | `skipped` on claimed workers, replicas or empty `workflow.purpose_crews.final_recovery`; `warning` on error or tasks still blocked after final recovery; `ok` otherwise (pending alone is `ok`). Read each `final_recovery` comment before deciding. |
@@ -110,6 +110,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `pilot-notes` | `[workflow.pilot_notes]` instruction files readable at the workspace base revision | `skipped` when no pilot notes are configured; `warning` when the base branch or revision cannot resolve, or a mapped file is unusable at that revision; `ok` otherwise. Commit a usable file at the named path or switch off the affected entry |
 | `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
+| `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor`. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
 | `browser-kit`, `browser-kit-libraries`, `browser-kit-node`, `browser-kit-backlog` | Host headless browser kit, Linux Chromium libraries, `node` on login-shell and scheduler PATH, and waiting `ui` backlog tasks | `info` when no kit is installed; `ok` when kit, libraries and `node` resolve; `warning` on kit/library/`node` issues or blocked `ui` tasks. Run `orbit config browser-kit install` ([details](#browser-kit-checks)). |
@@ -141,7 +142,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 
 `search-index` compares lexical index chunk and task counts against the local tasks `orbit search reindex` indexes. Replica bundles are included.
 
-An empty workspace with no index file yet reports `ok` with zero counts. Doctor never creates the index file. Opening a writable runtime can create an empty index before any task write, including `orbit task list` on an empty workspace. Matching counts prove coverage by count only.
+An empty workspace with no index file yet reports `ok` with zero counts. Doctor never creates the index file. The index is created on first use, such as a search, a task write or a plugin-broker run; `orbit task list` does not create it. Matching counts prove coverage by count only.
 
 ### `pull-protocol` and `pull-gates`
 
@@ -169,7 +170,7 @@ A bundle held mid-write by a live writer is not audited and is marked `audit inc
 Pre-ledger task registries behave as follows:
 
 - Schema version 5 with task action keys is readable, so the audit runs.
-- A missing registry warns and says any writable Orbit command creates it.
+- A missing registry never reaches this audit: doctor reports a single `runtime` error row. When task partitions remain, its message warns against `orbit task list`; otherwise its remediation names `orbit task list` to create the store.
 - An older ledger, version 5 without task action keys, or version 6 warns as an audit failure. Open it once from writable storage, then rerun `orbit doctor`.
 - A pre-ledger schema newer than version 6 is refused and names an upgrade without writing the registry.
 
@@ -563,6 +564,44 @@ orbit doctor
 
 `orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
 
+### Read the pass timing line
+
+Every `orbit clock tick` pass that ends by itself prints one line saying where its time went. Find it in `journalctl --user -u orbit-sweep.service` on Linux or `~/.orbit/logs/sweep.log` on macOS. The numbers below are invented:
+
+```text
+clock tick timing: 164.2s wall, 13.3s cpu, 0.4s lock wait, 71.0s lock records; 3 deferred; slowest workspace orbit 38.2s; slowest step auto_tasks in orbit 21.4s; steps wall/cpu: discovery 1.9/0.8, routines 9.8/3.1, auto_tasks 60.3/4.0, other 0.3/0.1
+```
+
+| Part | Meaning |
+|---|---|
+| `wall`, `cpu` | Elapsed time, and CPU time of the pass and the child processes it waited for. Detached runs are not counted. |
+| `lock wait` | Time the pass waited to acquire locks. |
+| `lock records` | Time spent creating and deleting the `<lock>.holder-*` files that shared holders keep beside a lock. |
+| `deferred` | Workspaces the five-minute deadline left work of for the next pass. |
+| `slowest workspace` | The workspace with the most time across all its steps, routines included. |
+| `slowest step` | The longest single step, naming its workspace when it ran for one. |
+| `steps wall/cpu` | Seconds per step, in pass order. Steps under 0.1 s are added up as `other`. |
+
+To find what a slow pass waited for, look for the step whose wall time is far above its CPU time. Lock wait and lock records count only the pass's own thread. A long workspace name is cut short in the line.
+
+| Step | What it covers |
+|---|---|
+| `setup` | Log rotation, the sweep lock, the scheduler store and the cadence |
+| `discovery`, `routine_collection` | Opening workspaces, then loading their routines |
+| `pull_settlements`, `external_merges`, `auto_landing` | Delivering pull settlements, settling merged pull requests, landing authorized ones |
+| `clock_env`, `provider_usage` | Loading `clock.env`, reading provider usage |
+| `notice_closure`, `mandate_expiry` | Closing fleet notices, ending resident mandates |
+| `landing_dispatch` | Dispatching owner landings |
+| `settle_fires`, `routines` | Settling open routine fires, evaluating and firing routines |
+| `auto_tasks` | The auto-task schedulers |
+| `upgrade_resume`, `drain_keeper`, `resident_keeper` | Resuming interrupted runs and the two keepers |
+| `forge_held_runs`, `parked_runs`, `blocked_recovery`, `review_evidence` | Resuming, waking and recovering runs and reviews |
+| `backlog_forecast`, `baseline_holds` | Submitting the due `backlog_forecast_pipeline` run and baseline-red re-checks |
+
+A pass that finds another pass holding the lock still prints the line. A table or plain pass that fails before it has a report also prints it, with `0 deferred`. With `--json`, `--format json` or `--format ndjson`, a pass that fails before it has a report prints no timing line: standard output stays empty and standard error carries the JSON error object. A pass that exits 1 with a report (no workspace loaded, or the deadline ran out) keeps the report on stdout, prints no JSON error object, and reports the workspaces it deferred. A pass that is killed, for example at the systemd ten-minute timeout, prints nothing.
+
+A successful `orbit clock tick --json` has the same values as `timing`, in milliseconds, and `elapsed_ms` on each routine row. A routine the pass reports without evaluating has `0`.
+
 ### What `clock-unit` statuses mean
 
 | `clock-unit` status | When `orbit doctor` reports it | Fix |
@@ -584,8 +623,8 @@ A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
 - **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
-- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. Scheduled passes never print it.
-- **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op.
+- **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. With `--json`, `--format json` or `--format ndjson` it prints only when the pass exits 0. A pass that fails before it has a report leaves stderr as its one JSON error object; a pass that exits 1 with a report does not (see the next bullet). Scheduled passes never print it.
+- **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op. In `--json`, `--format json` or `--format ndjson`, a pass that exits 1 for `sweep.no_workspace_loaded`, or because the deadline ran out, keeps its report on stdout and prints no JSON error object. Its stderr holds only plain-text lines (the `sweep.no_workspace_loaded` row or `load error` lines), as [RB-12](./RB-12-logging.md) and [RB-20](./RB-20-upgrades.md) describe.
 
 ### Fix an unhealthy clock on Linux (`systemd`)
 
@@ -607,11 +646,28 @@ On macOS, `launchd` keeps reporting a loaded agent long after its program breaks
 
 Run `orbit clock enable` to repair it. Debug tracing logs the health reason, and `enable` rewrites and reloads an unhealthy unit. A healthy loaded agent keeps running untouched, while `orbit clock pause` unloads without rewriting. Doctor's `clock-unit` also warns if `launchctl list com.orbit.sweep` is unloaded or `sweep.log` (and its newest rotated archive) is stale.
 
-Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records missed past-grace slots with `detail` `missed_run: skip` (in `orbit routine list --json` and `orbit routine show`). `routine-freshness` warns past 3× an enabled routine's interval.
+Downtime ticks are not replayed in bulk. `missed_run: catch_up_once` (used by seeded worktree GC) fires once after a gap. `skip` records each missed past-grace slot as a skipped fire ([why a slot was skipped](#why-a-routine-slot-was-skipped)). `routine-freshness` warns past 3× an enabled routine's interval.
 
 If an `overlap: forbid` routine stays `overlap_in_flight` after a restart, run `orbit clock tick --json` and inspect the named run. The tick releases the fire immediately only when the recorded owner process is conclusively gone; live or unprobeable owners stay protected until completion or routine timeout. Use `orbit doctor` and [RB-25](./RB-25-orphaned-and-stuck-runs.md) if the run is orphaned.
 
 The dashboard also serves `GET /api/routines`. `qa-sweep` and other auto-task files under `.orbit/auto_tasks/` run in-process during the host tick and mint due tasks. The tick creates no scheduler run and edits no docs, design records, learnings, frictions or comments.
+
+### Why a routine slot was skipped
+
+`orbit routine show <name>` and `orbit routine list --json` give a missed slot's `detail` as `missed_run: skip (<reason>)`. The reason comes from the passes that ran around the slot's time, not from the pass that wrote the row. A routine that comes back writes all its missed slots at once, so read the reason before counting rows as slow passes.
+
+| Reason | What happened | What to check |
+|---|---|---|
+| `routine off` | The routine was disabled in its file or paused on this host. | Who switched it: `orbit audit list --json` (below). |
+| `workspace not loaded` | Passes ran without loading the routine's workspace: it failed to open, was inactive or its checkout was missing. | `load error […]` lines in the pass output, and `orbit doctor` in that workspace. |
+| `no pass in time` | No pass started within two clock intervals of the slot: a long pass, a stopped clock, a host that was down, or ticks refused by an upgrade hold before a pass began. | The [pass timing line](#read-the-pass-timing-line), `orbit clock status` and `orbit doctor --check clock-unit`. |
+| `reason not known` | The history does not settle it. | See the causes below. |
+
+`reason not known` covers: a slot older than the history (from before the upgrade, or more than 90 days old); a routine or workspace whose state changed during a gap with no pass; passes that started in time but failed before evaluating routines; and a pass that started in time but did not fire for another cause, such as an unfinished earlier fire, an owed retry, an open breaker, a host-shutdown hold or an exhausted tick budget. Passes run with `--workspace` or `--dry-run` are not added to the history. A row that reads `missed_run: skip` with no reason was written by an older binary.
+
+A failed pass is one that started and then returned an error or died, for example on an unreadable workspace registry, host settings or scheduler store. It saw nothing, so it never explains a slot: the slot reads `reason not known`, unless the passes on both sides saw the routine off or its workspace not loaded. Look for the error in the pass output (`journalctl --user -u orbit-sweep.service` on Linux, `~/.orbit/logs/sweep.log` on macOS). Start times are kept in `~/.orbit/state/routine-pass-starts.json`. If the pass output reports `sweep.pass_starts_unreadable`, missed slots that would read `no pass in time` read `reason not known` until you remove that file.
+
+In the audit, a CLI pause or resume is a `routine` row whose `target_id` is the routine. An `enable` or `disable` is the same. A toggle through `orbit.routine.control` is a `tool` row whose `arguments_json` holds the action, routine name and requested `enabled` state. `role` says who acted.
 
 <a id="verification-and-escalation"></a>
 

@@ -1,6 +1,6 @@
 ---
 type: context
-summary: "What the worker sandboxes allow: shared Cargo caches on Linux and macOS, and pseudo-ttys on macOS."
+summary: "What the worker sandboxes allow: shared Cargo and compiler caches on Linux and macOS, and pseudo-ttys on macOS."
 reader: "an operator tuning what agent workers may touch inside their OS sandbox"
 question: "what can an agent worker touch inside its OS sandbox?"
 created_date: 2026-11-27
@@ -15,6 +15,7 @@ For the weekly host-health auto-task, see [Host-health configuration](29-host-he
 **On this page**
 
 - [Share Cargo caches between workers](#share-cargo-caches-between-workers)
+- [Share the host cache between workers](#share-the-host-cache-between-workers)
 - [Use pseudo-ttys on macOS](#use-pseudo-ttys-on-macos)
 - [Where the other questions went](#where-the-other-questions-went)
 
@@ -38,6 +39,23 @@ A sandbox profile is the set of paths a worker may read and write. The cache gra
 - `pure_compute` neither reads nor writes the workspace.
 
 On Linux, a cache path missing on the host is skipped, not created.
+
+## Share the host cache between workers
+
+Workers whose profile grants some write also share `~/.orbit/cache`, on both operating systems. Compiler caches use it. Inside such a worker:
+
+| Path | Access |
+|---|---|
+| `~/.orbit/cache` | Read-write |
+| `~/.orbit/cache/bin` | Read and execute, never write |
+| The rest of `~/.orbit` | Read-only or hidden |
+
+Treat everything a worker may write as the worker's:
+
+- Keep no program there that a build outside the sandbox starts. Install tools into `$CARGO_HOME/bin` or another place workers cannot write.
+- Do not let a build outside the sandbox reuse compiled output from there.
+
+Orbit creates `~/.orbit/cache/bin` before the worker starts. If `bin` is a link or a file, the worker gets no write access to `~/.orbit/cache` at all, and Orbit logs a warning.
 
 ## Use pseudo-ttys on macOS
 

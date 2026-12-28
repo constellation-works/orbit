@@ -2,7 +2,7 @@
 title: Granted Tools — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Accepted
 feature: granted-tools
@@ -23,7 +23,7 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 | Fact | Source |
 |---|---|
 | `agent_implement` denies the ten tools listed above, `on_denial: terminate` | [`agent_implement.yaml`](../../../crates/orbit-core/assets/activities/agent_implement.yaml) (`tool_disallow_list`) |
-| A requirement that the deny list covers fails implementer admission; non-implementers drop it with a note [ORB-15162] | [`activity_tools.rs`](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/activity_tools.rs) (`admit_required_tools`, `resolve_activity_tool_denials`), [`activity_tool_requirements.rs`](../../../crates/orbit-core/src/app/run/activity_tool_requirements.rs) (`drops_disallowed_requirements`) |
+| A requirement that the deny list covers fails implementer admission; non-implementers drop it with a note [ORB-15162] | [`activity_tools.rs`](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/activity_tools.rs) (`admit_required_tools`, `resolve_activity_tool_denials`), [`activity_tool_requirements.rs`](../../../crates/orbit-core/src/app/run/catalog/activity_tool_requirements.rs) (`drops_disallowed_requirements`) |
 | Requirements must be exact canonical names of registered, agent-facing, enabled tools; wildcards are refused | [`activity_tools.rs`](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/activity_tools.rs) |
 | Field-level operator authorization: `orbit.auto_task` action `update` carrying `expected_enabled`, and `orbit.auto_task` action `mint` carrying `acknowledge_unconditional`, additionally require the governed operation `orbit.routine.control` | [`tool_exec.rs`](../../../crates/orbit-runtime/src/host/exec/tool_exec.rs) (`authorize_registered_tool`), [`operation.rs`](../../../crates/orbit-common/src/governance/authorization/catalog/operation.rs) (`orbit.routine.control`, Operator-only) |
 | Every governed tool call passes one capability chokepoint; a session's capabilities, not its asserted mode, decide | [`tool_exec.rs`](../../../crates/orbit-runtime/src/host/exec/tool_exec.rs), [`authorization.rs`](../../../crates/orbit-runtime/src/host/authorization.rs) (`authorize_tool_operation`) |
@@ -66,6 +66,12 @@ operator authority, following the field-level authorization pattern of
   default it is a settings field and does not fork the body. The check is on
   the write call: the definition file itself is per-user checkout state, and
   a hand edit of it is not authority-checked.
+- **Act floor.** A council-approved `orbit` act runs with operator capability by
+  delegation, so the act floor (`ACT_PRESENT_FLOOR` in
+  [`floor.rs`](../../../crates/orbit-common/src/governance/floor.rs)) keeps any call
+  that carries `granted_tools` on `orbit.task.add`, `orbit.task.update`,
+  `orbit.auto_task.add` or `orbit.auto_task.update` with the operator, whatever the
+  `[acts]` table says. No council approval can set or clear a grant [ORB-38945].
 - **Change window.** An operator may change the grant freely while the
   task is pre-dispatch (no run, claim or worktree exists for it). Once an
   attempt is dispatched, the grant is frozen for that attempt: widening it
@@ -419,5 +425,6 @@ differently), and phase 5 is the only one that can change live state.
 - [ORB-18550] — phase 6: surfaces, runbook notes, and this doc to Accepted.
 - [ORB-18641] — the preserved-worktree refusal in the grant change window.
 - [ORB-22215] — added `orbit.run` action `show` to the `agent_implement` deny lists; it stays always operator-only through the default-mutating rule and the governed-row recheck.
+- [ORB-38945] — put `granted_tools` writes on the act floor, so a council-approved `orbit` act cannot set or clear a grant.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

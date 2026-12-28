@@ -95,10 +95,7 @@ impl<'a> Assessor<'a> {
     pub(super) fn new(runtime: &'a Run) -> Self {
         Self {
             runtime,
-            source: Source::new(
-                &runtime.base().paths().repo_root,
-                runtime.base().environment().delivery_environment(),
-            ),
+            source: Source::new(&runtime.base().paths().repo_root, runtime.base().env()),
             remaining: MAX_ASSESSMENTS,
         }
     }

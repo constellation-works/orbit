@@ -25,6 +25,7 @@ use super::steps::{
     RunRead, StepSource, run_header_text_with_lock_holders, step_record_payload, step_summary_table,
 };
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::render::detail_text;
 use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
@@ -40,17 +41,10 @@ pub struct RunShowArgs {
     pub step_id: Option<String>,
 
     /// Report stored run records as-is, skipping stale-run reconciliation
-    ///
-    /// Reconciliation finalizes an orphaned pending or running run as
-    /// interrupted, releases its task reservations, and settles with their
-    /// owner the pull claims an ended drain or leaf left.
     #[arg(long)]
     pub no_reconcile: bool,
 
     /// Also list the catalog layer of every job and activity reference
-    ///
-    /// By default only references that did not resolve to a shipped
-    /// definition are listed.
     #[arg(long)]
     pub verbose: bool,
 }
@@ -76,7 +70,9 @@ pub(crate) fn run_show_payload(
 ) -> CommandOut {
     let detail = match exec(
         core,
-        Command::show(run_id, step_id, read, |message| eprintln!("{message}")),
+        Command::show(run_id, step_id, read, |message| {
+            eprintln!("{}", detail_text(&message))
+        }),
     )?
     .value
     {

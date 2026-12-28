@@ -26,7 +26,9 @@ Task search ranks indexed title, description, acceptance criteria, plan, and
 execution summary chunks with SQLite FTS5 BM25. Query words need not be adjacent:
 `"scheduler retry"` ranks chunks containing both terms first. When fewer than
 `limit` full matches survive filtering, any-term matches fill the remaining
-slots, ordered by matched-term count in the best chunk, then BM25.
+slots, ordered by matched-term count in the best chunk, then BM25. This any-term
+pass accepts at most 32,000 words; a longer query that needs it is refused with
+an `invalid_input` error.
 
 These hits
 carry `matched_by: ["partial", "terms:1/2"]`, also shown in the CLI MATCH column.
@@ -133,4 +135,4 @@ orbit doctor
 Reindex replaces task chunks from the task store and reports task/chunk counts.
 The `search-index` doctor check reports indexed tasks versus stored tasks.
 Search requires no model download or separate process. The database keeps its
-legacy `semantic.db` filename; see the [upgrade runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-50-schema-migration-notes.md#lexical-search-migration) for migration details.
+legacy `semantic.db` filename; see the [upgrade runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-50-schema-migration-notes.md#lexical-search-what-the-upgrade-changes) for migration details.

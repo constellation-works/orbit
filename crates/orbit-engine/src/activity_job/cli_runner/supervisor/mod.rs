@@ -37,7 +37,7 @@
 //! discarded, and undelivered stdin is abandoned. Every worker is joined
 //! before supervision returns, and only then are the captures frozen. A
 //! supervision error drops the captures and returns a retryable
-//! [`super::spawn::SpawnError`].
+//! [`crate::sandbox_spawn::SpawnError`].
 
 mod capture;
 mod output;

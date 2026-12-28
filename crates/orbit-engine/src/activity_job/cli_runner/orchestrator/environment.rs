@@ -9,9 +9,9 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::activity_job::cli_runner::spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
 use crate::activity_job::dispatcher::DispatchError;
 use crate::context::HostEnvironment;
+use crate::sandbox_spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
 
 /// How to supply a worker credential, the remediation a refused Claude activity
 /// and a drain's submission both name [ORB-16663].

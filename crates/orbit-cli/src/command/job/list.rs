@@ -56,7 +56,7 @@ impl ExecuteCore for JobListArgs {
         ])
         .empty_message("no jobs matching the given filters");
         for (job, last_run) in &jobs_with_runs {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             let (target_type, target_id) = job_catalog_target_summary(job);
             table.add_row(vec![
                 Cell::new(&job.job_id),

@@ -44,6 +44,7 @@ Command audit rows:
 - Live in the configured SQLite audit database.
 - Are queryable, exportable, and prunable through `orbit audit`.
 - Are also pruned past `retention.audit_days` by `orbit gc audit --apply`, host-wide, in the same batches as the run audit.
+- Prunes keep rows whose call still has an open `prepared` step (for an effect, until the owner's finding is on the row) and the one row that a standing plugin load refusal began with; once a refusal has ended, its audit row goes under the usual retention and the refusal record goes once its end time is before the cutoff.
 - Should remain compact and should not embed transcript bodies.
 - Store schema v109 drops unused indexes on task IDs, trace IDs, actors, self-reported actors, and plugin names. SQLite can reuse the freed pages for later writes.
 - Past the audit cutoff, Health > Events, Incidents, Denials, `orbit audit` and the

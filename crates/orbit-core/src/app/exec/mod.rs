@@ -20,8 +20,8 @@ use audit::{AuditGuard, GlobalDashboardAudit};
 pub(in crate::app) use audit::StreamAudit;
 pub use audit::{
     AuditWriteFailure, CommandMeta, InvocationAuditScope, InvocationRow, audit_write_warning,
-    record_bootstrap_failure_audit, report_refused_invocation, take_owed_audit_warning,
-    take_tool_audit_recorded,
+    record_bootstrap_failure_audit, record_runtime_free_audit, report_refused_invocation,
+    take_owed_audit_warning, take_tool_audit_recorded,
 };
 pub(crate) use audit::{
     DashboardRow, SessionAudit, audit_role_label, begin_tool_invocation, mark_tool_audit_owed,

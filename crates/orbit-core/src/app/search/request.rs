@@ -87,23 +87,14 @@ impl SearchRequestProfile {
             ))
         }
     }
-
-    /// The HTTP adapter's lexical retired-parameter refusal, checked in
-    /// query-string order during decoding so error precedence is unchanged.
-    pub fn http_retired_parameter(self, key: &str) -> Option<String> {
-        match key {
-            "hybrid" | "semantic" => Some(format!("unknown search parameter `{key}`")),
-            _ => None,
-        }
-    }
 }
 
 /// A search request after surface-specific wire decoding, before policy.
 ///
 /// `limit` is the explicitly requested limit, or `None` when omitted; the
 /// profile decides what omission and zero mean. `path` is `Some` only on
-/// surfaces whose contract accepts it (HTTP); the tool spec rejects the
-/// retired field before this point.
+/// surfaces whose contract accepts it (HTTP); the tool spec refuses `path` as
+/// an unknown field before this point.
 #[derive(Debug, Clone, Default)]
 pub struct SearchRequest {
     pub query: Option<String>,

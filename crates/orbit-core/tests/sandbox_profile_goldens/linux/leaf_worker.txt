@@ -26,6 +26,7 @@ modify:
   <ROOT>/home/.gemini
   <ROOT>/home/.grok
   !<ROOT>/home/.orbit/state/recovery-authority/**
+  !<ROOT>/home/.orbit/cache/bin/**
 runtime write authority:
   <ROOT>/home/.orbit/cache
 bwrap:
@@ -59,6 +60,7 @@ bwrap:
   --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/resources
   --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp
   --ro-bind <ROOT>/home/.orbit/state/recovery-authority <ROOT>/home/.orbit/state/recovery-authority
+  --ro-bind <ROOT>/home/.orbit/cache/bin <ROOT>/home/.orbit/cache/bin
   --dir /tmp/orbit-workspace
   --bind-fd <fd> /tmp/orbit-workspace
   --dir /tmp/orbit-build

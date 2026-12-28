@@ -4,8 +4,8 @@
 
 use orbit_common::governance::attention::cursor;
 use orbit_types::tool::{
-    AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-    AttentionWorkspace,
+    ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionHost, AttentionItem,
+    AttentionKind, AttentionNext, AttentionSeverity, AttentionWorkspace,
 };
 use serde_json::{Value, json};
 
@@ -113,9 +113,11 @@ fn host_item(
     also: Vec<AttentionNext>,
 ) -> AttentionItem {
     let kind = AttentionKind::HostUnhealthy;
+    let (reason, reason_full) = attention_line_parts(&reason);
     let mut item = AttentionItem {
         id: cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
         kind,
+        awaits: Default::default(),
         severity,
         workspace: AttentionWorkspace::none(),
         host: host.clone(),
@@ -124,7 +126,8 @@ fn host_item(
         since: None,
         age_seconds: None,
         expires_at: None,
-        reason: attention_line(&reason),
+        reason,
+        reason_full,
         detail,
         next: AttentionNext {
             also,
@@ -133,6 +136,8 @@ fn host_item(
                 format!("orbit host show '{}'", host.name),
             )
         },
+        cause: None,
+        answers: Vec::new(),
         fingerprint: String::new(),
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!({"cause": cause}));
@@ -150,13 +155,33 @@ fn next_step(summary: &str, command: String) -> AttentionNext {
     }
 }
 
-/// One line of at most 240 characters, ending in `…` when cut.
-fn attention_line(source: &str) -> String {
-    let line = source.lines().next().unwrap_or_default().trim();
-    if line.chars().count() <= 240 {
+fn truncate_line_chars(line: &str, max_chars: usize) -> String {
+    if line.chars().count() <= max_chars {
         return line.to_string();
     }
-    let mut cut = line.chars().take(239).collect::<String>();
+    let mut cut = line
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect::<String>();
     cut.push('…');
     cut
+}
+
+/// One line of at most [`ATTENTION_REASON_MAX_CHARS`] characters, ending in `…` when cut.
+fn attention_line(source: &str) -> String {
+    let line = source.lines().next().unwrap_or_default().trim();
+    truncate_line_chars(line, ATTENTION_REASON_MAX_CHARS)
+}
+
+/// Short (`reason`) and optional bounded full (`reason_full`) forms of one line.
+fn attention_line_parts(source: &str) -> (String, Option<String>) {
+    let line = source.lines().next().unwrap_or_default().trim();
+    if line.chars().count() <= ATTENTION_REASON_MAX_CHARS {
+        (line.to_string(), None)
+    } else {
+        (
+            truncate_line_chars(line, ATTENTION_REASON_MAX_CHARS),
+            Some(truncate_line_chars(line, ATTENTION_REASON_FULL_MAX_CHARS)),
+        )
+    }
 }

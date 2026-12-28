@@ -15,15 +15,28 @@
 //! that emits the document does not repeat it. Progress follows spec §6.
 
 use orbit_common::OrbitError;
+use orbit_types::plugin::{escape_terminal_control, is_unsafe_terminal_char};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::io::Write;
 
+use crate::output::common::color;
 use crate::output::common::payload::{Block, CommandOutput, View};
 use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Project a command's output into the resolved mode and write it to stdout.
-pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> {
+///
+/// `ready` releases the advisories of a successful command. A payload that is
+/// already collected releases them before it is written; a stream only once it
+/// has opened its input or succeeded, so a stream that fails to start reports
+/// its error alone. It may be called more than once.
+pub fn emit(
+    output: CommandOutput,
+    sink: &OutputSink,
+    ready: &mut dyn FnMut(),
+) -> Result<(), OrbitError> {
     let CommandOutput::Payload(payload) = output else {
+        ready();
         return Ok(());
     };
     let (doc, records, view) = payload.into_parts();
@@ -34,8 +47,11 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
     // still selects machine-readable lines.
     if let View::Stream(stream) = view {
         let mut stdout = std::io::stdout().lock();
-        return stream(sink, &mut stdout);
+        stream(sink, &mut stdout, ready)?;
+        ready();
+        return Ok(());
     }
+    ready();
 
     match sink.mode() {
         // A list's trailing notices (a truncation count, say) belong on
@@ -48,7 +64,7 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
                 eprintln!("{notice}");
             }
             for notice in block_notices(&view, false) {
-                eprintln!("{notice}");
+                eprintln!("{}", detail_text(notice));
             }
             emit_json(&doc, sink.pretty_json())
         }
@@ -59,7 +75,7 @@ pub fn emit(output: CommandOutput, sink: &OutputSink) -> Result<(), OrbitError> 
             // A record stream replaces the document, so a notice that only
             // the document carried has to reach stderr instead.
             for notice in block_notices(&view, records.is_some()) {
-                eprintln!("{notice}");
+                eprintln!("{}", detail_text(notice));
             }
             emit_ndjson(&records.map_or(doc, Value::Array))
         }
@@ -79,6 +95,7 @@ fn table_notices(view: &View) -> Vec<&str> {
         .filter_map(|block| match block {
             Block::Table(table) => Some(table.trailing_notices()),
             Block::Text(_)
+            | Block::Content(_)
             | Block::Prose(_)
             | Block::Notice(_)
             | Block::TerminalNotice(_)
@@ -104,6 +121,7 @@ fn block_notices(view: &View, document_dropped: bool) -> Vec<&str> {
             Block::Notice(text) => Some(text.as_str()),
             Block::TerminalNotice(text) if document_dropped => Some(text.as_str()),
             Block::Text(_)
+            | Block::Content(_)
             | Block::Prose(_)
             | Block::Table(_)
             | Block::TerminalNotice(_)
@@ -157,10 +175,12 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
             let mut truncated = false;
             for block in blocks {
                 match block {
-                    Block::Text(text) => println!("{text}"),
-                    Block::Prose(text) => println!("{}", sink.wrap_prose(&text)),
+                    Block::Text(text) => println!("{}", detail_text(&text)),
+                    Block::Content(text) if sink.is_tty() => println!("{}", detail_text(&text)),
+                    Block::Content(text) => println!("{text}"),
+                    Block::Prose(text) => println!("{}", sink.wrap_prose(&detail_text(&text))),
                     Block::Notice(text) | Block::TerminalNotice(text) => {
-                        eprintln!("{}", sink.wrap_prose(&text));
+                        eprintln!("{}", sink.wrap_prose(&detail_text(&text)));
                     }
                     Block::Table(table) => truncated |= table.emit(sink),
                     Block::Custom(render) => render(sink),
@@ -189,6 +209,60 @@ fn emit_human(doc: Value, view: View, sink: &OutputSink) -> Result<(), OrbitErro
         // Handled before mode dispatch; a stream is mode-independent.
         View::Stream(_) => Ok(()),
     }
+}
+
+/// Write the one line a failed command still owes a human reader on stdout,
+/// having no payload to render. A machine mode owes none: its stdout carries
+/// only a payload, and the failure is one JSON object on stderr (spec §5, §7).
+/// A closed stdout is ignored, so the command's own error stands.
+pub fn emit_failure_line(line: &str, mode: OutputMode) {
+    match mode {
+        OutputMode::Table | OutputMode::Plain => {
+            let _ = writeln!(std::io::stdout(), "{}", detail_text(line));
+        }
+        OutputMode::Json | OutputMode::Ndjson => {}
+    }
+}
+
+/// Escape terminal control and formatting characters in `value` while
+/// preserving explicit `\n` line breaks.
+pub(crate) fn escape_multiline_control(value: &str) -> Cow<'_, str> {
+    if !value
+        .chars()
+        .any(|ch| ch != '\n' && is_unsafe_terminal_char(ch))
+    {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(
+        value
+            .split('\n')
+            .map(escape_terminal_control)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Text of a human view as it is written: stored text shows as
+/// [`escape_detail_value`] has it, and the styling Orbit applied itself (see
+/// [`color::style_mark`]) is restored.
+pub(crate) fn detail_text(value: &str) -> String {
+    escape_detail_value(value).replace(color::style_mark(), "\x1b")
+}
+
+/// Control and formatting characters show as their escapes; line breaks and
+/// tabs stay. A CRLF counts as a line break. The styling helpers apply this to
+/// a value before they style it, so that only Orbit's own codes are marked.
+pub(crate) fn escape_detail_value(value: &str) -> String {
+    let value = value.replace("\r\n", "\n");
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch != '\n' && ch != '\t' && is_unsafe_terminal_char(ch) {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
 }
 
 /// A failed write to stdout, other than the broken pipe `output::common::pipe`

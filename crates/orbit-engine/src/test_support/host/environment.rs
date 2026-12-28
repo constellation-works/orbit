@@ -98,10 +98,6 @@ macro_rules! __orbit_test_host_environment {
                 Ok(None)
             }
 
-            fn agent_provider_config(&self) -> std::collections::HashMap<String, String> {
-                std::collections::HashMap::new()
-            }
-
             fn agent_subprocess_environment(
                 &self,
                 required_env_vars: &[&str],
@@ -145,13 +141,6 @@ macro_rules! __orbit_test_host_environment {
                 Ok(())
             }
 
-            fn record_event(
-                &self,
-                _event: fixture::orbit_types::record::OrbitEvent,
-            ) -> Result<(), fixture::OrbitError> {
-                Ok(())
-            }
-
             fn list_job_runs_for_gc(
                 &self,
             ) -> Result<
@@ -189,25 +178,6 @@ macro_rules! __orbit_test_host_environment {
             ) -> Result<Option<$crate::ScratchGcReport>, fixture::OrbitError>
             {
                 Ok(None)
-            }
-
-            fn cancel_job_run(
-                &self,
-                run_id: &str,
-            ) -> Result<(), fixture::OrbitError> {
-                Err(fixture::OrbitError::Execution(format!(
-                    "cancel_job_run is not implemented for run '{run_id}'"
-                )))
-            }
-
-            fn invocation_records(
-                &self,
-                _query: fixture::orbit_store::contract::InvocationQuery,
-            ) -> Result<
-                Vec<fixture::orbit_store::contract::InvocationRecord>,
-                fixture::OrbitError,
-            > {
-                Ok(Vec::new())
             }
 
             fn record_provider_limit(
@@ -265,14 +235,6 @@ macro_rules! __orbit_test_host_environment {
                     operation,
                     &input,
                 )
-            }
-
-            fn resolved_agent_model_pair(
-                &self,
-                agent_cli: &str,
-            ) -> Option<fixture::orbit_types::identity::AgentModelPair> {
-                let _ = agent_cli;
-                None
             }
         }
     };

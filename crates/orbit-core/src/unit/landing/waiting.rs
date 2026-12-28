@@ -15,12 +15,17 @@ use crate::runtime::Run;
 // alternating stop reasons replenish the automatic budget for this handoff.
 const MAX_AUTOMATIC_LANDING_ATTEMPTS: u32 = 4;
 
+/// Whether the sweep opens no successor to landing attempt number `attempt`.
+pub(super) fn automatic_retries_spent(attempt: u32) -> bool {
+    attempt >= MAX_AUTOMATIC_LANDING_ATTEMPTS
+}
+
 pub(super) fn retry_waiting_landing(
     rt: &Run,
     attempt: &LandingAttempt,
     now: DateTime<Utc>,
 ) -> Result<Option<LandingDispatch>, OrbitError> {
-    if attempt.attempt >= MAX_AUTOMATIC_LANDING_ATTEMPTS
+    if automatic_retries_spent(attempt.attempt)
         || attempt.attempt == 0
         || now.signed_duration_since(attempt.updated_at).num_seconds()
             < 60 * (1_i64 << (attempt.attempt - 1))

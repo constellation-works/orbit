@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::path::is_executable_file;
+use orbit_common::process::Launch;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -25,6 +26,14 @@ pub struct MacosSandboxSpawnRequest<'a> {
 /// a profile file before this launch or a later retry. No profile is stored on disk.
 pub fn spawn_under_macos_sandbox(
     request: MacosSandboxSpawnRequest<'_>,
+) -> Result<Child, OrbitError> {
+    launch_under_macos_sandbox(request, Launch::plain())
+}
+
+/// As [`spawn_under_macos_sandbox`], started through `launch`.
+pub fn launch_under_macos_sandbox(
+    request: MacosSandboxSpawnRequest<'_>,
+    launch: Launch<'_>,
 ) -> Result<Child, OrbitError> {
     let MacosSandboxSpawnRequest {
         profile_text,
@@ -68,7 +77,7 @@ pub fn spawn_under_macos_sandbox(
     }
     crate::process::attach_inherited_fds(&mut command, inherited_fds);
 
-    let child = command.spawn().map_err(|err| {
+    let child = launch.spawn(command).map_err(|err| {
         OrbitError::Execution(format!(
             "failed to spawn trusted sandbox-exec `{}` around `{program}`: {err}",
             sandbox_exec_path.display()

@@ -175,28 +175,20 @@ impl Releases {
             CheckError::Rejected(format!("Orbit {version}'s desktop checksums are not UTF-8"))
         })?;
         let digest_of = |asset: &str| {
-            trust::checksum_for(&manifest, asset).ok_or_else(|| {
-                CheckError::Unavailable(format!(
-                    "Orbit {version}'s desktop checksums don't list {asset}"
-                ))
-            })
+            trust::checksum_for(&manifest, asset)
+                .map_err(|error| {
+                    CheckError::Rejected(format!("Orbit {version}'s desktop checksums: {error}"))
+                })?
+                .ok_or_else(|| {
+                    CheckError::Unavailable(format!(
+                        "Orbit {version}'s desktop checksums don't list {asset}"
+                    ))
+                })
         };
         let version_digest = digest_of(VERSION_FILE)?;
         let sha256 = digest_of(bundle)?;
         let version_file = fetch(VERSION_FILE, MAX_VERSION_BYTES)?;
-        if trust::sha256_hex(&version_file) != version_digest {
-            return Err(CheckError::Rejected(format!(
-                "Orbit {version}'s {VERSION_FILE} doesn't match its signed checksum"
-            )));
-        }
-        let signed_version = std::str::from_utf8(&version_file)
-            .ok()
-            .and_then(Version::parse);
-        if signed_version != Some(version) {
-            return Err(CheckError::Rejected(format!(
-                "release v{version} carries the desktop assets of another version"
-            )));
-        }
+        confirm_version(version, &version_file, &version_digest).map_err(CheckError::Rejected)?;
         Ok(Some(Verified {
             version,
             bundle: bundle.to_string(),
@@ -289,6 +281,28 @@ pub(crate) fn newest_update(releases: &Value, current: Version, bundle: &str) ->
         })
         .filter(|version| *version > current)
         .max()
+}
+
+/// Require the signed version file to name `version`.
+pub(crate) fn confirm_version(
+    version: Version,
+    version_file: &[u8],
+    signed_digest: &str,
+) -> Result<(), String> {
+    if trust::sha256_hex(version_file) != signed_digest {
+        return Err(format!(
+            "Orbit {version}'s {VERSION_FILE} doesn't match its signed checksum"
+        ));
+    }
+    let signed_version = std::str::from_utf8(version_file)
+        .ok()
+        .and_then(Version::parse);
+    if signed_version != Some(version) {
+        return Err(format!(
+            "release v{version} carries the desktop assets of another version"
+        ));
+    }
+    Ok(())
 }
 
 /// Download URL of a release asset. The tag comes from a parsed version, so

@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use super::template;
 use crate::context::{RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::delivery::body::{BodyInputs, MISSING_SECTION_NOTE};
-use crate::executor::automation::vcs::handoff::HandoffContext;
 
 const MAX_ADDITIONS_BYTES: usize = 16 * 1024;
 

@@ -5,8 +5,8 @@ use orbit_common::OrbitError;
 use orbit_types::task::{GuardOutcome, LightDeliveryDecision, ReviewSkipProfile};
 use std::path::Path;
 
+use super::candidate::light_delivery::{self, TaggedTasks};
 use super::git::{git_run_bytes, in_detached_worktree, scratch_checkout_path};
-use super::light_delivery::{self, TaggedTasks};
 use super::review::light_delivery::{Evaluation, LightDelivery};
 use super::validation::{Command, ScratchHostTarget, lease_scratch_host_target};
 use crate::context::{HostEnvironment, RunLifecycle};

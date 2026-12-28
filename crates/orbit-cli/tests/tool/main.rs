@@ -20,6 +20,9 @@ mod bound_server;
 mod child_guard;
 mod claimed_recovery_launch_sandbox;
 mod claimed_review_bridge_sandbox;
+#[cfg(target_os = "linux")]
+#[path = "../support/confined_answer.rs"]
+mod confined_answer;
 mod decision_channel_sandbox;
 #[path = "../support/fixture_crew.rs"]
 mod fixture_crew;
@@ -34,6 +37,7 @@ mod isolated_cli_fixture;
 mod isolated_test;
 mod plugin_broker_sandbox;
 mod plugin_child_cli_surface;
+mod plugin_cli_fixture;
 mod plugin_cli_group;
 mod plugin_friction_sandbox;
 mod plugin_hook_workspace_probe;

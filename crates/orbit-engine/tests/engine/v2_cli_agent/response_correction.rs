@@ -30,6 +30,9 @@ const DECLARED_FAILED: &str = r#"{"schemaVersion":1,"status":"failed","result":{
 
 const MISSING: &str = "stdout does not contain an Orbit response envelope";
 
+const MALFORMED_ENVELOPE: &str =
+    r#"{"schemaVersion":1,"status":"success","result":{"summary":"the answer"},"error":null"#;
+
 const PROSE: &str = "The retry budget lives in the supervisor.";
 
 // [ORB-22663] This terminal is a provider-owned formatting failure, not an
@@ -806,6 +809,190 @@ fn a_prose_ending_that_outlives_the_budget_stays_a_timeout() {
             .contains("wall-clock timeout")
     );
     assert!(outcome.output.get("response_correction").is_none());
+}
+
+fn malformed_wrapper() -> String {
+    reply(
+        &json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": MALFORMED_ENVELOPE,
+        })
+        .to_string(),
+    )
+}
+
+#[test]
+fn a_malformed_envelope_without_a_policy_fails_with_json_error_detail() {
+    let wrapped_expected = format!(
+        "{MISSING}: malformed JSON response envelope (EOF while parsing an object at line 1 column {})",
+        MALFORMED_ENVELOPE.len()
+    );
+    // `echo` appends a trailing newline, placing EOF at line 2 column 0.
+    let plain_expected = format!(
+        "{MISSING}: malformed JSON response envelope (EOF while parsing an object at line 2 column 0)"
+    );
+    for (case, first, expected) in [
+        (
+            "plain malformed envelope",
+            reply(MALFORMED_ENVELOPE),
+            plain_expected.as_str(),
+        ),
+        (
+            "wrapped malformed envelope",
+            malformed_wrapper(),
+            wrapped_expected.as_str(),
+        ),
+    ] {
+        let fixture = Fixture::new(&first, &reply(VALID));
+        let outcome = fixture.dispatch(None, 30).outcome;
+
+        assert!(!outcome.success, "{case}");
+        assert_eq!(fixture.invocations(), 1, "{case}: no correction is started");
+        assert!(
+            outcome.output.get("response_correction").is_none(),
+            "{case}"
+        );
+        let message = outcome.message.as_deref().unwrap();
+        assert!(message.contains(expected), "{case}: {message}");
+        assert!(!message.contains("correction"), "{case}: {message}");
+    }
+}
+
+#[test]
+fn a_malformed_envelope_gets_one_bounded_missing_envelope_correction() {
+    let wrapped_expected = format!(
+        "{MISSING}: malformed JSON response envelope (EOF while parsing an object at line 1 column {})",
+        MALFORMED_ENVELOPE.len()
+    );
+    let plain_expected = format!(
+        "{MISSING}: malformed JSON response envelope (EOF while parsing an object at line 2 column 0)"
+    );
+    let later = reply(
+        &json!({
+            "schemaVersion": 1,
+            "status": "success",
+            "result": {"summary": "corrected"},
+            "error": null,
+        })
+        .to_string(),
+    );
+    for (case, first, expected) in [
+        (
+            "plain malformed envelope",
+            reply(MALFORMED_ENVELOPE),
+            plain_expected.as_str(),
+        ),
+        (
+            "wrapped malformed envelope",
+            malformed_wrapper(),
+            wrapped_expected.as_str(),
+        ),
+    ] {
+        let fixture = Fixture::new(&first, &later);
+        let outcome = fixture.dispatch(admitted(1), 30).outcome;
+
+        assert!(outcome.success, "{case}: {:?}", outcome.message);
+        assert_eq!(fixture.invocations(), 2, "{case}: exactly one correction");
+        assert_eq!(outcome.output["summary"], "corrected", "{case}");
+        assert_eq!(outcome.output["response_envelope_valid"], true, "{case}");
+
+        let record = &outcome.output["response_correction"];
+        assert_eq!(record["rounds"], 1, "{case}");
+        assert!(
+            record["original_error"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{case}: {record}"
+        );
+
+        let second = fixture.envelope(2);
+        let correction = &second["input"]["response_correction"];
+        assert_eq!(correction["rejection"], "missing_envelope", "{case}");
+        assert_eq!(correction["rejected_reply"], MALFORMED_ENVELOPE, "{case}");
+        assert_eq!(correction["rejected_reply_truncated"], false, "{case}");
+        assert!(
+            correction["parser_error"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{case}: {correction}"
+        );
+    }
+}
+
+#[test]
+fn an_error_quoting_the_malformed_envelope_diagnostic_does_not_qualify_for_correction() {
+    let quoted = format!(
+        "agent protocol violation: {MISSING}: malformed JSON response envelope (EOF while parsing an object at line 1 column {})",
+        MALFORMED_ENVELOPE.len()
+    );
+    let cases = [
+        (
+            "failed reply quoting malformed diagnostic in error.message",
+            reply(
+                &json!({
+                    "schemaVersion": 1,
+                    "status": "failed",
+                    "result": {},
+                    "error": {"code": "x", "message": quoted},
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "success reply with non-object result quoting malformed diagnostic",
+            reply(
+                &json!({
+                    "schemaVersion": 1,
+                    "status": "success",
+                    "result": quoted,
+                    "error": null,
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "success reply with malformed error quoting malformed diagnostic",
+            reply(
+                &json!({
+                    "schemaVersion": 1,
+                    "status": "success",
+                    "result": {},
+                    "error": {"code": 7, "message": quoted},
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "abnormal provider ending quoting malformed diagnostic in result",
+            reply(
+                &json!({
+                    "type": "result",
+                    "subtype": "error_max_turns",
+                    "is_error": false,
+                    "terminal_reason": "max_turns",
+                    "result": quoted,
+                })
+                .to_string(),
+            ),
+        ),
+    ];
+    for (case, first) in cases {
+        let fixture = Fixture::new(&first, &reply(VALID));
+        let outcome = fixture.dispatch(admitted(3), 30).outcome;
+
+        assert!(!outcome.success, "{case}: stays failed");
+        assert_eq!(fixture.invocations(), 1, "{case}: no correction");
+        assert!(
+            outcome.output.get("response_correction").is_none(),
+            "{case}: nothing was requested"
+        );
+        let message = outcome.message.as_deref().unwrap();
+        assert!(!message.contains("correction"), "{case}: {message}");
+    }
 }
 
 #[test]

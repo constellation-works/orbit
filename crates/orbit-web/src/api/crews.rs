@@ -10,9 +10,14 @@ use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 pub(super) async fn list_crews(Ws(runtime): Ws) -> Response {
-    match run_read(&runtime, RunCommand::crew_registry()) {
-        Ok(registry) => Json(registry).into_response(),
-        Err(error) => super::helpers::server_error(error),
+    match super::blocking_join("crew registry", move || {
+        run_read(&runtime, RunCommand::crew_registry())
+    })
+    .await
+    {
+        Ok(Ok(registry)) => Json(registry).into_response(),
+        Ok(Err(error)) => super::helpers::server_error(error),
+        Err(response) => *response,
     }
 }
 

@@ -30,6 +30,16 @@ impl TaskPrForge for GhTaskPrForge {
         bubblewrap_coverage::read(&self.env, repo_root, number, head, final_pass)
     }
 
+    fn base_ci_runs(
+        &self,
+        repo_root: &Path,
+        merge_commit: &str,
+        landing_branch: &str,
+    ) -> Result<Option<Vec<BaseCiRun>>, OrbitError> {
+        merged_check::history::read_base_ci_runs(&self.env, repo_root, merge_commit, landing_branch)
+            .map(Some)
+    }
+
     fn review_delivery(
         &self,
         repo_root: &Path,
@@ -42,6 +52,10 @@ impl TaskPrForge for GhTaskPrForge {
 
     fn cached_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
         self.review_deliveries.cached(repo_root, number)
+    }
+
+    fn fresh_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+        self.review_deliveries.fresh(repo_root, number)
     }
 
     fn base_branch_checks(

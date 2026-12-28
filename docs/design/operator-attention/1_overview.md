@@ -1,8 +1,9 @@
 ---
 title: Operator Attention — Overview
+id: DS-58
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-12
+updated_date: 2026-12-23
 last_validated: 2026-12-05
 status: Draft
 stage: shipped

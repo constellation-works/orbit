@@ -377,7 +377,7 @@ cases:
     rule: Tag-triggered native CodeQL validation routes to Linux.
     tree:
       AGENTS.md: |
-        Tasks tagged security require a complete local Rust CodeQL run.
+        Tasks tagged `security` require a complete local Rust CodeQL run.
         Only Linux can extract every module for Rust CodeQL.
     task:
       title: Improve authentication rejection handling
@@ -438,7 +438,7 @@ cases:
     rule: Explicit owner replay of a native repository gate does not route the leaf.
     tree:
       AGENTS.md: |
-        Tasks tagged security require a complete local Rust CodeQL run.
+        Tasks tagged `security` require a complete local Rust CodeQL run.
         Only Linux can extract every module for Rust CodeQL.
         The owner runs this gate after handoff. The leaf records it as not_run.
     task:
@@ -651,6 +651,16 @@ cases:
       title: Update the conflict diagnostic
       description: Edit the diagnostic in src/lib.rs. First rebase this task checkout onto the base branch.
       acceptance_criteria: ["Run git rebase in the task checkout before changing the diagnostic."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-40579:
+    rule: Hold a criterion that changes an auto-task definition, even when it names no tool.
+    task:
+      title: Align the label audit with the current label
+      description: src/lib.rs and the prompt of the recurring label-audit auto-task describe the label differently. The auto-task is defined in this workspace's Orbit settings, not in the repository.
+      acceptance_criteria: ["The prompt of the label-audit auto-task names the label that src/lib.rs returns."]
     expect:
       holds: true
       contains: {utility_warnings: [{holds_promotion: true}]}

@@ -1,8 +1,9 @@
 ---
 title: Project Learnings — Overview
+id: DS-06
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-12-23
 status: Deprecated
 feature: project-learnings
 doc_role: overview

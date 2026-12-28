@@ -1,6 +1,8 @@
 //! Row and parameter types for the host-local routine scheduler state.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Lifecycle of one fire attempt. `Intent` and `Dispatched` are the
 /// non-terminal states returned by `snapshot.routine().unresolved_fires()`;
@@ -133,6 +135,27 @@ pub struct RoutinePauseRecord {
     pub paused_at: String,
     /// Who paused it (actor label), when recorded.
     pub actor: Option<String>,
+}
+
+/// What a scheduler pass saw that can explain a slot no pass fired.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoutinePassView {
+    /// Cron routines disabled in their definition or paused on this host.
+    pub off_routines: BTreeSet<String>,
+    /// Registered workspaces the pass did not load.
+    pub unloaded_workspaces: BTreeSet<String>,
+}
+
+/// Consecutive passes that saw the same view, none further apart than the
+/// natural-slot grace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutinePassSpan {
+    /// When the first of these passes started.
+    pub first_at: DateTime<Utc>,
+    /// When the last of them started.
+    pub last_at: DateTime<Utc>,
+    /// What each of them saw.
+    pub view: RoutinePassView,
 }
 
 /// Whether a routine's circuit breaker lets the sweep fire it.

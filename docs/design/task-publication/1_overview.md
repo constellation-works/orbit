@@ -1,8 +1,9 @@
 ---
 title: Task Publication — Overview
+id: DS-22
 owner: codex
 created_date: 2026-08-29
-updated_date: 2026-12-12
+updated_date: 2026-12-23
 last_validated: 2026-12-12
 status: Accepted
 stage: shipped

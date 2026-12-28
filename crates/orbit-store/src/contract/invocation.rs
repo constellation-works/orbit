@@ -245,6 +245,13 @@ pub struct AgentExecutionBackfill {
     pub recorded_at: DateTime<Utc>,
 }
 
+/// A workspace's model-attributed invocations, and how many record no model.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InvocationSamples {
+    pub attributed: Vec<InvocationSample>,
+    pub no_model: u64,
+}
+
 /// One model-attributed invocation row returned for activity-metrics bucketing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvocationSample {

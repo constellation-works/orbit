@@ -69,7 +69,7 @@ const RECONCILE_CLI_ACTIONS: &[CliAction] = &[
                 "request_key",
                 ParamType::String,
                 flag_named("request", "REQUEST"),
-                "Operator-chosen request key; resubmitting it replays the same reconciliation",
+                "Request key you choose; resubmitting it replays the reconciliation",
             )),
         ],
     },
@@ -109,7 +109,7 @@ const RECONCILE_CLI_ACTIONS: &[CliAction] = &[
                 "remediation_commit",
                 ParamType::String,
                 flag_named("remediation", "REMEDIATION"),
-                "Commit on the landing branch, landed on top of the delivery's merge or squash commit, that remediates the failure",
+                "Landing-branch commit after the delivery that fixes the failure",
             )),
             required(cli_only(
                 "reason",
@@ -276,10 +276,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             ParamType::Switch,
             "Operator only: discard stopped candidate/PRs (any open task) and implement fresh.",
             CliArgKind::flag("discard-candidate"),
-            concat!(
-                "Operator only: discard a stopped candidate and rerun from scratch\n\n",
-                "Applies to any open task (or a blocked task) and closes undelivered PRs"
-            ),
+            "Operator only: discard a stopped candidate and rerun from scratch",
         ),
     ]],
     at_least_one_of: &[],
@@ -710,7 +707,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
             ParamType::Enum(&[EnumValue::plain("stopped"), EnumValue::plain("dispatched")]),
             "stopped, or dispatched with unresolved intent.",
             flag_named("state", "STATE"),
-            "Expected latest state: stopped or dispatched with uncertain intent",
+            "Expected latest state of the handoff",
         )),
         required(free_text(both(
             "reason",

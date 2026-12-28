@@ -7,6 +7,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::governance::attention::cursor;
 use orbit_types::task::{
     TaskHistoryEntry, TaskReferenceIndex, TaskStatus, task_dependencies_ready_with_index,
+    unmet_task_dependencies_with_index,
 };
 use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::{Value, json};
@@ -45,6 +46,14 @@ impl DependencyReadiness {
     /// Whether every dependency of `task` is ready, as admission reads it.
     pub(super) fn ready(&self, task: &orbit_types::task::Task) -> bool {
         task_dependencies_ready_with_index(task, &self.status_by_id, &self.reference_index)
+    }
+
+    /// The dependencies of `task` that are not ready, by id.
+    pub(super) fn unmet(&self, task: &orbit_types::task::Task) -> Vec<String> {
+        unmet_task_dependencies_with_index(task, &self.status_by_id, &self.reference_index)
+            .into_iter()
+            .map(|dependency| dependency.id)
+            .collect()
     }
 }
 
@@ -156,7 +165,7 @@ fn held_ready_next(subject: &Subject<'_>, recorded: bool) -> AttentionNext {
                 "orbit --workspace '{workspace}' task update {id} \
                  --hold-reason '<reason>' --hold-until '<until>'"
             ),
-            needs: vec!["reason".into(), "until".into()],
+            needs: vec!["hold.reason".into(), "hold.until".into()],
             also: Vec::new(),
         });
     }

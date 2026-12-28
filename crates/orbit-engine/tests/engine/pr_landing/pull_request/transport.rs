@@ -42,6 +42,11 @@ const REQUIRED_READ: &str = "isRequired(pullRequestNumber";
 
 const MERGE_WRITE: &str = "pulls/42/merge";
 
+/// The first provider call of the verdict's required-check policy read.
+const POLICY_READ: &str = "rules/branches/agent-main";
+
+const REST_RATE_LIMIT: &str = "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)";
+
 const INTENT: &str = "accepted-fixture:42";
 
 /// The intent id of the second merge request after one base-modified refusal.
@@ -325,6 +330,253 @@ fn owner_landing_re_polls_a_blocked_merge_state_after_required_checks_pass() {
                 assert!(
                     evidence.contains("required reviews or checks are not satisfied"),
                     "{evidence}"
+                );
+            });
+        },
+    );
+}
+
+/// The verdict on a mergeable head reads the base's required-check policy. A
+/// read lost to the network or to quota says nothing about the candidate: it
+/// merges nothing and holds on the gate the owner sweep re-observes. A
+/// permission or not-found answer stops without that gate.
+#[test]
+fn a_lost_verdict_policy_read_holds_for_the_owner_sweep_and_a_refused_one_does_not() {
+    isolated(
+        "landing_transport::a_lost_verdict_policy_read_holds_for_the_owner_sweep_and_a_refused_one_does_not",
+        |sandbox| {
+            let gate_of = |host: &AcceptedLanding| {
+                let evidence = host
+                    .updates
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .evidence
+                    .clone();
+                let LandingStopEvidence::OwnerRefusal(refusal) =
+                    LandingStopEvidence::parse(&evidence)
+                else {
+                    panic!("the stop records an owner landing refusal: {evidence}");
+                };
+                assert!(evidence.contains("required-check policy"), "{evidence}");
+                refusal.waiting_gate
+            };
+            let cleared = |host: &AcceptedLanding| {
+                orbit_engine::test_support::with_vcs_retry_wait(
+                    |_| {},
+                    || {
+                        orbit_engine::landing_wait_gate_cleared(
+                            host,
+                            &host.context,
+                            LandingWaitGate::ForgeObservationUnavailable,
+                        )
+                    },
+                )
+                .unwrap()
+            };
+
+            for (fault, backoffs) in [(TLS, &[20, 60][..]), (REST_RATE_LIMIT, &[][..])] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, POLICY_READ, fault, true);
+
+                    let (outcome, waits) = land(&host);
+
+                    let error = outcome.expect_err("an unread policy does not land");
+                    assert!(
+                        matches!(
+                            error,
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                ..
+                            }
+                        ),
+                        "{fault}: {error}"
+                    );
+                    assert_eq!(waits, backoffs, "{fault}");
+                    assert_eq!(calls(&fx, POLICY_READ), backoffs.len() + 1, "{fault}");
+                    assert!(mutations(&fx).is_empty(), "{fault}: no merge");
+                    assert_eq!(
+                        steps(&host),
+                        [HandoffLandingStep::Stop { repairable: false }]
+                    );
+                    assert_eq!(
+                        gate_of(&host),
+                        Some(LandingWaitGate::ForgeObservationUnavailable)
+                    );
+                    assert!(!cleared(&host), "{fault}: the policy is still unread");
+
+                    fs::remove_file(fx.forge.join("fault-match")).unwrap();
+                    assert!(cleared(&host), "{fault}: the sweep wakes the landing");
+                    host.updates.lock().unwrap().clear();
+
+                    let (outcome, _) = land(&host);
+
+                    assert_eq!(outcome.expect("the read recovered")["phase"], "landed");
+                    assert_eq!(mutations(&fx), "merge\n");
+                });
+            }
+
+            for refusal in [
+                "gh: Not Found (HTTP 404)",
+                "gh: Resource not accessible by integration (HTTP 403)",
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = faulty_landing(row, POLICY_READ, refusal, true);
+
+                    let (outcome, waits) = land(&host);
+
+                    outcome.expect_err("a refused policy read stops the landing");
+                    assert!(waits.is_empty(), "{refusal}: {waits:?}");
+                    assert_eq!(calls(&fx, POLICY_READ), 1, "{refusal}");
+                    assert!(mutations(&fx).is_empty(), "{refusal}: no merge");
+                    assert_eq!(
+                        steps(&host),
+                        [HandoffLandingStep::Stop { repairable: false }]
+                    );
+                    assert_eq!(gate_of(&host), None, "{refusal}: the sweep leaves it");
+                });
+            }
+        },
+    );
+}
+
+/// After an answered branch update, a status, required-check, policy or
+/// merge-method read lost to transport holds immediately behind the typed
+/// waiting gate without retrying the pass, sending a merge or repeating the
+/// update, and the owner sweep resumes and lands it. When the branch update's
+/// own request failed with an unknown outcome, the existing un-gated stop
+/// applies instead.
+#[test]
+fn a_verdict_read_lost_after_a_branch_update_holds_only_when_the_update_was_answered() {
+    isolated(
+        "landing_transport::a_verdict_read_lost_after_a_branch_update_holds_only_when_the_update_was_answered",
+        |sandbox| {
+            let cleared = |host: &AcceptedLanding| {
+                orbit_engine::test_support::with_vcs_retry_wait(
+                    |_| {},
+                    || {
+                        orbit_engine::landing_wait_gate_cleared(
+                            host,
+                            &host.context,
+                            LandingWaitGate::ForgeObservationUnavailable,
+                        )
+                    },
+                )
+                .unwrap()
+            };
+
+            for (label, matched, nth) in [
+                ("refresh_status", STATUS_READ, "2"),
+                ("poll_status", STATUS_READ, "3"),
+                ("required_checks", REQUIRED_READ, "2"),
+                ("emission_observe", "/check-runs?", "4"),
+                ("current_gates", "/check-runs?", "5"),
+                ("merge_capabilities", "autoMergeAllowed", "1"),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host) = setup(row, NEW);
+                    let host = accepted_landing(&fx, host);
+                    fs::write(fx.forge.join("fault-match"), matched).unwrap();
+                    fs::write(fx.forge.join("fault-nth"), nth).unwrap();
+                    fs::write(fx.forge.join("fault-stderr"), TLS).unwrap();
+                    fs::write(fx.forge.join("fault-repeat"), "repeat").unwrap();
+
+                    let (outcome, waits) = land(&host);
+
+                    let error = outcome.expect_err("the lost post-update read holds");
+                    assert!(
+                        matches!(
+                            error,
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                ..
+                            }
+                        ),
+                        "{label}: expected ForgeObservationUnavailable, got {error:?}"
+                    );
+                    assert!(
+                        waits.iter().all(|&wait| wait < 20),
+                        "{label}: holds at once without another landing pass: {waits:?}"
+                    );
+                    assert_eq!(
+                        mutations(&fx),
+                        "update\n",
+                        "{label}: one branch update, no merge"
+                    );
+                    assert_eq!(
+                        steps(&host),
+                        [HandoffLandingStep::Stop { repairable: false }],
+                        "{label}"
+                    );
+                    let evidence = host.updates.lock().unwrap()[0].evidence.clone();
+                    let LandingStopEvidence::OwnerRefusal(refusal) =
+                        LandingStopEvidence::parse(&evidence)
+                    else {
+                        panic!("{label}: expected owner landing refusal: {evidence}");
+                    };
+                    assert_eq!(
+                        refusal.waiting_gate,
+                        Some(LandingWaitGate::ForgeObservationUnavailable),
+                        "{label}: {evidence}"
+                    );
+                    assert_eq!(
+                        refusal.observation["passes"], 1,
+                        "{label}: single pass only: {evidence}"
+                    );
+
+                    fs::remove_file(fx.forge.join("fault-match")).unwrap();
+                    assert!(cleared(&host), "{label}: owner sweep wakes next attempt");
+                    host.updates.lock().unwrap().clear();
+
+                    let (resumed, _) = land(&host);
+                    assert_eq!(
+                        resumed.unwrap_or_else(|e| panic!("{label}: {e}"))["phase"],
+                        "landed",
+                        "{label}"
+                    );
+                    assert_eq!(
+                        mutations(&fx),
+                        "update\nmerge\n",
+                        "{label}: next attempt lands without repeating the branch update"
+                    );
+                });
+            }
+
+            // A branch update whose own request failed leaves an unknown write
+            // outcome: a subsequent lost verdict read keeps the un-gated stop.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup(row, NEW);
+                let host = accepted_landing(&fx, host);
+                fs::write(fx.forge.join("no-apply"), "fail").unwrap();
+                fs::write(fx.forge.join("fault-match"), STATUS_READ).unwrap();
+                fs::write(fx.forge.join("fault-nth"), "2").unwrap();
+                fs::write(fx.forge.join("fault-stderr"), TLS).unwrap();
+                fs::write(fx.forge.join("fault-repeat"), "repeat").unwrap();
+
+                let (outcome, waits) = land(&host);
+
+                let error = outcome.expect_err("a failed branch update stops without holding");
+                assert!(
+                    !matches!(
+                        error,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                            ..
+                        }
+                    ),
+                    "unknown-outcome branch update must not hold: {error:?}"
+                );
+                assert!(waits.is_empty(), "{waits:?}");
+                assert_eq!(mutations(&fx), "update\n", "one update, no merge");
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }]
+                );
+                let evidence = host.updates.lock().unwrap()[0].evidence.clone();
+                assert!(
+                    !evidence.contains("forge_observation_unavailable"),
+                    "no waiting gate recorded: {evidence}"
                 );
             });
         },

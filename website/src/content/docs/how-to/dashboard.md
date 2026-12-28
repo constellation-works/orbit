@@ -5,7 +5,7 @@ reader: Orbit operators and workspace users
 question: "How do I open and get around the Orbit dashboard?"
 ---
 
-Run `orbit web serve` to open the Orbit dashboard in your browser and inspect tasks, drains, runs, analytics, automation, fleet hosts, and settings. It serves one host at a time on loopback with no login screen. To reach another machine, connect over SSH or switch to a registered host with the host picker.
+Run `orbit web serve --operator` to open the Orbit dashboard in your browser and inspect tasks, drains, runs, analytics, automation, fleet hosts, and settings. It serves one host at a time on loopback with no login screen. To reach another machine, connect over SSH or switch to a registered host with the host picker.
 
 ![The Tasks view: status filters and task cards with Approve, View run and Ship, the Tasks dock beside them, and host load, memory and disk readings in the rail foot.](../../../assets/dashboard/dashboard-tasks.png)
 
@@ -21,17 +21,25 @@ Run `orbit web serve` to open the Orbit dashboard in your browser and inspect ta
 ## Open it locally
 
 ```bash
-orbit web serve
+orbit web serve --operator
 ```
 
-This serves every workspace in the Orbit registry at `http://127.0.0.1:7878` and tries to open a browser.
+1. Your browser opens `http://127.0.0.1:7878` with every workspace in the Orbit registry. Orbit enrols that browser, so it can make changes for eight hours.
+2. Keep the terminal open while you use the dashboard. Ctrl-C stops it.
+3. After eight hours, run `orbit web open` to enrol it again. For a different browser on this machine, run `orbit web open --no-open` and paste the link there. See [Enrol a browser](#enrol-a-browser).
+
+| Start it with | What you can do |
+|---|---|
+| `orbit web serve --operator` | Everything in the workspace you select, including settings, automations and task recovery. |
+| `orbit web serve` | Read everything; approve, reject, archive and ship tasks; cancel runs. A control that needs `--operator` is disabled and says why. |
+
+[Authorization](/how-to/dashboard/access/#authorization) lists every action that needs `--operator`.
 
 | Option | Effect |
 |---|---|
 | `--no-open` | Do not open a browser. |
 | `--port <N>` | Serve on another port. |
 | `--workspace <SELECTOR>` | Set the server's workspace hint by registered name, `ws_*` ID, or checkout path. An unmatched selector clears the hint. See [Workspace scope](#workspace-scope). |
-| `--operator` | Grant operator capability, which most write controls need. Nothing else grants it. See [Authorization](/how-to/dashboard/access/#authorization). |
 | `orbit --root <DIR> web serve` | Serve the workspaces in `<DIR>/workspaces.json` instead of `~/.orbit/workspaces.json`. |
 
 The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach another machine, use `orbit web connect` or [Tailscale Serve](/how-to/dashboard/access/#open-it-over-tailscale-serve).
@@ -82,6 +90,7 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 | Rail | Shows |
 |---|---|
 | **[Tasks](/how-to/dashboard/tasks/#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](/how-to/dashboard/runs/#residents)**, and a live **Log**. |
+| **Attention** | What [needs attention](/how-to/attention/) in the selected scope, including other registered hosts: the `orbit attention` items. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
@@ -195,6 +204,7 @@ orbit web open
 | `--no-open` | Print the ticket URL instead of opening a browser. Works once within five minutes. |
 | `--host <NAME>` | Use a name in `machine.web.trusted_hosts`, for a browser arriving [over Tailscale Serve](#open-it-over-tailscale-serve). |
 | `--port <N>` | The dashboard's port. Default `7878`. |
+| `--bind <IP>` | The loopback address the dashboard listens on. Default `127.0.0.1`; pass `::1` if you served with `--host ::1`. |
 | `--reset` | Replace the press key first. Every enrolled browser must enrol again. |
 
 To enrol a phone or another device, open **Observe › Fleet › Remote access** in an enrolled browser and choose **Add a browser**. It shows a ticket URL as text and as a code to scan, good once within five minutes. The URL uses the host's [trusted Tailscale Serve name](/how-to/dashboard/access/#open-it-over-tailscale-serve); with none set, it opens only on that host. With another host selected, the ticket comes from that host.
@@ -206,6 +216,7 @@ A write from a browser that is not enrolled is refused, with or without `--opera
 | Symptom | What to check |
 |---|---|
 | No browser, or `connection refused` | Is `orbit web serve` still running? `curl -s http://127.0.0.1:7878/healthz` returns `ok` from a live server. |
+| `Address already in use` | Something already uses that port. If it is your own dashboard, open it with `orbit web open`. Otherwise start this one with `--port <N>`, and pass the same `--port <N>` to `orbit web open`. |
 | `refusing to bind dashboard to unsupported address` | Bind `127.0.0.1` or `::1`. Reach another machine with `orbit web connect`. |
 | `orbit web connect does not accept --root` | Pass `--workspace <SELECTOR>`. |
 | Connect waits, then fails readiness | Finish any SSH passphrase, password, or second-factor prompt first: interactive `orbit web connect` waits for authentication before its readiness check starts. Then check `orbit` is on the remote `PATH`. The server has 30 seconds to answer `/healthz`. Registered Fleet host forwarding is unattended and needs prompt-free SSH (a passphrase key goes through ssh-agent). |

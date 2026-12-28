@@ -51,7 +51,7 @@ The following are not decisions. A later pass considers the leaf again:
 | Code | Meaning |
 |---|---|
 | `authority` | A grant is missing. |
-| `store_unreadable` | The store cannot be read. |
+| `store_unreadable` | The store cannot be read, or a repair ledger entry has a missing or malformed note. The detail names the entry's event and time. |
 | `forge_unreadable` | GitHub cannot be read. See the note below. |
 | `resume_unplannable` | The resume could not be planned, for a reason other than validation. This includes an activity catalog that does not load, such as a file caught mid-edit. |
 | `resume_failed` | The submission failed. |
@@ -198,7 +198,7 @@ Then read `step_output.auto_fix.skipped`. Each entry names `task_id`, `pr_number
 orbit task requeue <task-id> --reason '<why this candidate can continue>'
 ```
 
-**Ledger refusals:** Every refusal of a pull request that may need a repair ends with its repair attempts spent and remaining. It says the budget is spent, or it states that repair attempts are unavailable when the task ledger cannot be read. A repair that published no new head leaves its head repairable while attempts remain.
+**Ledger refusals:** Every refusal of a pull request that may need a repair ends with its repair attempts spent and remaining. It says the budget is spent, or it states that repair attempts are unavailable when the task ledger cannot be read. An entry with a missing or malformed note also makes the ledger unreadable. The refusal then names that entry's event and time, and every later pass refuses again until the entry can be read. A repair that published no new head leaves its head repairable while attempts remain.
 
 ### Holds and other reasons
 

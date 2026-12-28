@@ -114,9 +114,13 @@
   border-radius: var(--radius-sm); background: var(--bg-elev); color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere;
 }
 .settings-callout.warn { border-color: var(--warn-line); border-left-color: var(--status-open); background: var(--warn-wash); color: var(--warn-fg); }
+.fleet-readonly > summary { cursor: pointer; }
+.fleet-readonly > p { margin: var(--space-6) 0 0; }
 .settings-readback-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-12) var(--space-16); }
 .settings-section-body + .settings-actions { border-top: 1px solid var(--hair); }
+/* A shut section's bar shuts with its rows: its bulk action never shows over hidden keys. */
+.settings-section-body[hidden] + .settings-actions { display: none; }
 
 /* ------------------------------------------------------------ the row */
 .settings-row {
@@ -367,3 +371,62 @@
 .host-actions { display: inline-flex; gap: var(--space-6); justify-content: flex-end; }
 .host-actions > .settings-btn { margin: calc(-1 * var(--space-4)) 0; }
 .host-dependents { margin: 0; padding-left: var(--space-20); color: var(--fg); font-size: var(--text-sm); }
+
+/* A phone's page is its section names. The whole head opens one, so the jump
+   buttons would list the sections twice. A setting's value and where it comes
+   from share a line, with the rest of the value under them. */
+@media (max-width: 760px) {
+  .settings-jump { display: none; }
+  .settings-section-head { position: relative; min-height: 44px; }
+  .settings-section-toggle::before { content: ""; position: absolute; inset: 0; }
+  .settings-row > .settings-val:not(.settings-wide) { display: contents; }
+  .settings-row > .settings-val:not(.settings-wide) > * { grid-column: 1 / -1; min-width: 0; }
+  .settings-row > .settings-val:not(.settings-wide) > :first-child { grid-column: 1; grid-row: 2; align-self: first baseline; }
+  .settings-row > .settings-val:not(.settings-wide) ~ .settings-src { grid-column: 2; grid-row: 2; align-self: first baseline; }
+}
+
+/* A phone's header row stays on one line (STD-07 R39). A long title keeps its
+   full text where it fits and otherwise truncates with an ellipsis; the full
+   text stays in the heading for assistive technology. When a state pill shares
+   the row, the title stays whole and the pill truncates first. The count and
+   the chevron never shrink. settings-ui.js sets `data-reveal` only when a
+   title or pill is actually clipped (STD-07 R30, R32, R41), and the bubble
+   stays inside the card's horizontal bounds. */
+@media (max-width: 760px) {
+  .settings-section-head { flex-wrap: nowrap; }
+  .settings-section-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-section-head:has(> .settings-section-state) .settings-section-title { flex: none; }
+  .settings-section-count { flex: none; white-space: nowrap; }
+  .settings-section-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-section-toggle { flex: none; }
+  .settings-section-head[data-reveal]:not([data-reveal-dismissed]):is(:hover, :has(> .settings-section-toggle:focus-visible))::after {
+    content: attr(data-reveal) / "";
+    position: absolute;
+    top: var(--settings-reveal-top, calc(100% + var(--space-4)));
+    bottom: var(--settings-reveal-bottom, auto);
+    left: var(--settings-reveal-left, var(--space-12));
+    right: var(--settings-reveal-right, auto);
+    z-index: 20;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - 2 * var(--space-12));
+    padding: var(--space-6) var(--space-10);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-control);
+    box-shadow: 0 8px 24px var(--shadow);
+    color: var(--fg-soft);
+    font: 400 var(--text-sm)/1.4 var(--font-sans);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  .settings-section-head[data-reveal-align="end"] {
+    --settings-reveal-left: auto;
+    --settings-reveal-right: var(--space-12);
+  }
+  .settings-section-head[data-reveal-side="above"] {
+    --settings-reveal-top: auto;
+    --settings-reveal-bottom: calc(100% + var(--space-4));
+  }
+}

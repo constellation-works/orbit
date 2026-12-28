@@ -3,15 +3,11 @@ Move a friction record into the registered workspace that owns it
 Usage: orbit friction rehome [OPTIONS] --to-workspace <TO_WORKSPACE> <ID>
 
 Arguments:
-  <ID>
-          Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace
+  <ID>  Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace
 
 Options:
-      --to-workspace <TO_WORKSPACE>
-          Registered name or ID of the workspace that owns this friction
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --to-workspace <TO_WORKSPACE>  Registered name or ID of the workspace that owns this friction
+  -h, --help                         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

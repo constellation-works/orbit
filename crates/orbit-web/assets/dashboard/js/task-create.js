@@ -3,7 +3,7 @@
 // The form is a native modal <dialog>: it paints in the top layer, so opening,
 // resizing or dismissing it never changes the board's or dock's layout, and
 // dismissing it never cancels a request already sent.
-import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, pressHeaders, trapDialogFocus, onWorkspaceChange, taskHref, withHost } from './common.js';
+import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, pressHeaders, trapDialogFocus, onWorkspaceChange, taskHref, withHost, noteLostWrite, writeUnknownWords } from './common.js';
 
 const STORAGE = 'orbit.proposed-task.v1';
 const $ = name => document.getElementById(`task-create-${name}`);
@@ -172,7 +172,9 @@ export function initTaskCreate({ getWorkspaces }) {
       }
       persist({ ...submission, receipt });
     } catch (error) {
-      failure = `${error.message} ${saved ? 'Keep this submission and retry to recover its receipt.' : 'Correct the fields and submit again.'}`;
+      noteLostWrite(error);
+      const next = saved ? 'Keep this submission and retry to recover its receipt.' : 'Correct the fields and submit again.';
+      failure = error.unconfirmed ? writeUnknownWords(next) : `${error.message} ${next}`;
     } finally {
       pending = false;
       // The visit that sent the request, or a dialog reopened over the same

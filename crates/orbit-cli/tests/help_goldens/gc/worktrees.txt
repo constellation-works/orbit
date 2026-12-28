@@ -5,32 +5,13 @@ Also reaps worktrees whose claim this follower has settled with its owner, and t
 Usage: orbit gc worktrees [OPTIONS]
 
 Options:
-      --confirm
-          Perform removals; without this flag the command only reports
-          
-          [aliases: --yes]
-
-      --dry-run
-          Explicitly request the default non-destructive mode
-
-      --run <ID>
-          Restrict collection to one job run
-
-      --older-than-hours <HOURS>
-          Restrict collection to runs finished at least this many hours ago
-
-      --estimate-bytes
-          Walk eligible worktrees to estimate reclaimable bytes
-          
-          Dry-run skips this walk by default; `--confirm` always measures before removal.
-
-      --reclaim
-          Reclaim `worktree.reclaim` paths and keep the checkout
-          
-          Reports bytes per pattern for terminal runs with no live or undecidable worker; combine with --confirm to delete. --target-only is an alias.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --confirm                   Perform removals; without it, only report [aliases: --yes]
+      --dry-run                   Explicitly request the default non-destructive mode
+      --run <ID>                  Restrict collection to one job run
+      --older-than-hours <HOURS>  Restrict collection to runs finished at least this many hours ago
+      --estimate-bytes            Walk eligible worktrees to estimate reclaimable bytes
+      --reclaim                   Reclaim `worktree.reclaim` paths and keep the checkout
+  -h, --help                      Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

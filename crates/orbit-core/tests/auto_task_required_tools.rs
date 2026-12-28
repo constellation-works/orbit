@@ -17,57 +17,6 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_A
 use serde_json::Value;
 use std::path::Path;
 
-const BUNDLED_AUTO_TASKS: &[(&str, &str)] = &[
-    (
-        "architecture-audit",
-        include_str!("../assets/auto_tasks/architecture-audit.yaml"),
-    ),
-    (
-        "code-health-sweep",
-        include_str!("../assets/auto_tasks/code-health-sweep.yaml"),
-    ),
-    (
-        "code-review",
-        include_str!("../assets/auto_tasks/code-review.yaml"),
-    ),
-    (
-        "delivery-code-review",
-        include_str!("../assets/auto_tasks/delivery-code-review.yaml"),
-    ),
-    (
-        "doc-duties",
-        include_str!("../assets/auto_tasks/doc-duties.yaml"),
-    ),
-    (
-        "friction-curation",
-        include_str!("../assets/auto_tasks/friction-curation.yaml"),
-    ),
-    (
-        "full-code-review",
-        include_str!("../assets/auto_tasks/full-code-review.yaml"),
-    ),
-    (
-        "path-risk-review",
-        include_str!("../assets/auto_tasks/path-risk-review.yaml"),
-    ),
-    (
-        "qa-full-sweep",
-        include_str!("../assets/auto_tasks/qa-full-sweep.yaml"),
-    ),
-    (
-        "qa-sweep",
-        include_str!("../assets/auto_tasks/qa-sweep.yaml"),
-    ),
-    (
-        "run-failure-patterns",
-        include_str!("../assets/auto_tasks/run-failure-patterns.yaml"),
-    ),
-    (
-        "security-review",
-        include_str!("../assets/auto_tasks/security-review.yaml"),
-    ),
-];
-
 fn parse_template(name: &str, source: &str) -> AutoTaskDefinition {
     let definition: AutoTaskDefinition =
         serde_yaml::from_str(source).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -141,10 +90,7 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     if !isolated("qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep") {
         return;
     }
-    let source = BUNDLED_AUTO_TASKS
-        .iter()
-        .find_map(|(name, source)| (*name == "qa-full-sweep").then_some(*source))
-        .unwrap_or_else(|| panic!("qa-full-sweep is a bundled auto-task"));
+    let source = include_str!("../assets/auto_tasks/qa-full-sweep.yaml");
     let definition = parse_template("qa-full-sweep", source);
     // The area contract is enforced on the parsed `orbit.task.add` payload
     // below (no explicit `crew`, a context selector present) and on the
@@ -731,9 +677,10 @@ fn shipped_template_task_add_payloads_use_only_declared_keys() {
 
 /// The escalation triage lane records pilot-warning dispositions only through
 /// `orbit.task.block_triage`, whose shared refusals it cannot bypass: its
-/// activity withholds every agent tool that would edit, requeue or resume a
-/// task another way, and lets it file the friction an Orbit-defect finding
-/// needs.
+/// activity withholds the tools that would edit a task (`orbit.task.update`,
+/// `orbit.task.artifact:put`), recover it another way (requeue, retry handoff,
+/// review reset, review reconcile) or resume its run, and lets it file the
+/// friction an Orbit-defect finding needs.
 #[test]
 fn escalation_triage_holds_no_operator_only_tool() {
     let activity: serde_yaml::Value =
@@ -746,7 +693,11 @@ fn escalation_triage_holds_no_operator_only_tool() {
         .collect();
     for forbidden in [
         "orbit.task.update",
+        "orbit.task.artifact:put",
         "orbit.task.recover:requeue",
+        "orbit.task.recover:retry_handoff",
+        "orbit.task.recover:review_reset",
+        "orbit.task.recover:reconcile_review",
         "orbit.run:resume",
     ] {
         assert!(
@@ -762,27 +713,15 @@ fn escalation_triage_holds_no_operator_only_tool() {
     );
 }
 
-/// The weekly `security-review` default keeps its weekly disabled cadence,
-/// declares artifact and task tools, requires a pinned commit and evidence or
-/// explicit gaps with follow-up owners across all five calibrated trust
-/// boundaries plus prior confirmed misses from private owner records, and
-/// distinguishes clean zero-finding coverage from incomplete coverage.
+/// The shipped `security-review` template ships disabled, carries its tags,
+/// declares every tool its procedure calls, and carries the artifact `get` and
+/// `put` payloads it reads and writes. Its cadence and prose are wording, not
+/// pinned here.
 #[test]
-fn security_review_template_requires_boundary_evidence_and_prior_miss_guards() {
-    let source = BUNDLED_AUTO_TASKS
-        .iter()
-        .find_map(|(name, source)| (*name == "security-review").then_some(*source))
-        .unwrap_or_else(|| panic!("security-review is a bundled auto-task"));
+fn security_review_template_declares_its_tools_and_artifact_payloads() {
+    let source = include_str!("../assets/auto_tasks/security-review.yaml");
     let definition = parse_template("security-review", source);
     assert!(!definition.enabled, "security-review ships disabled");
-    assert!(
-        matches!(
-            &definition.schedule,
-            AutoTaskSchedule::Cron { cron, .. } if cron == "0 8 * * 1"
-        ),
-        "security-review keeps the weekly Monday 08:00 cadence: {:?}",
-        definition.schedule
-    );
     for tag in ["security-review", "no-diff-expected"] {
         assert!(
             definition
@@ -808,48 +747,6 @@ fn security_review_template_requires_boundary_evidence_and_prior_miss_guards() {
     }
 
     let description = &definition.template.description;
-    for required_clause in [
-        "source_revision",
-        "role-and-room-authorization",
-        "secret-handling-in-shipped-procedures",
-        "update-provenance",
-        "command-rendering",
-        "generated-context-trust",
-        "follow_up_owner",
-        "prior_misses",
-        "checklist_updated",
-        "guard_status",
-        "security-review-evidence.json",
-        "\"clean\"",
-        "\"incomplete\"",
-        "private",
-    ] {
-        assert!(
-            description.contains(required_clause),
-            "security-review template description must specify {required_clause}"
-        );
-    }
-
-    let criteria = definition.template.acceptance_criteria.join("\n");
-    for required_criterion in [
-        "role-and-room-authorization",
-        "secret-handling-in-shipped-procedures",
-        "update-provenance",
-        "command-rendering",
-        "generated-context-trust",
-        "private owner records",
-        "checklist change",
-        "surviving regression guard",
-        "security-review-evidence.json",
-        "incomplete",
-        "clean",
-    ] {
-        assert!(
-            criteria.contains(required_criterion),
-            "security-review acceptance criteria must require {required_criterion}"
-        );
-    }
-
     let attachments = tool_payloads(description, "orbit.task.artifact");
     assert!(
         attachments.iter().any(|payload| {

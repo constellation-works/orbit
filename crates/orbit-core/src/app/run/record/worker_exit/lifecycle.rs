@@ -146,8 +146,12 @@ pub(crate) fn worker_log_provenance(logs_dir: &Path, run: &JobRun) -> Option<Wor
     if len > LOG_WINDOW_BYTES {
         let start = len.saturating_sub(LOG_WINDOW_BYTES).max(LOG_WINDOW_BYTES);
         file.seek(SeekFrom::Start(start)).ok()?;
-        // Do not turn two partial records into one valid record.
-        bytes.push(b'\n');
+        // Do not turn two partial records into one valid record. When the
+        // tail starts where the head ended nothing was skipped, so a line
+        // crossing the boundary must stay whole.
+        if start > LOG_WINDOW_BYTES {
+            bytes.push(b'\n');
+        }
         (&mut file).take(len - start).read_to_end(&mut bytes).ok()?;
     }
     let text = String::from_utf8_lossy(&bytes);

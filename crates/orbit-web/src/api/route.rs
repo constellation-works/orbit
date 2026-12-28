@@ -22,6 +22,7 @@ pub(crate) fn request_shutdown() {
 pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state::DashboardState> {
     let remote_access = state.remote_access();
     let press_state = state.clone();
+    let load_state = state.clone();
     Router::new()
         .route("/host/resources", get(host::resources))
         // "Add a browser": an enrolled browser mints a ticket for another,
@@ -453,6 +454,11 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             "/plugins/{namespace}/pages/{page}/actions/cancel",
             post(plugins::cancel_page_action),
         )
+        // Innermost, so a request the guards below refuse takes no place.
+        .layer(middleware::from_fn_with_state(
+            load_state,
+            crate::request_load::admit,
+        ))
         .layer(middleware::map_response(json_client_error))
         // The press gate: every route above, and none below. It runs inside
         // the origin guard, so a cross-origin write is refused as one first.

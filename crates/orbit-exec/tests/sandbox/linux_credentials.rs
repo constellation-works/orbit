@@ -82,6 +82,11 @@ fn has_pair(args: &[String], option: &str, path: &Path) -> bool {
 
 #[test]
 fn a_symlinked_credential_dir_masks_its_real_location() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_credentials::a_symlinked_credential_dir_masks_its_real_location",
+    ) {
+        return;
+    }
     if super::audit_support::run_isolated(
         "linux_credentials::a_symlinked_credential_dir_masks_its_real_location",
     ) {
@@ -116,6 +121,11 @@ fn a_symlinked_credential_dir_masks_its_real_location() {
 
 #[test]
 fn a_grant_inside_a_credential_dir_refuses_the_plan_instead_of_hiding_it() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_credentials::a_grant_inside_a_credential_dir_refuses_the_plan_instead_of_hiding_it",
+    ) {
+        return;
+    }
     if super::audit_support::run_isolated(
         "linux_credentials::a_grant_inside_a_credential_dir_refuses_the_plan_instead_of_hiding_it",
     ) {
@@ -155,6 +165,11 @@ pub(super) fn browser_environment(home: &Path) -> orbit_common::test_env::Scoped
 /// readable. This plan check needs no user namespace.
 #[test]
 fn linux_browser_profile_roots_are_masked_beside_a_readable_file() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_credentials::linux_browser_profile_roots_are_masked_beside_a_readable_file",
+    ) {
+        return;
+    }
     if super::audit_support::run_isolated(
         "linux_credentials::linux_browser_profile_roots_are_masked_beside_a_readable_file",
     ) {

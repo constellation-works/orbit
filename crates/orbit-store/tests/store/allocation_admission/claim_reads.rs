@@ -1,13 +1,20 @@
 //! Targeted claim reads and batched lifecycle inspection through composition.
 
 use orbit_common::ClaimRefusalKind;
+use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
 use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use super::*;
 
 const CLAIM: &str = "distributed-execution-claim-v1";
 
 const STATE: &str = "distributed-claim-lifecycle-v1";
+
+/// Every reader a store opens on one database.
+const ALL_READERS: usize = 32;
 
 #[test]
 fn targeted_claim_reads_ignore_unrelated_payloads_and_refuse_missing_claims() {
@@ -250,4 +257,66 @@ fn commit_leases_refuses_a_symlinked_lease_directory() {
         error.to_string().contains("must not be a symlink"),
         "unexpected error: {error}"
     );
+}
+
+/// A burst of dashboard reads kept every database reader busy while claim
+/// inspections and ordinary sections waited for one inside the boundary, so
+/// the shared task-commit lock was held for up to 107 s and every task writer
+/// on the host queued behind it. A section waits with its locks released.
+#[test]
+fn a_claim_read_releases_the_commit_lock_while_it_waits_for_a_reader() {
+    if !allocation_admission_isolated(
+        "claim_reads::a_claim_read_releases_the_commit_lock_while_it_waits_for_a_reader",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    owner.create_task_in("claimed", &["src/a.rs"]);
+    let claim = owner.pull(&owner_request("claimed")).claim.unwrap();
+    let coordination = &owner.backends.task.coordination;
+    let store = Store::open(&root.path().join("state.sqlite")).unwrap();
+
+    let (held_tx, held_rx) = mpsc::channel();
+    let release = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..ALL_READERS {
+            let (store, held, release) = (&store, held_tx.clone(), &release);
+            scope.spawn(move || {
+                let _snapshot = store.read().unwrap();
+                held.send(()).unwrap();
+                while !release.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        for _ in 0..ALL_READERS {
+            held_rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        let inspected = scope.spawn(|| coordination.inspect_live_execution_claims());
+        let resolved = scope.spawn(|| coordination.resolve_live_execution_claims());
+        // Long enough for both to reach their wait. One still short of it
+        // would only make the acquisition below easier.
+        std::thread::sleep(Duration::from_millis(200));
+
+        let writer = with_exclusive_file_lock_options(
+            &root.path().join("tasks/host-task-commit"),
+            "writer",
+            FileLockOptions {
+                timeout: Duration::from_secs(2),
+                ..FileLockOptions::default()
+            },
+            || Ok::<_, OrbitError>(()),
+        );
+        let waiting = !inspected.is_finished() && !resolved.is_finished();
+        // Before any assertion, so a failure cannot leave the scope waiting.
+        release.store(true, Ordering::Release);
+        writer.expect("a writer gets the lock while the reads wait for a reader");
+        assert!(waiting, "both reads wait: no reader was free");
+        for read in [inspected, resolved] {
+            let claims = read.join().unwrap().unwrap();
+            assert_eq!(claims.len(), 1);
+            assert_eq!(claims[0].claim.claim_id, claim.claim_id);
+        }
+    });
 }

@@ -34,10 +34,7 @@ pub(crate) fn recover_auto_task(
 
     // The repository the debt was observed in is a compatibility fact, so it is
     // read from the configured branch rather than the executor's HEAD.
-    let source = Source::new(
-        &runtime.base().paths().repo_root,
-        runtime.base().environment().delivery_environment(),
-    );
+    let source = Source::new(&runtime.base().paths().repo_root, runtime.base().env());
     let (repository, _) = source
         .head(&trigger.branch)
         .map_err(automation_error_to_orbit)?;

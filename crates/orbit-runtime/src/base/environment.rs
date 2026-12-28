@@ -192,11 +192,6 @@ impl BaseEnvironment {
             .map(String::as_str)
     }
 
-    /// Environment inputs for Git and GitHub automation.
-    pub fn delivery_environment(&self) -> &Env {
-        self.execution.delivery_environment()
-    }
-
     /// The process inputs given to the job engine.
     pub fn execution(&self) -> &orbit_engine::ExecutionSettings {
         &self.execution

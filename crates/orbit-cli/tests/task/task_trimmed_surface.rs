@@ -71,6 +71,11 @@ impl TestWorkspace {
         let output = self.run(args, "task JSON command");
         serde_json::from_slice(&output.stdout).expect("task JSON output")
     }
+
+    fn task_json_as_operator(&self, args: &[&str]) -> Value {
+        let output = self.run_as_operator(args, "operator task JSON command");
+        serde_json::from_slice(&output.stdout).expect("task JSON output")
+    }
 }
 
 /// [ORB-12245] `done` and `archived` are terminal on the governed surface.
@@ -88,7 +93,7 @@ fn update_status_reopens_terminal_tasks_only_with_an_explicit_force(workspace: &
         "the refusal must name the pair: {refusal}"
     );
 
-    let reopened = workspace.task_json(&[
+    let reopened = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "rejected", "--force", "--json",
     ]);
     assert_eq!(reopened["status"], json!("rejected"));
@@ -123,7 +128,7 @@ fn update_status_restores_an_archived_task_with_force(workspace: &TestWorkspace)
         "archived must not restore silently"
     );
 
-    let restored = workspace.task_json(&[
+    let restored = workspace.task_json_as_operator(&[
         "task", "update", &id, "--status", "backlog", "--force", "--json",
     ]);
     assert_eq!(restored["status"], json!("backlog"));
@@ -227,7 +232,13 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
         "start",
     );
 
-    let refused = workspace.run_raw(&["task", "update", &id, "--discard-candidate"]);
+    let refused = crate::task_workspace::run_orbit(
+        &workspace.work,
+        &workspace.home,
+        &["task", "update", &id, "--discard-candidate"],
+        None,
+        true,
+    );
     assert!(
         !refused.status.success(),
         "an active run's candidate is not the operator's to discard"
@@ -246,7 +257,7 @@ fn update_discard_candidate_records_the_discard_unless_a_run_is_active(workspace
     assert_eq!(discards(&current), 0, "a refused discard records nothing");
 
     workspace.run(&["task", "update", &id, "--status", "blocked"], "block");
-    let requeued = workspace.task_json(&[
+    let requeued = workspace.task_json_as_operator(&[
         "task",
         "update",
         &id,
@@ -1143,6 +1154,77 @@ fn audit_prune_refuses_unconfirmed_then_deletes_when_confirmed(workspace: &TestW
     assert!(after.as_array().expect("audit rows").is_empty());
 }
 
+/// `--fields` on `orbit tool run` keeps what it names: a task write is asked for
+/// the `comments` and `history` it omits by default, and `orbit.task.show`'s
+/// bare `field` answer is keyed again. Calls outside those rules are only
+/// filtered.
+fn tool_run_fields_keeps_omitted_write_fields_and_bare_show_values(workspace: &TestWorkspace) {
+    let run = |tool: &str, input: Value, fields: &str| {
+        let input = input.to_string();
+        let mut args = vec!["tool", "run", tool, "--input", &input];
+        if !fields.is_empty() {
+            args.extend(["--fields", fields]);
+        }
+        workspace.task_json(&args)
+    };
+    let keys = |value: &Value| -> Vec<String> {
+        let object = value.as_object().expect("object output");
+        let mut keys: Vec<String> = object.keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    let add = |title: &str| {
+        json!({
+            "title": title, "description": "Selected from the output.",
+            "complexity": "low", "model": "codex",
+        })
+    };
+
+    let added = run("orbit.task.add", add("Selected add"), "id,comments,history");
+    assert_eq!(keys(&added), ["comments", "history", "id"], "{added}");
+    assert_eq!(added["comments"], json!([]));
+    let id = added["id"].as_str().expect("task id").to_string();
+
+    let comment = |text: &str| json!({"id": id, "model": "codex", "comment": text});
+    let default = run("orbit.task.update", comment("first"), "");
+    assert!(
+        default.get("comments").is_none() && default.get("history").is_none(),
+        "a write omits both by default: {default}"
+    );
+    let updated = run("orbit.task.update", comment("second"), "comments");
+    assert_eq!(keys(&updated), ["comments"], "{updated}");
+    let messages = |value: &Value| -> Vec<Value> {
+        let comments = value["comments"].as_array().expect("comments");
+        comments.iter().map(|row| row["message"].clone()).collect()
+    };
+    assert_eq!(messages(&updated), ["first", "second"]);
+    // The `field` alias in the input joins the selection.
+    let mut aliased = comment("third");
+    aliased["field"] = json!("status");
+    let updated = run("orbit.task.update", aliased, "status,comments");
+    assert_eq!(keys(&updated), ["comments", "status"], "{updated}");
+    assert_eq!(updated["status"], json!("proposed"));
+
+    let show = |field: &str| run("orbit.task.show", json!({"id": id, "field": field}), field);
+    assert_eq!(messages(&show("comments")), ["first", "second", "third"]);
+    assert_eq!(show("title"), json!({"title": "Selected add"}));
+    assert!(show("readiness")["readiness"]["ready"].is_boolean());
+    assert_eq!(show("terminal"), json!({"terminal": false}));
+
+    // A list projects its rows, and another tool's output is only filtered.
+    let listed = run("orbit.task.list", json!({}), "history");
+    assert!(listed["total"].is_u64(), "{listed}");
+    for row in listed["tasks"].as_array().expect("task rows") {
+        assert_eq!(row, &json!({}), "{listed}");
+    }
+    let searched = run(
+        "orbit.search",
+        json!({"query": "Selected"}),
+        "results,history",
+    );
+    assert_eq!(keys(&searched), ["results"], "{searched}");
+}
+
 fn workspace() -> TestWorkspace {
     let mut template = TaskSeed::new("");
     template.description = "Created by the trimmed-surface integration test.".into();
@@ -1262,6 +1344,10 @@ fn scope_readiness_and_creation_grants() {
         (
             "task_add_records_a_full_creator_model_once",
             task_add_records_a_full_creator_model_once as fn(&TestWorkspace),
+        ),
+        (
+            "tool_run_fields_keeps_omitted_write_fields_and_bare_show_values",
+            tool_run_fields_keeps_omitted_write_fields_and_bare_show_values as fn(&TestWorkspace),
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");

@@ -53,6 +53,7 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                     finished_at: None,
                     outcome: None,
                     error_message: None,
+                    error_code: None,
                     error_diagnostic: None,
                 });
             }
@@ -60,6 +61,7 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                 step_id: Some(step_id),
                 outcome,
                 error_message,
+                error_code,
                 error_diagnostic,
                 lock_wait_ms,
             } => {
@@ -76,6 +78,7 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                         .unwrap_or(AuditStepOutcome::Finished),
                 );
                 step.error_message = error_message.clone();
+                step.error_code = error_code.clone();
             }
             RunTrailBody::StepSkipped {
                 step_id: Some(step_id),
@@ -87,6 +90,8 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                 step.finished_at = event.timestamp;
                 step.outcome = Some(AuditStepOutcome::Skipped);
                 step.error_message = reason.clone();
+                step.error_code = None;
+                step.error_diagnostic = None;
             }
             RunTrailBody::StepDenied {
                 step_id: Some(step_id),
@@ -98,6 +103,8 @@ pub(super) fn audit_steps_from_events(events: &[RunAuditEvent]) -> Vec<RunAuditS
                 step.finished_at = event.timestamp;
                 step.outcome = Some(AuditStepOutcome::Denied);
                 step.error_message = reason.clone();
+                step.error_code = None;
+                step.error_diagnostic = None;
             }
             _ => {}
         }
@@ -138,6 +145,7 @@ pub(super) fn latest_audit_step_from_events(events: &[RunAuditEvent]) -> Option<
                 step_id: Some(step_id),
                 outcome,
                 error_message,
+                error_code,
                 error_diagnostic,
                 lock_wait_ms,
             } if !step_id.trim().is_empty() => {
@@ -154,7 +162,10 @@ pub(super) fn latest_audit_step_from_events(events: &[RunAuditEvent]) -> Option<
                     error_diagnostic.clone(),
                     *lock_wait_ms,
                 ) {
-                    latest_closed = Some(closed);
+                    latest_closed = Some(RunAuditStep {
+                        error_code: error_code.clone(),
+                        ..closed
+                    });
                 }
             }
             RunTrailBody::StepSkipped {
@@ -202,6 +213,7 @@ pub(super) fn latest_audit_step_from_events(events: &[RunAuditEvent]) -> Option<
             finished_at: None,
             outcome: None,
             error_message: None,
+            error_code: None,
             error_diagnostic: None,
         });
     }
@@ -229,6 +241,7 @@ fn close_open_step(
         finished_at,
         outcome: Some(outcome),
         error_message,
+        error_code: None,
         error_diagnostic,
     })
 }
@@ -251,6 +264,7 @@ pub(super) fn audit_step_attempts_from_events(events: &[RunAuditEvent]) -> Vec<R
                 step_id: Some(step_id),
                 outcome,
                 error_message,
+                error_code,
                 error_diagnostic,
                 lock_wait_ms,
             } => {
@@ -264,6 +278,7 @@ pub(super) fn audit_step_attempts_from_events(events: &[RunAuditEvent]) -> Vec<R
                     finished_at: event.timestamp,
                     outcome: outcome.as_deref().map(AuditStepOutcome::from_recorded),
                     error_message: error_message.clone(),
+                    error_code: error_code.clone(),
                     error_diagnostic: error_diagnostic.clone(),
                 });
                 start.1 = event.timestamp;

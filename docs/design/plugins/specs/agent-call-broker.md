@@ -11,7 +11,7 @@ paths: ["crates/orbit-core/src/adapter/engine_host/actions/sandbox/**", "crates/
 related_features: [policy-sandbox, plugins]
 related_artifacts: [ORB-13038, ORB-13008, ORB-13009, ORB-14017, ORB-14194, F2026-09-230]
 created_date: 2026-09-26
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 last_validated: 2026-11-15
 ---
 
@@ -178,9 +178,15 @@ The nested `orbit` keeps the caller-side tools, a claimed worker's coordination 
 below), a call the owner makes for a remote worker, and a read-only call its adapter opened in a
 workspace other than the run's own (an id-routed `orbit.task.show` or `orbit.task.artifact.get`,
 or any read naming another workspace), which keeps the policy the nested process applies to it.
-A write opened in another workspace is forwarded naming that workspace, and the broker refuses
-it. In a run bound to a claim, a coordination tool outside the owner calls is refused
-too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
+Any call that is forwarded and was opened in another workspace, whatever its kind, names that
+workspace, and the broker refuses it: a write, a plugin tool and a host-credentialed read (below)
+alike. A resident cycle's writes that may reach another covered workspace
+(`orbit.pipeline.invoke`, `orbit.pipeline.cancel` and `orbit.task.resume_delivery`) take their
+target from the input's `workspace` instead, and the adapter's selector does not decide where
+they go. Without an input `workspace` they write the run's own, so one opened in another workspace
+(`--workspace`, or an MCP session bound to it) is refused like any other call: name a covered
+workspace in the input to reach it. In a run bound to a claim, a coordination tool outside the owner
+calls is refused too: the claim's owner holds the task's records, not this host. A `cwd` under the Linux sandbox's working-directory alias (`/tmp/orbit-workspace`) is refused
 with a message naming the run's worktree, because the host cannot tell which directory the
 alias bound. This changes where a call runs, not what the sandbox may write.
 
@@ -209,6 +215,24 @@ worktree. Their output is the tool's own bounded, redacted projection; no token,
 credential enters the sandbox. Forwarding a `GH_TOKEN` into the sandbox was rejected: the
 agent and every command it runs could read it, and it would bypass the tools' redaction.
 Nothing that changes GitHub is on the list.
+
+These reads are the exception to a read-only call staying in the nested process when it was
+opened in another workspace: that process holds no credential to run one. The nested `orbit`
+forwards it naming the opened workspace, whether the tool input named it or the adapter selected
+it (`--workspace`), and the broker refuses it with `serves only this run's workspace`, so it is
+never answered from the run's own repository. Two `orbit.attention` reads of a covered workspace
+are not opened in another workspace. Each names that workspace's repository in its input, so it is
+forwarded without a workspace and the broker reads the named repository:
+
+- `review_delivery_stalled`: `github.pr.delivery`.
+- `ci_red`: `github.run.list`, for the base branch listing and each per-workflow history read,
+  after a `github.auth.status` probe, which reads no repository and is forwarded the same way.
+
+A sandboxed `ci_red` read names the repository for the caller's own workspace too, pinned to
+github.com (`repo: github.com/<owner>/<repo>`), and refuses an answer whose run URLs belong to
+another repository. A workspace whose `origin` is not a recognized github.com repository degrades
+`ci_red` to `source_unavailable` without a provider call, so the broker never infers one from its
+own checkout. A caller without a broker lists runs from the workspace's checkout.
 
 **Managed notice writes.** Nested CLI and MCP calls forward `orbit.notice.post` and
 `orbit.notice.close` to the activity's broker. The broker checks its activity policy and
@@ -549,7 +573,9 @@ response: {"schema_version":1,"ok":true,"output":{…}}
 
 The request carries only what the caller legitimately chooses: the tool, its input, a `cwd` the
 broker requires to lie within the run's worktree, and an optional workspace selector the broker
-resolves against the run's own registry, except that `orbit.task.resume_delivery` takes its target from its input (§4.4). Everything that decides authority comes from the
+resolves against the run's own registry, except that a resident cycle's `orbit.pipeline.invoke`,
+`orbit.pipeline.cancel` and `orbit.task.resume_delivery` with an input `workspace` take their target
+from it (§4.4). Everything that decides authority comes from the
 broker's own dispatch record and is never read from the request or the client's environment:
 run ID, task ID, the activity's allowlist, the filesystem profile and the tool ceiling.
 Consequently `context.task_id` and `context.job_run_id` (2_design.md §4.2 "Call identity")
@@ -591,7 +617,9 @@ rows, at most once per run and key: the run is the broker's run id from its own 
 which every broker has, an inspection run without a job run included. A report whose key is
 already stored for the run answers `already_stored` and changes nothing. A success is accepted for a
 plain command, a tool registered to run in the caller and a read-only tool; for a mutating tool
-the host runs, or a name it does not know, only a failure or denial is. A report never reserves,
+the host runs, or a name it does not know, only a failure or denial is. `tool show` and
+`tool doctor` invoke no tool, so they name the one they inspect in `target_id`, never in
+`tool_name`. A report never reserves,
 completes or deletes an audit reservation.
 
 The caller makes one key per invocation. Every writer that may report the invocation (the tool
@@ -729,8 +757,12 @@ service side regardless.
   run's activity policy are refused too (§3). Claimed-owner calls of a run bound to a claim
   also pass the claim-specific scope checks described above; the same tools in a run without
   a claim are ordinary built-ins.
-- `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
-  call's input `workspace` as their target. `resolve_resident_write_destination`
+- A resident cycle's `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` use the call's input `workspace` as their target, and the request's
+  workspace selector is then not checked. With no input `workspace` the selector is checked as for
+  any call, so a request the adapter opened in another workspace is refused with
+  `plugin_broker_refused`, recorded as denied, and never applied to the run's own.
+  `resolve_resident_write_destination`
   (`crates/orbit-core/src/app/resident/guard/scope.rs`) resolves it read-only before the call is
   reserved, and the reservation records it as `destination_workspace_id` beside the run's own
   workspace. Inside the call `open_resident_write_destination` resolves it again and refuses
@@ -840,6 +872,9 @@ service side regardless.
   github.run.list` returns what the unsandboxed host call returns, the agent sees neither
   `~/.config/gh` nor a GitHub token, and the call leaves exactly one row, the broker's. It
   skips where Bubblewrap cannot create a namespace.
+- `crates/orbit-core/tests/runtime/brokered_builtin.rs` checks that each host-credentialed read
+  opened in another workspace is refused by the run's broker, with or without `workspace` in its
+  input, and that reads from the run's own workspace run on the host.
 - `crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs` launches a claimed
   step-recovery provider through the engine's real provider launch, inside the platform agent
   sandbox, with the follower's runtime bound to a claim whose owner is another machine and a
@@ -1022,15 +1057,19 @@ declares what it may do there, and a leaf that declares nothing is refused:
   they read stored run state and settle nothing.
 - `orbit tool run`, its `orbit <ns> <verb>` spelling and `orbit mcp serve` run, because each
   call they make goes through the dispatch that forwards it to the broker.
-- A registry-derived verb that writes, such as `orbit task update` or `orbit friction add`, is
-  refused, and the message names the tool call that does the same, for example `orbit tool run
-  orbit.friction --input '{"action":"add",…}'`. `orbit task locks list` is refused the same
-  way, because listing releases expired reservations.
-- Any other state-changing command is refused, and the message says the operator runs it
-  outside the run. Such a command still runs when `--root` or `ORBIT_ROOT` names an Orbit
-  root that shares no directory with the run's roots: the host-global root, `~/.orbit`, and
-  the workspace roots the checkout resolves to without an explicit root. Paths are compared
-  resolved.
+- A registry-derived verb that writes and whose tool is active on the agent surface, such as
+  `orbit task update` or `orbit friction add`, is refused naming the tool call that does the
+  same, for example `orbit tool run orbit.friction --input '{"action":"add",…}'`.
+  `orbit config set` is refused the same way, naming `orbit tool run orbit.config.set`.
+- A write verb whose tool is inactive on the agent surface (such as `orbit task locks list`,
+  which notes that listing releases expired reservations, `orbit auto-task toggle` or `orbit
+  friction resolve`), and any other state-changing command except `orbit config set`, is
+  refused saying no tool call does the same, so the operator runs it outside the run. The
+  refusal spells nested commands as typed (for example `orbit task locks list`). Such a
+  command still runs when `--root` or `ORBIT_ROOT` names an Orbit root that shares no
+  directory with the run's roots: the host-global root, `~/.orbit`, and the workspace roots
+  the checkout resolves to without an explicit root. Paths are compared resolved. A refused
+  command whose explicit root shares one names both paths.
 - A command that changes this host's installation (`init`, `workspace init`, `sync` and
   `rebind`, `host` changes, `clock` changes, routine `pause`, `resume`, `init` and
   `breaker`, `update`, `web`, `mcp init`, `remove` and `listen`, `skill link` and `unlink`,

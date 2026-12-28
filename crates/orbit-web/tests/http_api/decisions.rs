@@ -204,7 +204,10 @@ fn decision_answer_refusals_keep_structured_client_errors() {
 
 /// A blocked task holding one open block-triage request, as block triage
 /// raises it, and that request.
-fn blocked_task_with_request(runtime: &orbit_core::runtime::Run, title: &str) -> DecisionRequest {
+pub(super) fn blocked_task_with_request(
+    runtime: &orbit_core::runtime::Run,
+    title: &str,
+) -> DecisionRequest {
     let task = task::add_task(
         runtime,
         TaskAddParams {
@@ -373,7 +376,7 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
 
             // An answer closes the request on the next read; closed requests
             // still list on request, with their effective state.
-            super::support::json_ok(server.send(
+            super::support::json_ok(fixture.server(true).send(
                 "POST",
                 &format!(
                     "/api/decisions/{}/answer?workspace=ws_http_fixture",
@@ -647,15 +650,17 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
 
             let shown =
                 super::support::json_ok(server.get(&format!("/api/decisions/{}?{ws}", request.id)));
+            let mut show_form = orbit_core::adapter::tool_execution::run_tool(
+                &fixture.runtime,
+                "orbit.decision.show",
+                json!({"id": request.id}),
+            )
+            .unwrap();
+            show_form["capabilities"] =
+                json!({"decision_answer": {"authorized": true, "reason": null}});
             assert_eq!(
-                shown,
-                orbit_core::adapter::tool_execution::run_tool(
-                    &fixture.runtime,
-                    "orbit.decision.show",
-                    json!({"id": request.id})
-                )
-                .unwrap(),
-                "the read route serves the show form"
+                shown, show_form,
+                "the read route serves the show form and the session's right to answer"
             );
             assert_eq!(shown["state"], "open");
             error_code(

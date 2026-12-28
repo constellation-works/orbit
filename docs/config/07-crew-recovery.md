@@ -77,8 +77,10 @@ crews runs a model containing that name, ignoring case, only those crews are exc
 Otherwise all of them are.
 
 Antigravity's `Third-party quota reached` covers its non-Gemini models, so its Gemini
-crews stay usable. The limit names the family the run invoked, `claude` or `gpt`. The two
-share the quota, so Orbit records both as exhausted, and
+crews stay usable. The limit names the family the run invoked, `claude` or `gpt`, and
+`claude` when the run passed no model. The two share the quota, so the hold excludes the
+account's `claude` and `gpt` crews, never its Gemini crews. When the account has neither,
+the run's crew is excluded instead. Orbit records both families as exhausted, and
 [delivery admission](20-provider-limits.md#stop-sending-work-to-an-account-near-its-limit)
 skips the other family too unless the account's gate is off.
 
@@ -327,8 +329,9 @@ the record on the executing follower.
 | Antigravity | `invalid model selection` because the model is not a known model, or because `--effort` is not supported for it |
 
 - Antigravity gives the `--effort` reason for a retired model invoked with an effort. It
-  gives the same reason for a listed model that takes no effort, so that crew is excluded
-  too until it runs without one.
+  gives the same reason for a listed model that takes no effort, so every crew on that
+  model and account is excluded; the exclusion ends on a newer verified success of that
+  model or after 12 hours.
 - An effort that conflicts with the model, any other terminal error, and a successful answer
   that quotes a refusal record nothing.
 - The step ends at once, with error code `muse_model_access_refused` or

@@ -1,3 +1,4 @@
+use orbit_common::process::Launch;
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_tools::{
     DeterministicStepPrograms, FsAuditLogger, FsCallEvent, FsCallEventKind, ToolCaller,
@@ -11,7 +12,9 @@ use std::sync::Arc;
 
 use super::audit_writer::V2AuditWriter;
 use super::cli_runner::{CliDispatchContext, run_cli_backend_for_step, task_id_from_input};
+use super::step_child::StepProcessRecord;
 use crate::context::RuntimeHost;
+use crate::executor::automation::dispatch_local_shell;
 
 // Compatibility paths for existing callers; migrate them before retiring this shim.
 pub use crate::context::dispatch_contract::{
@@ -265,12 +268,17 @@ fn run_deterministic(
     let output = match DeterministicAction::parse(&spec.action) {
         Some(DeterministicAction::Engine(
             orbit_types::workflow::EngineDeterministicAction::LocalShell,
-        )) => crate::executor::automation::dispatch_local_shell(
-            host,
-            &spec.config,
-            input,
-            Some(&state_context),
-        )?,
+        )) => {
+            let process = StepProcessRecord::new(&dispatch.audit)
+                .map_err(|error| DispatchError::action_failed("local_shell", error.to_string()))?;
+            dispatch_local_shell(
+                host,
+                &spec.config,
+                input,
+                Some(&state_context),
+                Launch::recorded(&|pid| process.record(pid)),
+            )?
+        }
         Some(DeterministicAction::Engine(action)) => {
             crate::executor::automation::execute_engine_action(
                 host,

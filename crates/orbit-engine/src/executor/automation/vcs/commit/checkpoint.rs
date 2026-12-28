@@ -9,6 +9,7 @@ use super::already::landed::{self as already_landed, AlreadyLanded};
 use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
+use super::retry_lineage::retry_chain_to;
 use super::tagged_no_diff;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, RunLifecycle, VcsEnvironment};
@@ -23,7 +24,7 @@ use crate::executor::automation::vcs::git::git_output;
 const SYSTEM_STAMPED_AUTHOR: &str = "system";
 
 /// Outcome of comparing `input.base_sha` with the worktree's current HEAD.
-pub(super) enum PinnedHead {
+pub(in crate::executor::automation::vcs) enum PinnedHead {
     /// No base was pinned by the caller, so this step attributes no history.
     Unpinned,
     Matched(String),
@@ -59,7 +60,9 @@ fn supplied_regression_from_input<H: RunLifecycle + ?Sized>(
 /// are reported. Without either report, admitted implementation selectors may
 /// settle a claimed task as already resolved at this pinned base; its host
 /// replays the selectors before handoff. Owner runs require a report.
-pub(super) fn verify_clean_tree<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn verify_clean_tree<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
     task: &orbit_types::task::Task,
     workspace_path: &Path,
@@ -246,7 +249,7 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff_at_revisio
 /// one `.git`, so any sibling run's fetch or any merge moves it mid-run; a
 /// commit step that re-resolved the name failed every older in-flight run by
 /// construction. Nothing here resolves a ref.
-pub(super) fn validate_pinned_head(
+pub(in crate::executor::automation::vcs) fn validate_pinned_head(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     input: &Value,
@@ -287,7 +290,7 @@ pub(super) fn validate_pinned_head(
 /// The `no-diff-expected` tag may proceed past a moved HEAD only when that
 /// HEAD sits on the pin (the run's own commits — ORB-12683). A non-descendant
 /// HEAD, including an orphan/unrelated root, still fails closed (ORB-12690).
-pub(super) fn head_descends_from_pin(
+pub(in crate::executor::automation::vcs) fn head_descends_from_pin(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     base_sha: &str,
@@ -311,7 +314,9 @@ pub(super) fn head_descends_from_pin(
 /// state. That receipt counts only when the executing run is a bounded
 /// same-job retry descendant of the checkpoint owner, the receipt was recorded
 /// on that chain, and the task is still bound to the checkpoint owner.
-pub(super) fn head_matches_final_recovery<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
+pub(in crate::executor::automation::vcs) fn head_matches_final_recovery<
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
+>(
     host: &H,
     input: &Value,
     checkpoint_owner: &str,
@@ -364,12 +369,7 @@ pub(super) fn head_matches_final_recovery<H: RunLifecycle + RuntimeHostRunSettin
     if active_run_id == checkpoint_owner {
         return Ok(true);
     }
-    let Some(chain) = crate::executor::automation::vcs::resume::retry_chain_to(
-        host,
-        &active_run_id,
-        checkpoint_owner,
-    )?
-    else {
+    let Some(chain) = retry_chain_to(host, &active_run_id, checkpoint_owner)? else {
         return Ok(false);
     };
     Ok(chain.contains(&checkpoint.key.run_id)
@@ -392,7 +392,9 @@ pub(super) fn head_matches_final_recovery<H: RunLifecycle + RuntimeHostRunSettin
 /// whose stored author is `SYSTEM_STAMPED_AUTHOR`. The public task update
 /// accepts the same display prose from an implementer; that prose is not
 /// provenance (STD-05 §R1).
-pub(super) fn head_matches_settled_review<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>(
+pub(in crate::executor::automation::vcs) fn head_matches_settled_review<
+    H: RunLifecycle + RuntimeHostRunSettings + ?Sized,
+>(
     host: &H,
     task_id: &str,
     workspace_path: &Path,

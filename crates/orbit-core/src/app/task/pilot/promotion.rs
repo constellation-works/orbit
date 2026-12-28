@@ -4,17 +4,18 @@
 //! The CI sweep and an `--approve-proposed` drain decide differently about
 //! what qualifies a task, but both refuse the same evidence: a duplicate, an
 //! already-landed repair, or any conflict or holding warning finding. Both also
-//! honour the filer's `no-auto-approve` opt-out. Reading and validating those
+//! honour the filer's `no-auto-approve` opt-out and the tags
+//! `workflow.approval_hold_tags` keeps for a person. Reading and validating those
 //! findings lives here once so the two modes cannot drift.
 
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_store::RegisteredTaskResolution;
 use orbit_types::task::{
-    NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskComment, TaskStatus, TaskType,
-    is_valid_orb_task_id,
+    APPROVAL_HOLD_TAGS_KEY, NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskComment, TaskStatus,
+    TaskType, is_valid_orb_task_id, normalize_task_tags,
 };
-use orbit_types::workflow::DrainHoldFinding;
+use orbit_types::workflow::{DrainHoldFinding, normalize_instruction_tag};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -66,6 +67,9 @@ pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = concat!(
     "automatic re-pilot depends on the routine. A comment alone does not clear the hold."
 );
 
+/// Classification for a proposal whose tag `workflow.approval_hold_tags` lists.
+pub(crate) const APPROVAL_HOLD_TAG: &str = "approval_hold_tag";
+
 /// Classification for a proposal waiting for a plugin decision.
 pub(crate) const DECISION_PENDING: &str = "decision_pending";
 
@@ -93,6 +97,36 @@ pub(crate) struct HeldPilotWarnings {
     pub(crate) findings: Vec<DrainHoldFinding>,
 }
 
+/// The tag that keeps a proposal from every automatic promotion authority
+/// until a person approves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AutoApprovalHold {
+    /// `no-drain` or `no-auto-approve` when the filer opted out, otherwise
+    /// [`APPROVAL_HOLD_TAG`].
+    pub(crate) classification: &'static str,
+    /// The tag that holds the proposal.
+    pub(crate) tag: String,
+}
+
+impl AutoApprovalHold {
+    /// The tag and what releases the proposal. `None` for a filer's opt-out,
+    /// whose classification already is the tag.
+    pub(crate) fn detail(&self) -> Option<String> {
+        (self.classification == APPROVAL_HOLD_TAG).then(|| {
+            format!(
+                "tagged `{}`, which `{APPROVAL_HOLD_TAGS_KEY}` keeps from automatic approval; \
+                 a person approves the task to release it",
+                self.tag
+            )
+        })
+    }
+
+    /// [`Self::detail`] as hold evidence.
+    pub(crate) fn evidence(&self) -> Value {
+        self.detail().map_or(Value::Null, Value::String)
+    }
+}
+
 /// Certify the latest assessment while the caller holds the proposal's
 /// write lock and can commit the corresponding approval in that lock.
 pub(crate) fn resident_promotion_assessment(
@@ -113,6 +147,12 @@ pub(crate) fn resident_promotion_assessment(
         return Err(refused(
             "only bug, refactor or chore proposals without breaking-change, design or no-drain qualify",
         ));
+    }
+    let hold_tags = rt.base().approval_hold_tags();
+    if let Some(tag) = configured_hold_tag(hold_tags, &task.tags) {
+        return Err(refused(&format!(
+            "`{tag}` is listed in `{APPROVAL_HOLD_TAGS_KEY}`, so a person approves the proposal"
+        )));
     }
     if let Some(hold) = super::stable_tier_breaking_hold(rt.host(), task, &|| {
         get_task_history(rt.stored(), &task.id)
@@ -237,66 +277,34 @@ pub(super) fn has_warning_entries(assessment: &Value) -> bool {
     })
 }
 
-/// The footprint hold in an applied assessment, if the apply boundary wrote
-/// one or the pilot declared the same unread source in a form applied
-/// assessments written before the marker was stamped for later-finishing
-/// predecessors still carry [ORB-22178].
+/// The structured unresolved-footprint hold in an applied assessment.
 pub(super) fn footprint_hold(assessment: &Value) -> Option<&Value> {
-    let gaps = assessment_evidence_gaps(assessment);
-    assessment
-        .get("utility_warnings")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|finding| declares_unresolved_footprint(finding, &gaps))
+    footprint_marker(assessment)
 }
 
-/// The host-stamped footprint marker in an applied assessment. Unlike
-/// [`footprint_hold`], this ignores the pilot's own unmarked declarations:
-/// only the apply boundary writes the marker, so admission of an already
-/// approved task acts on it alone.
+/// The structured footprint hold marker in an assessment (`hold:
+/// "footprint_unresolved"`).
 pub(super) fn footprint_marker(assessment: &Value) -> Option<&Value> {
     assessment
         .get("utility_warnings")
         .and_then(Value::as_array)?
         .iter()
-        .find(|finding| finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED))
+        .find(|finding| declares_unresolved_footprint("utility_warnings", finding))
 }
 
-/// The assessment's `evidence_gaps` as plain strings, for the unread-source
-/// declaration check the apply boundary also makes.
-fn assessment_evidence_gaps(assessment: &Value) -> Vec<String> {
-    assessment
-        .get("evidence_gaps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect()
-}
-
-/// Whether a finding is an unresolved-footprint hold. The host marker is
-/// this wrapper's fast path and is not part of
-/// [`text_declares_unresolved_footprint`], so apply can strip and restamp
-/// without the marker short-circuiting that pass. Otherwise the finding is
-/// the pilot declaration apply stamps, including on assessments written
-/// before the marker covered later-finishing predecessors [ORB-22178].
-fn declares_unresolved_footprint(finding: &Value, gaps: &[String]) -> bool {
-    if finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED) {
-        return true;
-    }
-    text_declares_unresolved_footprint(
-        finding.get("holds_promotion").and_then(Value::as_bool) == Some(true),
-        warning_text(finding),
-        gaps,
-    )
+/// Whether a finding carries the structured `footprint_unresolved` hold field.
+fn declares_unresolved_footprint(field: &str, finding: &Value) -> bool {
+    field == "utility_warnings"
+        && finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED)
 }
 
 /// Only surface and utility findings may explicitly be advisory. Legacy
-/// strings and malformed findings hold by default; prerequisite, conflict and
-/// deterministic validation findings cannot opt out through this flag.
+/// strings and malformed findings hold by default; prerequisite, conflict,
+/// typed hold and deterministic validation findings cannot opt out through
+/// this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
     declares_sandboxed_git_metadata(field, finding)
+        || declares_unresolved_footprint(field, finding)
         || !(matches!(field, "surface_warnings" | "utility_warnings")
             && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
             && finding
@@ -330,38 +338,6 @@ pub(super) fn named_task_ids(text: &str) -> Vec<String> {
         .filter(|token| is_valid_orb_task_id(token))
         .map(str::to_string)
         .collect()
-}
-
-/// Whether already-extracted finding text declares an unread footprint
-/// source. `holds_promotion` and non-empty `gaps` are required. The text
-/// then either contains `unread` (ASCII case-insensitive) or names a whole
-/// task id that the joined gaps also contain. "ORB-1 must land before
-/// adjusting the footprint" declares nothing: the word "footprint" alone is
-/// not evidence, and a finding with no gap behind it stays an ordinary
-/// prerequisite.
-///
-/// Callers extract text first. Apply passes `finding.text` only; promotion
-/// passes [`warning_text`], so an evidence-only object keeps that caller's
-/// current handling. The host marker [`FOOTPRINT_UNRESOLVED`] is not read
-/// here.
-pub(super) fn text_declares_unresolved_footprint(
-    holds_promotion: bool,
-    text: Option<&str>,
-    gaps: &[String],
-) -> bool {
-    if !holds_promotion || gaps.is_empty() {
-        return false;
-    }
-    let Some(text) = text else {
-        return false;
-    };
-    if text.to_ascii_lowercase().contains("unread") {
-        return true;
-    }
-    let gaps_text = gaps.join(" ");
-    named_task_ids(text)
-        .iter()
-        .any(|id| gaps_text.contains(id.as_str()))
 }
 
 /// Whole task IDs named in one finding's text.
@@ -417,34 +393,69 @@ fn declares_undecided_consequential(finding: &Value) -> bool {
 fn holds_promotion(
     field: &str,
     finding: &Value,
-    gaps: &[String],
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> bool {
     finding_holds_promotion(field, finding)
         && (!PREREQUISITE_FIELDS.contains(&field)
-            || declares_unresolved_footprint(finding, gaps)
+            || declares_unresolved_footprint(field, finding)
             || declares_undecided_consequential(finding)
             || declares_sandboxed_git_metadata(field, finding)
             || blocked_by_holds_promotion(finding, dependencies, is_done))
 }
 
-/// Whether the task's filer opted it out of automatic approval. The tag is
-/// also the hold reason, so the report names what to remove. `no-drain`
-/// implies this opt-out.
-pub(crate) fn auto_approval_opted_out(tags: &[String]) -> bool {
-    tags.iter()
-        .any(|tag| tag == NO_AUTO_APPROVE_TAG || tag == NO_DRAIN_TAG)
+/// Whether `tags` keep a proposal from automatic approval. The drain, its
+/// readiness report, the CI sweep, attention, the resident's rights and an
+/// act's approver all ask here, so they cannot differ. `no-drain` implies the filer's opt-out;
+/// `hold_tags` is the admitted `workflow.approval_hold_tags`.
+pub(crate) fn auto_approval_hold(
+    hold_tags: &[String],
+    tags: &[String],
+) -> Option<AutoApprovalHold> {
+    let opted_out = [NO_DRAIN_TAG, NO_AUTO_APPROVE_TAG]
+        .into_iter()
+        .find(|opt_out| tags.iter().any(|tag| tag == opt_out));
+    if let Some(tag) = opted_out {
+        return Some(AutoApprovalHold {
+            classification: tag,
+            tag: tag.to_string(),
+        });
+    }
+    configured_hold_tag(hold_tags, tags).map(|tag| AutoApprovalHold {
+        classification: APPROVAL_HOLD_TAG,
+        tag: tag.to_string(),
+    })
 }
 
-/// The hold classification for an auto-approval opt-out: `no-drain` when
-/// that tag is present, otherwise `no-auto-approve`.
-pub(crate) fn auto_approval_hold_classification(tags: &[String]) -> &'static str {
-    if tags.iter().any(|tag| tag == NO_DRAIN_TAG) {
-        NO_DRAIN_TAG
-    } else {
-        NO_AUTO_APPROVE_TAG
-    }
+/// The first of `tags` that `workflow.approval_hold_tags` lists.
+pub(crate) fn configured_hold_tag<'a>(hold_tags: &[String], tags: &'a [String]) -> Option<&'a str> {
+    tags.iter()
+        .find(|tag| is_configured_hold_tag(hold_tags, tag))
+        .map(|tag| tag.trim())
+}
+
+/// Whether replacing the `stored` tags of a proposal with `requested` takes
+/// off one that holds it for a person. Both sides take the persisted task-tag
+/// form that the write stores, so an equivalent spelling keeps the hold.
+pub(crate) fn drops_auto_approval_hold(
+    hold_tags: &[String],
+    stored: &[String],
+    requested: &[String],
+) -> bool {
+    let kept = normalize_task_tags(requested.to_vec());
+    let stored = normalize_task_tags(stored.to_vec());
+    stored
+        .iter()
+        .any(|tag| is_auto_approval_hold_tag(hold_tags, tag) && !kept.contains(tag))
+}
+
+/// Whether `tag` is one a proposal must keep until a person approves it.
+fn is_auto_approval_hold_tag(hold_tags: &[String], tag: &str) -> bool {
+    matches!(tag, NO_AUTO_APPROVE_TAG | NO_DRAIN_TAG) || is_configured_hold_tag(hold_tags, tag)
+}
+
+fn is_configured_hold_tag(hold_tags: &[String], tag: &str) -> bool {
+    normalize_instruction_tag(tag).is_some_and(|tag| hold_tags.contains(&tag))
 }
 
 /// Read the withholding findings from one validated assessment. A duplicate
@@ -474,7 +485,6 @@ pub(crate) fn promotion_findings<'a>(
             ));
         }
     }
-    let gaps = assessment_evidence_gaps(assessment);
     let warnings = WARNING_FIELDS
         .iter()
         .flat_map(|field| {
@@ -483,7 +493,7 @@ pub(crate) fn promotion_findings<'a>(
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|value| holds_promotion(field, value, &gaps, dependencies, is_done))
+                .filter(|value| holds_promotion(field, value, dependencies, is_done))
                 .map(move |value| json!({ "field": field, "value": value }))
         })
         .collect();
@@ -501,7 +511,6 @@ pub(crate) fn warning_hold_findings(
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> Vec<DrainHoldFinding> {
-    let gaps = assessment_evidence_gaps(assessment);
     WARNING_FIELDS
         .iter()
         .flat_map(|field| {
@@ -510,7 +519,7 @@ pub(crate) fn warning_hold_findings(
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|value| holds_promotion(field, value, &gaps, dependencies, is_done))
+                .filter(|value| holds_promotion(field, value, dependencies, is_done))
                 .filter_map(|value| {
                     finding_text(value).map(|text| DrainHoldFinding {
                         kind: (*field).to_string(),

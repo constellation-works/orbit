@@ -16,10 +16,10 @@ pub struct ToolAddArgs {
     /// Tool name (overrides the manifest or filename-derived default)
     #[arg(long)]
     pub name: Option<String>,
-    /// Tool description (overrides the manifest description)
+    /// Tool description, over the manifest's
     #[arg(long, default_value = "")]
     pub description: String,
-    /// Path to a sidecar plugin manifest (`*.orbit-tool.yaml`, `*.yml`, or `*.json`)
+    /// Sidecar plugin manifest (`*.orbit-tool.yaml`, `*.yml` or `*.json`)
     #[arg(long)]
     pub manifest: Option<String>,
 }

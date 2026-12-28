@@ -690,6 +690,83 @@ fn a_wait_opened_in_another_workspace_is_refused() {
     );
 }
 
+/// A `github.*` read runs on the host for the run's own workspace only. One
+/// opened in another workspace is refused there, whether its input names the
+/// workspace or only the adapter selected it, never answered from the run's
+/// own repository.
+#[test]
+fn a_github_read_opened_in_another_workspace_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const READS: [&str; 9] = [
+        "github.auth.status",
+        "github.pr.delivery",
+        "github.pr.list",
+        "github.pr.state",
+        "github.ref.checks",
+        "github.run.list",
+        "github.run.logs",
+        "github.run.view",
+        "github.tag.list",
+    ];
+
+    let fixture = Fixture::new();
+    let task = fixture.add_task("[broker]: foreign github read");
+    // The host's `gh`, so no real one and no network answers.
+    let bin = fixture.root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("gh"), "#!/bin/sh\necho '[]'\n").unwrap();
+    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host_env = Env::capture();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let host = with_runtime_env(
+        fixture.runtime.clone(),
+        Env::from_vars(
+            host_env
+                .vars()
+                .chain([(OsStr::new("PATH"), path.as_os_str())]),
+        ),
+    );
+    let mut run = fixture.run(&READS, &task);
+    run.workspace = Some(fixture.workspace_id());
+    let broker = start_test_run_broker(&host, run).unwrap();
+    // The envelope names the run's workspace, whatever the adapter opens.
+    let env = {
+        let nested = nested_env(broker.socket_path());
+        let workspace = fixture.workspace_id();
+        Env::from_vars(
+            nested
+                .vars()
+                .chain([(OsStr::new("ORBIT_WORKSPACE"), OsStr::new(&workspace))]),
+        )
+    };
+
+    let own = Fixture::in_workspace(Some(&fixture));
+    for tool in ["github.auth.status", "github.run.list"] {
+        nested_call(&own, &env, tool, json!({})).unwrap();
+        let rows = fixture.rows(tool);
+        assert!(
+            rows.len() == 1 && rows[0].brokered && rows[0].status == AuditEventStatus::Success,
+            "{tool} ran once, on the host: {rows:?}"
+        );
+    }
+
+    let other = Fixture::new();
+    assert_ne!(other.workspace_id(), fixture.workspace_id());
+    for tool in READS {
+        for input in [json!({}), json!({"workspace": other.workspace_id()})] {
+            let error = nested_call(&other, &env, tool, input.clone()).unwrap_err();
+            assert!(
+                error.contains("serves only this run's workspace"),
+                "{tool} {input}: {error}"
+            );
+        }
+    }
+}
+
 /// A wait whose broker is gone ends with the broker's error, never with an
 /// answer read from the caller's own stores.
 #[test]

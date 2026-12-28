@@ -7,7 +7,7 @@
 use chrono::Utc;
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::routine::{
-    DiscoveredWorkspaces, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
+    DiscoveredWorkspaces, PassTimer, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
     RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
 };
 use orbit_registry::machine_identity::{MachineIdentity, load_machine_identity};
@@ -60,6 +60,10 @@ impl RegistryRoutineEnvironment {
 }
 
 impl RoutineWorkspaceProvider for RegistryRoutineEnvironment {
+    fn is_scoped(&self) -> bool {
+        self.workspace_filter.is_some()
+    }
+
     fn discover_workspaces(&self, global_root: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
         if self.read_only {
             discover_registered_workspaces_until(
@@ -181,6 +185,7 @@ fn discover_registered_workspaces_until(
     let mut discovered = DiscoveredWorkspaces::default();
     for (workspace, checkout) in workspace_registry::local_workspaces(&registry) {
         if workspace.status != WorkspaceStatus::Active || !checkout.orbit_dir.exists() {
+            discovered.unloaded_workspaces.push(workspace.name.clone());
             continue;
         }
         if workspace_filter.is_some_and(|selected| selected != workspace.id) {
@@ -196,12 +201,15 @@ fn discover_registered_workspaces_until(
             match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run())
             {
                 Ok(opened) => discovered.push_replica(workspace.clone(), opened),
-                Err(error) => tracing::warn!(
-                    target: "orbit.cmd.sweep",
-                    workspace = %workspace.name,
-                    %error,
-                    "replica checkout could not be opened; its pull settlements wait",
-                ),
+                Err(error) => {
+                    discovered.unloaded_workspaces.push(workspace.name.clone());
+                    tracing::warn!(
+                        target: "orbit.cmd.sweep",
+                        workspace = %workspace.name,
+                        %error,
+                        "replica checkout could not be opened; its pull settlements wait",
+                    );
+                }
             }
             continue;
         }
@@ -384,21 +392,43 @@ fn routine_statuses_with_workspace_filter(
     )
 }
 
+/// The provider one pass reads. A host-wide pass that fails here never reaches
+/// the sweep, so its start is logged here.
+fn sweep_environment(
+    env: &Env,
+    global_root: &Path,
+    options: SweepOptions,
+    workspace_selector: Option<&str>,
+) -> Result<RegistryRoutineEnvironment, OrbitError> {
+    RegistryRoutineEnvironment::load(env, global_root, workspace_selector).inspect_err(|_| {
+        if options.dry_run || workspace_selector.is_some() {
+            return;
+        }
+        if let Err(error) =
+            orbit_core::app::routine::record_failed_pass_start(global_root, Utc::now())
+        {
+            tracing::warn!(target: "orbit.core.sweep", %error, "sweep.pass_start_not_recorded");
+        }
+    })
+}
+
 /// Run one sweep pass over this host's registered workspaces, or only the one
 /// named by `workspace_selector`.
 pub fn run_sweep(
     env: &Env,
     options: SweepOptions,
     workspace_selector: Option<&str>,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
     let global_root = workspace_registry::global_orbit_dir(env)?;
-    let environment = RegistryRoutineEnvironment::load(env, &global_root, workspace_selector)?;
+    let environment = sweep_environment(env, &global_root, options, workspace_selector)?;
     orbit_core::app::routine::run_sweep(
         orbit_core::app::workspace::store_opener(),
         env,
         options,
         environment.local_machine(),
         &environment,
+        timer,
     )
 }
 
@@ -408,12 +438,14 @@ pub fn run_sweep_at(
     global_root: &Path,
     options: SweepOptions,
     workspace_selector: Option<&str>,
+    timer: &mut PassTimer,
 ) -> Result<SweepOutcome, OrbitError> {
-    let environment = RegistryRoutineEnvironment::load(env, global_root, workspace_selector)?;
-    orbit_core::app::routine::run_sweep_pass(
+    let environment = sweep_environment(env, global_root, options, workspace_selector)?;
+    orbit_core::app::routine::run_sweep_pass_timed(
         orbit_core::app::workspace::store_opener(),
         orbit_core::app::routine::SweepContext::production(env, global_root, &environment),
         options,
         environment.local_machine(),
+        timer,
     )
 }

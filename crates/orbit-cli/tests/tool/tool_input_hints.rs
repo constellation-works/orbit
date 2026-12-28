@@ -143,6 +143,47 @@ fn github_ref_checks_refusal_suggests_branch_not_repo() {
     }
 }
 
+/// A commit SHA in `ref` is refused without the `branch` hint, which would
+/// send the same SHA back under another key. The refusal says the tool reads a
+/// branch head only and names `github.run.list` with `commit` for one commit.
+#[test]
+fn github_ref_checks_refusal_names_run_list_for_a_commit_sha() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "ref-checks-sha"])
+        .assert()
+        .success();
+
+    for sha in ["863e9dc06f588afa35d5c2ce57e144754c3d7e08", "863e9dc"] {
+        let input = json!({"ref": sha});
+        let output = orbit_command(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "github.ref.checks",
+                "--input",
+                &input.to_string(),
+                "--json",
+            ])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        assert!(error.get("did_you_mean").is_none(), "{error}");
+        let message = error["error"].as_str().unwrap_or_default();
+        assert!(message.contains("branch head"), "{error}");
+        assert!(message.contains("github.run.list"), "{error}");
+        assert!(message.contains("`commit`"), "{error}");
+    }
+}
+
 /// `github.pr.state` takes `number`. A caller who passes `pr` or `pr_number` is
 /// pointed at `number`, and the refusal stays strict: neither field is accepted
 /// in place of `number`. An unrelated field gets no `number` suggestion.
@@ -197,6 +238,68 @@ fn github_pr_state_refusal_suggests_number_for_pr_fields() {
         }
         assert_eq!(error["error"], message, "{error}");
     }
+}
+
+/// `github.run.logs` takes `job`, and `github.run.view` reports each job's
+/// numeric ID as `job_id`. A caller who passes `job_id` is pointed at `job`,
+/// and the refusal stays strict: `job_id` is not accepted in place of `job`.
+/// An unrelated field gets no `job` suggestion.
+#[test]
+fn github_run_logs_refusal_suggests_job_for_job_id() {
+    let root = tempfile::tempdir().expect("fixture");
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&home).expect("fixture home");
+    git_repo::init(&work);
+    orbit_command(&work, &home)
+        .args(["workspace", "init", "--name", "run-logs-job-hints"])
+        .assert()
+        .success();
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "github.run.logs",
+            "--input",
+            &json!({"run": "123", "job_id": "456"}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert_eq!(error["did_you_mean"], json!(["job"]), "{error}");
+    assert_eq!(
+        error["error"], "invalid input: unknown field 'job_id' (did you mean 'job'?)",
+        "{error}"
+    );
+
+    let output = orbit_command(&work, &home)
+        .args([
+            "tool",
+            "run",
+            "github.run.logs",
+            "--input",
+            &json!({"run": "123", "failed_only": true}).to_string(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("JSON tool error");
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    assert!(error.get("did_you_mean").is_none(), "{error}");
+    let message = error["error"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("invalid input: unknown field 'failed_only'. Valid values: run, job,"),
+        "{error}"
+    );
 }
 
 /// `orbit.task.list` refuses `all` by name and names the two routes that list
@@ -1046,7 +1149,7 @@ fn tool_run_accepts_task_id_alias_and_refuses_conflicting_ids() {
 }
 
 #[test]
-fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
+fn tool_run_refuses_unknown_fields() {
     let root = tempfile::tempdir().expect("fixture");
     let home = root.path().join("home");
     let work = root.path().join("work");
@@ -1108,6 +1211,10 @@ fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
         ("orbit.agents.ci_failures", json!({"bogus_field": 1})),
         ("orbit.experiment.list", json!({"bogus_field": 1})),
         ("orbit.resident.list", json!({"bogus_field": 1})),
+        (
+            "orbit.friction",
+            json!({"action": "stats", "bogus_field": 1}),
+        ),
     ] {
         let error = run_operator_refusal(tool, &input);
         assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
@@ -1118,15 +1225,15 @@ fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
         );
     }
 
-    // Remaining Warn-mode `orbit.friction` names the public tool (`orbit.friction`)
-    // in both stderr warning and JSON result `warnings`, not only the internal op id.
+    // Warn-mode `orbit.codebase` action `related` runs, names the public tool in
+    // both stderr and JSON result `warnings`, and audits the ignored field.
     let warn_output = orbit_command(&work, &home)
         .args([
             "tool",
             "run",
-            "orbit.friction",
+            "orbit.codebase",
             "--input",
-            &json!({"action": "stats", "bogus_field": 1}).to_string(),
+            &json!({"action": "related", "path": "src/lib.rs", "bogus_field": 1}).to_string(),
         ])
         .assert()
         .success()
@@ -1134,22 +1241,40 @@ fn tool_run_refuses_unknown_fields_and_names_public_tool_in_warnings() {
         .clone();
     let stderr_text = String::from_utf8_lossy(&warn_output.stderr);
     assert!(
-        stderr_text
-            .contains("`orbit.friction` action `stats` ignored unknown input field `bogus_field`"),
-        "stderr warning must name the public tool `orbit.friction`: {stderr_text}"
+        stderr_text.contains(
+            "`orbit.codebase` action `related` ignored unknown input field `bogus_field`"
+        ),
+        "stderr warning must name the public tool: {stderr_text}"
     );
-    let body: Value = serde_json::from_slice(&warn_output.stdout).expect("JSON stats output");
+    let body: Value = serde_json::from_slice(&warn_output.stdout).expect("JSON related output");
     let warnings = body["warnings"]
         .as_array()
         .expect("warn-mode result must carry warnings");
     assert!(
         warnings.iter().any(|warning| {
             warning.as_str().is_some_and(|text| {
-                text.contains("`orbit.friction` action `stats`") && text.contains("`bogus_field`")
+                text.contains("`orbit.codebase` action `related`") && text.contains("`bogus_field`")
             })
         }),
         "result warnings must name public tool and ignored field: {body}"
     );
+
+    let audit = orbit_command(&work, &home)
+        .args(["audit", "list", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let audit: Value = serde_json::from_slice(&audit).expect("JSON audit rows");
+    let rows = audit
+        .as_array()
+        .expect("audit rows")
+        .iter()
+        .filter(|row| row["command"] == "tool_input")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "one audit row per unknown field: {audit}");
+    assert_eq!(rows[0]["tool_name"], "orbit.codebase.related");
 }
 
 /// [ORB-38647] `orbit.automation.explain` takes `subject`, not `task_id`.

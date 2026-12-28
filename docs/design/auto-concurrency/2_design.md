@@ -3,7 +3,7 @@ title: Auto-concurrency — Design
 type: design
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-11-29
+updated_date: 2026-12-22
 last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency
@@ -1378,6 +1378,13 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   and live run ids, outstanding reservations, and tasks this pass actually
   admitted, including a returned pull claim. Historical rows remain null;
   attribution is never reconstructed from today's baseline or running set.
+- **Memory terms.** Each recorded point also keeps, in `memory_terms`, what
+  its `memory_bytes` was computed from (§4.1), in bytes: `flat` (baseline plus
+  deliveries held at measured use), `mean_sum` (`Σ μ_i`), `variance_sum`
+  (`Σ v_i`, in bytes²), `p90_sum` (`Σ p_i`) and `p90_max` (`max p_i`). They
+  live inside the point's `points_json`, so the schema does not change and an
+  older binary ignores them. Points recorded without them still load and pair;
+  their terms are absent (`null` in report pairs), never zero.
 - **What is forecast.** The recorded value is `F(t)` plus each task the
   pass actually admitted, counted as a reservation counts: the
   load the forecast expects given what admission did. Under `shadow` that is
@@ -1446,6 +1453,30 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   no observed load, so attributed pairs certify metadata availability, not
   sampling completeness; retain raw pairs and investigate sparse measurements
   before tuning thresholds.
+- **By covered deliveries.** Each offset's
+  `attributed_memory_by_covered_deliveries` splits its attributed pairs by
+  how many deliveries the forecast covered: `covered_deliveries`, `paired`
+  and `under_rate`, fewest first. The `paired` counts sum to
+  `attributed_paired`. It is in `--accuracy --json` and
+  `GET /api/diagnostics/resource_forecast`; the text tables omit it. The
+  count includes every covered delivery, also one held at its measured use
+  or without a profile, which adds to `flat` or nothing rather than to the
+  other terms.
+- **Replaying a memory formula.** Read `pairs` from
+  `orbit run profiles --accuracy --json` and keep those with both
+  `memory_terms` and `attributed_memory_bytes`. First apply the recorded
+  formula and check that it returns `forecast_memory_bytes`:
+  `flat + min(max(mean_sum + 1.645 · sqrt(max(variance_sum, 0)), p90_max), p90_sum)`,
+  rounded to whole bytes and never below zero. Then apply the candidate
+  formula to the same terms; a pair is under-forecast when its result is below
+  `attributed_memory_bytes`. Compare both formulas on that same set of pairs,
+  per `offset_minutes` and `covered_deliveries`, with the mean over-forecast
+  beside the under-rate, since a higher forecast buys fewer misses with fewer
+  admissions. A candidate can use only these five sums and the covered count:
+  anything needing each delivery's own values, such as `Σ σ_i` for fully
+  correlated deliveries, cannot be replayed. The measured load also reflects
+  what the recorded formula admitted; a replay does not show what another
+  formula would have admitted.
 - **Shadow decisions**, per drain, over its `shadow` passes: the distinct
   tasks it admitted, those gap fit would have held, and those gap fit would
   have admitted in a pass that did not. Those columns stay on shadow passes.

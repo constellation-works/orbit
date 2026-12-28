@@ -20,6 +20,7 @@ use orbit_types::plugin::{
 use std::path::Path;
 
 use super::plugin_fixture::PluginFixture;
+use super::store_support;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -29,6 +30,12 @@ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// produce on demand.
 #[cfg(target_os = "linux")]
 const PROBE_DIAGNOSTIC_ENV: &str = "ORBIT_TEST_PLUGIN_BUILD_PROBE_DIAGNOSTIC";
+
+/// The probe result on a host whose `/` is not root-owned, as inside a worker
+/// sandbox that maps it to the worker's user: no plan can be compiled there.
+#[cfg(target_os = "linux")]
+const HOST_ROOT_REFUSAL: &str = "Bubblewrap capability probe could not execute: \
+     sandbox host root must be root-owned and not writable by group or others";
 
 fn commit_source() -> String {
     format!("git+https://example.test/demo.git#{COMMIT}")
@@ -145,7 +152,7 @@ esac
 
 fn assert_nothing_installed(fixture: &PluginFixture) {
     assert!(
-        crate::admission_audit::store_support::plugins(&fixture.runtime)
+        store_support::plugins(&fixture.runtime)
             .read()
             .and_then(|snapshot| snapshot.plugin().list())
             .expect("list plugin rows")
@@ -566,8 +573,9 @@ fn probe_build_profile() -> Result<(), String> {
     orbit_exec::probe_build_sandbox(false).map(|_| ())
 }
 
-/// A nested namespace refusal may be deferred when live execution is optional;
-/// every other unavailable prerequisite fails, as does any required probe.
+/// A nested namespace refusal or a refused host root may be deferred when live
+/// execution is optional; every other unavailable prerequisite fails, as does
+/// any required probe.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn build_profile_available(test: &str) -> bool {
     match probe_build_profile() {
@@ -589,14 +597,12 @@ fn build_profile_available(test: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) -> bool {
-    // Only a failed capability probe reached namespace setup. Selection and
-    // spawn failures must not acquire a deferral even if their text happens
-    // to contain a namespace-refusal phrase.
-    let capability_failure = reason.split_once("Bubblewrap capability probe failed: ");
-    let nested_refusal = capability_failure
-        .is_some_and(|(_, detail)| orbit_types::workflow::is_bubblewrap_namespace_refusal(detail));
+    // The probe's detail follows the build profile's own wrapping text.
+    let refusal = reason
+        .split_once(": ")
+        .is_some_and(|(_, detail)| orbit_exec::is_nested_sandbox_refusal(detail));
     assert!(
-        !required && nested_refusal,
+        !required && refusal,
         "plugin build sandbox is unavailable ({test}): {reason}"
     );
     orbit_exec::report_bwrap_deferral(test, reason);
@@ -604,13 +610,14 @@ fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) ->
 }
 
 /// A live plugin-build test run on a host whose probe refuses: only a nested
-/// namespace refusal reported by the capability probe defers, and only while
-/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. Each case runs the real
+/// namespace refusal reported by the capability probe, or the probe's host root
+/// refusal, defers, and only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is
+/// unset. Each case runs the real
 /// `a_consented_build_installs_its_output_with_a_record` in a child process
 /// with the real flag and the diagnostic shape the Linux probe wraps.
 #[cfg(target_os = "linux")]
 #[test]
-fn build_profile_defers_only_optional_namespace_refusals() {
+fn build_profile_defers_only_optional_host_refusals() {
     use orbit_exec::{BUNDLED_BWRAP_PATH, HOST_BWRAP_PATH};
 
     const LIVE_TEST: &str = "a_consented_build_installs_its_output_with_a_record";
@@ -643,6 +650,15 @@ fn build_profile_defers_only_optional_namespace_refusals() {
                     .to_string(),
             ),
             true,
+        ),
+        (wrapped(HOST_ROOT_REFUSAL.to_string()), true),
+        (
+            wrapped(
+                "Bubblewrap capability probe could not execute: sandbox host root symlink must \
+                 be root-owned"
+                    .to_string(),
+            ),
+            false,
         ),
         (
             wrapped(format!(
@@ -927,7 +943,7 @@ fn a_drifted_pin_still_applies_enabled_false() {
             .get("demo"),
         Some(&false)
     );
-    let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -976,7 +992,7 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
         outcomes[0].message.contains("records no build"),
         "{outcomes:?}"
     );
-    let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -1065,7 +1081,7 @@ pub(super) fn build_record(outputs: Vec<PluginBuildOutputRecord>) -> PluginBuild
 }
 
 fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
-    crate::admission_audit::store_support::plugins(&fixture.runtime)
+    store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
@@ -1074,14 +1090,14 @@ fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
 
 /// Record `build` on the row and in its witness, as a consented install does.
 pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
-    let mut installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let mut installed = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .expect("the plugin is installed");
     installed.build = Some(build.clone());
     record_build_witness(&fixture.global_root, "demo", Some(build)).expect("write the witness");
-    crate::admission_audit::store_support::plugins(&fixture.runtime)
+    store_support::plugins(&fixture.runtime)
         .write(|tx| tx.plugin().put(&installed))
         .expect("record the build");
 }

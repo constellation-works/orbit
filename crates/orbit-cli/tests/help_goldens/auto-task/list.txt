@@ -3,21 +3,10 @@ List every auto-task definition in this workspace
 Usage: orbit auto-task list [OPTIONS]
 
 Options:
-      --enabled
-          Show only enabled (or, with `--disabled`, only disabled) definitions
-
-      --disabled
-          Show only disabled definitions
-
-      --include-inactive-plugins
-          Also list definitions seeded by a plugin that is switched off
-          
-          Covers a plugin switched off in this workspace or on the host; each is marked inactive with the reason
-          
-          [aliases: --all]
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --enabled   Show only enabled (or, with `--disabled`, only disabled) definitions
+      --disabled  Show only disabled definitions
+      --include-inactive-plugins  Also list definitions of switched-off plugins [aliases: --all]
+  -h, --help      Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

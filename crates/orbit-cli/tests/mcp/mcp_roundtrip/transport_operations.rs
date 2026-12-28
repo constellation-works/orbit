@@ -1924,11 +1924,16 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         scheduled["not_before"], "2099-02-01T09:00:00Z",
         "{scheduled}"
     );
-    client.assert_tool_error(
+    let bad_schedule = client.assert_tool_error(
         "orbit_task_update",
         json!({ "id": id, "not_before": "tomorrow", "model": "codex" }),
         "invalid_input",
     );
+    let message = bad_schedule["message"].as_str().expect("error message");
+    assert!(message.contains("RFC 3339"), "{bad_schedule}");
+    assert!(message.contains("`not_before`"), "{bad_schedule}");
+    assert!(!message.contains("--not-before"), "{bad_schedule}");
+    assert!(!message.contains("YYYY-MM-DDTHH:MM"), "{bad_schedule}");
     let cleared = client.update_task(&id, json!({ "not_before": "", "model": "codex" }));
     assert!(cleared.get("not_before").is_none(), "{cleared}");
 
@@ -1943,18 +1948,23 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         }),
     );
     let source_id = source["id"].as_str().expect("source id").to_string();
+    // This host's OS is its implicit label; a fixed `linux` label is
+    // unservable on a macOS host, so require the label this host serves.
+    let host_label = orbit_types::task::HostOs::current()
+        .expect("supported test host")
+        .as_str();
     let typed = client.update_task(
         &id,
         json!({
             "type": "bug",
             "source_task_id": source_id,
-            "requires_labels": ["linux"],
+            "requires_labels": [host_label],
             "model": "codex",
         }),
     );
     assert_eq!(typed["type"], "bug", "{typed}");
     assert_eq!(typed["source_task_id"], source_id, "{typed}");
-    assert_eq!(typed["requires_labels"], json!(["linux"]), "{typed}");
+    assert_eq!(typed["requires_labels"], json!([host_label]), "{typed}");
     client.assert_tool_error(
         "orbit_task_update",
         json!({ "id": id, "task_type": "feature", "model": "codex" }),
@@ -2014,7 +2024,11 @@ fn stdio_task_update_shares_input_rules_and_keeps_mcp_contracts() {
         .or_else(|| config["settings"]["workflow"]["base_branch"].as_str())
         .expect("the workspace's delivery branch")
         .to_string();
-    workspace.run_ok(&["task", "update", &id, "--status", "review", "--force"]);
+    orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["task", "update", &id, "--status", "review", "--force"]),
+    );
     let answer = workspace.home.join("gh-pr-895.json");
     let pull_request = |base: &str| {
         json!({

@@ -1,10 +1,11 @@
 ---
 title: Orbit Core — Overview
+id: DS-14
 owner: codex
 created_date: 2026-07-04
-updated_date: 2026-12-18
+updated_date: 2026-12-23
 last_validated: 2026-12-14
-status: Implemented
+status: Accepted
 stage: shipped
 next: "—"
 feature: orbit-core
@@ -122,15 +123,15 @@ source scan, enforces the runtime direction.
 | Shared constants and DTOs | the app that owns each shape, or the lower of the units that share it (`app/task/`, `app/run/`, `app/review/`, `unit/crew_pool/`) | [ORB-17924] |
 | Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs`, `crates/orbit-core/src/app/auto_task/schedule_display.rs` | [ORB-22623], [ORB-22688] |
 | Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`; settings named from `orbit_clock` directly | [ORB-22688] |
-| Task-to-automation port | `crates/orbit-core/src/app/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
-| Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs` (job: `job_{crew,dispatch,publication,run_read}_port.rs`), implemented in each module's `task_port.rs` (job: `app/run/task_{crew,dispatch,publication,run_read}_port.rs`) | [ORB-17936] |
-| Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `crates/orbit-core/src/app/notice/close/operation.rs` and bound in `crates/orbit-core/src/app/port.rs` | [ORB-23017] |
-| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `crates/orbit-core/src/unit/crew_pool/host_os_wait.rs`, reached for task execution through task-owned `TaskCrewPoolPort::host_os_wait_for_task` | [ORB-22289], [ORB-28395] |
+| Task-to-automation port | `crates/orbit-core/src/app/task/port/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
+| Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/port/*_port.rs` (job: `port/job_port/{crew,dispatch,publication,run_read}.rs`), implemented in each module's `task_port.rs` (job: `app/run/task_{crew,dispatch,publication,run_read}_port.rs`) | [ORB-17936] |
+| Task-owned notice closure on done | `crates/orbit-core/src/app/task/port/notice_port.rs` (`TaskNoticePort`), implemented in `crates/orbit-core/src/app/notice/close/operation.rs` and bound in `crates/orbit-core/src/app/port.rs` | [ORB-23017] |
+| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/base_revision.rs` and `crates/orbit-core/src/app/task/port/executor_host_os_limit.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `crates/orbit-core/src/unit/crew_pool/host_os_wait.rs`, reached for task execution through task-owned `TaskCrewPoolPort::host_os_wait_for_task` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` from `app::drain` (the surface owner, re-exported from `unit::backlog_forecast`) and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
-| Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
-| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
+| Job review-admission hook | `crates/orbit-core/src/app/run/port/review_hook.rs` | [ORB-17924] |
+| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/port/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
 | Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
-| Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/app/run/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
+| Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/app/run/port/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
 | Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/app/run/record/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
 | Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
@@ -157,7 +158,7 @@ access handles used by Core: a `TaskV2Store`, `TaskCoordination`, the task
 document, history, artifact and reservation repositories, the lexical index,
 job runs, executor and policy `FileStore`s, and the host SQLite `Store`. Core
 uses these stores and repositories directly; for example, executor definition
-reads and writes go through a `FileStore` and its `executor_def` repository.
+reads and writes go through a `FileStore` and its `executor_def` repository. The hand-maintained delegation layer that once wrapped these handles was removed [ORB-10355] in favor of direct typed backend access.
 These handles are internal, not an external SDK surface. Outer crates use
 the owning application APIs. Runtime exposes
 mechanisms; coordination across stores or side effects belongs to the owning
@@ -249,7 +250,7 @@ moved the backlog forecast out of `task` to its own place in the chain:
   `task::TaskWorkspaceAutoPort` (the tasks live `run auto` leaves carry).
   [ORB-22313] added `task::TaskPrecedentDecisionPort` for the precedent
   consumer; [ORB-22808] removed both with decision assistance.
-  [ORB-17937] added two job-owned ports in `app/run/drain_port.rs`:
+  [ORB-17937] added two job-owned ports in `app/run/port/drain_port.rs`:
   `run::JobDrainPort` (the explicit drain entry decision, the Git protection
   preflight, the admission resource throttle, a pull drain's claimed leaves
   and carried admissions, the owner's handoff completion authority and commit
@@ -430,7 +431,10 @@ edges leave or enter it from outside the chain:
   `unit::backlog_forecast`, and any reference from `app::codebase` back to the
   forecast.
 - **`routines` → forecast (downward).** The sweep clock in
-  `routines/sweep/tick.rs` calls `record_scheduled_backlog_forecast`. `routines` is
+  `routines/sweep/tick/maintenance.rs` calls `submit_due_backlog_forecast`. It only
+  submits one detached `backlog_forecast_pipeline` run, whose step computes
+  the forecast ([Hourly forecast
+  run](../../architecture/orbit-clock.md#hourly-forecast-run)). `routines` is
   outside the chain, above `automation` and `auto_tasks` (next paragraph).
 
 Review has no edge into `app::codebase`. Selective-review retirement removed
@@ -490,7 +494,7 @@ and calls to auto_tasks-owned inherent methods, UFCS forms included, so the
 port methods keep distinct names.
 
 `tag_instructions` sits outside the chain but above `task` [ORB-22289]. Task
-reads commit-pinned repository files through its own `task::base_revision`
+reads commit-pinned repository files through its own `task::base_revision` [ORB-23421]
 (`run_base_revision`, which reads the recorded worktree base through
 `TaskRunReadPort::stored_run_state`, `workspace_base_revision`, `commit_at`,
 `list_blob_paths_at` and `read_blob_at`), and the guard's `task` upper-module
@@ -509,7 +513,7 @@ suppression, role filtering, capture authority, errors and the combined byte
 budget stay here. The guard refuses a path, grouped tree, `super::` chain or
 inherent call from the single-file module into `experiment`; the helper reads
 stay a legal `experiment -> tag_instructions` edge [ORB-23019]. Executor
-`host_os` limits (`task::executor_host_os_limit`) are a task module; the
+`host_os` limits (`task::port::executor_host_os_limit`) are a task module; the
 host-OS wait that resolves the draw's candidates is
 `unit::crew_pool::task_host_os_wait`; task execution reaches it through the
 task-owned `TaskCrewPoolPort::host_os_wait_for_task` port implemented by the run
@@ -531,7 +535,7 @@ keeps what writes or changes state: the supervisor's exit observation and
 amendment, signal-sender capture, scope creation, placement and teardown,
 and the definition snapshot writer. The guard refuses a path, grouped tree
 or `super::` chain from production code under `app/run/record` that names
-`app::run::pipeline` or a name `app/run/mod.rs` re-exports from it; the
+`app::run::pipeline` or a name `app/run/mod.rs` re-exports from it (a grouped `use` tree is read to its semicolon [ORB-24832]); the
 names are derived from that file, so a new export is covered without being
 listed. Row shapes, audit tool names, the exit-record JSON and the snapshot
 layout are unchanged. The pipeline and its tests use the snapshot path exported by `app::run`.
@@ -578,7 +582,7 @@ the best-effort warn-on-failure log. The closure tick, dedupe keys, revision
 checks, owner fencing and closure timing stay in notice. The guard refuses
 `app/task` flow paths referencing `app::notice`, outside the dispatch-surface files.
 
-The evolution app (the capability-gap ledger) and its task port were removed in [ORB-33314].
+The evolution app (the capability-gap ledger) and its task port were removed in [ORB-33314]; [ORB-23018] had routed task's post-commit checkpoint cost projection through that port.
 
 The remaining back-edges among the modules outside the chain (`resident`,
 `experiment`, `codebase`) and the rest of the application still keep the
@@ -634,5 +638,9 @@ the lower modules’ direct edges into `landing`.
 - [ORB-24548] — kept `task` from naming `backlog_forecast`; `BacklogForecastHistory` and the budget override are reached directly from `backlog_forecast` (the root export was later removed; the surface export is `app::drain`).
 - [ORB-28450] — deleted the `application/` tree, so its modules and `contracts` are now `app/`, `unit/` and `migrate/`.
 - [ORB-28456] — retired the exception ratchet to the hard `app_order.py check-order` and `check-names` gate.
+- [ORB-28395] — emptied the kernel's `ApplicationPort`, so a kernel mechanism that needs a use case's answer takes it as an argument.
+- [ORB-28440] — moved the job pipelines and catalog into `app::run`, with the pipeline at `app/run/pipeline`.
+- [ORB-30484] — moved the experiment and drain reads that crew selection uses into `unit::crew_pool`, which owns its two ports.
+- [ORB-31022] — declared a total order over every app and subsystem unit, the order `app_order.py` checks.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

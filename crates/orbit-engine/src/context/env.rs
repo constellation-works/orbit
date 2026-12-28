@@ -18,7 +18,7 @@
 use orbit_common::env_vars;
 use orbit_common::security::child_env::{
     ACTIVE_TASK_ENV, AGENT_TASK_ENV, MCP_MANAGED_CONTEXT_ENV, MCP_MANAGED_RUN_ID_ENV,
-    MCP_MANAGED_SESSION_ID_ENV,
+    MCP_MANAGED_SESSION_ID_ENV, upsert_env,
 };
 use std::path::Path;
 
@@ -46,8 +46,7 @@ pub(crate) fn default_python_cache_prefix(env: &mut Vec<(String, String)>, prefi
     {
         return;
     }
-    env.retain(|(key, _)| key != VAR);
-    env.push((VAR.to_string(), prefix.to_string_lossy().into_owned()));
+    upsert_env(env, VAR, prefix.to_string_lossy().into_owned());
 }
 
 /// Builds subprocess provenance variables shared by every engine spawn path.

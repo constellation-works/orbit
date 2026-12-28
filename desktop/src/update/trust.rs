@@ -11,6 +11,7 @@ use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use time::{Date, Month};
 
 /// Keep byte-identical to the same constant in
@@ -117,18 +118,29 @@ pub(crate) fn verify_manifest(
 }
 
 /// The lowercase hex SHA-256 that a `sha256sum`-style `manifest` lists for
-/// `asset`.
-pub(crate) fn checksum_for(manifest: &str, asset: &str) -> Option<String> {
-    manifest.lines().find_map(|line| {
+/// `asset`. A manifest that lists any file name twice is refused.
+pub(crate) fn checksum_for(manifest: &str, asset: &str) -> Result<Option<String>, String> {
+    let mut names = BTreeSet::new();
+    let mut found = None;
+    for line in manifest.lines() {
         let mut fields = line.split_whitespace();
-        let digest = fields.next()?;
-        let name = fields.next()?;
+        let (Some(digest), Some(name)) = (fields.next(), fields.next()) else {
+            continue;
+        };
         let name = name.trim_start_matches('*');
         let name = name.rsplit('/').next().unwrap_or(name);
+        if !names.insert(name) {
+            return Err(format!("{name} is listed more than once"));
+        }
         let digest = digest.to_ascii_lowercase();
-        (name == asset && digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .then_some(digest)
-    })
+        if name == asset
+            && digest.len() == 64
+            && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            found = Some(digest);
+        }
+    }
+    Ok(found)
 }
 
 /// Lowercase hex of a finished SHA-256.

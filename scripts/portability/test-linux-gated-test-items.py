@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import tempfile
 import unittest
 
@@ -31,9 +32,7 @@ class LinuxGatedTestItemTests(unittest.TestCase):
                             1, 'test helper fn `fixture`')
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(prefix="linux-gated-", dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(prefix="linux-gated-", dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 

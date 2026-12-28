@@ -1,8 +1,9 @@
 ---
 title: "Scope: UX rules"
+id: DS-53
 owner: claude
 created_date: 2026-10-29
-updated_date: 2026-11-07
+updated_date: 2026-12-23
 last_validated: 2026-11-05
 status: Deprecated
 feature: ux-rules

@@ -23,14 +23,15 @@ receipt. The internal store foundation implements admission receipts, claims and
 Operational admission-receipt compaction and storage accounting are available on the owner
 through `orbit doctor admission-receipts [--compact]` ([ORB-19424]). The retention
 requirements below remain the contract.
-For follower execution, the six protocol
+For follower execution, the seven protocol
 operations — the
 [preflight probe](../2_design.md#41-read-only-admission-probe),
 [receipt lookup](#read-only-receipt-reconciliation), `orbit.task.pull`,
-`orbit.drain.claim.bind`, `orbit.drain.claim.settle` and the late effort report
-`orbit.drain.claim.effort` ([ORB-24115]) — use the deterministic owner/follower
+`orbit.drain.claim.bind`, `orbit.drain.claim.settle`, the late effort report
+`orbit.drain.claim.effort` ([ORB-24115]) and the live-leaf report
+`orbit.drain.claim.observe` ([ORB-40378]) — use the deterministic owner/follower
 internal runtime route ([ORB-12495], [ORB-13625]). Their handlers remain active in the CLI/runtime
-tool registry, while the MCP adapter omits all six from ordinary discovery and refuses public
+tool registry, while the MCP adapter omits all seven from ordinary discovery and refuses public
 calls under both dotted and underscore names, including in operator sessions. The owner-side
 probe and receipt diagnostics remain available through `orbit tool run`; operators also use
 `orbit tool run orbit.drain.claims` for the separate claim inspection, which is off MCP. Handoff
@@ -187,9 +188,12 @@ no count, slot declaration, or caller scan bound. The crew capability is part of
 request, so a replay is judged by the capability it was first sent with, and so is the
 declared OS. Protocol revision 2 adds `crews`, revision 4 adds `os`, and revision 5 replaces
 `caller_review_policy` with `caller_before_pr` and the ship contract's `review_policy` with
-`before_pr`: an older owner rejects the new field even though it is optional, and a revision-4
-caller still sending `caller_review_policy` is refused as `invalid_input` whose message begins
-`protocol_mismatch:`. Revision 6 adds the
+`before_pr`. An older owner rejects `caller_before_pr` even though it is optional. `caller_review_policy`
+is no longer accepted: a revision-4 caller still sending it is refused as `protocol_mismatch` by
+`orbit.drain.probe`, which reports the field as unknown in a warning. `orbit.task.pull` declares a
+closed schema, so it may refuse that unknown field before its `invalid_input` refusal whose message
+begins `protocol_mismatch:`. Upgrade the follower; no caller inside the support window is affected.
+Revision 6 adds the
 ship contract's `review` (below) and the typed handoff's before-PR evidence [ORB-13895]; revision 7
 sends `review_gate`, which a revision-6 owner rejects as an unknown field [ORB-13908]. Revision 8
 captures the owner's `required_validation_commands` in the before-PR `review` contract [ORB-14192].

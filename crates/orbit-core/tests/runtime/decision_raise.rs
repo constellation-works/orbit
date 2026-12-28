@@ -27,16 +27,13 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+#[cfg(target_os = "linux")]
+use super::scenarios::Outcome;
 use crate::git_test_support;
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
-
-/// The broker socket path under a fixture global root, relative to the
-/// fixture root. The token stands for a 16-hex run directory, so its
-/// length is the length every run directory has.
-const BROKER_SOCKET_SUFFIX: &str = "global/state/plugin-broker/0123456789abcdef/broker.sock";
 
 struct Fixture {
     _root: TempDir,
@@ -50,10 +47,7 @@ impl Fixture {
         crate::scenarios::require_isolated_mutable_fixture("decision_raise::Fixture::new");
         // Council and allow-act rows start a plugin broker under the global
         // root; a long ambient TMPDIR would push its socket past sun_path.
-        let root = TempDir::new_in(orbit_common::test_env::short_socket_temp_dir(
-            BROKER_SOCKET_SUFFIX,
-        ))
-        .unwrap();
+        let root = TempDir::new_in(crate::fixture_root::short_root()).unwrap();
         Self::with_root(root, true)
     }
 
@@ -62,10 +56,7 @@ impl Fixture {
         crate::scenarios::require_isolated_mutable_fixture(
             "decision_raise::Fixture::new_outside_git",
         );
-        let root = TempDir::new_in(orbit_common::test_env::short_socket_temp_dir(
-            BROKER_SOCKET_SUFFIX,
-        ))
-        .unwrap();
+        let root = TempDir::new_in(crate::fixture_root::short_root()).unwrap();
         Self::with_root(root, false)
     }
 
@@ -158,7 +149,7 @@ fn raise_input(task: &str, question: &str) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
+fn managed_raise_keeps_shared_root_read_only() -> Outcome {
     use orbit_engine::Dispatch;
 
     use orbit_exec::{LinuxBwrapMountAuthority, LinuxBwrapSpawnRequest};
@@ -209,7 +200,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
                 .is_empty(),
             "the refused raise must leave no request"
         );
-        return crate::scenarios::Outcome::Passed;
+        return Outcome::Passed;
     }
     // Bubblewrap replaces /tmp; keep the fixture and executable visible.
     let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
@@ -255,22 +246,39 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             source: grant.handle.clone(),
         })
         .collect();
-    let mut plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
-        &resolved.fs_profile,
-        &orbit_exec::LinuxBwrapCommand {
-            program: binary.to_str().unwrap(),
-            args: &[
-                "--exact".into(),
-                "decision_raise::managed_scenarios".into(),
-                "--nocapture".into(),
-            ],
-            cwd: Some(&worktree),
-            managed_worktree: true,
-        },
-        authority,
-        None,
-    )
+    let args = [
+        "--exact".into(),
+        "decision_raise::managed_scenarios".into(),
+        "--nocapture".into(),
+    ];
+    let command = orbit_exec::LinuxBwrapCommand {
+        program: binary.to_str().unwrap(),
+        args: &args,
+        cwd: Some(&worktree),
+        managed_worktree: true,
+    };
+    let compile_env = orbit_common::Env::capture();
+    let probe = orbit_exec::probe_bwrap();
+    // Without Bubblewrap the plan is never launched, only its post-run guard is
+    // used, so render it without requiring a root-owned `/`.
+    let mut plan = if probe.available {
+        orbit_exec::compile_linux_bwrap_argv_with_authority(
+            &compile_env,
+            &resolved.fs_profile,
+            &command,
+            authority,
+            None,
+        )
+    } else {
+        orbit_exec::compile_linux_bwrap_golden_argv(
+            &compile_env,
+            &resolved.fs_profile,
+            &command,
+            authority,
+            None,
+            None,
+        )
+    }
     .unwrap();
     let guard = plan.take_post_run_guard();
     let env = vec![
@@ -282,7 +290,6 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         ),
         ("HOME".into(), std::env::var("HOME").unwrap()),
     ];
-    let probe = orbit_exec::probe_bwrap();
     let child = if probe.available {
         orbit_exec::spawn_under_linux_bwrap(LinuxBwrapSpawnRequest {
             plan: &plan,
@@ -314,11 +321,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             &orbit_common::Env::capture(),
             &orbit_exec::ExecRequest {
                 program: binary.display().to_string(),
-                args: vec![
-                    "--exact".into(),
-                    "decision_raise::managed_scenarios".into(),
-                    "--nocapture".into(),
-                ],
+                args: args.to_vec(),
                 current_dir: Some(worktree.display().to_string()),
                 timeout_ms: Some(60_000),
                 stdin_mode: orbit_exec::StdinMode::Null,
@@ -345,7 +348,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         "a sandboxed raise that bypasses the run's broker must leave no request on the host"
     );
     assert!(!fx.repo.join(".orbit/unlisted-file").exists());
-    crate::scenarios::Outcome::Passed
+    Outcome::Passed
 }
 
 #[cfg(target_os = "linux")]

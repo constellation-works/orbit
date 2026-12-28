@@ -27,9 +27,26 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-fn bulk_root() -> PathBuf {
-    let dir = orbit_common::test_env::bulk_write_temp_dir();
-    std::fs::canonicalize(&dir).unwrap_or(dir)
+/// A parent whose checkouts the plugin sandbox protects as it does a real one.
+///
+/// The macOS profile lets every confined process write the host's scratch trees
+/// (`/tmp`, `/private/tmp`, `/private/var/folders`), so a primary checkout in
+/// the temporary directory is writable by design and shows no denial. Cargo's
+/// directory for test files lies in the target directory, outside them.
+fn guarded_root() -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        return crate::fixture_root::bulk_root();
+    }
+    let dir = std::fs::canonicalize(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    for scratch in ["/private/tmp", "/private/var/folders"] {
+        assert!(
+            !dir.starts_with(scratch),
+            "this test needs a target directory outside {scratch}, which every sandboxed plugin \
+             may write: {}",
+            dir.display()
+        );
+    }
+    dir
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -70,7 +87,7 @@ struct PluginDeliveryFixture {
 
 impl PluginDeliveryFixture {
     fn new(required_validation: &[&str]) -> Self {
-        let root = TempDir::new_in(bulk_root()).unwrap();
+        let root = TempDir::new_in(guarded_root()).unwrap();
         let root_path = std::fs::canonicalize(root.path()).unwrap();
         let global_root = root_path.join("home/.orbit");
         let repo = root_path.join("repo");
@@ -1567,7 +1584,7 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
 }
 
 crate::scenario_table!(
-    plugin_delivery_worktree_scenarios,
+    seatbelt: plugin_delivery_worktree_scenarios,
     pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agent,
     missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before_dispatch,
     non_delivery_and_unbound_read_only_plugin_calls_keep_existing_routing,

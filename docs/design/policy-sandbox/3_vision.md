@@ -71,7 +71,7 @@ The wrapper constructs a deterministic Bubblewrap argv with these properties:
 
 1. Start from the host filesystem mounted read-only. Bind resolved positive `modify`
    roots, Cargo download caches for profiles that already grant writes, the shared host
-   `cache/` root for write-capable profiles, and Orbit-owned provider/runtime state roots
+   `cache/` root for write-capable profiles (its `bin` folder stays read-only), and Orbit-owned provider/runtime state roots
    as writable. Later deny mounts still take precedence.
 2. Give the child private user, PID, IPC, and UTS namespaces, a fresh session, parent-death
    cleanup, a minimal `/proc` and `/dev`, and isolated scratch space. Keep the host network

@@ -14,6 +14,7 @@ mod registry;
 #[cfg(unix)]
 pub(crate) use dispatch::RunDispatch;
 pub(crate) use dispatch::call_claim_answer;
+pub(crate) use dispatch::execute_named_repository_read;
 pub(crate) use dispatch::run_tool_dry_run_with_session_context;
 pub(crate) use dispatch::with_decision_apply_attribution;
 #[cfg(unix)]
@@ -26,7 +27,7 @@ pub use dispatch::{
     execute_global_in_process_tool_dispatch,
     execute_global_in_process_tool_dispatch_with_audit_writer, refuse_plugin_child_cli_command,
     refuse_plugin_child_remote_callback, take_owed_audit_warning, take_tool_audit_recorded,
-    tool_suggestion_context, trusted_mcp_audit_context,
+    tool_suggestion_context,
 };
 #[cfg(unix)]
 pub(in crate::adapter) use dispatch::{ReportSource, store_invocation_report};

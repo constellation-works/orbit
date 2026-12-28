@@ -498,7 +498,7 @@ fn pipeline_refresh_has_delivery_evidence(
             && row.evidence["cause"] == "auto_fix_landed"
     });
     Ok(!landed
-        || pr_auto_fix_pushes(&history, pr_number).iter().any(|push| {
+        || pr_auto_fix_pushes(&history, pr_number)?.iter().any(|push| {
             push.blocker == PrAutoFixBlocker::FailedChecks
                 && detail["actor"] == push.run_id
                 && detail["head_sha"] == push.from_head_sha

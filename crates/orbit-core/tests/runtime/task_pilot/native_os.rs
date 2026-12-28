@@ -757,7 +757,10 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
     assert_eq!(exclusion(&workspace, &task), None);
 
     let non_owner = Workspace {
-        root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+        workers: None,
+        root: std::sync::Arc::new(
+            tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+        ),
         runtime: orbit_core::runtime::with_automation_machine_identity(
             workspace.runtime.clone(),
             Some("other-machine".into()),
@@ -797,7 +800,10 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
             super::pilot_audit(&portable_ws.runtime, &portable.id, comments.last().unwrap());
         assert!(audit["native_os_hold"].is_null(), "{criterion}: {audit}");
         let follower_ws = Workspace {
-            root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+            workers: None,
+            root: std::sync::Arc::new(
+                tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+            ),
             runtime: orbit_core::runtime::with_automation_machine_identity(
                 portable_ws.runtime.clone(),
                 Some("other-machine".into()),

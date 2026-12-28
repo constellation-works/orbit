@@ -41,12 +41,17 @@ Each gate can also pass without you, but only when you opt in:
 
 | Gate | What else can pass it |
 |---|---|
-| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). The CI failure sweep, once you enable it, for the repair tasks it files. |
-| `review → done` | A run started with `--complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
+| `proposed → backlog` | Your agent, with `orbit.task.update`, when you ask. A drain started with `orbit run auto --approve-proposed`, which approves the tasks its pilot verifies; see [Authorize the backlog](/how-to/continuous-delivery/#2-authorize-the-backlog). The CI failure sweep, once you enable it, for the repair tasks it files. A resident you granted the [`promote`](/reference/resident-authority/#rights) right, or [`promote_held`](/reference/resident-authority/#rights) for a held `no-auto-approve` proposal. |
+| `review → done` | A run started with `--complete`, a keeper drain with `workflow.standing_drain.complete`, or the owner's `workflow.distributed_completion = "done"` for distributed handoffs. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). A resident you granted the [`merge`](/reference/resident-authority/#rights) or [`accept_shortfall`](/reference/resident-authority/#rights) right can also complete it. Linking a pull request you opened by hand with `orbit task update --delivery-pr` also settles an eligible task after the merge once required checks and reviews pass; see [Deliver with a pull request you opened](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened). |
 
 `--approve-proposed` is off by default and refused with `--pull`: only the
 owner approves work. The `no-auto-approve` and `no-drain` tags each keep a
 task proposed through such a drain. Completion never approves `proposed` work.
+
+A tag listed in [`workflow.approval_hold_tags`](/reference/config/) (default
+`security` and `security-review`) also keeps a proposal from these drains, the
+CI failure sweep and a resident. Your approval releases it, and the tag can
+stay.
 
 A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 `proposed` by default.
@@ -68,9 +73,10 @@ A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 ### Transition rules
 
 `orbit task update`, the dashboard and the `orbit.task.update` tool all check
-a status change against one table. The one exception is an operator's move of
+a status change against one table, with two exceptions: an operator's move of
 a [human-crew](/reference/config/#human-crews) task, covered under
-[Human-crew tasks](#human-crew-tasks) below:
+[Human-crew tasks](#human-crew-tasks) below, and approval of a `review` task,
+covered in the next rule:
 
 | From | Allowed targets |
 |---|---|
@@ -86,8 +92,13 @@ a [human-crew](/reference/config/#human-crews) task, covered under
 
 Three rules sit on top of the table:
 
-- **`done` needs evidence.** It is reachable only from `review`, with a
-  non-empty `execution_summary` or a `job_run_id` whose run succeeded.
+- **`done` needs evidence on an ordinary move.** By that route it is
+  reachable only from `review`, with a non-empty `execution_summary` or a
+  `job_run_id` whose run succeeded. **Approve** on a `review` task is the
+  exception: it completes the task as `done` without that evidence check,
+  though the completion gates still apply — owed post-deploy criteria,
+  unapplied mutation proposals, and a `resolves` target in another workspace
+  refuse it.
 - **`done` and `archived` are terminal.** A regression in delivered work gets
   a new task with a `regression_from` relation. The old task stays closed.
 - **Starting work needs a plan.** Moving to `in-progress` from any status
@@ -112,9 +123,14 @@ operator does outside the pipeline. On the CLI, an operator's move to any
 status skips the table and its plan, review, evidence and verdict gates, so
 `--status done` from `proposed` works without `--force`.
 
-In the dashboard, **Done** uses the normal completion gates for human-crew
-tasks too. When the task has active runs of its own, one confirmation lists
-them and lets you cancel them; Orbit applies the closure after they settle.
+In the dashboard, **Done** on a human-crew task still runs the completion
+gates: an open approval decision, owed post-deploy criteria, unapplied
+mutation proposals, or a `resolves` target in another workspace refuses it.
+A task with no active run of its own then skips the review-only rule and the
+completion-evidence check, so it can go from `proposed` to `done` with an
+empty execution summary. When the task has active runs of its own, the
+ordinary transition and evidence rules apply. One confirmation lists those
+runs and lets you cancel them; Orbit applies the closure after they settle.
 Closing a task does not merge a pull request.
 
 Two limits stay in force:
@@ -226,12 +242,17 @@ A `regression_from` relation takes an optional `regression` object:
 ### Closing frictions
 
 Friction reports are separate records under `orbit friction`, not task
-statuses. A task closes a friction in two ways:
+statuses. Only a `resolves` relation closes a friction. When the task reaches
+`done`, Orbit closes each friction its `resolves` relations name, whether a
+landed pull request or a manual move got it there. Naming a friction ID in the
+title, description or acceptance criteria closes nothing.
 
-- A `resolves` relation closes its friction when the task reaches `done`.
-- A task that reaches `done` through a landed pull request also closes the
-  frictions named in its description or acceptance criteria. A manual move
-  to `done` closes only the `resolves` relations.
+Filing a task that names a friction ID without a `resolves` relation still
+succeeds. Orbit warns with the unlinked IDs and how to add the relation. Add
+the relation with `orbit tool run orbit.task.update` only for a friction the
+task should close, and leave out one the task cites as background. `relations`
+replaces the task's whole list, so include the relations it already has. See
+[Relation types](#relation-types).
 
 A `resolves` target in another workspace refuses the move to `done`: remove
 the relation, or resolve the friction where it lives. To close a friction

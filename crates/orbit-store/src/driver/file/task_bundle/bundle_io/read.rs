@@ -97,6 +97,12 @@ fn read_bundle_at_with(
     let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
     read_bundle_for_id(bundle_dir, &expected_task_id, payloads).map_err(|error| match error {
         BlobReadError::OutsideRoot(_) => error.into(),
+        BlobReadError::Payload { fault, message } => OrbitError::TaskBundleCorrupt {
+            task_id: expected_task_id,
+            path: bundle_dir.to_string_lossy().into_owned(),
+            reason: OrbitError::Store(message).to_string(),
+            payload_fault: Some(fault),
+        },
         BlobReadError::Other(error) => {
             corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error)
         }
@@ -191,6 +197,7 @@ fn corrupt_unless_missing_or_io(
             task_id,
             path: bundle_dir.to_string_lossy().into_owned(),
             reason: other.to_string(),
+            payload_fault: None,
         },
     }
 }

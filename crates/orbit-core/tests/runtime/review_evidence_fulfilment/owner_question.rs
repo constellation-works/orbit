@@ -24,7 +24,7 @@ use super::{
 };
 use crate::review_gate_audit::Fixture;
 
-const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict. \
+const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict.\n\
     Owner decision: criterion 3 asks that git diff -M show the files as moves. \
     Confirm that -M20% is the intended measure, or amend the criterion.";
 
@@ -77,7 +77,7 @@ exit 0
         std::fs::write(&command, script).unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    install_substitute_worker(&fixture);
+    install_substitute_worker(&mut fixture);
     let script = fixture.repo.join("tests/host/probe.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
     std::fs::write(&script, PASSING_PROBE).unwrap();

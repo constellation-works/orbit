@@ -84,6 +84,8 @@ For example, a 5-core forecast with a 1-core baseline and 3 cores of covered loa
 
 Run minutes are weighted by their sampled overlap with the UTC host minute and clipped at the next run minute and recorded run finish. Memory is an overlap-weighted sum of worker peaks, not a synchronized host peak. Known runs and continuations of their admission are covered; reservations resolve to their first measured admission, excluding later re-admissions of the same workspace/task. A covered delivery with no measurement adds no observed load.
 
+JSON also splits each offset's attributed memory under-rate by how many deliveries the forecast covered (`attributed_memory_by_covered_deliveries`: `covered_deliveries`, `paired`, `under_rate`). Pair-level JSON adds `covered_deliveries` and the `memory_terms` behind `forecast_memory_bytes`; both are null on forecasts recorded without them. To test another memory formula against the terms, follow [the replay steps](../design/auto-concurrency/2_design.md#81-the-accuracy-report).
+
 `ATTR_PAIRS` confirms recorded attribution metadata, not complete worker sampling. Inspect gaps or sparse worker measurements before tuning. The fixed baseline excludes later non-delivery host changes as well as later admissions. Retain raw pairs and separate configuration evidence for live post-deploy evaluation. Compare like cohorts and wait for target minutes to mature.
 
 Resource profiles from `orbit run profiles` describe a separate per-delivery population; sparse deliveries and wide spread remain limits on confidence, regardless of host-forecast pair count.

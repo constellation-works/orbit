@@ -45,8 +45,9 @@ The `task-pilot` routine ships enabled and pilots eligible new tasks on the
   ```
 
 Without task IDs, the pilot picks up `proposed` and `backlog` tasks whose
-`context_files` is empty or whose complexity is unassessed. Name a task ID to
-audit it again.
+`context_files` is empty or whose complexity is unassessed, and those whose
+[assessment went stale](#if-you-edit-a-piloted-task). Name a task ID to audit it
+again.
 
 Before you approve, check the pilot run and the context files it applied. Use
 **Jobs › History** and **Tasks** in the dashboard, or the CLI:
@@ -216,10 +217,15 @@ While the window is open, the drain pilots and approves `proposed` tasks,
 including tasks filed after it starts. A task qualifies when it has
 `context_files` and an assessed complexity (or carries `no-diff-expected`), and
 its pilot reports no duplicate, already-landed, conflict, or warning finding.
-Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`.
+Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`, as do
+tasks with a tag listed in
+[`workflow.approval_hold_tags`](/reference/config/) (default `security` and
+`security-review`).
 
-- Tasks tagged `no-auto-approve` or `no-drain` stay `proposed` until a human
-  approves them.
+- Tasks tagged `no-auto-approve` or `no-drain`, or with a listed tag, stay
+  `proposed` until a human approves them.
+- Approving a task releases it. You do not need to remove the tag: a window
+  then starts it like any other `backlog` task, unless the tag is `no-drain`.
 - `orbit run show` and `orbit run readiness` report approval counts and hold
   reasons, including each warning finding. The dashboard shows the same on the
   live window.
@@ -352,6 +358,49 @@ orbit task show "$TASK_ID" --fields status,job_run_id,comments
 ```
 
 A submitted run is not a delivered task; check the task itself.
+
+A `run ship` run (`orbit run ship`, or `orbit run job task_auto_pipeline`) that
+excludes backlog tasks lists them under `Excluded backlog tasks (N)` in
+`orbit run show`. The output has this shape:
+
+```text
+Excluded backlog tasks (1):
+Excluded task <task-id>: <reason> crew=<crew> blocked-by=<task-id>
+  detail: <remedy>
+```
+
+Each entry names:
+
+- the reason code, then the task's crew (`crew=`) and the tasks that block it
+  (`blocked-by=`), when either applies. `blocked-by` names every task the run
+  recorded as holding the task back: a holder of a file lock the task needs, the
+  perf-lane holder, the task itself when a live execution claim holds it, or the
+  holders behind a dependency root the task belongs to.
+- the remedy the run recorded, on a `detail:` line. When the run recorded none,
+  the line reads `current state: orbit run readiness <task-id> --json` instead.
+
+The list is what the run recorded when it excluded each task, and it does not
+change afterwards. `orbit run readiness` reports current state instead: a
+read-only snapshot of what a window would start now and why the rest would wait.
+Read the recorded remedy for why this run skipped the task, and check readiness
+before you act on it.
+
+A bounded window (`orbit run auto`, which returns `$AUTO_RUN_ID`) does not print
+that block. Its workflow, `workspace_auto_pipeline`, has no backlog listing step.
+Instead, `orbit run show "$AUTO_RUN_ID"` reports the tasks the window's last
+admission pass never started:
+
+```text
+Still waiting: <A> admissible, <D> deferred and <E> excluded backlog task(s) were never started at the last pass
+  Task <task-id>: <reason> blocked-by=<task-id>
+```
+
+Each `Task` line gives the reason, then the same blockers as the `Excluded task`
+entries (`waits-on` instead of `blocked-by` for an `unmet_dependency` wait). These
+lines carry no `crew=` field and no `detail:` line, and no `current state:`
+fallback follows them. Some reasons add their remedy in parentheses. Before you
+act on a waiting task, check its current state with
+`orbit run readiness <task-id> --json`.
 
 ### Repair blocked pull requests
 

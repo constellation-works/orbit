@@ -371,6 +371,15 @@ impl JobV2Step {
         }
     }
 
+    /// The deterministic action this step itself runs. Nested steps and an
+    /// unresolved `target:` reference do not count.
+    pub fn deterministic_action(&self) -> Option<&str> {
+        match &self.body {
+            JobV2StepBody::Target(target) => target.spec.deterministic_action(),
+            _ => None,
+        }
+    }
+
     /// Whether this step sets `wait_until`, `expire_when`, `reuse_when` or
     /// `require_result`.
     pub fn declares_auto_task_wait_fields(&self) -> bool {

@@ -140,7 +140,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
         .unwrap();
     let changed = fixture.json(&["task", "update", &id, "--status", "backlog", "--json"]);
     assert!(changed["history"].as_array().unwrap().iter().any(|entry| {
-        entry["event"] == "status_changed"
+        entry["event"] == "proposal_approved"
             && entry["from_status"] == "proposed"
             && entry["to_status"] == "backlog"
     }));
@@ -213,7 +213,7 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
             && !line.contains("sha256")),
         "{field}"
     );
-    assert!(human.contains("status proposed → backlog"), "{human}");
+    assert!(human.contains("proposal_approved"), "{human}");
     assert!(human.contains("timestamp comment"), "{human}");
     for label in ["Created: ", "Updated: "] {
         let stamp = human

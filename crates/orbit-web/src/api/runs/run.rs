@@ -4,7 +4,9 @@ use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::{Command, admit_dashboard_replay, exec};
-use orbit_core::app::run::{JobRunCancelResultProfile, PipelineSubmissionProfile};
+use orbit_core::app::run::{
+    JobRunCancelOptions, JobRunCancelRequest, JobRunCancelResultProfile, PipelineSubmissionProfile,
+};
 use serde_json::json;
 
 use super::locate::{RunLookupFailure, requested_workspace, with_run};
@@ -78,27 +80,22 @@ pub(in crate::api) async fn cancel_run_action(
         Ok(id) => id.to_string(),
         Err(message) => return bad_request(message),
     };
-    if body.queued_only && body.force {
-        return bad_request("queued_only cannot be combined with force".to_string());
-    }
     let requested = requested_workspace(query.as_deref());
     match blocking("cancel run", move || {
+        let request = match JobRunCancelRequest::new(JobRunCancelOptions {
+            reason: body.reason.as_deref(),
+            force: body.force,
+            block: body.block,
+            queued_only: body.queued_only,
+        }) {
+            Ok(request) => request,
+            Err(error) => return Ok(Ok(Err(error))),
+        };
         Ok(with_run(
             &state,
             requested.as_deref(),
             &id,
-            |core, lookup| {
-                exec(
-                    core,
-                    Command::dashboard_cancel(
-                        lookup,
-                        body.queued_only,
-                        body.reason.as_deref(),
-                        body.force,
-                        body.block,
-                    ),
-                )
-            },
+            |core, lookup| exec(core, Command::dashboard_cancel(lookup, request)),
         ))
     })
     .await

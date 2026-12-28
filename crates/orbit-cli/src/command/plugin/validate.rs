@@ -8,18 +8,12 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginValidateArgs {
-    /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or
-    /// that `.orbit-plugin` directory itself
+    /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or `.orbit-plugin` itself
     pub dir: PathBuf,
     /// Treat the source as a verified first-party checkout
-    ///
-    /// An `origin: orbit` manifest is then validated as it would be on install.
     #[arg(long)]
     pub first_party: bool,
-    /// Print the effective sandbox profile and child environment without running the backend
-    ///
-    /// Uses the registered workspace's config. Outside one, renders with host
-    /// config; use `--workspace` for workspace config.
+    /// Print the effective sandbox profile and child environment; run nothing
     #[arg(long)]
     pub render: bool,
 }

@@ -10,7 +10,7 @@ use orbit_common::test_env;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempfile::{TempDir, tempdir};
+use tempfile::{TempDir, tempdir_in};
 
 struct Fixture {
     _temp: TempDir,
@@ -22,7 +22,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let temp = tempdir().expect("tempdir");
+        let temp = tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
         let home = temp.path().join("home");
         let root = temp.path().join("orbit-root");
         let alpha = temp.path().join("alpha");

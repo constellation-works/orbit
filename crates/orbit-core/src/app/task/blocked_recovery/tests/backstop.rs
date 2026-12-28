@@ -1272,7 +1272,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
         task::list_decision_requests(&runtime, None, Some(&task.id), false)
             .expect("decision requests")
             .iter()
-            .filter_map(|request| request.human_action.as_deref())
+            .filter_map(|request| request.operator_detail.as_deref())
             .collect::<Vec<_>>()
             .join("\n")
     );

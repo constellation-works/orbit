@@ -652,6 +652,11 @@ fn trusted_resolution_never_consults_path() {
 /// and relative pointers to a gitdir outside its common directory.
 #[test]
 fn tmp_linked_worktree_retains_git_without_exposing_host_scratch() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::tmp_linked_worktree_retains_git_without_exposing_host_scratch",
+    ) {
+        return;
+    }
     for managed in [false, true] {
         let temp = tempfile::tempdir_in("/tmp").expect("fixture under /tmp");
         let root = temp.path().canonicalize().expect("canonical root");
@@ -814,6 +819,11 @@ fn worktree_profile(worktree: &Path, reallows: Vec<String>) -> ResolvedFsProfile
 
 #[test]
 fn absent_anchor_kind_comes_from_rule_semantics_not_filename_shape() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::absent_anchor_kind_comes_from_rule_semantics_not_filename_shape",
+    ) {
+        return;
+    }
     let (_temp, worktree) = fresh_worktree();
     let orbit = worktree.join(".orbit");
     let resolved = worktree_profile(
@@ -861,6 +871,79 @@ fn absent_anchor_kind_comes_from_rule_semantics_not_filename_shape() {
     }
 }
 
+/// A directory above a denied path is a mount point only if no later bind
+/// covers it, so each deny binds its own parents just before its own mount:
+/// after the earlier deny and the re-allow that both cover `scratch`.
+#[test]
+fn a_deny_binds_its_parents_after_every_mount_that_covers_them() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::a_deny_binds_its_parents_after_every_mount_that_covers_them",
+    ) {
+        return;
+    }
+    let (_temp, worktree) = fresh_worktree();
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let config = worktree.join("config");
+    let scratch = config.join("scratch");
+    let keep = scratch.join("keep");
+    let deeper = keep.join("deeper");
+    fs::create_dir_all(&deeper).expect("nested directories");
+    let resolved = profile(vec![
+        subtree(&worktree),
+        deny(subtree(&config)),
+        subtree(&scratch),
+        deny(subtree(&deeper)),
+    ]);
+
+    let plan = compile_true(&resolved, &worktree, true).expect("compile");
+    let joined = plan.args.join(" ");
+
+    let expected = [
+        bind(&worktree),
+        ro_bind(&config),
+        bind(&scratch),
+        bind(&keep),
+        ro_bind(&deeper),
+    ]
+    .join(" ");
+    assert_contains(&joined, &expected, "nested deny");
+}
+
+/// The same profile, run: the parent of the nested deny stays where it is, and
+/// its other entries stay writable.
+#[test]
+fn bwrap_child_cannot_rename_the_parent_of_a_nested_write_deny() {
+    if probe_or_defer("bwrap_child_cannot_rename_the_parent_of_a_nested_write_deny").is_none() {
+        return;
+    }
+    let (_temp, worktree) = fresh_worktree();
+    let worktree = worktree.canonicalize().expect("canonical worktree");
+    let config = worktree.join("config");
+    let scratch = config.join("scratch");
+    let deeper = scratch.join("keep/deeper");
+    fs::create_dir_all(&deeper).expect("nested directories");
+    let resolved = profile(vec![
+        subtree(&worktree),
+        deny(subtree(&config)),
+        subtree(&scratch),
+        deny(subtree(&deeper)),
+    ]);
+    let script = "if echo ok > config/scratch/keep/sibling; then echo wrote; fi; \
+                  if mv config/scratch/keep config/scratch/moved; then echo renamed; fi; \
+                  if : > config/scratch/keep/deeper/file; then echo wrote-under-deny; fi";
+
+    let plan = compile_sh(&resolved, script, Some(&worktree), true).expect("compile");
+    let output = run_captured(&plan, &child_env(&[("PATH", PATH)]), Some(&worktree));
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "wrote",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(deeper.is_dir(), "the denied directory stays at its path");
+}
+
 #[test]
 fn ungranted_paths_are_never_materialized_and_report_the_deny_that_shadows_them() {
     let (_temp, worktree) = fresh_worktree();
@@ -900,6 +983,11 @@ fn ungranted_paths_are_never_materialized_and_report_the_deny_that_shadows_them(
 /// worktree.
 #[test]
 fn definition_and_cursor_roots_stay_separate_across_local_and_shared_orbit_dirs() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::definition_and_cursor_roots_stay_separate_across_local_and_shared_orbit_dirs",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
     let shared = temp.path().join("primary/.orbit");
     let worktree = shared.join("state/worktrees/orbit-jrun-test");
@@ -1020,6 +1108,9 @@ fn write_grants_reject_symlink_escapes_table() {
 /// materialization of effective grants.
 #[test]
 fn argv_ordering_table() {
+    if orbit_exec::defer_in_worker_sandbox("linux_sandbox::argv_ordering_table") {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
 
     // Row: argv_is_deterministic_and_orders_denies_after_writable_parent.
@@ -1173,6 +1264,9 @@ fn argv_ordering_table() {
 /// so compiler caches can key on path-independent prefixes.
 #[test]
 fn stable_mount_table() {
+    if orbit_exec::defer_in_worker_sandbox("linux_sandbox::stable_mount_table") {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
 
     // Row: managed_worktree_argv_binds_stable_workspace_and_build_mounts.
@@ -1288,6 +1382,9 @@ fn stable_mount_table() {
 /// row.)
 #[test]
 fn direct_invocation_policy_table() {
+    if orbit_exec::defer_in_worker_sandbox("linux_sandbox::direct_invocation_policy_table") {
+        return;
+    }
     let (temp, workspace) = fresh_workspace();
 
     // Row direct_invocation_fails_closed_for_overlapping_non_subtree_deny is not
@@ -1381,6 +1478,11 @@ fn dotenv_denies(workspace: &Path) -> Vec<String> {
 /// grant hard-linked to a `.env` still refuses.
 #[test]
 fn direct_invocation_allows_exact_file_grants_but_refuses_directory_grants() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::direct_invocation_allows_exact_file_grants_but_refuses_directory_grants",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let state = workspace.join(".orbit/state");
     fs::create_dir_all(&state).expect("create state dir");
@@ -1438,6 +1540,11 @@ fn direct_invocation_allows_exact_file_grants_but_refuses_directory_grants() {
 /// refusal, whose profile and message are identical to the unsafe check here.
 #[test]
 fn kernel_enforces_existing_and_new_protected_env_paths_for_read_only_direct_invocation() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::kernel_enforces_existing_and_new_protected_env_paths_for_read_only_direct_invocation",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let existing = workspace.join(".env");
     let created = workspace.join("new.env");
@@ -1887,6 +1994,11 @@ fn post_run_guard_removes_scratch_symlink_not_target() {
 /// still a new forbidden match.
 #[test]
 fn dangling_deny_glob_link_keeps_managed_runs_usable() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::dangling_deny_glob_link_keeps_managed_runs_usable",
+    ) {
+        return;
+    }
     let (_temp, workspace, scratch) = scratch_workspace();
     let root = workspace.display().to_string();
     let deny_glob = format!("{root}/**/*.orbitdeny");
@@ -2024,6 +2136,9 @@ fn dangling_deny_glob_link_keeps_managed_runs_usable() {
 /// write exception does not beat the later secret globs.
 #[test]
 fn managed_worktree_guard_table() {
+    if orbit_exec::defer_in_worker_sandbox("linux_sandbox::managed_worktree_guard_table") {
+        return;
+    }
     // Row: managed_worktree_guard_rejects_new_forbidden_match, folded into the
     // secret_paths row below as the `new.env` case verified without a scratch
     // root.
@@ -2339,6 +2454,11 @@ fn an_ordered_write_exception_tells_a_non_utf8_name_from_its_sibling() {
 /// through a link names the file it reaches.
 #[test]
 fn child_rules_mount_the_children_and_not_the_directory() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::child_rules_mount_the_children_and_not_the_directory",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let sub = workspace.join("sub");
     fs::create_dir(&sub).expect("sub");
@@ -2384,6 +2504,9 @@ fn child_rules_mount_the_children_and_not_the_directory() {
 /// build cache stays descriptor backed there.
 #[test]
 fn stable_path_mounts_keep_one_spelling() {
+    if orbit_exec::defer_in_worker_sandbox("linux_sandbox::stable_path_mounts_keep_one_spelling") {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     fs::create_dir(workspace.join("target")).expect("build directory");
     let plan = compile_true(
@@ -2417,6 +2540,11 @@ fn stable_path_mounts_keep_one_spelling() {
 /// plan repeats it, and the plan still runs.
 #[test]
 fn a_granted_directory_is_mounted_by_descriptor_at_every_path() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::a_granted_directory_is_mounted_by_descriptor_at_every_path",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let source = fs::File::open(&workspace).expect("open the granted directory");
     let script = format!(
@@ -2459,6 +2587,11 @@ fn a_granted_directory_is_mounted_by_descriptor_at_every_path() {
 /// command's arguments as the caller wrote them.
 #[test]
 fn descriptor_mounts_keep_the_command_arguments() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::descriptor_mounts_keep_the_command_arguments",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let granted = workspace.display().to_string();
     let args: Vec<String> = [
@@ -2495,6 +2628,11 @@ fn descriptor_mounts_keep_the_command_arguments() {
 /// grant.
 #[test]
 fn a_read_only_mount_of_a_granted_directory_uses_its_descriptor() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::a_read_only_mount_of_a_granted_directory_uses_its_descriptor",
+    ) {
+        return;
+    }
     let (_temp, workspace) = fresh_workspace();
     let kept = workspace.join("kept");
     fs::create_dir(&kept).expect("kept directory");
@@ -2566,6 +2704,11 @@ fn compile_with_granted_directory(
 /// Git directory.
 #[test]
 fn git_metadata_mounts_read_a_well_formed_pointer() {
+    if orbit_exec::defer_in_worker_sandbox(
+        "linux_sandbox::git_metadata_mounts_read_a_well_formed_pointer",
+    ) {
+        return;
+    }
     let temp = tempfile::tempdir_in("/tmp").expect("fixture under /tmp");
     let root = temp.path().canonicalize().expect("canonical root");
     let (_primary, workspace) = linked_worktree(&root);

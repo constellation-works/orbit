@@ -6,7 +6,9 @@
 
 use orbit_common::fs::git::GIT_FETCH_CAS_ATTEMPTS;
 use orbit_common::process::shell::quote_posix_arg;
-use orbit_common::test_env::{assert_child_test_passed, run_child_test};
+use orbit_common::test_env::{
+    assert_child_test_passed, report_git_feature_deferral, run_child_test,
+};
 use orbit_engine::{Dispatch, DispatchError};
 use orbit_tools::ToolContext;
 use orbit_types::task::TaskStatus;
@@ -47,6 +49,11 @@ const DIRECTORY_LOCK_ERROR: &str = concat!(
     "error: cannot lock ref 'refs/orbit/pilot-source/stub': ",
     "unable to create directory for .git/refs/orbit/pilot-source/stub"
 );
+
+const LEGACY_NOTE: &str = "\
+Orbit keeps this directory so deleting a pilot source ref cannot remove it
+while another fetch is creating one.
+";
 
 struct PreparedOriginFixture {
     _root: TempDir,
@@ -572,25 +579,47 @@ fn concurrent_private_source_fetches_keep_the_namespace() {
     assert_ref_db_valid(&fixture.repo);
 }
 
+/// Whether the installed Git's `fsck` reports a loose ref with a dotfile name
+/// component, the shape the legacy keep file has. An older Git does not check
+/// ref names. The probe writes that shape into a scratch repository, so the
+/// `badRefName` assertion is required wherever Git reports it.
+fn git_fsck_reports_bad_ref_names() -> bool {
+    let scratch = TempDir::new().expect("scratch repository");
+    assert_git(scratch.path(), &["init", "-q"]);
+    let namespace = scratch.path().join(".git/refs/orbit/probe");
+    fs::create_dir_all(&namespace).expect("probe namespace");
+    fs::write(namespace.join(".orbit-keep"), LEGACY_NOTE).expect("probe legacy file");
+    let fsck = run_git(scratch.path(), &["fsck"]).expect("probe git fsck");
+    fsck.stderr.contains("badRefName")
+}
+
 #[test]
 fn legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks() {
-    const LEGACY_NOTE: &str = "\
-Orbit keeps this directory so deleting a pilot source ref cannot remove it
-while another fetch is creating one.
-";
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "legacy_dotfile_keep_is_replaced_with_directory_and_passes_ref_checks"
+    );
     let fixture = LocalBareOrigin::new();
     let namespace = pilot_source_dir(&fixture.repo);
     fs::create_dir_all(&namespace).expect("create namespace");
     let keep = namespace.join(".orbit-keep");
     fs::write(&keep, LEGACY_NOTE).expect("write legacy keep file");
 
-    let before = run_git(&fixture.repo, &["fsck"]).expect("git fsck before");
-    assert!(
-        !before.success && before.stderr.contains("badRefName"),
-        "expected legacy dotfile to fail git fsck: stdout={} stderr={}",
-        before.stdout,
-        before.stderr
-    );
+    if git_fsck_reports_bad_ref_names() {
+        let before = run_git(&fixture.repo, &["fsck"]).expect("git fsck before");
+        assert!(
+            !before.success && before.stderr.contains("badRefName"),
+            "expected legacy dotfile to fail git fsck: stdout={} stderr={}",
+            before.stdout,
+            before.stderr
+        );
+    } else {
+        report_git_feature_deferral(
+            TEST,
+            "fsck ref-name checks",
+            "the legacy dotfile fsck assertion",
+        );
+    }
 
     let fetched = fetch_local_origin(&fixture.repo).expect("fetch replaces legacy keep file");
     assert_eq!(fetched, fixture.origin_commit);

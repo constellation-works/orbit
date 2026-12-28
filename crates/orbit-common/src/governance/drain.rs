@@ -57,18 +57,6 @@ const PROBE: OperationSpec<DrainVerb> = OperationSpec {
             ParamType::Boolean,
             "Optional. Whether the executor's `review.timing` is `before_pr`. Diagnostic only: a claimed leaf runs the before-PR review the owner's ship contract captures, never the executor's own. After-landing review never affects admission.",
         ),
-        // Revision-4 followers still send this ignored legacy field.
-        ParamSpec {
-            name: "caller_review_policy",
-            aliases: &[],
-            param_type: ParamType::String,
-            required: false,
-            preserve_empty: false,
-            default: None,
-            redact: Redaction::None,
-            mcp_description: None,
-            cli: None,
-        },
     ]],
     at_least_one_of: &[],
     retired_fields: &[],
@@ -162,11 +150,6 @@ const PULL: OperationSpec<DrainVerb> = OperationSpec {
             "visual_resolution",
             ParamType::Integer,
             "Retired with visual review: accepted from an executor on an earlier build and ignored. Omit it.",
-        ),
-        mcp_only(
-            "caller_review_policy",
-            ParamType::String,
-            "Deprecated and ignored: the review-policy label distributed-drain protocol revisions before 5 sent. Accepted only so an older caller is refused as `protocol_mismatch` rather than for an unknown field.",
         ),
         required(mcp_only(
             "run_context",
@@ -390,6 +373,43 @@ const CLAIM_EFFORT: OperationSpec<DrainVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
+const CLAIM_OBSERVE: OperationSpec<DrainVerb> = OperationSpec {
+    verb: DrainVerb::ClaimObserve,
+    cli_path: &[],
+    tool_name: "orbit.drain.claim.observe",
+    tool_description: concat!(
+        "Report that a claimed leaf is still running on this machine, and whether it is stalled ",
+        "on its own memory limit (diagnostic only). Rules: the orbit skill's ",
+        "tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    ),
+    cli_about: "",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Write,
+    params: &[&[
+        required(mcp_only(
+            "claim_id",
+            ParamType::String,
+            "The claimed or running claim whose leaf runs on this machine.",
+        )),
+        required(mcp_only(
+            "run_id",
+            ParamType::String,
+            "The leaf run bound to that claim.",
+        )),
+        mcp_only(
+            "memory_stalled_since",
+            ParamType::String,
+            "RFC 3339 time the run's sustained stall on its own memory limit began, read from this machine's own records. Omitted when the run is not stalled, which clears an earlier report.",
+        ),
+    ]],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Warn,
+    additional_properties: true,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
 operation_registry! {
     noun: DRAIN;
     /// The drain verbs, joining their specs to exhaustive surface tables.
@@ -411,5 +431,7 @@ operation_registry! {
         Claims => CLAIMS,
         /// `orbit.drain.claim.effort`.
         ClaimEffort => CLAIM_EFFORT,
+        /// `orbit.drain.claim.observe`.
+        ClaimObserve => CLAIM_OBSERVE,
     }
 }

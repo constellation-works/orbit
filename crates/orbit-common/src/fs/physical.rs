@@ -130,6 +130,34 @@ pub fn physical_with_missing_tail(path: &Path) -> PathBuf {
     resolved
 }
 
+/// Refuse a folder that filesystem rules cannot name exactly.
+///
+/// Rules are text and read `*` and `?` as wildcards, so a folder that text
+/// cannot name, or whose own path holds a wildcard, gets none. The path as
+/// given and the real path both count. Rules that a profile writes keep their
+/// wildcards.
+///
+/// # Errors
+/// Returns [`OrbitError::PolicyDenied`] that starts with `what` and the path.
+pub fn refuse_unnameable_root(what: &str, given: &Path) -> Result<(), OrbitError> {
+    for root in [given, physical_with_missing_tail(given).as_path()] {
+        let Some(text) = root.to_str() else {
+            return Err(OrbitError::PolicyDenied(format!(
+                "{what} `{}` is not valid UTF-8, so no filesystem rule can name it; rename or \
+                 move the folder",
+                root.display()
+            )));
+        };
+        if text.contains(['*', '?']) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "{what} `{text}` contains `*` or `?`, which filesystem rules read as wildcards; \
+                 rename or move the folder"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Collapse `.` and `..` by name alone, without asking the filesystem.
 ///
 /// Used for a path no existing ancestor can resolve, and for comparisons that

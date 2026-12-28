@@ -3,6 +3,7 @@ use orbit_types::task::TaskStatus;
 use serde_json::json;
 
 use super::support::add_auto_task;
+use crate::dispatch_admission::PressureProbe;
 
 // A real resume seeds the preserved checkpoint before its worker starts.
 // Substitute workers keep that interval deterministic; no provider is invoked.
@@ -34,6 +35,8 @@ pub(super) fn resumed_children_keep_their_invocation_and_admit_on_both_routes() 
                 Err(error) => panic!("substitute worker: {error}"),
             }
         };
+        // macOS accepted sockets inherit the listener's non-blocking mode.
+        socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(WaitDuration::from_secs(10)))
             .unwrap();
@@ -90,7 +93,7 @@ pub(super) fn resumed_children_keep_their_invocation_and_admit_on_both_routes() 
                 },
             )
             .unwrap(),
-            crate::dispatch_admission::PressureProbe::calm(),
+            PressureProbe::calm(),
         );
         std::fs::create_dir_all(&runtime.base().paths().jobs_dir).unwrap();
         std::fs::write(

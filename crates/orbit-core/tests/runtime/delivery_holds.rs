@@ -544,10 +544,14 @@ fn completion_outcome(
             .to_string(),
         )
         .unwrap();
-        // The detached substitute waits for this marker, so it cannot
-        // interrupt the resumed run this test executes in process.
+        // The detached substitute stays owned until this test has executed the
+        // resumed run in process, and is released and reaped before the root drops.
         let released = fx.repo.join("resumed-worker-released");
-        crate::worker_fixture::install(&released, "created");
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            &released,
+            fx.runtime.base().paths().repo_root.clone(),
+        );
+        owned.retain_workspace(fx._root.clone());
         let resumed = orbit_core::app::run::submit_resume_run(
             &fx.runtime,
             &run.run_id,
@@ -573,7 +577,7 @@ fn completion_outcome(
             ),
             &resumed.run_id,
         );
-        std::fs::write(&released, "").unwrap();
+        owned.release_and_wait(std::slice::from_ref(&resumed.run_id));
         executed.unwrap();
         let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);

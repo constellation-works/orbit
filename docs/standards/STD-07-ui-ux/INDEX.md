@@ -62,6 +62,7 @@
 - R29 · review · A summary figure MUST sit with the detail it summarises, in that panel's header or as its first line.
 - R34 · local · A chart MUST label each mark with its name only.
 - R36 · review · Rows that share a rank, band or group MUST be ordered by the figure the view ranks on, so that the column reads in orde…
+- R49 · review · An action the operator is likely to take next, and any action whose omission would cost them, MUST be visible without o…
 
 ### State and feedback
 
@@ -84,3 +85,4 @@
 
 - R25 · review · A new view or a redesign MUST start from a mock the owner approves before it is built.
 - R26 · review · Every UI correction the owner makes MUST be recorded as a UI fix task that quotes it.
+- R50 · review · A UI change MUST be checked in the states it can affect, such as after a scope, filter or page switch, or at another wi…

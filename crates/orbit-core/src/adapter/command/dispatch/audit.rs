@@ -88,13 +88,6 @@ pub(super) fn resolve_audit_context(
     }
 }
 
-/// Resolve MCP audit correlation exclusively from the managed process
-/// envelope. Model-authored tool JSON and session audit metadata are not
-/// correlation inputs.
-pub fn trusted_mcp_audit_context(env: &orbit_common::Env) -> AuditContext {
-    trusted_mcp_audit_context_with_env(env)
-}
-
 fn trusted_mcp_audit_context_with_env(env: &Env) -> AuditContext {
     if managed_dispatch_context_from_env(env) {
         AuditContext {

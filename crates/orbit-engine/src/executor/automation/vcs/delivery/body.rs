@@ -8,13 +8,12 @@ use std::collections::BTreeMap;
 
 use super::screenshots::Screenshots;
 use crate::context::PrConfig;
-use crate::executor::automation::vcs::attribution::orchestration_trailer;
-use crate::executor::automation::vcs::candidate::BranchFreshness;
-use crate::executor::automation::vcs::conventions::{
-    TaskValues, meaningful_execution_summary, render_acceptance_criteria, render_freshness_list,
-    task_url,
+use crate::executor::automation::vcs::candidate::{BranchFreshness, render_freshness_list};
+use crate::executor::automation::vcs::commit::attribution::orchestration_trailer;
+use crate::executor::automation::vcs::commit::convention::{
+    TaskValues, meaningful_execution_summary, render_acceptance_criteria, task_url,
 };
-use crate::executor::automation::vcs::forge_text;
+use crate::executor::automation::vcs::commit::forge_text;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 
@@ -25,6 +24,10 @@ pub(super) const BODY_TEMPLATE_KEY: &str = "pr.body_template";
 /// the pull request opens as a draft so the heading never stands empty.
 pub(super) const MISSING_SECTION_NOTE: &str = "> **Missing required section.** The implementer \
      did not fill this section, so Orbit opened this pull request as a draft.";
+
+/// Stands where the description and acceptance criteria would, for a task
+/// whose tags keep them on its record.
+const WITHHELD_TEXT_NOTE: &str = "The description and acceptance criteria are on the task.";
 
 /// What a single-task body is rendered from beyond the task: the body
 /// template's text, when one applies, the agent-filled sections the
@@ -56,10 +59,11 @@ pub(super) fn build_batch_pr_body(
 ) -> Result<RenderedBody, OrbitError> {
     let conventions = &pr_config.conventions;
     let (mut body, missing_required) = if let [task] = tasks {
+        let freshness_list = render_freshness_list(freshness);
         let values = TaskValues {
             task,
             pr_config,
-            freshness: Some(freshness),
+            freshness: Some(&freshness_list),
         };
         let (body, missing) = match inputs.template {
             Some(template) => render_template_body(template, &values, inputs)?,
@@ -579,13 +583,15 @@ pub(super) fn build_legacy_batch_pr_body(
 }
 
 pub(super) fn render_single_task_section(task: &Task, pr_config: &PrConfig) -> String {
+    let line = render_single_task_line(task, pr_config);
+    if pr_config.conventions.withholds_task_text(&task.tags) {
+        return format!("## Task\n\n{line}\n\n{WITHHELD_TEXT_NOTE}");
+    }
     let acceptance_criteria = render_acceptance_criteria(&task.acceptance_criteria);
 
     format!(
         "## Task\n\n{}\n\n### Description\n\n{}\n\n### Acceptance Criteria\n\n{}",
-        render_single_task_line(task, pr_config),
-        task.description,
-        acceptance_criteria
+        line, task.description, acceptance_criteria
     )
 }
 

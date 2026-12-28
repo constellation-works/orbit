@@ -1,4 +1,5 @@
 use chrono::Utc;
+use orbit_automation::routines::sweep::{PassTimer, SweepStep};
 use orbit_clock::load_clock_settings;
 use orbit_common::OrbitError;
 use orbit_types::workspace::Workspace;
@@ -75,6 +76,7 @@ pub(super) fn each_workspace_in_tick<'a, T>(
     deadline: Instant,
     skipped: &mut BTreeSet<String>,
     failed_event: Option<&'static str>,
+    (timer, step): (&mut PassTimer, SweepStep),
     mut phase: impl FnMut(&Workspace, &Run) -> Result<T, OrbitError>,
 ) {
     for (workspace, runtime) in workspaces {
@@ -82,7 +84,7 @@ pub(super) fn each_workspace_in_tick<'a, T>(
             continue;
         }
 
-        if let Err(error) = phase(workspace, runtime)
+        if let Err(error) = timer.time(step, Some(&workspace.name), || phase(workspace, runtime))
             && let Some(event) = failed_event
         {
             tracing::warn!(

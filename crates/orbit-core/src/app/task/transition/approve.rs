@@ -4,6 +4,7 @@ use crate::app::task;
 use crate::app::task::TaskNoticePort;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::ActorKind;
 use crate::runtime::stored::friction::store_for;
 
 /// What an approval or a decision-answered rejection runs on other records
@@ -39,6 +40,9 @@ struct ApprovalRequest {
     history: Vec<orbit_types::task::TaskHistoryEntry>,
     guard_run_ownership: bool,
     guard_open_decision: bool,
+    /// The approval comes from a surface whose caller is not a proven
+    /// operator, so it cannot close a human crew's task.
+    unproven_caller: bool,
 }
 
 /// Move a task to backlog through the approval body when its current
@@ -77,12 +81,15 @@ pub(crate) fn transition_task_to_backlog_with_identity(
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
                 },
-                agent,
-                model,
+                task::TaskUpdateIdentity {
+                    agent,
+                    model,
+                    operator: false,
+                },
                 None,
                 None,
             )
-            .map(|(task, _)| task)
+            .map(|applied| applied.task)
         }
     })
 }
@@ -120,6 +127,7 @@ pub fn approve_task_with_identity(
             history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
+            unproven_caller: false,
         },
     )
 }
@@ -146,6 +154,7 @@ pub(crate) fn approve_task_with_decision(
             history: Vec::new(),
             guard_run_ownership: false,
             guard_open_decision: false,
+            unproven_caller: false,
         },
     )
 }
@@ -160,9 +169,9 @@ pub(crate) fn approve_task_guarding_run_ownership(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: task::TaskUpdateIdentity,
 ) -> Result<Task, OrbitError> {
+    let unproven_caller = !identity.is_operator();
     approve_task_locked(
         rt,
         id,
@@ -170,11 +179,12 @@ pub(crate) fn approve_task_guarding_run_ownership(
             note,
             decision: None,
             comment,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: false,
+            unproven_caller,
         },
     )
 }
@@ -185,9 +195,9 @@ pub(crate) fn approve_task_for_dashboard(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: task::TaskUpdateIdentity,
 ) -> Result<Task, OrbitError> {
+    let unproven_caller = !identity.is_operator();
     approve_task_locked(
         rt,
         id,
@@ -195,11 +205,12 @@ pub(crate) fn approve_task_for_dashboard(
             note,
             decision: None,
             comment,
-            agent,
-            model,
+            agent: identity.agent,
+            model: identity.model,
             history: Vec::new(),
             guard_run_ownership: true,
             guard_open_decision: true,
+            unproven_caller,
         },
     )
 }
@@ -269,6 +280,7 @@ pub(crate) fn approve_with_history(
             history,
             guard_run_ownership: true,
             guard_open_decision: false,
+            unproven_caller: false,
         },
     )
 }
@@ -309,19 +321,11 @@ fn approve_task_deferring_effects(
         history,
         guard_run_ownership,
         guard_open_decision,
+        unproven_caller,
     } = request;
     rt.stored().ensure_coordination_task_write_permitted()?;
     let note = note.map(|value| redact_all(&value));
-    if comment
-        .as_deref()
-        .is_some_and(orbit_types::workflow::ResidentComment::is_resident_comment)
-    {
-        return Err(OrbitError::InvalidInput(
-            "append resident records using a comment-only task update, \
-                separately from lifecycle transitions"
-                .into(),
-        ));
-    }
+    refuse_resident_comment_in_transition(comment.as_deref())?;
     let comment = comment.map(|value| redact_all(&value));
     let (canonical_agent, canonical_model) = rt
         .base()
@@ -333,6 +337,13 @@ fn approve_task_deferring_effects(
         canonical_model.as_deref(),
     )?;
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
+    let writer = task::task_field_writer(
+        agent.is_none() && model.is_none() && actor.kind == ActorKind::Human,
+        unproven_caller,
+        canonical_agent.as_deref(),
+        canonical_model.as_deref(),
+        &actor.label,
+    );
     let result = task::with_task_write_locked(rt.stored(), id, || {
         let task = task::get_task(rt.stored(), id)?;
         #[cfg(test)]
@@ -352,8 +363,19 @@ fn approve_task_deferring_effects(
         let implemented_by =
             implementation_label(&task, effective_label.as_str(), canonical_model.as_deref());
         if task.status == TaskStatus::Review {
+            if unproven_caller && let Some(human) = rt.host().human_crew(task.crew.as_deref()) {
+                return Err(task::update::human_crew_close_refusal(id, &human.name));
+            }
             super::ensure_completion_gates(rt.stored(), &task)?;
             super::ensure_completion_run_stopped(rt, &task, None, None)?;
+        }
+        if task.status == TaskStatus::Proposed {
+            task::update::refuse_unauthorized_stable_tier_breaking_release(
+                rt.host(),
+                &task,
+                TaskStatus::Backlog,
+                writer,
+            )?;
         }
 
         match task.status {
@@ -361,7 +383,7 @@ fn approve_task_deferring_effects(
                 id,
                 StoreTaskUpdateParams {
                     actor: effective_label.clone(),
-                    status_event: Some("proposal_approved".to_string()),
+                    status_event: Some(PROPOSAL_APPROVED_EVENT.to_string()),
                     status_note: note.clone(),
                     status_decision: decision.clone(),
                     append_history: history.clone(),

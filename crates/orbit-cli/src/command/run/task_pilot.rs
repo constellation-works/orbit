@@ -4,7 +4,7 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::run::{Command, PilotRequest, exec};
 
-use super::support::{WaitArgs, workflow_dispatch_payload};
+use super::support::{WaitArgs, pilot_dispatch_payload};
 use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
@@ -22,13 +22,9 @@ use crate::command::{CommandOut, ExecuteCore};
 )]
 pub struct TaskPilotCommand {
     /// Optional task IDs to audit (default: automatic discovery)
-    ///
-    /// Discovery finds proposed/backlog tasks with empty context_files or
-    /// unassessed complexity.
     #[arg(value_name = "TASK_ID", num_args = 0..)]
     pub task_ids: Vec<String>,
-    /// Base branch to inspect. Omit to use the registered workspace
-    /// base branch, else `[workflow] base_branch`.
+    /// Base branch (default: workspace's, else `[workflow] base_branch`)
     #[arg(long = "base-branch", value_name = "BRANCH")]
     pub base_branch: Option<String>,
     /// Maximum tasks to select. Omit to use the job default (50).
@@ -50,7 +46,7 @@ impl ExecuteCore for TaskPilotCommand {
             max_tasks: self.max_tasks,
             max_partition_size: self.max_partition_size,
         };
-        let runs = exec(core, Command::task_pilot(request, timeout))?.value;
-        workflow_dispatch_payload("task-pilot", &runs)
+        let dispatch = exec(core, Command::task_pilot(request, timeout))?.value;
+        pilot_dispatch_payload(dispatch)
     }
 }

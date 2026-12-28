@@ -71,6 +71,7 @@ impl ForecastPoints {
                     offset_minutes,
                     cpu_cores,
                     memory_bytes: memory.bytes().max(0.0).round() as u64,
+                    memory_terms: Some(memory.recorded()),
                 },
             )
             .collect()

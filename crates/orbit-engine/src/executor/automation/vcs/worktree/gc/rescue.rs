@@ -3,7 +3,7 @@ use orbit_types::workflow::JobRun;
 use std::path::Path;
 
 use super::leftovers::worker_may_be_alive;
-use super::paths::{attributed_task_ids, branch_exists, directory_bytes};
+use super::paths::{attributed_task_ids, branch_exists, removal_bytes};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
@@ -61,11 +61,7 @@ pub(super) fn rescue_dirty_worktree(
             Err(reason) => return retain(report, reason),
         },
     };
-    let estimated_bytes = if options.delete || options.estimate_bytes {
-        directory_bytes(path)?
-    } else {
-        0
-    };
+    let estimated_bytes = removal_bytes(path, options)?;
     report.bytes_reclaimed = estimated_bytes;
     report.recovery = Some(recovery);
     if !options.delete {

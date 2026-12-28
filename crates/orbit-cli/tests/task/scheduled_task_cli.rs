@@ -93,9 +93,13 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
 
     let malformed = refusal(
         &fixture,
-        &["task", "update", &id, "--not-before", "next tuesday"],
+        &["task", "update", &id, "--not-before", "2027-01-01"],
     );
-    assert!(malformed.contains("`next tuesday`"), "{malformed}");
+    assert!(malformed.contains("--not-before"), "{malformed}");
+    assert!(malformed.contains("RFC 3339"), "{malformed}");
+    assert!(malformed.contains("`YYYY-MM-DDTHH:MM`"), "{malformed}");
+    assert!(malformed.contains("`2026-11-06T09:00:00Z`"), "{malformed}");
+    assert!(malformed.contains("`2027-01-01`"), "{malformed}");
     let both = refusal(
         &fixture,
         &[
@@ -278,6 +282,26 @@ fn task_add_shares_hold_tags_schedule_defaults_and_refusals() {
         assert!(!error.is_empty(), "{args:?}");
     }
 
+    // A date-only `--not-before` on add names the flag, both accepted
+    // forms, and the value (the reported reproduction).
+    let bad_add = refusal(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "Bad schedule",
+            "--complexity",
+            "low",
+            "--not-before",
+            "2027-01-01",
+        ],
+    );
+    assert!(bad_add.contains("--not-before"), "{bad_add}");
+    assert!(bad_add.contains("RFC 3339"), "{bad_add}");
+    assert!(bad_add.contains("`YYYY-MM-DDTHH:MM`"), "{bad_add}");
+    assert!(bad_add.contains("`2027-01-01`"), "{bad_add}");
+
     // An unauthorized agent caller cannot pass `--granted-tools`.
     let denied = fixture
         .command(&[
@@ -426,21 +450,20 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
 
     // `--force` with `--status` applies a forced transition; `--type` and
     // tool-only `source_task_id` work.
-    let forced = json(
-        &fixture,
-        &[
-            "task", "update", &id, "--status", "done", "--force", "--type", "bug", "--json",
-        ],
-    );
+    let forced = fixture.json_as_operator(&[
+        "task", "update", &id, "--status", "done", "--force", "--type", "bug", "--json",
+    ]);
     assert_eq!(forced["status"], "done", "{forced}");
     assert_eq!(forced["type"], "bug", "{forced}");
-    let reopened = json(
-        &fixture,
-        &[
-            "task", "update", &id, "--status", "backlog", "--force", "--json",
-        ],
-    );
+    let reopened = fixture.json_as_operator(&[
+        "task", "update", &id, "--status", "backlog", "--force", "--json",
+    ]);
     assert_eq!(reopened["status"], "backlog", "{reopened}");
+    // This host's OS is its implicit label; a fixed `linux` label is
+    // unservable on a macOS host, so require the label this host serves.
+    let host_label = orbit_types::task::HostOs::current()
+        .expect("supported test host")
+        .as_str();
     let sourced = json(
         &fixture,
         &[
@@ -451,7 +474,7 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
             &serde_json::json!({
                 "id": id,
                 "source_task_id": "TST-1",
-                "requires_labels": ["linux"],
+                "requires_labels": [host_label],
             })
             .to_string(),
             "--json",
@@ -460,7 +483,7 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
     assert_eq!(sourced["source_task_id"], "TST-1", "{sourced}");
     assert_eq!(
         sourced["requires_labels"],
-        serde_json::json!(["linux"]),
+        serde_json::json!([host_label]),
         "{sourced}"
     );
 }

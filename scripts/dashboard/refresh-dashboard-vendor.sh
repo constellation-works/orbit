@@ -77,8 +77,8 @@ def install_staged(staged_path, destination):
 def patch_marked_list_setext_tabs(blob):
     # Let the list lazy-continuation guard recognize tab-terminated Setext lines.
     # Require the exact upstream bundle so the patch is reviewed on upgrade.
-    upstream_sha256 = "37cbf86d5a315ddec5bfdbe48e4faa381d58f15bd1fc8d2b304d7dd72adff6bb"
-    guard = b'!R.includes("\t")&&'
+    upstream_sha256 = "ea991c98719f156fce04f95081916679f274f1e5c54ae37f33df69daf162b70e"
+    guard = b'!m.includes("\t")&&'
     if (
         hashlib.sha256(blob).hexdigest() != upstream_sha256
         or blob.count(guard) != 1
@@ -163,7 +163,7 @@ try:
             if "patch" in asset:
                 if asset["patch"] != "marked-list-setext-tabs":
                     raise SystemExit(f"refresh-dashboard-vendor: unknown patch for {spec}")
-                if spec != "marked@18.4.1" or asset["npm_file"] != "lib/marked.umd.js":
+                if spec != "marked@18.4.2" or asset["npm_file"] != "lib/marked.umd.js":
                     raise SystemExit("refresh-dashboard-vendor: recheck the Marked list patch for this pin")
                 blob = patch_marked_list_setext_tabs(blob)
             staged_path.write_bytes(blob)

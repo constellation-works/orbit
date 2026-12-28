@@ -174,9 +174,9 @@ pub(super) fn run_update_with_restore(
     report.archive_sha256 = Some(staged.archive_sha256.clone());
     report.signing_key_id = Some(staged.signing_key_id.clone());
 
-    // The signed manifest authenticates the archive, but does not bind it to
-    // the requested version. Reject mislabeled releases before any backup or
-    // swap, so an unrequested binary is never exposed at the installed path.
+    // The signed manifest names the requested version, but not what the program
+    // reports. Reject mislabeled releases before any backup or swap, so an
+    // unrequested binary is never exposed at the installed path.
     let reported = converge::probe_version(staged.path(), environment.probe_timeout)
         .and_then(|reported| ReleaseVersion::parse(&reported))
         .map_err(|error| {

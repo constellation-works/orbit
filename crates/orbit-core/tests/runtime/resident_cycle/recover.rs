@@ -711,3 +711,228 @@ fn each_interrupted_cross_workspace_write_reservation_names_its_destination() {
     expected.sort();
     assert_eq!(destinations, expected, "{held:?}");
 }
+
+/// A run is host-local execution, so an operator cancels one on a replica
+/// checkout; a resident's rights cover owned workspaces, so its call for the
+/// same run is refused before the cycle ledgers or records anything.
+#[cfg(unix)]
+#[test]
+fn a_replica_run_is_cancelled_for_an_operator_and_refused_for_a_resident() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_replica_run_is_cancelled_for_an_operator_and_refused_for_a_resident",
+    ) {
+        return;
+    }
+    use orbit_core::runtime::workspace::catalog::FederatedWorkspaceTarget;
+
+    let mut fx = fixture();
+    let (other_id, other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let watched = fx.task("Replica cancel subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["jobs"],
+    );
+    let cycle = fx.cycle_run(&mandate, "resident-replica-cancel");
+    fx.begin_cycle(&cycle, Utc::now());
+
+    // The covered workspace is now a replica of another machine's.
+    let replica =
+        orbit_core::runtime::with_coordination_write_owner(other, Some("owner-machine".into()));
+    let target = |rt: &Run, id: &str| FederatedWorkspaceTarget {
+        workspace_id: id.into(),
+        name: rt.base().workspace_label(),
+        repo_root: rt.base().paths().repo_root.clone(),
+    };
+    let catalog = super::drain_status_read::HostWorkspaces::new(
+        vec![target(&fx.runtime, &home_id), target(&replica, &other_id)],
+        vec![fx.runtime.clone(), replica.clone()],
+    );
+    fx.runtime = orbit_core::runtime::with_workspace_catalog(fx.runtime.clone(), catalog);
+
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        replica.stored().sqlite_store().unwrap(),
+        other_id.clone(),
+    );
+    let run = jobs
+        .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+        .unwrap()
+        .run_id;
+    let state = || jobs.get_job_run(&run).unwrap().unwrap().state;
+    let cancel_records = || {
+        fx.db()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE tool_name LIKE 'pipeline.run.cancel%'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let input = json!({"run_id": run, "confirm": true, "workspace": other_id});
+
+    let refused = fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        fx.agent_call("orbit.pipeline.cancel", input.clone())
+            .unwrap_err()
+    });
+    assert!(refused.contains("owner-machine"), "{refused}");
+    assert_eq!(state(), JobRunState::Pending);
+    assert_eq!(cancel_records(), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a refused cancel takes no action key"
+    );
+
+    let operator = |input: Value| {
+        call(
+            &replica,
+            "orbit.pipeline.cancel",
+            input,
+            McpCapability::Operator,
+        )
+    };
+    // The tool offers neither an unconfirmed cancel nor the wider options.
+    let unconfirmed = operator(json!({"run_id": run})).unwrap_err();
+    assert!(unconfirmed.contains("confirm"), "{unconfirmed}");
+    for option in ["force", "block", "reason", "queued_only"] {
+        let mut wider = json!({"run_id": run, "confirm": true});
+        wider[option] = json!(true);
+        let error = operator(wider).unwrap_err();
+        assert!(error.contains(option), "{error}");
+    }
+    assert_eq!(state(), JobRunState::Pending);
+
+    let cancelled = operator(json!({"run_id": run, "confirm": true})).unwrap();
+    assert_eq!(cancelled["outcome"], "cancelled", "{cancelled}");
+    assert_eq!(cancelled["previous_state"], "pending", "{cancelled}");
+    assert_eq!(cancelled["source"], "orbit.pipeline.cancel", "{cancelled}");
+    assert!(cancelled["actor"].is_string(), "{cancelled}");
+    assert_eq!(state(), JobRunState::Cancelled);
+}
+
+/// A job, cancel or recovery write takes its target from its input's
+/// `workspace`. Opened in another covered workspace without one, it was
+/// applied to the cycle's home workspace (ORB-40924).
+#[cfg(unix)]
+#[test]
+fn a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_write_opened_in_another_workspace_without_a_named_target_never_reaches_home",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    orbit_core::bootstrap::init::init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &fx.global,
+        orbit_core::bootstrap::init::InitOptions {
+            global_only: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    fx.managed_workspace.replace(Some(home_id.clone()));
+    let task = blocked_task(&fx, "Home's held delivery");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &task,
+        &[&home_id, &other_id],
+        &["jobs", "recover"],
+    );
+    let cycle = fx.cycle_run(&mandate, "resident-opened-elsewhere");
+    fx.begin_cycle(&cycle, Utc::now());
+    let pending = || {
+        fx.jobs
+            .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+            .unwrap()
+            .run_id
+    };
+    let (run, named_run) = (pending(), pending());
+    let invoke = json!({"job_name": "task_pilot_pipeline", "input": {"task_ids": [task]}});
+    let cancel = json!({"run_id": run, "confirm": true});
+    let resume = json!({"id": task, "run_id": "jrun-unobserved", "diagnosis": "Repair it"});
+
+    fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        for (tool, input) in [
+            ("orbit.pipeline.invoke", &invoke),
+            ("orbit.pipeline.cancel", &cancel),
+            ("orbit.task.resume_delivery", &resume),
+        ] {
+            let error = call(&other, tool, input.clone(), McpCapability::Agent).expect_err(tool);
+            assert!(
+                error.contains("serves only this run's workspace") && error.contains(&other_id),
+                "{tool} names the selector it refused: {error}"
+            );
+        }
+    });
+    assert_eq!(fx.run_state(&run), "pending");
+    assert_eq!(pilot_runs(&fx), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a refused write takes no action key"
+    );
+
+    // Named in the input from elsewhere, or opened at home with no name, the
+    // write reaches home.
+    fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        let mut named = json!({"run_id": named_run, "confirm": true});
+        named["workspace"] = json!(home_id);
+        call(&other, "orbit.pipeline.cancel", named, McpCapability::Agent).unwrap();
+        for (tool, input) in [
+            ("orbit.pipeline.invoke", invoke.clone()),
+            ("orbit.pipeline.cancel", cancel.clone()),
+        ] {
+            fx.agent_call(tool, input).expect(tool);
+        }
+        let error = fx
+            .agent_call("orbit.task.resume_delivery", resume.clone())
+            .unwrap_err();
+        assert!(error.contains("source run missing"), "{error}");
+    });
+    assert_eq!(fx.run_state(&named_run), "cancelled");
+    assert_eq!(fx.run_state(&run), "cancelled");
+    assert_eq!(pilot_runs(&fx), 1);
+}
+
+/// A brokered resident cycle holding `jobs` cannot invoke a pipeline with
+/// `default_input: true`: the broker applies the `orbit.routine.control` input
+/// floor before the tool host runs, admitting no run and taking no action key.
+#[cfg(unix)]
+#[test]
+fn a_resident_pipeline_invoke_with_default_input_is_refused() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::a_resident_pipeline_invoke_with_default_input_is_refused",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let home_id = fx.runtime.base().workspace_id().unwrap();
+    let task = blocked_task(&fx, "Default input refusal");
+    let mandate = fx.mandate(&task);
+    fx.grant(&mandate, &["jobs"]);
+    let cycle = fx.cycle_run(&mandate, "resident-default-input-refused");
+    fx.begin_cycle(&cycle, Utc::now());
+
+    let error = fx.as_brokered_shipped_cycle(&mandate, &cycle, || {
+        fx.agent_call(
+            "orbit.pipeline.invoke",
+            json!({
+                "job_name": "task_pilot_pipeline",
+                "default_input": true,
+                "workspace": home_id,
+            }),
+        )
+        .unwrap_err()
+    });
+    assert!(error.contains("capability denied"), "{error}");
+    assert!(error.contains("orbit.routine.control"), "{error}");
+    assert_eq!(pilot_runs(&fx), 0);
+    assert!(
+        super::friction_update::cycle_action_rows(&fx, &mandate, &cycle).is_empty(),
+        "a floor-refused invoke takes no action key"
+    );
+}

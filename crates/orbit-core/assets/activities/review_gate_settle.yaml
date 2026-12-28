@@ -80,7 +80,7 @@ spec:
         description: Whether the reviewed head is one the pull request does not publish yet, so owner validation must rerun on it and it must be pushed.
       review_fixes:
         type: string
-        description: The PR body's review sections for fixes, raw validation records, and failed diagnostics; empty when none apply.
+        description: The PR body's review sections for fixes, raw validation records, and failed diagnostics; empty when none apply. A task whose text stays off the pull request keeps the reviewer's own words out of them.
       owed_hosted_checks:
         type: array
         items:

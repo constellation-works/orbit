@@ -59,6 +59,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
@@ -139,6 +141,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build static Bubblewrap
         shell: bash
@@ -426,6 +430,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download packaged artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -442,6 +448,14 @@ jobs:
           ls -lh dist
           (
             cd dist
+            # The signed list names the release it belongs to.
+            if [ ! -f orbit-version.txt ]; then
+              printf '%s\n' "${GITHUB_REF_NAME#v}" > orbit-version.txt
+            fi
+            printf '%s\n' "${GITHUB_REF_NAME#v}" | cmp -s - orbit-version.txt || {
+              echo "release version file does not match the release tag" >&2
+              exit 1
+            }
             expected_assets=(
               install.sh
               orbit-aarch64-apple-darwin.tar.gz
@@ -454,6 +468,7 @@ jobs:
               orbit-bwrap-aarch64-linux.buildinfo
               orbit-bwrap-NOTICE.txt
               orbit-bwrap-build.sh
+              orbit-version.txt
             )
             for asset in "${expected_assets[@]}"; do
               [ -s "$asset" ] || {
@@ -516,6 +531,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download signed candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -532,6 +549,18 @@ jobs:
           version="$("$RUNNER_TEMP/bin/orbit" --version)"
           test "${version%%$'\n'*}" = "orbit ${GITHUB_REF_NAME#v}"
           "$RUNNER_TEMP/bin/orbit" search --help
+
+      # install.sh above verified the signature of this list.
+      - name: Check the signed release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(printf '%s\n' "${GITHUB_REF_NAME#v}" | shasum -a 256 | awk '{ print $1 }')"
+          signed="$(awk '$2 == "orbit-version.txt" { print $1 }' dist/orbit-checksums.txt)"
+          [ "$signed" = "$expected" ] || {
+            echo "signed checksum list does not name the release tag's version exactly once" >&2
+            exit 1
+          }
 
   publish-release:
     name: Publish GitHub release
@@ -550,6 +579,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download signed candidate
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -3,16 +3,9 @@ Delete applied task commit journal rows older than 14 days, keeping each task's 
 Usage: orbit gc journal [OPTIONS]
 
 Options:
-      --confirm
-          Delete what the plan lists; without this flag the command only reports
-          
-          [aliases: --apply]
-
-      --older-than-days <DAYS>
-          Retention window in days (default 14)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --confirm  Delete what the plan lists; without it, only report [aliases: --apply]
+      --older-than-days <DAYS>  Retention window in days (default 14)
+  -h, --help     Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

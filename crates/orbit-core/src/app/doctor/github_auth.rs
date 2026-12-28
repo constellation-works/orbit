@@ -344,12 +344,10 @@ fn probe_failure(stderr: &str) -> ProbeAnswer {
 /// `origin`'s URL after `insteadOf` rewriting. Local: it reads the checkout's
 /// configuration and contacts no remote.
 fn origin_url(repo_root: &Path, env: &Env) -> Option<String> {
-    let mut command = std::process::Command::new("git");
+    let baseline = Env::from_vars(github_auth::baseline(env));
+    let mut command = orbit_common::fs::git::sanitized_git_command(&baseline, repo_root);
     command
         .args(["ls-remote", "--get-url", "origin"])
-        .current_dir(repo_root)
-        .env_clear()
-        .envs(github_auth::baseline(env))
         .env("GIT_OPTIONAL_LOCKS", "0");
     let output = orbit_common::process::run_bounded_capped(
         &mut command,

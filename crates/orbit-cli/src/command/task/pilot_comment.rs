@@ -18,12 +18,12 @@ use crate::output::common::timestamp::short_utc;
 /// Machine projections (`--json`) keep the stored message unchanged.
 pub(super) fn comment_presentation(comment: &TaskComment) -> String {
     if let Some(view) = comment.pilot_comment_view() {
-        return view.summary;
+        view.summary
+    } else if let Some(summary) = resident_comment_summary(&comment.message) {
+        summary
+    } else {
+        comment.message.clone()
     }
-    if let Some(summary) = resident_comment_summary(&comment.message) {
-        return summary;
-    }
-    comment.message.clone()
 }
 
 /// A concise human summary of a recognized resident record, or `None` when

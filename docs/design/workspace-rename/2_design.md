@@ -2,7 +2,7 @@
 title: Workspace Rename — Design
 owner: daniel
 created_date: 2026-12-07
-updated_date: 2026-12-08
+updated_date: 2026-12-23
 last_validated: 2026-12-07
 status: Accepted
 feature: workspace-rename
@@ -48,7 +48,7 @@ Renaming the key itself (Option A) would rewrite ~60 SQLite tables, task partiti
 3. **Resolve retired names permanently with a forwarding warning.**
    - `resolve_logical_workspace_with_forward` and `find_workspace_with_forward` check exact live `id` or `name` first, then fall back to `retired_names`.
    - Every forwarding resolution returns `forwarded_from: Some(retired_name)` and formats one shared warning naming the old name, new name, and id.
-   - **CLI:** `--workspace <old>`, `ORBIT_WORKSPACE=<old>`, `orbit tool run orbit.task.list --input '{"workspace":"<old>"}'`, `--host <host> --workspace <old>`, and positional workspace selectors resolve the workspace and print the forwarding warning to `stderr` so `stdout` and `--json` stay unpolluted. [ORB-33587] repaired the warning when `tool run` selects the current checkout.
+   - **CLI:** `--workspace <old>`, `ORBIT_WORKSPACE=<old>`, `orbit tool run orbit.task.list --input '{"workspace":"<old>"}'`, `--host <host> --workspace <old>`, and positional workspace selectors resolve the workspace and print the forwarding warning to `stderr` so `stdout` and `--json` stay unpolluted. [ORB-33587] repaired the warning when `tool run` selects the current checkout. Under `--format json|ndjson` the warning is written only when a non-stream command succeeds, so a failure of that command leaves one JSON object on stderr [ORB-40993]. A followed stream (`orbit run logs --follow`, `orbit log tail -f`) is the exception: it writes the warning once the stream has opened, so a failure after that puts the warning ahead of the JSON error.
    - **MCP:** Direct and federated workspace resolution resolve retired names, emit a `tracing::warn!`, and attach the forwarding warning to the response `warnings` envelope key (preserving existing fields and structured content). Federated `host_workspace_selector` matches the host's live discovery list with the same `match_workspace_selector` the local catalog uses, and returns the forwarding warning, prefixed with the host, for `--host` callers to print.
 4. **Bindings reached by rename.**
    - **Task records:** Untouched. Zero task ids, descriptions, comments, events, artifacts, or history rows change.
@@ -72,5 +72,6 @@ The stable `id` keeps its original spelling permanently. Renaming `boson` (`ws_b
 - [ORB-33587] — preserve forwarding warnings for tool runs in the current checkout.
 - [ORB-33594] — serialize overlapping rename migrations.
 - [ORB-33630] — recover routine state after a partial rename.
+- [ORB-40993] — keep a failed machine-mode command's stderr to one JSON object.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

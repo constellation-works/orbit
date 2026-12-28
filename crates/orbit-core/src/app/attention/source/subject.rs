@@ -1,17 +1,25 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
-use orbit_types::task::{DecisionRequest, Task, TaskComment, TaskHistoryEntry, TaskStatus};
+use orbit_common::process::shell::{quote_posix_arg, quote_posix_arg_if_needed};
+use orbit_types::task::{
+    DecisionAnswer, DecisionGate, DecisionRequest, RESIDENT_AUTHORITY_REJECT, SCRIPT_GRANT_REJECT,
+    Task, TaskComment, TaskHistoryEntry, TaskStatus, is_valid_orb_task_id,
+};
 use orbit_types::tool::{
-    AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
-    AttentionWorkspace,
+    AttentionAnswer, AttentionCause, AttentionCauseTask, AttentionHost, AttentionItem,
+    AttentionKind, AttentionNext, AttentionSeverity, AttentionWorkspace,
 };
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCertificate};
 use serde_json::{Value, json};
 
+use super::held_ready::DependencyReadiness;
 use super::item;
-use crate::app::resident::ShortfallHolds;
-use crate::app::run::current_review_hold;
+use crate::app::resident::{PartialShortfallHoldStatus, ShortfallHolds};
+use crate::app::run::{
+    HandedOffReviewClaim, current_review_hold, open_handed_off_claim,
+    recover_handed_off_claim_command, settle_merged_command,
+};
 use crate::app::task;
 use crate::app::task::TriageCandidacy;
 use crate::app::task::pilot::observe_held_pilot_warnings;
@@ -19,6 +27,7 @@ use crate::app::task::pilot::pilot_admission_hold_in;
 use crate::app::task::pilot::{self, PilotAdmissionHold};
 use crate::app::task::triage_candidacy;
 use crate::runtime::Run;
+use crate::runtime::Stored;
 
 pub(in crate::app::attention) struct Subject<'a> {
     pub(in crate::app::attention) runtime: &'a Run,
@@ -51,9 +60,11 @@ impl Subject<'_> {
         detail: Value,
         next: AttentionNext,
     ) -> AttentionItem {
+        let (reason, reason_full) = item::attention_reason_parts(reason);
         AttentionItem {
             id: cursor::attention_item_id(kind, &self.host.machine_id, &self.workspace.id, subject),
             kind,
+            awaits: Default::default(),
             severity: AttentionSeverity::Medium,
             workspace: self.workspace.clone(),
             host: self.host.clone(),
@@ -62,9 +73,12 @@ impl Subject<'_> {
             since: Some(since),
             age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
             expires_at: None,
-            reason: item::attention_reason(reason),
+            reason,
+            reason_full,
             detail,
             next,
+            cause: None,
+            answers: Vec::new(),
             fingerprint: String::new(),
         }
     }
@@ -89,6 +103,31 @@ impl Subject<'_> {
             ),
             needs: Vec::new(),
             also: Vec::new(),
+        }
+    }
+
+    pub(super) fn show_next(&self) -> AttentionNext {
+        self.tool_next("orbit.task.show", "Inspect the task")
+    }
+
+    pub(super) fn recover_handed_off_claim_next(
+        &self,
+        claim_id: &str,
+        summary: &str,
+    ) -> AttentionNext {
+        AttentionNext {
+            summary: summary.into(),
+            tool: Some("orbit.task.recover".into()),
+            input: Some(json!({
+                "action": "recover_claim",
+                "claim_id": claim_id,
+                "workspace": self.workspace.id,
+                "expected_phase": "handed_off",
+                "status": "done",
+            })),
+            command: recover_handed_off_claim_command(&self.workspace.id, claim_id),
+            needs: vec!["reason".into(), "request_key".into()],
+            also: vec![],
         }
     }
 
@@ -121,26 +160,81 @@ impl Subject<'_> {
         }
     }
 
-    pub(super) fn show_next(&self) -> AttentionNext {
-        self.tool_next("orbit.task.show", "Inspect the task")
-    }
-
-    fn approve_next(&self, summary: &str) -> AttentionNext {
-        AttentionNext {
-            summary: summary.into(),
-            tool: Some("orbit.task.update".into()),
-            input: Some(json!({
-                "id": self.task.id,
-                "workspace": self.workspace.id,
-                "status": "done",
-            })),
-            command: format!(
-                "orbit --workspace '{}' task update {} --approve",
-                self.workspace.id, self.task.id
-            ),
-            needs: vec![],
-            also: vec![self.show_next()],
+    /// The approval step for a `review` task. `held` is the unmet-criteria
+    /// hold it settles, when there is one. While a pull-request `handed_off`
+    /// claim is open, `settle-merged` clears only a hold the merge can
+    /// discharge while completion authority is not revoked; any other hold is
+    /// accepted through the claim's recovery.
+    fn approve_next(
+        &self,
+        summary: &str,
+        held: Option<&PartialShortfallHoldStatus>,
+    ) -> Result<(AttentionNext, Option<HandedOffReviewClaim>), OrbitError> {
+        if let Some(claim) = open_handed_off_claim(self.runtime.stored(), &self.task.id)? {
+            let next = if claim.local_candidate {
+                let mut recover = self.recover_handed_off_claim_next(
+                    &claim.claim_id,
+                    "Land the local candidate, then recover the handed-off claim to done",
+                );
+                recover.also.push(self.show_next());
+                recover
+            } else if let Some(held) =
+                held.filter(|held| claim.authority_revoked || !held.merge_can_discharge())
+            {
+                // `settle-merged` refuses this shortfall, so the claim owns its acceptance.
+                let mut recover = self.recover_handed_off_claim_next(
+                    &claim.claim_id,
+                    &format!(
+                        "Accept the unmet criteria ({}) by recovering the handed-off claim to done, or follow it up",
+                        held.summary
+                    ),
+                );
+                recover.also.push(self.show_next());
+                recover
+            } else {
+                AttentionNext {
+                    summary: match held {
+                        Some(held) => format!(
+                            "Merge the pull request, then settle the merged task on the owner to clear the held criteria ({})",
+                            held.summary
+                        ),
+                        None => "Merge the pull request, then settle the merged task on the owner"
+                            .into(),
+                    },
+                    tool: None,
+                    input: None,
+                    command: settle_merged_command(&self.workspace.id, &self.task.id),
+                    needs: vec![],
+                    also: vec![
+                        self.recover_handed_off_claim_next(
+                            &claim.claim_id,
+                            "If settle-merged refuses, or for a local candidate, recover the handed-off claim to done after merging or landing",
+                        ),
+                        self.show_next(),
+                    ],
+                }
+            };
+            return Ok((next, Some(claim)));
         }
+        Ok((
+            AttentionNext {
+                summary: summary.into(),
+                tool: Some("orbit.task.update".into()),
+                input: Some(json!({
+                    "id": self.task.id,
+                    "workspace": self.workspace.id,
+                    "status": "done",
+                })),
+                command: format!(
+                    "orbit --workspace {} task update {} --approve",
+                    quote_posix_arg(&self.workspace.id),
+                    quote_posix_arg_if_needed(&self.task.id),
+                ),
+                needs: vec![],
+                also: vec![self.show_next()],
+            },
+            None,
+        ))
     }
 }
 
@@ -171,13 +265,49 @@ fn hold_description(hold: &PilotAdmissionHold) -> (&'static str, Option<String>)
     }
 }
 
+/// The request's answers in the order an item offers them: recommended first.
+fn offered_answers(request: &DecisionRequest) -> Vec<&DecisionAnswer> {
+    let mut answers = request.answers.iter().collect::<Vec<_>>();
+    answers.sort_by_key(|answer| request.recommended.as_deref() != Some(answer.id.as_str()));
+    answers
+}
+
+/// Whether choosing `answer` changes anything beyond recording it. This follows
+/// what applying each gate's answer writes.
+fn answer_changes(gate: DecisionGate, answer: &DecisionAnswer) -> bool {
+    match gate {
+        // Without an option of its own, a triage answer can only dismiss.
+        DecisionGate::BlockTriage => answer.option.is_some(),
+        DecisionGate::ResidentAuthority => answer.id != RESIDENT_AUTHORITY_REJECT,
+        DecisionGate::ScriptGrant => answer.id != SCRIPT_GRANT_REJECT,
+        DecisionGate::PilotAdmission
+        | DecisionGate::ProposedApproval
+        | DecisionGate::ReviewApproval
+        | DecisionGate::AgentRequest
+        | DecisionGate::ActRequest
+        | DecisionGate::PluginRequest => true,
+        // Nothing applies these any more.
+        DecisionGate::ModelAnswerReview
+        | DecisionGate::ConsensusCall
+        | DecisionGate::ConsensusDecision => false,
+    }
+}
+
+pub(super) fn answer_records(request: &DecisionRequest) -> Vec<AttentionAnswer> {
+    offered_answers(request)
+        .into_iter()
+        .map(|answer| AttentionAnswer {
+            option_id: answer.id.clone(),
+            changes: answer_changes(request.gate, answer),
+        })
+        .collect()
+}
+
 pub(super) fn decision_answers(
     subject: &Subject<'_>,
     request: &DecisionRequest,
 ) -> Vec<AttentionNext> {
-    let mut answers = request.answers.iter().collect::<Vec<_>>();
-    answers.sort_by_key(|answer| request.recommended.as_deref() != Some(answer.id.as_str()));
-    answers
+    offered_answers(request)
         .into_iter()
         .map(|answer| AttentionNext {
             summary: answer.label.clone(),
@@ -202,11 +332,12 @@ pub(super) fn derive_subject_kind(
     history: &[TaskHistoryEntry],
     request: Option<&DecisionRequest>,
     tasks: &[Task],
+    dependencies: Option<&DependencyReadiness>,
 ) -> Result<Option<AttentionItem>, OrbitError> {
     let derived = match kind {
         AttentionKind::PilotWarning => derive_pilot_warning(subject, comments)?,
         AttentionKind::PilotHold => derive_pilot_hold(subject, comments, history, request, tasks)?,
-        AttentionKind::Blocked => derive_blocked(subject, comments, history)?,
+        AttentionKind::Blocked => derive_blocked(subject, comments, history, tasks, dependencies)?,
         AttentionKind::ReviewWaiting => derive_review_waiting(subject, history)?,
         _ => return Ok(None),
     };
@@ -220,6 +351,63 @@ pub(super) fn derive_subject_kind(
         subject,
         derived.high,
     )))
+}
+
+/// A task a cause names, titled while it is open. It may belong to another
+/// workspace of this host, so one that is not among this workspace's open
+/// `tasks` is resolved through its registered owner.
+fn cause_task(subject: &Subject<'_>, tasks: &[Task], task_id: &str) -> AttentionCauseTask {
+    let mut named = AttentionCauseTask {
+        task_id: task_id.to_string(),
+        title: None,
+        workspace_id: None,
+    };
+    if let Some(open) = tasks.iter().find(|task| task.id == task_id) {
+        named.title = Some(open.title.clone());
+        return named;
+    }
+    let stored = subject.runtime.stored();
+    match task::observe_dependency_task(stored, task_id) {
+        Ok(Some((found, partition))) => {
+            named.title = (!found.status.is_terminal()).then_some(found.title);
+            named.workspace_id = partition
+                .filter(|partition| !stored.base().serves_workspace(partition))
+                .map(|partition| workspace_of_partition(stored, partition));
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, task_id, "attention could not read an awaited task"),
+    }
+    named
+}
+
+/// The id the items and pages of a task partition's workspace go by, or the
+/// partition id where no catalog names another.
+fn workspace_of_partition(stored: &Stored, partition: String) -> String {
+    let Some(catalog) = stored.workspace_catalog() else {
+        return partition;
+    };
+    match catalog.workspace_of_task_partition(&partition) {
+        Ok(found) => found.unwrap_or(partition),
+        Err(error) => {
+            tracing::warn!(%error, "attention could not name an awaited task's workspace");
+            partition
+        }
+    }
+}
+
+/// The kind of blocker the implementer declared for the current block: from the
+/// entries since the task last had another status.
+fn declared_blocker_kind(history: &[TaskHistoryEntry]) -> Option<String> {
+    history
+        .iter()
+        .rev()
+        .take_while(|entry| {
+            entry
+                .to_status
+                .is_none_or(|status| status == TaskStatus::Blocked)
+        })
+        .find_map(TaskHistoryEntry::agent_blocker_kind)
+        .map(str::to_string)
 }
 
 fn derive_pilot_warning(
@@ -261,7 +449,9 @@ fn derive_pilot_warning(
         .take(32)
         .map(|finding| json!({"kind": finding.kind, "text": item::attention_reason(&finding.text)}))
         .collect::<Vec<_>>();
-    let operator_held = pilot::auto_approval_opted_out(&task.tags) || task.hold.is_some();
+    let hold_tags = runtime.base().approval_hold_tags();
+    let operator_held =
+        pilot::auto_approval_hold(hold_tags, &task.tags).is_some() || task.hold.is_some();
     let item = subject.item(
         AttentionKind::PilotWarning,
         since,
@@ -327,14 +517,18 @@ fn derive_pilot_hold(
         .or_else(|| receipt.map(|comment| comment.at))
         .or_else(|| request.map(|request| request.raised_at))
         .unwrap_or(task.updated_at);
-    let assessment_reason = receipt
+    let audit = receipt
         .and_then(|comment| comment.receipt())
-        .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok())
-        .and_then(|audit| {
-            audit["assessment"]["assessment_rationale"]
-                .as_str()
-                .map(str::to_owned)
-        });
+        .and_then(|receipt| serde_json::from_str::<Value>(receipt.body).ok());
+    let assessment = audit.as_ref().map(|audit| &audit["assessment"]);
+    let assessment_reason = assessment
+        .and_then(|assessment| assessment["assessment_rationale"].as_str())
+        .map(str::to_owned);
+    let duplicate_of = matches!(hold, PilotAdmissionHold::Duplicate)
+        .then(|| assessment?["duplicate_of"]["task_id"].as_str())
+        .flatten()
+        .filter(|id| is_valid_orb_task_id(id))
+        .map(|id| cause_task(subject, tasks, id));
     let source = reason
         .or(assessment_reason)
         .or_else(|| entry.and_then(|entry| entry.note.clone()))
@@ -363,14 +557,20 @@ fn derive_pilot_hold(
         "operation_id": operation_id.or_else(|| entry.and_then(|entry| entry.operation_id.clone())),
         "decision_id": null,
     });
+    let mut item = subject.item(
+        AttentionKind::PilotHold,
+        since,
+        &source,
+        json!({"hold": classification}),
+        next,
+    );
+    item.cause = AttentionCause {
+        duplicate_of,
+        ..Default::default()
+    }
+    .recorded();
     Ok(Some(KindDerivation {
-        item: subject.item(
-            AttentionKind::PilotHold,
-            since,
-            &source,
-            json!({"hold": classification}),
-            next,
-        ),
+        item,
         state,
         high: tasks
             .iter()
@@ -382,6 +582,8 @@ fn derive_blocked(
     subject: &Subject<'_>,
     comments: &[TaskComment],
     history: &[TaskHistoryEntry],
+    tasks: &[Task],
+    dependencies: Option<&DependencyReadiness>,
 ) -> Result<Option<KindDerivation>, OrbitError> {
     let task = subject.task;
     if task.status != TaskStatus::Blocked {
@@ -424,6 +626,17 @@ fn derive_blocked(
     if let Some(run) = &episode.run_id {
         item.refs["run_id"] = json!(run);
     }
+    item.cause = AttentionCause {
+        blocker_kind: declared_blocker_kind(history),
+        dependencies: dependencies
+            .map(|readiness| readiness.unmet(task))
+            .unwrap_or_default()
+            .iter()
+            .map(|id| cause_task(subject, tasks, id))
+            .collect(),
+        ..Default::default()
+    }
+    .recorded();
     let escalation_at = comments
         .iter()
         .rev()
@@ -451,7 +664,7 @@ fn derive_review_waiting(
     if let Some(derived) = derive_review_hold(subject, history)? {
         return Ok(Some(derived));
     }
-    if let Some(derived) = derive_shortfall_hold(subject, history) {
+    if let Some(derived) = derive_shortfall_hold(subject, history)? {
         return Ok(Some(derived));
     }
     derive_settled_review_certificate(subject)
@@ -464,13 +677,19 @@ fn derive_review_hold(
     let Some(hold) = current_review_hold(subject.runtime.stored(), subject.task, history)? else {
         return Ok(None);
     };
-    let state = json!({
+    let mut state = json!({
         "waiting_on": hold.kind.as_str(),
         "run_id": hold.run_id,
         "code": hold.code,
         "rule": hold.rule,
         "matched": hold.matched,
     });
+    if let Some(claim) = &hold.handed_off_claim {
+        state["claim_id"] = json!(claim.claim_id);
+        if claim.local_candidate {
+            state["local_candidate"] = json!(true);
+        }
+    }
     Ok(Some(KindDerivation {
         item: item::review_hold_attention_item(subject, AttentionKind::ReviewWaiting, &hold),
         state,
@@ -481,9 +700,11 @@ fn derive_review_hold(
 fn derive_shortfall_hold(
     subject: &Subject<'_>,
     history: &[TaskHistoryEntry],
-) -> Option<KindDerivation> {
+) -> Result<Option<KindDerivation>, OrbitError> {
     let task = subject.task;
-    let held = ShortfallHolds(subject.runtime).assess(task, history)?;
+    let Some(held) = ShortfallHolds(subject.runtime).assess(task, history) else {
+        return Ok(None);
+    };
     let kind = AttentionKind::ReviewWaiting;
     match held {
         Ok(held) => {
@@ -495,7 +716,7 @@ fn derive_shortfall_hold(
             } else {
                 "Inspect the unmet criteria hold and approve or return to work"
             };
-            let next = subject.approve_next(summary);
+            let (next, handed_off_claim) = subject.approve_next(summary, Some(&held))?;
             let criteria_ids: Vec<usize> = held.criteria.iter().map(|c| c.criterion).collect();
             let criteria_state: Vec<(&str, usize)> = held
                 .criteria
@@ -514,7 +735,7 @@ fn derive_shortfall_hold(
                 "excluded": held.excluded,
                 "criteria": criteria_ids,
             });
-            let state = json!({
+            let mut state = json!({
                 "waiting_on": "unmet_criteria_held",
                 "run_id": held.report_run_id,
                 "partial_only": held.partial_only,
@@ -522,11 +743,22 @@ fn derive_shortfall_hold(
                 "excluded": held.excluded,
                 "criteria": criteria_state,
             });
-            Some(KindDerivation {
-                item: subject.item(kind, since, &reason, detail, next),
+            let mut item = subject.item(kind, since, &reason, detail, next);
+            if let Some(claim) = &handed_off_claim {
+                item.refs["claim_id"] = json!(claim.claim_id);
+                state["claim_id"] = json!(claim.claim_id);
+                if claim.local_candidate {
+                    state["local_candidate"] = json!(true);
+                }
+                if claim.authority_revoked {
+                    state["authority_revoked"] = json!(true);
+                }
+            }
+            Ok(Some(KindDerivation {
+                item,
                 state,
                 high: false,
-            })
+            }))
         }
         Err(err) => {
             let reason = format!("held for review: {err}");
@@ -537,11 +769,11 @@ fn derive_shortfall_hold(
                 "excluded": false,
             });
             let state = detail.clone();
-            Some(KindDerivation {
+            Ok(Some(KindDerivation {
                 item: subject.item(kind, task.updated_at, &reason, detail, subject.show_next()),
                 state,
                 high: false,
-            })
+            }))
         }
     }
 }
@@ -595,43 +827,57 @@ fn derive_settled_review_certificate(
         } else {
             return Ok(None);
         };
-    let next = if waiting_on == "approval" {
-        subject.approve_next("Approve the settled review")
+    let (next, handed_off_claim) = if waiting_on == "approval" {
+        subject.approve_next("Approve the settled review", None)?
     } else {
-        AttentionNext {
-            summary: "Reset the exhausted review budget".into(),
-            tool: Some("orbit.task.recover".into()),
-            input: Some(
-                json!({"action": "review_reset", "id": task.id, "workspace": subject.workspace.id}),
-            ),
-            command: format!(
-                "orbit --workspace '{}' task review-reset {} --lineage '<lineage>' --reason '<reason>'",
-                subject.workspace.id, task.id
-            ),
-            needs: vec!["lineage_key".into(), "reason".into()],
-            also: vec![subject.show_next()],
-        }
+        (
+            AttentionNext {
+                summary: "Reset the exhausted review budget".into(),
+                tool: Some("orbit.task.recover".into()),
+                input: Some(json!({
+                    "action": "review_reset",
+                    "id": task.id,
+                    "workspace": subject.workspace.id,
+                })),
+                command: format!(
+                    "orbit --workspace '{}' task review-reset {} --lineage '<lineage>' --reason '<reason>'",
+                    subject.workspace.id, task.id
+                ),
+                needs: vec!["lineage_key".into(), "reason".into()],
+                also: vec![subject.show_next()],
+            },
+            None,
+        )
     };
     let reason = certificate
         .escalation
         .as_deref()
         .unwrap_or_else(|| certificate.verdict.as_str());
-    Ok(Some(KindDerivation {
-        item: subject.item(
-            AttentionKind::ReviewWaiting,
-            certificate.issued_at,
-            reason,
-            json!({
-                "waiting_on": waiting_on,
-                "lineage": certificate.lineage_key,
-                "review_id": certificate.attempt_id,
-            }),
-            next,
-        ),
-        state: json!({
+    let mut item = subject.item(
+        AttentionKind::ReviewWaiting,
+        certificate.issued_at,
+        reason,
+        json!({
             "waiting_on": waiting_on,
+            "lineage": certificate.lineage_key,
             "review_id": certificate.attempt_id,
         }),
+        next,
+    );
+    let mut state = json!({
+        "waiting_on": waiting_on,
+        "review_id": certificate.attempt_id,
+    });
+    if let Some(claim) = &handed_off_claim {
+        item.refs["claim_id"] = json!(claim.claim_id);
+        state["claim_id"] = json!(claim.claim_id);
+        if claim.local_candidate {
+            state["local_candidate"] = json!(true);
+        }
+    }
+    Ok(Some(KindDerivation {
+        item,
+        state,
         high: false,
     }))
 }

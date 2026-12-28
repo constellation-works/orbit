@@ -47,12 +47,15 @@ mod learnings_index;
 mod lease_notices;
 mod notices;
 mod operation_grants;
+mod plugin_load_refusal;
 mod plugins;
 mod provider_account_limit_observations;
 mod provider_crew_outages;
 mod provider_limit_observations;
 mod routine_breakers;
 mod routine_cursors;
+mod routine_pass_span;
+mod run_memory_pressure;
 mod run_resource_minutes;
 mod script_grant;
 mod task_commit_journal;
@@ -1076,6 +1079,26 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "audit_call_keys",
         compat: MigrationCompatibility::Additive,
         apply: audit_call_key::apply_audit_call_keys,
+    },
+    Migration {
+        version: 121,
+        name: "run_memory_pressure",
+        compat: MigrationCompatibility::Additive,
+        apply: run_memory_pressure::apply_run_memory_pressure,
+    },
+    Migration {
+        version: 122,
+        name: "plugin_load_refusals",
+        compat: MigrationCompatibility::Additive,
+        apply: plugin_load_refusal::apply_plugin_load_refusals,
+    },
+    // What scheduler passes saw, so a missed routine slot says why. A new
+    // table only, which an older binary never reads or writes.
+    Migration {
+        version: 123,
+        name: "routine_pass_spans",
+        compat: MigrationCompatibility::Additive,
+        apply: routine_pass_span::apply_routine_pass_spans,
     },
 ];
 

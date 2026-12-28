@@ -155,7 +155,9 @@ that releasing the hold starts it.
 - `also`: `orbit run ship <id>`, which runs the task once and leaves the hold; and
   `orbit.task.show`.
 - With no hold recorded, `also` adds `orbit.task.update` with a `hold`, whose `needs` are
-  `reason` and `until`. Orbit never writes either for the caller.
+  `hold.reason` and `hold.until` (fields of the `hold` object). The operator supplies both
+  values before pressing the record-hold action. On confirmation, Attention adds those values
+  to the nested `hold` input and invokes `orbit.task.update`, which records the hold.
 
 **The two-hour bound is a fixed constant.** Attention's thresholds stopped being
 configuration when the `[attention]` keys were fixed at their defaults

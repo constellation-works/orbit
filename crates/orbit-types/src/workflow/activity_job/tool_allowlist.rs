@@ -105,12 +105,22 @@ impl ActivityToolDenyPolicy {
         tool_allowed(tool_name, &self.disallow_list)
     }
 
-    /// The refusal a denied call surfaces.
-    pub fn denial_message(&self, tool_name: &str) -> String {
+    /// Why `tool_name` is denied: the disallow list covers it for this activity.
+    pub fn denial_reason(&self, tool_name: &str) -> String {
         format!(
             "tool '{}' is in the activity disallow list ({})",
             tool_call_name(tool_name),
             self.activity
+        )
+    }
+
+    /// The refusal a denied call surfaces. The denial is final for the run, so
+    /// the caller must not retry it; the criterion that needs the tool goes to
+    /// an operator instead.
+    pub fn denial_message(&self, tool_name: &str) -> String {
+        format!(
+            "{}; do not retry it. Report the acceptance criterion that needs it as unmet for an operator.",
+            self.denial_reason(tool_name)
         )
     }
 }

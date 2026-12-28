@@ -80,6 +80,7 @@ main.tasks-layout > .controls {
   max-width: none;
 }
 #task-filter .chip-group { display: contents; }
+#task-filter .task-filter-dropdown { display: none; }
 #task-filter .workspace-filter { display: inline-flex; flex: 0 0 auto; position: relative; }
 #task-filter .workspace-filter[hidden] { display: none; }
 #task-filter .chip-group-quiet:not(.open) .chip:not(.active) { display: none; }
@@ -96,8 +97,97 @@ main.tasks-layout > .controls {
 #task-filter[data-compact] .task-filter-primary { flex-wrap: wrap; }
 #task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: none; }
 
+/* Lift the Tasks tab-pane stacking context above shell chrome (topbar z-index
+   30, phone-nav z-index 25) while a Tasks filter menu is open, so its fixed
+   backdrop and listbox cover the header and bottom bar too. */
+.main-col > .tab-pane[data-tab="tasks"].active:has(:is(.filter-menu-backdrop, .workspace-options):not([hidden])) {
+  z-index: 100;
+}
+
+.filter-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 151;
+}
+.filter-menu-backdrop[hidden] { display: none; }
+
+.task-filter-options {
+  min-width: 224px;
+  overscroll-behavior: contain;
+}
+.task-filter-menu-group + .task-filter-menu-group {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--hair);
+}
+.task-filter-options [role="option"] {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font: 400 var(--text-md)/1.25 var(--font-sans);
+}
+.task-filter-options [role="option"]:hover { background: var(--bg-hover); }
+.task-filter-options [role="option"][hidden] { display: none; }
+.task-filter-options .task-filter-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--fg-dim));
+}
+.task-filter-options .task-filter-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-filter-options .chip-count {
+  flex: none;
+  margin-left: var(--space-8);
+  font-size: var(--text-sm);
+}
+
 @media (max-width: 760px) {
   main.tasks-layout { padding-block: var(--space-8); }
+  #task-filter {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  #task-filter > .task-filter-primary,
+  #task-filter > .chip-group-quiet {
+    display: none;
+  }
+  #task-filter > .task-filter-dropdown {
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    position: relative;
+  }
+  #task-filter > .workspace-filter {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  /* Peer filter buttons share one rendered height (34px, matching the phone
+     topbar actions) and stay on a single row (STD-07 R6, R39). */
+  #task-filter .task-filter-trigger,
+  #task-filter .workspace-filter > .chip {
+    height: 34px;
+    padding: 0 var(--space-12);
+    font-size: var(--text-sm);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .workspace-options {
+    overscroll-behavior: contain;
+  }
+  .workspace-options [role="option"] {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 0 var(--space-12);
+    border-radius: var(--radius-sm);
+  }
   #tasks-body > :is(.row, .group-header) {
     padding-inline: var(--space-12);
     border-inline-width: 0;
@@ -134,6 +224,18 @@ main.tasks-layout > .controls {
   padding: var(--space-12) var(--space-16);
   font-family: var(--font-sans);
 }
+/* Keep sticky group headings opaque through syncNodes highlight washes so
+   scrolled rows and earlier pinned headings never bleed through. */
+@keyframes highlight-group-changed {
+  0% { background-color: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev)); }
+  100% { background-color: var(--bg-elev); }
+}
+@keyframes highlight-group-new {
+  0% { background-color: color-mix(in srgb, var(--accent) 10%, var(--bg-elev)); }
+  100% { background-color: var(--bg-elev); }
+}
+.group-header.data-changed { animation: highlight-group-changed 0.6s ease-out; }
+.group-header.data-new { animation: highlight-group-new 0.6s ease-out; }
 .group-title {
   margin: 0;
   display: flex;
@@ -301,13 +403,23 @@ main.tasks-layout > .controls {
   white-space: nowrap;
 }
 /* A middle dot between the ID and each part after it. */
-.row-meta > :not(:first-child):not(.none)::before,
+.row-meta > :not(:first-child):not(.none, .badge, .pill, .row-meta-end)::before,
+.row-meta-end > *::before,
 .run-cell > :not(:first-child)::before {
   content: "·";
   margin-right: var(--space-8);
   color: var(--fg-disabled);
 }
 .row-meta > .none { display: none; }
+/* The recorded hold is cut at the line's end. It gives way before a badge does,
+   and keeps enough room to say that the task is held. */
+.row-hold { flex: 0 100 auto; min-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
+/* The end of the line gives way first: what no longer fits wraps out of sight,
+   the last part before the one ahead of it. The empty first item lets even the
+   first part wrap, and its gap stands for the line's own, so an end with no
+   room takes none. */
+.row-meta-end { display: flex; flex: 0 100000 auto; flex-wrap: wrap; column-gap: var(--space-8); min-width: 0; height: 18px; margin-left: calc(-1 * var(--space-8)); overflow: hidden; }
+.row-meta-end::before { content: ""; height: 18px; }
 .row .id {
   flex: none;
   padding: 0;
@@ -327,11 +439,11 @@ main.tasks-layout > .controls {
 .row .copy-id::after { content: none; }
 .ready-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, transparent); }
 .ready-dot.none { visibility: hidden; }
-.row-reason { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.row-reason { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; overflow: hidden; }
 .row-reason .ready-dot { width: 7px; height: 7px; border-radius: var(--radius-2xs); }
 .row-reason-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.run-cell { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.run-cell { display: inline-flex; align-items: center; gap: var(--space-8); min-width: 0; overflow: hidden; }
 .run-host { color: var(--fg-soft); font-family: var(--font-mono); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-host.none { color: var(--fg-mute); font-family: var(--font-sans); font-size: var(--text-sm); }
 .run-sub { color: var(--fg-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -762,11 +874,12 @@ main.tasks-layout > .controls {
   #tasks-body > .row.no-quick .task-quick-cell { display: none; }
 }
 
-/* Small viewports (760px and below): two-line rows. Line 1 is the title with
-   any qualifying badge; line 2 puts ID, wait or run, risk and crew as muted
-   metadata on the left and the row's action in one fixed-width column on the
-   right across rows and groups. No crew select is rendered in the row. Placed
-   after the tasks-panel container queries so widths 621–760px follow it too. */
+/* Small viewports (760px and below): two-line rows. Line 1 is the title, with
+   any active triage link wrapped beneath it; line 2 puts ID, wait or run,
+   qualifying badges, any hold, prefix, risk and crew as muted metadata on the
+   left and the row's action in one fixed-width column on the right across rows
+   and groups. No crew select is rendered in the row. Placed after the
+   tasks-panel container queries so widths 621–760px follow it too. */
 @media (max-width: 760px) {
   #tasks-body { --task-action-width: 73px; }
   #tasks-body > .row,
@@ -792,8 +905,46 @@ main.tasks-layout > .controls {
       "meta";
   }
   #tasks-body[data-quick-actions="none"] > .row .task-quick-cell { display: none; }
-  #tasks-body > .row > .title-line { grid-area: title; }
+  #tasks-body > .row > .title-line { grid-area: title; height: auto; min-height: 20px; }
+  #tasks-body > .row > .title-line:has(.triage-run-link) { flex-wrap: wrap; }
+  #tasks-body > .row > .title-line:has(.triage-run-link) > .title { flex: 1 1 100%; }
+  #tasks-body > .row .title-tags:has(.triage-run-link) { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; }
   #tasks-body > .row > .row-meta { grid-area: meta; }
+  /* A title takes two lines before it is cut; one that fits on one keeps the
+     row's height. */
+  #tasks-body > .row .title { white-space: normal; text-align: left; }
+  .row .title-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  /* A badge is never cut: the facts line runs on to a second one first. The
+     hold takes what its line has left, and the end of the line only that. */
+  #tasks-body > .row > .row-meta.wraps { flex-wrap: wrap; height: auto; min-height: 18px; row-gap: var(--space-4); }
+  .row-meta > :is(.badge, .pill) { flex: none; }
+  .row-meta > .pill { line-height: var(--space-16); }
+  /* The run and the wait lay their own parts out with a gap, which already
+     spaces the dot from the first. A run that is not there still says so. */
+  .row-meta > :is(.run-cell, .row-reason):not(.none)::before { margin-right: 0; }
+  .row-meta > .run-cell:has(> .run-host.none) { flex: none; }
+  .row-meta .run-host:not(.none) { min-width: 3ch; }
+  /* Beside a badge or a hold neither moves to a line of its own, where its dot
+     would stand before nothing. */
+  .row-meta.wraps > .run-cell { flex: 1 1 8ch; max-width: max-content; }
+  /* On wrapping rows, the wait and a hold keep their width: one that does not
+     fit beside the others takes a line of its own, and only what is longer than
+     the line is cut. */
+  .row-meta.wraps > :is(.row-reason, .row-hold) { flex: 0 0 auto; min-width: 0; max-width: 100%; }
+  /* A badge's border sets the hold apart, so no dot can start a wrapped line. */
+  .row-meta > :is(.badge, .pill) ~ .row-hold::before { content: none; }
+  /* The end of the line takes only what that line has left. */
+  .row-meta > .row-meta-end { flex: 1 1 0; }
+  /* The dot of a wait or a hold hangs in the middle of the gap before it: it
+     shows between two parts and is clipped away at the start of a line. */
+  .row-meta.wraps { position: relative; }
+  .row-meta.wraps > :is(.row-reason, .row-hold)::before { position: absolute; width: var(--space-8); margin: 0 0 0 calc(-1 * var(--space-8)); text-align: center; }
   #tasks-body > .row > .crew-cell { display: none; }
   #tasks-body > .row > .task-quick-cell { grid-area: quick; }
   #tasks-body > .row.has-quick-error {
@@ -939,6 +1090,8 @@ main.tasks-layout.task-pane-open > .tasks-dock > #side-dock { display: none; }
   main.tasks-layout.dock-route .dock-seg { padding-bottom: 0; }
   main.tasks-layout.dock-route :is(.drain-step, .drain-stepper-value, .operation-button.drain-stop) { min-height: 44px; }
   main.tasks-layout.dock-route .drain-step { min-width: 44px; }
+  /* The stepper is as high as its buttons, so they sit in its middle. */
+  main.tasks-layout.dock-route .drain-stepper { height: auto; }
   main.tasks-layout.dock-route #auto-drain-panel { overflow: clip; }
   main.tasks-layout.dock-route .drain-foot:has(.drain-stop) {
     position: sticky; bottom: 0; z-index: 1;
@@ -987,6 +1140,28 @@ main.tasks-layout.task-pane-open > .tasks-dock > #side-dock { display: none; }
 #tasks-notices { display: flex; flex-direction: column; gap: var(--space-6); }
 .tasks-messages > .panel-placeholder:not(.quiet) { flex: none; position: static; padding: var(--space-6) var(--space-12); border-left: 3px solid var(--border-strong); border-radius: var(--radius-xs); background: var(--bg-elev); }
 .tasks-messages > .panel-placeholder.action-error { border-left-color: var(--state-failed); }
+/* Where the dock shows the drain or the residents in place of the list, the
+   list's own read state belongs to the list: those pages say their own. */
+main.tasks-layout.dock-route:has(#side-dock:is([data-mode="drain"], [data-mode="residents"])) .tasks-messages > [data-panel-status] { display: none; }
+/* The floating message takes no rows with it: the page under it ends with room
+   for it (`--tasks-message-room`, log-tail.js), so scrolling there frees all. */
+@media (max-width: 760px) {
+  main.tasks-layout.message-room :is(#tasks-body, #dock-pane-drain, #residents-panel > .body, #notices-panel > .body, .log-stream)::after {
+    content: "";
+    display: block;
+    flex: 0 0 var(--tasks-message-room);
+    height: var(--tasks-message-room);
+  }
+}
+/* Two columns: where the area floats, it lies over the list alone. */
+@media (min-width: 1316px) {
+  main.tasks-layout.message-room:is(.dock-collapsed, .messages-float) #tasks-body::after {
+    content: "";
+    display: block;
+    flex: 0 0 var(--tasks-message-room);
+    height: var(--tasks-message-room);
+  }
+}
 .tasks-messages .task-action-notice { background: color-mix(in srgb, var(--state-success) 10%, var(--bg-elev)); }
 /* The floating area, at the foot of the Tasks view (the active tab pane is
    its containing block): under the list while a task is open, so it covers
@@ -1007,9 +1182,12 @@ main.tasks-layout.task-pane-open > .tasks-dock > .tasks-messages {
 }
 main.tasks-layout.task-pane-open > .tasks-dock > .tasks-messages > :not(#tasks-notices),
 main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-shadow: 0 8px 24px var(--shadow); }
-/* A collapsed dock (above) leaves its message area floating the same way. */
+/* A collapsed dock (above) leaves its message area floating the same way, and
+   so does a dock with too little room above it to show a message in; that one
+   keeps its place. */
 @media (min-width: 1316px) {
-  main.tasks-layout.dock-collapsed > .tasks-dock > .tasks-messages {
+  main.tasks-layout.messages-float:not(.dock-collapsed, .task-pane-open) > .tasks-dock { padding-top: var(--tasks-dock-lead); }
+  main.tasks-layout:is(.dock-collapsed, .messages-float) > .tasks-dock > .tasks-messages {
     position: absolute;
     left: 20px;
     bottom: 16px;
@@ -1020,8 +1198,8 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
     padding-bottom: 0;
     pointer-events: none;
   }
-  main.tasks-layout.dock-collapsed > .tasks-dock > .tasks-messages > :not(#tasks-notices),
-  main.tasks-layout.dock-collapsed #tasks-notices > * { pointer-events: auto; box-shadow: 0 8px 24px var(--shadow); }
+  main.tasks-layout:is(.dock-collapsed, .messages-float) > .tasks-dock > .tasks-messages > :not(#tasks-notices),
+  main.tasks-layout:is(.dock-collapsed, .messages-float) #tasks-notices > * { pointer-events: auto; box-shadow: 0 8px 24px var(--shadow); }
 }
 @media (max-width: 1315px) {
   .tasks-dock > .tasks-messages {
@@ -1040,8 +1218,12 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
   #tasks-notices > * { pointer-events: auto; box-shadow: 0 8px 24px var(--shadow); }
 }
 .tasks-dock .drain-throttle-line { display: block; }
-.tasks-dock #dock-pane-drain { overflow-y: auto; padding-bottom: var(--space-16); }
-.tasks-dock .drain-columns { display: block; }
+/* The 16px of room after the last card is content, not scroller padding: a
+   sticky `.drain-foot` (dock route) pins to the scroller's padding edge, so
+   padding here would seat the Stop bar 16px above the pane's bottom and let
+   the strip below it show scrolling text. */
+.tasks-dock #dock-pane-drain { overflow-y: auto; }
+.tasks-dock .drain-columns { display: block; padding-bottom: var(--space-16); }
 .tasks-dock .drain-col { display: flex; flex-direction: column; gap: var(--space-12); min-width: 0; }
 .tasks-dock .drain-col + .drain-col { margin-top: var(--space-12); }
 /* Each forecast peak is a meter against its threshold with the figure

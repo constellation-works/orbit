@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::contract::{
     FrictionCounts, FrictionListFilter, FrictionReadFilter, FrictionReportedCount,
-    IdentifiedFriction, StoredFrictionRecord,
+    FrictionTagExclusions, IdentifiedFriction, StoredFrictionRecord,
 };
 use crate::{Snapshot, Tx};
 
@@ -289,6 +289,11 @@ impl<Access> FrictionRepository<'_, Access> {
         workspace_id: &str,
     ) -> Result<Vec<(String, String, u64)>, OrbitError> {
         stats::counts_by_tag_and_model(self.conn, workspace_id)
+    }
+
+    /// Records the per-tag rate table cannot place, by reason.
+    pub fn tag_exclusions(&self, workspace_id: &str) -> Result<FrictionTagExclusions, OrbitError> {
+        stats::tag_exclusions(self.conn, workspace_id)
     }
 }
 

@@ -14,10 +14,7 @@ pub struct ToolListArgs {
     /// Include inactive tools that are hidden from the default agent surface
     #[arg(long)]
     pub all: bool,
-    /// List only the tools an `orbit mcp serve --role <ROLE>` server advertises
-    ///
-    /// Also reports the role's tool count and approximate token size. Roles:
-    /// `operator`, `manager`, `resident`, `agent` or `reader`.
+    /// Only this role's tools: operator, manager, resident, agent or reader
     #[arg(long, value_name = "ROLE")]
     pub role: Option<String>,
 }
@@ -73,7 +70,7 @@ impl ExecuteCore for ToolListArgs {
             "no active tools (retry with --all to include inactive tools)"
         });
         for tool in &tools {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             table.add_row(vec![
                 Cell::new(&tool.name),
                 crate::output::common::color::cell(tool_status(tool), Domain::JobState),

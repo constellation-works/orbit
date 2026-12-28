@@ -1,8 +1,9 @@
 ---
 title: Owner Failover — Overview
+id: DS-56
 owner: claude
 created_date: 2026-10-31
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Deprecated
 feature: owner-failover

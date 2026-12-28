@@ -546,14 +546,15 @@ pub enum ClaimMutation {
         handoff_id: String,
         evidence: String,
     },
-    /// Settle a handed-off claim whose completion authority an operator
-    /// revoked and whose candidate pull request then merged outside Orbit.
-    /// The claim ends `revoked` and the task moves `review -> done` with
-    /// `note` in this one commit. It grants no completion authorization,
-    /// records no merge intent or landing attempt and leaves the revoked
-    /// landing request revoked. Refused for any other pull request or branch,
-    /// an unrevoked handoff, a dispatched landing attempt or an unresolved
-    /// merge intent.
+    /// Settle a handed-off claim whose landing stopped, or whose completion
+    /// authority an operator revoked, and whose candidate pull request then
+    /// merged outside Orbit. The task moves `review -> done` with `note` in
+    /// the commit that ends the claim: `landed` under authority that still
+    /// stands, else `revoked`. It grants no completion authorization, records
+    /// no merge intent and leaves a revoked landing request revoked. Refused
+    /// for any other pull request or branch, a dispatched landing attempt, an
+    /// unresolved merge intent, or a task whose unmet-criteria report still
+    /// holds in this commit.
     SettleExternalMerge {
         handoff_id: String,
         pull_request: u64,
@@ -564,6 +565,11 @@ pub enum ClaimMutation {
         /// Absent on the historical operator-revoked settlement path.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verified_candidate_head: Option<String>,
+        /// Post-handoff evidence the owner observed on the verified merge,
+        /// weighed against the task's report as it stands in this commit.
+        /// Refused when completion authority is revoked.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        observed: Vec<orbit_types::workflow::ObservedEvidence>,
     },
     /// Stop the live attempt with durable evidence, leaving the task in review.
     /// A `repairable` stop — the candidate conflicts with, or is stale
@@ -626,6 +632,51 @@ pub struct ClaimInspection {
     /// projected from its immutable row like [`Self::late_leaf_effort`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late_leaf_model: Option<LateLeafModel>,
+    /// The executing machine's newest report of the live leaf, projected from
+    /// its own row. Never part of the lifecycle state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_observation: Option<LeafObservation>,
+}
+
+impl ClaimInspection {
+    /// The executing machine's report of the bound run, while it still speaks
+    /// for that run at `now`.
+    #[must_use]
+    pub fn fresh_leaf_observation(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<&LeafObservation> {
+        let bound = self.bound_run.as_ref()?;
+        self.leaf_observation.as_ref().filter(|observation| {
+            observation.machine_id == bound.machine_id
+                && observation.run_id == bound.run_id
+                && observation.fresh(now)
+        })
+    }
+}
+
+/// What the machine executing a claimed leaf last reported about it: that the
+/// run's worker is alive, and whether it is stalled on its own memory limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeafObservation {
+    /// The reporting machine, from the trusted session, never from the report.
+    pub machine_id: String,
+    /// The leaf run the claim is bound to.
+    pub run_id: String,
+    /// When the owner received the report, on the owner's clock.
+    pub received_at: chrono::DateTime<chrono::Utc>,
+    /// When the run's sustained memory stall began; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_stalled_since: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl LeafObservation {
+    /// Whether the report still speaks for the run at `now`.
+    #[must_use]
+    pub fn fresh(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        now - self.received_at
+            < chrono::TimeDelta::minutes(crate::contract::RUN_OBSERVATION_TTL_MINUTES)
+    }
 }
 
 /// What a claimed leaf's task-context prompt carried, as the leaf records it

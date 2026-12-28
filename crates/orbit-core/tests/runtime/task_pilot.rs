@@ -94,23 +94,49 @@ pub(super) fn pilot_audit(
 }
 
 struct Workspace {
-    root: TempDir,
+    // Declared before `root` so owned substitute workers are released and
+    // reaped before `TempDir` removes the workspace root.
+    workers: Option<crate::worker_fixture::FixtureWorkers>,
+    root: Arc<TempDir>,
     runtime: Run,
     repo: PathBuf,
     jobs: Arc<JobRuns>,
 }
 
 impl Workspace {
+    const FIXTURE_CONFIG: &str = concat!(
+        "[crews.fixture]\n",
+        "model = \"fixture-model\"\n",
+        "provider = \"codex\"\n",
+        "backend = \"cli\"\n",
+        "[workflow]\n",
+        "default_crew = \"fixture\"\n",
+    );
+
     fn new() -> Self {
-        Self::with_config(
-            "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"fixture\"\n",
+        Self::with_config(Self::FIXTURE_CONFIG)
+    }
+
+    /// `new`, rooted short enough for a run's broker socket
+    /// (`home/.orbit/state/plugin-broker/<token>/broker.sock`) to fit
+    /// `sun_path` however long the temporary directory's own path is.
+    fn new_for_broker_socket() -> Self {
+        Self::with_config_in(
+            Self::FIXTURE_CONFIG,
+            orbit_common::test_env::short_socket_temp_dir(
+                "home/.orbit/state/plugin-broker/0000000000000000/broker.sock",
+            ),
         )
     }
 
     /// `new`, with `config` as the workspace crew registry.
     fn with_config(config: &str) -> Self {
+        Self::with_config_in(config, orbit_common::test_env::bulk_write_temp_dir())
+    }
+
+    fn with_config_in(config: &str, parent: PathBuf) -> Self {
         crate::scenarios::require_isolated_mutable_fixture("task_pilot::Workspace::with_config");
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let root = TempDir::new_in(parent).unwrap();
         let global = root.path().join("home/.orbit");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&global).unwrap();
@@ -150,7 +176,8 @@ impl Workspace {
             runtime.base().workspace_id().unwrap(),
         );
         Self {
-            root,
+            workers: None,
+            root: Arc::new(root),
             runtime,
             repo,
             jobs,
@@ -544,6 +571,19 @@ impl Workspace {
         orbit_core::app::run::write_run_state(self.runtime.stored(), &run_id, &state).unwrap();
         run_id
     }
+
+    /// Own every substitute pipeline worker spawned for this workspace so
+    /// teardown releases, reaps and observer-settles them before `root` is
+    /// removed, on success and on assertion unwind.
+    fn own_substitute_workers(&mut self) {
+        let marker = self.root.path().join("release-workers");
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            &marker,
+            self.runtime.base().paths().repo_root.clone(),
+        );
+        owned.retain_workspace(self.root.clone());
+        self.workers = Some(owned.into_fixture_guard());
+    }
 }
 
 fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
@@ -792,6 +832,14 @@ fn runtime_at(global: &Path, orbit_dir: &Path) -> Run {
         ),
         Some("fixture-machine".into()),
     )
+}
+
+/// Recompose `runtime`'s environment after a test scopes process variables:
+/// Git children get the environment the runtime was composed with.
+fn with_current_env(runtime: &Run) -> Run {
+    runtime
+        .clone()
+        .map_host(|host| host.with_test_env(orbit_common::Env::capture()))
 }
 
 /// The owner record ref of the namespace `pin` lives in.

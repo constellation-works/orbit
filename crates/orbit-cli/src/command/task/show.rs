@@ -74,7 +74,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     let mut out = String::new();
     let _ = writeln!(out, "{} {}", bold("ID:"), field("id").unwrap_or_default());
     if let Some(url) = field("url") {
-        let _ = writeln!(out, "{} {url}", bold("URL:"));
+        let _ = writeln!(out, "{} {}", bold("URL:"), url);
     }
     if let Some(owner) = &owner {
         let _ = writeln!(out, "{} {}", bold("Workspace:"), owner.label());
@@ -240,7 +240,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         );
     }
     if let Some(wait) = task.get("placement_wait").and_then(Value::as_str) {
-        let _ = writeln!(out, "{} {wait}", bold("Placement:"));
+        let _ = writeln!(out, "{} {}", bold("Placement:"), wait);
     }
     let required_tools = list("required_tools");
     if !required_tools.is_empty() {
@@ -324,7 +324,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     ] {
         if let Some(actor) = &creator {
             if key == "created_by" {
-                let _ = writeln!(out, "{} {actor}", bold(label));
+                let _ = writeln!(out, "{} {}", bold(label), actor);
                 continue;
             }
             if key == "created_by_model" && actor.model.as_deref() == field(key) {
@@ -334,7 +334,7 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         let Some(value) = field(key) else { continue };
         match field("orchestrator_model_source").filter(|_| key == "orchestrator_model") {
             Some(source) => {
-                let _ = writeln!(out, "{} {} ({source})", bold(label), value);
+                let _ = writeln!(out, "{} {} ({})", bold(label), value, source);
             }
             None => {
                 let _ = writeln!(out, "{} {}", bold(label), value);
@@ -381,6 +381,9 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
         for line in owed_criteria_lines(owed) {
             let _ = writeln!(out, "  {line}");
         }
+    }
+    if let Some(open_decisions) = open_decisions_error_text(task) {
+        let _ = writeln!(out, "{} {open_decisions}", bold("Open Decisions:"));
     }
     if pr.is_none()
         && let Some(pr_status) = field("pr_status")
@@ -441,7 +444,7 @@ fn run_summary(run: Option<Option<JobRun>>, task: &Map<String, Value>) -> Option
     let machine = task_machine
         .or(run_machine)
         .unwrap_or_else(|| "unknown host".to_string());
-    Some(format!("Run: {run_id} on {machine} ({state})"))
+    Some(format!("Run: {} on {} ({})", run_id, machine, state))
 }
 
 fn location_label(location: &Value) -> Option<String> {
@@ -476,7 +479,7 @@ fn pr_summary(task: &Map<String, Value>) -> Option<String> {
         .get("pr_status")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    Some(format!("PR: #{number} ({state})"))
+    Some(format!("PR: #{} ({})", number, state))
 }
 
 /// Unwrap a one-field projection to its bare value, for the CLI's
@@ -577,9 +580,7 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
         _ => match value {
             Value::String(value) => text.push_str(value),
             Value::Null => {}
-            value => {
-                let _ = write!(text, "{value}");
-            }
+            value => text.push_str(&value.to_string()),
         },
     }
     Ok(())
@@ -645,14 +646,13 @@ fn artifact_label(artifact: &Value) -> String {
         .get("actor")
         .and_then(crate::output::common::record_actor::read_actor)
     {
-        let _ = write!(label, " · {actor}");
+        let _ = write!(label, " · {}", actor);
     }
     label
 }
 
 /// The `Pilot notes:` block under the pilot's summary: one label and its text
-/// per note, empty when the assessment has none. A note is a model's text, so
-/// control characters other than newline and tab never reach the terminal.
+/// per note, empty when the assessment has none.
 fn pilot_notes_block(notes: Option<&Value>) -> String {
     let mut out = String::new();
     let notes = notes
@@ -664,10 +664,7 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
     let _ = writeln!(out, "{}", bold("Pilot notes:"));
     for note in notes {
         let part = |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
-        let text: String = part("text")
-            .chars()
-            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
-            .collect();
+        let text = part("text");
         let mut lines = text.lines();
         let _ = writeln!(
             out,
@@ -683,7 +680,7 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
 }
 
 fn comment_line(comment: &TaskComment) -> String {
-    let writer = comment
+    let writer = &comment
         .actor
         .as_deref()
         .map_or_else(|| comment.by.clone(), ToString::to_string);
@@ -698,29 +695,26 @@ fn comment_line(comment: &TaskComment) -> String {
 fn history_line(entry: &TaskHistoryEntry) -> String {
     let stamp = dimmed(&format!("[{}]", short_utc(entry.at)));
     let provenance = match (entry.surface, entry.caller.as_deref()) {
-        (Some(surface), Some(caller)) => format!(" [{surface} · {caller}]"),
-        (Some(surface), None) => format!(" [{surface}]"),
-        (None, Some(caller)) => format!(" [{caller}]"),
+        (Some(surface), Some(caller)) => {
+            format!(" [{} · {}]", surface, caller)
+        }
+        (Some(surface), None) => {
+            format!(" [{}]", surface)
+        }
+        (None, Some(caller)) => format!(" [{}]", caller),
         (None, None) => String::new(),
     };
-    let writer = entry
+    let writer = &entry
         .actor
         .as_deref()
         .map_or_else(|| entry.by.clone(), ToString::to_string);
+    let event = &format_task_history_event(entry);
     match &entry.note {
         Some(note) => {
-            let summary = history_note_summary(note);
-            format!(
-                "{stamp} {}{provenance}: {} ({summary})",
-                writer,
-                format_task_history_event(entry)
-            )
+            let summary = &history_note_summary(note);
+            format!("{stamp} {}{provenance}: {} ({summary})", writer, event)
         }
-        None => format!(
-            "{stamp} {}{provenance}: {}",
-            writer,
-            format_task_history_event(entry)
-        ),
+        None => format!("{stamp} {}{provenance}: {}", writer, event),
     }
 }
 
@@ -771,7 +765,7 @@ pub(crate) fn completion_hold_text(hold: &Value) -> String {
     let part = |key: &str| hold.get(key).and_then(Value::as_str).unwrap_or_default();
     let task = match part("matched_task_id") {
         "" => String::new(),
-        id => format!(" (bundled task {id})"),
+        id => format!(" (bundled task {})", id),
     };
     format!(
         "held for review: {} {} matched {}{task} (rule {}, run {})",
@@ -804,6 +798,25 @@ pub(crate) fn owed_criteria_lines(owed: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// The words after `Open Decisions:` on a task show when unreadable pilot
+/// evidence prevented determining whether a pending pilot-admission decision
+/// is open. Local and routed text both use this.
+pub(crate) fn open_decisions_error_text(task: &Map<String, Value>) -> Option<String> {
+    let error = task.get("open_decisions_error").and_then(Value::as_str)?;
+    let has_open = task
+        .get("open_decisions")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    let safe = error;
+    if has_open {
+        Some(format!(
+            "incomplete — pilot-backed decisions could not be determined ({safe})"
+        ))
+    } else {
+        Some(format!("unknown — could not be determined ({safe})"))
+    }
 }
 
 /// A sidecar the tool serialized from its typed records.

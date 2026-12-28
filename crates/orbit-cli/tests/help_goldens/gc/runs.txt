@@ -5,16 +5,9 @@ Keeps their run and step rows, and prunes stored backlog forecasts older than 90
 Usage: orbit gc runs [OPTIONS]
 
 Options:
-      --confirm
-          Drop what the plan lists; without this flag the command only reports
-          
-          [aliases: --apply]
-
-      --older-than-days <DAYS>
-          Retention window in days, overriding `retention.runs_days` (default 30, minimum 30)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --confirm                 Drop what the plan lists; without it, only report [aliases: --apply]
+      --older-than-days <DAYS>  Days to keep, over `retention.runs_days` (default and minimum 30)
+  -h, --help                    Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

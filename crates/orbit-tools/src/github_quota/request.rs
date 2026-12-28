@@ -42,6 +42,7 @@ mod simulated_probe {
 }
 
 use orbit_common::env_vars;
+use orbit_common::security::child_env::{env_pair, upsert_env};
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use orbit_types::identity::lower_hex;
 use serde_json::Value;
@@ -104,10 +105,7 @@ pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) ->
                 .var(name)
                 .and_then(std::ffi::OsStr::to_str)
                 .map(ToOwned::to_owned),
-            EnvironmentMode::ClearAndSet(pairs) => pairs
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.clone()),
+            EnvironmentMode::ClearAndSet(pairs) => env_pair(pairs, name).map(ToOwned::to_owned),
         };
         value.filter(|value| !value.trim().is_empty())
     };
@@ -198,11 +196,9 @@ pub(super) fn authenticated_core_request(
         if !result.success || token.is_empty() || token.chars().any(char::is_whitespace) {
             return None;
         }
-        pinned_environment.retain(|(key, _)| key != env_vars::GH_TOKEN);
-        pinned_environment.push((env_vars::GH_TOKEN.into(), token.into()));
+        upsert_env(pinned_environment, env_vars::GH_TOKEN, token.into());
     }
-    pinned_environment.retain(|(key, _)| key != env_vars::GH_HOST);
-    pinned_environment.push((env_vars::GH_HOST.into(), "github.com".into()));
+    upsert_env(pinned_environment, env_vars::GH_HOST, "github.com".into());
     Some((request_account(env, &pinned), pinned))
 }
 

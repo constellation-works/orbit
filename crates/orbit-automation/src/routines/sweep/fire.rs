@@ -11,6 +11,7 @@ use std::time::Instant;
 use super::contract::{RoutineDispatch, RoutineSweepReport, RunOwnerLiveness, SweepOptions};
 use super::core::BREAKER_BYPASS_FIRE_REASON;
 use super::report::{action, duration_from_minutes, failure_report, skipped};
+use super::timing::{PassTimer, SweepStep};
 use crate::condition::GuardVerdict;
 use crate::routines::loader::LoadedRoutine;
 
@@ -172,10 +173,13 @@ pub(super) fn sync_unresolved_fires(
     dispatch: &dyn RoutineDispatch,
     now_utc: DateTime<Utc>,
     deadline: Instant,
+    timer: &mut PassTimer,
 ) -> Result<BTreeMap<String, String>, OrbitError> {
     let mut errors = BTreeMap::new();
     // Release the read snapshot before reconciling outcomes through the writer.
-    let unresolved = store.read()?.routine().unresolved_fires()?;
+    let unresolved = timer.time(SweepStep::SettleFires, None, || {
+        store.read()?.routine().unresolved_fires()
+    })?;
     for fire in unresolved {
         if Instant::now() >= deadline {
             break;
@@ -185,6 +189,7 @@ pub(super) fn sync_unresolved_fires(
         let Some(routine) = routines_by_name.get(&fire.routine_name) else {
             continue;
         };
+        let _step = timer.step(SweepStep::SettleFires, Some(&routine.source_workspace));
         let timeout = match duration_from_minutes(
             routine.definition.policy.timeout_minutes,
             "policy.timeout_minutes",

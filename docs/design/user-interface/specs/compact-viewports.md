@@ -135,6 +135,11 @@ shows no labels.
 
 ### Navigation at small: bottom bar
 
+> **Slots changed by [ORB-41329]:** the bar is now **For you**, **Tasks**, **Drain**, **Jobs**,
+> **More**. **For you** is the start page at small, and Health sits in the **More** sheet, whose
+> slot carries a dot while Health has failures. See
+> [phone-journeys.md](phone-journeys.md#for-you). The rest of this section holds.
+
 A bar at the foot of the viewport with five equal slots: **Tasks**, **Drain**, **Jobs**,
 **Health**, **More**. It replaces the navigation strip under the header, which scrolls
 sideways today (R39), and the log line.
@@ -156,7 +161,13 @@ keeps a permanent row at small and why that row is at the thumb's end of the scr
 
 ### Status pills
 
-One row at every width (R38, R39). When the full-size row stops fitting, measured from its
+> **Superseded at small (760px and below) by [ORB-41138]:** full-label status pills wrapped onto
+> two rows on narrow phones, so at 760px and below a single filter dropdown button replaces the
+> pills and **More** to keep the filter bar on one row (beside the workspace filter under All
+> workspaces). See [2_design.md](../2_design.md#4-live-status) for the shipped phone filter
+> dropdown.
+
+Original phase 1 spec: one row at every width (R38, R39). When the full-size row stops fitting, measured from its
 content, every status pill drops its label and keeps its dot and count. **More** keeps its
 label. A pill's dot uses the status colour that marks the same status on the board's group
 headers (R11), and the pill's full name stays in its accessible name and its title (R32).
@@ -173,15 +184,21 @@ keep today's padding.
 
 ### Rows at small
 
-Two lines in place of three. Rows without an action are about 60px tall; rows
-whose action is a button (Approve, Ship or Decision) are about 68px tall because
-their 10px title-to-metadata gap clears the action's upper tap band (an 8px
-increase over the 2px gap):
+A title above a facts line in place of three lines. With a one-line title, rows
+without an action are about 60px tall; rows whose action is a button (Approve,
+Ship or Decision) are about 68px tall because their 10px title-to-metadata gap
+clears the action's upper tap band (an 8px increase over the 2px gap):
 
 | Line | Left | Right |
 |---|---|---|
-| 1 | Title, then any badge that qualifies it | |
-| 2 | ID, wait or run, risk, crew, in the muted metadata style (R33) | The row's action: Approve, Ship, Decision, View run or the PR link |
+| 1 | Title, on up to two lines before it is cut; a triage link wraps under it | |
+| 2 | ID, wait or run, any badge that qualifies the task, a recorded hold, then a bracketed title prefix, risk and crew, in the muted metadata style (R33) | The row's action: Approve, Ship, Decision, View run or the PR link |
+
+No badge is cut or narrows the title: where badges do not fit, the facts line runs
+on to a second one. A recorded hold reads `held until: <until>` and is cut at the
+line's end; a timestamp reads as its day. Trailing metadata gives way first — the crew,
+then the risk, then the prefixes — while a line with neither a hold nor a badge stays
+one line and cuts its wait or run text when needed.
 
 The action column keeps one width across rows and groups (R3). Approve, Ship and Decision are drawn 28px tall inside a 44px tap target; its transparent 8px upper band overhangs the row's padding and the title's lower edge without adding layout space (STD-07 R6, R40). The row's 10px title-to-metadata gap clears that band and adds 8px to the row height compared with rows without an action, which keep a 2px gap. The gap follows the row's own action, not its group's: a row with no action, View run or the PR link keeps 2px in a group that carries Approve or Ship, and a row showing a button keeps 10px whatever its group carries. The crew is text at small;
 changing a crew is done in the open task, whose head already holds the crew select. Rows at

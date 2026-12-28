@@ -3,11 +3,11 @@ id: STD-07-ui-ux
 title: UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts, stable layouts, visible state
 summary: "Eight principles and the normative rules that serve them, for every operator-facing screen (dashboards, web apps, sites, panels): sibling spacing and shared edges, layouts that never shift, one type scale, contrast and one meaning per colour, minimal words with helper text behind an info icon, tooltips only where they add something, no redundant or inert elements, answer-first data with honest charts, visible live state, responsive use of width, and turning each owner correction into a rule; follow it in any project that renders a UI."
 tags: [standard, ui, ux]
-version: 20
+version: 22
 status: active
 concern: "Does the screen read correctly and calmly for the person using it?"
 created_date: 2026-11-09
-updated_date: 2026-11-25
+updated_date: 2026-12-23
 last_validated: 2026-11-15
 related: [STD-01-cli-surface, STD-04-testing-and-verification]
 binds:
@@ -90,6 +90,7 @@ Every rule below serves one of these principles. When no rule covers a case, jud
 - **R29.** A summary figure MUST sit with the detail it summarises, in that panel's header or as its first line. It never gets a full-width panel of its own. A panel holding a single number and its caption is folded into its neighbour.
 - **R34.** A chart MUST label each mark with its name only. Its figures (score, cost, count) go in a tooltip on hover and keyboard focus, and in the chart's accessible description. Labels never overlap each other, a mark or a reference line. A label with no room gets a leader line or is shown in the tooltip only.
 - **R36.** Rows that share a rank, band or group MUST be ordered by the figure the view ranks on, so that the column reads in order. Another key (such as cost, then name) only breaks exact ties. Ordering inside a group by a value the view does not rank on reads as a mistake.
+- **R49.** An action the operator is likely to take next, and any action whose omission would cost them, MUST be visible without opening anything. Only optional, rarely used and harmless actions, and supplementary information, MAY fold behind a "show more" or other disclosure. Folding detail under §R17 never folds an action this rule keeps in view.
 
 ### State and feedback
 
@@ -112,6 +113,7 @@ Every rule below serves one of these principles. When no rule covers a case, jud
 
 - **R25.** A new view or a redesign MUST start from a mock the owner approves before it is built.
 - **R26.** Every UI correction the owner makes MUST be recorded as a UI fix task that quotes it. When it reveals a gap in this standard, a `standards` friction MUST also be filed (see the README's canon-gap convention). Where a machine check can catch the defect, the fix adds or extends that check with the fix.
+- **R50.** A UI change MUST be checked in the states it can affect, such as after a scope, filter or page switch, or at another window width. When it changes a shared style or shared state, the check MUST cover the other elements that use it.
 
 ## Applies to
 

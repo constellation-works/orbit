@@ -3,8 +3,7 @@ Show files locked by active (in-progress/review) tasks and reservations
 Usage: orbit task locks list [OPTIONS]
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -1,5 +1,6 @@
 use orbit_cmd::registry_runtime::{ConfigLayerStamp, RegisteredRuntimeFactory};
 use orbit_common::OrbitError;
+use orbit_common::fs::lock_wait;
 use orbit_core::Core;
 use orbit_core::app::plugin;
 use orbit_core::app::workspace::WorkspaceRuntimeBinding;
@@ -128,14 +129,8 @@ impl StateInner {
         // (`resolve_runtime_for_config_file`) so a broken layer stays
         // repairable there with its 400 + path.
         let runtime = Arc::new(
-            RegisteredRuntimeFactory::open_resolved_checkout_core_for(
-                &self.env,
-                &self.global_root,
-                &orbit_dir,
-                &orbit_dir,
-                binding.clone(),
-            )
-            .map_err(|error| WsRejection::build_failed(id, &error))?,
+            self.open_shared_runtime(&orbit_dir, &binding)
+                .map_err(|error| WsRejection::build_failed(id, &error))?,
         );
 
         // Test seam: pause between build and publish so a test can rebind +
@@ -221,13 +216,7 @@ impl StateInner {
         {
             return Ok(runtime);
         }
-        match RegisteredRuntimeFactory::open_resolved_checkout_core_for(
-            &self.env,
-            &self.global_root,
-            &orbit_dir,
-            &orbit_dir,
-            binding.clone(),
-        ) {
+        match self.open_shared_runtime(&orbit_dir, &binding) {
             Ok(runtime) => {
                 let runtime = Arc::new(runtime);
                 #[cfg(test)]
@@ -263,6 +252,24 @@ impl StateInner {
             }
             Err(error) => Err(WsRejection::build_failed(id, &error)),
         }
+    }
+
+    /// Open the writable runtime later requests will share. It runs to its end
+    /// even when the client that asked for it has left.
+    fn open_shared_runtime(
+        &self,
+        orbit_dir: &Path,
+        binding: &WorkspaceRuntimeBinding,
+    ) -> Result<Core, OrbitError> {
+        lock_wait::to_completion(|| {
+            RegisteredRuntimeFactory::open_resolved_checkout_core_for(
+                &self.env,
+                &self.global_root,
+                orbit_dir,
+                orbit_dir,
+                binding.clone(),
+            )
+        })
     }
 
     /// The lock one build of `id` for the snapshot `generation` holds, shared

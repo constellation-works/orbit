@@ -1,8 +1,9 @@
 ---
 title: Mid-Run Operator Steering — Overview
+id: DS-32
 owner: codex
 created_date: 2026-10-17
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 status: Accepted
 stage: shipped

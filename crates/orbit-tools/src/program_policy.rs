@@ -6,8 +6,10 @@
 
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
+use orbit_common::fs::path::is_executable_file;
+use orbit_common::security::child_env::env_pair;
 use orbit_common::tracing;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::ToolContext;
 
@@ -24,18 +26,28 @@ pub(crate) fn enforce_program_allowlist(
         let resolved = if requested.components().count() > 1 {
             std::fs::canonicalize(requested).ok()
         } else {
-            let child_path = ctx.proc_spawn_environment.as_deref().and_then(|pairs| {
-                pairs
-                    .iter()
-                    .find(|(name, _)| name == env_vars::PATH)
-                    .map(|(_, value)| value.as_str())
-            });
+            let child_path = ctx
+                .proc_spawn_environment
+                .as_deref()
+                .and_then(|pairs| env_pair(pairs, env_vars::PATH));
             let path = child_path
                 .map(std::ffi::OsString::from)
                 .or_else(|| ctx.env.path().map(ToOwned::to_owned));
+            // The launch runs the first executable file on PATH. When PATH holds
+            // none, nothing runs, so the first existing path is judged as before.
             path.and_then(|path| {
-                std::env::split_paths(&path)
-                    .find_map(|dir| std::fs::canonicalize(dir.join(requested)).ok())
+                let candidates: Vec<PathBuf> = std::env::split_paths(&path)
+                    .map(|dir| dir.join(requested))
+                    .collect();
+                candidates
+                    .iter()
+                    .find(|candidate| is_executable_file(candidate))
+                    .and_then(|candidate| std::fs::canonicalize(candidate).ok())
+                    .or_else(|| {
+                        candidates
+                            .iter()
+                            .find_map(|candidate| std::fs::canonicalize(candidate).ok())
+                    })
             })
         };
         let resolved_basename = resolved

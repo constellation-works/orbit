@@ -57,7 +57,7 @@ fn a_command_beside_a_run_broker_does_not_create_or_open_the_jsonl_log() {
         let home = temp.path().join("home");
         let work = temp.path().join("work");
         fs::create_dir_all(home.join(".orbit")).expect("orbit dir");
-        fs::create_dir_all(&work).expect("fixture work");
+        crate::git_repo::seal_lookup_boundary(&work);
         let logs_dir = home.join(".orbit/state/logs");
 
         let mut command = orbit_at_home(&work, &home);

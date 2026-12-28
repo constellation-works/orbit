@@ -27,6 +27,8 @@
 mod admission_test_support;
 #[path = "../support/external_merge_fixture.rs"]
 mod external_merge_fixture;
+#[path = "../support/fixture_root.rs"]
+mod fixture_root;
 #[path = "../support/git.rs"]
 mod git_test_support;
 #[path = "../support/task_params.rs"]
@@ -36,12 +38,27 @@ orbit_common::isolate_test_process!();
 
 /// Keep related permutations in one table with isolated fixture state.
 macro_rules! scenario_table {
-    ($table:ident, $($row:ident),+ $(,)?) => {
+    (@run $table:ident, $($(#[$attr:meta])* $row:ident),+) => {
+        crate::scenarios::run(module_path!(), stringify!($table), &[
+            $($(#[$attr])* (stringify!($row), $row as fn() -> _)),+
+        ])
+    };
+    // Rows that launch a Seatbelt-confined plugin. An agent's own Seatbelt sandbox
+    // cannot nest one: there the table prints the deferral notice, and a host
+    // outside any sandbox runs it.
+    (seatbelt: $table:ident, $($(#[$attr:meta])* $row:ident),+ $(,)?) => {
         #[test]
         fn $table() {
-            crate::scenarios::run(module_path!(), stringify!($table), &[
-                $((stringify!($row), $row as fn() -> _)),+
-            ]);
+            let env = orbit_common::Env::capture();
+            if orbit_exec::macos_sandbox_test_guard(&env, stringify!($table)) {
+                crate::scenario_table!(@run $table, $($(#[$attr])* $row),+);
+            }
+        }
+    };
+    ($table:ident, $($(#[$attr:meta])* $row:ident),+ $(,)?) => {
+        #[test]
+        fn $table() {
+            crate::scenario_table!(@run $table, $($(#[$attr])* $row),+);
         }
     };
 }
@@ -65,10 +82,12 @@ mod attention_provider;
 mod attention_wait;
 mod audit_commit_report;
 mod audit_owner_resolution;
+mod audit_summary_snapshot;
 #[path = "auto_task_job_step/mod.rs"]
 mod auto_task_job_steps;
 mod auto_task_update;
 mod automation_checkpoints;
+mod backlog_forecast_tick;
 mod backlog_resource_fit;
 mod backlog_review_modes;
 mod baseline_hold_refresh;
@@ -188,11 +207,13 @@ mod review_gate_multi_package;
 mod review_held_resume;
 mod review_ledger;
 mod review_owner_host_evidence;
+mod review_owner_question;
 mod review_record_ids;
 mod review_report_revisions;
 mod review_run_option;
 mod reviewable_lines;
 mod routine_collision_deadline;
+mod routine_missed_reason;
 mod run_cli_invocations;
 mod run_failure_diagnostic;
 mod run_history;
@@ -200,6 +221,7 @@ mod run_outcome_contract;
 mod sandbox_off;
 mod scenarios;
 mod scheduled_tasks;
+mod script_ceiling;
 mod script_env_pass;
 mod script_file_inputs;
 mod script_grant_request;
@@ -212,6 +234,8 @@ mod shared_root_identity;
 mod standing_drain_keeper;
 mod step_recovery;
 mod store_gc;
+mod sweep_shutdown_horizon;
+mod sweep_timing;
 mod system_work_crews;
 mod tag_instructions;
 mod task_context_comment_budget;
@@ -223,6 +247,7 @@ mod task_pr_closure;
 mod task_selector_hints;
 mod task_update;
 mod task_workspace_projection;
+mod task_write_caller;
 mod terminal_run_fence;
 mod upgrade_pending_requeue;
 mod upgrade_resume;

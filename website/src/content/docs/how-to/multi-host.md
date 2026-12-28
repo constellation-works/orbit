@@ -110,7 +110,8 @@ orbit task show BOX-123 --host owner --workspace project
 `project` is a workspace name or `ws_*` ID on that host. Pass `--host` after
 the subcommand. The prefix-routed task commands (`show`, `update`,
 `artifact get` and `put`, `review-reset`, `reconcile-review`, `repilot` and
-`requeue`), `orbit tool run` and `orbit run auto --pull` accept it.
+`requeue`), `orbit decision raise`, `orbit tool run` and
+`orbit run auto --pull` accept it.
 
 Host-local commands such as `orbit workspace`, `orbit config`, `orbit doctor`,
 `orbit task list` and `orbit task add` do not. Run those on the remote over

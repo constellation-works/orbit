@@ -43,7 +43,7 @@ impl TaskAutomationPort for TaskPort<'_> {
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
         Box::new(Source::new(
             &self.0.base().paths().repo_root,
-            self.0.base().environment().delivery_environment(),
+            self.0.base().env(),
         ))
     }
 

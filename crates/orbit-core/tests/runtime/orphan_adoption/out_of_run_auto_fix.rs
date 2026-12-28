@@ -21,7 +21,11 @@ mod support;
 use orbit_core::app::run::TaskAutoFixError;
 use orbit_core::app::task;
 use orbit_engine::Dispatch;
-use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT};
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+use orbit_types::workflow::{
+    DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixOutOfRunStart,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
@@ -144,6 +148,17 @@ fn find_task_events_log(root: &std::path::Path, task_id: &str) -> std::path::Pat
     walk(root, task_id).unwrap_or_else(|| panic!("events.jsonl for {task_id} under {root:?}"))
 }
 
+/// Asserts that `entry` keeps `note` byte for byte, as written before the
+/// typed decision, and carries the same record as its decision.
+pub(super) fn assert_recorded_start(entry: &TaskHistoryEntry, note: &str) {
+    assert_eq!(entry.note.as_deref(), Some(note));
+    let start: PrAutoFixOutOfRunStart = serde_json::from_str(note).unwrap();
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::PrAutoFixOutOfRunStart(start))
+    );
+}
+
 /// The dashboard's Fix PR starts one task's repair through the drain pass's
 /// own verdict, ledger and start, with no drain, and refuses with the pass's
 /// reason everything the pass would leave alone.
@@ -177,14 +192,18 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     );
     assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], Value::Null);
     let history = task::get_task_history(fx.runtime.stored(), &leaf.task).unwrap();
-    let recorded: Vec<Value> = history
+    let recorded: Vec<_> = history
         .iter()
-        .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
-        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap()).unwrap())
+        .filter(|entry| entry.event == PR_AUTO_FIX_OUT_OF_RUN_EVENT)
         .collect();
     assert_eq!(recorded.len(), 1, "{history:?}");
-    assert_eq!(recorded[0]["resumed_run_id"], retries[0].run_id);
-    assert!(recorded[0].get("drain_run_id").is_none(), "{}", recorded[0]);
+    assert_recorded_start(
+        recorded[0],
+        &format!(
+            r#"{{"pr_number":"121","head_sha":"fff1","blocker":"conflict","source_run_id":"{}","resumed_run_id":"{}"}}"#,
+            leaf.run, retries[0].run_id
+        ),
+    );
     // The resumed leaf is live now.
     assert_eq!(refusal(&leaf.task, false), "live_run");
 
@@ -915,18 +934,24 @@ fn holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired() 
 /// are skipped, a hand-back is spent once per head, and a new head is repaired.
 fn the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs() {
     let fx = fixture();
-    // A pull request whose in-run auto-fix already spent its three repairs.
+    // A pull request whose in-run auto-fix already spent its three repairs, one
+    // recorded with the typed decision and two with only its note.
     let spent = fx.stopped_leaf(101, "review", Shelf::Escalated);
     fx.blocked(&spent, "ddd9", BOT, true, &[]);
     let attempts = (1..=3)
         .map(|attempt| {
-            history_entry(
+            let mut entry = history_entry(
                 PR_AUTO_FIX_ADMITTED_EVENT,
                 json!({"pr_number": "101", "head_sha": format!("ddd{attempt}"),
                     "blocker": "failed_checks", "attempt": attempt, "budget": 3,
                     "run_id": spent.run, "crew": "fixer", "crew_source": "pool"})
                 .to_string(),
-            )
+            );
+            if attempt == 2 {
+                entry.decision =
+                    PrAutoFixAttempt::from_entry(&entry).map(TaskDecision::PrAutoFixAdmitted);
+            }
+            entry
         })
         .collect();
     append_history(&fx.runtime, &spent.task, attempts);
@@ -962,6 +987,51 @@ fn the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs() {
     let next = fx.pass(&drain, "review", true);
     assert_started(&next, &looped.task);
     assert_eq!(fx.retries(&resumed).len(), 1);
+}
+
+/// A ledger note that cannot be read refuses the repair or hand-back it would
+/// bound, naming the entry: counted as no record it would refund the budget.
+fn an_unreadable_ledger_note_refuses_the_repair_and_the_hand_back() {
+    let fx = fixture();
+    let conflicting = |number: u64| {
+        let leaf = fx.stopped_leaf(number, "review", Shelf::Escalated);
+        fx.blocked(&leaf, "jjj1", BOT, true, &[]);
+        leaf
+    };
+    let attempts = conflicting(181);
+    let starts = conflicting(182);
+    let handed_back = fx.delivered_leaf(183, "done", Shelf::Review, LeafEnd::Held(INCONCLUSIVE));
+    fx.blocked(&handed_back, "jjj1", BOT, false, &[]);
+    let published = fx.unrepaired_leaf(184, "done", Shelf::Review);
+    fx.blocked(&published, PUBLISHED, BOT, false, &["Check"]);
+    let cases = [
+        (&attempts, PR_AUTO_FIX_ADMITTED_EVENT, "{"),
+        (&starts, PR_AUTO_FIX_OUT_OF_RUN_EVENT, "{}"),
+        (&handed_back, PR_AUTO_FIX_OUT_OF_RUN_EVENT, "one line"),
+        (&published, PR_AUTO_FIX_PUSHED_EVENT, "{"),
+    ];
+    let entries: Vec<_> = cases
+        .iter()
+        .map(|(leaf, event, note)| {
+            let entry = history_entry(event, (*note).into());
+            append_history(&fx.runtime, &leaf.task, vec![entry.clone()]);
+            entry.at.to_rfc3339()
+        })
+        .collect();
+    let drain = fx.drain();
+
+    let pass = fx.pass(&drain, "done", true);
+    for ((leaf, event, _), at) in cases.iter().zip(&entries) {
+        let named = [*event, at.as_str()];
+        assert_unreadable(
+            skip_of(&pass, &leaf.task),
+            &leaf.number.to_string(),
+            &named,
+            &[],
+        );
+        fx.assert_fix_pr_unreadable(leaf, &named);
+        fx.assert_not_resumed(leaf);
+    }
 }
 
 fn a_repair_that_published_nothing_leaves_the_heads_unspent_attempts_usable() {
@@ -1532,6 +1602,7 @@ crate::scenario_table!(
     a_genuine_forge_failure_still_defers_later_blocker_reads,
     holds_opt_outs_missing_grants_and_foreign_pull_requests_are_never_repaired,
     the_pull_requests_auto_fix_budget_bounds_out_of_run_repairs,
+    an_unreadable_ledger_note_refuses_the_repair_and_the_hand_back,
     a_repair_that_published_nothing_leaves_the_heads_unspent_attempts_usable,
     a_skipped_head_lists_the_attempts_spent_and_remaining,
     an_unrepaired_check_repair_hold_retries_in_budget_reports_exhausted_and_honors_holds,

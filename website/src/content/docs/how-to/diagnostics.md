@@ -131,6 +131,51 @@ For calls across machines, `audit list` also filters by `--caller-machine`,
 `--origin-session`, `--mcp-call` and `--lease`. In an event, `role` is
 authenticated; `self_reported_actor` is an unverified claim by the caller.
 
+### Settle a call with no recorded outcome
+
+Settle a call when `orbit audit stats` lists it as unresolved, or as having an
+unknown step, and you have checked what the call did. Settling records your
+finding in the audit log. Orbit does not run the call again.
+
+List the calls. The text output shows unresolved calls under `Reserved calls`
+and calls with an unknown step under `Calls with an unknown step`. The JSON
+output holds them in `reservations` and `held_calls`:
+
+```bash
+orbit audit stats
+orbit audit stats --json
+```
+
+Each line gives the call's time, tool and execution ID, and its target when it
+has one. The steps under a call show what Orbit recorded before the call ended.
+A step with no receipt does not show whether its change was made, so check the
+change itself.
+
+Then settle the call with the finding that matches what you found:
+
+```bash
+EXECUTION_ID='replace-with-the-execution-id'
+orbit audit resolve "$EXECUTION_ID" --finding made \
+  --note 'Checked the task record: the status change is present.'
+```
+
+| Finding | Use it when |
+|---|---|
+| `made` | The whole change was made. |
+| `not-made` | None of the change was made. |
+| `partial` | Part of the change was made. Name the part in `--note`. |
+
+`--note` is required. Write what you checked to reach the finding.
+
+- For a call with no recorded outcome, Orbit writes your finding as the call's
+  final audit row. `made` writes a success row; `not-made` and `partial` write a
+  failure row. For a call that completed with an unknown step, Orbit marks the
+  call's existing row instead.
+- `orbit audit show` prints the finding and your note, labelled as not observed
+  by Orbit, so no reader mistakes it for a recorded outcome.
+- A call that is already settled stays as it was. A second `resolve` reports
+  the finding already recorded and changes nothing.
+
 ## Inspect and preserve the evidence
 
 Take the numeric `id` from a list result:

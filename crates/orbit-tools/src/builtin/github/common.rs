@@ -59,12 +59,16 @@ pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam
     }
 }
 
+/// Declares one `gh` tool. `execution_kind` is required: every tool states
+/// whether it only reads (`ReadOnly`) or may change something (`Mutating`), so
+/// a new tool cannot inherit the fail-closed default by omission.
 macro_rules! gh_tool {
     (
         $vis:vis struct $name:ident;
         name: $tool_name:expr;
         description: $description:expr;
         parameters: [$($param:expr),* $(,)?];
+        execution_kind: $kind:ident;
         request: |$request_ctx:ident, $request_input:ident| $request:block
         response: |$response_ctx:ident, $response_input:ident, $result:ident| $response:block
     ) => {
@@ -86,6 +90,10 @@ macro_rules! gh_tool {
         impl crate::Tool for $name {
             fn schema(&self) -> orbit_types::tool::ToolSchema {
                 crate::builtin::github::gh_schema($tool_name, $description, vec![$($param),*])
+            }
+
+            fn execution_kind(&self) -> crate::ToolExecutionKind {
+                crate::ToolExecutionKind::$kind
             }
 
             fn execute(
@@ -110,6 +118,7 @@ macro_rules! gh_tool {
         name: $tool_name:expr;
         description: $description:expr;
         parameters: [$($param:expr),* $(,)?];
+        execution_kind: $kind:ident;
         execute: |$execute_ctx:ident, $execute_input:ident| $execute:block
     ) => {
         $vis struct $name;
@@ -117,6 +126,10 @@ macro_rules! gh_tool {
         impl crate::Tool for $name {
             fn schema(&self) -> orbit_types::tool::ToolSchema {
                 crate::builtin::github::gh_schema($tool_name, $description, vec![$($param),*])
+            }
+
+            fn execution_kind(&self) -> crate::ToolExecutionKind {
+                crate::ToolExecutionKind::$kind
             }
 
             fn execute(

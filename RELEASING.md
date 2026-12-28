@@ -374,6 +374,12 @@ The gate checks that the release is on `agent-main`, and that merging `main` int
 
 Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
 
+Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails` and `CI QA guardrails`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
+
+`CI guardrails` runs all its usual guards, with a different base for two of them. The source-style diff and removed-code-identifier guards compare against the tagged commit itself, not `main`. Against `main` they would judge the whole release as one new change, although its commits passed them on `agent-main`. Source-style rules that cover the whole tree still apply. The job log says which base they used, in a line that starts `ci-guardrails: this pull request into main promotes v<X.Y.Z>`. Without that line, the head is not a release tag's commit on `agent-main`: check what you pushed.
+
+Every other guard keeps its usual base. In particular, the removed-dashboard-label guard still compares against `main`, so a finding from it covers the whole release.
+
 Promote the tagged commit, never the `agent-main` tip. The tag is the commit that release CI and the artifacts validated. Development work that landed on `agent-main` after the tag was cut has not been through those checks, so it waits for the next release. v0.50.0 is the exception: it promoted the tip at promotion time (`da9501ec7a`, nine commits past its tag).
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
@@ -523,8 +529,8 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 |---|---|
 | `build-release` | `cargo build -p orbit-cli --release --locked` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu`; the x86_64 macOS binary is cross-compiled on `macos-15` and checked with `lipo` |
 | `build-bundled-bwrap` | Builds the static bundled Bubblewrap per architecture in a digest-pinned Alpine image and uploads it with its sources and recipe |
-| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, then signs the checksum manifest |
-| `verify-install` | Installs the signed candidate on all four native targets, including running the x86_64 macOS candidate on `macos-15-intel`, and checks the packaged version against the tag |
+| `prepare-release` | Requires all CLI archives, installer and Bubblewrap assets, writes `orbit-version.txt` (the tag's version, so the signed list names its release), then signs the checksum manifest. [Every installer checks that entry](docs/runbooks/RB-15-release.md#signed-release-version) |
+| `verify-install` | Installs the signed candidate on all four native targets, including running the x86_64 macOS candidate on `macos-15-intel`, and checks the packaged version and the signed `orbit-version.txt` entry against the tag |
 | `publish-release` | Rechecks the signature, checksums and tag commit, then creates the release with the tagged `CHANGELOG.md` section for its version as the notes. It refuses a missing or empty section, or one of 125,000 characters or more. Retries refuse an existing release. |
 | `desktop-preflight` | Checks the six Apple secrets and plans the desktop build. Linux is always in the plan. macOS is added only when every secret is present; otherwise the run shows a warning naming the missing ones. Turns the desktop jobs off when `ORBIT_DESKTOP_RELEASE` is `false` |
 | `build-desktop` | Runs `cargo tauri build` in `desktop/` at the tag to make the `.deb` and `.AppImage` for Linux x86_64 and arm64, and, when the secrets are present, a signed, notarized universal macOS `.dmg` |

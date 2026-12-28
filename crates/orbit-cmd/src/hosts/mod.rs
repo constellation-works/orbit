@@ -46,8 +46,8 @@ impl HostServices<'_> {
 }
 
 impl Probe for HostServices<'_> {
-    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str, probe: bool) -> HostRow {
-        remote::remote_row(self.0, target, caller_machine_id, probe)
+    fn remote_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow {
+        remote::remote_row(self.0, target, caller_machine_id)
     }
 
     fn doctor_row(&self, target: &HostEntry, caller_machine_id: &str) -> HostRow {

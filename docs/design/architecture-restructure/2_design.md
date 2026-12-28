@@ -2,8 +2,8 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-20
-last_validated: 2026-12-14
+updated_date: 2026-12-24
+last_validated: 2026-12-23
 status: Accepted
 feature: architecture-restructure
 doc_role: design
@@ -124,7 +124,7 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, Error> {
 - **The chokepoint** (`app/exec/`, split in [ORB-28970]) builds the operation and selects the caller-appropriate audit before admission so refusals are recorded. It authorizes the command against the operation's governance row, runs the flow, converts `App::Error` into shared `orbit_core::Error`, and finishes the audit. Command-line `audit` commands opt out of the invocation row so reading or pruning the audit log does not add a row, while governed commands such as `audit prune --confirm` still authorize and record refusals.
 - **Flows are functions** in private child modules, taking the lowest runtime layer they need (`&Base`, `&Stored`, `&Host`, or `&Run`, §4). Module privacy enforces the boundary between subjects: a sibling app can call only what `mod.rs` exports.
 - **`Command` and the operation registry.** For nouns in the operation registry, the spec in `orbit-common` stays the cross-surface contract, and `Command` carries the typed form or registry verb invocation. Nouns not yet in the registry keep their hand-written CLI surfaces and call their app's `exec`; moving a noun into the registry stays with operations-as-data [ORB-15932].
-- **Apps, subsystem units and migrations.** Subjects a user names are apps under `crates/orbit-core/src/app/` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`). Shared machinery with its own identity sits beside them under `crates/orbit-core/src/unit/` (`admission`, `backlog_forecast`, `change_watch`, `crew_pool`, `distributed`, `executor`, `friction`, `host_label`, `landing`, `managed_asset`, `pull_drain`, `routine_sweep_lock`, `seeding_policy`, `statistics`, `store_opener`, `sweep_filing`, `tag_instruction`, `workspace_auto`). One-shot data migrations live under `crates/orbit-core/src/migrate/` (`task_bundle`, `tool_name`). The former `application/` and `application/contracts/` trees are deleted [ORB-28450]. Every app and unit is mapped in [`docs/architecture/orbit-core.md`](../../architecture/orbit-core.md#app-order) and checked by `scripts/architecture/check-architecture-map.py`.
+- **Apps, subsystem units and migrations.** Subjects a user names are apps under `crates/orbit-core/src/app/` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`). Shared machinery with its own identity sits beside them under `crates/orbit-core/src/unit/` (`admission`, `authority_ledger`, `backlog_forecast`, `change_watch`, `crew_pool`, `distributed`, `executor`, `friction`, `host_label`, `landing`, `managed_asset`, `pull_drain`, `routine_sweep_lock`, `seeding_policy`, `statistics`, `store_opener`, `sweep_filing`, `tag_instruction`, `workspace_auto`). One-shot data migrations live under `crates/orbit-core/src/migrate/` (`task_bundle`, `tool_name`). The former `application/` and `application/contracts/` trees are deleted [ORB-28450]. Every app and unit is mapped in [`docs/architecture/orbit-core.md`](../../architecture/orbit-core.md#app-order) and checked by `scripts/architecture/check-architecture-map.py`.
 
 ### The chokepoint's structure
 
@@ -136,10 +136,14 @@ app/exec/
   caller.rs         Caller: who is asking, and how that resolves to CallerCapabilities
   operation.rs      Operation: a command's identity, what it requires, how its row is attributed
   admit.rs          the one place a command is authorized
+  global.rs         session operations with no workspace, and read-only admission previews
+  recorded.rs       closed audit operations emitted by already-admitted internal workflows
   audit/
     mod.rs          which row a caller is owed, and the fields every row shares
     invocation.rs   the command-line row and its drop guard
+    scope.rs        one command-line invocation's row, settled after rendering
     dashboard.rs    the dashboard.operations row
+    role.rs         the audit role label a tool invocation is recorded under
 app/task/audit.rs   the task.mutation row, in the app that owns it
 ```
 
@@ -158,12 +162,12 @@ pub(crate) fn run<A: App>(core: &Core, command: A::Command) -> Result<A::Outcome
 - **Declarative requirements and record-dependent checks.** `Operation::requires`, `requires_if`, and `require_native_operator` declare authorization requirements checked in order by `admit::decide`. When a requirement depends on a stored record (for example resuming a run that requested completion authority), the flow declares that requirement on a nested run command with no additional command or audit row. The executor admits it through the same decision function.
 - **Typed refusal.** For dashboard sessions, `admit` returns `OrbitError::AuthorizationDenied(AuthorizationDenial)`, which `orbit-web` maps to its HTTP 403 body. Command-line callers keep `OrbitError::CapabilityDenied(message)` and the runtime authorization event.
 - **Early admission before opening a workspace.** `app::run::admit_dashboard_replay(session)` (and `dashboard_access` where a handler refuses before reading a body or opening a workspace) run the same session decision without a `Core` and record nothing; the chokepoint still authorizes the command when it reaches `exec`.
-- **Caller-chosen audit.** `audit::start` selects the command-line invocation row, the command's declared dashboard row (`Operation::dashboard_row` or `App::dashboard_row` when the row records the admitted outcome), the task app's `session_audit` (`task.mutation`), or none for an already-audited tool call. `unattributed_row` fills the shared fields.
+- **Caller-chosen audit.** `audit::start` selects the command-line invocation row, the command's declared dashboard row (`Operation::dashboard_row` or `App::dashboard_row` when the row records the admitted outcome), the task app's `session_audit` (`task.mutation`), or none for an already-audited tool call. `AuditEventInsertParams::unattributed` in `orbit-store` supplies the shared values of every audit row.
 - **Outside the chokepoint.** `host`, `inventory`, `update` and `drain` have no `exec` (the first three open no workspace; `drain` builds commands executed through `app::run::exec`). `host::admit_dashboard_edit` and `host::dashboard_edit` declare `host.edit` operations to the global execution boundary, which admits them and records `dashboard.operations` rows through its private guard. Replica registration also declares its global row there; its pre-body authorization remains an unaudited preview. Council and child lifecycle evidence use closed recorded-operation variants; [the boundary decision](4_decisions.md#authorization-and-audit-stay-behind-the-execution-boundary) explains the retained subsystem and fixture entry points.
 
 ### The remote command app
 
-`crates/orbit-core/src/app/remote_command/` ([ORB-28971]) owns the `command` noun (`orbit.command.exec`, `Operation::command("command", "exec")`), called by `adapter/tool_host/command_tools.rs`. `mod.rs` holds `Command::Exec`, `Outcome`, the private `RemoteCommandApp` implementation and public `exec(&Core, Command) -> Result<Outcome, crate::Error>`; `flow.rs` holds the flow and `argv` check. It is named `remote_command` (matching the runtime mechanism) to avoid colliding with every app's `Command` type and `adapter/command/`.
+`crates/orbit-core/src/app/remote_command/` ([ORB-28971]) owns the `command` noun (`orbit.command.exec`, `Operation::command("command", "exec")`), called by `adapter/tool_host/dispatch.rs`. `mod.rs` holds `Command::Exec`, `Outcome`, the private `RemoteCommandApp` implementation and public `exec(&Core, Command) -> Result<Outcome, crate::Error>`; `flow.rs` holds the flow and `argv` check. It is named `remote_command` (matching the runtime mechanism) to avoid colliding with every app's `Command` type and `adapter/command/`.
 
 ### Lock contention
 
@@ -330,7 +334,7 @@ All eight planned phases are complete, each landing independently without changi
 - **Worker write routing keeps per-site branches.** Routed worker tool calls use `Run::claim_owner()` rather than `Stored::task()`, so write paths still branch between worker owner-calls and local flows ([4_decisions.md](./4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)). `orbit-core`'s claimed-owner bridge and claimed-leaf admission still read the bound claim through `ClaimOwner::binding()`, because they compare every field of it; the engine sees only the resolved `WorkerClaim` [ORB-36486].
 - **Pure decisions are not enforced (STD-02 §R41).** Phase 5 moved operations without decomposing mixed I/O-and-decision functions into load/decide/effect/commit. Bringing individual subjects to pure decision functions is ongoing follow-up work (restated in [orbit-core/4_decisions.md](../orbit-core/4_decisions.md#post-restructure-standing-against-std-02)).
 - **Inter-app ports remain a coupling symptom.** Rebinding the ~30 port traits in `app/port.rs` enforces acyclic imports without untangling the underlying coupling between `task`, `run`, `automation` and `review`.
-- **Execution-claim rules remain in `orbit-store::claim` (STD-02 §R40).** `TaskCoordination` still owns ten execution-claim rule families inside `orbit-store` pending the operator choice in [Store boundary spec](./specs/store-boundary.md#choices-for-the-operator).
+- **Execution-claim rules remain in `orbit-store::claim` (STD-02 §R40).** `TaskCoordination` still owns nine execution-claim rule families inside `orbit-store` pending the operator choice in [Store boundary spec](./specs/store-boundary.md#choices-for-the-operator).
 - **The task store keeps three stores and a commit boundary protocol.** One SQLite transaction still holds per database file, not across bundle files, `index.sqlite` and `orbit.db`.
 - **Existing SQLite tables keep plural names.** Recorded as a standing deviation from STD-12 §R1 (decision 7); new tables are singular.
 - **`orbit-core` stays one large crate.** Acyclic apps make a future split by subject possible; the restructure kept the 20-crate graph unchanged.

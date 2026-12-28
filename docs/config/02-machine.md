@@ -8,7 +8,7 @@ question: "what machine settings can I set on this host, and what does each key 
 
 # Machine configuration
 
-This page lists the global-only `[machine]` settings for one Orbit host, for someone setting up its identity, dashboard access, MCP roles, capability labels, worker containment, forecast admission or GitHub API quota. Every key here lives in `~/.orbit/config.toml` and is edited with `orbit config set --global`.
+This page lists the global-only `[machine]` settings for one Orbit host, for someone setting up its identity, dashboard access, MCP roles, capability labels, worker containment, script ceilings, forecast admission or GitHub API quota. Every key here lives in `~/.orbit/config.toml` and is edited with `orbit config set --global`.
 
 **On this page**
 
@@ -17,6 +17,7 @@ This page lists the global-only `[machine]` settings for one Orbit host, for som
 - [Choose MCP roles and toolsets](#choose-mcp-roles-and-toolsets)
 - [Declare capability labels for this machine](#declare-capability-labels-for-this-machine)
 - [Bound detached workers with worker containment](#bound-detached-workers-with-worker-containment)
+- [Cap sandboxed scripts](#cap-sandboxed-scripts)
 - [Admit work by host load forecast](#admit-work-by-host-load-forecast)
 - [Configure a GitHub App](#configure-a-github-app)
 - [Reserve host GitHub API quota](#reserve-host-github-api-quota)
@@ -280,6 +281,17 @@ A macOS watchdog breach stores one bounded resource-evidence record per run unti
 Admitted variable names reach a contained Linux worker through its environment, never on the `systemd-run` command line. Orbit passes each name as `--setenv=NAME` with no value.
 
 systemd (version 211 and later, including 259) copies each value from the wrapper process, which already holds the allow-listed environment, including pass-listed provider credentials and clock-file defaults. Toolchain `PATH` overrides, explicit removals and workspace allowlists work unchanged, and agent subprocesses still start from a cleared environment.
+
+## Cap sandboxed scripts
+
+These keys bound what one [script step](../design/script-steps/2_design.md) may use on this host, whatever its grant records.
+
+| Key | Default | Tier | What it sets |
+|---|---|---|---|
+| `machine.script_timeout_max_seconds` | `3600` | Advanced | Longest wall-clock timeout, in seconds (`1` to `4294967295`) |
+| `machine.script_scratch_max_bytes` | `1073741824` | Advanced | Largest scratch directory, in bytes (`≥ 1`; the default is 1 GiB) |
+
+Each ceiling is applied when the script runs, so it only lowers a grant and takes effect without a re-grant. A grant above a ceiling still runs, at the ceiling: a step that outlasts it fails with `script_timeout`, and one that outgrows it fails with `script_scratch_cap_exceeded`. A grant whose timeout is longer than 3600 seconds needs `machine.script_timeout_max_seconds` raised to run that long. Both ceilings also cap a council-approved `free_form` act line that runs in the script sandbox.
 
 <a id="machineauto_concurrency--host-forecast-admission"></a>
 

@@ -1,7 +1,7 @@
 // Orbit dashboard task detail: the detail body, its tabs and the runs tab.
 
 import { captureWorkspaceVisit, el, elapsedDurationInfo, fetchJson, fmtDuration, formatDateTime, isAggregateView, makeDisclosure, makeToggleRow, stateCell } from './common.js';
-import { absTimeNode, canMutateTask, pullRequestLink, refreshTasks, rerender, bindTaskRunLink, taskState, taskWorkspacePath, GITHUB_PR_REF_SYSTEM, taskDispatchIdentity } from './task-shared.js';
+import { absTimeNode, canMutateTask, isSmallViewport, pullRequestLink, refreshTasks, rerender, bindTaskRunLink, taskState, taskWorkspacePath, GITHUB_PR_REF_SYSTEM, taskDispatchIdentity } from './task-shared.js';
 import { buildAttentionCallout, buildDeliveryPanel, buildDeliveryProgress, claimAttention, deliverySteps, lastKnownClaims } from './distributed.js';
 import { buildTaskMeta, buildStageStrip } from './task-lifecycle.js';
 import { buildActionsRow } from './task-actions.js';
@@ -12,6 +12,7 @@ import * as taskHistory from './task-history.js';
 import * as taskReadiness from './task-readiness.js';
 import * as taskEvidence from './task-evidence.js';
 import * as taskDecision from './task-decision.js';
+import { buildDecisionSections } from './task-decision-section.js';
 import * as taskFields from './task-fields.js';
 import * as taskComments from './task-comments.js';
 import * as taskWhyStuck from './task-why-stuck.js';
@@ -122,10 +123,8 @@ function holdRecordBody(task, hold) {
   if (typeof document !== "undefined" && document.fonts?.ready) document.fonts.ready.then(syncToggle);
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncToggle).observe(lines);
   else if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncToggle);
-  body.appendChild(el("p", {
-    class: "muted",
-    text: `Set by ${hold.set_by} · ${hold.set_at}`,
-  }));
+  // A list row carries the reason and the condition alone.
+  if (hold.set_by) body.appendChild(el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }));
   return body;
 }
 
@@ -134,6 +133,21 @@ function holdRecordBody(task, hold) {
 function holdReadoutSignature(task) {
   const hold = task.hold && typeof task.hold === "object" ? task.hold : null;
   return JSON.stringify([taskDispatchIdentity(task), hold]);
+}
+
+// A phone says a hold directly under the status steps, above the tabs; a wider
+// pane keeps it under the description. A task off the lifecycle has no steps:
+// there the hold stands under the chips.
+export function placeTaskHold(wrap) {
+  const slot = wrap.querySelector(".task-hold");
+  const meta = wrap.querySelector(".task-meta-block");
+  const home = wrap.querySelector(".detail-main");
+  if (!slot || !meta || !home) return;
+  if (isSmallViewport()) {
+    (meta.querySelector(".task-lifecycle") || meta.querySelector(".task-levers")).after(slot);
+  } else if (slot.parentElement !== home) {
+    home.insertBefore(slot, home.querySelector(":scope > .detail-disclosures"));
+  }
 }
 
 // Repaint only the hold readout so open field editors retain their drafts. An
@@ -246,11 +260,6 @@ export function buildTaskDetail(task, context, drain = null) {
   const known = lastKnownClaims(task.id);
   if (known) paintDelivery(known);
 
-  const approvalDecision = taskDecision.approvalDecision(task);
-  if (approvalDecision) {
-    addField(leftCol, `Decision needed (${approvalDecision.id})`, taskDecision.buildDecisionCard(task, approvalDecision, detail, context));
-  }
-
   if (showsEditor("acceptance_criteria")) {
     const count = Array.isArray(task.acceptance_criteria) ? task.acceptance_criteria.length : 0;
     const actions = actionSlot();
@@ -330,12 +339,6 @@ export function buildTaskDetail(task, context, drain = null) {
     });
   }
 
-  const disclosedDecisions = taskDecision.disclosedDecisions(task);
-  if (disclosedDecisions.length) {
-    addField(disclosures, "Decision needed", taskDecision.buildOpenDecisions(task, detail, context), false, false, {
-      count: disclosedDecisions.length,
-    });
-  }
   // The rows an act request's press answered with, until they expire.
   const actOutcomes = taskDecision.buildActOutcomes(task, context);
   if (actOutcomes) addField(disclosures, "Act results", actOutcomes);
@@ -432,14 +435,16 @@ export function buildTaskDetail(task, context, drain = null) {
   // the tab strip.
   const [tabStrip, ...tabPanels] = sections;
   const band = el("div", { class: "detail-band" });
+  // What the operator is asked leads; the task it is about follows.
+  band.append(...buildDecisionSections(task, detail, context));
   band.appendChild(metaBlock);
   const triageBadges = taskReadiness.buildActiveTriageBadges(task);
   if (triageBadges.length) band.appendChild(el("div", { class: "task-active-triage" }, triageBadges));
-  const blockCallout = taskWhyStuck.buildTaskBlockCallout(task, context, detail);
+  const blockCallout = taskWhyStuck.buildTaskBlockCallout(task, detail);
   if (blockCallout) band.appendChild(blockCallout);
   const whyStuck = taskWhyStuck.buildWhyStuckCard(task, context);
   if (whyStuck) band.appendChild(whyStuck);
-  const pilotCallout = taskReadiness.buildPilotWarnings(task, detail, context);
+  const pilotCallout = taskReadiness.buildPilotWarnings(task);
   if (pilotCallout) band.appendChild(pilotCallout);
   const admissionCallout = taskReadiness.buildPilotAdmissionHold(task, detail, context);
   if (admissionCallout) band.appendChild(admissionCallout);
@@ -453,6 +458,7 @@ export function buildTaskDetail(task, context, drain = null) {
   detail.appendChild(band);
   for (const panel of tabPanels) detail.appendChild(panel);
   for (const footer of actionFooters) detail.appendChild(footer);
+  placeTaskHold(detail);
   delivery.appendChild(buildDeliveryPanel(task.id, {
     onTaskChanged: () => refreshTasks(context),
     onClaims: paintDelivery,
@@ -929,7 +935,7 @@ function buildTaskRun(run, task) {
       when ? absTimeNode(when) : null,
       durationMs != null ? el("span", { text: fmtDuration(durationMs) }) : null,
     ]),
-    run.error_message ? el("div", { class: "task-run-error", text: run.error_message }) : null,
+    run.error_message ? el("div", { class: "task-run-error", text: run.error_sentence || run.error_message }) : null,
   ]);
 }
 // The expanded row while its first detail read is pending or has failed. A

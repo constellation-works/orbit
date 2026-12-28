@@ -5,7 +5,8 @@
 #[path = "../github_log_goldens/mod.rs"]
 mod github_log_goldens;
 
-use orbit_tools::{ToolContext, ToolRegistry};
+use orbit_common::governance::floor::{COUNCIL_RELEASES, act_call_floor_reason};
+use orbit_tools::{ToolContext, ToolExecutionKind, ToolRegistry};
 use orbit_types::tool::tool_family;
 use std::collections::BTreeSet;
 
@@ -44,6 +45,43 @@ const INACTIVE_TOOL_NAMES: &[&str] = &[
     "orbit.task.delete",
     "orbit.task.lint",
 ];
+
+/// Every active write is the operator's to approve unless it is on the
+/// council's list, so a new tool starts with the operator; and each name on
+/// the list is such a write.
+#[test]
+fn every_active_write_is_the_operators_unless_the_councils_list_names_it() {
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let writes = registry
+        .all_schemas()
+        .into_iter()
+        .flat_map(|schema| match tool_family(&schema.name) {
+            Some(family) => family
+                .actions
+                .iter()
+                .map(|action| action.operation.to_string())
+                .collect(),
+            None => vec![schema.name],
+        })
+        .filter(|operation| {
+            registry.is_active(operation)
+                && registry.execution_kind(operation) != Some(ToolExecutionKind::ReadOnly)
+        })
+        .collect::<BTreeSet<_>>();
+    assert!(writes.len() > COUNCIL_RELEASES.len(), "{writes:?}");
+    for operation in &writes {
+        let reason = act_call_floor_reason(operation, &serde_json::json!({}));
+        assert_eq!(
+            reason.is_none(),
+            COUNCIL_RELEASES.contains(&operation.as_str()),
+            "{operation}: {reason:?}"
+        );
+    }
+    for listed in COUNCIL_RELEASES {
+        assert!(writes.contains(*listed), "{listed} is no active write");
+    }
+}
 
 #[test]
 fn registry_validated_task_tools_reject_unknown_and_mistyped_fields_at_dispatch() {
@@ -494,6 +532,69 @@ fn inactive_ops_tools_remain_auditable_in_full_registry_surface() {
             "inactive tool must be marked inactive in the registry: {inactive}"
         );
     }
+}
+
+#[test]
+fn friction_tools_refuse_undeclared_fields_and_accept_declared_inputs() {
+    use orbit_common::governance::operation::ParamType;
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let refusal = |tool: &str, input| {
+        registry
+            .execute(tool, &ToolContext::default(), input)
+            .expect_err("no friction host is attached")
+            .to_string()
+    };
+
+    let mut aliases = 0;
+    for spec in orbit_common::governance::friction::FRICTION_OPERATIONS {
+        let tool = spec.tool_name;
+        let message = refusal(tool, serde_json::json!({"unknown_probe": true}));
+        assert!(
+            message.contains("unknown field 'unknown_probe'"),
+            "{tool}: {message}"
+        );
+        // `tags` declares no parameter, so its only close field is the
+        // attribution key every builtin reads.
+        let near_miss = spec.params().next().map_or("model", |param| param.name);
+        let typo = format!("{near_miss}x");
+        let message = refusal(tool, serde_json::json!({&typo: true}));
+        assert!(
+            message.contains(&format!("unknown field '{typo}'"))
+                && message.contains(&format!("did you mean '{near_miss}'?")),
+            "{tool}: {message}"
+        );
+
+        // Each declared parameter, under its own name and then under each
+        // alias, gets past the field check.
+        let value = |param_type: &ParamType| match param_type {
+            ParamType::Boolean => serde_json::json!(true),
+            ParamType::Integer => serde_json::json!(1),
+            _ => serde_json::json!("x"),
+        };
+        let canonical: serde_json::Map<String, serde_json::Value> = spec
+            .params()
+            .map(|param| (param.name.to_string(), value(&param.param_type)))
+            .collect();
+        let mut inputs = vec![canonical.clone()];
+        for param in spec.params() {
+            for alias in param.aliases {
+                aliases += 1;
+                let mut input = canonical.clone();
+                let supplied = input.remove(param.name).expect("declared parameter");
+                input.insert((*alias).to_string(), supplied);
+                inputs.push(input);
+            }
+        }
+        for input in inputs {
+            spec.parse_input(serde_json::Value::Object(input.clone()))
+                .unwrap_or_else(|error| panic!("{tool} must accept {input:?}: {error}"));
+            let message = refusal(tool, serde_json::Value::Object(input));
+            assert!(!message.contains("unknown field"), "{tool}: {message}");
+        }
+    }
+    assert!(aliases > 0, "friction operations declare input aliases");
 }
 
 #[test]

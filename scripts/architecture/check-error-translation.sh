@@ -109,6 +109,7 @@ from_registry=(
   "PluginGrantError:orbit-types"
   "PluginPinError:orbit-types"
   "PolicyError:orbit-types"
+  "PrLedgerError:orbit-types"
   "ProviderModelError:orbit-types"
   "RecordError:orbit-types"
   "ResidentCommentError:orbit-types"

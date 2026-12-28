@@ -1,6 +1,6 @@
 //! Remote host rows: a registered host's cached identity, joined with what a
-//! live probe reports when asked. A probe answering as another machine fails
-//! closed and is never attributed to the entry.
+//! live probe reports. A probe answering as another machine fails closed and is
+//! never attributed to the entry.
 
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_core::app::host::{
@@ -16,9 +16,8 @@ pub(super) fn remote_row(
     env: &orbit_common::Env,
     target: &HostEntry,
     caller_machine_id: &str,
-    probe: bool,
 ) -> HostRow {
-    remote_row_with_probe(target, probe, || {
+    remote_row_with_probe(target, || {
         probe::probe_ssh(env, &target.ssh, caller_machine_id)
     })
 }
@@ -28,20 +27,16 @@ pub(super) fn doctor_row(
     target: &HostEntry,
     caller_machine_id: &str,
 ) -> HostRow {
-    remote_row_with_probe(target, true, || {
+    remote_row_with_probe(target, || {
         probe::doctor_probe_ssh(env, &target.ssh, caller_machine_id)
     })
 }
 
 fn remote_row_with_probe(
     target: &HostEntry,
-    probe: bool,
     live_probe: impl FnOnce() -> Result<LiveHost, OrbitError>,
 ) -> HostRow {
     let mut row = entry_row(target);
-    if !probe {
-        return row;
-    }
     let live = live_probe().and_then(|live| verify_identity(target, live));
     match live {
         Ok(live) => {

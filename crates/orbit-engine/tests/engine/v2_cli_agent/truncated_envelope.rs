@@ -237,3 +237,77 @@ fn truncated_capture_does_not_adopt_an_earlier_envelope_after_a_later_terminal()
         },
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn truncated_capture_names_json_error_in_malformed_retained_terminal_message() {
+    crate::git_fixture::isolated(
+        module_path!(),
+        "truncated_capture_names_json_error_in_malformed_retained_terminal_message",
+        || {
+            let marker = "TRUNCATED_MARKER_DO_NOT_LEAK_9B2E";
+            let valid = format!(
+                r#"{{"schemaVersion":1,"status":"success","result":{{"summary":"{marker}"}},"error":null}}"#
+            );
+            let malformed = &valid[..valid.len() - 1];
+            let expected = format!(
+                "stdout does not contain an Orbit response envelope: malformed JSON response envelope (EOF while parsing an object at line 1 column {})",
+                malformed.len()
+            );
+
+            for (case, stream, run_id) in [
+                (
+                    "retained assistant message without terminal result",
+                    stream_ending_on_message(malformed),
+                    "truncated-envelope-malformed-assistant",
+                ),
+                (
+                    "retained terminal result holding malformed envelope",
+                    stream_ending_on_terminal(
+                        "working",
+                        json!({
+                            "type": "result",
+                            "subtype": "success",
+                            "is_error": false,
+                            "result": malformed,
+                        }),
+                    ),
+                    "truncated-envelope-malformed-result",
+                ),
+            ] {
+                let outcome = dispatch_truncated(&stream, run_id);
+                assert!(!outcome.success, "{case}");
+                assert_eq!(
+                    outcome.output["completion_envelope_satisfied"], false,
+                    "{case}"
+                );
+                assert_eq!(outcome.output["response_envelope_valid"], false, "{case}");
+
+                for (field, text) in [
+                    (
+                        "completion_envelope_error",
+                        outcome.output["completion_envelope_error"]
+                            .as_str()
+                            .unwrap_or(""),
+                    ),
+                    (
+                        "response_envelope_error",
+                        outcome.output["response_envelope_error"]
+                            .as_str()
+                            .unwrap_or(""),
+                    ),
+                    ("outcome.message", outcome.message.as_deref().unwrap_or("")),
+                ] {
+                    assert!(
+                        text.contains(&expected),
+                        "{case}: {field} should carry the malformed JSON error and position, got {text:?}"
+                    );
+                    assert!(
+                        !text.contains(marker),
+                        "{case}: {field} leaked agent text: {text:?}"
+                    );
+                }
+            }
+        },
+    );
+}

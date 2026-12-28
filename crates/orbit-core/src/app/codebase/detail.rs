@@ -25,7 +25,7 @@ pub(super) fn path_detail(
     path: &str,
 ) -> Result<Value, OrbitError> {
     let regressions = regression_rows(facts, params).rows;
-    let (footprint, _) = footprint_rows(facts, params);
+    let footprint = footprint_rows(facts, params).rows;
     let blocked = blocked_rows(facts, params).rows;
     let rejected = rejected_rows(facts, params).rows;
     let lock = lock_rows(facts, params).rows;

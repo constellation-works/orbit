@@ -5,8 +5,10 @@ pub mod backoff;
 pub mod bounded;
 pub mod build;
 pub mod build_budget;
+pub mod cpu;
 pub mod identity;
 pub mod jitter;
+mod launch;
 /// Byte-bounded capture that records when a subprocess stream exceeded its limit.
 pub mod output_capture;
 mod owned_child;
@@ -25,6 +27,7 @@ pub use bounded::{
     BoundedRunError, CapturedOutput, run_bounded, run_bounded_capped,
     run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
+pub use launch::{Launch, RecordChild};
 pub use owned_child::{OwnedChild, wait_child_exit};
 
 #[cfg(test)]

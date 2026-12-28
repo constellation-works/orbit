@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use super::launcher::{orbit_tool_env, resolve_provider_launcher};
 use super::orchestrator::provider_child_environment;
-use super::spawn::{SpawnError, prepare_sandbox_for_dispatch};
 use super::supervisor::{
     SpawnTraceContext, SpawnWithTimeoutRequest, spawn_for_supervision, spawn_with_timeout,
 };
+use crate::sandbox_spawn::{SpawnError, prepare_sandbox_for_dispatch};
 use crate::{Dispatch, DispatchError, HostEnvironment, RunLifecycle};
 
 /// The recovery verdict, without provider output or credential values.

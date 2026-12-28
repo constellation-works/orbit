@@ -5,6 +5,7 @@ use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+use crate::command::task::open_decisions_error_text;
 use crate::command::tool::{self};
 use crate::command::{Block, CommandOut, Payload};
 
@@ -180,6 +181,11 @@ fn task_summary(task: &Value, holder: &HostEntry) -> String {
                 .map(|line| format!("  {line}")),
         );
     }
+    if let Some(object) = task.as_object()
+        && let Some(open_decisions) = open_decisions_error_text(object)
+    {
+        lines.push(format!("Open Decisions: {open_decisions}"));
+    }
     lines.join("\n")
 }
 
@@ -221,5 +227,6 @@ fn artifact_output(value: Value, out: Option<PathBuf>, holder: &HostEntry) -> Co
             holder.name, holder.ssh
         )));
     };
-    Ok(Payload::detail(doc, content.to_string()).into())
+    // Stored bytes, not a view: a pipe or file gets them unchanged.
+    Ok(Payload::blocks(doc, vec![Block::content(content)]).into())
 }

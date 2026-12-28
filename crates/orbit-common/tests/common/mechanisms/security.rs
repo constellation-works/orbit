@@ -13,7 +13,10 @@ use orbit_common::security::redaction::{
     redact_all_json_with_keys, redact_home_dir, redact_secret_values_text,
     redact_secret_values_with_redactor, redact_sensitive_env_text, register_process_secret,
 };
-use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
+use orbit_common::security::release::{
+    TrustedReleaseKey, checksum_for_asset, sha256_hex, verify_checksum_signature,
+    verify_release_version,
+};
 use orbit_common::test_env::{age_process_secrets, process_secret_count, scoped};
 use orbit_types::identity::CrewEnvVar;
 use serde_json::{Value, json};
@@ -471,6 +474,103 @@ fn session_metadata_exclusion_keeps_credential_and_unlisted_session_names_sensit
     ] {
         assert!(is_sensitive_env_name(name), "must stay sensitive: {name}");
     }
+}
+
+/// [ORB-12508] An `AUTH` segment at the start or end of a name marks a
+/// credential, so `AUTHORIZATION`, `AUTHZ`, `AUTHKEY` and `OAUTH` names stay
+/// sensitive. Each sensitive name below relies only on its AUTH segment (no
+/// `TOKEN`/`SECRET`/… substring), so narrowing the segment test fails here.
+/// `AUTHOR` identity segments are not credentials and stay readable.
+#[test]
+fn auth_family_names_are_sensitive_and_author_identity_is_not() {
+    for name in [
+        // AUTH-prefixed segments.
+        "AUTHORIZATION",
+        "AUTHZ",
+        "AUTHKEY",
+        "AUTHN",
+        "BASIC_AUTHORIZATION",
+        // AUTH-suffixed segments.
+        "OAUTH",
+        "GOOGLE_OAUTH",
+        "GITHUB_OAUTH",
+        "OAUTH_ACCESS",
+        "XAUTH",
+    ] {
+        assert!(is_sensitive_env_name(name), "must stay sensitive: {name}");
+    }
+    for name in [
+        "AUTHOR",
+        "AUTHORS",
+        "AUTHORED_BY",
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+    ] {
+        assert!(
+            !is_sensitive_env_name(name),
+            "must stay a non-credential author identity var: {name}"
+        );
+    }
+}
+
+#[test]
+fn auth_family_env_values_are_redacted_while_author_names_survive() {
+    crate::run_isolated_test(
+        "security::auth_family_env_values_are_redacted_while_author_names_survive_child",
+    );
+}
+
+#[test]
+#[ignore = "re-executed in an isolated environment process"]
+fn auth_family_env_values_are_redacted_while_author_names_survive_child() {
+    let authorization = "sec-authorization-42195-aaa";
+    let authz = "sec-authz-42195-bbb";
+    let authkey = "sec-authkey-42195-ccc";
+    let oauth = "sec-oauth-42195-ddd";
+    let google_oauth = "sec-google-oauth-42195-eee";
+    let basic_authorization = "sec-basic-authorization-42195-fff";
+    let author_name = "OrbitAuthorFixture42195";
+    let author_email = "orbit-author-42195@example.test";
+    let _env = scoped([
+        ("AUTHORIZATION", Some(authorization)),
+        ("AUTHZ", Some(authz)),
+        ("AUTHKEY", Some(authkey)),
+        ("OAUTH", Some(oauth)),
+        ("GOOGLE_OAUTH", Some(google_oauth)),
+        ("BASIC_AUTHORIZATION", Some(basic_authorization)),
+        ("GIT_AUTHOR_NAME", Some(author_name)),
+        ("GIT_AUTHOR_EMAIL", Some(author_email)),
+    ]);
+    let raw = format!(
+        "1={authorization} 2={authz} 3={authkey} 4={oauth} \
+         5={google_oauth} 6={basic_authorization} \
+         author={author_name} email={author_email}"
+    );
+
+    let redacted = redact_sensitive_env_text(&raw);
+    for secret in [
+        authorization,
+        authz,
+        authkey,
+        oauth,
+        google_oauth,
+        basic_authorization,
+    ] {
+        assert!(
+            !redacted.contains(secret),
+            "credential value must be redacted: {redacted}"
+        );
+    }
+    assert_eq!(redacted.matches("[REDACTED_ENV]").count(), 6);
+    assert!(
+        redacted.contains(author_name),
+        "GIT_AUTHOR_NAME must survive: {redacted}"
+    );
+    assert!(
+        redacted.contains(author_email),
+        "GIT_AUTHOR_EMAIL must survive: {redacted}"
+    );
 }
 
 #[test]
@@ -1454,5 +1554,49 @@ fn process_secret_registry_child() {
         Ok("bounded_capacity") => assert_registered_secrets_are_bounded(),
         Ok(case) => panic!("unknown process-secret registry child case `{case}`"),
         Err(error) => panic!("missing process-secret registry child case: {error}"),
+    }
+}
+
+#[test]
+fn a_release_manifest_must_name_the_requested_version_once() {
+    let digest = "a".repeat(64);
+    let archive = format!("{digest}  ./dist/orbit-x.tar.gz\n");
+    let names = |version: &str| {
+        format!(
+            "{}  orbit-version.txt\n",
+            sha256_hex(format!("{version}\n").as_bytes())
+        )
+    };
+
+    let manifest = format!("{archive}{}", names("0.63.0"));
+    verify_release_version(&manifest, "0.63.0").unwrap();
+    assert_eq!(
+        checksum_for_asset(&manifest, "orbit-x.tar.gz").unwrap(),
+        digest
+    );
+
+    for (manifest, reason) in [
+        (archive.clone(), "does not list orbit-version.txt"),
+        (
+            format!("{archive}{}", names("0.62.0")),
+            "belongs to another release",
+        ),
+        (
+            format!("{archive}{}{}", names("0.63.0"), names("0.62.0")),
+            "lists `orbit-version.txt` more than once",
+        ),
+    ] {
+        let error = verify_release_version(&manifest, "0.63.0").unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+
+    // Any repeated name refuses the list, also when another asset is wanted
+    // and when only one of the two entries carries a directory or a `*`.
+    for again in ["orbit-x.tar.gz", "*orbit-x.tar.gz"] {
+        let repeated = format!("{archive}{}  {again}\n", "b".repeat(64));
+        for asset in ["orbit-x.tar.gz", "orbit-other"] {
+            let error = checksum_for_asset(&repeated, asset).unwrap_err();
+            assert!(error.to_string().contains("more than once"), "{error}");
+        }
     }
 }

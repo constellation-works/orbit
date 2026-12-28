@@ -58,13 +58,6 @@ use crate::app::run::{
 /// containment policy for every leaf it admits.
 pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT_WORKER_CONTAINMENT_ENV;
 
-/// Error code on the diagnostic step of a run that failed after its worker
-/// scope hit a memory or task limit.
-pub(crate) const WORKER_RESOURCE_LIMIT_ERROR_CODE: &str = "worker_resource_limit";
-
-/// Diagnostic code for a strict launch refused before any worker process ran.
-pub(crate) const WORKER_CONTAINMENT_UNAVAILABLE_ERROR_CODE: &str = "worker_containment_unavailable";
-
 /// Unit-name prefix of every worker scope. Breach detection only trusts
 /// counters from a cgroup carrying it, so a worker that fell back to its
 /// parent's service cgroup never blames sibling work on its own run.
@@ -295,6 +288,21 @@ impl WorkerScopeCgroup {
             cpu_usage_usec,
             memory_bytes: current.saturating_sub(file).saturating_add(shmem),
         })
+    }
+
+    /// Percent of the last five minutes in which every runnable task in the
+    /// scope was stalled on memory (`memory.pressure` `full avg300`), or
+    /// `None` when the kernel keeps no pressure stall information or the
+    /// cgroup is gone.
+    pub(crate) fn memory_full_avg300(&self) -> Option<f64> {
+        std::fs::read_to_string(self.directory().join("memory.pressure"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("full "))?
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("avg300="))?
+            .parse()
+            .ok()
     }
 }
 

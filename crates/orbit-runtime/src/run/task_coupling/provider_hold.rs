@@ -55,7 +55,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::process::exponential_backoff_chrono;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{ANTIGRAVITY_THIRD_PARTY_FAMILIES, TaskAutomationUpdate};
 use orbit_types::identity::Crew;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -67,7 +67,6 @@ use orbit_types::workflow::{
 use crate::base::Base;
 use crate::base::managed_env::non_empty;
 use crate::host::Host;
-use crate::stored::Stored;
 
 const BACKOFF_MEMORY: Duration = Duration::hours(24);
 
@@ -86,8 +85,9 @@ struct ProviderFailure<'a> {
 }
 
 impl Base {
-    /// [`Stored::provider_hold_on`] from history the caller already read, so
-    /// an admission pass that has the task's bundle does not read it again.
+    /// The task's standing provider hold on `machine`, from history the caller
+    /// already read, so an admission pass that has the task's bundle does not
+    /// read it again.
     pub fn provider_hold_on_from_history(
         &self,
         task: &Task,
@@ -353,51 +353,6 @@ impl Host {
     }
 }
 
-impl Stored {
-    /// The hold `task`'s latest status decision put it under, and the instant
-    /// that history entry placed it, if it still stands at `now`.
-    pub(crate) fn standing_provider_hold_with_at(
-        &self,
-        task: &Task,
-        now: DateTime<Utc>,
-    ) -> Result<Option<(ProviderFailureHold, DateTime<Utc>)>, OrbitError> {
-        if task.status != TaskStatus::Backlog {
-            return Ok(None);
-        }
-        let history = self.task().history(&task.id)?;
-        Ok(standing_provider_hold_with_at_from_history(
-            task, &history, now,
-        ))
-    }
-
-    /// `Self::standing_provider_hold_with_at` as `machine` sees it, for
-    /// admission: an unreadable history is logged and read as no hold, so the
-    /// task is drawn as usual.
-    pub fn provider_hold_with_at_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<(ProviderFailureHold, DateTime<Utc>)> {
-        let (hold, held_at) = self
-            .standing_provider_hold_with_at(task, Utc::now())
-            .unwrap_or_else(|error| {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-                None
-            })?;
-        Some((hold.on_machine(machine)?, held_at))
-    }
-
-    /// `Self::provider_hold_with_at_on` without its placement timestamp.
-    pub fn provider_hold_on(
-        &self,
-        task: &Task,
-        machine: Option<&str>,
-    ) -> Option<ProviderFailureHold> {
-        self.provider_hold_with_at_on(task, machine)
-            .map(|(hold, _)| hold)
-    }
-}
-
 /// How long a hold's first exclusion lasts, by class. Each consecutive hold
 /// within `BACKOFF_MEMORY` doubles it, up to `max_backoff`. A refusal is
 /// not transient: another provider may take the task at once, and the
@@ -433,8 +388,10 @@ pub fn same_provider(left: Option<&str>, right: Option<&str>) -> bool {
 
 /// [ORB-14695] The configured crews a usage limit on `provider` excludes:
 /// every crew whose provider parses to the same one, or, when the limit names
-/// a model that some of them run, only those. `crews` are those of the
-/// failing account.
+/// a model that some of them run, only those. An Antigravity limit naming a
+/// third-party family covers the crews of every such family, since they share
+/// one quota, and never a Gemini crew. `crews` are those of the failing
+/// account.
 fn limit_crews<'a>(
     crews: impl Iterator<Item = &'a Crew>,
     provider: &str,
@@ -443,15 +400,28 @@ fn limit_crews<'a>(
     let crews = crews
         .filter(|crew| same_provider(Some(&crew.assignment.provider), Some(provider)))
         .collect::<Vec<_>>();
+    let running = |models: &[&str]| -> Vec<String> {
+        crews
+            .iter()
+            .filter(|crew| {
+                let model = crew.assignment.model.to_ascii_lowercase();
+                models.iter().any(|named| model.contains(named))
+            })
+            .map(|crew| crew.name.clone())
+            .collect()
+    };
+    let model = model.map(str::to_ascii_lowercase);
+    // An empty result here must not widen to the Gemini crews; the caller
+    // then excludes the run's crew.
+    if same_provider(Some(provider), Some(Provider::Antigravity.as_str()))
+        && model
+            .as_deref()
+            .is_some_and(|model| ANTIGRAVITY_THIRD_PARTY_FAMILIES.contains(&model))
+    {
+        return running(&ANTIGRAVITY_THIRD_PARTY_FAMILIES);
+    }
     let scoped = model
-        .map(str::to_ascii_lowercase)
-        .map(|model| {
-            crews
-                .iter()
-                .filter(|crew| crew.assignment.model.to_ascii_lowercase().contains(&model))
-                .map(|crew| crew.name.clone())
-                .collect::<Vec<_>>()
-        })
+        .map(|model| running(&[model.as_str()]))
         .unwrap_or_default();
     if scoped.is_empty() {
         crews.iter().map(|crew| crew.name.clone()).collect()

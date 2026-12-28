@@ -910,6 +910,7 @@ fn attempt_completion(
                 execution_summary: Some("Candidate delivered.".into()),
                 comment: None,
                 note: None,
+                status_decision: None,
                 agent: None,
                 model: None,
                 calling_run_id: None,

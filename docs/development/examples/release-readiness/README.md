@@ -57,6 +57,9 @@ completion:
     - `capability-gap-evidence.json`: `candidate_id`, `source_revision` and `surfaces`,
       giving each required capability gap in the inventory an `outcome` and `evidence`.
 
+    The QA report carries a `finding_records` entry for each of its `findings`; a report
+    without them is refused.
+
     macOS evidence comes from the native macOS check of this revision. Each required
     macOS row retains its full `native_evidence` certificate: matching command and
     assertions, passing outcome, GitHub Actions producer, candidate source-file
@@ -116,7 +119,30 @@ The canonical `Prepare v<X.Y.Z> release` task is read back with the commit surve
 
 Only open tasks titled `Prepare v<X.Y.Z> release` for that derived version are eligible, and the numerically smallest task ID among them is canonical. An open task for another version is neither selected nor updated.
 
-The task must also carry the `release` and `no-diff-expected` tags and all fourteen release runbook selectors from [RELEASING.md section 6](../../../../RELEASING.md#6-create-the-orbit-task); the adapter's `PREP_CONTEXT` and the example's instructions name the same set. A reused task that still has an earlier, smaller footprint is `unavailable` (`handoff-mismatch`) until the probe adds the missing selectors and keeps the task's own tags and selectors.
+The task must also carry the `release` and `no-diff-expected` tags and all fourteen release runbook selectors from [RELEASING.md section 6](../../../../RELEASING.md#6-create-the-orbit-task); the adapter's `PREP_CONTEXT` and the example's instructions name the same set.
+
+#### What reusing the canonical task changes
+
+Reuse rewrites the task's description with the fresh candidate, survey evidence and breaking-change candidates. It may also add the `no-diff-expected` tag and the missing release selectors. It changes nothing else: ID, status, crew, crew source, existing tags and existing selectors stay.
+
+A new tag or selector reclassifies a task, and Orbit may then draw it a new crew. So the probe adds them only when one of these holds:
+
+| The canonical task | Why adding keeps the assignment |
+|---|---|
+| Is `in-progress`, `review` or `blocked` | Orbit holds an admitted task's crew |
+| Names no crew | There is no assignment to redraw |
+| Has `crew_source` `explicit`, `purpose:*`, `experiment:*`, `redraw:*` or `backfill:*` | These sources are never redrawn by an edit |
+| Has `crew_source` `default` or `pool:<its complexity>`, and `workflow.type_complexity_crews` is empty | No type pool can claim the task, so its pool stays the same |
+
+Otherwise the probe leaves both the tags and the selectors alone, and the task is `unavailable` (`handoff-mismatch`). A workspace with type pools reaches this for a `proposed` or `backlog` task drawn from a pool or the default crew, even if no type pool would have claimed it. The probe reports what is missing. The operator then runs one update that names the current crew and passes the complete comma-separated lists, since each replaces the stored one:
+
+```sh
+orbit task update <task ID> --crew <current crew> \
+  --tag <existing tags>,no-diff-expected \
+  --context <existing and missing selectors>
+```
+
+The crew stays, and `crew_source` becomes `explicit`. The next probe pass finds nothing missing.
 
 A probe that found a busy board or nothing to release is still a successful task, not accepted preparation. It holds the step and adds nothing to accepted-result history. It keeps its `auto-task:release-prep` exemption and single canonical task, and sets no version, tag or release.
 
@@ -129,7 +155,7 @@ A step holds, and times out at its expiry, until each requirement below is in pl
 - The definition exists, is enabled and declares the contract the step requires.
 - The adapter manifest is installed with a current grant.
 - This host can start a script sandbox. A process already inside a sandbox cannot, so an agent run does not exercise the adapter launch.
-- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `check_npm_package.py` helper, the macOS check script and the macOS workflow.
+- `python3` is available and every declared manifest input is in the checkout: the inventory, QA harness, its `scripts/qa/full_sweep/` modules and `check_npm_package.py` helper, the macOS check script and the macOS workflow.
 - Each manifest input mounts directly under `$ORBIT_SCRIPT_IN` by its plain basename (such as `ci-macos.yml`). The adapter maps these flat mounts to repository paths recorded in native evidence to verify source digests and required execution commands.
 - The required Mac, Linux, browser and other capability evidence exists for this revision.
 - Accepted-result history is readable. Orbit reports a corrupt file rather than treating it as empty, and leaves it in place for inspection.

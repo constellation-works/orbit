@@ -32,6 +32,9 @@ pub struct DrainLeafSummary {
     pub succeeded: usize,
     pub failed: usize,
     pub cancelled: usize,
+    /// Leaves that ended held with no task in review under a current hold,
+    /// such as one the host manager stopped. Terminal, and not a failure.
+    pub held: usize,
     /// Leaves that have not reached a terminal state.
     pub running: usize,
     /// Leaves whose run record could not be read.
@@ -79,6 +82,7 @@ impl DrainLeafSummary {
             "succeeded": self.succeeded,
             "failed": self.failed,
             "cancelled": self.cancelled,
+            "held": self.held,
             "running": self.running,
             "unreadable": self.unreadable,
             "held_in_review": self.held_in_review,
@@ -270,7 +274,8 @@ pub(super) fn summarize_drain_leaves(
                     summary.succeeded += 1;
                 }
             }
-            JobRunState::Cancelled => summary.cancelled += 1,
+            // No transition ends a run `skipped`; one would have shipped nothing.
+            JobRunState::Cancelled | JobRunState::Skipped => summary.cancelled += 1,
             JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted => {
                 summary.failed += 1;
                 let task_ids = leaf
@@ -295,10 +300,12 @@ pub(super) fn summarize_drain_leaves(
                 if let Some(held) = held_in_review(&leaf) {
                     record_held_review(&mut summary, held);
                 } else {
-                    summary.running += 1;
+                    summary.held += 1;
                 }
             }
-            _ => summary.running += 1,
+            JobRunState::Pending | JobRunState::Running | JobRunState::Retrying => {
+                summary.running += 1;
+            }
         }
     }
     for ids in summary.held_in_review_by_reason.values_mut() {

@@ -600,6 +600,72 @@ fn baseline_red_holds_are_expected_but_a_quoted_marker_stays_unexpected() {
 }
 
 #[test]
+fn source_inspection_fetch_timeout_holds_are_expected_but_quoted_text_stays_unexpected() {
+    // [ORB-40576] A bounded full-ancestry fetch that ran past its deadline holds
+    // the run (`source_inspection_fetch_timeout`). The audit row keeps the message
+    // the typed error renders: `fetch_within` wraps the process timeout as
+    // `source inspection: {error}`, and `SourceInspectionFetchTimeout` displays it
+    // bare. The command shape follows the recorded excerpt.
+    let timeout = "source inspection: process timed out after 120000ms: git -c \
+                   core.hooksPath=/dev/null fetch --quiet --no-tags /srv/orbit/repo 0123abcd \
+                   in /srv/orbit/repo/.orbit/tmp/inspection";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(timeout),
+        ),
+        FailureClass::Expected,
+        "a source-inspection fetch timeout is a documented hold even when its audit row has failure status"
+    );
+
+    for wrapped in [
+        format!("execution failed: {timeout}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `candidate_validate` \
+             failed: execution failed: {timeout}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched source-inspection fetch timeout is a documented hold: {wrapped}"
+        );
+    }
+
+    // The prefix quoted after another failure's own text, a bare process
+    // timeout, or a different source-inspection failure stays unexpected.
+    for quoted in [
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {timeout}"),
+        format!(
+            "execution failed: deterministic action `candidate_validate` failed: \
+             execution failed: required check exited 2; {timeout}"
+        ),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{timeout}"),
+        "process timed out after 120000ms: git fetch --quiet --no-tags /srv/orbit/repo \
+         in /srv/orbit/repo"
+            .to_string(),
+        "source inspection: git -c core.hooksPath=/dev/null fetch --quiet --no-tags \
+         /srv/orbit/repo failed: fatal: unable to access the remote"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted or non-timeout source-inspection failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
 fn decision_lookup_misses_are_expected_but_quoted_codes_stay_unexpected() {
     // A documented decision-lookup miss renders as `{code}: {message}`.
     let request_not_found = "request_not_found: no decision request `req-abc` in this \
@@ -1325,6 +1391,276 @@ fn handoff_land_requeues_are_expected_but_quoted_outcomes_stay_unexpected() {
             ),
             FailureClass::Unexpected,
             "a non-requeue landing stop quoting a verdict stays unexpected: {refusal}"
+        );
+    }
+}
+
+#[test]
+fn completion_held_handoff_landings_are_expected_but_quoted_or_suffixless_text_stays_unexpected() {
+    // [ORB-41750] A completion.hold rule stopped the owner landing
+    // (`delivery_completion_held`): the audit row keeps the anchored
+    // `handoff_land` refusal text, not the typed code. The original
+    // rendering carries the full hold summary plus the owner-landing hold
+    // suffix, for both paths-rule and tags-rule matches.
+    let tags_hold = "handoff_land: held for review: tags security-review matched \
+                     security-review (bundled task ORB-1) (rule security-tag); the owner's \
+                     landing stopped before merging anything, so the candidate stays in \
+                     review for a person";
+    let paths_hold = "handoff_land: held for review: paths src/** matched src/feature.txt \
+                      (rule protected-feature); the owner's landing stopped before merging \
+                      anything, so the candidate stays in review for a person";
+    for hold in [tags_hold, paths_hold] {
+        for refusal in [
+            format!("deterministic action `handoff_land` refused: {hold}"),
+            format!("deterministic action handoff_land refused: {hold}"),
+            format!("execution failed: deterministic action `handoff_land` refused: {hold}"),
+            format!("execution failed: deterministic action handoff_land refused: {hold}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `handoff_land` \
+                 failed: execution failed: deterministic action `handoff_land` refused: {hold}"
+            ),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&refusal),
+                ),
+                FailureClass::Expected,
+                "a completion-held handoff_land refusal is a documented hold: {refusal}"
+            );
+        }
+    }
+
+    // ORB-41828 shortened the reason production renders now; the shortened
+    // complete rendering, naming its rule, is the same hold.
+    let shortened_hold = concat!(
+        "handoff_land: the owner's landing stopped before merging, held for review ",
+        "by rule protected-feature",
+    );
+    for refusal in [
+        format!("deterministic action `handoff_land` refused: {shortened_hold}"),
+        format!("deterministic action handoff_land refused: {shortened_hold}"),
+        format!("execution failed: deterministic action `handoff_land` refused: {shortened_hold}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&refusal),
+            ),
+            FailureClass::Expected,
+            "a shortened completion-held handoff_land refusal is a documented hold: {refusal}"
+        );
+    }
+
+    // The held-for-review text without the owner-landing hold suffix is not
+    // the completion hold, even behind the anchored refusal wrapper.
+    for suffixless in [
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: tags security-review matched security-review \
+         (rule security-tag)",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: tags security-review matched security-review \
+         (rule security-tag); retry landing",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: the owner's landing stopped before merging, held for review by rule ",
+        "execution failed: deterministic action `handoff_land` refused: \
+         handoff_land: held for review: ; the owner's landing stopped before merging \
+         anything, so the candidate stays in review for a person",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(suffixless),
+            ),
+            FailureClass::Unexpected,
+            "a suffixless completion-hold mention stays unexpected: {suffixless}"
+        );
+    }
+
+    // A complete refusal quoted after another failure's own prefix, or only
+    // in a generic CLI stderr tail, is not this row's refusal.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             execution failed: deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!(
+            "execution failed: plugin tool 'landing.refresh' exited with 1: \
+             deterministic action `handoff_land` refused: {shortened_hold}"
+        ),
+        format!(
+            "cli subprocess exited with code 1\nstderr tail:\n\
+             execution failed: deterministic action `handoff_land` refused: {tags_hold}"
+        ),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{tags_hold}"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted completion-hold refusal stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn inapplicable_answers_are_expected_but_landing_faults_and_quoted_codes_stay_unexpected() {
+    let refusals = [
+        "answer_not_applicable: Cannot approve this pilot warning (the reviewed assessment \
+         changed). Fix the blocker or re-pilot.",
+        "answer_not_applicable: task-pilot holds this proposal (duplicate) and an approval does \
+         not resolve that hold; nothing was applied, the task stays proposed and the request \
+         stays open",
+        "answer_not_applicable: option `1` cannot be applied (the task is done, not blocked); \
+         nothing was applied and the request stays open",
+    ];
+    for refusal in refusals {
+        for message in [
+            refusal.to_string(),
+            format!("execution failed: {refusal}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `answer_decision` \
+                 failed: execution failed: {refusal}"
+            ),
+        ] {
+            for surface in ["orbit.task.block_triage", "task.mutation"] {
+                assert_eq!(
+                    classify_failure(surface, AuditEventStatus::Failure, Some(&message)),
+                    FailureClass::Expected,
+                    "an inapplicable answer is a documented refusal: {surface} {message}"
+                );
+            }
+        }
+    }
+
+    // The landing message also wraps real faults, including ones whose text
+    // carries an expected or denial marker.
+    for cause in [
+        "execution failed: gh pr view: connection reset by peer",
+        "execution failed: gh pr merge: Resource not found",
+        "execution failed: gh pr merge: permission denied",
+        "store error: database is locked",
+        "Pull Request is not mergeable",
+    ] {
+        let refusal = format!(
+            "answer_not_applicable: the handoff cannot land ({cause}); nothing was applied and \
+             the request stays open"
+        );
+        for message in [refusal.clone(), format!("execution failed: {refusal}")] {
+            assert_eq!(
+                classify_failure(
+                    "orbit.task.block_triage",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Unexpected,
+                "a landing fault stays unexpected: {message}"
+            );
+        }
+    }
+
+    // A wrapped cause typed as a refusal keeps its own class.
+    let typed = "answer_not_applicable: the handoff cannot land (policy denied: \
+                 task_landing_refused: task 'T' did not land: an unsettled handoff claim owns \
+                 completion); nothing was applied and the request stays open";
+    assert_eq!(
+        classify_failure(
+            "orbit.task.block_triage",
+            AuditEventStatus::Failure,
+            Some(typed),
+        ),
+        FailureClass::Denied
+    );
+
+    for quoted in [
+        "plugin graph.build failed: stderr: answer_not_applicable: nothing to answer",
+        "execution failed: cli subprocess exited with code 1\nstderr tail:\n\
+         answer_not_applicable: option `1` cannot be applied",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.task.block_triage",
+                AuditEventStatus::Failure,
+                Some(quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted code inside another failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn attention_wire_refusals_are_denied_but_other_remote_errors_and_quotes_stay_unexpected() {
+    let refusals = [
+        "remote tool failed (candidate_read_not_permitted): Omit candidate_read; \
+         it is reserved for the federated aggregator",
+        "remote tool failed (scope_not_permitted): A bound MCP session may read only \
+         its workspace and cannot select all or host",
+        "remote tool failed (wait_grant_not_permitted): A wait grant can be minted \
+         only by a session holding a capability grant, for a read that names no host \
+         and is not the federated aggregator's",
+    ];
+    for refusal in refusals {
+        for message in [
+            refusal.to_string(),
+            format!("execution failed: {refusal}"),
+            format!("v2 job dispatch: {refusal}"),
+            format!("deterministic action `attention_read` failed: {refusal}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `attention_read` \
+                 failed: execution failed: {refusal}"
+            ),
+            format!(
+                "Remote tool failed{}",
+                &refusal["remote tool failed".len()..]
+            ),
+        ] {
+            assert_eq!(
+                classify_failure("orbit.attention", AuditEventStatus::Failure, Some(&message)),
+                FailureClass::Denied,
+                "a primary attention wire refusal is denied: {message}"
+            );
+        }
+
+        // Quoted mid-message, wrapped inside another `remote tool failed (...)`
+        // error, or appearing only in a CLI stderr tail stays unexpected.
+        for quoted in [
+            format!(
+                "execution failed: plugin tool 'guard.run' exited with 1: retry after {refusal}"
+            ),
+            format!("execution failed: remote tool failed (execution_failed): {refusal}"),
+            format!("cli subprocess exited with code 1\nstderr tail:\n{refusal}"),
+        ] {
+            assert_eq!(
+                classify_failure("orbit.attention", AuditEventStatus::Failure, Some(&quoted)),
+                FailureClass::Unexpected,
+                "a quoted or stderr-tail attention refusal stays unexpected: {quoted}"
+            );
+        }
+    }
+
+    // Other `remote tool failed (<code>): ...` errors and missing-colon forms
+    // stay unexpected.
+    for other in [
+        "remote tool failed (execution_failed): store busy",
+        "remote tool failed (lock_busy): task write lock is held",
+        "remote tool failed (other_not_permitted): not allowed",
+        "remote tool failed (candidate_read_not_permitted) without colon",
+    ] {
+        assert_eq!(
+            classify_failure("orbit.attention", AuditEventStatus::Failure, Some(other)),
+            FailureClass::Unexpected,
+            "an unrelated remote tool error stays unexpected: {other}"
         );
     }
 }

@@ -88,6 +88,24 @@ body {
   color: var(--orbit-link);
 }
 
+/* One phone Menu button: HomeMenu's on splash pages and Starlight's sidebar
+   toggle on documentation pages are the same bare icon, like Search: no fill,
+   ring or shadow, open or closed. */
+.orbit-home-menu-toggle,
+starlight-menu-button button {
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--sl-color-gray-1);
+}
+
+.orbit-home-menu-toggle:focus-visible,
+starlight-menu-button button:focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 2px;
+}
+
 /* Reserve space for the splash Menu button (same inset as Starlight's sidebar
    toggle). Documentation pages already get this from `[data-has-sidebar]`. */
 html:not([data-has-sidebar]) header.header {
@@ -220,8 +238,36 @@ starlight-toc h2 {
   border-inline-start-color: var(--sl-color-accent);
 }
 
+/* Asides (DESIGN.md §3.1). Starlight paints them from its own purple, amber
+   and blue ramps, so every colour it sets is replaced by a token. Tips and
+   notes are neutral; amber marks a caution. */
 .sl-markdown-content .starlight-aside {
   border-radius: var(--orbit-radius);
+}
+
+.sl-markdown-content :is(.starlight-aside--tip, .starlight-aside--note) {
+  --sl-color-asides-text-accent: var(--orbit-text);
+  --sl-color-asides-border: var(--orbit-line);
+  background-color: var(--orbit-surface);
+}
+
+.sl-markdown-content .starlight-aside--caution {
+  --sl-color-asides-text-accent: var(--orbit-caution-text);
+  --sl-color-asides-border: var(--orbit-caution-line);
+  background-color: var(--orbit-caution-bg);
+}
+
+/* The title is a paragraph, so the prose colour would otherwise win. */
+.sl-markdown-content .starlight-aside__title {
+  color: var(--sl-color-asides-text-accent);
+}
+
+.sl-markdown-content .starlight-aside__content a {
+  color: var(--orbit-link);
+}
+
+.sl-markdown-content .starlight-aside code:not(pre code) {
+  background-color: var(--sl-color-bg);
 }
 
 /* Screenshots (src/assets/dashboard, from scripts/dashboard-shots): a hairline
@@ -299,16 +345,6 @@ starlight-toc h2 {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--sl-color-text-accent) 45%, transparent);
   text-underline-offset: 0.2em;
-}
-
-/* Dark theme: an aside's code sits on a 12% tint of its accent, which lifts
-   the background. Under the caution aside that background is rgb(98,84,53),
-   where the secondary text grey measures 4.4:1, below WCAG 1.4.3's 4.5:1 for
-   text this size. Code inside an aside takes the Text role instead, which
-   clears 4.5:1 on every aside type. Light theme and code outside asides keep
-   the secondary grey. */
-:root[data-theme='dark'] .sl-markdown-content .starlight-aside code:not(pre code) {
-  color: var(--orbit-text);
 }
 
 .sl-markdown-content table {

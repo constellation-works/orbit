@@ -60,6 +60,9 @@ pub struct DiscoveredWorkspaces {
     pub replicas: Vec<(Workspace, Run)>,
     /// Registered workspaces not opened because this tick exhausted its budget.
     pub skipped_workspaces: Vec<String>,
+    /// Registered workspaces left unopened without a load error: inactive,
+    /// checkout directory missing, or a replica that failed to open.
+    pub unloaded_workspaces: Vec<String>,
 }
 
 impl DiscoveredWorkspaces {
@@ -108,6 +111,12 @@ pub struct HostRoutines {
 /// workspaces and fail-closed discovery errors.
 pub trait RoutineWorkspaceProvider {
     fn discover_workspaces(&self, global_root: &Path) -> Result<DiscoveredWorkspaces, OrbitError>;
+
+    /// Whether discovery is limited to selected workspaces, so a pass says
+    /// nothing about the host's other routines.
+    fn is_scoped(&self) -> bool {
+        false
+    }
 
     /// Discover within a tick budget, finishing the current open before
     /// skipping remaining checkouts. Providers without iterative discovery

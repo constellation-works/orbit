@@ -9,13 +9,13 @@ use orbit_common::env_vars::{
     ORBIT_TOOL_PROC_ALLOWED_PROGRAMS as ORBIT_TOOL_PROC_ALLOWED_PROGRAMS_ENV,
     ORBIT_TOOL_WORKSPACE_ROOT as ORBIT_TOOL_WORKSPACE_ROOT_ENV,
 };
-use orbit_common::security::child_env::allowlisted_child_env;
+use orbit_common::security::child_env::{allowlisted_child_env, upsert_env};
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
 
 use crate::program_policy::enforce_program_allowlist;
-use crate::{TIMEOUT_DEFAULT_MS, Tool, ToolContext, upsert_env};
+use crate::{TIMEOUT_DEFAULT_MS, Tool, ToolContext};
 
 pub struct ExternalTool {
     pub name: String,

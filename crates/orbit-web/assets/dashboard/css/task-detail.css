@@ -718,6 +718,20 @@
 }
 .task-levers .field-empty { font-style: normal; }
 
+/* A phone says the complexity and the crew in words: the chips take a second
+   line when they need it, and each is high enough to touch. */
+@media (max-width: 760px) {
+  .task-levers-controls { flex-wrap: wrap; }
+  /* No estimate is not worth a line of its own. */
+  .task-levers-controls .task-risk-hint:has(> .task-chip-risk.risk-none) { display: none; }
+  .task-levers-controls .task-chip.task-chip-crew { max-width: 100%; }
+  .task-levers-controls .task-chip,
+  .task-levers-controls :is(.task-status-select, .task-status-readout, .task-complexity-select) { height: 44px; }
+  .task-levers-controls .task-crew-control .task-crew-select { height: 42px; max-width: 100%; }
+  .task-levers-controls .status-cell::before { top: 18.5px; }
+  .task-levers-controls .complexity-cell::before { top: 15.5px; }
+}
+
 /* The pull request, the run, who carried the task and its readiness. */
 .task-delivery-card { display: flex; flex-direction: column; }
 .task-delivery-card .property-row {
@@ -806,6 +820,95 @@
 .task-delivery-relations.regression > .relation-more { display: block; margin-top: var(--space-4); }
 .task-delivery-relations.regression > .relation-more[hidden] { display: none; }
 .task-delivery-card .property-row.relation .label::first-letter { text-transform: uppercase; }
+/* The card's one-line form, a phone's; wider screens show the rows alone. */
+.task-delivery-summary { display: none; }
+@media (max-width: 760px) {
+  .task-delivery-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-10);
+    min-height: 44px;
+    padding: 0 var(--space-12);
+    cursor: pointer;
+  }
+  .task-delivery-toggle {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    align-self: stretch;
+    min-width: 0;
+    padding: var(--space-4) 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+  .task-delivery-toggle[aria-disabled="true"],
+  .task-delivery-summary:has([aria-disabled="true"]) { cursor: default; }
+  .task-delivery-toggle:focus-visible,
+  .task-delivery-summary-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .task-delivery-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-8); min-width: 0; }
+  .task-delivery-when { color: var(--fg-dim); }
+  .task-delivery-summary-link {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    white-space: pre;
+    justify-content: flex-end;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--fg);
+    font-size: var(--text-sm);
+    text-decoration: none;
+  }
+  a.task-delivery-summary-link > .mono:first-child,
+  a.task-delivery-summary-link.mono { color: var(--accent); font-weight: 500; }
+  .task-delivery-summary-link .fact-note { color: var(--fg-mute); }
+  .task-delivery-chevron {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--fg-mute);
+    border-bottom: 1.5px solid var(--fg-mute);
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .task-delivery-card[data-open="true"] .task-delivery-chevron { transform: translateY(2px) rotate(225deg); }
+  .task-delivery-card.foldable[data-open="false"] > .task-delivery-row { display: none; }
+
+  /* Open: each label stands above its value, which takes the full width. */
+  .task-delivery-card.foldable > .property-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: var(--space-4) var(--space-12);
+    border-top: 1px solid var(--hair);
+    --hint-left: var(--space-12);
+  }
+  .task-delivery-card.foldable > .property-row > .label { font-size: var(--text-xs); line-height: 14px; }
+  .task-delivery-card.foldable > .property-row > .value,
+  .task-delivery-card.foldable .schedule > .field-editor-cell { justify-self: stretch; }
+  .task-delivery-card.foldable .task-hands { gap: var(--space-2) var(--space-4); }
+  .task-delivery-card.foldable .task-hand-sep { display: none; }
+  .task-delivery-card.foldable .task-hand { gap: var(--space-4); padding: 0 var(--space-6); line-height: 18px; }
+  .task-delivery-card.foldable .readiness-list,
+  .task-delivery-card.foldable .readiness-drain { gap: var(--space-2); }
+  .task-delivery-card.foldable .readiness-no-gaps:not(:only-child) { display: none; }
+  .task-delivery-card.foldable .readiness-drain-value:has(> .readiness-dependency) { flex-direction: column; gap: 0; }
+  .task-delivery-card.foldable .readiness-dependency { flex-wrap: nowrap; align-items: center; }
+  /* A dependency reads as one line of text, as a relation row's ids do. */
+  .task-delivery-card.foldable .readiness-dependency .relation-target {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: var(--text-sm);
+    line-height: 20px;
+  }
+  /* The summary row above already says the pool and its reason. The head stays
+     where nothing else is under the label. */
+  .task-delivery-card.foldable .readiness-drain-head:not(:only-child) { display: none; }
+}
 .task-hands { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); }
 .task-hand {
   --hand: var(--fg-mute);
@@ -1895,6 +1998,9 @@ input.field-editor-input {
 .task-detail-pane .row-detail .task-action-footer .actions,
 .friction-pane .row-detail .task-action-footer .actions { padding-top: 0; border-top: 0; }
 .task-action-footer .reject-form { animation: none; }
+/* Answer and More lead the bar on a phone only; a wider pane shows the
+   decision and every action at once. */
+.action.answer-first, .action.answer-more { display: none; }
 /* ORB-25102: let the comments region meet its pinned composer across the
    task-detail gap. */
 .task-action-footer[data-footer-tab="comments"] { margin-top: calc(-1 * var(--space-16)); }
@@ -1910,12 +2016,40 @@ input.field-editor-input {
 @container task-pane (max-width: 440px) {
   .task-action-footer { margin: auto calc(-1 * var(--space-16)) calc(-1 * var(--space-16)); padding-inline: var(--space-16); }
 }
+/* A failed read on a phone (task-pane.js): floated out of flow over the foot
+   of the pane (above an action footer that sits there) so it moves no line at
+   the top or while scrolled. Where it covers the thread or tab, that ends with
+   room to scroll clear of it. */
+.task-detail-pane > .task-read-note {
+  position: absolute;
+  left: var(--space-12);
+  right: var(--space-12);
+  bottom: var(--task-read-bottom, max(var(--space-12), env(safe-area-inset-bottom)));
+  z-index: 5;
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  border-left: 3px solid var(--state-failed);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elev);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.task-detail-pane:has(> .task-read-note) .detail-tabpanel:not([hidden]) {
+  padding-bottom: var(--task-read-room, 0);
+}
+/* On a short thread that room must not carry the Comments footer down. */
+.task-detail-pane .task-action-footer[data-footer-tab="comments"] { bottom: var(--task-read-footer-bottom, 0px); }
+
 @media (max-width: 760px) {
   /* Tabs without a sticky action footer still clear the bottom safe-area inset
      when the open task covers the viewport. */
   .task-detail-pane .task-detail-body:not(:has(.task-action-footer:not([hidden]))) {
     padding-bottom: env(safe-area-inset-bottom);
   }
+  .action.answer-first, .action.answer-more { display: inline-block; }
+  .action.answer-first { flex: 1 1 auto; border-color: var(--accent); background: var(--accent); color: var(--bg); }
+  .task-action-row:has(> .answer-first) > .action { height: 44px; }
+  .task-action-row > .answer-first-note,
+  .answer-folded > :not(.answer-first, .answer-more, .action-error, .host-read-only-note) { display: none; }
 }
 
 .reject-form,
@@ -2005,8 +2139,12 @@ input.field-editor-input {
 .owed-criterion { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); }
 .owed-criterion > span { flex: 1 1 240px; min-width: 0; color: var(--fg-soft); overflow-wrap: anywhere; }
 
-.decision-requests { display: grid; align-content: start; gap: var(--space-12); }
-.decision-request { display: grid; gap: var(--space-8); }
+/* An open decision leads the task: one attention card per request. */
+.task-decision:focus { outline: none; }
+.task-decision-title { display: flex; justify-content: space-between; gap: var(--space-12); }
+.task-decision-more { flex: none; color: var(--fg-dim); font-size: var(--text-sm); font-weight: 400; line-height: inherit; }
+.decision-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-14); margin: 0; color: var(--fg-mute); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.decision-facts .mono { font-family: var(--font-mono); }
 .decision-note {
   background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--radius-2xs);
   padding: var(--space-4) var(--space-8); font-size: var(--text-sm); width: 100%; box-sizing: border-box;
@@ -2019,6 +2157,7 @@ input.field-editor-input {
   display: grid; justify-items: start; gap: var(--space-8);
   color: var(--fg-mute); font-size: var(--text-sm);
 }
+.decision-read-only { display: flex; align-items: center; gap: var(--space-6); color: var(--fg-mute); font-size: var(--text-sm); }
 .decision-pending .action-error { justify-self: stretch; margin: 0; font-family: var(--font-sans); }
 .decision-fields { display: grid; align-content: start; gap: var(--space-10); margin-top: var(--space-6); min-width: 0; }
 .decision-answer-refusal { display: grid; gap: var(--space-8); justify-items: start; margin: 0; }
@@ -2028,6 +2167,9 @@ input.field-editor-input {
 .decision-human-action { margin: var(--space-6) 0 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-soft); overflow-wrap: anywhere; white-space: pre-line; }
 .decision-human-action strong { color: var(--attention-fg, var(--fg-strong)); }
 .decision-fields .decision-human-action { margin: 0; }
+.decision-details { min-width: 0; font-size: var(--text-sm); }
+.decision-details > summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.decision-details > p { margin: var(--space-6) 0 0; color: var(--fg-dim); white-space: pre-line; overflow-wrap: anywhere; }
 .decision-option {
   display: grid;
   /* The answer column sizes to its label up to a cap, so a sentence-length
@@ -2056,7 +2198,6 @@ input.field-editor-input {
 .task-block-details { margin-top: var(--space-12); font-size: var(--text-sm); color: var(--fg-mute); }
 .task-block-details > summary { cursor: pointer; color: var(--fg-dim); }
 .task-block-diagnosis { margin: var(--space-6) 0 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
-.task-block-details .task-attention-actions { margin-top: var(--space-8); }
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
@@ -2117,12 +2258,27 @@ a.act-row-run:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   font: var(--text-md) var(--font-sans);
 }
 .act-press-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+@media (max-width: 760px) {
+  /* A choice is one card to tap: its button carries the label, and the
+     button's hit area covers the whole card with what the choice does. */
+  .decision-option { position: relative; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-12); }
+  .decision-option .decision-recommended { order: -1; }
+  .decision-option .decision-answer {
+    grid-row: auto; justify-self: stretch; min-height: 0; padding: 0; border: 0; background: none;
+    color: var(--accent-hi); font-size: var(--text-md); line-height: 1.4;
+  }
+  .decision-option .decision-answer::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .decision-option:active:has(> .decision-answer:enabled) { background: var(--bg-hover); }
+  .decision-option:has(> .decision-answer:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .decision-option .decision-answer:focus-visible { outline: none; }
+  .decision-option .decision-consequence { grid-column: 1; padding-right: 0; }
+  .decision-act-answers .decision-answer { flex: 1 1 auto; }
+  .task-decision :is(.action:not(.decision-option > *), .attention-action, .decision-note) { min-height: 44px; }
+  .decision-details > summary { min-height: 44px; align-content: center; }
+}
 @media (max-width: 480px) {
-  .decision-option { grid-template-columns: minmax(0, 1fr); }
   .act-call-fields, .act-raiser-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
   .act-call-fields > dd, .act-raiser-fields > dd { margin-bottom: var(--space-6); }
-  .decision-option .decision-answer { grid-row: auto; justify-self: start; }
-  .decision-option .decision-consequence { grid-column: 1; }
 }
 
 /* The Risk pill describes itself with the complete estimate. The tooltip

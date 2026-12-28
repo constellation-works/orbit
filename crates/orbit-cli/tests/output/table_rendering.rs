@@ -19,10 +19,17 @@
 //! `--format table`, which is the only way to reach the table rendering from a
 //! pipe — and the one-line-per-record invariant is the same in both.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
 use orbit_types::task::TaskStatus;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::io::Write as _;
 use std::process::Output;
 
+use crate::output::attention;
+use crate::output::common::color;
+use crate::output::common::render;
+use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 
 const BOX_GLYPHS: &[char] = &['─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'];
@@ -32,9 +39,96 @@ const LONG_TITLE: &str = "Terminal tables are borderless with a one-line row inv
 const SHORTENING_HINT: &str =
     "Table details shortened. Use --format plain or --json for full output.";
 
-struct OverflowFixture {
-    stdout: String,
-    stderr: String,
+/// What one list shows in each output format.
+struct ListFormats {
+    command: &'static str,
+    /// The only key of the `--json` document holding the rows; `None` is a bare array.
+    envelope: Option<&'static str>,
+    /// Exact record count; `None` is whatever the non-empty JSON document holds.
+    count: Option<usize>,
+    /// Tab-separated fields a plain row may have, at least and at most.
+    fields: (usize, usize),
+    /// First column label, which plain output shows only under `--header`.
+    first_column: &'static str,
+    header: Option<&'static str>,
+    present: &'static [&'static str],
+    absent: &'static [&'static str],
+}
+
+/// Whitespace-separated words: a command line's arguments, or a list of needles.
+fn words(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// Run `orbit <line>` through the fixture; a failure names the command.
+fn run(workspace: &TestWorkspace, line: &str) -> Output {
+    workspace.run(&words(line), line)
+}
+
+#[cfg(unix)]
+fn operator(workspace: &TestWorkspace, line: &str) -> Output {
+    workspace.run_as_operator(&words(line), line)
+}
+
+fn utf8(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).expect("utf-8 output")
+}
+
+fn stdout_of(workspace: &TestWorkspace, line: &str) -> String {
+    utf8(run(workspace, line).stdout)
+}
+
+fn document(workspace: &TestWorkspace, line: &str) -> Value {
+    serde_json::from_slice(&run(workspace, line).stdout).expect(line)
+}
+
+/// Every line of an NDJSON stream, parsed.
+fn records(stdout: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid NDJSON record"))
+        .collect()
+}
+
+fn tabbed(line: &str) -> Vec<&str> {
+    line.split('\t').collect()
+}
+
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[track_caller]
+fn assert_has(case: &str, text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(
+            text.contains(needle),
+            "{case}: missing {needle:?} in {text:?}"
+        );
+    }
+}
+
+#[track_caller]
+fn assert_lacks(case: &str, text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(
+            !text.contains(needle),
+            "{case}: unwanted {needle:?} in {text:?}"
+        );
+    }
+}
+
+/// An `orbit` command in the fixture checkout, free of inherited authority.
+fn orbit_command(workspace: &TestWorkspace) -> assert_cmd::Command {
+    let mut command = cargo_bin_cmd!("orbit");
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(&workspace.work)
+        .env("HOME", &workspace.home)
+        .env("USERPROFILE", &workspace.home);
+    command
 }
 
 #[test]
@@ -46,7 +140,10 @@ fn task_list_renders_one_line_per_task() {
             .collect::<Vec<_>>(),
     );
 
-    assert_both_forms(&workspace, &["task", "list"], 3, "orbit task list");
+    // Plain carries no header; `--format table` carries one.
+    for (line, header) in [("task list", false), ("task list --format table", true)] {
+        assert_record_lines(&run(&workspace, line), 3, header, line);
+    }
 }
 
 /// Terminal tables identify when their cells or columns are shortened, while
@@ -56,93 +153,75 @@ fn task_list_renders_one_line_per_task() {
 fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
     let workspace = workspace();
     workspace.seed_tasks(&[workspace.task_seed(LONG_TITLE)]);
+    let lists = ["task list", "tool list", "tool show github.run.logs"];
 
-    for (args, label) in [
-        (vec!["task", "list"], "task list"),
-        (vec!["tool", "list"], "tool list"),
-        (vec!["tool", "show", "github.run.logs"], "tool show"),
-    ] {
-        let output = run_cli_on_terminal_at_width(&workspace, &args, "80");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    for (line, width) in lists
+        .map(|line| (line, "80"))
+        .into_iter()
+        .chain([("doctor", "20")])
+    {
+        let (stdout, mut stderr) = terminal(&workspace, line, width);
+        // At 20 columns the hint itself wraps.
+        if width == "20" {
+            stderr = collapsed(&stderr);
+        }
         assert_eq!(
             stderr.matches(SHORTENING_HINT).count(),
             1,
-            "{label} reports one shortening hint on stderr at 80 columns: {stderr:?}"
+            "{line} reports one shortening hint on stderr at {width} columns: {stderr:?}"
         );
-        assert!(
-            !stdout.contains(SHORTENING_HINT),
-            "{label} stdout contains only the table payload: {stdout:?}"
-        );
+        assert_lacks(line, &stdout, &[SHORTENING_HINT]);
         assert!(
             !stdout.trim().is_empty(),
-            "{label} keeps its table payload on stdout: {stdout:?}"
+            "{line} keeps its table payload on stdout: {stdout:?}"
         );
     }
 
-    let doctor = run_cli_on_terminal_at_width(&workspace, &["doctor"], "20");
-    let doctor_stdout = String::from_utf8_lossy(&doctor.stdout);
-    let doctor_stderr = String::from_utf8_lossy(&doctor.stderr);
-    let doctor_stderr_collapsed = doctor_stderr
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert_eq!(
-        doctor_stderr_collapsed.matches(SHORTENING_HINT).count(),
-        1,
-        "doctor reports one shortening hint on stderr at 20 columns: {doctor_stderr:?}"
-    );
-    assert!(
-        !doctor_stdout.contains(SHORTENING_HINT),
-        "doctor stdout contains only the table payload: {doctor_stdout:?}"
-    );
-    assert!(
-        !doctor_stdout.trim().is_empty(),
-        "doctor keeps its table payload on stdout: {doctor_stdout:?}"
-    );
+    // A table that fits, and one with no rows, shorten nothing.
+    for (line, width) in [("task list", "500"), ("task list --status done", "80")] {
+        let (stdout, stderr) = terminal(&workspace, line, width);
+        assert_lacks(line, &stdout, &[SHORTENING_HINT]);
+        assert_lacks(line, &stderr, &[SHORTENING_HINT]);
+    }
 
-    let wide = run_cli_on_terminal_at_width(&workspace, &["task", "list"], "500");
-    let wide_stdout = String::from_utf8_lossy(&wide.stdout);
-    let wide_stderr = String::from_utf8_lossy(&wide.stderr);
-    assert!(
-        !wide_stdout.contains(SHORTENING_HINT) && !wide_stderr.contains(SHORTENING_HINT),
-        "a table that fits its terminal has no shortening hint: {wide:?}"
-    );
+    for line in lists {
+        let piped = run(&workspace, line);
+        let explicit_plain = run(&workspace, &format!("{line} --format plain"));
+        assert_eq!(piped.stdout, explicit_plain.stdout, "{line} plain bytes");
+        assert_lacks(line, &utf8(piped.stdout), &[SHORTENING_HINT]);
 
-    let empty =
-        run_cli_on_terminal_at_width(&workspace, &["task", "list", "--status", "done"], "80");
-    let empty_stdout = String::from_utf8_lossy(&empty.stdout);
-    let empty_stderr = String::from_utf8_lossy(&empty.stderr);
-    assert!(
-        !empty_stdout.contains(SHORTENING_HINT) && !empty_stderr.contains(SHORTENING_HINT),
-        "a table with no rows has no shortened content: {empty:?}"
-    );
-
-    for (args, label) in [
-        (vec!["task", "list"], "task list"),
-        (vec!["tool", "list"], "tool list"),
-        (vec!["tool", "show", "github.run.logs"], "tool show"),
-    ] {
-        let piped = workspace.run(&args, label);
-        let explicit_plain = workspace.run(
-            &[args.clone(), vec!["--format", "plain"]].concat(),
-            "explicit plain output",
-        );
-        assert_eq!(piped.stdout, explicit_plain.stdout, "{label} plain bytes");
-        assert!(
-            !String::from_utf8_lossy(&piped.stdout).contains(SHORTENING_HINT),
-            "{label} pipe output has no terminal hint"
-        );
-
-        let mut json_args = args.clone();
-        json_args.push("--json");
-        let json = workspace.run(&json_args, "JSON output");
-        assert!(
-            !String::from_utf8_lossy(&json.stdout).contains(SHORTENING_HINT),
-            "{label} JSON output has no terminal hint"
-        );
+        let json = run(&workspace, &format!("{line} --json"));
         serde_json::from_slice::<Value>(&json.stdout).expect("valid JSON output");
+        assert_lacks(line, &utf8(json.stdout), &[SHORTENING_HINT]);
     }
+
+    // The hint is advisory: a stderr pipe whose reader is gone must not turn a
+    // table that already reached stdout into a panic (exit 101).
+    let (reader, writer) = std::io::pipe().expect("stderr pipe");
+    drop(reader);
+    let closed = run_cli_on_terminal_at_width_with_operator(
+        &workspace,
+        &words("task list"),
+        "120",
+        false,
+        writer.into(),
+    );
+    let stdout = String::from_utf8_lossy(&closed.stdout);
+    assert_has(
+        "closed stderr keeps the table",
+        &stdout,
+        &["Terminal tables"],
+    );
+
+    // With a writable stderr, the hint is all it receives and stays off stdout.
+    let (stdout, stderr) = terminal(&workspace, "task list", "120");
+    assert_eq!(
+        stderr.trim(),
+        SHORTENING_HINT,
+        "a writable stderr receives only the one shortening hint: {stderr:?}"
+    );
+    assert_has("writable stderr", &stdout, &["Terminal tables"]);
+    assert_lacks("writable stderr", &stdout, &[SHORTENING_HINT]);
 }
 
 /// Attention keeps its repair command beside the reason at narrow terminal
@@ -150,79 +229,44 @@ fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
 #[cfg(unix)]
 #[test]
 fn attention_items_keep_the_reason_and_next_command_together() {
-    use assert_cmd::cargo::cargo_bin_cmd;
-    use orbit_common::test_env;
-
     let workspace = workspace();
     let task_id = workspace.add_task("Attention output regression");
+    let warning =
+        json!({"text": "A reproduced warning needs an operator action.", "holds_promotion": true});
     let receipt = format!(
         "operation_id={}\n{}",
         "a".repeat(64),
-        serde_json::json!({
-            "assessment": {
-                "utility_warnings": [{
-                    "text": "A reproduced warning needs an operator action.",
-                    "holds_promotion": true
-                }]
-            }
-        })
+        json!({"assessment": {"utility_warnings": [warning]}})
     );
-    let mut update = cargo_bin_cmd!("orbit");
-    test_env::clear_inherited_authority(|name| {
-        update.env_remove(name);
-    });
-    update
-        .current_dir(&workspace.work)
-        .env("HOME", &workspace.home)
-        .env("USERPROFILE", &workspace.home)
+    orbit_command(&workspace)
         .env("ORBIT_ACTOR", "task-pilot")
         .args(["task", "update", &task_id, "--comment", &receipt, "--json"])
         .assert()
         .success();
 
-    let json = workspace.run_as_operator(
-        &["attention", "--kind", "pilot_warning", "--json"],
-        "read attention JSON",
-    );
+    let attention = "attention --kind pilot_warning";
+    let json = operator(&workspace, &format!("{attention} --json"));
     let document: Value = serde_json::from_slice(&json.stdout).expect("attention JSON");
     assert_eq!(document["counts"]["returned"], 1, "{document}");
     assert_eq!(document["items"][0]["refs"]["task_id"], task_id);
-    let reason = document["items"][0]["reason"]
-        .as_str()
-        .expect("attention reason");
-    let next = document["items"][0]["next"]["command"]
-        .as_str()
-        .expect("next command");
+    let item = &document["items"][0];
+    let reason = item["reason"].as_str().expect("attention reason");
+    let next = item["next"]["command"].as_str().expect("next command");
     assert!(!next.is_empty(), "the fixture has a suggested next command");
     assert_eq!(document["message"], "1 item needs attention");
 
     for width in ["60", "80", "120"] {
-        let output = run_cli_on_terminal_at_width_as_operator(
-            &workspace,
-            &["attention", "--kind", "pilot_warning"],
-            width,
-        );
-        let stdout = String::from_utf8(output.stdout)
-            .expect("terminal attention output")
-            .replace("\r\n", "\n");
-        let normalized = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
-        let normalized_command = next.split_whitespace().collect::<Vec<_>>().join(" ");
+        let stdout = operator_terminal(&workspace, attention, width).replace("\r\n", "\n");
         assert!(stdout.starts_with("1 item needs attention\n"), "{stdout:?}");
-        assert!(stdout.contains("Reason:"), "{stdout:?}");
-        assert!(stdout.contains("Next:"), "{stdout:?}");
-        assert!(stdout.contains(reason), "the reason is visible: {stdout:?}");
+        assert_has(width, &stdout, &["Reason:", "Next:", reason]);
         assert!(
-            normalized.contains(&normalized_command),
+            collapsed(&stdout).contains(&collapsed(next)),
             "the complete suggested command is visible at {width} columns: {stdout:?}"
         );
     }
 
-    for args in [
-        vec!["attention", "--kind", "pilot_warning"],
-        vec!["attention", "--kind", "pilot_warning", "--format", "plain"],
-    ] {
-        let output = workspace.run_as_operator(&args, "read plain attention");
-        let stdout = String::from_utf8(output.stdout).expect("plain attention output");
+    for suffix in ["", " --format plain"] {
+        let stdout = utf8(operator(&workspace, &format!("{attention}{suffix}")).stdout);
         assert!(
             !stdout.contains("\\n"),
             "plain output has no escaped newline: {stdout:?}"
@@ -230,14 +274,10 @@ fn attention_items_keep_the_reason_and_next_command_together() {
         let records = stdout.lines().collect::<Vec<_>>();
         assert_eq!(records.len(), 2, "one summary plus one item: {stdout:?}");
         assert_eq!(records[0], "1 item needs attention");
-        let fields = records[1].split('\t').collect::<Vec<_>>();
+        let fields = tabbed(records[1]);
         assert!(
             fields.contains(&reason),
             "reason has its own field: {fields:?}"
-        );
-        assert!(
-            fields.contains(&next),
-            "next command has its own field: {fields:?}"
         );
         assert_eq!(
             fields.last(),
@@ -246,18 +286,8 @@ fn attention_items_keep_the_reason_and_next_command_together() {
         );
     }
 
-    let header_output = workspace.run_as_operator(
-        &[
-            "attention",
-            "--kind",
-            "pilot_warning",
-            "--format",
-            "plain",
-            "--header",
-        ],
-        "read plain attention with header",
-    );
-    let stdout = String::from_utf8(header_output.stdout).expect("plain attention output");
+    let header = operator(&workspace, &format!("{attention} --format plain --header"));
+    let stdout = utf8(header.stdout);
     let records = stdout.lines().collect::<Vec<_>>();
     assert_eq!(records.len(), 3, "summary, header and one item: {stdout:?}");
     assert_eq!(records[0], "1 item needs attention");
@@ -266,8 +296,8 @@ fn attention_items_keep_the_reason_and_next_command_together() {
         "the global --header labels the plain fields: {stdout:?}"
     );
     assert_eq!(
-        records[2].split('\t').count(),
-        records[1].split('\t').count(),
+        tabbed(records[2]).len(),
+        tabbed(records[1]).len(),
         "the item record has one field per header label: {stdout:?}"
     );
 }
@@ -279,11 +309,7 @@ fn task_effective_os_readout_and_filter_use_the_assigned_executor() {
     let tasks = workspace.seed_tasks(&[workspace.task_seed("Crew constrained readout")]);
     let id = tasks[0]["id"].as_str().unwrap();
     let config_path = workspace.work.join(".orbit/config.toml");
-    let config = if config_path.exists() {
-        std::fs::read_to_string(&config_path).unwrap()
-    } else {
-        String::new()
-    };
+    let config = std::fs::read_to_string(&config_path).unwrap_or_default();
     std::fs::write(
         config_path,
         format!("{config}\n[crews.readout]\nmodel = \"fixture\"\nprovider = \"readout\"\n"),
@@ -291,50 +317,36 @@ fn task_effective_os_readout_and_filter_use_the_assigned_executor() {
     .unwrap();
     let executors = workspace.home.join(".orbit/resources/executors");
     std::fs::create_dir_all(&executors).unwrap();
-    std::fs::write(executors.join("readout.yaml"),
-        "schemaVersion: 2\nkind: Executor\nmetadata:\n  name: readout\nspec:\n  executor_type: direct_agent\n  command: readout\n  host_os: [macos]\n").unwrap();
+    std::fs::write(
+        executors.join("readout.yaml"),
+        "schemaVersion: 2\nkind: Executor\nmetadata:\n  name: readout\nspec:\n  \
+         executor_type: direct_agent\n  command: readout\n  host_os: [macos]\n",
+    )
+    .unwrap();
+    let assign = json!({"id": id, "crew": "readout", "model": "codex"}).to_string();
     workspace.run(
-        &[
-            "tool",
-            "run",
-            "orbit.task.update",
-            "--input",
-            &serde_json::json!({"id": id, "crew": "readout", "model": "codex"}).to_string(),
-        ],
+        &["tool", "run", "orbit.task.update", "--input", &assign],
         "assign constrained crew",
     );
-    let shown = workspace.run(&["task", "show", id], "human task show");
-    assert!(String::from_utf8_lossy(&shown.stdout).contains("Runs on: macOS hosts (crew readout)"));
-    let shown = workspace.run(&["task", "show", id, "--json"], "JSON task show");
-    let task: Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(
-        task["os_requirement"]["any_of"],
-        serde_json::json!(["macos"])
+    let shown = stdout_of(&workspace, &format!("task show {id}"));
+    assert_has(
+        "human task show",
+        &shown,
+        &["Runs on: macOS hosts (crew readout)"],
     );
-    let field = workspace.run(
-        &["task", "show", id, "--fields", "os_requirement", "--json"],
-        "projected task show",
+    let task = document(&workspace, &format!("task show {id} --json"));
+    assert_eq!(task["os_requirement"]["any_of"], json!(["macos"]));
+    let field = document(
+        &workspace,
+        &format!("task show {id} --fields os_requirement --json"),
     );
-    assert_eq!(
-        serde_json::from_slice::<Value>(&field.stdout).unwrap(),
-        task["os_requirement"]
-    );
+    assert_eq!(field, task["os_requirement"]);
     for (os, count) in [("macos", 1), ("linux", 0)] {
-        let listed = workspace.run(
-            &["task", "list", "--runs-on", os, "--json"],
-            "effective OS filter",
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&listed.stdout)
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len(),
-            count
-        );
+        let listed = document(&workspace, &format!("task list --runs-on {os} --json"));
+        assert_eq!(listed.as_array().unwrap().len(), count, "--runs-on {os}");
     }
-    let listed = workspace.run(&["task", "list", "--format", "table"], "task OS column");
-    assert!(String::from_utf8_lossy(&listed.stdout).contains("macOS hosts (crew readout)"));
+    let listed = stdout_of(&workspace, "task list --format table");
+    assert_has("task OS column", &listed, &["macOS hosts (crew readout)"]);
 }
 
 /// A stored title may carry a line feed, carriage return, or tab. The plain form
@@ -351,63 +363,44 @@ fn task_list_plain_escapes_embedded_separators_and_json_keeps_them() {
         workspace.task_seed(ORDINARY_TITLE),
     ]);
 
-    let plain = workspace.run(&["task", "list"], "plain task list");
-    let stdout = String::from_utf8(plain.stdout).expect("utf-8 stdout");
+    let stdout = stdout_of(&workspace, "task list");
     assert!(
         !stdout.contains('\r'),
         "a raw carriage return reached the pipe: {stdout:?}"
     );
-    let rows = stdout.lines().collect::<Vec<_>>();
-    assert_eq!(rows.len(), 2, "one physical line per task: {stdout:?}");
-    let fields = rows
-        .iter()
-        .map(|row| row.split('\t').collect::<Vec<_>>())
-        .collect::<Vec<_>>();
+    let fields = stdout.lines().map(tabbed).collect::<Vec<_>>();
+    assert_eq!(fields.len(), 2, "one physical line per task: {stdout:?}");
     assert_eq!(
         fields[0].len(),
         fields[1].len(),
         "every row carries the same field count: {stdout:?}"
     );
-    let titles = fields
-        .iter()
-        .flat_map(|row| row.iter().copied())
-        .collect::<Vec<_>>();
+    let cells = fields.concat();
     assert!(
-        titles.contains(&ESCAPED_TITLE),
+        cells.contains(&ESCAPED_TITLE),
         "the embedded separators are escaped within one field: {stdout:?}"
     );
     assert!(
-        titles.contains(&ORDINARY_TITLE),
+        cells.contains(&ORDINARY_TITLE),
         "an ordinary title renders unchanged: {stdout:?}"
     );
 
-    let json = workspace.run(&["task", "list", "--format", "json"], "task list JSON");
-    let tasks: Value = serde_json::from_slice(&json.stdout).expect("task list JSON");
-    let json_titles = tasks
-        .as_array()
-        .expect("task array")
-        .iter()
-        .map(|task| task["title"].as_str().expect("title").to_string())
-        .collect::<Vec<_>>();
-    assert!(
-        json_titles.iter().any(|title| title == RAW_TITLE),
-        "JSON keeps the stored title: {json_titles:?}"
-    );
-
-    let ndjson = workspace.run(&["task", "list", "--format", "ndjson"], "task list NDJSON");
-    let ndjson_titles = String::from_utf8(ndjson.stdout)
-        .expect("utf-8 NDJSON")
-        .lines()
-        .map(|line| {
-            let task: Value = serde_json::from_str(line).expect("NDJSON record");
-            task["title"].as_str().expect("title").to_string()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(ndjson_titles.len(), 2, "one NDJSON record per task");
-    assert!(
-        ndjson_titles.iter().any(|title| title == RAW_TITLE),
-        "NDJSON keeps the stored title: {ndjson_titles:?}"
-    );
+    let json = document(&workspace, "task list --format json");
+    let ndjson = records(&run(&workspace, "task list --format ndjson").stdout);
+    assert_eq!(ndjson.len(), 2, "one NDJSON record per task");
+    for (form, tasks) in [
+        ("JSON", json.as_array().expect("task array")),
+        ("NDJSON", &ndjson),
+    ] {
+        let titles = tasks
+            .iter()
+            .map(|task| task["title"].as_str().expect("title"))
+            .collect::<Vec<_>>();
+        assert!(
+            titles.contains(&RAW_TITLE),
+            "{form} keeps the stored title: {titles:?}"
+        );
+    }
 }
 
 /// Plain output is read positionally (`cut -f`), so the `task list --full`
@@ -418,38 +411,24 @@ fn plain_task_list_full_header_ignores_scheduled_and_tool_data() {
     let workspace = workspace();
     workspace.seed_tasks(&[workspace.task_seed("Plain header stability")]);
 
-    let header = |label: &str| {
-        let output = workspace.run(
-            &["--format", "plain", "--header", "task", "list", "--full"],
-            label,
-        );
-        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
-        stdout.lines().next().expect("plain header row").to_string()
-    };
-
-    let before = header("plain task list header before scheduled data");
-    workspace.run(
-        &[
-            "task",
-            "add",
-            "--title",
-            "Scheduled plain header",
-            "--complexity",
-            "low",
-            "--not-before",
-            "2027-01-01T00:00:00Z",
-            "--required-tools",
-            "orbit.search",
-            "--json",
-        ],
-        "add scheduled tooled task",
+    let line = "--format plain --header task list --full";
+    let before = first_line(&workspace, line);
+    run(
+        &workspace,
+        "task add --title Scheduled --complexity low --not-before 2027-01-01T00:00:00Z \
+         --required-tools orbit.search --json",
     );
-    let after = header("plain task list header after scheduled data");
-    assert_eq!(before, after);
+    assert_eq!(before, first_line(&workspace, line));
     assert_eq!(
         before,
-        "ID\tTITLE\tSTATUS\tPRIORITY\tTYPE\tRUNS ON\tSCHEDULED\tREQUIRED TOOLS\tGRANTED TOOLS\tIMPLEMENTED_BY\tCREATED_AT\tUPDATED_AT"
+        "ID\tTITLE\tSTATUS\tPRIORITY\tTYPE\tRUNS ON\tSCHEDULED\tREQUIRED TOOLS\t\
+         GRANTED TOOLS\tIMPLEMENTED_BY\tCREATED_AT\tUPDATED_AT"
     );
+}
+
+fn first_line(workspace: &TestWorkspace, line: &str) -> String {
+    let stdout = stdout_of(workspace, line);
+    stdout.lines().next().expect("plain header row").to_string()
 }
 
 /// A `-j` filter names the job every row carries, but plain `run history`
@@ -465,21 +444,14 @@ fn plain_run_history_header_keeps_job_id_under_a_job_filter() {
          [crews.isolation]\nprovider = \"codex\"\nmodel = \"fixture\"\nenabled = true\n",
     )
     .expect("write fixture dispatch config");
-    workspace.run(
-        &["run", "task-pilot", "--max-tasks", "0", "--json"],
-        "persist a run row",
-    );
+    run(&workspace, "run task-pilot --max-tasks 0 --json");
 
     // Wait until the fixture worker settles. A run still `pending` or `running`
     // has no error yet, so the ERROR column would appear between the two header
     // reads below; `wait_for_runs` in output_goldens.rs waits the same way.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let job_id = loop {
-        let output = workspace.run(
-            &["run", "history", "--no-reconcile", "--json"],
-            "poll fixture run history",
-        );
-        let history: Value = serde_json::from_slice(&output.stdout).expect("run history JSON");
+        let history = document(&workspace, "run history --no-reconcile --json");
         let settled = history["runs"]
             .as_array()
             .and_then(|runs| runs.first())
@@ -495,38 +467,14 @@ fn plain_run_history_header_keeps_job_id_under_a_job_filter() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
 
-    let header = |args: &[&str], label: &str| {
-        let output = workspace.run(args, label);
-        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
-        stdout.lines().next().expect("plain header row").to_string()
-    };
-    let unfiltered = header(
-        &[
-            "--format",
-            "plain",
-            "--header",
-            "run",
-            "history",
-            "--no-reconcile",
-        ],
-        "plain run history header",
+    let line = "--format plain --header run history --no-reconcile";
+    let unfiltered = first_line(&workspace, line);
+    assert_eq!(
+        unfiltered,
+        first_line(&workspace, &format!("{line} -j {job_id}"))
     );
-    let filtered = header(
-        &[
-            "--format",
-            "plain",
-            "--header",
-            "run",
-            "history",
-            "--no-reconcile",
-            "-j",
-            &job_id,
-        ],
-        "plain run history header under -j",
-    );
-    assert_eq!(unfiltered, filtered);
     assert!(
-        unfiltered.split('\t').any(|column| column == "JOB_ID"),
+        tabbed(&unfiltered).contains(&"JOB_ID"),
         "JOB_ID keeps its own field: {unfiltered:?}"
     );
 }
@@ -546,129 +494,47 @@ fn task_list_filtered_status_and_priority_are_neutral_only_in_terminal_tables() 
         workspace.task_seed("Filtered status high priority"),
         done_high,
     ]);
-    let low_id = tasks[0]["id"].as_str().expect("low priority task id");
-    let high_id = tasks[1]["id"].as_str().expect("high priority task id");
-    let done_id = tasks[2]["id"].as_str().expect("done task id");
-    workspace.run(
-        &["task", "update", low_id, "--priority", "low", "--json"],
-        "set low priority",
-    );
-    workspace.run(
-        &["task", "update", high_id, "--priority", "high", "--json"],
-        "set high priority",
-    );
-    workspace.run(
-        &["task", "update", done_id, "--priority", "high", "--json"],
-        "set completed task priority",
-    );
+    for (task, priority) in tasks.iter().zip(["low", "high", "high"]) {
+        let id = task["id"].as_str().expect("task id");
+        run(
+            &workspace,
+            &format!("task update {id} --priority {priority} --json"),
+        );
+    }
 
-    let status_table = run_on_terminal(
-        &workspace,
-        &["task", "list", "--status", "proposed", "--format", "table"],
-    );
-    let status_stdout = String::from_utf8(status_table.stdout)
-        .expect("terminal task table is UTF-8")
-        .replace("\r\n", "\n");
-    assert!(
-        status_stdout.contains("STATUS"),
-        "filtered status column stays visible: {status_stdout:?}"
-    );
-    assert!(
-        status_stdout.contains("proposed"),
-        "filtered status value stays visible: {status_stdout:?}"
-    );
-    assert!(
-        !status_stdout.contains("\x1b[93mproposed") && !status_stdout.contains("\x1b[2mproposed"),
-        "a filtered status has neither severity foreground nor dim styling: {status_stdout:?}"
-    );
-    assert!(
-        status_stdout.contains("\x1b[91mhigh"),
-        "unfiltered high priority keeps its role: {status_stdout:?}"
-    );
-    assert!(
-        status_stdout.contains("\x1b[2mlow"),
-        "unfiltered low priority keeps its role: {status_stdout:?}"
-    );
+    // The filtered value stays visible but unstyled; the other column keeps its role.
+    for (filter, has, lacks) in [
+        (
+            "--status proposed",
+            ["STATUS", "proposed", "\x1b[91mhigh", "\x1b[2mlow"].as_slice(),
+            ["\x1b[93mproposed", "\x1b[2mproposed"],
+        ),
+        (
+            "--priority high",
+            &["PRIORITY", "high", "\x1b[93mproposed", "\x1b[92mdone"],
+            ["\x1b[91mhigh", "\x1b[2mhigh"],
+        ),
+        (
+            "--priority low",
+            &["PRIORITY", "low", "\x1b[93mproposed"],
+            ["\x1b[2mlow", "\x1b[91mlow"],
+        ),
+    ] {
+        let line = format!("task list {filter} --format table");
+        let stdout = terminal(&workspace, &line, "120").0.replace("\r\n", "\n");
+        assert_has(filter, &stdout, has);
+        assert_lacks(filter, &stdout, &lacks);
+    }
 
-    let priority_table = run_on_terminal(
-        &workspace,
-        &["task", "list", "--priority", "high", "--format", "table"],
-    );
-    let priority_stdout = String::from_utf8(priority_table.stdout)
-        .expect("terminal task table is UTF-8")
-        .replace("\r\n", "\n");
-    assert!(
-        priority_stdout.contains("PRIORITY"),
-        "filtered priority column stays visible: {priority_stdout:?}"
-    );
-    assert!(
-        priority_stdout.contains("high"),
-        "filtered priority value stays visible: {priority_stdout:?}"
-    );
-    assert!(
-        !priority_stdout.contains("\x1b[91mhigh") && !priority_stdout.contains("\x1b[2mhigh"),
-        "a filtered priority has neither severity foreground nor dim styling: {priority_stdout:?}"
-    );
-    assert!(
-        priority_stdout.contains("\x1b[93mproposed"),
-        "unfiltered proposed status keeps its role: {priority_stdout:?}"
-    );
-    assert!(
-        priority_stdout.contains("\x1b[92mdone"),
-        "unfiltered done status keeps its role: {priority_stdout:?}"
-    );
+    let plain = stdout_of(&workspace, "task list --status proposed --format plain");
+    assert!(!plain.contains('\x1b'), "unstyled plain: {plain:?}");
+    let rows = plain.lines().map(tabbed).collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2, "plain keeps both records: {plain:?}");
+    assert!(rows.iter().all(|row| row.get(2) == Some(&"proposed")));
 
-    let dimmed_priority_table = run_on_terminal(
-        &workspace,
-        &["task", "list", "--priority", "low", "--format", "table"],
-    );
-    let dimmed_priority_stdout = String::from_utf8(dimmed_priority_table.stdout)
-        .expect("terminal task table is UTF-8")
-        .replace("\r\n", "\n");
-    assert!(dimmed_priority_stdout.contains("PRIORITY"));
-    assert!(dimmed_priority_stdout.contains("low"));
-    assert!(
-        !dimmed_priority_stdout.contains("\x1b[2mlow")
-            && !dimmed_priority_stdout.contains("\x1b[91mlow"),
-        "a filtered dim priority has neither dim nor severity styling: {dimmed_priority_stdout:?}"
-    );
-    assert!(
-        dimmed_priority_stdout.contains("\x1b[93mproposed"),
-        "unfiltered status remains styled beside a filtered dim priority: {dimmed_priority_stdout:?}"
-    );
-
-    let plain = workspace.run(
-        &["task", "list", "--status", "proposed", "--format", "plain"],
-        "plain filtered task list",
-    );
-    let plain_stdout = String::from_utf8(plain.stdout).expect("plain task list is UTF-8");
-    assert!(
-        !plain_stdout.contains('\x1b'),
-        "plain output has no styling: {plain_stdout:?}"
-    );
-    let plain_rows = plain_stdout.lines().collect::<Vec<_>>();
-    assert_eq!(
-        plain_rows.len(),
-        2,
-        "plain output retains both filtered records: {plain_stdout:?}"
-    );
-    assert!(
-        plain_rows
-            .iter()
-            .all(|row| row.split('\t').nth(2) == Some("proposed"))
-    );
-
-    let json = workspace.run(
-        &["task", "list", "--status", "proposed", "--format", "json"],
-        "JSON filtered task list",
-    );
-    let records: Value = serde_json::from_slice(&json.stdout).expect("task list JSON");
-    let records = records.as_array().expect("task list remains a JSON array");
-    assert_eq!(
-        records.len(),
-        2,
-        "JSON output retains both filtered records"
-    );
+    let json = document(&workspace, "task list --status proposed --format json");
+    let records = json.as_array().expect("task list remains a JSON array");
+    assert_eq!(records.len(), 2, "JSON keeps both records");
     assert!(records.iter().all(|record| {
         record.is_object()
             && record["status"] == "proposed"
@@ -680,25 +546,13 @@ fn task_list_filtered_status_and_priority_are_neutral_only_in_terminal_tables() 
 fn job_show_json_contains_no_human_step_rows() {
     let workspace = workspace();
 
-    let json = workspace.run(
-        &["job", "show", "task_pr_pipeline", "--format", "json"],
-        "job show JSON",
-    );
-    let document: Value = serde_json::from_slice(&json.stdout).expect("job show JSON");
+    let json = stdout_of(&workspace, "job show task_pr_pipeline --format json");
+    let document: Value = serde_json::from_str(&json).expect("job show JSON");
     assert!(document.is_object(), "job show returned {document}");
-    assert!(
-        !String::from_utf8_lossy(&json.stdout).contains("ID:"),
-        "JSON output contained human step rows: {}",
-        String::from_utf8_lossy(&json.stdout)
-    );
+    assert_lacks("JSON output has no human step rows", &json, &["ID:"]);
 
-    let human = workspace.run(
-        &["job", "show", "task_pr_pipeline"],
-        "job show human output",
-    );
-    let human_stdout = String::from_utf8_lossy(&human.stdout);
-    assert!(human_stdout.contains("Steps:"), "{human_stdout}");
-    assert!(human_stdout.contains("ID:"), "{human_stdout}");
+    let human = stdout_of(&workspace, "job show task_pr_pipeline");
+    assert_has("job show human output", &human, &["Steps:", "ID:"]);
 }
 
 #[test]
@@ -707,7 +561,7 @@ fn a_list_with_no_matches_leaves_stdout_empty_and_explains_itself_on_stderr() {
     workspace.add_task(LONG_TITLE);
 
     // Every task starts in `proposed`, so a `done` filter matches nothing.
-    let empty = workspace.run(&["task", "list", "--status", "done"], "empty task list");
+    let empty = run(&workspace, "task list --status done");
 
     assert!(
         empty.stdout.is_empty(),
@@ -718,18 +572,6 @@ fn a_list_with_no_matches_leaves_stdout_empty_and_explains_itself_on_stderr() {
         !String::from_utf8_lossy(&empty.stderr).trim().is_empty(),
         "the empty state names what was searched, on stderr"
     );
-}
-
-/// Assert the one-record-per-line invariant plus the absence of borders, for
-/// both renderings of a list: plain (no header) and `--format table` (one).
-fn assert_both_forms(workspace: &TestWorkspace, args: &[&str], records: usize, label: &str) {
-    let plain = workspace.run(args, label);
-    assert_record_lines(&plain, records, false, &format!("{label} (plain)"));
-
-    let mut table_args = args.to_vec();
-    table_args.extend(["--format", "table"]);
-    let table = workspace.run(&table_args, label);
-    assert_record_lines(&table, records, true, &format!("{label} --format table"));
 }
 
 /// Assert the one-record-per-line invariant plus the absence of borders.
@@ -773,47 +615,12 @@ fn unenclosed_workspace() -> TestWorkspace {
     TestWorkspace::new_unenclosed("table-rendering-test", workspace_template())
 }
 
-/// The shortening hint is advisory. A stderr pipe whose reader is gone must not
-/// turn a table that already reached stdout into a panic (exit 101), and the
-/// same invocation with a writable stderr still prints the hint exactly once.
+/// [`run_cli_on_terminal_at_width`] for a command line, with decoded streams.
 #[cfg(unix)]
-#[test]
-fn shortened_table_survives_a_closed_stderr_pipe() {
-    let workspace = workspace();
-    workspace.seed_tasks(&[workspace.task_seed(LONG_TITLE)]);
-
-    let (reader, writer) = std::io::pipe().expect("stderr pipe");
-    drop(reader);
-    let closed = run_cli_on_terminal_at_width_with_operator(
-        &workspace,
-        &["task", "list"],
-        "120",
-        false,
-        writer.into(),
-    );
-    let closed_stdout = String::from_utf8_lossy(&closed.stdout);
-    assert!(
-        closed_stdout.contains("Terminal tables"),
-        "task list writes its table to stdout when stderr is closed: {closed_stdout:?}"
-    );
-
-    let writable = run_cli_on_terminal_at_width(&workspace, &["task", "list"], "120");
-    let writable_stdout = String::from_utf8_lossy(&writable.stdout);
-    let writable_stderr = String::from_utf8_lossy(&writable.stderr);
-    assert_eq!(
-        writable_stderr.trim(),
-        SHORTENING_HINT,
-        "a writable stderr receives only the one shortening hint: {writable_stderr:?}"
-    );
-    assert!(
-        writable_stdout.contains("Terminal tables") && !writable_stdout.contains(SHORTENING_HINT),
-        "the hint stays off stdout, which carries the table payload: {writable_stdout:?}"
-    );
-}
-
-#[cfg(unix)]
-fn run_on_terminal(workspace: &TestWorkspace, args: &[&str]) -> Output {
-    run_cli_on_terminal_at_width(workspace, args, "120")
+fn terminal(workspace: &TestWorkspace, line: &str, width: &str) -> (String, String) {
+    let output = run_cli_on_terminal_at_width(workspace, &words(line), width);
+    let decode = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (decode(&output.stdout), decode(&output.stderr))
 }
 
 #[cfg(unix)]
@@ -832,18 +639,9 @@ pub(super) fn run_cli_on_terminal_at_width(
 }
 
 #[cfg(unix)]
-fn run_cli_on_terminal_at_width_as_operator(
-    workspace: &TestWorkspace,
-    args: &[&str],
-    width: &str,
-) -> Output {
-    run_cli_on_terminal_at_width_with_operator(
-        workspace,
-        args,
-        width,
-        true,
-        std::process::Stdio::piped(),
-    )
+fn operator_terminal(workspace: &TestWorkspace, line: &str, width: &str) -> String {
+    let (args, stderr) = (words(line), std::process::Stdio::piped());
+    utf8(run_cli_on_terminal_at_width_with_operator(workspace, &args, width, true, stderr).stdout)
 }
 
 /// `child_stderr` is the child's fd 2. A pipe whose reader is already gone is
@@ -859,8 +657,6 @@ fn run_cli_on_terminal_at_width_with_operator(
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use std::process::Stdio;
-
-    use orbit_common::test_env;
 
     let mut master = -1;
     let mut slave = -1;
@@ -944,23 +740,13 @@ fn run_cli_on_terminal_at_width_with_operator(
 
 #[test]
 fn non_tty_sink_has_zero_width_and_no_color_however_loudly_the_env_claims_otherwise() {
-    use assert_cmd::cargo::cargo_bin_cmd;
-    use orbit_common::test_env;
-
     let workspace = workspace();
     workspace.add_task(LONG_TITLE);
-    let mut command = cargo_bin_cmd!("orbit");
-    test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    let output = command
-        .current_dir(&workspace.work)
-        .env("HOME", &workspace.home)
-        .env("USERPROFILE", &workspace.home)
+    let output = orbit_command(&workspace)
         .env("COLUMNS", "200")
         .env("CLICOLOR_FORCE", "1")
         .env_remove("ORBIT_FORMAT")
-        .args(["task", "list", "--format", "table"])
+        .args(words("task list --format table"))
         .assert()
         .success()
         .get_output()
@@ -977,250 +763,6 @@ fn non_tty_sink_has_zero_width_and_no_color_however_loudly_the_env_claims_otherw
     assert_record_lines(&output, 1, true, "non-TTY table");
 }
 
-#[test]
-fn workspace_list_obeys_format_plain_and_header_and_table_and_ndjson() {
-    let workspace = workspace();
-
-    // 1. Plain without header: 1 record, tab-separated fields, NO header row.
-    let plain = workspace.run(
-        &["workspace", "list", "--format", "plain"],
-        "workspace list plain",
-    );
-    let stdout = String::from_utf8(plain.stdout).expect("utf-8 stdout");
-    let lines = stdout.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines.len(),
-        1,
-        "exactly one line for one workspace in plain mode: {stdout:?}"
-    );
-    let fields = lines[0].split('\t').collect::<Vec<_>>();
-    assert!(
-        fields.len() >= 7,
-        "tab-separated fields in plain row: {stdout:?}"
-    );
-    assert!(
-        !lines[0].starts_with("NAME\t"),
-        "no header row without --header: {stdout:?}"
-    );
-
-    // 2. Plain with --header: header row first, tab-separated fields.
-    let plain_header = workspace.run(
-        &["workspace", "list", "--format", "plain", "--header"],
-        "workspace list plain --header",
-    );
-    let stdout_header = String::from_utf8(plain_header.stdout).expect("utf-8 stdout");
-    let lines_header = stdout_header.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_header.len(),
-        2,
-        "header row plus one data row: {stdout_header:?}"
-    );
-    assert!(
-        lines_header[0].contains('\t'),
-        "header row is tab-separated: {stdout_header:?}"
-    );
-    assert!(
-        lines_header[1].contains('\t'),
-        "data row is tab-separated: {stdout_header:?}"
-    );
-    assert_eq!(
-        lines_header[0].split('\t').count(),
-        lines_header[1].split('\t').count(),
-        "header and data rows have same field count: {stdout_header:?}"
-    );
-
-    // 3. Table: aligned columns with header, exactly 2 lines.
-    let table = workspace.run(
-        &["workspace", "list", "--format", "table"],
-        "workspace list table",
-    );
-    let stdout_table = String::from_utf8(table.stdout).expect("utf-8 stdout");
-    let lines_table = stdout_table.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_table.len(),
-        2,
-        "header row plus one data row in table: {stdout_table:?}"
-    );
-    assert!(
-        !stdout_table.chars().any(|c| BOX_GLYPHS.contains(&c)),
-        "table must not draw box rules: {stdout_table}"
-    );
-
-    // 4. NDJSON: one line per workspace, valid JSON document.
-    let ndjson = workspace.run(
-        &["workspace", "list", "--format", "ndjson"],
-        "workspace list ndjson",
-    );
-    let stdout_ndjson = String::from_utf8(ndjson.stdout).expect("utf-8 stdout");
-    let lines_ndjson = stdout_ndjson.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_ndjson.len(),
-        1,
-        "one line per workspace: {stdout_ndjson:?}"
-    );
-    let doc: Value = serde_json::from_str(lines_ndjson[0]).expect("valid JSON line");
-    assert!(doc.is_object());
-    assert!(doc.get("id").is_some());
-    assert!(doc.get("name").is_some());
-    assert!(doc.get("status").is_some());
-
-    // 5. JSON: array of workspace objects preserving current fields.
-    let json = workspace.run(
-        &["workspace", "list", "--format", "json"],
-        "workspace list json",
-    );
-    let doc_json: Value = serde_json::from_slice(&json.stdout).expect("valid JSON array");
-    let array = doc_json.as_array().expect("array");
-    assert_eq!(array.len(), 1);
-    assert!(array[0].get("id").is_some());
-    assert!(array[0].get("name").is_some());
-    assert!(array[0].get("status").is_some());
-}
-
-#[test]
-fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
-    let workspace = workspace();
-
-    // 1. JSON document keeps current {"keys": [...]} shape and fields
-    let json = workspace.run(&["config", "keys", "--format", "json"], "config keys json");
-    let doc_json: Value = serde_json::from_slice(&json.stdout).expect("valid JSON object");
-    assert_eq!(
-        doc_json
-            .as_object()
-            .expect("JSON object")
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        ["keys"]
-    );
-    let keys = doc_json["keys"].as_array().expect("keys array");
-    assert!(!keys.is_empty(), "registry has keys");
-    let key_count = keys.len();
-    assert!(keys[0].get("key").is_some());
-    assert!(keys[0].get("type").is_some());
-    assert!(matches!(
-        keys[0]["tier"].as_str(),
-        Some("standard" | "advanced")
-    ));
-    assert!(keys[0].get("section").is_some());
-    assert!(keys[0].get("description").is_some());
-    assert!(keys[0].get("detail").is_some());
-    assert!(keys[0].get("allowed").is_some());
-    assert!(keys[0].get("value_type").is_none());
-    assert!(keys[0].get("options").is_none());
-    assert!(keys[0].get("section_title").is_none());
-    assert!(keys[0].get("settable").is_none());
-    let experiments_config_keys = keys
-        .iter()
-        .find(|key| key["key"] == "experiments.config_keys")
-        .expect("experiments.config_keys registry entry");
-    assert_eq!(
-        experiments_config_keys["description"],
-        "Listed keys arms may store for compatibility; they have no per-run effect."
-    );
-
-    // 2. Plain without header: key_count rows, all tab-separated, no header row.
-    let plain = workspace.run(
-        &["config", "keys", "--format", "plain"],
-        "config keys plain",
-    );
-    let stdout = String::from_utf8(plain.stdout).expect("utf-8 stdout");
-    let lines = stdout.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines.len(),
-        key_count,
-        "exactly one line per key: {stdout:?}"
-    );
-    for line in &lines {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        assert_eq!(fields.len(), 5, "5 tab-separated fields per row: {line}");
-    }
-    assert!(
-        !lines[0].starts_with("KEY\t"),
-        "no header without --header: {stdout:?}"
-    );
-
-    // 3. Plain with --header: header row first, key_count + 1 lines.
-    let plain_header = workspace.run(
-        &["config", "keys", "--format", "plain", "--header"],
-        "config keys plain --header",
-    );
-    let stdout_header = String::from_utf8(plain_header.stdout).expect("utf-8 stdout");
-    let lines_header = stdout_header.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_header.len(),
-        key_count + 1,
-        "header row plus keys: {stdout_header:?}"
-    );
-    for line in &lines_header {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        assert_eq!(
-            fields.len(),
-            5,
-            "5 tab-separated fields in each row: {line}"
-        );
-    }
-    assert_eq!(
-        lines_header[0], "KEY\tTYPE\tSECTION\tDESCRIPTION\tALLOWED",
-        "header has expected 5 columns"
-    );
-
-    // 4. Table: aligned columns with header, key_count + 1 lines.
-    let table = workspace.run(
-        &["config", "keys", "--format", "table"],
-        "config keys table",
-    );
-    let stdout_table = String::from_utf8(table.stdout).expect("utf-8 stdout");
-    let lines_table = stdout_table.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_table.len(),
-        key_count + 1,
-        "header plus keys in table: {stdout_table:?}"
-    );
-    for column in ["KEY", "TYPE", "SECTION", "DESCRIPTION", "ALLOWED"] {
-        assert!(
-            lines_table[0].contains(column),
-            "table header missing {column}: {}",
-            lines_table[0]
-        );
-    }
-    assert!(
-        !stdout_table.chars().any(|c| BOX_GLYPHS.contains(&c)),
-        "table must not draw box rules: {stdout_table}"
-    );
-
-    // 5. NDJSON: one line per key, key_count lines, each a valid JSON document.
-    let ndjson = workspace.run(
-        &["config", "keys", "--format", "ndjson"],
-        "config keys ndjson",
-    );
-    let stdout_ndjson = String::from_utf8(ndjson.stdout).expect("utf-8 stdout");
-    let lines_ndjson = stdout_ndjson.lines().collect::<Vec<_>>();
-    assert_eq!(
-        lines_ndjson.len(),
-        key_count,
-        "one NDJSON line per key: {stdout_ndjson:?}"
-    );
-    for line in lines_ndjson {
-        let doc: Value = serde_json::from_str(line).expect("valid JSON line");
-        assert!(doc.is_object());
-        assert!(doc.get("key").is_some());
-        assert!(doc.get("type").is_some());
-        assert!(matches!(
-            doc["tier"].as_str(),
-            Some("standard" | "advanced")
-        ));
-        assert!(doc.get("section").is_some());
-        assert!(doc.get("description").is_some());
-        assert!(doc.get("detail").is_some());
-        assert!(doc.get("allowed").is_some());
-        assert!(doc.get("value_type").is_none());
-        assert!(doc.get("options").is_none());
-        assert!(doc.get("section_title").is_none());
-        assert!(doc.get("settable").is_none());
-    }
-}
-
 /// An all-fixed table wider than the terminal warns instead of overflowing
 /// silently [ORB-20485]: `orbit run history` builds only fixed columns, so the
 /// shared fitter's shrink-and-drop path never engages and no "columns hidden"
@@ -1229,123 +771,485 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
 /// widths stand in for a PTY, the way the doctor render fixtures do.
 #[test]
 fn all_fixed_overflow_warns_and_keeps_identifiers_whole() {
+    const RUN_ID: &str = "jrun-20261031-0843-c3";
+    const OVERFLOW: &str = "wider than the terminal";
     for width in [60, 80, 120] {
-        let rendered = render_overflow_fixture(&format!("fixed-{width}"));
+        let (stdout, stderr) = render_overflow_fixture(&format!("fixed-{width}"));
         assert!(
-            rendered
-                .stderr
-                .lines()
-                .all(|line| line.chars().count() <= width),
-            "fit notice must word-wrap at {width}: {}",
-            rendered.stderr
+            stderr.lines().all(|line| line.chars().count() <= width),
+            "fit notice must word-wrap at {width}: {stderr}"
         );
-        assert_eq!(rendered.stdout.lines().count(), 2, "table rows stay whole");
+        assert_eq!(stdout.lines().count(), 2, "table rows stay whole");
     }
-    let narrow = render_overflow_fixture("narrow-fixed");
-    assert!(
-        narrow.stderr.contains("wider than the terminal"),
-        "an all-fixed overflow must say the table does not fit: {}",
-        narrow.stderr
+    // It says the table does not fit and where the full row lives; no column was
+    // hidden, so none may be named, and the identifier cell stays whole.
+    let (stdout, stderr) = render_overflow_fixture("narrow-fixed");
+    assert_has(
+        "narrow-fixed",
+        &stderr,
+        &[OVERFLOW, "--format plain", "--json"],
     );
-    assert!(
-        narrow.stderr.contains("--format plain") && narrow.stderr.contains("--json"),
-        "the overflow notice must name where the full row lives: {}",
-        narrow.stderr
-    );
-    assert!(
-        !narrow.stderr.contains("columns hidden"),
-        "no column was hidden, so none may be named: {}",
-        narrow.stderr
-    );
-    assert!(
-        narrow.stdout.contains("jrun-20261031-0843-c3"),
-        "the identifier cell stays whole under overflow: {}",
-        narrow.stdout
-    );
+    assert_lacks("narrow-fixed", &stderr, &["columns hidden"]);
+    assert_has("narrow-fixed", &stdout, &[RUN_ID]);
     assert_eq!(
-        narrow.stdout.lines().count(),
+        stdout.lines().count(),
         2,
-        "one header line plus one record line: {}",
-        narrow.stdout
+        "one header plus one record: {stdout}"
     );
 
-    let wide = render_overflow_fixture("wide-fixed");
-    assert!(
-        !wide.stderr.contains("wider than the terminal") && !wide.stderr.contains("columns hidden"),
-        "a fitting table warns about nothing: {}",
-        wide.stderr
-    );
+    // A fitting table warns about nothing.
+    let (_, stderr) = render_overflow_fixture("wide-fixed");
+    assert_lacks("wide-fixed", &stderr, &[OVERFLOW, "columns hidden"]);
 
-    let flex = render_overflow_fixture("narrow-flex");
-    assert!(
-        flex.stderr
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .contains("columns hidden to fit the terminal: TITLE"),
-        "a dropped flexible column is still named: {}",
-        flex.stderr
-    );
-    assert!(
-        !flex.stderr.contains("wider than the terminal"),
-        "once the drop fits, no overflow remains to report: {}",
-        flex.stderr
-    );
+    // A dropped flexible column is still named, and then no overflow remains.
+    let (_, stderr) = render_overflow_fixture("narrow-flex");
+    let dropped = "columns hidden to fit the terminal: TITLE";
+    assert_has("narrow-flex", &collapsed(&stderr), &[dropped]);
+    assert_lacks("narrow-flex", &collapsed(&stderr), &[OVERFLOW]);
 
-    let plain = render_overflow_fixture("plain");
-    assert!(
-        !plain.stderr.contains("terminal"),
-        "piped plain output carries no terminal-fit notice: {}",
-        plain.stderr
-    );
-    assert!(
-        plain.stdout.contains('\t') && plain.stdout.contains("jrun-20261031-0843-c3"),
-        "piped plain output stays tab-separated and untruncated: {}",
-        plain.stdout
-    );
+    // Piped plain output carries no notice and stays tab-separated and untruncated.
+    let (stdout, stderr) = render_overflow_fixture("plain");
+    assert_lacks("plain", &stderr, &["terminal"]);
+    assert_has("plain", &stdout, &["\t", RUN_ID]);
 }
 
 #[test]
 fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
-    let fitting = render_overflow_fixture("optional-fit");
-    assert!(fitting.stdout.contains("required-identifier"));
-    assert!(fitting.stdout.contains("first-value"));
-    assert!(!fitting.stdout.contains("second-value"));
-    assert!(!fitting.stdout.contains("third-value"));
-    let notice = fitting
-        .stderr
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        notice.contains("columns hidden to fit the terminal: THIRD, SECOND"),
-        "{notice}"
-    );
-    assert!(!notice.contains("wider than the terminal"));
+    let values = words("required-identifier first-value second-value third-value");
 
-    let overflow = render_overflow_fixture("optional-overflow");
-    assert!(overflow.stdout.contains("required-identifier"));
-    assert!(!overflow.stdout.contains("first-value"));
-    let notice = overflow
-        .stderr
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(notice.contains("THIRD, SECOND, FIRST"), "{notice}");
-    assert!(notice.contains("wider than the terminal"), "{notice}");
-    assert!(notice.contains("--format plain") && notice.contains("--json"));
+    let (stdout, stderr) = render_overflow_fixture("optional-fit");
+    let notice = collapsed(&stderr);
+    assert_has("optional-fit", &stdout, &values[..2]);
+    assert_lacks("optional-fit", &stdout, &values[2..]);
+    assert_has(
+        "optional-fit",
+        &notice,
+        &["columns hidden to fit the terminal: THIRD, SECOND"],
+    );
+    assert_lacks("optional-fit", &notice, &["wider than the terminal"]);
+
+    let (stdout, stderr) = render_overflow_fixture("optional-overflow");
+    assert_has("optional-overflow", &stdout, &values[..1]);
+    assert_lacks("optional-overflow", &stdout, &["first-value"]);
+    let notice = [
+        "THIRD, SECOND, FIRST",
+        "wider than the terminal",
+        "--format plain",
+        "--json",
+    ];
+    assert_has("optional-overflow", &collapsed(&stderr), &notice);
 
     for case in ["optional-unbounded", "optional-plain"] {
-        let full = render_overflow_fixture(case);
-        for value in [
-            "required-identifier",
-            "first-value",
-            "second-value",
-            "third-value",
-        ] {
-            assert!(full.stdout.contains(value), "{case}: {}", full.stdout);
+        let (stdout, stderr) = render_overflow_fixture(case);
+        assert_has(case, &stdout, &values);
+        assert_lacks(case, &stderr, &["columns hidden"]);
+    }
+}
+
+/// Narrow terminals drop per-term counts (then interval and crews) from
+/// `orbit agents scorecard` while keeping every row's model and effort intact
+/// and distinguishable; plain, JSON and NDJSON retain the full payload.
+#[test]
+fn agents_scorecard_keeps_row_names_visible_at_narrow_terminal_widths() {
+    let implementer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-sonnet-5-6 @ high",
+        "claude-sonnet-5-5 @ high",
+        "claude-opus-5-6 @ medium",
+        "claude-opus-5-5 @ medium",
+        "claude-opus-5-6 @ high",
+        "gemini-4-neon-high @ high",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let reviewer_rows = [
+        "gpt-6.2-sol @ high",
+        "claude-opus-5-6 @ high",
+        "claude-opus-5-5 @ high",
+        "claude-opus-5-5 @ medium",
+        "gemini-4-neon-high @ provider default",
+    ];
+    let pilot_rows = [
+        "claude-haiku-5-5 @ high",
+        "gpt-6-luna @ high",
+        "muse-spark-1.3-contributor @ high",
+        "muse-spark-1.3-contributor @ xhigh",
+    ];
+
+    for (role, rows, dropped_at_120, dropped_at_60) in [
+        (
+            "implementers",
+            implementer_rows.as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+            ]
+            .as_slice(),
+            [
+                "ESCAPED REGRESSIONS",
+                "CREW-CAUSED REWORK",
+                "REVIEWER REPAIRS",
+                "REVIEW REJECTS",
+                "FIRST-PASS ACCEPTS",
+                "LANDED",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "reviewers",
+            reviewer_rows.as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+            ]
+            .as_slice(),
+            [
+                "INCOMPLETE REVIEWS",
+                "MISSED REGRESSIONS",
+                "FAILED FIXES",
+                "FALSE REJECTS",
+                "REJECTED FINDINGS",
+                "FIXES THAT HELD",
+                "FINDINGS THAT HELD",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+        (
+            "pilots",
+            pilot_rows.as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+            ]
+            .as_slice(),
+            [
+                "COSTLY MISSES",
+                "MISSED SCOPE BLOCKS",
+                "DISMISSED WARNINGS",
+                "CONFIRMED WARNINGS",
+                "TIER CALIBRATION",
+                "F1 LIFT",
+                "INTERVAL",
+                "CREWS",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        for width in ["60", "80", "120"] {
+            let case = format!("{role}:{width}");
+            let (stdout, stderr) = render_scorecard_fixture(&case);
+            let notice = collapsed(&stderr);
+            assert_has(&case, &stdout, &["RANK", "ROW", "UNITS", "SCORE"]);
+            assert_has(&case, &stdout, rows);
+            assert_eq!(
+                stdout.lines().count(),
+                rows.len() + 1,
+                "{case}: header plus one line per row:\n{stdout}"
+            );
+            assert_has(&case, &notice, &["columns hidden to fit the terminal:"]);
+            let hidden = if width == "60" {
+                dropped_at_60
+            } else {
+                dropped_at_120
+            };
+            assert_has(&case, &notice, hidden);
+            let hidden_line = notice
+                .split("columns hidden to fit the terminal:")
+                .nth(1)
+                .expect("hidden columns notice");
+            assert_lacks(&case, hidden_line, &["ROW"]);
+            assert_lacks(&case, &notice, &["wider than the terminal"]);
         }
-        assert!(!full.stderr.contains("columns hidden"));
+    }
+
+    // Plain, JSON and NDJSON remain unchanged and carry every column.
+    let (plain_header, plain_header_err) = render_scorecard_fixture("implementers:plain-header");
+    let lines: Vec<&str> = plain_header.lines().collect();
+    assert_eq!(lines.len(), implementer_rows.len() + 1, "{plain_header}");
+    assert_eq!(
+        lines[0],
+        "RANK\tROW\tCREWS\tUNITS\tSCORE\tINTERVAL\tLANDED\tFIRST-PASS ACCEPTS\tREVIEW REJECTS\tREVIEWER REPAIRS\tCREW-CAUSED REWORK\tESCAPED REGRESSIONS"
+    );
+    assert!(
+        lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain_header}"
+    );
+    assert_has("plain-header", &plain_header, &implementer_rows);
+    assert_lacks("plain-header", &plain_header_err, &["columns hidden"]);
+
+    let (plain, plain_err) = render_scorecard_fixture("implementers:plain");
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(plain_lines.len(), implementer_rows.len(), "{plain}");
+    assert!(
+        plain_lines.iter().all(|line| tabbed(line).len() == 12),
+        "{plain}"
+    );
+    assert_has("plain", &plain, &implementer_rows);
+    assert_lacks("plain", &plain_err, &["columns hidden"]);
+
+    let expected_doc = scorecard_fixture_payload("implementers");
+    let (json_out, json_err) = render_scorecard_fixture("implementers:json");
+    let parsed_json: Value = serde_json::from_str(&json_out).expect("valid scorecard JSON");
+    assert_eq!(parsed_json, expected_doc);
+    assert_lacks("json", &json_err, &["columns hidden"]);
+
+    let (ndjson_out, ndjson_err) = render_scorecard_fixture("implementers:ndjson");
+    let parsed_ndjson = records(ndjson_out.as_bytes());
+    assert_eq!(parsed_ndjson, vec![expected_doc]);
+    assert_lacks("ndjson", &ndjson_err, &["columns hidden"]);
+
+    // By-type keeps ROW, TIER, TYPE, N and SCORE whole while hiding optional columns.
+    let (by_type, by_type_err) = render_scorecard_fixture("by-type:80");
+    let by_type_notice = collapsed(&by_type_err);
+    assert_has(
+        "by-type:80",
+        &by_type,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "SCORE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "by-type:80",
+        &by_type_notice,
+        &["columns hidden to fit the terminal: CREW MEAN, RAW, CREWS"],
+    );
+    assert_lacks("by-type:80", &by_type_notice, &["wider than the terminal"]);
+
+    let (by_type_plain, by_type_plain_err) = render_scorecard_fixture("by-type:plain-header");
+    let by_type_lines: Vec<&str> = by_type_plain.lines().collect();
+    assert_eq!(
+        by_type_lines[0],
+        "CREWS\tROW\tTIER\tTYPE\tN\tRAW\tCREW MEAN\tSCORE"
+    );
+    assert_lacks(
+        "by-type:plain-header",
+        &by_type_plain_err,
+        &["columns hidden"],
+    );
+
+    // Per-task keeps ROW, TIER and TYPE whole while dropping flexible/optional columns.
+    let (per_task, per_task_err) = render_scorecard_fixture("per-task:80");
+    let per_task_notice = collapsed(&per_task_err);
+    assert_has(
+        "per-task:80",
+        &per_task,
+        &[
+            "ROW",
+            "TIER",
+            "TYPE",
+            "claude-opus-5-6 @ medium",
+            "claude-opus-5-5 @ medium",
+        ],
+    );
+    assert_has(
+        "per-task:80",
+        &per_task_notice,
+        &[
+            "columns hidden to fit the terminal:",
+            "PATHS",
+            "TAGS",
+            "ESCAPED REGRESSIONS",
+        ],
+    );
+    let per_task_hidden = per_task_notice
+        .split("columns hidden to fit the terminal:")
+        .nth(1)
+        .expect("per-task hidden notice");
+    assert_lacks("per-task:80", per_task_hidden, &["ROW", "TIER", "TYPE"]);
+    assert_lacks(
+        "per-task:80",
+        &per_task_notice,
+        &["wider than the terminal"],
+    );
+}
+
+#[test]
+fn lists_obey_format_plain_header_table_ndjson_and_json() {
+    let workspace = workspace();
+    let lists = [
+        ListFormats {
+            command: "workspace list",
+            envelope: None,
+            count: Some(1),
+            fields: (7, usize::MAX),
+            first_column: "NAME",
+            header: None,
+            present: &["id", "name", "status"],
+            absent: &[],
+        },
+        ListFormats {
+            command: "config keys",
+            envelope: Some("keys"),
+            count: None,
+            fields: (5, 5),
+            first_column: "KEY",
+            header: Some("KEY\tTYPE\tSECTION\tDESCRIPTION\tALLOWED"),
+            present: &["key", "type", "section", "description", "detail", "allowed"],
+            absent: &["value_type", "options", "section_title", "settable"],
+        },
+    ];
+
+    for list in lists {
+        let command = list.command;
+        let check_record = |record: &Value| {
+            assert!(record.is_object(), "{command}: {record}");
+            for (keys, wanted) in [(list.present, true), (list.absent, false)] {
+                for key in keys {
+                    assert_eq!(
+                        record.get(key).is_some(),
+                        wanted,
+                        "{command} {key}: {record}"
+                    );
+                }
+            }
+            if command == "config keys" {
+                let tier = record["tier"].as_str();
+                assert!(
+                    matches!(tier, Some("standard" | "advanced")),
+                    "{command}: {record}"
+                );
+            }
+        };
+
+        let json = document(&workspace, &format!("{command} --format json"));
+        let rows = match list.envelope {
+            Some(envelope) => {
+                let object = json.as_object().expect("JSON object");
+                assert_eq!(object.keys().collect::<Vec<_>>(), [envelope], "{command}");
+                &json[envelope]
+            }
+            None => &json,
+        };
+        let rows = rows.as_array().expect("row array");
+        assert!(!rows.is_empty(), "{command} has records");
+        let count = list.count.unwrap_or(rows.len());
+        assert_eq!(rows.len(), count, "{command}: {json}");
+        check_record(&rows[0]);
+
+        // Plain has no header row unless `--header` asks for one.
+        for (flags, header) in [("", 0), (" --header", 1)] {
+            let line = format!("{command} --format plain{flags}");
+            let stdout = stdout_of(&workspace, &line);
+            let lines = stdout.lines().collect::<Vec<_>>();
+            assert_eq!(lines.len(), count + header, "{line}: {stdout:?}");
+            for row in &lines {
+                let fields = tabbed(row).len();
+                assert!(
+                    (list.fields.0..=list.fields.1).contains(&fields),
+                    "{line}: {fields} fields in {row:?}"
+                );
+                assert_eq!(fields, tabbed(lines[0]).len(), "{line}: {stdout:?}");
+            }
+            let labelled = lines[0].starts_with(&format!("{}\t", list.first_column));
+            if header == 0 {
+                assert!(!labelled, "{line} has no header: {stdout:?}");
+            } else if let Some(expected) = list.header {
+                assert_eq!(lines[0], expected, "{line}");
+            }
+        }
+
+        let table = stdout_of(&workspace, &format!("{command} --format table"));
+        let lines = table.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines.len(),
+            count + 1,
+            "{command} table is header plus rows: {table:?}"
+        );
+        assert_has(
+            command,
+            lines[0],
+            &list.header.map(tabbed).unwrap_or_default(),
+        );
+        assert!(
+            !table.contains(BOX_GLYPHS),
+            "{command} table draws no box rules: {table}"
+        );
+
+        let ndjson = records(&run(&workspace, &format!("{command} --format ndjson")).stdout);
+        assert_eq!(ndjson.len(), count, "{command}: one NDJSON line per record");
+        ndjson.iter().for_each(check_record);
+
+        if command == "config keys" {
+            let entry = rows
+                .iter()
+                .find(|key| key["key"] == "experiments.config_keys")
+                .expect("experiments.config_keys registry entry");
+            assert_eq!(
+                entry["description"],
+                "Listed keys arms may store for compatibility; they have no per-run effect."
+            );
+        }
+    }
+}
+
+fn init_machine(workspace: &TestWorkspace, name: &str) {
+    run(
+        workspace,
+        &format!(
+            "init --non-interactive --skip-host-prerequisites --machine-name {name} \
+             --task-prefix TST"
+        ),
+    );
+}
+
+fn post_notice_as_operator(workspace: &TestWorkspace, kind: &str, title: &str) {
+    let mut args = words("notice post --scope workspace --json");
+    args.extend(["--kind", kind, "--title", title]);
+    workspace.run_as_operator(&args, title);
+}
+
+/// A notice's row says where its linked task stands, so a repair waiting for
+/// review does not read like one nobody has started.
+#[cfg(unix)]
+#[test]
+fn notice_list_shows_the_linked_task_state() {
+    let workspace = workspace();
+    init_machine(&workspace, "notice-state-host");
+    let seeds = [TaskStatus::InProgress, TaskStatus::Review].map(|status| TaskSeed {
+        status,
+        ..workspace.task_seed("Repair the build")
+    });
+    let tasks = workspace.seed_tasks(&seeds);
+    let ids: Vec<&str> = tasks
+        .iter()
+        .filter_map(|task| task["id"].as_str())
+        .collect();
+    post_notice_as_operator(&workspace, "info", "Unlinked");
+    let unlinked = stdout_of(&workspace, "notice list --format table");
+    assert_lacks("no linked task", &unlinked, &["TASK"]);
+
+    for (id, title) in ids.iter().zip(["Being-repaired", "Awaiting-review"]) {
+        let line = format!("notice post --kind incident --title {title} --link {id}");
+        operator(&workspace, &line);
+    }
+    let listed = stdout_of(&workspace, "notice list --format plain");
+    for (title, state) in [
+        ("Being-repaired", format!("\twork under way {}", ids[0])),
+        ("Awaiting-review", format!("\trepair in review {}", ids[1])),
+        ("Unlinked", "\t-".to_string()),
+    ] {
+        let row = listed.lines().find(|line| line.contains(title));
+        assert!(
+            row.is_some_and(|row| row.ends_with(&state)),
+            "{title} should end with {state:?}: {listed}"
+        );
     }
 }
 
@@ -1353,61 +1257,43 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
 fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
     let workspace = workspace();
     // `routine list` needs a machine identity.
-    workspace.run(
-        &[
-            "init",
-            "--non-interactive",
-            "--skip-host-prerequisites",
-            "--machine-name",
-            "ndjson-test-host",
-            "--task-prefix",
-            "TST",
-        ],
-        "initialize machine identity",
-    );
+    init_machine(&workspace, "ndjson-test-host");
     // Each list with the `--json` keys that hold its rows.
-    let lists: [(&[&str], &[&str]); 11] = [
-        (&["routine", "list"], &["routines", "retired", "owner_only"]),
-        (&["task", "eligible"], &["tasks"]),
-        (&["search", "NDJSON"], &["results"]),
-        (&["run", "settlements"], &["settlements"]),
-        (&["run", "profiles"], &["profiles"]),
-        (&["decision", "list"], &["requests"]),
-        (&["experiment", "list"], &["experiments"]),
-        (&["agents", "ci-failures"], &["records"]),
-        (&["resident", "list"], &["mandates", "seats"]),
-        (&["task", "locks", "list"], &["by_task", "by_reservation"]),
-        (&["tool", "list", "--role", "agent"], &["tools"]),
+    let lists: [(&str, &[&str]); 12] = [
+        ("routine list", &["routines", "retired", "owner_only"]),
+        ("task eligible", &["tasks"]),
+        ("search NDJSON", &["results"]),
+        ("run settlements", &["settlements"]),
+        ("run profiles", &["profiles"]),
+        ("decision list", &["requests"]),
+        ("experiment list", &["experiments"]),
+        ("agents ci-failures", &["records"]),
+        ("resident list", &["mandates", "seats"]),
+        ("task locks list", &["by_task", "by_reservation"]),
+        ("tool list --role agent", &["tools"]),
+        ("notice list", &["notices"]),
     ];
     let check = || {
         for (command, keys) in lists {
-            let label = command.join(" ");
-            let json = workspace.run(&[command, &["--json"]].concat(), &label);
-            let doc: Value = serde_json::from_slice(&json.stdout).expect("valid json document");
+            let doc = document(&workspace, &format!("{command} --json"));
             let rows: Vec<&Value> = keys
                 .iter()
                 .flat_map(|key| doc[*key].as_array().expect("row array"))
                 .collect();
-            let ndjson = workspace.run(&[command, &["--format", "ndjson"]].concat(), &label);
-            let records: Vec<Value> = String::from_utf8(ndjson.stdout)
-                .expect("utf-8 stdout")
-                .lines()
-                .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
-                .collect();
-            assert_eq!(records.len(), rows.len(), "{label}: {records:?}");
-            for (record, row) in records.iter().zip(rows) {
-                let keys = |value: &Value| {
-                    value
-                        .as_object()
-                        .map(|object| object.keys().cloned().collect::<Vec<_>>())
-                };
-                assert_eq!(keys(record), keys(row), "{label}: {record}");
+            let ndjson = records(&run(&workspace, &format!("{command} --format ndjson")).stdout);
+            assert_eq!(ndjson.len(), rows.len(), "{command}: {ndjson:?}");
+            for (record, row) in ndjson.iter().zip(rows) {
+                let keys = |value: &Value| Some(value.as_object()?.keys().cloned().collect());
+                let (record_keys, row_keys): (Option<Vec<String>>, _) = (keys(record), keys(row));
+                assert_eq!(record_keys, row_keys, "{command}: {record}");
             }
         }
     };
 
     check();
     workspace.add_tasks(["First NDJSON task", "Second NDJSON task"]);
+    post_notice_as_operator(&workspace, "info", "First NDJSON notice");
+    post_notice_as_operator(&workspace, "warn", "Second NDJSON notice");
     check();
 
     // A note only the dropped document carried still reaches the reader.
@@ -1416,151 +1302,52 @@ fn enveloped_lists_format_ndjson_streams_one_record_per_row() {
         "search note ndjson",
     );
     assert!(noted.stdout.is_empty());
-    assert!(
-        String::from_utf8_lossy(&noted.stderr).contains("note: "),
-        "{}",
-        String::from_utf8_lossy(&noted.stderr)
-    );
-}
+    assert_has("search note", &utf8(noted.stderr), &["note: "]);
 
-#[test]
-fn notice_list_format_ndjson_streams_records_without_envelope() {
-    let workspace = workspace();
-
-    let empty_ndjson = workspace.run(
-        &["notice", "list", "--format", "ndjson"],
-        "empty notice list ndjson",
-    );
-    assert!(
-        String::from_utf8_lossy(&empty_ndjson.stdout)
-            .trim()
-            .is_empty(),
-        "empty notice list must emit 0 ndjson lines: {}",
-        String::from_utf8_lossy(&empty_ndjson.stdout)
-    );
-
-    workspace.run_as_operator(
-        &[
-            "notice",
-            "post",
-            "--kind",
-            "info",
-            "--scope",
-            "workspace",
-            "--title",
-            "First NDJSON notice",
-            "--json",
-        ],
-        "post first notice",
-    );
-    workspace.run_as_operator(
-        &[
-            "notice",
-            "post",
-            "--kind",
-            "warn",
-            "--scope",
-            "workspace",
-            "--title",
-            "Second NDJSON notice",
-            "--json",
-        ],
-        "post second notice",
-    );
-
-    let ndjson = workspace.run(
-        &["notice", "list", "--format", "ndjson"],
-        "notice list ndjson",
-    );
-    let stdout = String::from_utf8(ndjson.stdout).expect("utf-8 stdout");
-    let records: Vec<Value> = stdout
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str(line).expect("valid notice ndjson line"))
-        .collect();
-    assert_eq!(records.len(), 2, "one ndjson record per notice: {stdout}");
-    for record in &records {
+    // Notices stream without their envelope and report truncation on stderr.
+    let all = records(&run(&workspace, "notice list --format ndjson").stdout);
+    assert_eq!(all.len(), 2, "one ndjson record per notice: {all:?}");
+    for record in &all {
         assert!(
             record.get("notices").is_none() && record.get("id").is_some(),
             "ndjson must emit notice records, not the envelope: {record}"
         );
     }
-
-    let json = workspace.run(&["notice", "list", "--json"], "notice list json");
-    let doc: Value = serde_json::from_slice(&json.stdout).expect("valid notice json");
+    let doc = document(&workspace, "notice list --json");
     assert_eq!(doc["notices"].as_array().map(Vec::len), Some(2), "{doc}");
     assert!(doc["degraded"].is_array(), "{doc}");
-    let limited = workspace.run(
-        &["notice", "list", "--limit", "1", "--format", "ndjson"],
-        "limited notice list ndjson",
-    );
-    let limited_records: Vec<Value> = String::from_utf8_lossy(&limited.stdout)
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("valid ndjson"))
-        .collect();
-    assert_eq!(limited_records, records[..1]);
-    assert!(String::from_utf8_lossy(&limited.stderr).contains("notices truncated"));
-    assert!(String::from_utf8_lossy(&limited.stderr).contains("showing 1 of 2"));
-    assert!(String::from_utf8_lossy(&limited.stderr).contains("--limit"));
-    let limited_json = workspace.run(
-        &["notice", "list", "--limit", "1", "--json"],
-        "limited notice list json",
-    );
-    let limited_doc: Value = serde_json::from_slice(&limited_json.stdout).expect("valid json");
-    assert_eq!(limited_doc["total"], 2);
-    assert_eq!(limited_doc["truncated"], true);
-    let exact = workspace.run(
-        &[
-            "notice", "list", "--kind", "info", "--limit", "1", "--format", "ndjson",
-        ],
-        "exact notice list ndjson",
-    );
-    assert_eq!(String::from_utf8_lossy(&exact.stdout).lines().count(), 1);
-    assert!(!String::from_utf8_lossy(&exact.stderr).contains("truncated"));
-    let exact_json = workspace.run(
-        &["notice", "list", "--kind", "info", "--limit", "1", "--json"],
-        "exact notice list json",
-    );
-    let exact_doc: Value = serde_json::from_slice(&exact_json.stdout).expect("valid json");
-    assert_eq!(exact_doc["total"], 1);
-    assert_eq!(exact_doc["truncated"], false);
+    for (filter, total, truncated) in [("--limit 1", 2, true), ("--kind info --limit 1", 1, false)]
+    {
+        let ndjson = run(&workspace, &format!("notice list {filter} --format ndjson"));
+        let streamed = records(&ndjson.stdout);
+        assert_eq!(streamed.len(), 1, "{filter}: {streamed:?}");
+        let stderr = utf8(ndjson.stderr);
+        if truncated {
+            assert_eq!(streamed, all[..1], "{filter}");
+            assert_has(
+                filter,
+                &stderr,
+                &["notices truncated", "showing 1 of 2", "--limit"],
+            );
+        } else {
+            assert_lacks(filter, &stderr, &["truncated"]);
+        }
+        let doc = document(&workspace, &format!("notice list {filter} --json"));
+        assert_eq!(doc["total"], total, "{filter}");
+        assert_eq!(doc["truncated"], truncated, "{filter}");
+    }
 }
 
+/// Run `notice list <args>` with a registered owner whose SSH fails, and return
+/// the decoded streams of the successful, degraded read.
 #[cfg(unix)]
-#[test]
-fn notice_list_ndjson_reports_unreadable_federated_owner() {
+fn list_notices_beside_unreadable_owner(workspace: &TestWorkspace, args: &str) -> (String, String) {
     use std::os::unix::fs::PermissionsExt;
 
-    let workspace = unenclosed_workspace();
-    workspace.run(
-        &[
-            "init",
-            "--non-interactive",
-            "--skip-host-prerequisites",
-            "--machine-name",
-            "notice-test-host",
-            "--task-prefix",
-            "TST",
-        ],
-        "initialize machine identity",
-    );
-    workspace.run_as_operator(
-        &[
-            "notice",
-            "post",
-            "--kind",
-            "info",
-            "--scope",
-            "workspace",
-            "--title",
-            "Readable owner notice",
-            "--json",
-        ],
-        "post local notice",
-    );
     std::fs::write(
         workspace.home.join(".orbit/hosts.toml"),
-        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\nssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
+        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
+         ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
     )
     .expect("register remote owner");
     let bin = workspace.home.join("bin");
@@ -1573,31 +1360,32 @@ fn notice_list_ndjson_reports_unreadable_federated_owner() {
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .expect("fixture PATH");
-    let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
-    orbit_common::test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    let output = command
+    let output = orbit_command(workspace)
         .current_dir(&workspace.home)
-        .env("HOME", &workspace.home)
-        .env("USERPROFILE", &workspace.home)
         .env("PATH", path)
-        .args(["notice", "list", "--format", "ndjson"])
+        .args(words(&format!("notice list {args}")))
         .output()
         .expect("run federated notice list");
-    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
-    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    let (stdout, stderr) = (utf8(output.stdout), utf8(output.stderr));
     assert!(output.status.success(), "{stdout}\n{stderr}");
-    let records: Vec<Value> = stdout
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("valid notice NDJSON record"))
-        .collect();
+    (stdout, stderr)
+}
+
+#[cfg(unix)]
+#[test]
+fn notice_list_ndjson_reports_unreadable_federated_owner() {
+    let workspace = unenclosed_workspace();
+    init_machine(&workspace, "notice-test-host");
+    post_notice_as_operator(&workspace, "info", "Readable owner notice");
+    let (stdout, stderr) = list_notices_beside_unreadable_owner(&workspace, "--format ndjson");
+    let records = records(stdout.as_bytes());
     assert_eq!(records.len(), 1, "{stdout}");
     assert_eq!(records[0]["title"], "Readable owner notice");
     assert!(records[0]["id"].is_string() && records[0].get("notices").is_none());
-    assert!(
-        stderr.contains("not read: orbit-missing-host (hm_remote)"),
-        "{stderr}"
+    assert_has(
+        "degraded read",
+        &stderr,
+        &["not read: orbit-missing-host (hm_remote)"],
     );
 }
 
@@ -1613,24 +1401,12 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
     use orbit_core::app::notice::{
         NoticeCaller, NoticePostRequest, NoticeSelector, close_notice, post_notice,
     };
-
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_types::record::NoticeKind;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let workspace = unenclosed_workspace();
-    workspace.run(
-        &[
-            "init",
-            "--non-interactive",
-            "--skip-host-prerequisites",
-            "--machine-name",
-            "notice-max-limit-host",
-            "--task-prefix",
-            "TST",
-        ],
-        "initialize machine identity",
-    );
+    init_machine(&workspace, "notice-max-limit-host");
     {
         let _authority = orbit_common::test_env::unset(
             orbit_common::test_env::INHERITED_AUTHORITY_ENV
@@ -1652,25 +1428,28 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
             },
             ..Default::default()
         };
+        let post = |kind, title: String, key: String| {
+            let request = NoticePostRequest {
+                kind,
+                title,
+                body: None,
+                scope: None,
+                dedupe_key: Some(key),
+                linked_task: None,
+                close_on_linked_done: Some(false),
+                evidence: Vec::new(),
+                hosts: Vec::new(),
+                expires_in_hours: None,
+                expires_at: None,
+            };
+            post_notice(&runtime, &caller, request).expect("seed notice")
+        };
         for index in 0..NOTICE_LIST_MAX_LIMIT {
-            let posted = post_notice(
-                &runtime,
-                &caller,
-                NoticePostRequest {
-                    kind: NoticeKind::Info,
-                    title: format!("Closed notice {index:03}"),
-                    body: None,
-                    scope: None,
-                    dedupe_key: Some(format!("max-limit-closed-{index:03}")),
-                    linked_task: None,
-                    close_on_linked_done: Some(false),
-                    evidence: Vec::new(),
-                    hosts: Vec::new(),
-                    expires_in_hours: None,
-                    expires_at: None,
-                },
-            )
-            .expect("seed closed notice");
+            let posted = post(
+                NoticeKind::Info,
+                format!("Closed notice {index:03}"),
+                format!("max-limit-closed-{index:03}"),
+            );
             close_notice(
                 &runtime,
                 &caller,
@@ -1679,188 +1458,68 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
             )
             .expect("close seeded notice");
         }
-        post_notice(
-            &runtime,
-            &caller,
-            NoticePostRequest {
-                kind: NoticeKind::Warn,
-                title: "Open warn notice".into(),
-                body: None,
-                scope: None,
-                dedupe_key: Some("max-limit-open-warn".into()),
-                linked_task: None,
-                close_on_linked_done: Some(false),
-                evidence: Vec::new(),
-                hosts: Vec::new(),
-                expires_in_hours: None,
-                expires_at: None,
-            },
-        )
-        .expect("seed open warn notice");
+        post(
+            NoticeKind::Warn,
+            "Open warn notice".into(),
+            "max-limit-open-warn".into(),
+        );
     }
 
-    let limit = NOTICE_LIST_MAX_LIMIT.to_string();
-    let total_expected = NOTICE_LIST_MAX_LIMIT + 1;
+    let max = NOTICE_LIST_MAX_LIMIT;
+    let total_expected = max + 1;
+    let all = format!("notice list --status all --limit {max}");
     let assert_max_limit_stderr = |stderr: &str, mode: &str| {
-        assert!(
-            stderr.contains("notices truncated")
-                && stderr.contains(&format!(
-                    "showing {NOTICE_LIST_MAX_LIMIT} of {total_expected}"
-                )),
-            "{mode} must report truncation and count on stderr: {stderr}"
-        );
-        assert!(
-            !stderr.contains("--limit"),
-            "{mode} at max limit must not suggest raising --limit: {stderr}"
-        );
-        for flag in [
-            "--status",
-            "--kind",
-            "--scope",
-            "--link",
-            "--author-class",
-            "--host",
-        ] {
-            assert!(
-                stderr.contains(flag),
-                "{mode} stderr must suggest usable filter {flag}: {stderr}"
-            );
-        }
+        let shown = format!("showing {max} of {total_expected}");
+        assert_has(mode, stderr, &["notices truncated", &shown]);
+        assert_lacks(mode, stderr, &["--limit"]);
+        // At the maximum, only filters can narrow the list further.
+        let filters = words("--status --kind --scope --link --author-class --host");
+        assert_has(mode, stderr, &filters);
     };
 
-    let table = workspace.run(
-        &[
-            "notice", "list", "--status", "all", "--limit", &limit, "--format", "table",
-        ],
-        "max-limit notice list table",
-    );
-    let table_stdout = String::from_utf8_lossy(&table.stdout);
-    assert_eq!(
-        table_stdout.lines().count(),
-        NOTICE_LIST_MAX_LIMIT + 1,
-        "table must render header plus {NOTICE_LIST_MAX_LIMIT} rows"
-    );
-    assert_max_limit_stderr(&String::from_utf8_lossy(&table.stderr), "table");
+    for (mode, lines) in [("table", max + 1), ("plain", max), ("ndjson", max)] {
+        let output = run(&workspace, &format!("{all} --format {mode}"));
+        if mode == "ndjson" {
+            assert_eq!(records(&output.stdout).len(), lines, "{mode}");
+        } else {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(stdout.lines().count(), lines, "{mode}");
+        }
+        assert_max_limit_stderr(&String::from_utf8_lossy(&output.stderr), mode);
+    }
 
-    let plain = workspace.run(
-        &[
-            "notice", "list", "--status", "all", "--limit", &limit, "--format", "plain",
-        ],
-        "max-limit notice list plain",
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&plain.stdout).lines().count(),
-        NOTICE_LIST_MAX_LIMIT
-    );
-    assert_max_limit_stderr(&String::from_utf8_lossy(&plain.stderr), "plain");
-
-    let ndjson = workspace.run(
-        &[
-            "notice", "list", "--status", "all", "--limit", &limit, "--format", "ndjson",
-        ],
-        "max-limit notice list ndjson",
-    );
-    let ndjson_records: Vec<Value> = String::from_utf8_lossy(&ndjson.stdout)
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("valid ndjson record"))
-        .collect();
-    assert_eq!(ndjson_records.len(), NOTICE_LIST_MAX_LIMIT);
-    assert_max_limit_stderr(&String::from_utf8_lossy(&ndjson.stderr), "ndjson");
-
-    let json = workspace.run(
-        &[
-            "notice", "list", "--status", "all", "--limit", &limit, "--json",
-        ],
-        "max-limit notice list json",
-    );
+    let json = run(&workspace, &format!("{all} --json"));
     let doc: Value = serde_json::from_slice(&json.stdout).expect("valid json");
-    assert_eq!(
-        doc["notices"].as_array().map(Vec::len),
-        Some(NOTICE_LIST_MAX_LIMIT)
-    );
+    assert_eq!(doc["notices"].as_array().map(Vec::len), Some(max));
     assert_eq!(doc["total"], total_expected);
     assert_eq!(doc["truncated"], true);
-    assert_max_limit_stderr(&String::from_utf8_lossy(&json.stderr), "json");
+    assert_max_limit_stderr(&utf8(json.stderr), "json");
 
-    let over_limit = workspace.run_raw(&[
-        "notice",
-        "list",
-        "--status",
-        "all",
-        "--limit",
-        &(NOTICE_LIST_MAX_LIMIT + 1).to_string(),
-        "--json",
-    ]);
+    let over_limit = workspace.run_raw(&words(&format!(
+        "notice list --status all --limit {total_expected} --json"
+    )));
     assert!(!over_limit.status.success(), "limit above max must fail");
-    assert!(
-        String::from_utf8_lossy(&over_limit.stderr)
-            .contains(&format!("between 1 and {NOTICE_LIST_MAX_LIMIT}"))
-    );
+    let bounds = format!("between 1 and {max}");
+    assert_has("over limit", &utf8(over_limit.stderr), &[&bounds]);
 
-    let filtered = workspace.run(
-        &[
-            "notice", "list", "--status", "all", "--kind", "warn", "--limit", &limit, "--json",
-        ],
-        "filtered follow-up notice list",
-    );
-    let filtered_doc: Value =
-        serde_json::from_slice(&filtered.stdout).expect("valid filtered json");
-    assert_eq!(filtered_doc["total"], 1);
-    assert_eq!(filtered_doc["truncated"], false);
-    assert_eq!(filtered_doc["notices"][0]["title"], "Open warn notice");
+    let filtered = document(&workspace, &format!("{all} --kind warn --json"));
+    assert_eq!(filtered["total"], 1);
+    assert_eq!(filtered["truncated"], false);
+    assert_eq!(filtered["notices"][0]["title"], "Open warn notice");
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::write(
-            workspace.home.join(".orbit/hosts.toml"),
-            "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
-             ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
-        )
-        .expect("register remote owner");
-        let bin = workspace.home.join("bin");
-        std::fs::create_dir(&bin).expect("create stub directory");
-        let ssh = bin.join("ssh");
-        std::fs::write(&ssh, "#!/bin/sh\nexit 1\n").expect("write failing SSH stub");
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755))
-            .expect("make SSH stub executable");
-        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
-            &std::env::var_os("PATH").unwrap_or_default(),
-        )))
-        .expect("fixture PATH");
-        let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
-        orbit_common::test_env::clear_inherited_authority(|name| {
-            command.env_remove(name);
-        });
-        let federated = command
-            .current_dir(&workspace.home)
-            .env("HOME", &workspace.home)
-            .env("USERPROFILE", &workspace.home)
-            .env("PATH", path)
-            .args([
-                "notice", "list", "--status", "all", "--limit", &limit, "--format", "ndjson",
-            ])
-            .output()
-            .expect("run federated max-limit notice list");
-        let fed_stdout = String::from_utf8(federated.stdout).expect("UTF-8 stdout");
-        let fed_stderr = String::from_utf8(federated.stderr).expect("UTF-8 stderr");
-        assert!(federated.status.success(), "{fed_stdout}\n{fed_stderr}");
-        assert_eq!(fed_stdout.lines().count(), NOTICE_LIST_MAX_LIMIT);
-        assert!(
-            fed_stderr.contains("not read: orbit-missing-host (hm_remote)"),
-            "{fed_stderr}"
+        // A degraded federated read reports truncation without a total.
+        let args = format!("--status all --limit {max} --format ndjson");
+        let (stdout, stderr) = list_notices_beside_unreadable_owner(&workspace, &args);
+        assert_eq!(stdout.lines().count(), max);
+        let truncated = format!("notices truncated (showing {max}, max {max})");
+        assert_has(
+            "degraded federated max limit",
+            &stderr,
+            &["not read: orbit-missing-host (hm_remote)", &truncated],
         );
-        assert!(
-            fed_stderr.contains(&format!(
-                "notices truncated (showing {NOTICE_LIST_MAX_LIMIT}, max {NOTICE_LIST_MAX_LIMIT})"
-            )),
-            "degraded federated max-limit must report truncation without total: {fed_stderr}"
-        );
-        assert!(
-            !fed_stderr.contains("--limit"),
-            "degraded federated max-limit must not suggest --limit: {fed_stderr}"
-        );
+        assert_lacks("degraded federated max limit", &stderr, &["--limit"]);
     }
 }
 
@@ -1868,105 +1527,70 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
 fn config_show_handles_dotted_crews_and_empty_policy_workspace_execution_warning() {
     let workspace = workspace();
 
-    workspace.run(
-        &[
-            "config",
-            "set",
-            "--global",
-            "execution.codex.approval_policy",
-            "never",
-        ],
-        "set global execution policy",
+    run(
+        &workspace,
+        "config set --global execution.codex.approval_policy never",
     );
 
     let ws_config = workspace.work.join(".orbit/config.toml");
+    let show = |case: &str, content: &str| {
+        std::fs::write(&ws_config, content).expect("write workspace config");
+        utf8(workspace.run(&["config", "show"], case).stdout)
+    };
+    let execution_heading = |text: &str| {
+        let heading = text.lines().find(|line| line.starts_with("Execution"));
+        heading.expect("Execution heading").to_string()
+    };
 
     // Empty / comment-only / table-only policy-setting workspace configs have no
     // Workspace-sourced effective entries yet still block global execution.* inheritance.
-    for (label, content) in [
+    for (case, content) in [
         ("empty", ""),
         ("comment-only", "# policy workspace file\n"),
         ("empty-execution-table", "[execution]\n"),
         ("review-skip-tags-table", "[workflow.review_skip_tags]\n"),
     ] {
-        std::fs::write(&ws_config, content).expect("write workspace config");
-        let shown = workspace.run(&["config", "show"], label);
-        let text = String::from_utf8(shown.stdout).expect("utf-8 config show");
+        let text = show(case, content);
         let banner = "⚠ security keys (execution.*) do not inherit from global once a \
                       workspace file exists";
-        assert!(
-            text.contains(banner),
-            "{label}: missing top-level banner:\n{text}"
-        );
-        let exec_heading = text
-            .lines()
-            .find(|line| line.starts_with("Execution"))
-            .expect("Execution heading");
-        assert!(
-            exec_heading.contains("⚠ workspace file present: global execution values are ignored"),
-            "{label}: missing Execution heading warning:\n{exec_heading}"
-        );
+        assert_has(case, &text, &[banner]);
+        let warning = "⚠ workspace file present: global execution values are ignored";
+        assert_has(case, &execution_heading(&text), &[warning]);
     }
 
     // A `[plugin_enablement]`-only workspace file is not a policy layer.
-    std::fs::write(&ws_config, "[plugin_enablement]\n").expect("write plugin_enablement only");
-    let non_policy = workspace.run(&["config", "show"], "plugin_enablement only");
-    let non_policy_text = String::from_utf8(non_policy.stdout).expect("utf-8 config show");
-    assert!(
-        !non_policy_text.contains("⚠ security keys (execution.*)"),
-        "plugin_enablement-only file should not show banner:\n{non_policy_text}"
-    );
-    let non_policy_exec = non_policy_text
-        .lines()
-        .find(|line| line.starts_with("Execution"))
-        .expect("Execution heading");
-    assert!(
-        !non_policy_exec.contains("⚠ workspace file present"),
-        "plugin_enablement-only file should not show Execution heading warning:\n{non_policy_exec}"
+    let case = "plugin_enablement only";
+    let text = show(case, "[plugin_enablement]\n");
+    assert_lacks(case, &text, &["⚠ security keys (execution.*)"]);
+    assert_lacks(
+        case,
+        &execution_heading(&text),
+        &["⚠ workspace file present"],
     );
 
     // Dotted crew names keep their full name and columns without colliding on
     // the prefix before `.`.
-    std::fs::write(
-        &ws_config,
-        concat!(
-            "[workflow]\n",
-            "default_crew = \"gpt-5.4\"\n\n",
-            "[crews.\"gpt-5.3\"]\n",
-            "provider = \"codex\"\n",
-            "model = \"gpt-5.3\"\n\n",
-            "[crews.\"gpt-5.4\"]\n",
-            "provider = \"claude\"\n",
-            "model = \"gpt-5.4\"\n",
-        ),
-    )
-    .expect("write dotted crews config");
-
-    let crews_shown = workspace.run(&["config", "show"], "dotted crews config show");
-    let crews_text = String::from_utf8(crews_shown.stdout).expect("utf-8 config show");
-    let line_53 = crews_text
-        .lines()
-        .find(|line| line.trim_start().starts_with("gpt-5.3 "))
-        .unwrap_or_else(|| panic!("missing gpt-5.3 crew row:\n{crews_text}"));
-    assert!(
-        line_53.contains("codex") && line_53.contains("gpt-5.3"),
-        "gpt-5.3 lost its fields: {line_53}"
+    let text = show(
+        "dotted crews",
+        "[workflow]\ndefault_crew = \"gpt-5.4\"\n\n\
+         [crews.\"gpt-5.3\"]\nprovider = \"codex\"\nmodel = \"gpt-5.3\"\n\n\
+         [crews.\"gpt-5.4\"]\nprovider = \"claude\"\nmodel = \"gpt-5.4\"\n",
     );
-    let line_54 = crews_text
-        .lines()
-        .find(|line| line.trim_start().starts_with("gpt-5.4 "))
-        .unwrap_or_else(|| panic!("missing gpt-5.4 crew row:\n{crews_text}"));
+    let row = |crew: &str| {
+        let prefix = format!("{crew} ");
+        text.lines()
+            .find(|line| line.trim_start().starts_with(&prefix))
+    };
+    for (crew, fields) in [
+        ("gpt-5.3", ["codex", "gpt-5.3"].as_slice()),
+        ("gpt-5.4", &["claude", "gpt-5.4", "workflow.default_crew"]),
+    ] {
+        let line = row(crew).unwrap_or_else(|| panic!("missing {crew} crew row:\n{text}"));
+        assert_has(crew, line, fields);
+    }
     assert!(
-        line_54.contains("claude")
-            && line_54.contains("gpt-5.4")
-            && line_54.contains("workflow.default_crew"),
-        "gpt-5.4 lost its fields or annotation: {line_54}"
-    );
-    assert!(
-        !crews_text
-            .lines()
-            .any(|line| line.trim_start().starts_with("gpt-5 ")),
-        "dotted crews must not collapse into gpt-5:\n{crews_text}"
+        row("gpt-5").is_none(),
+        "dotted crews must not collapse into gpt-5:\n{text}"
     );
 }
 
@@ -1987,70 +1611,30 @@ fn attention_human_and_plain_ref_covers_non_task_and_non_notice_identifiers() {
     let friction: Value = serde_json::from_slice(&friction_out.stdout).expect("friction JSON");
     let friction_id = friction["id"].as_str().expect("friction id");
 
-    let plain = workspace.run_as_operator(
-        &[
-            "attention",
-            "--kind",
-            "friction_untriaged",
-            "--format",
-            "plain",
-            "--header",
-        ],
-        "attention friction plain",
-    );
-    let plain_stdout = String::from_utf8(plain.stdout).expect("utf-8 stdout");
+    let attention = "attention --kind friction_untriaged";
+    let plain = operator(&workspace, &format!("{attention} --format plain --header"));
+    let plain_stdout = utf8(plain.stdout);
     let lines: Vec<&str> = plain_stdout.lines().collect();
     assert_eq!(lines.len(), 3, "{plain_stdout}");
-    let headers: Vec<&str> = lines[1].split('\t').collect();
-    let fields: Vec<&str> = lines[2].split('\t').collect();
-    let ref_idx = headers
-        .iter()
-        .position(|h| *h == "REF")
-        .expect("REF header");
-    assert_eq!(fields[ref_idx], friction_id, "{plain_stdout}");
+    let (headers, fields) = (tabbed(lines[1]), tabbed(lines[2]));
+    let column = headers.iter().position(|h| *h == "REF");
+    assert_eq!(
+        fields[column.expect("REF header")],
+        friction_id,
+        "{plain_stdout}"
+    );
 
-    let terminal = run_cli_on_terminal_at_width_as_operator(
-        &workspace,
-        &["attention", "--kind", "friction_untriaged"],
-        "120",
-    );
-    let term_stdout = String::from_utf8(terminal.stdout).expect("utf-8 terminal stdout");
-    assert!(
-        term_stdout.contains(&format!("({friction_id})")),
-        "terminal attention must render ({friction_id}):\n{term_stdout}"
-    );
+    let rendered = operator_terminal(&workspace, attention, "120");
+    let shown = format!("({friction_id})");
+    assert_has("terminal attention", &rendered, &[&shown]);
 
     // Also verify the full priority order across task_id, notice_id, friction_id,
     // run_id, claim_id, and routine through the attention output boundary.
-    let logs =
-        tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).expect("child logs");
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .args([
-            "--exact",
-            "table_rendering::render_attention_ref_priority_child",
-            "--nocapture",
-        ])
-        .env("ORBIT_ATTENTION_REF_CHILD", "1");
-    let output = orbit_common::test_env::run_child_test(
-        &mut command,
+    let output = run_child(
         "table_rendering::render_attention_ref_priority_child",
-        logs.path(),
+        ("ORBIT_ATTENTION_REF_CHILD", "1"),
     );
-    orbit_common::test_env::assert_child_test_passed(
-        "table_rendering::render_attention_ref_priority_child",
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
-    let child_stdout = String::from_utf8(output.stdout).expect("utf-8 child stdout");
-    let body = child_stdout
-        .split_once("BEGIN_ATTENTION_REF\n")
-        .expect("start marker")
-        .1
-        .split_once("END_ATTENTION_REF")
-        .expect("end marker")
-        .0;
+    let body = marked(&utf8(output.stdout), "ATTENTION_REF");
     let body_lines: Vec<&str> = body.lines().collect();
     assert_eq!(body_lines.len(), 8, "{body}");
     let refs: Vec<&str> = body_lines[2..]
@@ -2065,9 +1649,6 @@ fn attention_human_and_plain_ref_covers_non_task_and_non_notice_identifiers() {
 
 #[test]
 fn render_attention_ref_priority_child() {
-    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
-    use std::io::Write as _;
-
     if std::env::var_os("ORBIT_ATTENTION_REF_CHILD").is_none() {
         return;
     }
@@ -2080,7 +1661,7 @@ fn render_attention_ref_priority_child() {
     )
     .with_plain_header(true);
     let item = |refs: Value| {
-        serde_json::json!({
+        json!({
             "severity": "medium",
             "kind": "run_failed",
             "workspace": {"name": "ws"},
@@ -2090,15 +1671,15 @@ fn render_attention_ref_priority_child() {
             "next": {"command": ""}
         })
     };
-    let envelope = serde_json::json!({
+    let envelope = json!({
         "message": "6 items need attention",
         "items": [
-            item(serde_json::json!({"task_id": "ORB-1", "notice_id": "NTC-9", "run_id": "jrun-9"})),
-            item(serde_json::json!({"notice_id": "NTC-1", "friction_id": "FR-9"})),
-            item(serde_json::json!({"friction_id": "FR-1", "run_id": "jrun-9"})),
-            item(serde_json::json!({"run_id": "jrun-1", "claim_id": "CLM-9", "routine": "other"})),
-            item(serde_json::json!({"claim_id": "CLM-1", "routine": "other"})),
-            item(serde_json::json!({
+            item(json!({"task_id": "ORB-1", "notice_id": "NTC-9", "run_id": "jrun-9"})),
+            item(json!({"notice_id": "NTC-1", "friction_id": "FR-9"})),
+            item(json!({"friction_id": "FR-1", "run_id": "jrun-9"})),
+            item(json!({"run_id": "jrun-1", "claim_id": "CLM-9", "routine": "other"})),
+            item(json!({"claim_id": "CLM-1", "routine": "other"})),
+            item(json!({
                 "routine": "nightly-sweep", "run_id": null, "seat": "seat-name"
             })),
         ],
@@ -2108,7 +1689,7 @@ fn render_attention_ref_priority_child() {
     });
     let output = crate::output::attention::envelope_output(envelope).expect("envelope");
     writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
-    crate::output::common::render::emit(output, &sink).expect("emit");
+    render::emit(output, &sink, &mut || {}).expect("emit");
     writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");
 }
 
@@ -2117,100 +1698,75 @@ fn render_attention_ref_priority_child() {
 fn critical_priority_renders_with_error_styling_in_terminal_tables_and_show() {
     let workspace = workspace();
     let id = workspace.add_task("Critical priority styling check");
-    workspace.run(
-        &["task", "update", &id, "--priority", "critical", "--json"],
-        "set critical priority",
+    run(
+        &workspace,
+        &format!("task update {id} --priority critical --json"),
     );
-    workspace.run_as_operator(
-        &["task", "update", &id, "--approve", "--json"],
-        "approve task to backlog",
-    );
+    operator(&workspace, &format!("task update {id} --approve --json"));
 
-    let list_table = run_on_terminal(&workspace, &["task", "list", "--format", "table"]);
-    let list_stdout = String::from_utf8(list_table.stdout).expect("utf-8 list stdout");
-    assert!(
-        list_stdout.contains("\x1b[91mcritical"),
-        "task list must render critical priority with error styling:\n{list_stdout:?}"
-    );
-
-    let eligible_table = run_on_terminal(&workspace, &["task", "eligible", "--format", "table"]);
-    let eligible_stdout = String::from_utf8(eligible_table.stdout).expect("utf-8 eligible stdout");
-    assert!(
-        eligible_stdout.contains("\x1b[91mcritical"),
-        "task eligible must render critical priority with error styling:\n{eligible_stdout:?}"
-    );
-
-    let show_table = run_on_terminal(&workspace, &["task", "show", &id, "--format", "table"]);
-    let show_stdout = String::from_utf8(show_table.stdout).expect("utf-8 show stdout");
-    assert!(
-        show_stdout.contains("\x1b[31mcritical"),
-        "task show must render critical priority with error styling:\n{show_stdout:?}"
-    );
+    for (command, styled) in [
+        ("task list".to_string(), "\x1b[91mcritical"),
+        ("task eligible".to_string(), "\x1b[91mcritical"),
+        (format!("task show {id}"), "\x1b[31mcritical"),
+    ] {
+        let stdout = terminal(&workspace, &format!("{command} --format table"), "120").0;
+        assert_has(&command, &stdout, &[styled]);
+    }
 }
 
-fn render_overflow_fixture(case: &str) -> OverflowFixture {
-    use orbit_common::test_env;
+/// Re-run one child entrypoint of this binary with `env` selecting its case.
+fn run_child(test: &str, env: (&str, &str)) -> orbit_common::process::CapturedOutput {
     let logs = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("child logs");
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     command
-        .args([
-            "--exact",
-            "table_rendering::render_overflow_child",
-            "--nocapture",
-        ])
-        .env("ORBIT_TABLE_OVERFLOW_CASE", case);
-    let output = test_env::run_child_test(
-        &mut command,
+        .args(["--exact", test, "--nocapture"])
+        .env(env.0, env.1);
+    let output = test_env::run_child_test(&mut command, test, logs.path());
+    test_env::assert_child_test_passed(test, output.status, &output.stdout, &output.stderr);
+    output
+}
+
+/// The text a child wrote between its `BEGIN_<name>` and `END_<name>` lines.
+fn marked(stdout: &str, name: &str) -> String {
+    let (_, body) = stdout
+        .split_once(&format!("BEGIN_{name}\n"))
+        .expect("start marker");
+    let (body, _) = body.split_once(&format!("END_{name}")).expect("end marker");
+    body.to_string()
+}
+
+/// The fixture table's `(stdout, stderr)` as the named sink renders it.
+fn render_overflow_fixture(case: &str) -> (String, String) {
+    let output = run_child(
         "table_rendering::render_overflow_child",
-        logs.path(),
+        ("ORBIT_TABLE_OVERFLOW_CASE", case),
     );
-    test_env::assert_child_test_passed(
-        "table_rendering::render_overflow_child",
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
-    let stdout = String::from_utf8(output.stdout).expect("utf-8 child stdout");
-    let body = stdout
-        .split_once("BEGIN_TABLE\n")
-        .expect("start marker")
-        .1
-        .split_once("END_TABLE")
-        .expect("end marker")
-        .0
-        .to_string();
-    OverflowFixture {
-        stdout: body,
-        stderr: String::from_utf8(output.stderr).expect("utf-8 child stderr"),
-    }
+    (marked(&utf8(output.stdout), "TABLE"), utf8(output.stderr))
 }
 
 #[test]
 fn render_overflow_child() {
     use crate::output::payload::{Block, Payload};
-    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
     use crate::output::table::{Column, Table};
-    use std::io::Write as _;
     let Ok(case) = std::env::var("ORBIT_TABLE_OVERFLOW_CASE") else {
         return;
     };
     // History-shaped: every column fixed, so the fitter can neither shrink
     // nor drop its way to the sink width.
-    let mut history = Table::new(vec![
-        Column::new("RUN_ID").fixed(),
-        Column::new("JOB_ID").fixed(),
-        Column::new("TASK").fixed(),
-        Column::new("STARTED_AT").fixed(),
-        Column::new("FINISHED_AT").fixed(),
-        Column::new("DURATION").fixed(),
-    ]);
+    let columns = words("RUN_ID JOB_ID TASK STARTED_AT FINISHED_AT DURATION");
+    let mut history = Table::new(
+        columns
+            .iter()
+            .map(|name| Column::new(name).fixed())
+            .collect(),
+    );
     history.add_row(vec![
-        comfy_table::Cell::new("jrun-20261031-0843-c3"),
-        comfy_table::Cell::new("task_pr_pipeline"),
-        comfy_table::Cell::new("ORB-20463"),
-        comfy_table::Cell::new("2026-10-31T08:43:04Z"),
-        comfy_table::Cell::new("2026-10-31T08:44:46Z"),
-        comfy_table::Cell::new("1m 42s"),
+        "jrun-20261031-0843-c3",
+        "task_pr_pipeline",
+        "ORB-20463",
+        "2026-10-31T08:43:04Z",
+        "2026-10-31T08:44:46Z",
+        "1m 42s",
     ]);
     // Task-list-shaped: one flexible column that must be dropped at a narrow
     // width, so the existing "columns hidden" notice still fires by name.
@@ -2219,24 +1775,18 @@ fn render_overflow_child() {
         Column::new("TITLE"),
         Column::new("STATUS").fixed(),
     ]);
-    flexible.add_row(vec![
-        comfy_table::Cell::new("ORB-1"),
-        comfy_table::Cell::new("a title far longer than any narrow terminal line should ever hold"),
-        comfy_table::Cell::new("proposed"),
-    ]);
+    let title = "a title far longer than any narrow terminal line should ever hold";
+    flexible.add_row(vec!["ORB-1", title, "proposed"]);
     let mut optional = Table::new(vec![
         Column::new("ID").fixed(),
         Column::new("FIRST").fixed().optional(),
         Column::new("SECOND").fixed().optional(),
         Column::new("THIRD").fixed().optional(),
     ]);
-    optional.add_row(vec![
-        "required-identifier",
-        "first-value",
-        "second-value",
-        "third-value",
-    ]);
-    let doc = serde_json::json!([]);
+    optional.add_row(words(
+        "required-identifier first-value second-value third-value",
+    ));
+    let doc = json!([]);
     let (table, width, mode, is_tty) = match case.as_str() {
         case if case.starts_with("fixed-") => (history, &case[6..], FormatArg::Table, true),
         "wide-fixed" => (history, "120", FormatArg::Table, true),
@@ -2260,10 +1810,947 @@ fn render_overflow_child() {
         false,
     );
     writeln!(std::io::stdout(), "BEGIN_TABLE").expect("start marker");
-    crate::output::common::render::emit(
+    render::emit(
         Payload::blocks(doc, vec![Block::table(table)]).into(),
         &sink,
+        &mut || {},
     )
     .expect("emit");
     writeln!(std::io::stdout(), "END_TABLE").expect("end marker");
+}
+
+/// The scorecard fixture's `(stdout, stderr)` rendered through the production
+/// `agents scorecard` table builder at the requested mode or width.
+fn render_scorecard_fixture(case: &str) -> (String, String) {
+    let output = run_child(
+        "table_rendering::render_scorecard_child",
+        ("ORBIT_SCORECARD_CASE", case),
+    );
+    (
+        marked(&utf8(output.stdout), "SCORECARD"),
+        utf8(output.stderr),
+    )
+}
+
+fn scorecard_fixture_payload(role: &str) -> Value {
+    let term =
+        |key: &str, label: &str, weight: f64| json!({"key": key, "label": label, "weight": weight});
+    let counts = |keys: &[&str], values: &[u64]| -> Value {
+        Value::Object(
+            keys.iter()
+                .zip(values)
+                .map(|(key, value)| ((*key).to_string(), json!(value)))
+                .collect(),
+        )
+    };
+    let row = |rank: Option<u64>,
+               below: bool,
+               label: &str,
+               crews: &[&str],
+               units: u64,
+               score: f64,
+               interval: Option<(f64, f64)>,
+               counts: Value| {
+        json!({
+            "rank": rank,
+            "below_support": below,
+            "unjudged": false,
+            "label": label,
+            "crews": crews,
+            "units": units,
+            "score": score,
+            "interval": interval.map(|(p10, p90)| json!({"p10": p10, "p90": p90})),
+            "counts": counts,
+        })
+    };
+    let impl_keys = [
+        "landed",
+        "first_pass_accepts",
+        "review_rejects",
+        "reviewer_repairs",
+        "crew_caused_rework",
+        "escaped_regressions",
+    ];
+    let rev_keys = [
+        "findings_held",
+        "fixes_held",
+        "rejected_findings",
+        "false_rejects",
+        "failed_fixes",
+        "missed_regressions",
+        "incomplete_reviews",
+    ];
+    let pilot_keys = [
+        "f1_lift",
+        "tier_calibration",
+        "confirmed_warnings",
+        "dismissed_warnings",
+        "missed_scope_blocks",
+        "costly_misses",
+    ];
+    match role {
+        "implementers" => json!({
+            "role": "implementers",
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "tasks",
+            "fleet_average": 100.0,
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    109, 111.7, Some((104.5, 118.9)),
+                    counts(&impl_keys, &[108, 4, 2, 4, 3, 6]),
+                ),
+                row(
+                    Some(2), false, "claude-sonnet-5-6 @ high", &["sonnet", "sonnet@high"],
+                    129, 111.0, Some((108.1, 113.8)),
+                    counts(&impl_keys, &[127, 9, 1, 2, 1, 3]),
+                ),
+                row(
+                    Some(3), false, "claude-sonnet-5-5 @ high", &["sonnet", "sonnet@high"],
+                    635, 92.7, Some((89.7, 95.9)),
+                    counts(&impl_keys, &[600, 30, 12, 14, 9, 11]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-6 @ medium", &["opus", "opus@medium"],
+                    20, 108.0, Some((102.9, 113.0)),
+                    counts(&impl_keys, &[20, 3, 0, 1, 0, 0]),
+                ),
+                row(
+                    Some(5), false, "claude-opus-5-5 @ medium", &["opus", "opus@medium"],
+                    94, 60.1, Some((39.8, 78.7)),
+                    counts(&impl_keys, &[82, 2, 8, 6, 5, 7]),
+                ),
+                row(
+                    None, true, "claude-opus-5-6 @ high", &["opus", "opus@high"],
+                    8, 109.3, None,
+                    counts(&impl_keys, &[8, 2, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(6), false, "gemini-4-neon-high @ high", &["neon@high"],
+                    120, 108.5, Some((103.1, 113.5)),
+                    counts(&impl_keys, &[118, 8, 2, 3, 1, 2]),
+                ),
+                row(
+                    Some(7), false, "gemini-4-neon-high @ provider default", &["neon"],
+                    55, 104.9, Some((99.9, 109.2)),
+                    counts(&impl_keys, &[54, 4, 1, 1, 0, 1]),
+                ),
+            ],
+        }),
+        "reviewers" => json!({
+            "role": "reviewers",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "reviews",
+            "fleet_average": 140.0,
+            "terms": [
+                term("findings_held", "Findings that held", 3.0),
+                term("fixes_held", "Fixes that held", 2.0),
+                term("rejected_findings", "Rejected findings", -1.0),
+                term("false_rejects", "False rejects", -2.0),
+                term("failed_fixes", "Failed fixes", -2.0),
+                term("missed_regressions", "Missed regressions", -3.0),
+                term("incomplete_reviews", "Incomplete reviews", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "gpt-6.2-sol @ high", &["sol", "sol@high"],
+                    589, 266.1, Some((254.9, 277.9)),
+                    counts(&rev_keys, &[90, 40, 4, 1, 2, 5, 0]),
+                ),
+                row(
+                    Some(2), false, "claude-opus-5-6 @ high", &["opus@high"],
+                    42, 197.5, Some((176.7, 205.4)),
+                    counts(&rev_keys, &[18, 6, 1, 0, 0, 1, 0]),
+                ),
+                row(
+                    Some(3), false, "claude-opus-5-5 @ high", &["opus@high"],
+                    15, 197.1, Some((176.0, 204.0)),
+                    counts(&rev_keys, &[7, 2, 1, 0, 0, 0, 0]),
+                ),
+                row(
+                    Some(4), false, "claude-opus-5-5 @ medium", &["opus@medium"],
+                    35, 117.1, Some((102.1, 132.9)),
+                    counts(&rev_keys, &[11, 3, 2, 1, 0, 2, 0]),
+                ),
+                row(
+                    None, true, "gemini-4-neon-high @ provider default", &["neon"],
+                    1, 207.0, None,
+                    counts(&rev_keys, &[1, 0, 0, 0, 0, 0, 0]),
+                ),
+            ],
+        }),
+        "pilots" => json!({
+            "role": "pilots",
+            "window": "30d",
+            "min_support": 10,
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "unit": "assessments",
+            "fleet_average": 29.0,
+            "terms": [
+                term("f1_lift", "F1 lift", 1.0),
+                term("tier_calibration", "Tier calibration", 1.0),
+                term("confirmed_warnings", "Confirmed warnings", 2.0),
+                term("dismissed_warnings", "Dismissed warnings", -1.0),
+                term("missed_scope_blocks", "Missed scope blocks", -3.0),
+                term("costly_misses", "Costly misses", -4.0),
+            ],
+            "rows": [
+                row(
+                    Some(1), false, "claude-haiku-5-5 @ high", &["haiku@high"],
+                    1399, 34.4, Some((32.2, 37.0)),
+                    counts(&pilot_keys, &[30, 4, 12, 3, 1, 2]),
+                ),
+                row(
+                    Some(2), false, "gpt-6-luna @ high", &["luna@high"],
+                    1215, 33.4, Some((31.1, 35.8)),
+                    counts(&pilot_keys, &[28, 5, 10, 4, 0, 1]),
+                ),
+                row(
+                    Some(3), false, "muse-spark-1.3-contributor @ high", &["muse-spark@high"],
+                    1012, 19.5, Some((17.7, 21.3)),
+                    counts(&pilot_keys, &[18, 2, 8, 5, 2, 3]),
+                ),
+                row(
+                    None, true, "muse-spark-1.3-contributor @ xhigh", &["muse-spark@xhigh"],
+                    4, 30.1, None,
+                    counts(&pilot_keys, &[1, 0, 1, 1, 0, 0]),
+                ),
+            ],
+        }),
+        "by-type" => json!({
+            "role": "implementers",
+            "by_type": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "types": [{"name": "review"}, {"name": "refactor"}],
+            "cells": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 18,
+                    "raw": 109.1,
+                    "crew_mean": 108.0,
+                    "score": 108.4,
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "n": 24,
+                    "raw": 61.2,
+                    "crew_mean": 60.1,
+                    "score": 60.8,
+                },
+                {
+                    "crews": ["neon", "neon@default"],
+                    "label": "gemini-4-neon-high @ provider default",
+                    "tier": "hard",
+                    "type": "review",
+                    "n": 15,
+                    "raw": 105.0,
+                    "crew_mean": 104.9,
+                    "score": 104.9,
+                },
+            ],
+        }),
+        "per-task" => json!({
+            "role": "implementers",
+            "per_task": true,
+            "window": "30d",
+            "min_support": 10,
+            "execution": "managed",
+            "tasks_scanned": 500,
+            "computed_at": "2026-12-25T00:00:00Z",
+            "terms": [
+                term("landed", "Landed", 1.0),
+                term("first_pass_accepts", "First-pass accepts", 1.0),
+                term("review_rejects", "Review rejects", -2.0),
+                term("reviewer_repairs", "Reviewer repairs", -1.0),
+                term("crew_caused_rework", "Crew-caused rework", -3.0),
+                term("escaped_regressions", "Escaped regressions", -4.0),
+            ],
+            "tasks": [
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-6 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli", "ux-review"],
+                    "path_prefixes": ["crates/orbit-cli/src/command/agents"],
+                    "counts": counts(&impl_keys, &[1, 1, 0, 0, 0, 0]),
+                },
+                {
+                    "crews": ["opus", "opus@medium"],
+                    "label": "claude-opus-5-5 @ medium",
+                    "tier": "medium",
+                    "type": "refactor",
+                    "tags": ["cli"],
+                    "path_prefixes": ["crates/orbit-cli/src/output/common"],
+                    "counts": counts(&impl_keys, &[1, 0, 1, 0, 0, 0]),
+                },
+            ],
+        }),
+        other => panic!("unknown scorecard fixture role: {other}"),
+    }
+}
+
+#[test]
+fn render_scorecard_child() {
+    use crate::output::agent::scorecard_blocks;
+    use crate::output::payload::Payload;
+    let Ok(case) = std::env::var("ORBIT_SCORECARD_CASE") else {
+        return;
+    };
+    let (role, spec) = case.split_once(':').expect("role:spec");
+    let doc = scorecard_fixture_payload(role);
+    let blocks = scorecard_blocks(&doc);
+    let (width, mode, is_tty, plain_header) = match spec {
+        "plain" => ("0", FormatArg::Plain, false, false),
+        "plain-header" => ("0", FormatArg::Plain, false, true),
+        "json" => ("0", FormatArg::Json, false, false),
+        "ndjson" => ("0", FormatArg::Ndjson, false, false),
+        width => (width, FormatArg::Table, true, false),
+    };
+    let sink = OutputSink::resolve(
+        is_tty,
+        &SinkEnv {
+            columns: Some(width.into()),
+            no_color: Some("1".into()),
+            ..SinkEnv::default()
+        },
+        None,
+        Some(mode),
+        false,
+    )
+    .with_plain_header(plain_header);
+    writeln!(std::io::stdout(), "BEGIN_SCORECARD").expect("start marker");
+    render::emit(Payload::blocks(doc, blocks).into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_SCORECARD").expect("end marker");
+}
+
+/// Remove only valid ANSI SGR sequences (`ESC [ <digits/;>* m`) that Orbit's
+/// own terminal styling emits, leaving any non-SGR escape sequence or other
+/// control/formatting character exposed for assertion.
+#[cfg(unix)]
+fn strip_ansi_sgr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let mut lookahead = chars.clone();
+            lookahead.next(); // consume '['
+            let mut sgr = false;
+            for next in lookahead.by_ref() {
+                if next == 'm' {
+                    sgr = true;
+                    break;
+                }
+                if !(next.is_ascii_digit() || next == ';') {
+                    break;
+                }
+            }
+            if sgr {
+                chars = lookahead;
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[track_caller]
+fn assert_no_raw_terminal_controls(case: &str, text: &str, allow_tab: bool) {
+    for ch in text.chars() {
+        if ch == '\n' || (allow_tab && ch == '\t') {
+            continue;
+        }
+        assert!(
+            !orbit_types::plugin::is_unsafe_terminal_char(ch),
+            "{case}: raw terminal control character U+{:04X} in {text:?}",
+            ch as u32
+        );
+    }
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_terminal_output_escapes_stored_controls(case: &str, raw_stdout: &str) {
+    let normalized = raw_stdout.replace("\r\n", "\n");
+    let stripped = strip_ansi_sgr(&normalized);
+    assert_no_raw_terminal_controls(case, &stripped, false);
+}
+
+/// Stored ESC, C1 and bidirectional control characters must be visibly escaped
+/// across CLI list, search, friction and attention views in both terminal table
+/// and plain forms while preserving Orbit's own styling, intended line breaks,
+/// plain separator escaping and byte-exact `--json` output.
+#[test]
+fn human_cli_views_escape_terminal_controls_and_preserve_json() {
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const ESCAPED_PROBE: &str = r"probe \u{1b}[1A\u{1b}[2K forged \u{9b}2K\u{202e}rtl";
+    const MULTILINE_BODY: &str =
+        "first body line\nprobe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl\nlast body line";
+    const COMBINED_PLAIN_TITLE: &str =
+        "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    const ESCAPED_PLAIN_TITLE: &str =
+        r"probe plain\nsecond\tfield\\slash\r\u{1b}[2K\u{9b}2K\u{202e}rtl";
+
+    let workspace = workspace();
+
+    // 1. `orbit friction add`: default human output escapes stored controls
+    //    while keeping intended line breaks in the record and body.
+    let friction_add_out = workspace.run(
+        &[
+            "friction",
+            "add",
+            "--title",
+            CONTROL_PROBE,
+            "--body",
+            MULTILINE_BODY,
+            "--tag",
+            "other",
+            "--model",
+            "codex",
+        ],
+        "friction add with terminal controls",
+    );
+    let add_stdout = utf8(friction_add_out.stdout);
+    assert_no_raw_terminal_controls("friction add", &add_stdout, false);
+    assert_has(
+        "friction add",
+        &add_stdout,
+        &[
+            "ID: ",
+            "first body line\n",
+            ESCAPED_PROBE,
+            "\nlast body line",
+        ],
+    );
+    let friction_id = add_stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("ID: "))
+        .expect("friction ID in add output")
+        .trim()
+        .to_string();
+
+    // 2. `orbit friction show`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args) in [
+        (
+            "friction show plain",
+            vec!["friction", "show", &friction_id],
+        ),
+        (
+            "friction show table",
+            vec!["friction", "show", &friction_id, "--format", "table"],
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, false);
+        assert_has(
+            case,
+            &stdout,
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+    }
+    let friction_json = document(&workspace, &format!("friction show {friction_id} --json"));
+    assert_eq!(friction_json["title"], CONTROL_PROBE);
+    assert_eq!(friction_json["body"], MULTILINE_BODY);
+
+    // 3. `orbit friction list`: plain, `--format table`, PTY terminal and `--json`.
+    for (case, args, allow_tab) in [
+        ("friction list plain", words("friction list"), true),
+        (
+            "friction list explicit plain",
+            words("friction list --format plain"),
+            true,
+        ),
+        (
+            "friction list table",
+            words("friction list --format table"),
+            false,
+        ),
+    ] {
+        let stdout = utf8(workspace.run(&args, case).stdout);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&friction_id, ESCAPED_PROBE]);
+    }
+    let friction_list_json = document(&workspace, "friction list --json");
+    let listed_friction = friction_list_json
+        .as_array()
+        .expect("friction list array")
+        .iter()
+        .find(|record| record["id"] == friction_id)
+        .expect("seeded friction in list JSON");
+    assert_eq!(listed_friction["title"], CONTROL_PROBE);
+
+    // 4. `orbit task list`: plain (including reversible `\t`/`\n`/`\r`/`\\`
+    //    escaping combined with control escaping), `--format table`, PTY and `--json`.
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(CONTROL_PROBE),
+        workspace.task_seed(COMBINED_PLAIN_TITLE),
+    ]);
+    let probe_task_id = seeded[0]["id"].as_str().expect("probe task id").to_string();
+    run(
+        &workspace,
+        &format!("task update {probe_task_id} --priority high --json"),
+    );
+
+    let task_plain = stdout_of(&workspace, "task list");
+    assert_no_raw_terminal_controls("task list plain", &task_plain, true);
+    let plain_cells: Vec<&str> = task_plain.lines().flat_map(tabbed).collect();
+    assert!(
+        plain_cells.contains(&ESCAPED_PROBE),
+        "task list plain must carry exact escaped CONTROL_PROBE field without synthetic resets: {plain_cells:?}"
+    );
+    assert!(
+        plain_cells.contains(&ESCAPED_PLAIN_TITLE),
+        "task list plain must carry exact escaped COMBINED_PLAIN_TITLE field without double-escaping or synthetic resets: {plain_cells:?}"
+    );
+    let task_table = stdout_of(&workspace, "task list --format table");
+    assert_no_raw_terminal_controls("task list table", &task_table, false);
+    assert_has(
+        "task list table",
+        &task_table,
+        &[&probe_task_id, ESCAPED_PROBE],
+    );
+    assert_lacks("task list table", &task_table, &[r"\u{1b}[0m"]);
+
+    let task_list_json = document(&workspace, "task list --json");
+    let task_titles: Vec<&str> = task_list_json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect();
+    assert!(
+        task_titles.contains(&CONTROL_PROBE),
+        "task list --json must keep CONTROL_PROBE: {task_titles:?}"
+    );
+    assert!(
+        task_titles.contains(&COMBINED_PLAIN_TITLE),
+        "task list --json must keep COMBINED_PLAIN_TITLE: {task_titles:?}"
+    );
+
+    // 5. `orbit search probe`: plain, `--format table`, PTY and `--json`.
+    for (case, line, allow_tab) in [
+        ("search plain", "search probe", true),
+        ("search table", "search probe --format table", false),
+    ] {
+        let stdout = stdout_of(&workspace, line);
+        assert_no_raw_terminal_controls(case, &stdout, allow_tab);
+        assert_has(case, &stdout, &[&probe_task_id, ESCAPED_PROBE]);
+    }
+    let search_json = document(&workspace, "search probe --json");
+    let search_titles: Vec<&str> = search_json["results"]
+        .as_array()
+        .expect("search results array")
+        .iter()
+        .filter_map(|hit| {
+            hit.get("title")
+                .or_else(|| hit.get("summary"))
+                .and_then(Value::as_str)
+        })
+        .collect();
+    assert!(
+        search_titles.contains(&CONTROL_PROBE),
+        "search --json must keep CONTROL_PROBE: {search_titles:?}"
+    );
+
+    // 6. Real PTY terminal checks: Orbit's own styling survives while stored
+    //    ESC, C1 and bidi characters remain visibly escaped.
+    #[cfg(unix)]
+    {
+        let (friction_show_pty, _) =
+            terminal(&workspace, &format!("friction show {friction_id}"), "200");
+        assert_terminal_output_escapes_stored_controls("friction show PTY", &friction_show_pty);
+        assert_has(
+            "friction show PTY",
+            &friction_show_pty.replace("\r\n", "\n"),
+            &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
+        );
+
+        let (friction_list_pty, _) = terminal(&workspace, "friction list", "200");
+        assert_terminal_output_escapes_stored_controls("friction list PTY", &friction_list_pty);
+        assert_has(
+            "friction list PTY",
+            &friction_list_pty,
+            &["\x1b[2m", &friction_id, ESCAPED_PROBE],
+        );
+
+        let (task_list_pty, _) = terminal(&workspace, "task list --format table", "240");
+        assert_terminal_output_escapes_stored_controls("task list PTY", &task_list_pty);
+        assert_has(
+            "task list PTY",
+            &task_list_pty,
+            &[
+                "\x1b[2m",
+                "\x1b[93mproposed",
+                "\x1b[91mhigh",
+                &probe_task_id,
+                ESCAPED_PROBE,
+            ],
+        );
+        assert_lacks("task list PTY", &task_list_pty, &[r"\u{1b}[0m"]);
+
+        let (search_pty, _) = terminal(&workspace, "search probe", "240");
+        assert_terminal_output_escapes_stored_controls("search PTY", &search_pty);
+        assert_has(
+            "search PTY",
+            &search_pty,
+            &["\x1b[2m", &probe_task_id, ESCAPED_PROBE],
+        );
+
+        // Attention through the real CLI on a pilot warning containing CONTROL_PROBE.
+        let warning = json!({"text": CONTROL_PROBE, "holds_promotion": true});
+        let receipt = format!(
+            "operation_id={}\n{}",
+            "b".repeat(64),
+            json!({"assessment": {"utility_warnings": [warning]}})
+        );
+        orbit_command(&workspace)
+            .env("ORBIT_ACTOR", "task-pilot")
+            .args([
+                "task",
+                "update",
+                &probe_task_id,
+                "--comment",
+                &receipt,
+                "--json",
+            ])
+            .assert()
+            .success();
+
+        let attention = "attention --kind pilot_warning";
+        let attention_plain =
+            utf8(operator(&workspace, &format!("{attention} --format plain")).stdout);
+        assert_no_raw_terminal_controls("attention plain", &attention_plain, true);
+        assert_has("attention plain", &attention_plain, &[ESCAPED_PROBE]);
+
+        let attention_pty = operator_terminal(&workspace, attention, "240").replace("\r\n", "\n");
+        assert_terminal_output_escapes_stored_controls("attention PTY", &attention_pty);
+        assert_has(
+            "attention PTY",
+            &attention_pty,
+            &["\n  Reason: ", "\n  Next: ", ESCAPED_PROBE],
+        );
+
+        let attention_json: Value =
+            serde_json::from_slice(&operator(&workspace, &format!("{attention} --json")).stdout)
+                .expect("attention JSON");
+        assert!(
+            attention_json["items"][0]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains(CONTROL_PROBE)),
+            "attention --json must keep raw stored warning text: {attention_json}"
+        );
+    }
+
+    // 7. Attention rows across all stored fields (`host`, `workspace`, `reference`,
+    //    `reason`, `next_command`, `acknowledged`, `degraded`) in table and plain forms.
+    for (mode, allow_tab) in [("table", false), ("plain", true)] {
+        let output = run_child(
+            "table_rendering::render_attention_control_escape_child",
+            ("ORBIT_ATTENTION_ESCAPE_MODE", mode),
+        );
+        let body = marked(&utf8(output.stdout), "ATTENTION_ESCAPE");
+        assert_no_raw_terminal_controls(&format!("attention {mode}"), &body, allow_tab);
+        assert_has(&format!("attention {mode}"), &body, &[ESCAPED_PROBE]);
+        if mode == "table" {
+            assert_has(
+                "attention table line breaks",
+                &body,
+                &["\n  Reason: ", "\n  Next: "],
+            );
+        } else {
+            assert_has(
+                "attention plain separator escaping",
+                &body,
+                &[ESCAPED_PLAIN_TITLE],
+            );
+        }
+    }
+}
+
+/// Distinct stored titles whose escaped display strings match must not cause
+/// automatic terminal mode to suppress the `TITLE` column, while genuinely
+/// uniform columns remain suppressed and displayed values stay escaped.
+#[cfg(unix)]
+#[test]
+fn task_list_auto_terminal_keeps_title_when_only_escaped_values_match() {
+    const NEWLINE_TITLE: &str = "alpha\nbeta";
+    const LITERAL_ESCAPE_TITLE: &str = r"alpha\nbeta";
+    let workspace = workspace();
+    let seeded = workspace.seed_tasks(&[
+        workspace.task_seed(NEWLINE_TITLE),
+        workspace.task_seed(LITERAL_ESCAPE_TITLE),
+    ]);
+    let first_id = seeded[0]["id"].as_str().expect("first task id");
+    let second_id = seeded[1]["id"].as_str().expect("second task id");
+
+    let (raw_stdout, stderr) = terminal(&workspace, "task list", "240");
+    assert_terminal_output_escapes_stored_controls("task list auto PTY", &raw_stdout);
+    let plain = strip_ansi_sgr(&raw_stdout.replace("\r\n", "\n"));
+    let lines = plain.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3, "header plus two one-line rows: {plain:?}");
+
+    let headers = lines[0].split_whitespace().collect::<Vec<_>>();
+    assert_eq!(
+        headers,
+        vec!["ID", "TITLE"],
+        "distinct titles keep TITLE while uniform columns stay suppressed: {plain:?}"
+    );
+    assert_eq!(
+        plain.matches(LITERAL_ESCAPE_TITLE).count(),
+        2,
+        "both rows display the terminal-safe escaped title: {plain:?}"
+    );
+    assert_has("task list auto PTY rows", &plain, &[first_id, second_id]);
+    assert!(
+        !stderr.contains(SHORTENING_HINT),
+        "wide terminal does not shorten this table: {stderr:?}"
+    );
+
+    let json = document(&workspace, "task list --json");
+    let titles = json
+        .as_array()
+        .expect("task list array")
+        .iter()
+        .filter_map(|task| task["title"].as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        titles.contains(&NEWLINE_TITLE) && titles.contains(&LITERAL_ESCAPE_TITLE),
+        "JSON retains both distinct stored titles: {titles:?}"
+    );
+}
+
+#[test]
+fn render_attention_control_escape_child() {
+    let Ok(mode) = std::env::var("ORBIT_ATTENTION_ESCAPE_MODE") else {
+        return;
+    };
+    const CONTROL_PROBE: &str = "probe \x1b[1A\x1b[2K forged \u{009b}2K\u{202e}rtl";
+    const COMBINED_PLAIN: &str = "probe plain\nsecond\tfield\\slash\r\x1b[2K\u{009b}2K\u{202e}rtl";
+    let format = match mode.as_str() {
+        "table" => FormatArg::Table,
+        "plain" => FormatArg::Plain,
+        other => panic!("unknown attention escape mode: {other}"),
+    };
+    let sink = OutputSink::resolve(false, &SinkEnv::default(), None, Some(format), false);
+    let envelope = json!({
+        "message": format!("1 item needs attention: {CONTROL_PROBE}"),
+        "hosts": [{"name": CONTROL_PROBE}],
+        "items": [{
+            "severity": "high",
+            "kind": "friction_untriaged",
+            "host": {"name": CONTROL_PROBE},
+            "workspace": {"name": CONTROL_PROBE},
+            "refs": {"friction_id": CONTROL_PROBE},
+            "age_seconds": 3600,
+            "reason": COMBINED_PLAIN,
+            "next": {"command": CONTROL_PROBE}
+        }],
+        "acknowledged": [{"name": CONTROL_PROBE, "reason": CONTROL_PROBE}],
+        "degraded": [{"scope": "ws", "kind": "source", "message": CONTROL_PROBE}],
+        "counts": {"returned": 1},
+        "cursor": {"next": "atc1.x"}
+    });
+    let output = attention::envelope_output(envelope).expect("envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_ESCAPE").expect("start marker");
+    render::emit(output, &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_ESCAPE").expect("end marker");
+}
+
+/// A value inside Orbit's own styling is escaped like any other text of a
+/// detail view; only the codes Orbit adds reach the terminal.
+#[test]
+fn styled_values_escape_terminal_controls() {
+    for color in ["on", "off"] {
+        let output = run_child(
+            "table_rendering::render_styled_control_escape_child",
+            ("ORBIT_STYLED_ESCAPE_COLOR", color),
+        );
+        let body = marked(&utf8(output.stdout), "STYLED_ESCAPE");
+        let plain = strip_ansi_sgr(&body);
+        assert_no_raw_terminal_controls(&format!("styled color {color}"), &plain, false);
+        assert!(!body.contains("\x1b[31m"), "color {color}: {body:?}");
+        let shown = plain.matches(r"\u{1b}[31mforged \u{9b}\u{202e}").count();
+        assert_eq!(shown, 3, "color {color}: {body:?}");
+        assert_eq!(body.contains("\x1b[1m"), color == "on", "{body:?}");
+        assert_eq!(body.contains('\x1b'), color == "on", "{body:?}");
+    }
+}
+
+#[test]
+fn render_styled_control_escape_child() {
+    use crate::output::payload::{Block, Payload};
+
+    let Ok(color_mode) = std::env::var("ORBIT_STYLED_ESCAPE_COLOR") else {
+        return;
+    };
+    const PROBE: &str = "\x1b[31mforged \u{009b}\u{202e}";
+    colored::control::set_override(color_mode == "on");
+    let text = format!(
+        "Title: {}\nUpdated: {}\nStatus: {}\n",
+        color::bold(PROBE),
+        color::dimmed(PROBE),
+        color::text(PROBE, color::Domain::TaskStatus),
+    );
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Table),
+        false,
+    );
+    let payload = Payload::blocks(json!({}), vec![Block::prose(text)]);
+    writeln!(std::io::stdout(), "BEGIN_STYLED_ESCAPE").expect("start marker");
+    render::emit(payload.into(), &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_STYLED_ESCAPE").expect("end marker");
+}
+
+/// Detail views print no raw terminal control or formatting character from
+/// stored text. Line breaks, tabs and Orbit's own styling stay, and `--json`
+/// gives the stored text back.
+#[cfg(unix)]
+#[test]
+fn detail_views_escape_terminal_controls_and_preserve_json() {
+    const PROBE: &str = "probe \x1b[1A\x1b[2K \x1b[31mforged \u{009b}2K\u{202e}rtl\u{200b}";
+    const ESCAPED: &str = r"probe \u{1b}[1A\u{1b}[2K \u{1b}[31mforged \u{9b}2K\u{202e}rtl\u{200b}";
+    const BODY: &str = "first line\r\n\tindented \x1b[2K\u{009b}\u{202e}\nlast line";
+    const ESCAPED_BODY_LINE: &str = "\tindented \\u{1b}[2K\\u{9b}\\u{202e}\n";
+
+    let workspace = workspace();
+    init_machine(&workspace, "box");
+
+    let task = workspace.add_task(PROBE);
+    workspace.run(
+        &[
+            "task",
+            "update",
+            &task,
+            "--description",
+            BODY,
+            "--comment",
+            PROBE,
+            "--json",
+        ],
+        "seed task text",
+    );
+
+    post_notice_as_operator(&workspace, "info", "Probe");
+    let notices = document(&workspace, "notice list --json");
+    let notice = notices["notices"][0]["id"]
+        .as_str()
+        .expect("notice id")
+        .to_string();
+
+    let auto_tasks = workspace.work.join(".orbit/auto_tasks");
+    std::fs::create_dir_all(&auto_tasks).expect("auto-task directory");
+    let yaml_probe = r#""probe \e[1A\e[2K \e[31mforged \x9b2K\u202Ertl\u200B""#;
+    std::fs::write(
+        auto_tasks.join("probe.yaml"),
+        format!(
+            "schemaVersion: 1\nname: probe\ndescription: {yaml_probe}\nenabled: false\n\
+             schedule:\n  every_minutes: 60\ntemplate:\n  title: {yaml_probe}\n  \
+             description: body\n  task_type: chore\n"
+        ),
+    )
+    .expect("auto-task definition");
+
+    let resident = workspace.add_task_with_tags(PROBE, &["resident"]);
+    let resident = resident["id"].as_str().expect("resident id").to_string();
+
+    let config =
+        std::fs::read(workspace.work.join(".orbit/config.yaml")).expect("workspace config");
+    let config: Value = serde_yaml::from_slice(&config).expect("workspace config YAML");
+    let workspace_id = config["workspace_id"].as_str().expect("workspace id");
+    let database =
+        rusqlite::Connection::open(workspace.home.join(".orbit/orbit.db")).expect("host database");
+    database
+        .execute(
+            "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, \
+             created_at, input_json) VALUES ('jrun-probe', ?1, 'task_ship', 1, 'success', \
+             '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?2)",
+            rusqlite::params![workspace_id, json!({ "task_id": task }).to_string()],
+        )
+        .expect("seed run");
+    // Posting refuses control characters, so the stored record is rewritten.
+    database
+        .execute(
+            "UPDATE notices SET record_json = json_set(record_json, '$.title', ?1, \
+             '$.body', ?2, '$.evidence', json_array(json_object('type', 'run', 'value', ?1))) \
+             WHERE id = ?3",
+            rusqlite::params![PROBE, BODY, notice],
+        )
+        .expect("seed notice text");
+    let audit = document(&workspace, "audit list --json")[0]["id"]
+        .as_i64()
+        .expect("audit row id");
+    database
+        .execute(
+            "UPDATE audit_events SET command = ?1, target_type = 'task', target_id = ?1, \
+             self_reported_actor = ?1 WHERE id = ?2",
+            rusqlite::params![PROBE, audit],
+        )
+        .expect("seed audit text");
+
+    for line in [
+        format!("task show {task}"),
+        format!("notice show {notice}"),
+        "auto-task show probe".to_string(),
+        "auto-task mint probe".to_string(),
+        format!("resident show {resident}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+        format!("audit show {audit}"),
+    ] {
+        let stdout = utf8(operator(&workspace, &line).stdout);
+        assert_no_raw_terminal_controls(&line, &stdout, true);
+        assert_has(&line, &stdout, &[ESCAPED]);
+    }
+
+    for line in [format!("task show {task}"), format!("notice show {notice}")] {
+        let stdout = stdout_of(&workspace, &line);
+        assert_has(
+            &line,
+            &stdout,
+            &["first line\n", ESCAPED_BODY_LINE, "last line"],
+        );
+    }
+
+    for line in [
+        format!("task show {task}"),
+        "run show jrun-probe --no-reconcile".to_string(),
+    ] {
+        let raw = terminal(&workspace, &line, "400").0.replace("\r\n", "\n");
+        assert_has(&line, &raw, &["\x1b[1m"]);
+        assert_no_raw_terminal_controls(&line, &strip_ansi_sgr(&raw), true);
+        assert_has(&line, &strip_ansi_sgr(&raw), &[ESCAPED]);
+    }
+
+    let shown = document(&workspace, &format!("task show {task} --json"));
+    assert_eq!(shown["title"], PROBE);
+    assert_eq!(shown["description"], BODY);
 }

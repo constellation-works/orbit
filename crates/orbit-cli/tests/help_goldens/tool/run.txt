@@ -3,42 +3,18 @@ Execute a tool
 Usage: orbit tool run [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Tool name
+  <NAME>  Tool name
 
 Options:
-      --input <INPUT>
-          JSON input for the tool (use --input-file to avoid shell escaping issues with rich content)
-
-      --input-file <INPUT_FILE>
-          Path to a JSON file to use as input (bypasses shell escaping; preferred for markdown or multi-line content)
-
-      --agent <AGENT>
-          Deprecated explicit agent family for provenance attribution (prefer --model)
-
-      --model <MODEL>
-          Exact agent model for provenance attribution (overrides ORBIT_AGENT_MODEL)
-
-      --dry-run
-          Check tool admission and required parameters without executing
-
-      --fields <FIELDS>
-          Comma-separated top-level fields to keep from object output
-          
-          Select fields from tool output. See the installed Orbit skill reference `cli-flag-details.md` for details.
-
-      --full
-          Return the tool's full unfiltered JSON output
-          
-          This still expands compact list and artifact.put output. Task writes still omit `comments` and `history`; request them with `--input '{"fields":["comments","history"]}'`.
-
-      --host <HOST>
-          Host that the workspace selector names, by host name or `machine_id`
-          
-          The selector is the input's `workspace` field, or the global `--workspace` when the input has none. Use a registered host name or `machine_id` (see `orbit host list`). Orbit reads that host's live workspace list and delivers the call to the selector it lists.
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --input <INPUT>  JSON input for the tool; prefer --input-file for rich content
+      --input-file <INPUT_FILE>  JSON file to use as input; best for markdown or multi-line text
+      --agent <AGENT>  Deprecated explicit agent family for provenance attribution (prefer --model)
+      --model <MODEL>  Exact agent model for provenance attribution (overrides ORBIT_AGENT_MODEL)
+      --dry-run        Check tool admission and required parameters without executing
+      --fields <FIELDS>  Comma-separated top-level fields to keep from object output
+      --full           Return the tool's full unfiltered JSON output
+      --host <HOST>    Host that the workspace selector names, by host name or `machine_id`
+  -h, --help           Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

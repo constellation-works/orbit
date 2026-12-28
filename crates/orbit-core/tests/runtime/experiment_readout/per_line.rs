@@ -17,20 +17,7 @@ use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
 use std::path::Path;
 
-fn open_runtime() -> (tempfile::TempDir, Run) {
-    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let workspace = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(
-        workspace.join("config.toml"),
-        "[experiments]\nenabled = true\n",
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
-    (root, runtime)
-}
+use super::open_runtime;
 
 fn actor() -> ExperimentActor {
     ExperimentActor {

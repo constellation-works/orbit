@@ -19,11 +19,11 @@ does not authorize an operator action; follow the user's instructions.
     complexity (`no-diff-needed` is treated as its alias for `task_pilot`
     routine exclusion only), and an `--approve-proposed` drain can still pilot
     and approve it via child runs unless it carries `no-pilot` (held as
-    `no_pilot`), `no-auto-approve`, or `no-drain`.
+    `no_pilot`), `no-auto-approve`, `no-drain`, or a `workflow.approval_hold_tags` tag.
 
   - An open plugin decision (`decision_pending`), assignment to a human crew
-    (`human_crew`), and the `no-auto-approve`/`no-drain` opt-outs are
-    independent holds and still apply.
+    (`human_crew`), the `no-auto-approve`/`no-drain` opt-outs, and a tag listed
+    in `workflow.approval_hold_tags` are independent holds and still apply.
 
   - A stale assessment whose certified description/criteria or other material drifted is reselected for a fresh pilot like a new proposal when no live execution claim holds it; a holding warning keeps the task proposed and unselected. A task another pilot is assessing is held as
     `pilot_running` until it finishes. A new explicit request still starts one
@@ -41,11 +41,13 @@ does not authorize an operator action; follow the user's instructions.
   naming the drain run, and the pass that sees the pilot finish admits it. A
   pilot still running at window close holds the drain open until it finishes;
   what it then approves waits in backlog for the next drain.
-- `no-auto-approve` blocks every automatic promotion authority (this drain or
-  the CI sweep). `no-drain` on a proposed task opts out of this drain's
-  approval only: not piloted, it stays `proposed`, held with reason
-  `no-drain`. Use `no-auto-approve` to stop all automatic approval, `no-drain`
-  to keep work out of drains.
+- `no-auto-approve` and `no-drain` each block every automatic promotion
+  authority (this drain and the CI sweep). This drain does not pilot either:
+  the task stays `proposed`, held with the tag's name as reason. Use
+  `no-auto-approve` to stop only automatic approval, `no-drain` to also keep
+  work out of drains.
+- A tag listed in `workflow.approval_hold_tags` (default `security` and
+  `security-review`) holds the same way, as `approval_hold_tag` unless another hold is reported first (such as `decision_pending`, `human_crew` or `no-drain`). A person's approval moves the task to `backlog` and releases it; keep the tag.
 - An untagged task whose current pilot assessment is `verified_no_diff` is
   held as `pilot_verified_no_diff` with the pilot's evidence and cited
   commits. If Orbit automation filed it (`ci-failure-sweep`,

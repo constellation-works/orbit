@@ -13,11 +13,15 @@
 //! color renders the same bytes a file redirect would.
 
 use comfy_table::{
-    Attribute, Cell, CellAlignment, ColumnConstraint, ContentArrangement, Row, Table as Grid,
-    Width, presets,
+    Attribute, Cell as GridCell, CellAlignment, ColumnConstraint, ContentArrangement, Row,
+    Table as Grid, Width, presets,
 };
+use orbit_types::plugin::escape_terminal_control;
+use std::borrow::Cow;
 use std::io::Write;
 
+use crate::output::common::color::Role;
+use crate::output::common::render;
 use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Spaces between two rendered columns.
@@ -88,11 +92,6 @@ impl Column {
     }
 
     /// Allow this column to be hidden under terminal width pressure.
-    #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "Used by output integration tests, but compiled by binary unit tests too"
-    )]
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.optional = true;
@@ -144,6 +143,46 @@ impl Column {
     }
 }
 
+/// One buffered cell of a [`Table`]: raw stored text plus a semantic [`Role`].
+///
+/// Stored text stays unparsed until render time so `comfy_table`'s
+/// `custom_styling` pass never interprets raw ESC sequences inside cell values
+/// or injects synthetic ANSI resets.
+#[derive(Clone, Debug)]
+pub struct Cell {
+    content: String,
+    role: Role,
+}
+
+impl Cell {
+    /// Create an unstyled table cell from its raw text value.
+    pub fn new(content: impl ToString) -> Self {
+        Self {
+            content: content.to_string(),
+            role: Role::Neutral,
+        }
+    }
+
+    /// Create a role-styled table cell from its raw text value.
+    pub(crate) fn with_role(content: impl ToString, role: Role) -> Self {
+        Self {
+            content: content.to_string(),
+            role,
+        }
+    }
+
+    /// Raw text stored in this cell before escaping or truncation.
+    pub(crate) fn content(&self) -> &str {
+        &self.content
+    }
+}
+
+impl<T: ToString> From<T> for Cell {
+    fn from(content: T) -> Self {
+        Self::new(content)
+    }
+}
+
 /// A list view under construction. Rows are buffered so that column widths and
 /// uniform-column suppression can be computed from the whole result set.
 pub struct Table {
@@ -189,7 +228,9 @@ impl Table {
     /// machine-readable paths.
     #[must_use]
     pub fn trailing_notice(mut self, notice: impl Into<String>) -> Self {
-        self.trailing_notices.push(notice.into());
+        let notice = notice.into();
+        self.trailing_notices
+            .push(render::escape_multiline_control(&notice).into_owned());
         self
     }
 
@@ -219,7 +260,10 @@ impl Table {
     /// payload rather than emitting one itself.
     pub(crate) fn emit(&self, sink: &OutputSink) -> bool {
         if self.rows.is_empty() {
-            eprintln!("{}", sink.wrap_prose(&self.empty_message));
+            eprintln!(
+                "{}",
+                sink.wrap_prose(&render::escape_multiline_control(&self.empty_message))
+            );
             for notice in &self.trailing_notices {
                 eprintln!("{}", sink.wrap_prose(notice));
             }
@@ -272,7 +316,7 @@ impl Table {
         let rows = self.rows.iter().map(|row| {
             visible
                 .iter()
-                .map(|index| escape_plain(&cell_at(row, *index).content()))
+                .map(|index| escape_plain(row.get(*index).map_or("", Cell::content)))
                 .collect::<Vec<_>>()
                 .join("\t")
         });
@@ -314,12 +358,13 @@ impl Table {
             grid.force_no_tty();
         }
         grid.set_header(layout.iter().map(|(index, _)| {
-            Cell::new(&self.columns[*index].header).add_attribute(Attribute::Dim)
+            GridCell::new(escape_terminal_control(&self.columns[*index].header))
+                .add_attribute(Attribute::Dim)
         }));
         for row in &self.rows {
             let cells = layout
                 .iter()
-                .map(|(index, width)| self.cell(row, *index, *width))
+                .map(|(index, width)| grid_cell(&self.columns[*index], row, *index, *width))
                 .collect::<Vec<_>>();
             let mut single_line = Row::from(cells);
             single_line.max_height(1);
@@ -381,10 +426,6 @@ impl Table {
                     .iter()
                     .position(|visible| visible == index)
                     .is_some_and(|position| natural[position] > *width)
-                    || self
-                        .rows
-                        .iter()
-                        .any(|row| cell_at(row, *index).content().contains('\n'))
             });
         Rendered {
             body,
@@ -417,7 +458,7 @@ impl Table {
         let mut values = self
             .rows
             .iter()
-            .map(|row| row.get(index).map(Cell::content).unwrap_or_default());
+            .map(|row| row.get(index).map_or("", Cell::content));
         let Some(first) = values.next() else {
             return false;
         };
@@ -433,13 +474,16 @@ impl Table {
         probe.set_header(
             visible
                 .iter()
-                .map(|index| Cell::new(&self.columns[*index].header)),
+                .map(|index| GridCell::new(escape_terminal_control(&self.columns[*index].header))),
         );
         for row in &self.rows {
             probe.add_row(
                 visible
                     .iter()
-                    .map(|index| cell_at(row, *index))
+                    .map(|index| {
+                        let content = row.get(*index).map_or("", Cell::content);
+                        GridCell::new(escape_terminal_control(content))
+                    })
                     .collect::<Vec<_>>(),
             );
         }
@@ -490,7 +534,7 @@ impl Table {
                 break;
             };
             let (index, _) = layout.remove(position);
-            dropped.push(self.columns[index].header.clone());
+            dropped.push(escape_terminal_control(&self.columns[index].header).into_owned());
         }
 
         while total_width(&layout) > limit {
@@ -501,33 +545,10 @@ impl Table {
                 break;
             };
             let (index, _) = layout.remove(position);
-            dropped.push(self.columns[index].header.clone());
+            dropped.push(escape_terminal_control(&self.columns[index].header).into_owned());
         }
 
         (layout, dropped)
-    }
-
-    /// The cell as the grid should receive it. Tail truncation is left to
-    /// `comfy-table`, which is width-accurate and preserves the cell's styling;
-    /// middle and pair truncation have to be applied here because the library
-    /// has no such modes.
-    fn cell(&self, row: &[Cell], index: usize, width: usize) -> Cell {
-        let cell = cell_at(row, index);
-        let cell = if self.columns[index].neutral_when_filtered {
-            Cell::new(cell.content())
-        } else {
-            cell
-        };
-        let truncator = match self.columns[index].overflow {
-            Overflow::Tail => return cell,
-            Overflow::Middle => truncate_middle,
-            Overflow::PathPair => truncate_path_pair,
-        };
-        let content = cell.content();
-        if content.chars().count() <= width {
-            return cell;
-        }
-        Cell::new(truncator(&content, width))
     }
 }
 
@@ -546,17 +567,55 @@ pub fn build_table(headers: &[&str]) -> Table {
     Table::new(headers.iter().map(|header| Column::new(header)).collect())
 }
 
-fn cell_at(row: &[Cell], index: usize) -> Cell {
-    row.get(index).cloned().unwrap_or_else(|| Cell::new(""))
+/// Build the cell as the grid should receive it. Tail truncation is left to
+/// `comfy-table`, which is width-accurate and preserves the cell's styling;
+/// middle and pair truncation have to be applied here because the library has
+/// no such modes.
+fn grid_cell(column: &Column, row: &[Cell], index: usize, width: usize) -> GridCell {
+    let raw = row.get(index);
+    let content = raw.map_or("", Cell::content);
+    let escaped = escape_terminal_control(content);
+    let role = if column.neutral_when_filtered {
+        Role::Neutral
+    } else {
+        raw.map_or(Role::Neutral, |cell| cell.role)
+    };
+    let text = match column.overflow {
+        Overflow::Tail => escaped,
+        Overflow::Middle if escaped.chars().count() > width => {
+            Cow::Owned(truncate_middle(&escaped, width))
+        }
+        Overflow::PathPair if escaped.chars().count() > width => {
+            Cow::Owned(truncate_path_pair(&escaped, width))
+        }
+        Overflow::Middle | Overflow::PathPair => escaped,
+    };
+    styled_grid_cell(text.as_ref(), role)
+}
+
+fn styled_grid_cell(text: &str, role: Role) -> GridCell {
+    let cell = GridCell::new(text);
+    let cell = match role.table_color() {
+        Some(color) => cell.fg(color),
+        None => cell,
+    };
+    if role.is_dim() {
+        cell.add_attribute(Attribute::Dim)
+    } else {
+        cell
+    }
 }
 
 /// Encode a plain-form field so it cannot contain the form's field or record
-/// separator: backslash, tab, line feed, and carriage return become `\\`,
-/// `\t`, `\n`, and `\r`. Escaping the backslash keeps the encoding reversible;
-/// a value with none of the four is returned unchanged.
+/// separator or raw terminal control/formatting characters: backslash, tab,
+/// line feed, and carriage return become `\\`, `\t`, `\n`, and `\r`, and any
+/// remaining terminal control or bidirectional formatting characters are
+/// escaped with [`orbit_types::plugin::escape_terminal_control`]. Escaping the
+/// backslash first keeps the separator encoding reversible without
+/// double-escaping control-escape backslashes.
 pub(crate) fn escape_plain(value: &str) -> String {
     if !value.contains(['\\', '\t', '\n', '\r']) {
-        return value.to_string();
+        return escape_terminal_control(value).into_owned();
     }
     let mut escaped = String::with_capacity(value.len() + 2);
     for character in value.chars() {
@@ -568,7 +627,10 @@ pub(crate) fn escape_plain(value: &str) -> String {
             other => escaped.push(other),
         }
     }
-    escaped
+    match escape_terminal_control(&escaped) {
+        Cow::Borrowed(_) => escaped,
+        Cow::Owned(safe) => safe,
+    }
 }
 
 fn total_width(layout: &[(usize, usize)]) -> usize {

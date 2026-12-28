@@ -1,6 +1,19 @@
 # Operator attention: host, fleet and provider kinds
 
-The attention kinds for hosts, fleet notices, residents, routines, the standing-drain keeper and provider limits. Review waits, red CI, friction and runtime kinds are in [attention-kinds.md](attention-kinds.md).
+The attention kinds for hosts, fleet notices, residents, routines, the standing-drain keeper and provider limits, and runs stalled on memory. Review waits, friction and runtime kinds are in [attention-kinds.md](attention-kinds.md); red CI is in [attention-kinds-ci.md](attention-kinds-ci.md).
+
+Contents:
+
+- [Host health](#host-health)
+- [Fleet notices](#fleet-notices)
+- [Stalled residents](#stalled-residents)
+- [Tripped routines](#tripped-routines)
+- [Standing-drain keeper](#standing-drain-keeper)
+- [Held ready tasks](#held-ready-tasks)
+- [Parked locks](#parked-locks)
+- [Provider-limit waits](#provider-limit-waits)
+- [Stale owner base](#stale-owner-base)
+- [Memory stalls](#memory-stalls)
 
 ## Host health
 
@@ -48,7 +61,9 @@ Both are default-selected; `next` suggests starting a drain by hand (`orbit run 
 
 With a hold recorded the item is low and stays low however old it is; `reason` is the hold's reason and release condition. With the tag alone it is medium, high after 24 hours, and `reason` is `tagged no-drain with no hold recorded`. `detail` carries `task_hold` (the record, or `null`) and `ready_since`, the latest of the move to `backlog`, the last dependency finishing, `not_before` and the hold's `set_at`.
 
-`next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
+`next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `hold.reason` and `hold.until` (fields of the `hold` object).
+
+Reading the card only derives the suggested action; it does not write either value. If the operator confirms the record-hold action, Attention requires both operator-provided values, adds them to the nested `hold` input and invokes `orbit.task.update` to record the hold. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
 
 ## Parked locks
 
@@ -97,4 +112,16 @@ For a pool-drawn crew, `next` is `orbit.task.update` with `crew: ""`, which draw
 
 ## Stale owner base
 
-`delivery_stale_base` reports held deliveries when the owner base diverges from origin or a behind checkout has tracked changes. Inspect the owner-only commits and preserve them and any tracked work before reconciling the base and retrying. The item uses local remote-tracking refs and clears when setup admits again.
+`delivery_stale_base` reports held deliveries when the owner base diverges from origin or a behind checkout has tracked changes. Inspect the owner-only commits and preserve them and any tracked work before reconciling the base and retrying. The item uses local remote-tracking refs and clears when the observed base is admissible or a later delivery on the same host and base succeeds.
+
+A later delivery that is still running, or that fails or is held after its setup, does not clear it, because only a successful delivery records the admitted setup.
+
+## Memory stalls
+
+`run_stuck` also reports a run stalled on its own memory limit, however young, with `detail.cause` `memory_pressure` (the others are `dead_owner`, which wins over it, and `wall_clock_bound`). The kernel throttles a worker scope above its `MemoryHigh` instead of killing it, so the run is alive but does almost nothing except wait for memory. The reason names the run, the host and the minutes; `since` is when the stall began.
+
+- It is raised after 10 minutes with every reading of the scope's `memory.pressure` `full avg300` at 80 or more, and clears below 50, when the run finishes, or when no reading confirms it for 15 minutes. High memory use without that pressure, or a short spike, raises nothing. A host without the reading (macOS, a worker with no scope, a kernel without pressure stall information) reports nothing.
+- It appears on the workspace owner for a claimed run on another host too: that host's clock sweep reports the run to the owner about every 5 minutes, so a host with no enabled sweep clock, or an older Orbit on either side, reports nothing there. `host` is the machine running it, `detail.reported_at` the time of the last report, and `next` inspects it there. Severity is high, as for any held claim.
+- Attention only reports it. Inspect the run, then decide: cancel it, or raise [`machine.worker_memory_high`](../../orbit-setup/references/operational-logs-containment.md#worker-resource-containment) for later runs.
+
+The same reports keep a live run's claim from being recovered by mistake: an expired reservation does not mean the run is dead. `claim_stale` sets `detail.run_alive` when the bound run is known to be alive (probed on this host, or reported by its own host within 15 minutes), and then `next` inspects the run instead of recovering the claim.

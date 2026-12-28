@@ -330,7 +330,9 @@ fn review_only_auto_fix_recovery_requires_this_runs_admitted_conflict_repair() {
             assert_eq!(checkpoints[0].2["head_sha_before"], candidate);
             assert_eq!(checkpoints[0].2["remote_sha_before"], candidate);
             assert_eq!(
-                orbit_types::workflow::pr_auto_fix_attempts(&host.history("T-REBASE"), "42").len(),
+                orbit_types::workflow::pr_auto_fix_attempts(&host.history("T-REBASE"), "42")
+                    .unwrap()
+                    .len(),
                 1,
                 "recovery spends no further repair attempt"
             );
@@ -379,12 +381,37 @@ fn before_landing_push_conflict_at_complete_pr_recovers_only_recorded_head() {
                 "lease_remote_sha": prepared.candidate,
                 "pr_number": "42",
             });
+            // A chain that cannot be read refuses the push before it moves
+            // the branch: the head could not be recorded on it.
+            let readable = host.history("T-REBASE");
+            let unreadable = ledger_entry(PR_AUTO_FIX_PUSHED_EVENT, "{".into());
+            let at = unreadable.at.to_rfc3339();
+            host.history.lock().unwrap().insert(
+                "T-REBASE".into(),
+                [readable.clone(), vec![unreadable]].concat(),
+            );
+            let error = action(&host, "git_push", &landing_push_input)
+                .expect_err("an unreadable push ledger refuses the publication")
+                .to_string();
+            assert!(
+                error.contains(PR_AUTO_FIX_PUSHED_EVENT) && error.contains(&at),
+                "{error}"
+            );
+            let remote = git(
+                checkout,
+                &["ls-remote", "origin", &format!("refs/heads/{branch}")],
+            );
+            assert!(remote.starts_with(&prepared.candidate), "{remote}");
+            host.history
+                .lock()
+                .unwrap()
+                .insert("T-REBASE".into(), readable);
             let pushed_out =
                 action(&host, "git_push", &landing_push_input).expect("landing_push succeeds");
             assert_eq!(pushed_out["decision"], "performed_fast_forward");
             assert_eq!(pushed_out["local_sha"], reviewed);
             let recorded_pushes =
-                orbit_types::workflow::pr_auto_fix_pushes(&host.history("T-REBASE"), "42");
+                orbit_types::workflow::pr_auto_fix_pushes(&host.history("T-REBASE"), "42").unwrap();
             assert_eq!(recorded_pushes.len(), 1);
             assert_eq!(recorded_pushes[0].from_head_sha, prepared.candidate);
             assert_eq!(recorded_pushes[0].to_head_sha, reviewed);

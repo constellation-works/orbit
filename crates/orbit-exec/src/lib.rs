@@ -98,15 +98,15 @@ pub use linux_sandbox::{
     LinuxBwrapSpawnRequest, UnsatisfiedWriteGrant, WriteAnchorKind, bwrap_deferral_notice,
     bwrap_path, bwrap_program_for_audit, compile_linux_bwrap_argv,
     compile_linux_bwrap_argv_with_authority, compile_linux_bwrap_scoped_argv,
-    existing_glob_matches, linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants,
-    prepare_linux_bwrap_write_grants, probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral,
-    spawn_under_linux_bwrap,
+    existing_glob_matches, launch_under_linux_bwrap, linux_bwrap_write_grant_diagnostic,
+    linux_bwrap_write_grants, prepare_linux_bwrap_write_grants, probe_bwrap, probe_bwrap_fresh,
+    report_bwrap_deferral, spawn_under_linux_bwrap,
 };
 pub use macos_sandbox::{
     MacosLoginKeychainAccess, MacosNetworkAccess, MacosSandboxSpawnRequest, SandboxExecApplyProbe,
     append_macos_file_mask, append_macos_network_access, append_macos_read_boundary,
     append_macos_subpath_mask, claude_state_dir_from_env, compile_macos_sandbox_profile,
-    compile_macos_scoped_sandbox_profile, macos_login_keychain_access,
+    compile_macos_scoped_sandbox_profile, launch_under_macos_sandbox, macos_login_keychain_access,
     macos_plugin_implicit_write_paths, macos_sandbox_test_guard, probe_sandbox_exec_apply,
     sandbox_exec_available, sandbox_exec_path, sandbox_exec_program_for_audit,
     sandbox_exec_unavailable_message, seatbelt_deferral_notice, spawn_under_macos_sandbox,
@@ -131,6 +131,10 @@ pub use validation_env::{
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use linux_sandbox::{compile_linux_bwrap_golden_argv, render_test_host_entries};
+#[cfg(feature = "test-support")]
+pub use linux_sandbox::{
+    defer_in_worker_sandbox, defer_in_worker_sandbox_on, is_nested_sandbox_refusal,
+};
 #[cfg(feature = "test-support")]
 pub use macos_sandbox::compile::render_macos_profile_with_scratch_root;
 #[cfg(feature = "test-support")]

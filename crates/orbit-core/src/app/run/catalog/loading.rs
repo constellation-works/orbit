@@ -138,7 +138,7 @@ pub(crate) fn resolve_ci_sweep_input(
     }
 
     let branch = ci_sweep_integration_branch(rt, spec, input)?;
-    let branch = validate_ci_integration_branch(&rt.paths().repo_root, &branch)?;
+    let branch = validate_ci_integration_branch(rt.env(), &rt.paths().repo_root, &branch)?;
     input["integration_branch"] = Value::String(branch);
     Ok(())
 }
@@ -615,6 +615,7 @@ pub(crate) fn check_auto_task_job(
 }
 
 pub(super) fn validate_ci_integration_branch(
+    env: &orbit_common::Env,
     repo_root: &Path,
     branch: &str,
 ) -> Result<String, OrbitError> {
@@ -624,10 +625,8 @@ pub(super) fn validate_ci_integration_branch(
     let branch = branch.trim();
     let branch = branch.strip_prefix("origin/").unwrap_or(branch).trim();
     // `check-ref-format` is outside `run_git`'s admitted subcommands.
-    let mut command = std::process::Command::new("git");
-    command
-        .args(["check-ref-format", &format!("refs/heads/{branch}")])
-        .current_dir(repo_root);
+    let mut command = orbit_common::fs::git::sanitized_git_command(env, repo_root);
+    command.args(["check-ref-format", &format!("refs/heads/{branch}")]);
     let valid = run_bounded_capped(&mut command, GIT_LOCAL_TIMEOUT, GIT_OUTPUT_LIMIT)
         .map_err(|error| {
             OrbitError::Execution(format!("validate CI sweep integration branch: {error}"))

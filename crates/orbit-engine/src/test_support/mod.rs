@@ -4,8 +4,8 @@
 pub mod host;
 
 pub use crate::activity_job::cli_runner::{
-    ComposedActivityToolPolicy, composed_activity_tool_policy, with_bwrap_probe_unavailable,
-    with_cli_supervision_clock, with_source_inspection_fetch_deadline,
+    ComposedActivityToolPolicy, composed_activity_tool_policy, with_cli_supervision_clock,
+    with_source_inspection_fetch_deadline,
 };
 pub use crate::activity_job::job_executor::loop_clock::with_loop_clock;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -18,6 +18,7 @@ pub use crate::executor::automation::{
     collect_ci_evidence, git_commit, handoff_land, local_shell, push_batch_changes, task_complete,
 };
 pub use crate::impl_test_host;
+pub use crate::sandbox_spawn::with_bwrap_probe_unavailable;
 #[cfg(target_os = "linux")]
 pub use crate::sandbox_spawn::with_post_run_guard_without_user_namespace;
 

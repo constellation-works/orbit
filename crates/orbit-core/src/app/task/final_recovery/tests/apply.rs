@@ -197,10 +197,10 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
 /// text and relation targets owed; a replay resolves them with the verified
 /// covering commit, once.
 #[test]
-fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_read() {
+fn replay_resolves_linked_targets_with_the_covering_commit_after_a_failed_history_read() {
     if !enter_isolated_child(
         module_path!(),
-        "replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_read",
+        "replay_resolves_linked_targets_with_the_covering_commit_after_a_failed_history_read",
     ) {
         return;
     }
@@ -229,23 +229,26 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
             .expect("add friction")
             .record
     };
-    let targets = [add(), add(), add()];
-    let task = failed_task(&runtime, "Recover named frictions");
+    let targets = [add(), add()];
+    let task = failed_task(&runtime, "Recover linked frictions");
     let task = task::update_task(
         &runtime,
         &task.id,
         TaskUpdateParams {
-            description: Some(format!("Fix {}.", targets[0].id)),
-            acceptance_criteria: Some(vec![format!("{} is resolved.", targets[1].id)]),
-            relations: Some(vec![TaskRelation {
-                relation_type: TaskRelationType::Resolves,
-                target: targets[2].id.clone(),
-                regression: None,
-            }]),
+            relations: Some(
+                targets
+                    .each_ref()
+                    .map(|target| TaskRelation {
+                        relation_type: TaskRelationType::Resolves,
+                        target: target.id.clone(),
+                        regression: None,
+                    })
+                    .to_vec(),
+            ),
             ..Default::default()
         },
     )
-    .expect("name frictions");
+    .expect("link frictions");
     let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
     let output =
         json!({"decision": "complete_no_diff", "evidence_commit": commit, "rationale": "landed"});

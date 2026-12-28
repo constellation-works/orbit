@@ -34,11 +34,12 @@ Git holds it locked, or while its run branch has commits on no published ref
 and in no rescue patch (`skipped:unpublished_commits`). Live work's worktree is
 never a candidate.
 
-A worktree with uncommitted changes is kept (`skipped:dirty_rescue_candidate`),
-except by the scheduled `worktree_gc_pipeline`, which removes a settled run's
-dirty worktree once the candidate is recoverable: a carry ref or published
-branch on `origin` holding exactly it, or a patch it writes to
-`.orbit/state/rescue/worktree-gc/` and verifies first.
+An ordinary dirty worktree (`skipped:dirty_rescue_candidate`) stays unless the
+scheduled `worktree_gc_pipeline` can recover it from a matching carry ref or
+published branch on `origin`, or a verified patch under
+`.orbit/state/rescue/worktree-gc/`. Interrupted rebases use a separate
+`rebase_ref` under `refs/orbit/rebase-recovery/` to preserve working files,
+index stages and the original branch tip.
 
 The patch's base commit is pinned at
 `refs/orbit/rescue/worktree-gc/<run>-<tree>` until a deleting sweep sees the
@@ -126,8 +127,16 @@ A status lookup failing without a transport error is
 owner is down. The pull drain also reclaims each settled leaf's `target/` on its
 next pass, so follower disk does not depend on this schedule.
 
-Removal first restores owner access to read-only directories inside the
-worktree (a test fixture can leave one), so Git can delete the whole tree.
+A deleting sweep first restores owner access to read-only or unsearchable
+directories inside the worktree (a test fixture can leave one), without
+following symlinks, so the tree can be measured and deleted whole.
+
+A selected worktree that still cannot be removed is reported as
+`failed:<error>` and the sweep continues; the command exits 0 and the scheduled
+run succeeds. Output counts `failed` apart from `removed`, `reclaimed`
+(rebuildable output freed, not a whole worktree) and `kept`, and
+`orbit run show <gc-run>` prints a `Failed worktree:` line with each path and
+error. A dry run checks only the selection.
 
 A directory under the worktree root that Git does not list as a worktree is
 never removed (`skipped:not_registered_worktree`), unless it is the leftover of
@@ -147,8 +156,12 @@ rescued. It needs a terminal run with no live recorded worker, not a settled
 task.
 
 A running run is never touched, and a path holding anything Git tracks is kept
-(`skipped:tracked_content`). The scheduled pipeline does the same for every kept
-terminal worktree. `bytes_reclaimed` is the size of the removed paths.
+(`skipped:tracked_content`). A full scheduled sweep reclaims declared output
+from each kept terminal worktree, except a kept interrupted rebase, whose
+in-tree output stays with the checkout. Explicit `--reclaim` (alias
+`--target-only`) is output-only and still reclaims eligible declared paths from
+an interrupted-rebase worktree while keeping its checkout. `bytes_reclaimed` is
+the size of the removed paths.
 
 `worktree.reclaim_below_free_mib` adds admission-time reclamation: unset by
 default, or a non-negative integer MiB (`u64`; `0` never triggers). While free

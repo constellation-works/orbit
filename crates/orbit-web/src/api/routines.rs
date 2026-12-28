@@ -609,6 +609,7 @@ pub(super) fn clock_json(clock: &ClockStatus) -> Value {
 
 /// Clock inspection failed: no observed enabled/paused/missed authority.
 pub(super) fn unavailable_clock_json(error: &str) -> Value {
+    let error = crate::file_limit::plain(error.to_string());
     json!({
         "provider": Value::Null,
         "configured_cadence_seconds": Value::Null,

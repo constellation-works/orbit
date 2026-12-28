@@ -1,8 +1,9 @@
 ---
 title: Application Approvals — Overview
+id: DS-57
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-06
+updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Deprecated
 feature: application-approvals

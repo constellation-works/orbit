@@ -118,8 +118,10 @@ pub fn compile_macos_build_profile(env: &orbit_common::Env, spec: &BuildSandboxS
     profile
 }
 
-/// The credential denies, read and write. They must follow every allow:
-/// SBPL's last match wins.
+/// The credential denies, read and write. They follow every allow, because the
+/// last of two matching rules wins. That holds between rules of the same form
+/// only, so they also name the one operation the preamble allows by name for
+/// every path, `file-read-metadata`.
 pub(super) fn push_credential_denies(
     env: &orbit_common::Env,
     profile: &mut String,
@@ -131,7 +133,9 @@ pub(super) fn push_credential_denies(
         } else {
             subpath(&path)
         };
-        profile.push_str(&format!("(deny file-read* file-write* {filter})\n"));
+        profile.push_str(&format!(
+            "(deny file-read* file-read-metadata file-write* {filter})\n"
+        ));
     }
 }
 

@@ -88,12 +88,8 @@ pub(super) fn append_git_metadata_mounts(
 fn read_pointer(path: &Path) -> std::io::Result<String> {
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Non-blocking so that opening something other than a file returns.
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
-    }
+    // Non-blocking so that opening something other than a file returns.
+    orbit_common::fs::io::apply_no_follow_flags(&mut options);
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::new(

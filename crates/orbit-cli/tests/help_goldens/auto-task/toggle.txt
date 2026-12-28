@@ -3,24 +3,16 @@ Enable or disable a definition (the kill-switch; not a delete)
 Usage: orbit auto-task toggle [OPTIONS] <NAME> <STATE>
 
 Arguments:
-  <NAME>
-          Definition name
-
-  <STATE>
-          Whether to enable (`on`) or disable (`off`)
-
-          Possible values:
-          - on:  Enable the definition
-          - off: Disable the definition (preserved, not deleted)
+  <NAME>   Definition name
+  <STATE>  New state of the definition [see "<STATE> values"]
 
 Options:
-      --dry-run
-          With `on` for a condition definition: show what enabling would do, without enabling it
-          
-          Shows what it would baseline or fire, and whether max_matches refuses it
+      --dry-run  With `on` for a condition definition: preview the effect without enabling it
+  -h, --help     Print help
 
-  -h, --help
-          Print help (see a summary with '-h')
+<STATE> values:
+  on   Enable the definition
+  off  Disable the definition (preserved, not deleted)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

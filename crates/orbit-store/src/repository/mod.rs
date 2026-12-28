@@ -20,6 +20,7 @@ pub(crate) mod landed_diff;
 pub(crate) mod local_pull;
 pub(crate) mod notice;
 pub(crate) mod plugin;
+pub(crate) mod plugin_load_refusal;
 pub(crate) mod policy_def;
 pub(crate) mod provider_limit;
 pub(crate) mod recovery_authority;
@@ -39,3 +40,4 @@ pub(crate) mod task_reservation;
 pub(crate) mod tool;
 
 pub(crate) use executor_census_record::upsert_executor_census_in;
+pub(crate) use task_coordination::PartitionRows;

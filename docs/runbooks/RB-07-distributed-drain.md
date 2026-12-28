@@ -107,9 +107,9 @@ The move and ledger stamp are one transaction. An interrupted upgrade can be ret
 
 ### The internal route
 
-The owner serves six operations over a deterministic internal RPC selected by Orbit's runtime SSH launch: probe, receipt reconciliation, task admission, bind, settlement and effort. A replica runs `orbit run auto --pull <selector>` to use it.
+The owner serves seven operations over a deterministic internal RPC selected by Orbit's runtime SSH launch: probe, receipt reconciliation, task admission, bind, settlement, effort and live-leaf observation. A replica runs `orbit run auto --pull <selector>` to use it.
 
-The six operations are absent from public MCP discovery and refused by public `tools/call` under both canonical and formerly advertised names. Client names and initialize metadata cannot enable internal access. Both endpoints must support the internal transport revision; preflight fails closed with no public fallback.
+The seven operations are absent from public MCP discovery and refused by public `tools/call` under both canonical and formerly advertised names. Client names and initialize metadata cannot enable internal access. Both endpoints must support the internal transport revision; preflight fails closed with no public fallback.
 
 ### Operator recovery and approval
 

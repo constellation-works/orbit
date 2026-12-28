@@ -10,15 +10,23 @@ pub(in crate::app::codebase) struct FootprintRow<'a> {
     pub(in crate::app::codebase) missed: Vec<(&'a TaskFacts, DateTime<Utc>)>,
 }
 
+pub(in crate::app::codebase) struct FootprintRows<'a> {
+    pub(in crate::app::codebase) rows: BTreeMap<String, FootprintRow<'a>>,
+    /// Tasks active in the window.
+    population: usize,
+    /// Active tasks that declared no path and widened onto none.
+    no_path: usize,
+}
+
 /// Distinct tasks that had the path added mid-run by `context_files_widened`
 /// ÷ tasks whose footprint touched it, for tasks active in the window.
-/// Also returns the number of tasks active in the window.
 pub(in crate::app::codebase) fn footprint_rows<'a>(
     facts: &'a CodebaseFacts,
     params: &Params,
-) -> (BTreeMap<String, FootprintRow<'a>>, usize) {
+) -> FootprintRows<'a> {
     let mut rows: BTreeMap<String, FootprintRow> = BTreeMap::new();
     let mut population = 0;
+    let mut no_path = 0;
     for task in &facts.tasks {
         let widened: Vec<_> = task
             .widenings
@@ -39,6 +47,7 @@ pub(in crate::app::codebase) fn footprint_rows<'a>(
         }
         let mut touched = params.rollup.keys(&task.footprint);
         touched.extend(missed.keys().cloned());
+        no_path += usize::from(touched.is_empty());
         for key in touched {
             let row = rows.entry(key.clone()).or_default();
             row.tally.denominator += 1;
@@ -49,14 +58,31 @@ pub(in crate::app::codebase) fn footprint_rows<'a>(
             }
         }
     }
-    (rows, population)
+    FootprintRows {
+        rows,
+        population,
+        no_path,
+    }
 }
 
 pub(in crate::app::codebase) fn footprint_misses(facts: &CodebaseFacts, params: &Params) -> Value {
-    let (rows, population) = footprint_rows(facts, params);
+    let FootprintRows {
+        rows,
+        population,
+        no_path,
+    } = footprint_rows(facts, params);
+    let groups = rows.len();
     let (ranked, below_support) = rank(rows, params.min_support, |row| {
         (row.tally.numerator, row.tally.denominator)
     });
+    let coverage = ranking_coverage(
+        "active_task",
+        population - no_path,
+        groups,
+        ranked.len(),
+        below_support,
+    )
+    .excluding(NO_PATH, no_path as u64);
     let rows: Vec<Value> = ranked
         .into_iter()
         .take(ROW_LIMIT)
@@ -67,5 +93,10 @@ pub(in crate::app::codebase) fn footprint_misses(facts: &CodebaseFacts, params: 
             )
         })
         .collect();
-    json!({ "rows": rows, "below_support": below_support, "population": population })
+    json!({
+        "rows": rows,
+        "below_support": below_support,
+        "population": population,
+        "coverage": coverage,
+    })
 }

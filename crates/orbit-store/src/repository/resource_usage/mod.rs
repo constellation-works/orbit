@@ -1,4 +1,6 @@
 mod delivery_run_load;
 mod repository;
 
-pub use repository::{ResourceUsageRepository, WorkerResourceLimitRepository};
+pub use repository::{
+    ResourceUsageRepository, RunMemoryPressureRepository, WorkerResourceLimitRepository,
+};

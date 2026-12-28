@@ -24,7 +24,8 @@
 //! it. A ledger reading is already fresh on every read, so its gate uses
 //! the spend expiry it computed; an exhausted reading gates until its reset
 //! unless a newer reading below 100% of the same account covering its model
-//! removes the `error` row earlier.
+//! removes the `error` row earlier. A Claude reading covers a model only when
+//! it names that model's window.
 //!
 //! [ORB-17288] A crew that sets `env` is its own account: only readings taken
 //! under it, and its own budget, gate it, and a reading of the provider's

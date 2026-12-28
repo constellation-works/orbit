@@ -1,9 +1,47 @@
+/// A change a test makes while a summary is being read.
+#[cfg(feature = "test-support")]
+pub(super) mod after_incident_scan_hook {
+    use std::cell::Cell;
+
+    type Hook = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static AFTER_INCIDENT_SCAN: Cell<Option<Hook>> = const { Cell::new(None) };
+    }
+
+    /// Run `operation` with `hook` called once, on this thread, by its first
+    /// audit summary: after the incident scan and before the rollups. A write
+    /// made there lands mid-summary in a known way, with no second thread. A
+    /// hook that never ran is dropped when `operation` ends.
+    pub fn with_change_after_incident_scan<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore(Option<Hook>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                AFTER_INCIDENT_SCAN.set(self.0.take());
+            }
+        }
+
+        let _restore = Restore(AFTER_INCIDENT_SCAN.replace(Some(Box::new(hook))));
+        operation()
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = AFTER_INCIDENT_SCAN.take() {
+            hook();
+        }
+    }
+}
+
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     AuditActorAggregate, AuditAttributionAggregate, AuditToolAggregate, AuditToolModelAggregate,
     FailureIncidentQuery, FailureIncidentReport,
 };
+use orbit_types::telemetry::FigureCoverage;
 
 use super::event::{self, AuditPolicyDenialStats};
 use crate::app::run::JobRunListParams;
@@ -11,6 +49,9 @@ use crate::app::run::count_job_runs;
 use crate::app::run::list_job_run_durations;
 use crate::app::run::list_job_runs;
 use crate::{Core, JobRunState};
+
+/// Tools the duration ranking lists.
+const DURATION_ROW_LIMIT: usize = 8;
 
 const FAILED_RUN_STATES: [JobRunState; 3] = [
     JobRunState::Failed,
@@ -55,8 +96,11 @@ pub struct AuditSummary {
     pub actor_aggs: Vec<AuditActorAggregate>,
     /// Tool-call counts split by identity attribution.
     pub attribution_aggs: Vec<AuditAttributionAggregate>,
-    /// Top 8 slowest named tools with their p95 durations.
+    /// The slowest named tools with their p95 durations.
     pub duration_by_tool: Vec<AuditToolDuration>,
+    /// The window's audit events behind `duration_by_tool`, and the tools it
+    /// leaves out.
+    pub duration_coverage: FigureCoverage,
 }
 
 pub(super) fn read(
@@ -65,23 +109,28 @@ pub(super) fn read(
     incident_scan_limit: usize,
 ) -> Result<AuditSummary, OrbitError> {
     let runtime = core.stored()?;
-    let stats = event::audit_event_stats(runtime, Some(since), None)?;
-    let policy = event::audit_policy_denial_stats(runtime, Some(&since))?;
-    let incidents = event::audit_failure_incidents(
-        runtime,
+    // Every audit figure comes from this one snapshot, so a write that lands
+    // mid-summary is in all of them or in none. Nothing else may read the host
+    // store until it is dropped.
+    let snapshot = runtime.stores().host_store().read()?;
+    let stats = event::audit_event_stats_in(&snapshot, Some(&since), None)?;
+    let sql_denials = event::audit_denials_by_operation_in(&snapshot, Some(&since))?;
+    let incidents = event::audit_failure_incidents_in(
+        &snapshot,
         &FailureIncidentQuery {
             since: Some(since),
             max_events: incident_scan_limit,
             ..Default::default()
         },
     )?;
-    let failed_runs = count_failed_runs(core, since)?;
-    let active_long_runs = count_active_long_runs(core, since)?;
-    let buckets = event::audit_event_hourly_buckets(runtime, &since)?;
-    let tool_aggs = event::audit_event_aggregates_by_tool(runtime, &since)?;
-    let tool_model_aggs = event::audit_event_aggregates_by_tool_model(runtime, &since)?;
-    let actor_aggs = event::audit_event_aggregates_by_actor(runtime, &since)?;
-    let attribution_aggs = event::audit_tool_call_counts_by_attribution(runtime, Some(&since))?;
+    #[cfg(feature = "test-support")]
+    after_incident_scan_hook::run();
+    let audit = snapshot.audit_event();
+    let buckets = audit.hourly_buckets(&since)?;
+    let tool_aggs = audit.aggregates_by_tool(&since)?;
+    let tool_model_aggs = audit.aggregates_by_tool_model(&since)?;
+    let actor_aggs = audit.aggregates_by_actor(&since)?;
+    let attribution_aggs = audit.tool_call_counts_by_attribution(Some(&since))?;
 
     let mut by_avg: Vec<&AuditToolAggregate> = tool_aggs
         .iter()
@@ -93,18 +142,37 @@ pub(super) fn read(
             .partial_cmp(&left.avg_duration_ms)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut duration_by_tool = Vec::with_capacity(8);
-    for tool in by_avg.iter().take(8) {
-        let p95 = event::audit_event_stats(runtime, Some(since), Some(tool.tool_name.clone()))
-            .map(|stats| stats.p95_duration_ms)
-            .unwrap_or(0);
+    let named_events: i64 = by_avg.iter().map(|tool| tool.total).sum();
+    let all_events: i64 = tool_aggs.iter().map(|tool| tool.total).sum();
+    let duration_coverage = FigureCoverage::new(
+        "audit_event",
+        event_count(named_events),
+        by_avg.len() as u64,
+    )
+    .excluding("no_tool_name", event_count(all_events - named_events))
+    .omitting(
+        "row_limit",
+        by_avg.len().saturating_sub(DURATION_ROW_LIMIT) as u64,
+    );
+    let mut duration_by_tool = Vec::with_capacity(DURATION_ROW_LIMIT);
+    for tool in by_avg.iter().take(DURATION_ROW_LIMIT) {
+        let durations = audit.durations(Some(&since), Some(&tool.tool_name))?;
         duration_by_tool.push(AuditToolDuration {
             tool: tool.tool_name.clone(),
             count: tool.total,
             avg: tool.avg_duration_ms,
-            p95,
+            p95: event::compute_p95(&durations),
         });
     }
+
+    drop(snapshot);
+
+    // Both read the host store again: v2 denial envelopes and job runs are
+    // separate records from the audit rows above.
+    let policy =
+        event::audit_policy_denial_stats_with_v2(runtime, Some(&since), None, sql_denials)?;
+    let failed_runs = count_failed_runs(core, since)?;
+    let active_long_runs = count_active_long_runs(core, since)?;
 
     Ok(AuditSummary {
         total: stats.total,
@@ -119,7 +187,13 @@ pub(super) fn read(
         actor_aggs,
         attribution_aggs,
         duration_by_tool,
+        duration_coverage,
     })
+}
+
+/// A SQL `COUNT` or a sum of them, which is never negative.
+fn event_count(count: i64) -> u64 {
+    u64::try_from(count).unwrap_or(0)
 }
 
 fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {

@@ -19,7 +19,10 @@ spec:
     ends once the PR is mergeable. A `completion.hold` rule matching the PR's
     changed files or the task's complexity, type or tags holds a completion
     done run before it merges: the PR stays ready, the tasks stay in review
-    with the rule and match recorded, and the output names them as held. A
+    with the rule and match recorded, and the output names them as held. If
+    the auto_fix watch of a held pull request then ends in a delivery refusal
+    or a timeout, the output is still held and adds the failure as
+    watch_error; every other failure still fails the step. A
     task whose implementer handed off an acceptance criterion unmet or partly
     met stays in review after the merge with the reason recorded, except a
     partial whose `owed_to` evidence (`required_checks` or `merged`) completion
@@ -196,6 +199,16 @@ spec:
           The hold: `rule`, the `field` that matched (paths,
           complexity_at_least, types or tags), its configured `pattern`, what
           it `matched` and the `run_id`.
+      advice:
+        type: string
+        description: >
+          Set only with watch_error: the hold and the decision it needs from a
+          person, then the watch failure.
+      watch_error:
+        type: object
+        description: >
+          The failure of the auto_fix watch of a held pull request, as `code`
+          and `message`. The hold stands.
       authorization:
         type: string
   action: pr_complete

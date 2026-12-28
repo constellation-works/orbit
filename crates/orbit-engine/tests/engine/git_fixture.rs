@@ -16,6 +16,11 @@ pub(super) const ISOLATED_GIT_CONFIG: &str = concat!(
     "[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n",
 );
 
+/// Whether the filesystem takes names that are not UTF-8. APFS refuses them
+/// (EILSEQ), and Git keeps a branch as a file of its name.
+#[cfg(unix)]
+pub(crate) const RAW_NAMES: bool = !cfg!(target_os = "macos");
+
 /// Only fixtures exercising local owner delivery opt into this adapter.
 pub(crate) struct LocalIntegration;
 
@@ -27,6 +32,17 @@ impl git::Integrator for LocalIntegration {
         let settings = ExecutionSettings::resolve(&Env::capture());
         request.execute(settings.delivery_environment())
     }
+}
+
+/// `stem` ending in a byte that is not UTF-8, or in `x` without [`RAW_NAMES`],
+/// so a case that also checks other behavior still runs on macOS.
+#[cfg(unix)]
+pub(crate) fn raw_name(stem: &str) -> std::ffi::OsString {
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut name = stem.as_bytes().to_vec();
+    name.push(if RAW_NAMES { 0xff } else { b'x' });
+    std::ffi::OsString::from_vec(name)
 }
 
 /// Copy a pristine family fixture, keeping independent files and Git objects.

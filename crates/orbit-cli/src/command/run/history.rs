@@ -42,18 +42,15 @@ pub struct RunHistoryArgs {
     #[arg(long = "task")]
     pub task_id: Option<String>,
 
-    /// Filter to runs with any of these comma-separated states
+    /// Filter to these comma-separated run states
     #[arg(
         long,
         value_delimiter = ',',
-        value_parser = run_state_parser(),
-        hide_possible_values = true,
-        help = "Filter to comma-separated run states",
-        long_help = run_state_long_help()
+        value_parser = run_state_parser()
     )]
     pub state: Vec<RunStateSelector>,
 
-    /// Only runs created at or after this RFC 3339 time or relative duration (24h, 7d)
+    /// Only runs created since this RFC 3339 time or duration ago (24h, 7d)
     #[arg(long)]
     pub since: Option<String>,
 
@@ -62,10 +59,6 @@ pub struct RunHistoryArgs {
     pub limit: usize,
 
     /// Report stored run records as-is, skipping stale-run reconciliation
-    ///
-    /// Reconciliation finalizes an orphaned pending or running run as
-    /// interrupted, releases its task reservations, and settles with their
-    /// owner the pull claims an ended drain or leaf left.
     #[arg(long)]
     pub no_reconcile: bool,
 
@@ -101,13 +94,6 @@ impl ExecuteCore for RunHistoryArgs {
 }
 
 // The shared vocabulary's wire values, without variant notes in CLI help.
-fn run_state_long_help() -> String {
-    format!(
-        "Filter to comma-separated run states\n\nStates: {}",
-        RunListProfile::History.state_tokens().join(", ")
-    )
-}
-
 fn run_state_parser() -> impl TypedValueParser<Value = RunStateSelector> {
     PossibleValuesParser::new(RunListProfile::History.state_tokens())
         .try_map(|raw| RunListProfile::History.parse_state(&raw))
@@ -203,7 +189,7 @@ pub(crate) fn run_history_payload(
     }
     let mut table = Table::new(columns).empty_message("no runs recorded");
     for ((index, cascaded), error) in rows.iter().zip(&errors) {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         let (run, state) = (&runs[*index], &states[*index]);
         let mut row = vec![
             Cell::new(&run.run_id),
@@ -284,7 +270,7 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
         .empty_message("no failures recorded")
         .keep_all_columns();
     for row in rows {
-        use comfy_table::Cell;
+        use crate::output::common::table::Cell;
         table.add_row(vec![
             Cell::new(row.task_id.as_deref().unwrap_or("-")),
             Cell::new(&row.run_id),

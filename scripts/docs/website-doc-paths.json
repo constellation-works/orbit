@@ -1,0 +1,22 @@
+{
+  "website/src/content/docs/reference/resident-mandates.md": [
+    "crates/orbit-core/src/app/resident/**",
+    "crates/orbit-common/src/governance/resident.rs",
+    "crates/orbit-types/src/workflow/resident/mandate.rs",
+    "crates/orbit-types/src/workflow/resident/cycle.rs",
+    "crates/orbit-types/src/workflow/resident/comments.rs",
+    "crates/orbit-cli/src/command/resident/**"
+  ],
+  "website/src/content/docs/reference/resident-authority.md": [
+    "crates/orbit-common/src/governance/resident.rs",
+    "crates/orbit-core/src/app/resident/grant/**",
+    "crates/orbit-core/src/app/resident/guard/**",
+    "crates/orbit-core/src/app/resident/default_right.rs",
+    "crates/orbit-types/src/workflow/resident/authority.rs"
+  ],
+  "website/src/content/docs/how-to/run-a-resident.md": [
+    "crates/orbit-cli/src/command/resident/**",
+    "crates/orbit-core/src/app/resident/seat/**",
+    "crates/orbit-core/src/app/resident/cycle/**"
+  ]
+}

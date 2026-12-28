@@ -72,14 +72,13 @@ impl ContractFixture {
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(
             scripts.join("accept-evidence.yaml"),
-            "schemaVersion: 1\nkind: Script\nmetadata: { name: accept-evidence }\nspec:\n  entry: accept-evidence.py\n  interpreter: [python3]\n",
+            "schemaVersion: 1\nkind: Script\nmetadata: { name: accept-evidence }\nspec:\n  entry: accept-evidence.sh\n  interpreter: [sh]\n",
         )
         .unwrap();
-        std::fs::write(
-            repo.join("accept-evidence.py"),
-            "import json, sys\nv = json.load(sys.stdin)\nprint(json.dumps(dict(schema_version=1, contract=v['contract'], form=v['form'], task_id=v['trusted']['task_id'], source_revision=v['trusted']['source_revision'], status='passed')))\n",
-        )
-        .unwrap();
+        // Only the grant reads this script; [`Self::adapter`] answers for it. A
+        // grant needs a root-owned interpreter, which `sh` is on every host,
+        // while `python3` is often a Homebrew one on macOS.
+        std::fs::write(repo.join("accept-evidence.sh"), "exit 1\n").unwrap();
         runtime
             .stored()
             .grant_script("accept-evidence", &ScriptGrantOptions::default())

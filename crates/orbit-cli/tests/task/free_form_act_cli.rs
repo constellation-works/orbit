@@ -11,6 +11,7 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture::Fixture;
 
 /// Give the fixture a human crew and return a holder for each request, then
@@ -234,6 +235,11 @@ fn an_orbit_command_started_by_an_approved_line_is_not_the_operators() {
     };
     let status_of = |id: &str| fixture.json(&["task", "show", id, "--json"])["status"].clone();
 
+    if defer_confined_answer(
+        "free_form_act_cli::an_orbit_command_started_by_an_approved_line_is_not_the_operators",
+    ) {
+        return;
+    }
     // The operator approves a line that tries the operator's own command.
     let request_id = raise(&fixture, &holders[1], line(&attempt("", "plain"), &cwd));
     let row = approve_and_settle(&fixture, &request_id);

@@ -74,6 +74,8 @@ jobs:
         run: echo independent check
 "#;
 
+type ReadMatcher = fn(&str, &Value) -> bool;
+
 struct ClaimedRetry<'a> {
     inner: &'a DeliveryHost,
     context: orbit_engine::HandoffLandingContext,
@@ -81,6 +83,16 @@ struct ClaimedRetry<'a> {
     /// The host data root; empty keeps no completed-job log cache.
     data_root: PathBuf,
     waits: Mutex<Vec<Value>>,
+    /// Lose the policy read made just before the merge to the network.
+    lose_final_policy_read: bool,
+    /// Lose matching verdict reads after a rerun has been requested.
+    lose_read_after_rerun: Mutex<Option<ReadMatcher>>,
+    /// A rerun was requested in this host.
+    rerun_requested: std::sync::atomic::AtomicBool,
+    /// The merge-method lookup ran, so the next policy read is that one.
+    merge_method_read: std::sync::atomic::AtomicBool,
+    /// The evidence of each recorded stop.
+    stops: Mutex<Vec<Value>>,
 }
 
 impl_test_host! { impl Dispatch for ClaimedRetry<'_> {} }
@@ -99,6 +111,46 @@ impl_test_host! {
                 )
                 .unwrap();
                 return Ok(json!({"landed_commit":self.context.candidate.candidate.commit}));
+            }
+            if operation == "ci.rerun_failed" {
+                self.rerun_requested
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if self
+                .rerun_requested
+                .load(std::sync::atomic::Ordering::SeqCst)
+                && locked(&self.lose_read_after_rerun)
+                    .as_ref()
+                    .is_some_and(|matches| matches(operation, &input))
+            {
+                return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: operation.into(),
+                        class: orbit_common::PrivateVcsFailureClass::TransientObservation,
+                        message: "net/http: TLS handshake timeout".into(),
+                        read_throttle: None,
+                    },
+                )));
+            }
+            if operation == "pr.merge_capabilities" {
+                self.merge_method_read
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if self.lose_final_policy_read
+                && self
+                    .merge_method_read
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                && operation == "pr.required_checks"
+                && input["policy_rest_only"] == true
+            {
+                return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: operation.into(),
+                        class: orbit_common::PrivateVcsFailureClass::TransientObservation,
+                        message: "net/http: TLS handshake timeout".into(),
+                        read_throttle: None,
+                    },
+                )));
             }
             HostEnvironment::run_private_vcs_operation(self.inner, operation, input)
         }
@@ -137,6 +189,9 @@ impl_test_host! {
 
         fn record_handoff_landing(&self, update: &orbit_engine::HandoffLandingUpdate) -> Res<()> {
             locked(&self.steps).push(update.step.clone());
+            if matches!(update.step, orbit_engine::HandoffLandingStep::Stop { .. }) {
+                locked(&self.stops).push(serde_json::from_str(&update.evidence).unwrap());
+            }
             Ok(())
         }
 
@@ -309,7 +364,12 @@ fn first_dependency_failure_repairs_without_owner_rerun() {
                     .iter()
                     .any(|entry| entry.event == CI_RERUN_RESERVED_EVENT)
             );
-            assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+            assert_eq!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }
@@ -451,7 +511,11 @@ fn assert_dependency_adapter_refusals(test: &str, cases: &[&str]) {
                         "{case}"
                     );
                     assert!(fx.forge_lines("retry-sends").is_empty(), "{case}");
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                 });
             }
         }
@@ -499,7 +563,11 @@ fn reserved_owner_retry_never_resends_an_unknown_reply() {
                     .iter()
                     .any(|entry| entry.event == "ci_check_rerun")
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
         },
     );
 }
@@ -532,12 +600,18 @@ fn claimed<'a>(fx: &Fixture, host: &'a DeliveryHost) -> ClaimedRetry<'a> {
             workspace_path: fx.repo.clone(),
             owed_hosted_checks: vec![],
             automatic_repair_spent: false,
+            automatic_retries_spent: false,
             operator_approved: false,
             owner_distributed_completion_done: false,
         },
         steps: Mutex::default(),
         data_root: PathBuf::new(),
         waits: Mutex::default(),
+        lose_final_policy_read: false,
+        lose_read_after_rerun: Mutex::default(),
+        rerun_requested: Default::default(),
+        merge_method_read: Default::default(),
+        stops: Mutex::default(),
     }
 }
 
@@ -583,7 +657,358 @@ fn first_dependency_failure_reruns_before_claimed_landing_repair() {
                     .iter()
                     .any(|entry| entry.event == CI_RERUN_RESERVED_EVENT)
             );
-            assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+            assert!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .is_empty()
+            );
+        },
+    );
+}
+
+/// A rerun is an external write, so the run's own transport retry is ruled
+/// out; the lost read must still leave a waiting gate and no merge intent.
+#[test]
+fn a_final_base_read_lost_after_a_rerun_holds_behind_the_forge_gate() {
+    isolated(
+        "ci_rerun::a_final_base_read_lost_after_a_rerun_holds_behind_the_forge_gate",
+        |sandbox| {
+            let (fx, host, _) = fixture(sandbox);
+            let mut claimed = claimed(&fx, &host);
+            claimed.lose_final_policy_read = true;
+            let error = with_completion_clock(|| {
+                execute_deterministic_action(
+                    &claimed,
+                    "handoff_land",
+                    &json!({}),
+                    &json!({"handoff_id":"handoff-retry","task_id":TASK_ID,"run_id":RUN_ID,
+                        "max_wait_seconds":30,"poll_interval_seconds":5}),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+            })
+            .expect_err("the lost read refuses the merge")
+            .to_string();
+            assert!(
+                error.contains("base policy could not be read again"),
+                "{error}"
+            );
+            assert_eq!(
+                fx.forge_lines("retry-sends"),
+                vec!["run rerun 700 --failed"]
+            );
+            assert_eq!(
+                locked(&claimed.steps).as_slice(),
+                [orbit_engine::HandoffLandingStep::Stop { repairable: false }],
+                "no merge intent was recorded"
+            );
+            let stops = locked(&claimed.stops);
+            assert_eq!(
+                stops[0]["waiting_gate"], "forge_observation_unavailable",
+                "{}",
+                stops[0]
+            );
+            assert!(!fx.forge.join("retry-merged").exists());
+        },
+    );
+}
+
+/// After an answered check rerun, losing a status, required-check, policy or
+/// merge-method read to transport holds immediately behind the typed waiting
+/// gate without another pass or repeated write. Once the forge recovers, the
+/// owner sweep opens the next attempt, which waits on the still-running rerun
+/// without asking for it a second time and then lands.
+#[test]
+fn a_verdict_read_lost_after_an_answered_rerun_holds_and_sweep_resumes_without_resending() {
+    let cases: [(&str, ReadMatcher); 4] = [
+        ("status", |op, _| op == "pr.status"),
+        ("required_checks", |op, input| {
+            op == "pr.required_checks" && input["policy_rest_only"] != true
+        }),
+        ("verdict_policy", |op, input| {
+            op == "pr.required_checks" && input["policy_rest_only"] == true
+        }),
+        ("merge_capabilities", |op, _| op == "pr.merge_capabilities"),
+    ];
+    isolated(
+        "ci_rerun::a_verdict_read_lost_after_an_answered_rerun_holds_and_sweep_resumes_without_resending",
+        |sandbox| {
+            for (label, matcher) in cases {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, host, _) = fixture(row);
+                    let claimed = claimed(&fx, &host);
+                    *locked(&claimed.lose_read_after_rerun) = Some(matcher);
+                    let waits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+                    let captured = waits.clone();
+                    let outcome = with_completion_clock(|| {
+                        orbit_engine::test_support::with_vcs_retry_wait(
+                            move |wait| captured.borrow_mut().push(wait.as_secs()),
+                            || {
+                                execute_deterministic_action(
+                                    &claimed,
+                                    "handoff_land",
+                                    &json!({}),
+                                    &json!({
+                                        "handoff_id": "handoff-retry",
+                                        "task_id": TASK_ID,
+                                        "run_id": RUN_ID,
+                                        "max_wait_seconds": 15,
+                                        "poll_interval_seconds": 5,
+                                    }),
+                                    false,
+                                    &HashMap::new(),
+                                    None,
+                                )
+                            },
+                        )
+                    });
+                    use orbit_types::workflow::DeliveryRefusal;
+                    let error = outcome.expect_err("the lost read holds the landing");
+                    assert!(
+                        matches!(
+                            error,
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                                ..
+                            }
+                        ),
+                        "{label}: expected ForgeObservationUnavailable hold, got {error:?}"
+                    );
+                    assert!(
+                        waits.borrow().is_empty(),
+                        "{label}: holds at once without another in-run transport pass: {:?}",
+                        waits.borrow()
+                    );
+                    assert_eq!(
+                        fx.forge_lines("retry-sends"),
+                        vec!["run rerun 700 --failed"],
+                        "{label}: rerun was requested once"
+                    );
+                    assert_eq!(
+                        locked(&claimed.steps).as_slice(),
+                        [orbit_engine::HandoffLandingStep::Stop { repairable: false }],
+                        "{label}: no merge intent was recorded"
+                    );
+                    {
+                        let stops = locked(&claimed.stops);
+                        assert_eq!(
+                            stops[0]["waiting_gate"], "forge_observation_unavailable",
+                            "{label}: {}",
+                            stops[0]
+                        );
+                        assert_eq!(
+                            stops[0]["observation"]["passes"], 1,
+                            "{label}: single pass only: {}",
+                            stops[0]
+                        );
+                    }
+                    if label == "verdict_policy" {
+                        assert!(
+                            !claimed
+                                .merge_method_read
+                                .load(std::sync::atomic::Ordering::SeqCst),
+                            "verdict_policy tripped on the verdict read before merge_capabilities"
+                        );
+                    }
+                    assert!(!fx.forge.join("retry-merged").exists(), "{label}: no merge");
+
+                    let gate_cleared = || {
+                        use orbit_types::workflow::handoff::LandingWaitGate;
+                        orbit_engine::test_support::with_vcs_retry_wait(
+                            |_| {},
+                            || {
+                                orbit_engine::landing_wait_gate_cleared(
+                                    &claimed,
+                                    &claimed.context,
+                                    LandingWaitGate::ForgeObservationUnavailable,
+                                )
+                            },
+                        )
+                        .unwrap()
+                    };
+                    assert!(
+                        !gate_cleared(),
+                        "{label}: gate stays closed while forge fails"
+                    );
+
+                    // Clear the network fault, and keep the rerun still running
+                    // (attempt 1 failure still visible until the first poll wait)
+                    // so the next attempt observes the reservation without
+                    // asking for the same rerun a second time.
+                    *locked(&claimed.lose_read_after_rerun) = None;
+                    let applied = fx.forge.join("retry-applied");
+                    if applied.exists() {
+                        fs::remove_file(&applied).unwrap();
+                    }
+                    assert!(gate_cleared(), "{label}: owner sweep wakes next attempt");
+
+                    locked(&claimed.steps).clear();
+                    locked(&claimed.stops).clear();
+                    let applied_on_wait = applied.clone();
+                    let resumed = with_completion_clock(|| {
+                        orbit_engine::test_support::with_vcs_retry_wait(
+                            move |_| {
+                                let _ = fs::write(&applied_on_wait, "2");
+                            },
+                            || {
+                                execute_deterministic_action(
+                                    &claimed,
+                                    "handoff_land",
+                                    &json!({}),
+                                    &json!({
+                                        "handoff_id": "handoff-retry",
+                                        "task_id": TASK_ID,
+                                        "run_id": RUN_ID,
+                                        "max_wait_seconds": 15,
+                                        "poll_interval_seconds": 5,
+                                    }),
+                                    false,
+                                    &HashMap::new(),
+                                    None,
+                                )
+                            },
+                        )
+                    });
+                    assert_eq!(
+                        resumed.unwrap_or_else(|e| panic!("{label}: {e}"))["phase"],
+                        "landed",
+                        "{label}"
+                    );
+                    assert_eq!(
+                        fx.forge_lines("retry-sends"),
+                        vec!["run rerun 700 --failed"],
+                        "{label}: next attempt does not repeat the still-running rerun"
+                    );
+                    assert!(fx.forge.join("retry-merged").exists(), "{label}: landed");
+                });
+            }
+        },
+    );
+}
+
+/// When the rerun's own request fails with an unknown outcome, a subsequent
+/// transport failure on a verdict read keeps the existing un-gated stop.
+/// The rerun request fails with an unknown outcome, the run turns out to have
+/// been rerun and passes, and the last base read before the merge is lost. No
+/// merge was sent, so the pass holds without a retry.
+#[test]
+fn a_final_base_read_lost_after_a_failed_rerun_request_holds_behind_the_forge_gate() {
+    isolated(
+        "ci_rerun::a_final_base_read_lost_after_a_failed_rerun_request_holds_behind_the_forge_gate",
+        |sandbox| {
+            let (fx, host, _) = fixture(sandbox);
+            let config_path = fx.forge.join("retry-config.json");
+            let mut config: Value =
+                serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+            config["reply"] = json!("unknown");
+            fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+            let mut claimed = claimed(&fx, &host);
+            claimed.lose_final_policy_read = true;
+            let applied = fx.forge.join("retry-applied");
+            let error = with_completion_clock(|| {
+                orbit_engine::test_support::with_vcs_retry_wait(
+                    move |_| fs::write(&applied, "2").unwrap(),
+                    || {
+                        execute_deterministic_action(
+                            &claimed,
+                            "handoff_land",
+                            &json!({}),
+                            &json!({"handoff_id":"handoff-retry","task_id":TASK_ID,"run_id":RUN_ID,
+                                "max_wait_seconds":30,"poll_interval_seconds":5}),
+                            false,
+                            &HashMap::new(),
+                            None,
+                        )
+                    },
+                )
+            })
+            .expect_err("the lost read refuses the merge");
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal:
+                            orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert_eq!(
+                fx.forge_lines("retry-sends"),
+                vec!["run rerun 700 --failed"]
+            );
+            assert_eq!(
+                locked(&claimed.steps).as_slice(),
+                [orbit_engine::HandoffLandingStep::Stop { repairable: false }],
+                "one pass, and no merge intent was recorded"
+            );
+            let stops = locked(&claimed.stops);
+            assert_eq!(
+                stops[0]["waiting_gate"], "forge_observation_unavailable",
+                "{}",
+                stops[0]
+            );
+            assert!(!fx.forge.join("retry-merged").exists());
+        },
+    );
+}
+
+#[test]
+fn a_failed_rerun_request_keeps_the_stop_without_a_waiting_gate() {
+    isolated(
+        "ci_rerun::a_failed_rerun_request_keeps_the_stop_without_a_waiting_gate",
+        |sandbox| {
+            let (fx, host, _) = fixture(sandbox);
+            let config_path = fx.forge.join("retry-config.json");
+            let mut config: Value =
+                serde_json::from_slice(&fs::read(&config_path).unwrap()).unwrap();
+            config["reply"] = json!("unknown");
+            fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+
+            let claimed = claimed(&fx, &host);
+            *locked(&claimed.lose_read_after_rerun) = Some(|op, _| op == "pr.status");
+            let outcome = with_completion_clock(|| {
+                execute_deterministic_action(
+                    &claimed,
+                    "handoff_land",
+                    &json!({}),
+                    &json!({"handoff_id":"handoff-retry","task_id":TASK_ID,"run_id":RUN_ID,
+                        "max_wait_seconds":120,"poll_interval_seconds":5}),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+            });
+            use orbit_types::workflow::DeliveryRefusal;
+            let error = outcome.expect_err("failed rerun keeps the un-gated stop");
+            assert!(
+                !matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                        ..
+                    }
+                ),
+                "unknown-outcome rerun must not hold behind the waiting gate: {error:?}"
+            );
+            assert_eq!(
+                fx.forge_lines("retry-sends"),
+                vec!["run rerun 700 --failed"]
+            );
+            assert_eq!(
+                locked(&claimed.steps).as_slice(),
+                [orbit_engine::HandoffLandingStep::Stop { repairable: false }]
+            );
+            let stops = locked(&claimed.stops);
+            assert!(
+                stops[0]["waiting_gate"].is_null(),
+                "no waiting gate recorded after a failed write: {}",
+                stops[0]
+            );
+            assert!(!fx.forge.join("retry-merged").exists());
         },
     );
 }
@@ -658,7 +1083,7 @@ fn owner_retry_preserves_read_only_and_independent_candidate_routes() {
                     input["completion"] = json!("review");
                     input["max_wait_seconds"] = json!(10);
                     let result = complete_with_logical_clock(&host, &input);
-                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), "42");
+                    let attempts = pr_auto_fix_attempts(&host.history(TASK_ID), "42").unwrap();
                     if case == "read_only" {
                         assert!(result.is_err(), "{case}: {result:?}");
                         assert!(attempts.is_empty(), "read-only completion admits no repair");

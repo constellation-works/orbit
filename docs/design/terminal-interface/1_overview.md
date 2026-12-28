@@ -1,8 +1,9 @@
 ---
 title: Terminal Interface — Overview
+id: DS-20
 owner: claude
 created_date: 2026-08-01
-updated_date: 2026-11-08
+updated_date: 2026-12-23
 last_validated: 2026-11-27
 status: Implemented
 stage: shipped

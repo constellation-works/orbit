@@ -16,6 +16,8 @@
 //! one. `flat` is measured baseline and deliveries held at current use, added
 //! after the clamp.
 
+use orbit_store::contract::ForecastMemoryTerms;
+
 use crate::host::resource::profile::ProfileMinute;
 
 /// Before the clamp, `mean_sum + 1.645 * sqrt(variance_sum)` is a normal-model
@@ -30,9 +32,9 @@ use crate::host::resource::profile::ProfileMinute;
 /// 13.5% (+5m, n=4,962), 15.5% (+10m, n=4,949), 18.0% (+20m, n=4,934) and 22.2%
 /// (+30m, n=4,892). These dated measurements do not establish a cause. Shared
 /// build and test phases may contribute, but that explanation has not been
-/// isolated or replayed. Recorded forecasts keep only summed bytes, not these
-/// terms, so a different `z` or aggregation cannot be replayed against that
-/// history; change it only with a replay that meets the target at every offset.
+/// isolated or replayed. Forecasts recorded then keep only summed bytes; newer
+/// ones also keep these terms. Change `z` or the aggregation only with a replay
+/// over recorded terms that meets the target at every offset.
 pub(crate) const MEMORY_SUM_Z: f64 = 1.645;
 
 /// What the forecast holds of memory at one minute.
@@ -56,6 +58,17 @@ impl MemoryTerms {
     pub(crate) fn bytes(&self) -> f64 {
         let quantile = self.mean_sum + MEMORY_SUM_Z * self.variance_sum.max(0.0).sqrt();
         (self.flat + quantile.max(self.p90_max).min(self.p90_sum)).round()
+    }
+
+    /// These terms as a forecast point records them.
+    pub(crate) fn recorded(&self) -> ForecastMemoryTerms {
+        ForecastMemoryTerms {
+            flat: self.flat,
+            mean_sum: self.mean_sum,
+            variance_sum: self.variance_sum,
+            p90_sum: self.p90_sum,
+            p90_max: self.p90_max,
+        }
     }
 
     /// Count `bytes` as they are, without spread.

@@ -1,8 +1,10 @@
-use orbit_core::app::InvocationAuditScope;
+use orbit_core::app::{AuditWriteFailure, InvocationAuditScope};
+use serde_json::Value;
 
 use super::resolved::Resolved;
 use crate::command;
 use crate::output;
+use crate::output::common::json::error_payload;
 use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Refuse this invocation if a plugin backend is the caller [ORB-12876].
@@ -37,11 +39,22 @@ pub(super) fn refuse_plugin_child_cli(
 /// back a payload and `output::common::render` projects it into the mode the sink
 /// resolved (spec §3). A rendering failure is a command failure — a payload
 /// that could not be serialized must not exit `0`.
+///
+/// `written_audit_failure` is the refusal of an invocation row the caller wrote
+/// before rendering (a command with no runtime). It is reported like a scope's
+/// own failure: a JSON error carries it as `audit_warning`.
+///
+/// `ready` is handed to the renderer, which calls it once the output can no
+/// longer fail to start. It is never called for a failed command, including one
+/// whose payload carries the failure that stopped it: that output is rendered,
+/// then the error is reported.
 pub(super) fn finish_command(
-    result: command::CommandOut,
+    mut result: command::CommandOut,
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
+    written_audit_failure: Option<AuditWriteFailure>,
+    ready: &mut dyn FnMut(),
 ) {
     let exit_code = result
         .as_ref()
@@ -52,23 +65,53 @@ pub(super) fn finish_command(
         .ok()
         .and_then(command::CommandOutput::audit_message)
         .map(str::to_owned);
+    let failure = result
+        .as_mut()
+        .ok()
+        .and_then(command::CommandOutput::take_failure);
+    // A failed command's held diagnostics are left to `report_error`, which
+    // drops them in a machine mode so stderr stays one object.
+    let succeeded = failure.is_none();
+    let mut ready_with_logs = || {
+        if succeeded {
+            orbit_common::observability::logging::release_stderr_logs();
+            ready();
+        }
+    };
     let rendered = result.and_then(|output| {
-        output::common::pipe::catch_closed_stdout(|| output::common::render::emit(output, sink))
+        output::common::pipe::catch_closed_stdout(|| {
+            output::common::render::emit(output, sink, &mut ready_with_logs)
+        })
     });
     // logging::exit uses process::exit, which does not run destructors. Persist
     // the complete render/stream outcome and duration before any exit below.
-    if let Some(audit) = audit
-        && let Err(failure) = audit.settle(
-            rendered.as_ref().copied(),
-            exit_code,
-            audit_message.as_deref(),
-        )
-    {
-        eprintln!("{failure}");
-    }
+    let audit_failure = audit
+        .and_then(|audit| {
+            audit
+                .settle(
+                    rendered.as_ref().copied(),
+                    exit_code,
+                    audit_message.as_deref(),
+                )
+                .err()
+        })
+        .or(written_audit_failure);
     if let Err(err) = rendered {
-        print_error(&err, sink, json_error_preference);
+        report_error(&err, sink, json_error_preference, audit_failure.as_ref());
         orbit_common::observability::logging::exit(1);
+    }
+    if let Some(failure) = failure {
+        report_error(
+            &failure.error,
+            sink,
+            json_error_preference,
+            audit_failure.as_ref(),
+        );
+        if json_error_format(sink, json_error_preference).is_none() {
+            eprintln!("{}", failure.tip);
+        }
+    } else if let Some(failure) = audit_failure {
+        eprintln!("{failure}");
     }
     if exit_code != 0 {
         orbit_common::observability::logging::exit(exit_code);
@@ -94,14 +137,36 @@ pub(super) fn print_error(
     sink: &OutputSink,
     tool_run_json_output: Option<bool>,
 ) {
+    report_error(error, sink, tool_run_json_output, None);
+}
+
+/// [`print_error`] for a failure whose audit row also went unwritten. A JSON
+/// report carries that warning as `audit_warning`, so stderr stays one object
+/// (STD-01 R19). Callers pass a refused or unopened invocation's report failure
+/// here rather than printing it, so every machine-mode failure stays one object.
+pub(super) fn report_error(
+    error: &orbit_common::OrbitError,
+    sink: &OutputSink,
+    tool_run_json_output: Option<bool>,
+    audit_failure: Option<&AuditWriteFailure>,
+) {
     if let Some(pretty) = json_error_format(sink, tool_run_json_output) {
-        let payload = crate::output::common::json::error_payload(error);
+        orbit_common::observability::logging::discard_stderr_logs();
+        let mut payload = error_payload(error);
+        if let (Some(failure), Some(fields)) = (audit_failure, payload.as_object_mut()) {
+            let warning = Value::String(failure.to_string());
+            fields.insert("audit_warning".to_string(), warning);
+        }
         if let Ok(rendered) = crate::output::common::json::render(&payload, pretty) {
             eprintln!("{rendered}");
             return;
         }
     }
 
+    orbit_common::observability::logging::release_stderr_logs();
+    if let Some(failure) = audit_failure {
+        eprintln!("{failure}");
+    }
     match error {
         orbit_common::OrbitError::InvalidInputDiagnostic {
             unknown_config_key: true,

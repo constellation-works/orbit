@@ -12,6 +12,7 @@ use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::plugin::refused_claim_json;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal
@@ -45,6 +46,78 @@ pub(super) fn doctor_check_worktree_reclaim(runtime: &Run) -> WorkspaceDoctorRes
         Err(error) => check(CHECK, WorkspaceDoctorStatus::Warning,
             format!("cannot inspect kept worktree output: {error}")),
     }
+}
+
+/// Each installed plugin whose record this host refuses to load, with how long
+/// the refusal has stood. Its tools are absent rather than failing, so nothing
+/// else on the host names the cause.
+pub(super) fn doctor_check_plugin_load(runtime: &Host) -> WorkspaceDoctorResult {
+    const CHECK: &str = "plugin-load";
+    let load = runtime.plugin_load();
+    if load.installed.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Skipped,
+            "no plugin is installed on this host".to_string(),
+        );
+    }
+    let refused = load
+        .registered
+        .iter()
+        .filter(|entry| !entry.grants_authorized)
+        .collect::<Vec<_>>();
+    if refused.is_empty() {
+        return check(
+            CHECK,
+            WorkspaceDoctorStatus::Ok,
+            "no installed plugin's record is refused".to_string(),
+        );
+    }
+    // The refusal stands whether or not its history can be read.
+    let standing = runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.plugin_load_refusal().standing())
+        .unwrap_or_default();
+    let message = refused
+        .iter()
+        .map(|entry| {
+            let reason = entry.diagnostic.as_deref().unwrap_or_default();
+            // An earlier claim refused in the same words stays standing
+            // beside this one, so the installed row's claim picks the span.
+            let claim = load
+                .installed
+                .iter()
+                .find(|installed| installed.name == entry.name)
+                .map(refused_claim_json);
+            let since = standing
+                .iter()
+                .find(|refusal| {
+                    refusal.reason.plugin_name == entry.name
+                        && refusal.reason.message == reason
+                        && Some(&refusal.reason.claim_json) == claim.as_ref()
+                })
+                .map(|refusal| {
+                    format!(
+                        " (refused since {}, last at {}, {} load(s))",
+                        refusal.first_seen_at.to_rfc3339(),
+                        refusal.last_seen_at.to_rfc3339(),
+                        refusal.refused_loads
+                    )
+                })
+                .unwrap_or_default();
+            format!("{reason}{since}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    actionable_check(
+        CHECK,
+        WorkspaceDoctorStatus::Warning,
+        message,
+        "Take the step each refused plugin names, then rerun `orbit doctor`.".to_string(),
+    )
 }
 
 /// The plugin section's source-built rows: each plugin this host built from
@@ -129,10 +202,9 @@ pub(super) fn doctor_check_tracked_orbit_files(runtime: &Base) -> WorkspaceDocto
     }
 
     // `ls-files` is outside `run_git`'s admitted subcommands.
-    let mut command = std::process::Command::new("git");
+    let mut command = orbit_common::fs::git::sanitized_git_command(runtime.env(), repo_root);
     command
         .args(["ls-files", "--", ".orbit"])
-        .current_dir(repo_root)
         .env("GIT_OPTIONAL_LOCKS", "0");
     let output = orbit_common::process::run_bounded_capped(
         &mut command,

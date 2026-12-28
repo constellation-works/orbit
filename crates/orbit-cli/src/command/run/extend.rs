@@ -49,8 +49,7 @@ pub struct RunExtendArgs {
     #[arg(long, value_name = "TEXT")]
     pub reason: Option<String>,
 
-    /// Token for this workspace's exclusive claim, when another operator holds
-    /// one. Falls back to `ORBIT_WORKSPACE_CLAIM_TOKEN`.
+    /// Workspace claim token (default: `ORBIT_WORKSPACE_CLAIM_TOKEN`)
     #[arg(long)]
     pub claim_token: Option<String>,
 }

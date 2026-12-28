@@ -20,7 +20,10 @@ Clap entry point (`orbit` binary) and client configuration. Assembles MCP, Regis
 output policy shared by local execution, host routing and workspace-less notice
 aggregation. `ToolRunArgs` requests write sidecars before workspace binding,
 then builds the shape from prepared input and applies the compact list hint to
-the execution input. Routed calls alone carry the declared model to the owner.
+the execution input. Core's `TaskFieldsResultPolicy` and `TaskListResultPolicy`
+(`orbit_core::app::task`) decide the task tools' result rules; the CLI passes
+its flags and renders what they return. Routed calls alone carry the declared
+model to the owner.
 
 ## Dependencies
 

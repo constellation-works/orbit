@@ -31,8 +31,7 @@ use crate::parse::parse_since;
                        orbit run settlements --since 2026-10-01T00:00:00Z --no-reconcile --json"
 )]
 pub struct RunSettlementsArgs {
-    /// Only settlements recorded at or after this RFC 3339 time or relative
-    /// duration (7d, 24h)
+    /// Only settlements since this RFC 3339 time or duration ago (7d, 24h)
     #[arg(long)]
     pub since: Option<String>,
 
@@ -60,7 +59,7 @@ impl ExecuteCore for RunSettlementsArgs {
         ])
         .empty_message("no claimed-leaf settlements recorded");
         for settlement in &settlements {
-            use comfy_table::Cell;
+            use crate::output::common::table::Cell;
             let kind = doc_label(&settlement.kind);
             let class = doc_label(&settlement.failure_class);
             table.add_row(vec![

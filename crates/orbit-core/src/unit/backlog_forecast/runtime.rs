@@ -67,35 +67,42 @@ pub fn serve_backlog_forecast(
 }
 
 /// Fill the canonical hourly slot on the owner clock, without requiring
-/// an endpoint read. The transaction remains the authority if a read races
-/// this early check. Recent slots skip history reads and simulation.
-pub(crate) fn record_scheduled_backlog_forecast(
+/// an endpoint read: the work of one scheduled forecast run. The transaction
+/// remains the authority if a read races these early checks. Recent slots skip
+/// history reads and simulation. `true` when this call stored a forecast.
+pub(super) fn record_scheduled_backlog_forecast(
     rt: &Run,
     now: DateTime<Utc>,
-) -> Result<(), OrbitError> {
+) -> Result<bool, OrbitError> {
+    if !hourly_slot_unfilled(rt, now)? || !has_open_work(rt)? {
+        return Ok(false);
+    }
+    let options = options::parse_options(BacklogForecastHistory::default(), None, None)?;
+    let forecast = super::calculate::calculate_backlog_forecast(rt, &options, now)?;
+    Ok(forecast["stored"]["recorded"] == true)
+}
+
+/// Whether this checkout owns its task records and no forecast was stored in
+/// the hour before `now`.
+pub(super) fn hourly_slot_unfilled(rt: &Run, now: DateTime<Utc>) -> Result<bool, OrbitError> {
     if rt.stored().task().writer().is_err() {
-        return Ok(());
+        return Ok(false);
     }
-    if backlog_forecasts(rt.stored(), 1)?
+    Ok(!backlog_forecasts(rt.stored(), 1)?
         .first()
-        .is_some_and(|latest| latest.forecast_at > now - Duration::minutes(STORE_INTERVAL_MINUTES))
-    {
-        return Ok(());
-    }
-    // The canonical store keeps every non-proposed forecast item, so the
-    // scheduled admission must match that base cohort: proposed-only
-    // work stores nothing and stays skipped here, as before.
-    if !task::list_task_metadata(rt.stored())?.iter().any(|task| {
+        .is_some_and(|latest| latest.forecast_at > now - Duration::minutes(STORE_INTERVAL_MINUTES)))
+}
+
+/// Whether there is work to forecast. The canonical store keeps every
+/// non-proposed forecast item, so the scheduled admission must match that base
+/// cohort: proposed-only work stores nothing and stays skipped.
+pub(super) fn has_open_work(rt: &Run) -> Result<bool, OrbitError> {
+    Ok(task::list_task_metadata(rt.stored())?.iter().any(|task| {
         matches!(
             task.status,
             TaskStatus::Backlog | TaskStatus::InProgress | TaskStatus::Blocked
         )
-    }) {
-        return Ok(());
-    }
-    let options = options::parse_options(BacklogForecastHistory::default(), None, None)?;
-    super::calculate::calculate_backlog_forecast(rt, &options, now)?;
-    Ok(())
+    }))
 }
 
 /// Store `forecast` for this workspace unless one newer than

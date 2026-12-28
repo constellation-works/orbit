@@ -1,17 +1,18 @@
-//! Host-local routine cursor, fire, pause and circuit-breaker records.
+//! Host-local routine cursor, fire, pause, circuit-breaker and pass records.
 
 mod breaker;
 mod cursor;
 mod fingerprint;
 mod fires;
+mod pass_history;
 mod pause;
 
 use rusqlite::Connection;
 
 use crate::contract::{
     RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState, RoutineCursor,
-    RoutineFireIntentParams, RoutineFireRecord, RoutineFireState, RoutinePauseRecord,
-    RoutineSlotAttempts,
+    RoutineFireIntentParams, RoutineFireRecord, RoutineFireState, RoutinePassSpan, RoutinePassView,
+    RoutinePauseRecord, RoutineSlotAttempts,
 };
 use crate::store::{Snapshot, Tx};
 

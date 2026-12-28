@@ -1,5 +1,6 @@
 //! Git worktree inventory, including the legacy line-delimited format.
 
+use orbit_types::plugin::is_full_commit_id;
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -190,7 +191,7 @@ pub fn decode_legacy_worktree_porcelain(
                 .get(i)
                 .and_then(|line| line.strip_prefix(b"HEAD "))
                 .ok_or_else(invalid)?;
-            if !matches!(head.len(), 40 | 64) || !head.iter().all(u8::is_ascii_hexdigit) {
+            if !std::str::from_utf8(head).is_ok_and(is_full_commit_id) {
                 return Err(invalid());
             }
             i += 1;

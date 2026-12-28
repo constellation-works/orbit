@@ -45,6 +45,15 @@ impl TaskV2Store {
         self.coordination.observe_landing_attempt(handoff_id)
     }
 
+    /// Observe one handoff's landing start request without entering or
+    /// waiting on the commit boundary.
+    pub fn observe_landing_start_request(
+        &self,
+        handoff_id: &str,
+    ) -> Result<Option<orbit_types::workflow::handoff::LandingStartRequest>, OrbitError> {
+        self.coordination.observe_landing_start_request(handoff_id)
+    }
+
     /// Landing start requests for this owner.
     pub fn landing_start_requests(
         &self,
@@ -260,6 +269,16 @@ impl TaskV2Store {
     ) -> Result<crate::contract::LateLeafReportWrite, OrbitError> {
         self.coordination
             .record_late_leaf_report(claim_id, machine_id, run_id, effort, crew, model)
+    }
+
+    /// Keep the executing machine's newest report of a live claimed leaf.
+    pub fn record_leaf_observation(
+        &self,
+        claim_id: &str,
+        observation: &crate::contract::LeafObservation,
+    ) -> Result<(), OrbitError> {
+        self.coordination
+            .record_leaf_observation(claim_id, observation)
     }
 
     /// Retain one task-branch CI receipt, or queue it for a protecting claim.

@@ -41,9 +41,43 @@ usage directly or on its immediate result object; deeper result data is ignored.
 Declared counters are a compatibility fallback only when the capture contains no
 provider counters. Direct, named and model rollups take precedence, including
 explicit zeroes and counters in separate provider frames.
-Claude's terminal usage rollup takes precedence over its duplicate model map and
-retains the separate five-minute and one-hour cache creation counts. Raw Codex
-tool events remain available to invocation tracing.
+When Claude's `result` frames carry `model_usage_since_last_result`, Orbit
+counts tokens, `provider_cost_usd` (summing each model's `costUSD`), and
+`provider_model` exclusively from `model_usage_since_last_result` rather than
+the session-cumulative `modelUsage` and `total_cost_usd` fields. Because
+`model_usage_since_last_result` covers only the calls executed by the current
+process since its previous result (including that call's subagents) and omits
+spend restored by `--resume`, a first invocation and any resumed invocations of
+the same session sum to the session total without double-counting; an empty
+`{}` records zero tokens and `0.0` cost rather than falling back to restored
+session totals, and a multi-result stream sums every result's delta while
+answer projection stays on the terminal `result`.
+
+When a `model_usage_since_last_result` map has no 5m/1h split (Claude CLI
+2.1.310), every token total still comes from the map. The 1-hour count of that
+result's sibling `usage`, capped at the map's cache-write total, is counted in
+the 1-hour bucket, and the remaining cache writes in the 5-minute bucket. This
+is exact when both report the same cache writes. When the map reports more (for
+example when subagents ran), 1-hour writes that `usage` does not cover are
+counted at the 5-minute rate.
+
+When `model_usage_since_last_result` is absent (older CLIs or `--output-format
+json`), Orbit reads only the terminal `result` frame so cumulative within-process
+`modelUsage` is not double-counted: `modelUsage` takes precedence over its
+sibling `usage` rollup whenever it retains the separate five-minute and
+one-hour cache creation counts (`cacheCreationEphemeral5mInputTokens` and
+`cacheCreationEphemeral1hInputTokens`), or when `usage` carries no split to
+lose, and `total_cost_usd` supplies `provider_cost_usd`. When `modelUsage` is
+absent or omits the split on an older CLI while `usage` provides it, Orbit
+falls back to `usage` and its split; the two sources are never summed. When
+`model_usage_since_last_result` or `modelUsage` names multiple models, Orbit
+sums every model's token buckets (including each model's five-minute and
+one-hour cache creation counts) into the invocation's single `TokenUsage`
+total, while `provider_model` records the unique highest-`costUSD` model. When
+a `modelUsage` or `model_usage_since_last_result` entry's 5m and 1h counts sum
+to less than its `cacheCreationInputTokens`, the unattributed remainder is
+counted in the 5-minute bucket. Raw Codex tool events remain available to
+invocation tracing.
 
 Codex prompt-tier evidence reads every request after the session rollout's latest
 `task_started`, retaining the running-total deduplication across resumes. Earlier

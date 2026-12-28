@@ -1,6 +1,6 @@
 // Orbit dashboard task readiness, pilot warnings and operator records.
 
-import { captureWorkspaceVisit, el, fetchJson, patchJson, postJson, runHref, bindTaskLink } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, patchJson, postJson, runHref, bindTaskLink, writeFailureText } from './common.js';
 import { drainReason, drainReadinessEntry, drainReadinessFor, drainReadinessView, replaceDrainReadinessEntry } from './drain-waits.js';
 import { applyUpdatedTask, currentTaskRecord, forgetTaskDetailLoad } from './task-data.js';
 import * as taskShared from './task-shared.js';
@@ -230,10 +230,8 @@ export function buildDeliveryAttentionBanner(task) {
   ]);
 }
 
-// The pilot-hold callout on a proposed task: the pilot warning triage's summary
-// and one button per option when it opened a decision, else the findings and
-// the plain hold explanation. The raw findings sit under a collapsed "Details".
-export function buildPilotWarnings(task, detail, context) {
+// The pilot's findings on a proposed task as a list, or null without any.
+export function buildPilotFindings(task) {
   const findings = pilotWarnings(task);
   if (!findings.length) return null;
   const labels = {
@@ -241,27 +239,26 @@ export function buildPilotWarnings(task, detail, context) {
     validation_tool_warnings: "Validation tool", blocked_by: "Prerequisite",
     adr_conflicts: "Conflict",
   };
-  const decision = taskDecision.pilotHoldDecision(task);
-  const list = el("ul", { class: "pilot-warning-findings" }, findings.map(finding => el("li", {}, [
+  return el("ul", { class: "pilot-warning-findings" }, findings.map(finding => el("li", {}, [
     el("strong", { text: `${labels[finding.kind] || String(finding.kind).replaceAll("_", " ")}: ` }),
     el("span", { text: finding.text }),
   ])));
+}
+
+// The pilot-hold callout on a proposed task: the findings and the plain hold
+// explanation. When the pilot warning triage opened a decision, the decision
+// section shows the findings instead.
+export function buildPilotWarnings(task) {
+  const list = buildPilotFindings(task);
+  if (!list || taskDecision.pilotHoldDecision(task)) return null;
   const content = el("div", { class: "task-attention-content" }, [
     el("h3", { class: "task-attention-title", text: "Pilot warnings" }),
-  ]);
-  if (decision && detail && context) {
-    content.appendChild(taskDecision.buildDecisionCard(task, decision, detail, context));
-    content.appendChild(el("details", { class: "task-block-details" }, [
-      el("summary", { text: "Details" }),
-      list,
-    ]));
-  } else {
-    content.appendChild(el("p", {
+    el("p", {
       class: "task-attention-body",
       text: "The drain holds this task while these warnings remain. An unenforced prerequisite warning clears automatically when its named task finishes or a dependency edge enforces it. If warnings remain, editing its description, acceptance criteria or context files re-pilots it automatically; a comment does not. An operator can also re-pilot it explicitly.",
-    }));
-    content.appendChild(list);
-  }
+    }),
+    list,
+  ]);
   return el("section", { class: "task-attention warning pilot-warnings", "aria-label": "Pilot warnings" }, [
     el("span", { class: "task-attention-icon", "aria-hidden": "true" }),
     content,
@@ -413,7 +410,7 @@ export async function runOperatorRecord(task, detail, btnNode, context, request)
     for (const b of held) b.disabled = false;
     if (!visit.isCurrent()) return;
     const code = error && error.code ? error.code : "operator_record_refused";
-    const message = `[${code}] ${error.message || String(error)}`;
+    const message = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     taskShared.taskState.operatorRecordRefusals.set(key, message);
     taskShared.rerender(context);
     scheduleOperatorRecordRefusalExpiry(key, message, context);
@@ -653,7 +650,7 @@ async function runTagWrite(task, button, context, request) {
     button.disabled = false;
     if (!visit.isCurrent()) return;
     const code = error && error.code ? error.code : request.refusalCode;
-    const message = `[${code}] ${error.message || String(error)}`;
+    const message = writeFailureText(error, `[${code}] ${error.message || String(error)}`);
     taskShared.taskState.operatorRecordRefusals.set(key, message);
     taskShared.rerender(context);
     scheduleOperatorRecordRefusalExpiry(key, message, context);
@@ -883,6 +880,42 @@ function buildPilotSkipped(task, entry) {
   return el("div", { class: "readiness-note readiness-pilot-skipped", text });
 }
 
+const count = (number, noun, plural = `${noun}s`) => `${number} ${number === 1 ? noun : plural}`;
+
+// Why a waiting entry waits, short enough for the closed metadata card.
+function shortWait(badge) {
+  if (badge.dependencies.length) return count(badge.dependencies.length, "dependency", "dependencies");
+  if (badge.holders.length === 1) return `held by ${badge.holders[0]}`;
+  if (badge.holders.length) return count(badge.holders.length, "lock holder");
+  if (badge.reason === "unmet_dependency") return "dependencies";
+  return badge.text.replace(/^waits on /, "");
+}
+
+// The Readiness card in one line: the state in words, the reason in short and
+// the dot's pool. Null when the card has no Readiness row. A task awaiting
+// approval says so in its status already, so its gaps are the reason instead.
+export function readinessSummary(readiness, drain) {
+  if (!readiness && !drain) return null;
+  if (readiness && readiness.preparing) return { pool: "other", words: ["Preparing"] };
+  const gaps = readiness ? readinessGaps(readiness).length : 0;
+  const gapWords = gaps ? [count(gaps, "gap")] : [];
+  const blocked = Boolean(readiness) && readiness.ready === false;
+  const entry = drain && drain.entry;
+  if (!entry) {
+    if (gaps) return { pool: blocked ? "locks" : "other", words: [blocked ? "Not ready" : "Advisory", ...gapWords] };
+    // Only a drain read can say the task is eligible; with none the state is unknown.
+    return { pool: "other", words: [drain && drain.pending ? "Checking readiness…" : "Readiness unknown"] };
+  }
+  const view = drainReadinessView(entry);
+  if (!view.badge) return { pool: view.pool, words: [view.poolLabel, ...gapWords] };
+  if (gaps && view.badge.reason === "not_backlog") {
+    return { pool: view.pool, words: [blocked ? "Not ready" : "Waiting", ...gapWords] };
+  }
+  // A scheduled wait is told by the time the card shows beside these words.
+  const cause = view.badge.reason === "scheduled" ? [] : [shortWait(view.badge)];
+  return { pool: view.pool, words: ["Waiting", ...cause, ...gapWords] };
+}
+
 // The detail's Readiness card: why the drain is or is not taking the task,
 // then each preparation gap with its severity and its fix. "Ready" is claimed
 // only for a task the drain reports eligible with nothing missing.
@@ -902,7 +935,11 @@ export function buildReadinessBlock(readiness, drain, workspace, task = null, co
   const waiver = buildReadinessWaiver(task, readiness, context);
   if (gaps.length === 0) {
     const eligible = drain && drain.entry && drain.entry.eligible === true;
-    wrap.appendChild(el("div", { class: "readiness-note", text: eligible ? "Ready: nothing is missing." : "No preparation gaps." }));
+    // The phone form leaves out a note that only says nothing is wrong.
+    wrap.appendChild(el("div", {
+      class: eligible ? "readiness-note" : "readiness-note readiness-no-gaps",
+      text: eligible ? "Ready: nothing is missing." : "No preparation gaps.",
+    }));
     if (waiver) wrap.appendChild(waiver);
     return wrap;
   }

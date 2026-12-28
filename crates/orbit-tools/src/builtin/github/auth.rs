@@ -10,6 +10,7 @@ super::gh_tool! {
     name: "github.auth.status";
     description: "Preflight the GitHub CLI surface (`available` and `authenticated`); neither absence nor missing credentials is an error. Quota details: the orbit skill's tool-surface-registry.md reference, section `GitHub auth status`.";
     parameters: [];
+    execution_kind: ReadOnly;
     execute: |ctx, input| {
         let probe = build_exec_request(&input)?;
         let caller = super::common::quota_caller(ctx);
@@ -56,7 +57,7 @@ super::gh_tool! {
     }
 }
 
-/// Why an auth probe produced no `gh` result.
+/// Why an auth probe reported the CLI unavailable or unauthenticated.
 ///
 /// Only a spawn failure says the CLI is absent. A refused App credential
 /// fails before the spawn, and a local quota hold runs nothing; both leave an
@@ -71,7 +72,7 @@ pub enum AuthProbeFault {
     CredentialRefused,
     /// The local quota guard held the probe's API read; `gh` did not run.
     QuotaHold,
-    /// Any other failure before a `gh` result: an unsupported host or a
+    /// Any other failure before a usable `gh` result: an unsupported host or a
     /// spent time budget.
     Unusable,
 }
@@ -152,7 +153,7 @@ fn unusable(ctx: &crate::ToolContext, error: &OrbitError) -> Value {
 }
 
 /// The host's GitHub quota record for this lane's account, or `null` when this
-/// process does not guard its `gh` reads.
+/// process does not guard its `gh` reads or credential binding fails.
 fn quota_status(ctx: &crate::ToolContext) -> Value {
     crate::github_quota::host_quota_status(&ctx.env)
         .and_then(|status| serde_json::to_value(status).ok())

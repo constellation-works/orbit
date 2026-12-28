@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use super::verdict;
 use crate::context::{PrAutoFixAdmission, PrAutoFixRequest, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::retry_lineage::repair_ledger_runs;
+use crate::executor::automation::vcs::commit::retry_lineage::repair_ledger_runs;
 
 /// What an auto-fix run may do, read once per completion step.
 pub(in crate::executor::automation::vcs::delivery) struct AutoFix {

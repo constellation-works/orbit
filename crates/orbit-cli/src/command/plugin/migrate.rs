@@ -11,7 +11,7 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 pub struct PluginMigrateArgs {
     /// The executable the v1 sidecars belong to
     pub binary: String,
-    /// Sidecar files to fold in (default: every `*.orbit-tool.yaml` beside the binary)
+    /// Sidecar files to fold in (default: `*.orbit-tool.yaml` by the binary)
     #[arg(long = "sidecar")]
     pub sidecars: Vec<PathBuf>,
     /// Version for the generated manifest
@@ -21,8 +21,6 @@ pub struct PluginMigrateArgs {
     #[arg(long)]
     pub name: Option<String>,
     /// Source directory to write the plugin into (default: print the manifest)
-    ///
-    /// Writes `.orbit-plugin/plugin.yaml` plus the copied backend.
     #[arg(long)]
     pub out_dir: Option<PathBuf>,
 }

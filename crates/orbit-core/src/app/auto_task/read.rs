@@ -95,8 +95,20 @@ pub(crate) fn auto_task_missing(rt: &Base, name: &str, shared_fallback: bool) ->
         .collect::<Vec<_>>()
         .join(", ");
     OrbitError::InvalidInput(format!(
-        "no such auto-task '{name}'; searched definition roots: {roots}; run `orbit auto-task list` with the same workspace/root selection"
+        "no such auto-task '{name}'; searched definition roots: {roots}{}",
+        orbit_common::not_found_guidance::AUTO_TASK_LIST
     ))
+}
+
+pub(crate) fn auto_task_missing_without_roots(name: &str) -> OrbitError {
+    OrbitError::InvalidInput(auto_task_missing_without_roots_message(name))
+}
+
+pub(crate) fn auto_task_missing_without_roots_message(name: &str) -> String {
+    format!(
+        "no such auto-task '{name}'{}",
+        orbit_common::not_found_guidance::AUTO_TASK_LIST
+    )
 }
 
 /// Union by file identity, including faulty local entries so a broken or

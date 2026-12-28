@@ -2,7 +2,14 @@
 //! method the dashboard's handler called before.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
+use orbit_common::governance::authorization::{
+    DASHBOARD_ACT_APPROVE, DASHBOARD_DECISION_ANSWER, DASHBOARD_PLUGIN_PAGE_ACTION,
+    DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT, GovernedOperation,
+};
+use orbit_types::identity::{RecordActor, RecordActorKind};
+use orbit_types::task::{
+    DecisionGate, TaskWriteProvenance, TaskWriteSurface, is_human_attributed_task_actor,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -16,13 +23,13 @@ use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ProposalCaptureCaller;
 use crate::app::task::TaskRiskinessEstimator;
-use crate::app::task::TaskUpdateParams;
 use crate::app::task::pilot::record_pilot_admission_as_human;
 use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
 use crate::runtime::Run;
+use crate::runtime::record_actor::{actor_for_label, is_human_label};
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -36,6 +43,26 @@ struct PageRender<'a> {
     detail: Option<&'a str>,
     riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
     detail_candidate: bool,
+}
+
+/// The operator action a dashboard answer to a `gate` request is. Every gate
+/// needs the operator session; a gate whose answer performs an action the
+/// dashboard also offers elsewhere is judged and audited as that action.
+pub fn dashboard_answer_operation(gate: DecisionGate) -> &'static GovernedOperation {
+    match gate {
+        DecisionGate::ScriptGrant => &DASHBOARD_SCRIPT_GRANT,
+        DecisionGate::ResidentAuthority
+        | DecisionGate::ConsensusCall
+        | DecisionGate::ConsensusDecision => &DASHBOARD_RESIDENT_WRITE,
+        DecisionGate::PluginRequest => &DASHBOARD_PLUGIN_PAGE_ACTION,
+        DecisionGate::ActRequest => &DASHBOARD_ACT_APPROVE,
+        DecisionGate::BlockTriage
+        | DecisionGate::PilotAdmission
+        | DecisionGate::ProposedApproval
+        | DecisionGate::ReviewApproval
+        | DecisionGate::AgentRequest
+        | DecisionGate::ModelAnswerReview => &DASHBOARD_DECISION_ANSWER,
+    }
 }
 
 /// Apply one dashboard write as the dashboard's own, attributed to the
@@ -54,7 +81,22 @@ pub(super) fn write(
     } = write;
     let mut provenance = TaskWriteProvenance::new(Some(TaskWriteSurface::Web), forwarded_caller);
     if !matches!(&action, DashboardAction::Propose(_)) {
-        provenance.actor = Some(Box::new(runtime.host().local_record_actor()));
+        let mut actor = runtime.host().local_record_actor();
+        if let DashboardAction::Comment { author, .. } = &action {
+            // The dashboard server may inherit an agent or managed-run
+            // environment, so comment attribution follows the sanitized
+            // comment author rather than the ambient process actor.
+            let author = author.trim();
+            if is_human_attributed_task_actor(author)
+                && !matches!(author, "agent" | "workflow" | "unknown")
+                && !(author.starts_with("human:") && !is_human_label(author))
+            {
+                actor = RecordActor::new(RecordActorKind::Human, author);
+            } else if actor.actor_kind == RecordActorKind::Human {
+                actor = actor_for_label(author);
+            }
+        }
+        provenance.actor = Some(Box::new(actor));
     }
     let actor = provenance
         .caller
@@ -97,6 +139,11 @@ fn apply(
     actor: &str,
 ) -> Result<Applied, OrbitError> {
     let operator_session = caller.is_dashboard_operator();
+    let operator = operator_session && !runtime.base().decision_process_confined();
+    let unnamed = || TaskUpdateIdentity {
+        operator,
+        ..TaskUpdateIdentity::default()
+    };
     let screened = |written: Result<ScreenedTaskWrite, OrbitError>| {
         written.map(|written| Applied::Screened(Box::new(written)))
     };
@@ -141,7 +188,11 @@ fn apply(
                         assembled.params,
                         &TaskWriteScreen::unbound(allow_missing_context),
                         assembled.authority,
-                        TaskUpdateIdentity { agent: None, model },
+                        TaskUpdateIdentity {
+                            agent: None,
+                            model,
+                            operator,
+                        },
                         status_note,
                     )
                 },
@@ -152,19 +203,11 @@ fn apply(
             message,
             author,
         } => screened(
-            task::update_task_as_human(
-                runtime,
-                &id,
-                TaskUpdateParams {
-                    comment: Some(message),
-                    ..TaskUpdateParams::default()
-                },
-                author,
-            )
-            .map(ScreenedTaskWrite::from),
+            super::update::comment_from_dashboard(runtime, &id, message, author, operator)
+                .map(ScreenedTaskWrite::from),
         ),
         DashboardAction::Approve { id, note, comment } => screened(
-            task::approve_task_dashboard_screened(runtime, &id, note, comment, None, None),
+            task::approve_task_dashboard_screened(runtime, &id, note, comment, unnamed()),
         ),
         DashboardAction::Reject { id, note, comment } => screened(
             task::reject_task(runtime.host(), &id, note, comment).map(ScreenedTaskWrite::from),
@@ -198,25 +241,11 @@ fn apply(
                 (
                     |request| {
                         super::audit::note_target_id(&request.task_id);
-                        use orbit_common::governance::authorization::{
-                            DASHBOARD_ACT_APPROVE, DASHBOARD_PLUGIN_PAGE_ACTION,
-                            DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
-                        };
-                        use orbit_types::task::DecisionGate;
-                        let governed = match request.gate {
-                            DecisionGate::ScriptGrant => Some(&DASHBOARD_SCRIPT_GRANT),
-                            DecisionGate::ResidentAuthority
-                            | DecisionGate::ConsensusCall
-                            | DecisionGate::ConsensusDecision => Some(&DASHBOARD_RESIDENT_WRITE),
-                            DecisionGate::PluginRequest => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
-                            DecisionGate::ActRequest => Some(&DASHBOARD_ACT_APPROVE),
-                            _ => None,
-                        };
-                        if let Some(operation) = governed {
-                            crate::app::dashboard_access(operation, operator_session).map_err(
-                                |denial| OrbitError::AuthorizationDenied(Box::new(denial)),
-                            )?;
-                        }
+                        crate::app::dashboard_access(
+                            dashboard_answer_operation(request.gate),
+                            operator_session,
+                        )
+                        .map_err(|denial| OrbitError::AuthorizationDenied(Box::new(denial)))?;
                         Ok(())
                     },
                     || {},
@@ -225,7 +254,8 @@ fn apply(
         })
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
         DashboardAction::Archive { id, force } => {
-            task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))
+            task::transition::archive_task_with_identity(runtime, &id, force, unnamed())
+                .map(|()| outcome(Outcome::Done))
         }
         DashboardAction::SettleMerged { id, actor } => {
             super::settle_externally_merged_task_as(runtime, &id, Some(actor), None)

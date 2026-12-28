@@ -33,6 +33,7 @@ mod identity;
 mod known_red;
 mod late_effort;
 mod model;
+mod observation;
 mod pull;
 mod refusal;
 mod settlement;
@@ -44,5 +45,6 @@ pub(crate) use identity::{admission_claims, admitted_claim_receipt, claim_receip
 pub(crate) use late_effort::serve_claim_effort_with_crew;
 pub use late_effort::{LateEffortReportResult, serve_claim_effort};
 pub use model::TaskPullResponse;
+pub use observation::serve_claim_observe;
 pub use pull::serve_task_pull;
 pub use settlement::serve_claim_settle;

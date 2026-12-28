@@ -90,6 +90,7 @@ pub(crate) fn steer_task_prompt(
     step_id: &str,
     task: &Task,
     comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
 ) -> Result<Option<Value>, OrbitError> {
     let state = rt.stored().stores().jobs().read_run_state(run_id)?;
     let mut watermark = steering_watermark(rt.stored(), &task.id, state.as_ref())?;
@@ -97,7 +98,7 @@ pub(crate) fn steer_task_prompt(
         .as_ref()
         .and_then(|state| state.steering_rounds.get(&task.id)?.last());
     let pending = if let Some(watermark) = &watermark {
-        pending_operator_comments(watermark, comments)
+        pending_operator_comments(watermark, comments, history)
     } else if state.is_some() {
         // A run enabled mid-flight has no watermark either. Its first
         // enabled prompt must use the same baseline as the gate, even
@@ -109,12 +110,13 @@ pub(crate) fn steer_task_prompt(
             run_id,
             &task.id,
             comments,
+            history,
             round.and_then(|round| round.candidate_source.as_deref()),
         )?
         .into_iter()
         .collect();
         let baseline = SteeringWatermark::default();
-        let pending = pending_operator_comments(&baseline, comments)
+        let pending = pending_operator_comments(&baseline, comments, history)
             .into_iter()
             .filter(|comment| outstanding.contains(&comment.mark))
             .collect();
@@ -199,15 +201,16 @@ fn read_steering_gate(
 ) -> Result<SteeringGateReading, OrbitError> {
     let task = task::get_task(rt, task_id)?;
     let comments = task::get_task_comments(rt, task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let state = rt.stores().jobs().read_run_state(run_id)?.ok_or_else(|| {
         OrbitError::Execution(format!("run {run_id} has no pipeline state to gate"))
     })?;
     let outstanding = match steering_watermark(rt, task_id, Some(&state))? {
-        Some(watermark) => pending_operator_comments(&watermark, &comments)
+        Some(watermark) => pending_operator_comments(&watermark, &comments, &history)
             .into_iter()
             .map(|comment| comment.mark)
             .collect(),
-        None => inherited_outstanding(rt, run_id, task_id, &comments, candidate_source)?,
+        None => inherited_outstanding(rt, run_id, task_id, &comments, &history, candidate_source)?,
     };
     Ok(gate_verdict(task.status, outstanding))
 }
@@ -228,6 +231,7 @@ fn inherited_outstanding(
     run_id: &str,
     task_id: &str,
     comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
     candidate_source: Option<&str>,
 ) -> Result<Vec<CommentLogMark>, OrbitError> {
     let jobs = rt.stores().jobs();
@@ -236,7 +240,7 @@ fn inherited_outstanding(
             .ok_or_else(|| OrbitError::Execution(format!("run {run_id} has no run record to gate")))
     };
     let pending = |watermark: &SteeringWatermark| {
-        pending_operator_comments(watermark, comments)
+        pending_operator_comments(watermark, comments, history)
             .into_iter()
             .map(|comment| comment.mark)
             .collect()
@@ -306,7 +310,7 @@ fn inherited_outstanding(
     Ok(comments
         .iter()
         .enumerate()
-        .filter(|(_, comment)| comment.at > started && is_steering(comment))
+        .filter(|(_, comment)| comment.at > started && is_steering(comment, history))
         .filter_map(|(position, _)| comment_mark(comments, position))
         .collect())
 }
@@ -521,21 +525,24 @@ fn gate_verdict(status: TaskStatus, outstanding: Vec<CommentLogMark>) -> Steerin
 fn pending_operator_comments(
     watermark: &SteeringWatermark,
     comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
 ) -> Vec<PendingComment> {
     comments
         .iter()
         .enumerate()
         .filter_map(|(position, comment)| {
             let mark = comment_mark(comments, position)?;
-            (!watermark.covers(mark.position) && is_steering(comment)).then(|| PendingComment {
-                mark,
-                text: format!(
-                    "[comment {} by {} at {}]\n{}",
-                    mark.position,
-                    comment.by,
-                    comment.at.to_rfc3339_opts(SecondsFormat::Secs, true),
-                    comment.message
-                ),
+            (!watermark.covers(mark.position) && is_steering(comment, history)).then(|| {
+                PendingComment {
+                    mark,
+                    text: format!(
+                        "[comment {} by {} at {}]\n{}",
+                        mark.position,
+                        comment.by,
+                        comment.at.to_rfc3339_opts(SecondsFormat::Secs, true),
+                        comment.message
+                    ),
+                }
             })
         })
         .collect()
@@ -544,8 +551,8 @@ fn pending_operator_comments(
 /// Whether `comment` is operator guidance a run must deliver: not an
 /// automation's, and not the reason a requeue recorded for the run it
 /// started ([`is_requeue_record`]).
-fn is_steering(comment: &TaskComment) -> bool {
-    !is_automation_actor(&comment.by) && !is_requeue_record(comment)
+fn is_steering(comment: &TaskComment, history: &[TaskHistoryEntry]) -> bool {
+    !is_automation_actor(&comment.by) && !is_requeue_record(comment, history)
 }
 
 fn newest_mark(comments: &[TaskComment]) -> Option<CommentLogMark> {

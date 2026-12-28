@@ -80,15 +80,17 @@ const ORBIT_OWNED_STEP_OUTPUT_KEYS: &[&str] = &[
 ];
 
 /// [ORB-23898] The terminal assistant message of a truncated capture, when the
-/// answer projection holds no response envelope yet that message does.
+/// answer projection holds no response envelope (or malformed envelope) yet
+/// that message does.
 ///
 /// A truncated capture keeps only a head and a tail, and the answer projection
 /// reads one terminal frame. When that frame is absent from the kept bytes, the
 /// projection is empty even though the newest assistant message in the tail
-/// carries the agent's envelope. Returns that message only if it holds an
-/// envelope frame; the caller validates it like any other envelope (frame,
-/// status/error consistency, exit alignment), so the recovery admits nothing
-/// the normal parser would refuse.
+/// carries the agent's envelope (valid or malformed). Returns that message only
+/// when it holds an envelope frame or a malformed envelope candidate; the
+/// caller validates it like any other envelope (frame, status/error
+/// consistency, exit alignment), so the recovery admits nothing the normal
+/// parser would refuse while preserving malformed-JSON diagnostics.
 ///
 /// [ORB-23924] A retained Claude `result` is that terminal even when its
 /// `result` text is null or empty. The assistant-message reader skips such a
@@ -99,10 +101,10 @@ fn truncated_terminal_envelope_message(
     provider: Provider,
     protocol_bytes: &[u8],
     answer_text: &str,
+    answer_parsed: &ParsedStdout<'_>,
 ) -> Option<String> {
-    if ParsedStdout::parse(answer_text)
-        .peek_response_envelope()
-        .is_some()
+    if answer_parsed.peek_response_envelope().is_some()
+        || answer_parsed.has_malformed_response_envelope()
     {
         return None;
     }
@@ -110,9 +112,8 @@ fn truncated_terminal_envelope_message(
         return None;
     }
     let message = latest_assistant_message(provider, protocol_bytes)?;
-    ParsedStdout::parse(&message)
-        .peek_response_envelope()
-        .is_some()
+    let parsed = ParsedStdout::parse(&message);
+    (parsed.peek_response_envelope().is_some() || parsed.has_malformed_response_envelope())
         .then_some(message)
 }
 
@@ -257,6 +258,7 @@ where
                 provider_enum,
                 stdout.protocol_bytes(),
                 answer_text.as_ref(),
+                &answer_parsed,
             )
         })
         .flatten();

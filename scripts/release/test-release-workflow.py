@@ -9,8 +9,10 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import socket
 import subprocess
 import tempfile
@@ -37,6 +39,7 @@ LINUX_BUNDLES = (
 DESKTOP_BUNDLES = (MACOS_BUNDLE, *LINUX_BUNDLES)
 APPLE_SECRETS = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY",
                  "APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID")
+CLI_VERSION = "orbit-version.txt"
 DESKTOP_VERSION = "orbit-desktop-version.txt"
 DESKTOP_MANIFEST = "orbit-desktop-checksums.txt"
 DESKTOP_SIGNATURE = DESKTOP_MANIFEST + ".sig"
@@ -116,9 +119,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(list(output.iterdir()), [])
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="release-workflow-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="release-workflow-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.env = dict(PATH=os.environ["PATH"], LANG="C", TMPDIR=str(self.root),
@@ -377,6 +378,70 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256((remote / name).read_bytes()).hexdigest(),
                              f"signed manifest must authenticate published {name}")
         self.assertEqual((remote / DESKTOP_VERSION).read_text(), f"{version}\n")
+
+    def prepare_cli_candidate(self, tag="v1.2.3", version_file=None):
+        """Run prepare-release's checksum step over placeholder build assets."""
+        step = next(step for step in self.jobs["prepare-release"]["steps"]
+                    if step.get("name") == "Generate checksums")
+        checkout = Path(tempfile.mkdtemp(dir=self.root))
+        (checkout / "install.sh").write_text("installer\n")
+        dist = checkout / "dist"
+        dist.mkdir()
+        names = re.search(r"expected_assets=\((.*?)\)", step["run"], re.S)[1].split()
+        for name in [*names, "bubblewrap-1.tar.xz", "libcap-1.tar.xz"]:
+            if name != CLI_VERSION:
+                (dist / name).write_bytes(f"built {name}".encode())
+        if version_file is not None:
+            (dist / CLI_VERSION).write_text(version_file)
+        path = self.env["PATH"]
+        if shutil.which("sha256sum", path=path) is None:
+            # The job runs on Linux; a Mac may only have shasum.
+            tools = checkout / "tools"
+            tools.mkdir()
+            (tools / "sha256sum").write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+            (tools / "sha256sum").chmod(0o755)
+            path = f"{tools}{os.pathsep}{path}"
+        result = self.run_script(step, cwd=checkout, GITHUB_REF_NAME=tag, PATH=path)
+        return checkout, result
+
+    def check_signed_version(self, checkout, tag):
+        step = next(step for step in self.jobs["verify-install"]["steps"]
+                    if step.get("name") == "Check the signed release version")
+        return self.run_script(step, cwd=checkout, GITHUB_REF_NAME=tag)
+
+    def test_cli_candidate_signs_the_tag_version(self):
+        checkout, result = self.prepare_cli_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((checkout / "dist" / CLI_VERSION).read_bytes(), b"1.2.3\n")
+        entries = [line.split() for line in
+                   (checkout / "dist/orbit-checksums.txt").read_text().splitlines()]
+        self.assertEqual([digest for digest, name in entries if name == CLI_VERSION],
+                         [hashlib.sha256(b"1.2.3\n").hexdigest()])
+        result = self.check_signed_version(checkout, "v1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cli_candidate_refuses_a_version_other_than_the_tag(self):
+        for text in ("1.2.2\n", "1.2.3", "1.2.3\n\n"):
+            with self.subTest(text=text):
+                checkout, result = self.prepare_cli_candidate(version_file=text)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("does not match the release tag", result.stderr)
+                self.assertFalse((checkout / "dist/orbit-checksums.txt").exists())
+
+        # verify-install reads the signed list: another version, no entry and
+        # a second entry all fail.
+        checkout, result = self.prepare_cli_candidate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = checkout / "dist/orbit-checksums.txt"
+        signed = manifest.read_text()
+        entry = next(line for line in signed.splitlines(True) if CLI_VERSION in line)
+        for tag, listing in (("v1.2.4", signed), ("v1.2.3", signed.replace(entry, "")),
+                             ("v1.2.3", signed + entry)):
+            with self.subTest(tag=tag, entries=listing.count(CLI_VERSION)):
+                manifest.write_text(listing)
+                result = self.check_signed_version(checkout, tag)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("does not name the release tag's version", result.stderr)
 
     def test_desktop_fresh_and_complete_publication(self):
         self.prepare_desktop()
@@ -1065,9 +1130,7 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
     """The npm smoke step runs the script its checked-out tag carries, in either layout."""
 
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="smoke-npm-install-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-npm-install-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         steps = yaml.safe_load(SMOKE_WORKFLOW.read_text())["jobs"]["smoke"]["steps"]
@@ -1111,6 +1174,95 @@ class SmokeNpmInstallWorkflowTests(unittest.TestCase):
         (tree / "server.json").write_text("{}\n")
         result = self.run_smoke(tree, "v0.1.0")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+
+@unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
+class SmokeNpmPublisherPinTests(unittest.TestCase):
+    """The smoke step stays its reviewed copy, and that copy extracts only the pinned archive."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="smoke-publisher-pin-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "scripts/ci").mkdir(parents=True)
+        for name in ("check-workflow-yaml.py", "smoke-publisher-step.sh"):
+            shutil.copy2(ROOT / "scripts/ci" / name, self.root / "scripts/ci")
+        (self.root / ".github/workflows").mkdir(parents=True)
+        self.workflow = self.root / ".github/workflows" / SMOKE_WORKFLOW.name
+        self.text = SMOKE_WORKFLOW.read_text()
+
+    def run_guard(self, text):
+        self.workflow.write_text(text)
+        return self_test_hang.run(
+            ["python3", str(self.root / "scripts/ci/check-workflow-yaml.py")],
+            step="check-workflow-yaml", cwd=self.root, env=dict(os.environ),
+            text=True, capture_output=True)
+
+    def test_reviewed_step_passes(self):
+        result = self.run_guard(self.text)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_version_change_alone_fails(self):
+        # Derive the mutation from the active pin, stable or prerelease, so a reviewed
+        # bump of the workflow and smoke-publisher-step.sh needs no edit here.
+        matches = re.findall(
+            r'publisher_version="v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?"', self.text)
+        self.assertEqual(len(matches), 1, "publisher_version assignment")
+        major, minor, patch, prerelease = matches[0]
+        changed = f"v{major}.{minor}.{int(patch) + 1}{prerelease}"
+        original = f'publisher_version="v{major}.{minor}.{patch}{prerelease}"'
+        self.assertEqual(self.text.count(original), 1)
+        result = self.run_guard(self.text.replace(original, f'publisher_version="{changed}"'))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("differs from scripts/ci/smoke-publisher-step.sh", result.stderr)
+        self.assertIn(f'publisher_version="{changed}"', result.stderr)
+
+    def test_changed_line_or_added_key_fails(self):
+        step = "pinned MCP publisher\n        shell: bash\n"
+        for label, old, new, expected in (
+            ("one changed line", " --tlsv1.2", "", "differs from scripts/ci/"),
+            ("step env", step, step + "        env:\n          BASH_ENV: x\n", "the step must hold the reviewed keys only: unexpected `env`"),
+            ("workflow ENV", "\njobs:\n", "\nENV:\n  BASH_ENV: x\njobs:\n", "unexpected `ENV`"),
+            ("workflow defaults", "\njobs:\n", "\ndefaults:\n  run:\n    working-directory: x\njobs:\n",
+             "unexpected `defaults`"),
+            ("job container", "    strategy:\n", "    container: x\n    strategy:\n",
+             "unexpected `container`"),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self.text.count(old), 1, label)
+                result = self.run_guard(self.text.replace(old, new))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(expected, result.stderr)
+
+    def test_reviewed_copy_extracts_only_the_pinned_archive(self):
+        # The comparison fixes the text, not what it does: run it, curl and uname stubbed.
+        bins = self.root / "bin"
+        bins.mkdir()
+        for name, body in (
+            ("curl", 'while [ "$1" != --output ]; do shift; done; cp "$ARCHIVE" "$2"'),
+            ("uname", 'case "$1" in -s) echo "$SYSNAME" ;; *) echo "$MACHINE" ;; esac'),
+        ):
+            (bins / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bins / name).chmod(0o700)
+        archive = self.root / "publisher.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.addfile(tarfile.TarInfo("mcp-publisher"))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        reviewed = (self.root / "scripts/ci/smoke-publisher-step.sh").read_text()
+        for sysname, machine, key in (("Linux", "x86_64", "linux_amd64"),
+                                      ("Darwin", "arm64", "darwin_arm64")):
+            pinned, count = re.subn(rf'({key}_sha256=")[0-9a-f]+', rf"\g<1>{digest}", reviewed)
+            self.assertEqual(count, 1, key)
+            for script, extracts in ((pinned, True), (reviewed, False)):
+                with self.subTest(platform=sysname, extracts=extracts):
+                    work = Path(tempfile.mkdtemp(dir=self.root))
+                    result = self_test_hang.run(
+                        ["bash", "-c", script], step="smoke publisher step", cwd=work,
+                        env={"PATH": f"{bins}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(work),
+                             "SYSNAME": sysname, "MACHINE": machine, "ARCHIVE": str(archive)},
+                        text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, extracts, result.stderr)
+                    self.assertEqual((work / "mcp-publisher").exists(), extracts)
 
 
 if __name__ == "__main__":

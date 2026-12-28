@@ -82,6 +82,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
             | DrainVerb::ClaimBind
             | DrainVerb::ClaimSettle
             | DrainVerb::ClaimEffort
+            | DrainVerb::ClaimObserve
             | DrainVerb::Claims => None,
         },
         OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {

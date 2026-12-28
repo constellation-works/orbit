@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::security::redaction::redact_all;
-use orbit_types::identity::normalize_attribution_label;
+use orbit_types::identity::{RecordActorKind, normalize_attribution_label};
 use orbit_types::task::{
     ArtifactWriter, CANDIDATE_DISCARDED_EVENT, CREW_ASSIGNED_EVENT, CrewAssignmentState,
     CrewSource, FINAL_RECOVERY_DECIDED_EVENT, FINDING_ACCEPTANCE_EVENT,
@@ -16,7 +16,8 @@ use serde_json::Value;
 
 use super::artifacts::admit_task_artifact;
 use super::entry::{
-    LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
+    AppliedTaskUpdate, LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext,
+    task_field_writer,
 };
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskJob;
@@ -24,19 +25,21 @@ use crate::app::port::TaskResident;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::is_automation_actor;
+use crate::app::task::pilot::approval_blocker_warnings;
 use crate::app::task::pilot::pilot_context_files_edit_history;
 use crate::app::task::pilot::pilot_hold_resolution;
 use crate::app::task::pilot::pilot_requirement_edit_history;
 use crate::app::task::pilot::pilot_skip_history;
 use crate::app::task::readiness_waiver_history;
 use crate::app::task::transition::{
-    FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
-    ensure_post_deploy_criteria_met, ensure_status_change_allowed,
-    ensure_status_change_not_run_owned, run_ownership_recovery_for_caller,
+    FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, PROPOSAL_APPROVED_EVENT,
+    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_status_change_allowed,
+    ensure_status_change_not_run_owned, refuse_resident_comment_in_transition,
+    run_ownership_recovery_for_caller,
 };
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskRecordUpdateParams,
-    TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow, TaskRunReadPort, TaskUpdateParams,
+    TaskRecords, TaskResidentPort, TaskReviewPort, TaskRunReadPort, TaskUpdateParams,
     assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
 use crate::runtime::Run;
@@ -58,17 +61,18 @@ pub(super) fn update_task_with_context(
     params: TaskUpdateParams,
     context: TaskUpdateContext,
 ) -> Result<Task, OrbitError> {
-    Ok(update_task_applied(rt, id, params, context)?.0)
+    Ok(update_task_applied(rt, id, params, context)?.task)
 }
 
 /// [`update_task_with_context`], also returning the post-write row
-/// when the write did not change status or attach evidence.
+/// when the write did not change status or attach evidence, and the
+/// warnings of a write that approved a proposal.
 pub(super) fn update_task_applied(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
     context: TaskUpdateContext,
-) -> Result<(Task, Option<TaskRow>), OrbitError> {
+) -> Result<AppliedTaskUpdate, OrbitError> {
     // An operator's or agent's own move back to backlog or someday may
     // also close the task's undelivered PRs; Orbit's own holds and
     // requeues keep them for the run that continues the candidate.
@@ -90,17 +94,26 @@ pub(super) fn update_task_applied(
             Some(run_id) => rt.host().automated_record_actor(Some(run_id)),
             None => rt.host().local_record_actor(),
         };
-        if actor.job_run_id.is_some() {
+        if actor.job_run_id.is_some()
+            || (context.calling_run_id.is_none()
+                && context.actor_override.is_none()
+                && context.agent.is_none()
+                && context.model.is_none()
+                && !context.system_writer
+                && actor.actor_kind == RecordActorKind::Human)
+        {
             provenance.actor = Some(Box::new(actor));
         }
     }
-    // [ORB-16723] An operator's comment-only update may land under an
-    // execution claim. Its lock admits the claim; the write itself is
+    // [ORB-16723, ORB-40870] An operator's comment-only update (including a
+    // post-deploy measurement record under a `handed_off` claim) may land under
+    // an execution claim. Its lock admits the claim; the write itself is
     // re-classified below and by the store, which refuses anything more.
     let operator_comment = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
         && context.model.is_none()
+        && !agent_context_declared(&orbit_common::Env::capture())
         && params.is_comment_only();
     // A write that can publish a live mandate takes the seat admission
     // boundary before the task lock: the seat check scans other tasks'
@@ -144,6 +157,7 @@ pub(super) fn update_task_applied(
         row,
         previous_status,
         status_note,
+        approval_warnings,
     } = locked;
 
     // Cascading friction/task resolution touches *other* records, so it
@@ -174,7 +188,11 @@ pub(super) fn update_task_applied(
     } else {
         None
     };
-    Ok((updated, row))
+    Ok(AppliedTaskUpdate {
+        task: updated,
+        row,
+        approval_warnings,
+    })
 }
 
 /// Whether `params` may reach the seat check in [`update_task_locked`]: a
@@ -244,6 +262,42 @@ pub(crate) fn ensure_seat_admitted(
     }
 }
 
+/// The refusal of a move to `done` of a human `crew`'s task by a caller that
+/// is not an operator.
+pub(in crate::app::task) fn human_crew_close_refusal(id: &str, crew: &str) -> OrbitError {
+    OrbitError::PolicyDenied(format!(
+        "task {id} is assigned to human crew '{crew}': only an operator may move it to done"
+    ))
+}
+
+/// Hold a forced status and a discarded candidate to an operator, whichever
+/// entry point asks for them.
+///
+/// Each is judged by the caller its entry point resolved, not by what this
+/// process's environment declares: a dashboard's operator session outranks the
+/// shell its server was started from. An answered decision may discard too, and
+/// Orbit may apply one it answered itself, so a discard needs its entry point's
+/// authority and no more.
+fn refuse_operator_only_write(
+    id: &str,
+    unproven_force: bool,
+    unproven_discard: bool,
+) -> Result<(), OrbitError> {
+    let act = if unproven_force {
+        "force a status change on"
+    } else if unproven_discard {
+        "discard the preserved candidate of"
+    } else {
+        return Ok(());
+    };
+    Err(OrbitError::CapabilityDenied(format!(
+        "only an operator can {act} task {id}, so nothing was written. Run `orbit task update` \
+         from the operator's own terminal without naming an agent or a model, set \
+         `ORBIT_OPERATOR=1` to act as the operator, or use a dashboard started with \
+         `orbit web serve --operator`. An agent asks the operator and does not set the override"
+    )))
+}
+
 pub(super) fn update_task_locked(
     rt: &Run,
     id: &str,
@@ -253,6 +307,7 @@ pub(super) fn update_task_locked(
 ) -> Result<LockedTaskUpdate, OrbitError> {
     let TaskUpdateContext {
         status_note,
+        status_decision,
         actor_override,
         agent,
         model,
@@ -261,8 +316,10 @@ pub(super) fn update_task_locked(
         status_authority,
         calling_run_id,
         operator_decision_authority,
+        unproven_caller,
         system_writer,
         guard_work_start,
+        tool_surface,
     } = context;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
         Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
@@ -271,6 +328,16 @@ pub(super) fn update_task_locked(
             .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
     let task = task::get_task(rt.stored(), id)?;
+    // The tool's approval takes no field edit and keeps the approval
+    // body's rules: it records no resident record, signs its comment with
+    // the actor label, and re-admits no seat, since a proposal's mandate is
+    // already live.
+    let tool_approval = tool_surface
+        && task.status == TaskStatus::Proposed
+        && params.status == Some(TaskStatus::Backlog);
+    if tool_approval {
+        refuse_resident_comment_in_transition(params.comment.as_deref())?;
+    }
     TaskResident(rt).admit_locked_resident_comment(
         &task,
         params.comment.as_deref(),
@@ -279,7 +346,9 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture()),
     )?;
-    ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
+    if !tool_approval {
+        ensure_seat_admitted(&TaskResident(rt), id, &task, &params)?;
+    }
     let comment_only = params.is_comment_only();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(
@@ -305,9 +374,9 @@ pub(super) fn update_task_locked(
             task.status
         )));
     }
-    // The label matches the one `operator_write` derives below. An agent
-    // identity does not consult it, and resolving it would repeat work
-    // the canonical pair already settled.
+    // `operator_write` below reads the same label. An agent identity does not
+    // consult it, and resolving it would repeat work the canonical pair
+    // already settled.
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
@@ -317,10 +386,20 @@ pub(super) fn update_task_locked(
     };
     let writer = task_field_writer(
         operator_decision_authority,
+        unproven_caller,
         canonical_agent.as_deref(),
         canonical_model.as_deref(),
         &classification_label,
     );
+    let operator_write = operator_decision_authority
+        && canonical_agent.is_none()
+        && canonical_model.is_none()
+        && !is_automation_actor(&classification_label);
+    refuse_operator_only_write(
+        id,
+        status_authority == StatusAuthority::Forced && !operator_write,
+        params.discard_candidate && !operator_decision_authority,
+    )?;
     let requested_status = params.status.filter(|status| *status != task.status);
     if requested_status.is_some() && calling_run_id.is_some() {
         if task.status.is_terminal() {
@@ -368,6 +447,13 @@ pub(super) fn update_task_locked(
     } else {
         status_authority
     };
+    // Moving a proposal into the backlog approves it, whichever surface
+    // writes the status. A forced move, a human crew's bypass and Orbit's
+    // own writers record their own events instead.
+    let approves_proposal = task.status == TaskStatus::Proposed
+        && requested_status == Some(TaskStatus::Backlog)
+        && gate_authority == StatusAuthority::Lifecycle
+        && !system_writer;
     if requested_status == Some(TaskStatus::Done) && gate_authority != StatusAuthority::Lifecycle {
         ensure_completion_run_stopped(
             rt,
@@ -376,9 +462,7 @@ pub(super) fn update_task_locked(
             calling_run_id.as_deref(),
         )?;
         let human_force = gate_authority == StatusAuthority::Forced
-            && operator_decision_authority
-            && canonical_agent.is_none()
-            && canonical_model.is_none()
+            && operator_write
             && !agent_context_declared(&orbit_common::Env::capture());
         if !human_force {
             ensure_post_deploy_criteria_met(rt.stored(), &task)?;
@@ -452,10 +536,7 @@ pub(super) fn update_task_locked(
             .human_crew(task.crew.as_deref())
             .or_else(|| rt.host().human_crew(next_crew))
         {
-            return Err(OrbitError::PolicyDenied(format!(
-                "task {id} is assigned to human crew '{}': only an operator may move it to done",
-                human.name
-            )));
+            return Err(human_crew_close_refusal(id, &human.name));
         }
     }
     // A plain blocked/review-to-backlog move on an attributed surface applies
@@ -502,7 +583,11 @@ pub(super) fn update_task_locked(
     let effective_label = attribution.actor.clone();
     let append_comments = build_task_comments(
         params.comment.clone(),
-        attribution.authored_role_label.as_str(),
+        if tool_approval {
+            effective_label.as_str()
+        } else {
+            attribution.authored_role_label.as_str()
+        },
     )?;
     // ORB-10311: a persisted task comment no longer emits a bare `commented`
     // history stub; the comment itself (append_comments) is the record.
@@ -512,10 +597,6 @@ pub(super) fn update_task_locked(
         .map(|value| value.as_deref())
         .filter(|replacement| task.source_task_id() != *replacement);
 
-    let operator_write = operator_decision_authority
-        && canonical_agent.is_none()
-        && canonical_model.is_none()
-        && !is_automation_actor(&classification_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.
@@ -724,6 +805,8 @@ pub(super) fn update_task_locked(
     // what separates a human override from a governed lifecycle move.
     let status_event = if gate_authority == StatusAuthority::Forced && requested_status.is_some() {
         Some(FORCED_STATUS_EVENT.to_string())
+    } else if approves_proposal {
+        Some(PROPOSAL_APPROVED_EVENT.to_string())
     } else if guard_work_start
         && requested_status == Some(TaskStatus::InProgress)
         && !(operator_write && !agent_context_declared(&orbit_common::Env::capture()))
@@ -746,6 +829,12 @@ pub(super) fn update_task_locked(
         (Some(crew), None) => Some(format!("{HUMAN_CREW_BYPASS_NOTE} '{crew}'")),
         (None, note) => note,
     };
+    // Read before the write, so an unreadable assessment refuses it.
+    let approval_warnings = if approves_proposal {
+        approval_blocker_warnings(rt.stored(), id)?
+    } else {
+        Vec::new()
+    };
     let row = rt.stored().stores().task_records().update_returning_row(
         id,
         TaskRecordUpdateParams {
@@ -757,6 +846,7 @@ pub(super) fn update_task_locked(
             crew_source: crew_source.clone(),
             status_event: status_event.clone(),
             status_note,
+            status_decision,
             append_history: append_history.clone(),
             append_comments: append_comments.clone(),
             expected_status: expected_status.map(|status| vec![status]),
@@ -781,6 +871,7 @@ pub(super) fn update_task_locked(
         row,
         previous_status,
         status_note: written_note,
+        approval_warnings,
     })
 }
 

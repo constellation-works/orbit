@@ -44,8 +44,8 @@ sorted keys and no insignificant whitespace.
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `merge_settlement_refused` | refusal code, PR number, merged head SHA and refusal reason |
 | `run_failed` | run id and state |
-| `run_stuck` | run id, whether the cause is a dead owner or the wall-clock bound, owner liveness, and the current step id, status and source |
-| `claim_stale` | claim id, phase and the set of diagnostics that hold |
+| `run_stuck` | run id, whether the cause is a dead owner, memory pressure or the wall-clock bound, owner liveness, and the current step id, status and source |
+| `claim_stale` | claim id, phase, the set of diagnostics that hold and whether the bound run is known to be alive |
 | `delivery_stale_base` | the detail object: base, ahead/behind counts, owner and origin commit ids, owner-only commits, and tracked changes |
 | `ci_red` | per workflow: `workflow`, failing run's `run_id`, `conclusion`, and optional `os_stranded_repair` task id |
 | `friction_untriaged` | friction id |
@@ -156,8 +156,11 @@ A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant
    `orbit attention wait --since <cursor.next> --workspace <ws> --timeout 30m`.
 3. The wait polls the same derivation and prints the envelope, the next cursor and a `wait` record
    when the delta is non-empty (exit `0`), the `degraded` set differs from its first read (exit
-   `4`), or the timeout passes with no change (exit `3`). If the final read before the deadline
-   fails (exit `5`), it prints no envelope and the `wait` record carries the error. Exit `5` covers
+   `4`), or the timeout passes with no change (exit `3`). No additional poll starts once the wait
+   deadline passes, but a read started before it can finish afterward and return a delta (exit `0`),
+   a changed `degraded` set (exit `4`), or an error (exit `5`). Its ordinary workspace read timeout
+   is independent of the remaining wait budget. If the final read fails, it prints no envelope and
+   the `wait` record carries the error. Exit `5` covers
    both every read failing and only the last one failing after earlier reads succeeded, so it is
    not proof that every poll failed. A timeout still lists `degraded`; it is not all-clear while any
    entry remains.
@@ -167,7 +170,10 @@ A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant
    `4` while repeated workspace-level provider failures with changing diagnostic text keep polling.
 
 A shell with no grant, an expired grant or a scope outside the grant is refused with
-`capability_denied`.
+`capability_denied`. A workspace outside the grant is refused whether it is named in `filters.workspace`
+or only in a workspace-scoped `degraded` entry. A workspace is reported only in `degraded` when it
+timed out before any selected source answered; when a selected source had answered, the timed-out
+workspace is also named in `filters.workspace`, beside its `source_timeout` entries for the unanswered kinds.
 
 ## Cost
 

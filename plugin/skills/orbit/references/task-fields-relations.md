@@ -47,7 +47,8 @@ Contents:
 - `relations: [{"type": "resolves", "target": "<friction-id>"}]` — auto-resolves
   that friction when this task reaches `done`, **only in the same workspace**.
   Friction IDs are workspace-local; an unqualified target is never a global
-  lookup.
+  lookup. This relation is the only way a task resolves a friction: an ID in
+  its text resolves nothing.
   - Completing a task whose `resolves` target exists only in another
     workspace on this host is rejected with `friction_not_local` — resolve the
     friction from its owning workspace instead: `orbit friction resolve <id>` is

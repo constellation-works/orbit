@@ -5,58 +5,28 @@ New entries use agent authority; existing operator entries keep their binding. U
 Usage: orbit mcp init [OPTIONS]
 
 Options:
-      --auto
-          Use auto-detected provider targets for the current workspace
+      --auto             Use auto-detected provider targets for the current workspace
+      --client <CLIENT>  Target this MCP client (repeatable) [see "--client values"]
+      --claude           Target Claude Code integration only
+      --codex            Target Codex CLI integration only
+      --gemini           Target Gemini CLI integration only
+      --antigravity      Target Antigravity CLI integration only
+      --grok             Target Grok Build integration only
+      --cursor           Target Cursor integration only
+      --vscode           Target VS Code integration only
+      --windsurf         Target Windsurf integration only
+      --all              Target all supported MCP client integrations
+      --scope <SCOPE>    Where to write config files [default: workspace] [see "--scope values"]
+      --federated        Register the federated mux as a separate `orbit-federated` server
+      --operator         Register a server with the operator profile and authority
+  -h, --help             Print help (-h prints a summary)
 
-      --client <CLIENT>
-          Target a supported MCP client integration. Can be repeated
-          
-          [possible values: claude, codex, gemini, antigravity, grok, cursor, vscode, windsurf]
+--client values:
+  claude, codex, gemini, antigravity, grok, cursor, vscode, windsurf
 
-      --claude
-          Target Claude Code integration only
-
-      --codex
-          Target Codex CLI integration only
-
-      --gemini
-          Target Gemini CLI integration only
-
-      --antigravity
-          Target Antigravity CLI integration only
-
-      --grok
-          Target Grok Build integration only
-
-      --cursor
-          Target Cursor integration only
-
-      --vscode
-          Target VS Code integration only
-
-      --windsurf
-          Target Windsurf integration only
-
-      --all
-          Target all supported MCP client integrations
-
-      --scope <SCOPE>
-          Scope for written config files (workspace: repo-local, home: user-level)
-
-          Possible values:
-          - home:      Write to user-level MCP config (including shared ~/.claude.json for Grok)
-          - workspace: Write to repo-local MCP config (including shared .mcp.json for Grok). Default
-          
-          [default: workspace]
-
-      --federated
-          Register the federated mux as a separate `orbit-federated` MCP server, launched by `orbit mcp serve --mode federated`
-
-      --operator
-          Register a server with the operator profile and authority
-
-  -h, --help
-          Print help (see a summary with '-h')
+--scope values:
+  home       Write to user-level MCP config (including shared ~/.claude.json for Grok)
+  workspace  Write to repo-local MCP config (including shared .mcp.json for Grok). Default
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

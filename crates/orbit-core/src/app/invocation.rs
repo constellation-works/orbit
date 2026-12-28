@@ -3,5 +3,5 @@
 pub use super::exec::take_owed_audit_warning;
 pub use super::exec::{
     AuditWriteFailure, CommandMeta, InvocationAuditScope, record_bootstrap_failure_audit,
-    report_refused_invocation,
+    record_runtime_free_audit, report_refused_invocation,
 };

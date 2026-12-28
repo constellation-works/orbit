@@ -3,10 +3,14 @@
 mod brokered;
 mod confinement;
 #[cfg(unix)]
+mod masking;
+#[cfg(unix)]
 mod rotation;
 mod state_isolation;
 mod support;
 mod write_files;
+#[cfg(unix)]
+mod write_folder;
 
 use orbit_tools::plugin::PluginBackendSpec;
 use orbit_tools::plugin::physical_with_missing_tail;

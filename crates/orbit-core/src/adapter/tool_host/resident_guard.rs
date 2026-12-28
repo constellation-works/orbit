@@ -134,7 +134,8 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DrainVerb::Pull
             | DrainVerb::ClaimBind
             | DrainVerb::ClaimSettle
-            | DrainVerb::ClaimEffort => Gated(Dispatch),
+            | DrainVerb::ClaimEffort
+            | DrainVerb::ClaimObserve => Gated(Dispatch),
         },
         OrbitBuiltinAction::Decision(verb) => match verb {
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,

@@ -19,7 +19,8 @@ use std::collections::BTreeMap;
 use crate::runtime::Run;
 
 pub(super) use item::{
-    attention_reason, attention_task, finalize_attention_item, workspace_degraded,
+    attention_reason_full, attention_reason_parts, attention_task, finalize_attention_item,
+    workspace_degraded,
 };
 pub(super) use read::{pending_commit_message, read_attention_sources};
 pub(super) use subject::Subject;
@@ -42,6 +43,7 @@ pub(super) struct AttentionSourceContext<'a> {
     pub(super) now: DateTime<Utc>,
 }
 
+#[derive(Clone, Default)]
 pub(super) struct AttentionCandidates {
     pub items: Vec<AttentionItem>,
     pub degraded: Vec<AttentionDegraded>,

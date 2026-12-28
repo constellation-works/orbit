@@ -8,7 +8,7 @@ use crate::activity_job::job_executor::*;
 use crate::context::{
     FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate, VcsEnvironment,
 };
-use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
+use crate::executor::automation::vcs::candidate::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
 use crate::executor::automation::vcs::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,

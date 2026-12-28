@@ -198,12 +198,12 @@ fn the_callers_rules_match_a_root_by_its_real_name() {
 
     let excluded = profile(&["**", "!gen?out"], &["**", "!gen?out", "!log?1.txt"]);
     assert!(!excluded.read.contains(&root), "{:?}", excluded.read);
-    assert!(!excluded.write.contains(&root), "{:?}", excluded.write);
+    assert!(!excluded.write().contains(&root), "{:?}", excluded.write());
     assert!(!excluded.write_files.contains(&file));
 
     let kept = profile(&["**", "!gen/out"], &["**", "!gen/out", "log?1.txt"]);
     assert!(kept.read.contains(&root), "{:?}", kept.read);
-    assert!(kept.write.contains(&root), "{:?}", kept.write);
+    assert!(kept.write().contains(&root), "{:?}", kept.write());
     assert!(kept.write_files.contains(&file));
     assert!(
         kept.caller_write_rules
@@ -229,8 +229,8 @@ fn the_callers_rules_are_anchored_at_the_worktrees_real_name() {
         )
         .expect("profile");
 
-    assert!(profile.write.contains(&fixture.worktree.join("allowed")));
-    assert!(!profile.write.contains(&fixture.worktree.join("denied")));
+    assert!(profile.write().contains(&fixture.worktree.join("allowed")));
+    assert!(!profile.write().contains(&fixture.worktree.join("denied")));
 }
 
 /// The host sends rules it has already made absolute, so they carry the
@@ -278,12 +278,16 @@ fn an_absolute_rule_keeps_the_worktrees_real_name() {
         profile.caller_read_exclusions,
         [absolute("private/**"), absolute("**/.env")]
     );
-    assert!(profile.write.contains(&root("gen")), "{:?}", profile.write);
+    assert!(
+        profile.write().contains(&root("gen")),
+        "{:?}",
+        profile.write()
+    );
     for excluded in ["denied", "sub"] {
         assert!(
-            !profile.write.contains(&root(excluded)),
+            !profile.write().contains(&root(excluded)),
             "{:?}",
-            profile.write
+            profile.write()
         );
     }
 }
@@ -308,7 +312,7 @@ fn a_non_utf8_root_is_matched_only_by_a_wildcard() {
             .spec
             .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
             .expect("profile");
-        profile.write.contains(&root) || profile.write.contains(&target)
+        profile.write().contains(&root) || profile.write().contains(&target)
     };
     assert!(!writes("!caf?"));
     assert!(writes("!caf\u{fffd}"));

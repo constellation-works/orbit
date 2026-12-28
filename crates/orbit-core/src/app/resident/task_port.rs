@@ -95,12 +95,20 @@ impl TaskResidentTicket for ResidentActionTicket {
 
     fn task_update_audit(
         &self,
+        rt: &Stored,
         task: &Task,
         status: Option<TaskStatus>,
         tags: Option<&[String]>,
         assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
     ) -> Result<Option<String>, OrbitError> {
-        resident_task_update_audit(self, task, status, tags, assess_held)
+        resident_task_update_audit(
+            self,
+            task,
+            status,
+            tags,
+            rt.base().approval_hold_tags(),
+            assess_held,
+        )
     }
 
     fn task_done_audit(

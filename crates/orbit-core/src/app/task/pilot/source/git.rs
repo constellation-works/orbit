@@ -30,6 +30,7 @@ const PRIVATE_SOURCE_NAMESPACE_KEEP: &str = ".orbit-keep";
 /// Exact note written by older Orbit versions that pinned the namespace with a
 /// `.orbit-keep` regular file. Kept only to recognize and replace that legacy
 /// file without removing unrelated files.
+// compat-until: 2027-01-19 (9bfd2f3469, ORB-39682)
 const LEGACY_PRIVATE_SOURCE_NAMESPACE_KEEP_NOTE: &str = "\
 Orbit keeps this directory so deleting a pilot source ref cannot remove it
 while another fetch is creating one.

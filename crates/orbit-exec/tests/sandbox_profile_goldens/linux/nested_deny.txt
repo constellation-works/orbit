@@ -1,0 +1,54 @@
+wrapper: /usr/bin/bwrap
+--die-with-parent
+--new-session
+--unshare-all
+--share-net
+<read-only host entries>
+--dev /dev
+--proc /proc
+--tmpfs /tmp
+--remount-ro /
+--ro-bind <ROOT> <ROOT>
+--ro-bind <ROOT>/repo <ROOT>/repo
+--ro-bind <ROOT>/repo/.orbit <ROOT>/repo/.orbit
+--ro-bind <ROOT>/repo/.orbit/state <ROOT>/repo/.orbit/state
+--ro-bind <ROOT>/repo/.orbit/state/worktrees <ROOT>/repo/.orbit/state/worktrees
+--bind <HOME>/.cargo/registry <HOME>/.cargo/registry
+--bind <HOME>/.cargo/git <HOME>/.cargo/git
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema/v1 <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema/v1
+--dir /tmp/orbit-workspace
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--dir /tmp/orbit-build
+--bind-fd <fd> /tmp/orbit-build
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src /tmp/orbit-workspace/src
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated /tmp/orbit-workspace/src/generated
+--bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema /tmp/orbit-workspace/src/generated/schema
+--ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/src/generated/schema/v1 /tmp/orbit-workspace/src/generated/schema/v1
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--bind-fd <fd> /tmp/orbit-build
+--ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/plugins
+--ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/plugin-secrets
+--ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/decision-channels
+--dev-bind /dev/null <HOME>/.orbit/clock.env
+--tmpfs <HOME>/.aws
+--ro-bind /dev/null <HOME>/.cargo/credentials.toml
+--tmpfs <HOME>/.orbit/run
+--tmpfs <HOME>/.ssh
+--tmpfs <ROOT>/runtime
+--chdir <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden
+--
+/usr/bin/true

@@ -3,11 +3,11 @@ id: STD-04-testing-and-verification
 title: Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct
 summary: Normative rules for how a change is tested and verified — boundary-first tests with unit tests only by admission, regression tests that drive the real entry point and fail before the fix, no weakened guards, behaviour-only and hermetic tests, visible skips, root-caused flakes, gates that cannot pass vacuously, regenerated artifacts, docs claims and examples as contracts, and the evidence whoever makes the change (human or agent) must produce before calling it done; follow it in any project with tests, CI or docs.
 tags: [standard, docs]
-version: 6
+version: 7
 status: active
 concern: "Do the tests, and the verification the author states, prove what the change claims?"
 created_date: 2026-09-26
-updated_date: 2026-12-15
+updated_date: 2026-12-18
 last_validated: 2026-10-03
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
 binds:
@@ -67,6 +67,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R24.** Every golden or snapshot diff in a change MUST be explained by that change. Regenerating goldens to turn a gate green without reviewing and explaining the diff is relaxing a guard (§R3).
 - **R25.** A unit test MAY be retired when a boundary test or golden now covers its behaviour, or when it fails §R23's admission criteria. It MUST NOT be retired while it is the only guard of a security invariant or a cited incident: either that guard moves to the boundary in the same change, or the test stays. A kept test keeps the support code it depends on, including test seams and child-process entry points.
 - **R31.** Every pull request or equivalent change record MUST report test cases added, retired or consolidated and changes to expensive invocations, including when unchanged. For each new case, name the observable failure the nearest existing guard would miss. Extend that guard for another input to the same invariant where possible. Justify a separate test layer, subprocess, compilation or environment by the distinct behaviour or isolation it needs. For a retirement, name the surviving guard or explain why the case fails §R23, subject to §R25. CI MUST report test execution time on runs that exercise the suite. Test counts alone MUST NOT decide admission or retirement.
+- **R33.** A change that adds or alters a matcher, guard, exemption, normalizer or check MUST test an input on each side of its edge, through the surface its callers use: the triggering input, which is the case that prompted the change; a near variant, which is an input the same code now reaches that differs from the trigger, such as another spelling, a value with a separator in it, an unreadable value where a missing one was handled, or another kind of entity; and an unrelated input, which is one the change is not about and whose test asserts the outcome it had before the change (accepted or refused as before, with no new failure, read or reason). A passing trigger alone does not satisfy this rule: a normalizer that strips an `@<effort>` suffix so that `luna@xhigh` resolves as a configured crew passes its trigger, yet it also resolves `<human-crew>@xhigh`, which must stay unresolved, and it must still mark a crew absent from the registry as missing. §R4 still applies in full: the existing negative cases of a check this change widens keep failing, and these three inputs are added to them, never substituted for them.
 
 ### Hermeticity and isolation
 
@@ -108,7 +109,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ## Applies to
 
-- `universal`: R1 to R32. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
+- `universal`: R1 to R33. Any project with tests, CI or documentation, of any size or language, and any author of a change, human or agent.
 - `rust`: the nextest, `#[ignore]`, `cargo test --doc` and `--include-ignored` gates in [`checks.md`](checks.md). Rust projects also follow STD-02 §R19 to §R21 for test layout.
 - `cli`: R13 and R14 bind on help text and documented command lines, alongside STD-01 §R22 and §R24.
 - `stateful`: R19 to R22 bind hardest where the state is shared: trackers, remotes and repositories with more than one actor.

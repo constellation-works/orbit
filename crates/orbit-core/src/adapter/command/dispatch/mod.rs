@@ -13,8 +13,8 @@ mod claimed;
 mod dry_run;
 mod execute;
 
+pub use audit::audit_role_label_for_entry_point;
 pub(crate) use audit::call_claim_answer;
-pub use audit::{audit_role_label_for_entry_point, trusted_mcp_audit_context};
 #[cfg(unix)]
 pub(crate) use brokered::RunDispatch;
 pub(crate) use callback::with_decision_apply_attribution;
@@ -27,6 +27,7 @@ pub use claimed::{
 };
 pub use dry_run::DryRunResult;
 pub(crate) use dry_run::run_tool_dry_run_with_session_context;
+pub(crate) use execute::execute_named_repository_read;
 pub use execute::{
     GlobalAuditStoreCache, GlobalCallEffect, GlobalToolCall, InvocationRow, ToolCommandCall,
     ToolEntryPoint, audit_write_warning, execute_global_in_process_tool_dispatch,

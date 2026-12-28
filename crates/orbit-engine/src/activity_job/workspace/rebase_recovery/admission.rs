@@ -15,7 +15,7 @@ use crate::activity_job::workspace::fingerprint::{
 use crate::activity_job::workspace::{DispatchError, WorktreeBoundaryGuard};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RebaseRecoveryAttemptScope, Recovery, RunLifecycle, VcsEnvironment};
-use crate::executor::automation::vcs::absorbed::task_scope_digest;
+use crate::executor::automation::vcs::candidate::absorbed::task_scope_digest;
 use crate::executor::automation::vcs::{admitted_conflict_repair, recovery_published_head};
 
 impl WorktreeBoundaryGuard {

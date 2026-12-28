@@ -13,19 +13,10 @@ Details: the installed orbit skill reference `cli-command-details.md`.
 Usage: orbit task locks reserve [OPTIONS]
 
 Options:
-      --task <TASK_ID>
-          Task whose declared context surface to reserve. Repeat or comma-separate to claim a bundle's combined surface
-
-      --file <SELECTOR>
-          Selector to reserve directly (`file:...`, `dir:...`). Repeat or comma-separate for several
-
-      --ttl <DURATION>
-          How long the claim holds, e.g. `45m`, `2h`. Default 30m, maximum 24h
-          
-          [default: 30m]
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --task <TASK_ID>   Task whose context surface to reserve (repeatable)
+      --file <SELECTOR>  Selector to reserve directly: `file:...` or `dir:...` (repeatable)
+      --ttl <DURATION>   How long the claim holds, e.g. `45m`; at most 24h [default: 30m]
+  -h, --help             Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

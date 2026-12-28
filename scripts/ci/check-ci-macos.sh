@@ -488,16 +488,11 @@ if evidence_output is not None:
     checked_out_commit = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo_root, text=True
     ).strip()
-    source_paths = [
-        Path("scripts/ci/check-ci-macos.sh"),
-        Path("scripts/qa/qa-full-sweep-inventory.json"),
-        Path("scripts/qa/test-qa-full-sweep.py"),
-        Path(".github/workflows/ci-macos.yml"),
-    ]
     # The workflow wrapper retains completed libtest output, including notices
     # from successful children. Listing alone cannot emit execution credit.
     import runpy
     harness = runpy.run_path(str(repo_root / "scripts/qa/test-qa-full-sweep.py"))
+    source_paths = [Path(path) for path in harness["NATIVE_SOURCE_PATHS"]]
     execution = [json.loads(path.read_text()) for path in
                  sorted((repo_root / ".orbit/tmp/macos-native-execution").glob("*.json"))]
     try:

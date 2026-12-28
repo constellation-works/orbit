@@ -2,6 +2,7 @@
 //! becomes the [`Core`] a surface holds.
 
 use orbit_common::{Env, OrbitError};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{ExecutionLocation, HostOs};
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::core::Core;
+use super::runtime::LayoutScope;
 use crate::ActorIdentity;
 use crate::adapter::tool_execution::execute_owner_coordination;
 use crate::app::exec::{Caller, Session};
@@ -63,7 +65,14 @@ impl Opening {
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
         super::runtime::bootstrap(env, &roots)?;
-        super::runtime::prepare(env, &roots, binding, StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn initialize_read_only(
@@ -71,7 +80,33 @@ impl Opening {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, &roots, binding, StateAccess::ReadOnly, None)
+        super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Workspace,
+        )
+    }
+
+    /// [`Self::initialize_read_only`] for a host read that selected no
+    /// checkout. Every runtime path stays at `global_root`, and no workspace
+    /// layout is admitted or upgraded there.
+    pub fn initialize_host_read_only(env: &Env, global_root: &Path) -> Result<Self, OrbitError> {
+        let roots = OrbitRuntimeRoots {
+            global_root: global_root.into(),
+            shared_root: global_root.into(),
+            local_root: global_root.into(),
+        };
+        super::runtime::prepare(
+            env,
+            &roots,
+            None,
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Host,
+        )
     }
 
     /// [`Self::initialize_read_only`] for a report: a pending layout,
@@ -88,7 +123,8 @@ impl Opening {
         } else {
             StateAccess::ReadOnly
         };
-        let opening = super::runtime::prepare(env, &roots, binding, access, None)?;
+        let opening =
+            super::runtime::prepare(env, &roots, binding, access, None, LayoutScope::Workspace)?;
         Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
@@ -100,7 +136,14 @@ impl Opening {
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
         let pending = super::runtime::pending_migration(&roots);
-        let opening = super::runtime::prepare(env, &roots, binding, StateAccess::WriteFree, None)?;
+        let opening = super::runtime::prepare(
+            env,
+            &roots,
+            binding,
+            StateAccess::WriteFree,
+            None,
+            LayoutScope::Workspace,
+        )?;
         Ok(opening.map(|base| base.with_pending_migration_warning(pending)))
     }
 
@@ -109,7 +152,14 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, None, StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            roots,
+            None,
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound(
@@ -118,7 +168,14 @@ impl Opening {
         binding: WorkspaceRuntimeBinding,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, Some(binding), StateAccess::Write, task_prefix)
+        super::runtime::prepare(
+            env,
+            roots,
+            Some(binding),
+            StateAccess::Write,
+            task_prefix,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound_read_only(
@@ -126,7 +183,14 @@ impl Opening {
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
     ) -> Result<Self, OrbitError> {
-        super::runtime::prepare(env, roots, Some(binding), StateAccess::ReadOnly, None)
+        super::runtime::prepare(
+            env,
+            roots,
+            Some(binding),
+            StateAccess::ReadOnly,
+            None,
+            LayoutScope::Workspace,
+        )
     }
 
     pub fn bound_observational(
@@ -321,6 +385,9 @@ impl Opening {
     pub(super) fn open_stored(&self) -> Result<Stored, OrbitError> {
         let db = &self.base.persistence().audit_db;
         let store = if self.access == StateAccess::WriteFree {
+            // Before the host store: a missing one names `orbit task list`,
+            // which would recreate a lost task registry empty.
+            TaskRegistryStore::refuse_lost(&task_registry_path(&self.base.global_root()))?;
             super::open_store_read_only(db)?
         } else {
             super::runtime::apply_id_start(&self.base.global_root(), self.id_start)?;

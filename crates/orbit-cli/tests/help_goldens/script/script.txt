@@ -10,8 +10,7 @@ Commands:
   history  List recent attempts of one script, refusals included
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

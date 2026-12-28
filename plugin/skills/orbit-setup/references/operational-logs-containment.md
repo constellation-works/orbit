@@ -89,6 +89,23 @@ scope_dir="/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/<worker_pid>/cgroup")"
 cat "$scope_dir"/{memory.max,pids.max,memory.events,pids.events}
 ```
 
+A run held above `MemoryHigh` is throttled, not killed: it can stay alive for a
+long time while waiting for memory and doing almost no work. Its worker reads
+`memory.pressure` every minute; once `full avg300` has stayed at 80 or more for
+10 minutes, `orbit attention` on the workspace owner lists the run as
+`run_stuck` with cause `memory_pressure`, its host and how long it has lasted,
+until the reading falls below 50 or the run ends.
+
+This only reports: the run is
+never stopped for it. Memory use above `MemoryHigh` alone raises nothing.
+
+Read it yourself with `cat "$scope_dir/memory.pressure"`. A kernel without
+pressure stall information has no such file, and then nothing is reported. A
+claimed run on another host reaches its owner through that host's sweep clock.
+To recover, cancel the run or let it finish, and raise
+`machine.worker_memory_high` (with `worker_memory_max` above it) or lower the
+work's parallelism for later runs.
+
 A run failing after its scope hit a limit shows `worker_resource_limit` in
 `orbit run show`, naming `memory.max` / `pids.max` and the count of OOM kills or
 refused forks. The worker records it, or its launcher if the worker died and the

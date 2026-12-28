@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use super::steps::RunRead;
 use crate::command::{CommandOut, Payload};
+use crate::output::common::render::detail_text;
 use crate::output::common::sink::OutputMode;
 
 #[derive(Args)]
@@ -34,10 +35,6 @@ pub struct RunLogsArgs {
     pub follow: bool,
 
     /// Report stored run records as-is, skipping stale-run reconciliation
-    ///
-    /// Reconciliation finalizes an orphaned pending or running run as
-    /// interrupted, releases its task reservations, and settles with their
-    /// owner the pull claims an ended drain or leaf left.
     #[arg(long)]
     pub no_reconcile: bool,
 }
@@ -96,9 +93,9 @@ fn follow_logs_payload(
     let log_path = orbit_common::observability::logging::global_jsonl_log_path(env)?;
     Ok(Payload::stream(
         json!({"run_id": follower.run_id(), "follow": true}),
-        Box::new(move |sink, writer| {
+        Box::new(move |sink, writer, ready| {
             let json = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
-            let result = follow_logs(&follower, &log_path, json, writer);
+            let result = follow_logs(&follower, &log_path, json, writer, ready);
             match result {
                 Err(FollowError::Io(error))
                     if crate::output::common::pipe::is_broken_pipe(&error) =>
@@ -122,6 +119,7 @@ fn follow_logs(
     path: &std::path::Path,
     json: bool,
     writer: &mut dyn Write,
+    ready: &mut dyn FnMut(),
 ) -> Result<(), FollowError> {
     let run_id = follower.run_id();
     let mut feeds = vec![(path.to_path_buf(), 0)];
@@ -130,6 +128,7 @@ fn follow_logs(
     }
     let mut streamed = HashMap::<(String, String), FollowedPrefix>::new();
     let mut completed = HashSet::new();
+    let mut ready_announced = false;
     loop {
         // Read state first, then drain output. A terminal record guarantees its
         // invocation captures have already been persisted.
@@ -196,6 +195,13 @@ fn follow_logs(
             }
         }
         writer.flush()?;
+        // The initial state and log read succeeded; release advisories now
+        // instead of holding them until the followed run ends. A failure
+        // above returns before this point, so its error stays alone.
+        if !ready_announced {
+            ready();
+            ready_announced = true;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -274,9 +280,9 @@ fn emit_follow_record(
     } else if stream == "stderr" {
         crate::output::common::sink::stderr()
             .lock()
-            .write_all(text.as_bytes())?;
+            .write_all(detail_text(text).as_bytes())?;
     } else {
-        writer.write_all(text.as_bytes())?;
+        writer.write_all(detail_text(text).as_bytes())?;
     }
     Ok(())
 }
@@ -307,7 +313,7 @@ fn run_logs_payload(
     // Subprocess stderr is diagnostic: keep it off the record stream so
     // `--format json` stdout stays parseable.
     for record in &records {
-        eprint!("{}", record.stderr);
+        eprint!("{}", detail_text(&record.stderr));
     }
     let text = records
         .iter()

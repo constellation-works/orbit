@@ -245,6 +245,9 @@ def main():
     substitutions = {}
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     refs = integration_refs()
+    # All of HEAD's ancestors: a merge of the integration branch brings in its
+    # revisions however many task-branch commits follow the merge.
+    ancestors = set(git("rev-list", "HEAD").split()) if refs else set()
     snapshots = {}
     # A substituted source cannot reproduce the original digest. Load committed
     # metadata only if a missing historical revision needs that fallback.
@@ -267,25 +270,24 @@ def main():
         substitutions[name] = []
         current_path = ROOT / path
         current = record(current_path.read_text(), "") if current_path.exists() else None
-        # Include each side's first-parent history at a merge head. In a PR
-        # that merges its base, HEAD's first parent is the task branch, not
-        # the integration branch. Prefer the parents to the synthetic merge
-        # commit when selecting provenance for an identical body.
-        starts = parents if len(parents) > 1 else []
         revisions = []
-        for start in [*reversed(starts), "HEAD"]:
-            revisions.extend(git("log", "--first-parent", "--format=%H", start, "--", path).splitlines())
-        revisions = list(dict.fromkeys(revisions))
         if refs:
-            # Keep only revisions landed on an integration branch. This
-            # still includes merged-base history at a PR head that merges
-            # its base: those commits are ancestors of the integration
-            # branch even though HEAD's first parent is the task branch.
-            landed_revisions = set()
+            # Revisions landed on an integration branch that HEAD contains.
+            # Task-branch commits are not on its first-parent history.
             for ref in refs:
-                landed_revisions.update(
-                    git("log", "--first-parent", "--format=%H", ref, "--", path).splitlines())
-            revisions = [revision for revision in revisions if revision in landed_revisions]
+                revisions.extend(
+                    revision for revision in
+                    git("log", "--first-parent", "--format=%H", ref, "--", path).splitlines()
+                    if revision in ancestors)
+        else:
+            # Include each side's first-parent history at a merge head, where
+            # HEAD's first parent may be the task branch. Prefer the parents
+            # to the merge commit as provenance for an identical body.
+            starts = parents if len(parents) > 1 else []
+            for start in [*reversed(starts), "HEAD"]:
+                revisions.extend(
+                    git("log", "--first-parent", "--format=%H", start, "--", path).splitlines())
+        revisions = list(dict.fromkeys(revisions))
         landed = set(revisions)
         # Reject available draft bodies absent from these histories. Retain
         # unavailable revisions via their fixture, as in a shallow checkout.

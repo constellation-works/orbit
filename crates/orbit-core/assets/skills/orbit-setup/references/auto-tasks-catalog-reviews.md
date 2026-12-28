@@ -115,8 +115,12 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   Each area tester builds that commit and exercises the area through its real
   boundaries in disposable roots, recording every scenario as `PASS`, `FAIL`,
   `BLOCKED` or `NOT_RUN` in a resumable `qa-progress.json`; a check needing a
-  missing capability is never `PASS`. Non-duplicate failures become bugs
-  tagged `qa-full-sweep`.
+  missing capability is never `PASS`. Non-duplicate failures become bugs tagged
+  `qa-full-sweep`.
+
+  A build that fails at that commit is recorded with its output, filed or
+  matched as a finding, and leaves the scenarios it prevents `BLOCKED` or
+  `NOT_RUN`, so the area still completes.
 
   The coordinator also files a roll-up chore depending on every area that
   records the release decision in `qa-full-sweep-decision.json`: `PASS` only
@@ -157,6 +161,21 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   review whose agent persists no execution summary leaves its batch owed.
   Hands-on QA of recent changes is `qa-sweep`; of the whole product at one
   commit, `qa-full-sweep`.
+
+  A security-behaviour finding is filed tagged `security-review` as well as
+  `delivery-code-review`, with a title that names the change, not the gap. By
+  default its pull request omits the description, criteria and review findings.
+
+  The gap's evidence therefore stays in `context_files` and in the finding entry
+  of the review's `automation-coverage.json`. The filed description points to it
+  by review task ID without describing the gap. A run granted
+  `orbit.task.update` (claimed runs are not) also comments it on the filed task.
+
+  A defect in a copy that the workspace guide, a header or a lock/checksum file
+  marks as owned elsewhere gets no task to edit it. The review follows the
+  guide's route for it or, if there is none, records it in the delivery
+  examination and execution summary. A confirmed defect with no filed task ID
+  appears in the delivery's verdict as `unfiled: <path>: <defect>`.
 - **`doc-duties`** (`low`) — daily. Validates a small batch of the
   least-recently-attempted workspace documentation against current behavior,
   correcting factual drift and broken links. Each run attaches a
@@ -179,6 +198,13 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   latest attempt, releases the hold. A later `skipped` or `partial` attempt,
   even on the same day, holds it again. A ledger row with no `attempted_at`
   time is compared by date, so a same-day task releases it.
+
+  A security gap found while validating a page is filed first as a
+  `security-review` task. Until its repair lands the page keeps only a true
+  general statement, never a claim that the protection is complete; that
+  document's outcome is `partial`. The filed task is named by ID only, in the
+  ledger, the execution summary, the commit message and the PR body, never on
+  the page; its details stay in the task.
 
   A batch already accurate is a successful no-diff run with validated no-diff
   evidence.
@@ -229,7 +255,7 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   recorded local-candidate source commit, `orbit update --check`, how far that
   commit trails the workspace integration branch, `orbit update --preflight`,
   `orbit migrate --dry-run` per workspace (`orbit workspace list --all`), and
-  doctor's `retired-config-keys` findings. It covers the owner host only.
+  doctor's `retired-config-keys` findings.
 
   Preparation records `required_machine` for that owner and refuses any other
   machine, so automatically pinned follower collectors are unavailable and
@@ -241,6 +267,9 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   if they carry no deadline) — routing operator fixes to the human crew with
   runnable `## Resolve` steps naming the install-type command or the printed
   migrate remediation.
+
+  Doctor findings only this run's sandbox sees stay `unconfirmed` and are not
+  filed unless a host log agrees.
 
   It never installs, confirms a migration, adopts authority, or removes retired
   keys.

@@ -41,15 +41,12 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 )]
 pub struct TaskSettleMergedArgs {
     /// Settle only this task, reading each pull request Orbit recorded for it
-    ///
-    /// Without it, every candidate task is matched against the recently merged
-    /// pull requests.
     #[arg(value_name = "TASK_ID")]
     pub id: Option<String>,
-    /// Owner-recovered follower claim whose delivery was rescued by hand.
+    /// Recovered follower claim whose delivery was rescued by hand
     #[arg(long, requires_all = ["id", "pull_request", "published_head"], value_name = "CLAIM_ID")]
     pub recovered_claim: Option<String>,
-    /// Merged delivery pull request, even if its refused handoff recorded no PR.
+    /// Merged delivery pull request, even if no PR was recorded
     #[arg(long, requires = "recovered_claim", value_name = "NUMBER")]
     pub pull_request: Option<u64>,
     /// Full original published head commit, attested by the operator.

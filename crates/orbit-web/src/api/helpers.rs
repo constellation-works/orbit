@@ -311,6 +311,13 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         orbit_common::OrbitError::AuthorizationDenied(denial) => {
             authorization_denied(*denial)
         }
+        // The caller is not allowed to ask for this; the server did not fail.
+        error @ (orbit_common::OrbitError::CapabilityDenied(_)
+        | orbit_common::OrbitError::PolicyDenied(_)) => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": error.to_string(), "code": error.wire_code()})),
+        )
+            .into_response(),
         orbit_common::OrbitError::DecisionRefused { code, message } => {
             let status = if code == orbit_common::DecisionRefusalCode::RequestNotFound {
                 StatusCode::NOT_FOUND
@@ -614,10 +621,10 @@ pub(super) fn not_found(message: String) -> Response {
 }
 
 pub(super) fn server_error(e: orbit_common::OrbitError) -> Response {
-    let stored = e.to_string();
-    if let Some(response) = crate::file_limit::response(&stored) {
+    if let Some(response) = crate::request_load::shortage_response(&e) {
         return response;
     }
+    let stored = e.to_string();
     let body = match source_repair_body(&stored) {
         Some(body) => body,
         None => json!({ "error": stored }),
@@ -668,7 +675,9 @@ pub(super) async fn json_client_error(response: Response) -> Response {
 /// no timeout. Calling one straight from a handler parks a tokio worker for
 /// the whole wait, so a burst of concurrent writes parks every worker and the
 /// server stops answering — the `ReadTimeout`-then-`ConnectError` shape of
-/// F2026-07-119. `label` names the operation in the panic-propagation error.
+/// F2026-07-119. A read's work also stops at its next wait once the client has
+/// left ([`crate::request_load::spawn_blocking`]). `label` names the operation in
+/// the panic-propagation error.
 pub(super) async fn blocking<T, F>(label: &str, op: F) -> Result<T, Box<Response>>
 where
     F: FnOnce() -> Result<T, orbit_common::OrbitError> + Send + 'static,
@@ -688,11 +697,13 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    tokio::task::spawn_blocking(op).await.map_err(|join_err| {
-        Box::new(server_error(orbit_common::OrbitError::Execution(format!(
-            "{label} panicked: {join_err}"
-        ))))
-    })
+    crate::request_load::spawn_blocking(op)
+        .await
+        .map_err(|join_err| {
+            Box::new(server_error(orbit_common::OrbitError::Execution(format!(
+                "{label} panicked: {join_err}"
+            ))))
+        })
 }
 
 /// Send from a polling thread without holding it through shutdown.

@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-12-13
+updated_date: 2026-12-22
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -70,9 +70,10 @@ After-landing review is carried out by the workspace's shipped
 landed base-branch deliveries into batches and mints one review task per batch
 at its threshold or maximum wait. When `review_crew` is set, each review task the
 consumer mints carries that crew; a pool first drops members whose executor
-cannot satisfy the task's `os:` tags or whose Muse model was verified refused on
-this host within the refusal window [ORB-25562], then draws one eligible member
-per mint, preferring one that implemented none of the batch's deliveries. Unset,
+cannot satisfy the task's `os:` tags or whose Muse or Antigravity model was
+verified refused on this host within the refusal window [ORB-25562], then draws
+one eligible member per mint, preferring one that implemented none of the batch's
+deliveries. Unset,
 the shipped template names no crew, so each minted task is unassigned and draws
 from the complexity pool for its complexity. Changing `review_crew` changes only
 future mints, never the
@@ -1388,10 +1389,10 @@ Substantive failures block with `review_gate_escalation`. When `review_validate`
 fails, that same task update also appends `review_fix_validation_failed` [ORB-24353]: its
 JSON note is a version-1 `RecordedReviewFixValidationFailure` containing the run,
 optional admitted attempt and preserved candidate commit. Existing status notes
-and escalation comments are unchanged. For failed-fix scoring, agents read the
-typed event once, suppress its paired comment by timestamp and author, and decode older
-comment-only failures through one compatibility reader. Settlement comments
-retain precedence when their findings quote escalation text. Failure attribution
+and escalation comments are unchanged. For failed-fix scoring, agents read only
+the typed `review_fix_validation_failed` history event; the expired comment-only
+compatibility decoder (`compat-until: 2026-12-13`) has been removed [ORB-40898],
+so display comments and quoted escalation text have no effect. Failure attribution
 still uses the nearest earlier settled review; the recorded attempt is provenance
 and does not change that policy.
 
@@ -1578,7 +1579,9 @@ candidate's own script or tests. Details are in the
 A claimed leaf fulfils its own `host_sandbox_test` requirements before it
 holds. An owner before-landing settlement also attempts this replay for an
 otherwise evidence-only `incomplete`; its task is already in `review`, outside
-the in-progress fulfilment tick's selection. An incomplete report that also
+the in-progress fulfilment tick's selection. The reviewer writes a question to
+the owner on its own `escalation` line, starting with `Owner decision:`, and
+attaching a report refuses the words elsewhere. An incomplete report that also
 contains `Owner decision:` is not evidence-only: settlement does not run or
 accept it, and it blocks, but it still records each admitted Linux
 `host_sandbox_test` with a required unavailable record. A Linux owner fulfils
@@ -2047,6 +2050,10 @@ operator's decision; `orbit config show` reports the rules a workspace has set.
 tightening on revert rate (a possible follow-up once escaped-regression data is
 per window).
 
+**Built in part.** [Base CI evidence](./specs/base-ci-evidence.md) defines how a
+partial criterion owed to `base_ci` names its proof and how settlement checks it
+[ORB-39797]. A handoff now names the proof; no step observes it yet.
+
 ## 7. Delivery coverage
 
 Delivery observation asks the host store for passed certificates whose final
@@ -2326,5 +2333,6 @@ candidate is the handed-off head. External pushes and rebases remain stale.
 - [ORB-14360] — supplied the prose-named required record later recorded as a concrete script invocation, cited for validation-record identity matching.
 - [ORB-14521] — supplied the reviewer repair that deleted a conjunct from an untouched production file, cited for mutation-target scope.
 - [ORB-18099] — seeded before-landing review into PR-route workspaces at init, cited for the candidate-ref evidence example.
+- [ORB-39797] — proposed the evidence rules for criteria owed to base CI.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

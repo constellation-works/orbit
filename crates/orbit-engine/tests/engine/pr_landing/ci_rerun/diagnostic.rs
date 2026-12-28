@@ -98,7 +98,11 @@ fn planner_read_refusal_survives_public_completion_deadline() {
                     );
                     assert_eq!(clock.get(), 1_020_000, "the original budget is not renewed");
                     assert!(fx.forge_lines("retry-sends").is_empty());
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                     assert!(fx.merge_requests().is_empty());
                 });
             }
@@ -217,7 +221,11 @@ fn planner_refusal_journal_deduplicates_bounds_transitions_and_clears_on_recover
                     if case != "recovered" {
                         assert!(fx.forge_lines("retry-sends").is_empty());
                     }
-                    assert!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty());
+                    assert!(
+                        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                            .unwrap()
+                            .is_empty()
+                    );
                 });
             }
         },

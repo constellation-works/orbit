@@ -119,6 +119,16 @@ model unknown.
   and a different one is refused as `effort_conflict` or `model_conflict`,
   recording neither.
 
+`orbit.drain.claim.observe` reports that a claimed leaf is still running on this
+machine and, with `memory_stalled_since`, that it is stalled on its own memory
+limit. The host's sweep clock sends it; nobody needs to call it.
+
+- It is accepted only from the machine running the claim's bound leaf, while the
+  claim is claimed or running.
+- It is diagnostic only: it changes no claim, task, run or reservation, and
+  never renews a reservation. Attention stops relying on it after 15 minutes.
+- A report without `memory_stalled_since` clears an earlier stall.
+
 ### Artifact and recovery tools
 
 - `orbit.task.artifact` action `put` (`orbit.task.artifact.put`) stores up to

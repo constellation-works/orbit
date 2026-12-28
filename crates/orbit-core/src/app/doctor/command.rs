@@ -55,7 +55,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
         doctor_check_task_reservations(probe.runtime.stored())
     }),
     DoctorProbe::one("audit-reservations", |probe| {
-        super::audit_reservation::doctor_check_audit_reservations(probe.runtime.stored())
+        super::audit_reservation::doctor_check_audit_reservations(probe.runtime.host())
     }),
     DoctorProbe::one("task-relations", |probe| {
         doctor_check_task_relations(probe.runtime.base())
@@ -164,6 +164,9 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     }),
     DoctorProbe::one("tracked-orbit-files", |probe| {
         doctor_check_tracked_orbit_files(probe.runtime.base())
+    }),
+    DoctorProbe::one("plugin-load", |probe| {
+        doctor_check_plugin_load(probe.runtime.host())
     }),
     DoctorProbe::one("plugin-builds", |probe| {
         doctor_check_plugin_builds(probe.runtime.host())

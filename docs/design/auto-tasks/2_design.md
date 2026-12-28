@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-21
+updated_date: 2026-12-24
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -200,8 +200,7 @@ definition minted nothing — `orbit auto-task show <name>` renders it under
 `cursor`, and the dashboard carries it on `last_evaluation.last_skip`. A fire
 clears it.
 
-`orbit.auto_task` action `list` projects the same cursor into a bounded `last_fire`
-[ORB-19112]:
+`orbit.auto_task` action `list` projects the same cursor into a bounded `last_fire` [ORB-19112]:
 `{ kind: "fired", at, task_id, task_status }` for a fire,
 `{ kind: "skipped", at, skip_reason }` for the latest precondition skip, or
 `null` before either. The fired projection reads the task's current status by
@@ -643,7 +642,19 @@ refreshing and the settings keep applying. A body edit — description, title,
 criteria, required tools, context files, removing a body tag, clearing a crew or
 complexity — forks the file as before: the whole effective definition is
 written to the YAML and its settings entry is dropped, so the fork alone is
-authoritative. Every later edit of a fork or user-authored definition writes
+authoritative. On that transition for a shipped default that `seeding.auto_tasks`
+includes (not on a settings-only edit, not on a further edit of an
+already-forked definition, and not for a demoted default),
+`orbit auto-task update` and `orbit.auto_task` action `update` report the fork
+in CLI text and as a typed `forked` JSON object carrying `fields` (the edited
+body fields), `effect` (future Orbit releases no longer update this
+definition), and `restore_command`
+(`orbit auto-task delete <name> && orbit auto-task restore <name>`, quoted when
+needed). When `seeding.auto_tasks` excludes the shipped default or the workspace
+seeding policy cannot be read, both surfaces omit the `forked` notice and
+`restore_command` (the edit itself still forks), avoiding a restore command
+that would be refused or may not run. Every later edit of a fork or
+user-authored definition writes
 its file. `delete` and `restore` drop the entry, as does `add` for a reused name.
 `orbit auto-task show` reports `layering.body` (`managed`, `forked`,
 `user_authored`), the stored `layering.settings`, and for a fork its
@@ -685,8 +696,11 @@ with the current body, including tags or a previously absent complexity.
 After landing changes to bundled defaults, run
 `python3 scripts/assets/update-auto-task-body-history.py` (requires PyYAML) and commit
 the resulting history with the next asset change or release preparation.
-The script scans first-parent history, including each parent's first-parent
-history at a merge head, recomputes existing records from their source revisions
+The script scans the first-parent history of the integration branch, limited to
+revisions that are ancestors of HEAD, so task-branch commits never count and a
+base merge counts however many commits follow it. Without an integration ref it
+scans HEAD's first-parent history, plus each parent's at a merge head. It
+recomputes existing records from their source revisions
 (or intact saved source fixtures in shallow clones), and never records uncommitted
 asset edits. An existing pre-squash revision stays recorded when its body also
 appears in that history; an available draft with an unlanded body is removed.
@@ -750,6 +764,19 @@ convention, same `auto-task:<name>` tag, same `system_created` marker, same
 template-supplied status.
 It also carries the template's explicit complexity; a template that omits the
 field receives the compatibility fallback `unassessed` at this one mapping.
+
+The CLI, plain MCP, acknowledged MCP and dashboard mints share one admission
+operation, `auto_task_mint_command` in `app/auto_task/mint.rs`. The CLI and plain
+MCP mint unconditionally and need no acknowledgement. An MCP call that sends
+`acknowledge_unconditional`, and the dashboard, require it; `false` is refused with
+a typed refusal. Inside the operation, a replica's checkout-role refusal runs
+before the acknowledgement check. The dashboard HTTP handler checks the
+acknowledgement before it submits the write, so an unacknowledged dashboard mint on
+a replica gets the acknowledgement refusal, not the owner-machine guidance. The
+operation then calls `crud::auto_task_mint`, so the mapping above stays the only
+template→task path [ORB-33726]. The operation returns an `AutoTaskMintReport`; each
+surface then builds its receipt with `project_auto_task_mint_receipt` in the same
+module.
 
 Title provenance is enforced by `app::task::add_task_with_options`, the
 shared creation boundary used by CLI, MCP, dashboard, scheduler, and internal
@@ -987,23 +1014,23 @@ accurate.
   checkpoints.
 - [ORB-13422] — confines auto-task show and mint to the definition path.
 
-- ORB-10876 — dashboard Operations inspection, toggle, and manual mint.
-- ORB-10800 — doctor check for stale, deprecated and faulty definition
+- [ORB-10876] — dashboard Operations inspection, toggle, and manual mint.
+- [ORB-10800] — doctor check for stale, deprecated and faulty definition
   artifacts plus `--fix-stale-artifacts`.
-- ORB-10149 — Auto-task primitive.
-- ORB-10439 — on-demand manual mint (renamed to `orbit auto-task mint <name>` by ORB-10446).
-- ORB-10446 — renamed `orbit auto-task generate` to `orbit auto-task mint`.
-- ORB-10441 — mint-time visible title provenance.
-- ORB-10472 — worktree-local, atomic definition refresh.
-- ORB-10583 — workspace-local weekly official model-price audit definition.
-- ORB-10798 — narrowed the auto-task MCP surface to list and mint.
-- ORB-11095 — centralized tag-derived title provenance and the canonical
+- [ORB-10149] — Auto-task primitive.
+- [ORB-10439] — on-demand manual mint (renamed to `orbit auto-task mint <name>` by ORB-10446).
+- [ORB-10446] — renamed `orbit auto-task generate` to `orbit auto-task mint`.
+- [ORB-10441] — mint-time visible title provenance.
+- [ORB-10472] — worktree-local, atomic definition refresh.
+- [ORB-10583] — workspace-local weekly official model-price audit definition.
+- [ORB-10798] — narrowed the auto-task MCP surface to list and mint.
+- [ORB-11095] — centralized tag-derived title provenance and the canonical
   `code-review` auto-task name.
-- ORB-15663 — retired the system lane: system work routes through the
+- [ORB-15663] — retired the system lane: system work routes through the
   complexity pools instead.
-- ORB-19112 — `orbit.auto_task` action `list` reports each definition's last fire.
-- ORB-19122 — delivery auto-tasks report their actual last fire.
-- ORB-19131 — keeps the delivery `last_fire` visible while a retry backs off.
+- [ORB-19112] — `orbit.auto_task` action `list` reports each definition's last fire.
+- [ORB-19122] — delivery auto-tasks report their actual last fire.
+- [ORB-19131] — keeps the delivery `last_fire` visible while a retry backs off.
 - [ORB-11730] — made auto-task slot minting concurrency-safe and preserved
   corrupt cursor evidence.
 - [ORB-12665] — made writable auto-task CRUD in a managed worktree write
@@ -1014,5 +1041,7 @@ accurate.
 - [ORB-20704] — demoted eight unproven defaults and made proven yield the
   condition for shipping a default.
 - [ORB-23047] — made dashboard operator authority the server's `--operator` flag, not the browser, the server terminal, or `ORBIT_OPERATOR`.
+- [ORB-28151] — dropped footprint anchors provably absent from the target checkout at mint time, so doc-duties stops minting a selector for a missing file.
+- [ORB-33726] — shared manual-mint admission and receipt across the surfaces in `app/auto_task/mint.rs`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

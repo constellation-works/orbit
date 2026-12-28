@@ -27,6 +27,20 @@ pub struct ArtifactOrigin {
     pub branch: Option<String>,
 }
 
+/// Why a task artifact's stored payload does not match its manifest entry.
+///
+/// [`crate::OrbitError::TaskBundleCorrupt`] carries it so a reader can tell a
+/// damaged payload from other bundle damage without parsing the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactPayloadFault {
+    /// The manifest names a payload that is not stored.
+    Missing,
+    /// The stored payload's length differs from the manifest's.
+    SizeMismatch,
+    /// The stored payload's sha256 differs from the manifest's.
+    DigestMismatch,
+}
+
 /// Stable resource class for missing-resource diagnostics and their structured projections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

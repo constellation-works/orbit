@@ -136,7 +136,7 @@ pub(crate) fn commit_recovery_repair(
 }
 
 /// A replay within `git_commit` retains the action's index writer.
-pub(super) fn commit_recovery_repair_with_writer(
+pub(in crate::executor::automation::vcs) fn commit_recovery_repair_with_writer(
     writer: Option<&dyn IndexWriter>,
     process_env: &dyn VcsEnvironment,
     request: &RecoveryCommitRequest<'_>,

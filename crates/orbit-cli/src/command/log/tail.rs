@@ -30,8 +30,7 @@ const MAX_RECORD_BYTES: usize = 1024 * 1024;
 
 #[derive(Args)]
 pub struct TailArgs {
-    /// Number of recent lines to print before exiting (or before tailing in
-    /// follow mode).
+    /// Recent lines to print, before tailing in follow mode
     #[arg(short = 'n', long, default_value_t = 50)]
     pub lines: usize,
 
@@ -39,12 +38,11 @@ pub struct TailArgs {
     #[arg(short = 'f', long)]
     pub follow: bool,
 
-    /// Filter by tracing target prefix (e.g. `--target orbit.policy`
-    /// matches `orbit.policy.deny`).
+    /// Tracing target prefix, e.g. `orbit.policy` matches `orbit.policy.deny`
     #[arg(long)]
     pub target: Option<String>,
 
-    /// Filter by minimum log level. `error > warn > info > debug > trace`.
+    /// Minimum log level
     #[arg(long)]
     pub level: Option<LevelFilter>,
 
@@ -57,9 +55,6 @@ pub struct TailArgs {
     pub(super) json_lines: bool,
 
     /// Override the JSONL path (default: `$ORBIT_LOG_PATH`, then the host log)
-    ///
-    /// The host log is `$HOME/.orbit/state/logs/orbit.jsonl`. Provided
-    /// primarily for tests.
     #[arg(long)]
     pub path: Option<PathBuf>,
 }
@@ -89,13 +84,14 @@ impl ExecuteCore for TailArgs {
         });
         Ok(Payload::stream(
             doc,
-            Box::new(move |sink, writer| {
+            Box::new(move |sink, writer, ready| {
                 // Line shape follows the resolved sink: JSON modes retain
                 // the stream's established JSONL record format.
                 let mut args = self;
                 args.json_lines = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
                 session.run(|path| {
-                    match run_tail(path, &args, &filters, sink.color_allowed(), writer) {
+                    let color = sink.color_allowed();
+                    match run_tail(path, &args, &filters, color, writer, ready) {
                         Ok(()) => Ok(()),
                         // The reader closing the pipe is how `orbit log tail -f |
                         // head` ends, not a failure to report (spec §5).
@@ -235,9 +231,10 @@ fn run_tail<W: Write + ?Sized>(
     filters: &Filters,
     use_color: bool,
     writer: &mut W,
+    ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
     if let Some(agent_path) = orbit_common::observability::logging::agent_jsonl_log_path(path) {
-        return run_split_tail(path, &agent_path, args, filters, use_color, writer);
+        return run_split_tail(path, &agent_path, args, filters, use_color, writer, ready);
     }
     if !path.exists() {
         return Err(log_file_not_found(path));
@@ -248,6 +245,8 @@ fn run_tail<W: Write + ?Sized>(
         return Ok(());
     }
 
+    writer.flush()?;
+    ready();
     follow_file(
         path,
         initial,
@@ -401,6 +400,7 @@ fn run_split_tail<W: Write + ?Sized>(
     filters: &Filters,
     use_color: bool,
     writer: &mut W,
+    ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
     let mut feeds = Vec::new();
     let mut history = Vec::new();
@@ -434,6 +434,8 @@ fn run_split_tail<W: Write + ?Sized>(
         emit_line(line, args.json_lines, use_color, writer)?;
     }
     if args.follow {
+        writer.flush()?;
+        ready();
         follow_files(
             feeds,
             filters,

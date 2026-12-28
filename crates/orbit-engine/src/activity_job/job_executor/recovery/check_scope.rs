@@ -184,6 +184,7 @@ fn bind_preflight<'a>(
         .ok_or_else(|| refused("no PR checkpoint"))?
         .to_string();
     let admitted = pr_auto_fix_attempts(&history, &pr)
+        .map_err(refused)?
         .into_iter()
         .find(|attempt| {
             attempt.run_id == ctx.run_id

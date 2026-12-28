@@ -140,6 +140,7 @@ fn synonym_tool_fields(unknown: &str) -> &'static [&'static str] {
         "task_id" => &["id", "task", "linked_task", "subject"],
         "q" => &["query"],
         "run_id" => &["run", "run_ids", "id"],
+        "job_id" => &["job"],
         "timeout_secs" => &["timeout_seconds"],
         "task_type" => &["type"],
         "note" | "notes" | "message" | "msg" => &["comment"],

@@ -203,9 +203,11 @@ pub(super) fn clap_arg(derived: &DerivedArg) -> Arg {
                 _ => "VALUE",
             });
     }
-    if !derived.description.trim().is_empty() {
-        arg = arg.help(derived.description.trim().to_string());
-    }
+    let help = match derived.description.trim() {
+        "" => fallback_help(derived),
+        text => text.to_string(),
+    };
+    arg = arg.help(help);
     if matches!(derived.kind, FlagKind::Str | FlagKind::StrList) && !derived.enum_values.is_empty()
     {
         // An `enum` in the schema is the tool's own closed set, so clap
@@ -249,6 +251,23 @@ pub(super) fn clap_arg(derived: &DerivedArg) -> Arg {
         FlagKind::StrList if !derived.positional => arg.action(ArgAction::Append),
         _ => arg,
     }
+}
+
+/// Fallback one-line help text when a plugin schema property omits
+/// `description` (or leaves it blank), so its row still states what the flag
+/// carries without duplicating any `enum` values the renderer appends.
+fn fallback_help(derived: &DerivedArg) -> String {
+    let kind = match derived.kind {
+        FlagKind::Str => "String",
+        FlagKind::Integer => "Integer",
+        FlagKind::Number => "Number",
+        FlagKind::Bool => "Boolean",
+        FlagKind::StrList => "Repeatable string",
+        FlagKind::IntegerList => "Repeatable integer",
+        FlagKind::NumberList => "Repeatable number",
+        FlagKind::Json => "JSON",
+    };
+    format!("{kind} value for `{}`", derived.property)
 }
 
 /// Parse a `number` argument, refusing what JSON cannot carry.

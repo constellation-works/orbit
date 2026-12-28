@@ -385,6 +385,8 @@ if host['mode'] == 'no-response':
 argv = shlex.split(command)
 assert argv.pop(0) == 'orbit'
 env = dict(os.environ, HOME=host['home'], USERPROFILE=host['home'])
+for name in {dropped}:
+    env.pop(name, None)
 binary = {binary}
 if host['mode'] == 'plain':
     os.chdir(host['home'])
@@ -410,6 +412,7 @@ sys.exit(child.wait())
         routes = json!(routes),
         calls = json!(routes.with_extension("calls")),
         argv = json!(routes.with_extension("argv")),
+        dropped = json!(test_env::INHERITED_AUTHORITY_ENV),
         binary = json!(env!("CARGO_BIN_EXE_orbit")),
     );
     fs::write(bin.join("ssh"), script).expect("write fake ssh");
@@ -420,6 +423,7 @@ sys.exit(child.wait())
 /// A fleet root whose `local-home/.orbit/run/fw-<8 hex>/s` forward socket
 /// fits inside `sockaddr_un.sun_path`.
 ///
+/// The root is spelled on its physical path, which is how Orbit reports it.
 /// Uses the process temp dir when it fits, otherwise `/dev/shm` or
 /// `/var/tmp` when available. If no short root exists, ordinary fixtures
 /// still use the process temp directory.
@@ -452,7 +456,7 @@ fn short_fleet_dir_in(parents: &[PathBuf], fallback: &Path) -> TempDir {
         let Ok(temp) = Builder::new()
             .prefix("ohf")
             .rand_bytes(5)
-            .tempdir_in(parent)
+            .tempdir_in(&canonical)
         else {
             continue;
         };
@@ -555,7 +559,7 @@ fn restricted_short_roots_preserve_fleet_cli_and_executable_ssh() {
         &[long.clone(), missing.clone(), PathBuf::from("/tmp")],
         &long,
     );
-    if short.path().parent() == Some(Path::new("/tmp")) {
+    if short.path().parent() == fs::canonicalize("/tmp").ok().as_deref() {
         let short_fleet = Fleet::with_temp(short);
         assert!(!short_fleet.bin.starts_with(short_fleet.temp.path()));
         assert!(short_fleet.has_forward_socket());

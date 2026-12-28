@@ -41,6 +41,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+use super::dispatch_admission::PressureProbe;
 use super::dispatch_admission::isolated;
 
 const PARENT: &str = "child_wait_parent";
@@ -123,7 +124,7 @@ impl Fixture {
         // An injected probe keeps the monitor unsampled in the background.
         let runtime = orbit_core::runtime::with_host_resource_probe(
             orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-            crate::dispatch_admission::PressureProbe::calm(),
+            PressureProbe::calm(),
         );
         let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.stored().sqlite_store().unwrap(),
@@ -187,7 +188,7 @@ impl Fixture {
                 let runtime = orbit_core::runtime::with_host_resource_probe(
                     orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit"))
                         .unwrap(),
-                    crate::dispatch_admission::PressureProbe::calm(),
+                    PressureProbe::calm(),
                 );
                 settle(&runtime, &child);
                 prepared.send(()).unwrap();

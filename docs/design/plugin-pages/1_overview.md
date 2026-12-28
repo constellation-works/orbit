@@ -1,8 +1,9 @@
 ---
 title: Plugin Pages — Overview
+id: DS-70
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-09
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Accepted
 stage: shipped

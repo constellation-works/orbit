@@ -39,6 +39,7 @@ use orbit_common::env_vars;
 /// subprocesses so repository scripts do not dirty delivery worktrees.
 use orbit_common::env_vars::PYTHONDONTWRITEBYTECODE as PYTHON_NO_BYTECODE_ENV;
 use orbit_common::fs::path::{find_in_colon_path, is_executable_file};
+use orbit_common::security::child_env::{env_pair, upsert_env};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -147,11 +148,13 @@ impl ValidationEnvPolicy {
     /// when unset or empty, preserving a supplied nonempty value.
     pub fn agent_environment(&self, mut env: Vec<(String, String)>) -> Vec<(String, String)> {
         ensure_python_no_bytecode_vec(&mut env);
-        let configured = self.expanded_path(lookup(&env, env_vars::HOME)).join(":");
+        let configured = self
+            .expanded_path(env_pair(&env, env_vars::HOME).filter(|value| !value.is_empty()))
+            .join(":");
         if configured.is_empty() {
             return env;
         }
-        let path = match lookup(&env, env_vars::PATH) {
+        let path = match env_pair(&env, env_vars::PATH).filter(|value| !value.is_empty()) {
             Some(inherited)
                 if inherited == configured || inherited.starts_with(&format!("{configured}:")) =>
             {
@@ -160,8 +163,7 @@ impl ValidationEnvPolicy {
             Some(inherited) => format!("{configured}:{inherited}"),
             None => configured,
         };
-        env.retain(|(name, _)| name != env_vars::PATH);
-        env.push((env_vars::PATH.to_string(), path));
+        upsert_env(&mut env, env_vars::PATH, path);
         env
     }
 
@@ -223,7 +225,8 @@ impl LoginShell {
     pub fn for_current_user(env: &[(String, String)]) -> Self {
         let program = account_shell()
             .or_else(|| {
-                lookup(env, env_vars::SHELL)
+                env_pair(env, env_vars::SHELL)
+                    .filter(|value| !value.is_empty())
                     .map(PathBuf::from)
                     .filter(|shell| shell.is_absolute())
             })
@@ -284,7 +287,9 @@ impl LoginShell {
             &ExecRequest {
                 program: shell.clone(),
                 args,
-                current_dir: lookup(base, env_vars::HOME).map(ToOwned::to_owned),
+                current_dir: env_pair(base, env_vars::HOME)
+                    .filter(|value| !value.is_empty())
+                    .map(ToOwned::to_owned),
                 timeout_ms: Some(u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX)),
                 stdin_mode: StdinMode::Null,
                 environment_mode: EnvironmentMode::ClearAndSet(probe_environment(
@@ -343,8 +348,8 @@ impl LoginShell {
         let key = format!(
             "{}\0{}\0{}\0{}",
             self.program.display(),
-            lookup(base, env_vars::PATH).unwrap_or_default(),
-            lookup(base, env_vars::HOME).unwrap_or_default(),
+            env_pair(base, env_vars::PATH).unwrap_or_default(),
+            env_pair(base, env_vars::HOME).unwrap_or_default(),
             self.timeout.as_nanos()
         );
         let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -497,7 +502,7 @@ impl ValidationEnvironment {
 
     /// The PATH commands run with, when one is set.
     pub fn path(&self) -> Option<&str> {
-        lookup(&self.env, env_vars::PATH)
+        env_pair(&self.env, env_vars::PATH).filter(|value| !value.is_empty())
     }
 
     /// `env`, an agent session's environment from
@@ -513,7 +518,9 @@ impl ValidationEnvironment {
         &self,
         mut env: Vec<(String, String)>,
     ) -> Vec<(String, String)> {
-        let inherited = lookup(&env, env_vars::PATH).unwrap_or_default().to_string();
+        let inherited = env_pair(&env, env_vars::PATH)
+            .unwrap_or_default()
+            .to_string();
         let mut seen: Vec<&str> = inherited.split(':').collect();
         let mut appended = Vec::new();
         for entry in self.path().unwrap_or_default().split(':') {
@@ -530,8 +537,7 @@ impl ValidationEnvironment {
         } else {
             format!("{inherited}:{}", appended.join(":"))
         };
-        env.retain(|(name, _)| name != env_vars::PATH);
-        env.push((env_vars::PATH.to_string(), path));
+        upsert_env(&mut env, env_vars::PATH, path);
         env
     }
 
@@ -699,18 +705,12 @@ fn expand_home(entry: &str, home: Option<&str>) -> String {
     }
 }
 
-fn lookup<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    env.iter()
-        .rev()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-        .filter(|value| !value.is_empty())
-}
-
 fn ensure_python_no_bytecode_vec(env: &mut Vec<(String, String)>) {
-    if lookup(env, PYTHON_NO_BYTECODE_ENV).is_none() {
-        env.retain(|(key, _)| key != PYTHON_NO_BYTECODE_ENV);
-        env.push((PYTHON_NO_BYTECODE_ENV.to_string(), "1".to_string()));
+    if env_pair(env, PYTHON_NO_BYTECODE_ENV)
+        .filter(|value| !value.is_empty())
+        .is_none()
+    {
+        upsert_env(env, PYTHON_NO_BYTECODE_ENV, "1".to_string());
     }
 }
 

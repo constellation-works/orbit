@@ -20,11 +20,20 @@ pub(super) fn render(
 ) -> CommandOut {
     match verb {
         AutoTaskVerb::Add | AutoTaskVerb::Update => {
-            let mut text = text(&value, "name");
-            for warning in strings(&value["warnings"]) {
-                let _ = write!(text, "\nwarning: {warning}");
+            let mut out = text(&value, "name");
+            if let Some(forked) = value.get("forked") {
+                let fields = strings(&forked["fields"]).join(", ");
+                let _ = write!(
+                    out,
+                    "\nforked from shipped default ({fields}): {}; run `{}` to take it back (resets to the shipped default)",
+                    text(forked, "effect"),
+                    text(forked, "restore_command"),
+                );
             }
-            Ok(Payload::detail(value, text).into())
+            for warning in strings(&value["warnings"]) {
+                let _ = write!(out, "\nwarning: {warning}");
+            }
+            Ok(Payload::detail(value, out).into())
         }
         AutoTaskVerb::List => list(value, filter),
         AutoTaskVerb::Show => show(value),

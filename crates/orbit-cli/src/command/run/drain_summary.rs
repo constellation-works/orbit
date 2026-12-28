@@ -21,13 +21,18 @@ pub(super) fn leaf_lines(
 ) -> Vec<String> {
     use crate::output::common::color::bold;
     let mut lines = vec![format!(
-        "{} admitted={} succeeded={} failed={} running={} cancelled={}{}{}",
+        "{} admitted={} succeeded={} failed={} running={} cancelled={}{}{}{}",
         bold("Leaves:"),
         summary.admitted,
         summary.succeeded,
         summary.failed,
         summary.running,
         summary.cancelled,
+        if summary.held > 0 {
+            format!(" held={}", summary.held)
+        } else {
+            String::new()
+        },
         if summary.unreadable > 0 {
             format!(" unreadable={}", summary.unreadable)
         } else {

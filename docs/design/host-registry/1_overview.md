@@ -2,9 +2,10 @@
 summary: "Host Registry — Overview"
 type: design
 title: "Host Registry — Overview"
+id: DS-16
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-12-03
+updated_date: 2026-12-23
 last_validated: 2026-12-03
 status: Accepted
 stage: shipped

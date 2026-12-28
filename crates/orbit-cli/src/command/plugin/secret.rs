@@ -97,8 +97,8 @@ pub struct PluginSecretListArgs {
 
 impl ExecuteCore for PluginSecretListArgs {
     fn execute(self, core: &Core) -> CommandOut {
+        use crate::output::common::table::Cell;
         use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
 
         let Outcome::SecretsListed(secrets) =
             exec(core, Command::ListSecrets(self.plugin.clone()))?

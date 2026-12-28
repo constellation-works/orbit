@@ -150,7 +150,7 @@ pilot to leave `required_os` empty.
 
 One further exception is a
 repository-required validation: when a tag the task carries triggers a
-validation the workspace guide (`AGENTS.md`/`CLAUDE.md`) requires and states
+CodeQL run the workspace guide (`AGENTS.md`/`CLAUDE.md`) requires and states
 only Linux can produce, the pilot may cite
 both guide lines at their `path:line`
 (the tag-to-CodeQL requirement and the only-Linux statement) instead of a

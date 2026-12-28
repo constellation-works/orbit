@@ -3,11 +3,13 @@
 
 use orbit_common::env_vars;
 use orbit_common::env_vars::ORBIT_BIN as ORBIT_BIN_ENV;
+use orbit_common::fs::path::is_executable_file;
+use orbit_common::security::child_env::env_pair;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use super::spawn::SpawnError;
+use crate::sandbox_spawn::SpawnError;
 
 /// Conventional `$HOME` bin directories searched when a provider launcher
 /// is not on the inherited `PATH`, and backfilled into a spawned agent's
@@ -75,7 +77,7 @@ pub fn locate_provider_launcher(
         _ => resolved,
     };
     let resolved = validated_launcher_lookup_path(resolved)?;
-    is_launchable_file(&resolved).then_some(resolved)
+    is_executable_file(&resolved).then_some(resolved)
 }
 
 /// Pin tools invoked by an agent to the Orbit build that dispatched it.
@@ -97,11 +99,8 @@ pub(crate) fn orbit_tool_env(
         ))
     })?;
     let configured = settings.orbit_binary.as_deref();
-    let inherited_path = child_env
-        .iter()
-        .rev()
-        .find(|(name, _)| name == env_vars::PATH)
-        .map(|(_, value)| OsStr::new(value))
+    let inherited_path = env_pair(child_env, env_vars::PATH)
+        .map(OsStr::new)
         .or(settings.search_path.as_deref());
     orbit_tool_env_with(
         configured,
@@ -207,24 +206,6 @@ fn validated_launcher_lookup_path(path: PathBuf) -> Option<PathBuf> {
         .then_some(path)
 }
 
-fn is_launchable_file(path: &Path) -> bool {
-    let Ok(metadata) = std::fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
 // pub(crate) widened for sibling tests under the repository's enforced test layout.
 fn resolve_provider_launcher_with(
     provider: &str,
@@ -299,7 +280,7 @@ fn resolve_provider_launcher_with_extra_dirs(
     for dir in search_dirs {
         let candidate = dir.join(program);
         searched.push(candidate.clone());
-        if is_launchable_file(&candidate) {
+        if is_executable_file(&candidate) {
             return Ok(candidate.to_string_lossy().into_owned());
         }
         #[cfg(windows)]
@@ -307,7 +288,7 @@ fn resolve_provider_launcher_with_extra_dirs(
             for extension in windows_executable_extensions(_pathext) {
                 let candidate = dir.join(format!("{program}{extension}"));
                 searched.push(candidate.clone());
-                if is_launchable_file(&candidate) {
+                if is_executable_file(&candidate) {
                     return Ok(candidate.to_string_lossy().into_owned());
                 }
             }

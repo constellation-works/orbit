@@ -76,6 +76,9 @@ pub struct HandoffLandingContext {
     /// the backlog for a landing repair. A hosted check its candidate fails
     /// then stops for that requeue instead of asking for another repair.
     pub automatic_repair_spent: bool,
+    /// The owner sweep opens no further automatic attempt for this handoff,
+    /// so a stop that would wait behind a gate needs an operator's retry.
+    pub automatic_retries_spent: bool,
     /// [ORB-23365] The owner's standing policy completes claimed handoffs
     /// (`workflow.distributed_completion = "done"`) right now, so the
     /// landing may reach `done` with nobody looking. `completion.hold`

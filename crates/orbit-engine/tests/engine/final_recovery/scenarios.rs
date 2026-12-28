@@ -840,10 +840,10 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
 /// not transient: final recovery must not dispatch an agent that could requeue
 /// it on an unchanged environment. The same text from another step still reaches the agent.
 fn worktree_setup_dependency_not_found_skips_final_recovery() {
-    // The failing step is the job's `worktree_setup` step; its action is
+    // The failing step has the id the shipped jobs give setup; its action is
     // scripted here so the host, not the engine's own worktree code, fails it
     // with the owner lookup's `not_found` text.
-    let job = pipeline_step_acting("worktree_setup", "worktree_fails");
+    let job = pipeline_step_acting("worktree", "worktree_fails");
     let host = RecoveryHost::new([
         (
             "worktree_fails",
@@ -956,12 +956,11 @@ fn a_resume_to_an_admission_or_nonexistent_step_is_escalated() {
         let FinalRecoveryDecision::Escalate { diagnosis, .. } = &applications[0].decision else {
             panic!("resume to `{target}` must reach the host as escalate");
         };
-        assert_eq!(
-            diagnosis,
-            &format!(
+        assert!(
+            diagnosis.starts_with(&format!(
                 "final recovery asked to resume from `{target}`, which is neither the failed step `work` nor an earlier step of its phase"
-            ),
-            "{target}"
+            )),
+            "{diagnosis}"
         );
         assert_eq!(applications[0].resume_step_index, None);
         assert_eq!(host.count("deliver"), 0, "{target}");

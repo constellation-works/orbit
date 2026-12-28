@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Task/Reservation Commit Boundary"
-last_validated: 2026-12-05
+last_validated: 2026-12-24
 created_date: 2026-09-19
 ---
 # Task/Reservation Commit Boundary
@@ -65,6 +65,26 @@ reaches either lock. A delivery's CI poll reads its CI retry journal the same wa
 journal is its only writer. Queued behind owner admissions that were themselves waiting on
 long dashboard reads, it once made one PR completion wait 62.5 s, including a 30 s acquisition
 timeout. A changed journal is still written through ordinary sections.
+
+A shared section (ordinary or inspection) never waits for a database reader while it holds these
+locks. Once inside, it sets aside one reader of the host store and one of the task registry for its
+thread, and its reads use those. When either pool has none free it releases both locks, waits
+outside, then enters again; its operation has not started. It takes the readers after the locks,
+not before, because an exclusive holder may need a reader that a section queued for the lock would
+be keeping. A dashboard burst once kept every reader busy while sections waited inside, which held
+the shared locks for up to 107 s with a writer queued behind them. A section nested in an admission
+still waits under that admission's locks. A dashboard read whose client has left stops at its next
+reader checkout or shared lock wait, but an exclusive section it entered (a recovery) runs to its
+end.
+
+A claim read (`inspect_*` and `resolve_*` execution claims, one claim's state, receipt storage)
+holds these locks only to check for an interrupted commit and fix one SQLite snapshot. It reads and
+decodes the rows from that snapshot after releasing them. Claim mutations publish their rows in one
+transaction under the exclusive section, so a snapshot fixed under the shared side never holds part
+of one. The turnstile orders a writer before later readers but cannot shorten the hold of readers
+already inside: six dashboard inspections that each held the partition for close to a minute once
+made a landing run out its 30 s deadline. With 20,000 claims a full inspection held it for 82 to
+90 ms on an idle host, and now holds it for under 1 ms whatever the claim history.
 
 Display reads take no section at all. The dashboard board and task detail, readiness (and the
 fleet drains rows built from it), Jobs title labels and resource profiles' `no-diff-expected`
@@ -165,7 +185,9 @@ therefore lose a lease whose decision survived, so opening a partition's boundar
 process does before it reads, replays any unsettled row whose lease nobody holds. Detection
 never rests on lease files alone: the interrupted check, the sidecar
 fast path's nothing-to-recover check and pending recovery all also consult the unsettled
-journal rows and probe each row's lease. A
+journal rows and probe each row's lease. A committer settles its row before it drops its lease,
+and may do both between the read of the rows and a probe, so a lease that is not held counts only
+while its row, read again, is still unsettled. A
 compensation or replay that fails leaves the lease dead and returns the error: the partition
 stays closed until recovery succeeds, rather than opening with unknown commit state.
 

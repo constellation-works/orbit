@@ -335,6 +335,43 @@ wf_test!(
             eq!(listed_runs(&fixture) => before, "denied completion resume must not create or change a run");
         }
         let operator = fixture.server(true);
+        for (id, input, operation) in [
+            (
+                "jrun-resume-approve",
+                json!({"completion":"review","approve_proposed":true}),
+                "auto_drain.approve_proposed",
+            ),
+            (
+                "jrun-resume-auto-fix",
+                json!({"completion":"review","auto_fix":true}),
+                "auto_drain.auto_fix",
+            ),
+            (
+                "jrun-resume-mode",
+                json!({"auto_concurrency":"enforce","auto_concurrency_source":"explicit"}),
+                "auto_drain.auto_concurrency",
+            ),
+        ] {
+            let mut governed = fixture.seed_run(id, "resume_fixture", Failed);
+            governed.input = Some(input);
+            fixture.save_run(&governed);
+            let uri = format!("/api/job-runs/{id}/resume?workspace={WS}");
+            let before = listed_runs(&fixture);
+            let denied = error_code(
+                agent.send("POST", &uri, json!({})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(denied["operation"], operation);
+            eq!(listed_runs(&fixture) => before, "a denied resume must not create or change a run");
+            let receipt = ok_post(&operator, &uri, json!({}));
+            // The resumed run's worker settles asynchronously (Pending ->
+            // Interrupted); wait for it so the next denied-resume snapshot
+            // is not raced by this legitimate resume.
+            let resumed = wait_terminal(&fixture, receipt["run_id"].as_str().unwrap(), 10);
+            assert_eq!(resumed.input, governed.input);
+        }
+        let before = listed_runs(&fixture);
         let receipt = ok_post(&operator, &uri, json!({}));
         assert_eq!(receipt["retry_source_run_id"], source.run_id);
         let resumed = find_run(&fixture, receipt["run_id"].as_str().unwrap());
@@ -749,7 +786,20 @@ wf_test!(
             json!({"queued_only": true, "force": true}),
         );
         assert_eq!(combined.status().as_u16(), 400, "queued_only refuses force");
+        let combined: Value = combined.json().unwrap();
+        eq!(combined => json!({"error": "queued_only cannot be combined with force"}));
         assert_eq!(run_state(&fixture, &started.run_id), Running);
+        assert!(
+            cancel_audits(&started.run_id).is_empty(),
+            "a refused combination records no cancellation"
+        );
+        // The options are refused before the run is looked up.
+        let absent = server.send(
+            "POST",
+            &cancel_path("jrun-absent"),
+            json!({"queued_only": true, "force": true}),
+        );
+        assert_eq!(absent.status().as_u16(), 400);
         // A window still queued cancels at once.
         let queued = fixture.seed_run("jrun-still-queued", "workspace_auto_pipeline", Pending);
         let cancelled = ok_post(
@@ -778,6 +828,20 @@ wf_test!(
         let _ = owner.wait();
     }
 );
+
+// A run is host-local execution, so a follower's dashboard cancels its own.
+wf_test!(cancel_stops_a_run_on_a_replica_checkout, {
+    let fixture = Fixture::replica_of("hm_fixture_remote");
+    let server = fixture.server(true);
+    let run = fixture.seed_run("jrun-replica-cancel", "task_pr_pipeline", Pending);
+    let cancelled = ok_post(
+        &server,
+        &format!("/api/runs/{}/cancel?workspace={WS}", run.run_id),
+        json!({"reason": "follower maintenance"}),
+    );
+    check!(cancelled, "/outcome": "cancelled", "/actor": "dashboard", "/source": "web");
+    assert_eq!(run_state(&fixture, &run.run_id), Cancelled);
+});
 
 wf_test!(
     replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker,

@@ -13,7 +13,6 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
 use crate::executor::automation::review::normalize_review_decision;
-use crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
 };
@@ -24,13 +23,15 @@ use crate::executor::automation::vcs::delivery::completion_hold::{
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, UnreportedChecks, checked_pr_state, confirm_merge_base,
 };
-use crate::executor::automation::vcs::pr;
-use crate::executor::automation::vcs::pr::merge::BatchMerge;
-use crate::executor::automation::vcs::pr_merge_attribution;
-use crate::executor::automation::vcs::unmet_criteria::require_bubblewrap_before_merge;
-use crate::executor::automation::vcs::unmet_criteria::{
+use crate::executor::automation::vcs::delivery::unmet_criteria::require_bubblewrap_before_merge;
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
     record_met_by_pipeline, record_unmet_criteria_hold, unmet_criteria_settlement,
 };
+use crate::executor::automation::vcs::operations::{
+    PR_MERGE_ATTRIBUTION_FIELD, pr_merge_attribution,
+};
+use crate::executor::automation::vcs::pr;
+use crate::executor::automation::vcs::pr::merge::BatchMerge;
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{self, head_branch, head_commit};
 
@@ -288,7 +289,11 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         &pr_number,
         unreported.merge_base(),
         None,
-    )?;
+    )
+    .map_err(|refusal| match refusal.into_lost_read() {
+        Ok(lost) => batch.unread_base(&lost.detail, &lost.error),
+        Err(stale) => stale,
+    })?;
     let send_merge = pr::merger(host)?;
     let response = send_merge(request)?;
     batch.confirm(&view, &response)?;
@@ -334,11 +339,32 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
                 completes = false;
             }
         }
+        let delivery_decision = completes
+            .then(|| {
+                pr_number
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&number| number > 0)
+                    .map(|pr_number| {
+                        orbit_types::task::TaskDecision::PullRequestDelivered(
+                            orbit_types::task::PullRequestDeliveryEvidence {
+                                pr_number,
+                                merge_commit: response["sha"]
+                                    .as_str()
+                                    .or_else(|| response["merge_commit_sha"].as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            },
+                        )
+                    })
+            })
+            .flatten();
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
                 status: completes.then_some(TaskStatus::Done),
                 external_refs: vec![pr_ref.clone()],
+                status_decision: delivery_decision,
                 model: ship_done_attribution(task),
                 ..TaskAutomationUpdate::default()
             },

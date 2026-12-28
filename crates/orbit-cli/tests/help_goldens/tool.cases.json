@@ -1,6 +1,12 @@
 [
   {
     "argv": [
+      "tool"
+    ],
+    "golden": "tool/root.txt"
+  },
+  {
+    "argv": [
       "tool",
       "run"
     ],

@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 use crate::output::common::color::Domain;
+use crate::output::common::render::detail_text;
 use crate::output::common::timestamp::short_utc_str;
 
 /// Which columns the caller filtered on, and so must keep even when the filter
@@ -38,11 +39,16 @@ pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
 
 /// A crew this host cannot resolve is a configuration gap, not a corrupt
 /// task, so the record still renders (ORB-10968); the reason also goes to
-/// stderr rather than being swallowed.
+/// stderr rather than being swallowed. The task ID and reason both carry the
+/// stored crew name, so they are escaped first.
 pub(super) fn warn_unresolved_crew(doc: &serde_json::Map<String, Value>) {
     if let Some(reason) = doc.get("crew_unresolved").and_then(Value::as_str) {
         let id = doc.get("id").and_then(Value::as_str).unwrap_or_default();
-        eprintln!("warning: crew for task {id} could not be resolved: {reason}");
+        eprintln!(
+            "warning: crew for task {} could not be resolved: {}",
+            detail_text(id),
+            detail_text(reason)
+        );
     }
 }
 
@@ -58,12 +64,12 @@ pub(super) fn task_write_json(written: Written) -> (Value, orbit_types::task::Ta
         context_files_unverified,
     } = written;
     for warning in &warnings {
-        eprintln!("warning: {warning}");
+        eprintln!("warning: {}", detail_text(warning));
     }
     if !context_files_unverified.is_empty() {
         eprintln!(
             "warning: context selectors stored without a verified target: {}",
-            context_files_unverified.join(", ")
+            detail_text(&context_files_unverified.join(", "))
         );
     }
     if let Some(doc) = document.as_object() {
@@ -107,8 +113,7 @@ pub(super) fn task_table(
     full: bool,
     filtered: TaskTableFilters,
 ) -> crate::output::common::table::Table {
-    use crate::output::common::table::Column;
-    use comfy_table::Cell;
+    use crate::output::common::table::{Cell, Column};
     // `orbit task show <id>` prints the untruncated title and body of any row.
     let mut columns = vec![
         Column::new("ID").fixed(),

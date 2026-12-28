@@ -149,6 +149,12 @@ stream-json --verbose --include-partial-messages`, and the runner drops its redu
 
 - Each `unifiedWindows` entry (`five_hour`, `seven_day`, …) is recorded, plus the
   currently limiting window if absent there.
+- A non-empty `unifiedWindows` snapshot in which every entry (and any top-level
+  limiting window absent from it) parses cleanly replaces that account's earlier
+  `event` readings, removing windows it no longer reports, except `seven_day_opus` and
+  `seven_day_sonnet`: those may be named only as the limiting window, so a snapshot
+  without one keeps it. An event with only the limiting window, or with an unreadable
+  entry, removes nothing.
 - `seven_day_opus` and `seven_day_sonnet` carry their model.
 - An overage window is recorded with `gating` off.
 
@@ -807,6 +813,9 @@ The entry holds the PR, head, blocker, attempt number, crew and the draw's sourc
 - The ledger caps each PR at three repairs across all heads and runs.
 - Source-repair reservations for the same PR draw from that budget too. Each one leaves
   the watcher one fewer attempt.
+- An entry whose note is missing or malformed is never counted as absent. Admission,
+  publication, hand-back, the inherited-failure refresh and merge quota recovery each
+  refuse, and the refusal names the entry's event and time.
 
 When the budget runs out, the watcher stops with `auto_fix_budget_exhausted`. Its message
 reports the combined spend (`N repairs are spent`), the source-repair reservation count

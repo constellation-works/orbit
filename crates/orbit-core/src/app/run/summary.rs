@@ -1,5 +1,5 @@
 //! Cross-run aggregation of the historical knowledge metrics persisted on
-//! each job run, rendered by the dashboard's knowledge page through
+//! each job run, served by `GET /api/metrics/knowledge` through
 //! `Command::knowledge_metrics`.
 //!
 //! The persisted [`orbit_types::workflow::KnowledgeRunMetrics`] type and the
@@ -8,6 +8,7 @@
 //! read-token counters any more, so [`aggregate`] serves historical records:
 //! it still reads persisted `double_read_rate` values from old job runs.
 
+use orbit_types::telemetry::FigureCoverage;
 use orbit_types::workflow::JobRun;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -36,6 +37,7 @@ pub struct TokenInputSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KnowledgeStatsSummary {
+    /// Runs that recorded knowledge metrics.
     pub total_runs: u64,
     pub pack_runs: u64,
     pub fallback_runs: u64,
@@ -43,8 +45,22 @@ pub struct KnowledgeStatsSummary {
     pub compression: Option<RatioSummary>,
     pub double_read: DoubleReadSummary,
     pub total_llm_input_tokens: TokenInputSummary,
+    pub coverage: KnowledgeCoverage,
 }
 
+/// What each part of the summary covers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KnowledgeCoverage {
+    /// The runs read, split into pack and fallback runs.
+    pub runs: FigureCoverage,
+    /// The measured runs behind `compression`.
+    pub compression: FigureCoverage,
+    /// The measured runs behind `double_read`.
+    pub double_read: FigureCoverage,
+}
+
+/// Summarize the runs that recorded knowledge metrics. The other runs are
+/// counted in the coverage, never averaged as zero.
 pub fn aggregate(runs: &[JobRun]) -> KnowledgeStatsSummary {
     let metrics = runs
         .iter()
@@ -76,6 +92,17 @@ pub fn aggregate(runs: &[JobRun]) -> KnowledgeStatsSummary {
         .map(|m| m.total_llm_input_tokens as f64)
         .collect::<Vec<_>>();
 
+    let measured = |values: &[f64], reason: &str| {
+        let counted = values.len() as u64;
+        FigureCoverage::new("job_run", counted, 1).excluding(reason, total_runs - counted)
+    };
+    let coverage = KnowledgeCoverage {
+        runs: FigureCoverage::new("job_run", total_runs, 2)
+            .excluding("no_knowledge_metrics", runs.len() as u64 - total_runs),
+        compression: measured(&compression_values, "no_compression_ratio"),
+        double_read: measured(&double_read_values, "no_double_read_rate"),
+    };
+
     KnowledgeStatsSummary {
         total_runs,
         pack_runs,
@@ -93,11 +120,9 @@ pub fn aggregate(runs: &[JobRun]) -> KnowledgeStatsSummary {
         total_llm_input_tokens: TokenInputSummary {
             with_pack_avg: mean(&with_pack_tokens),
             without_pack_avg: mean(&without_pack_tokens),
-            estimated_savings: estimate_savings(
-                mean(&with_pack_tokens),
-                mean(&without_pack_tokens),
-            ),
+            estimated_savings: estimate_savings(&with_pack_tokens, &without_pack_tokens),
         },
+        coverage,
     }
 }
 
@@ -116,8 +141,12 @@ fn summarize_ratios(values: &[f64]) -> Option<RatioSummary> {
     })
 }
 
-fn estimate_savings(with_pack_avg: f64, without_pack_avg: f64) -> Option<f64> {
-    (without_pack_avg > 0.0).then_some(1.0 - (with_pack_avg / without_pack_avg))
+/// The share of input tokens pack runs saved, or `None` without runs of both
+/// kinds to compare.
+fn estimate_savings(with_pack: &[f64], without_pack: &[f64]) -> Option<f64> {
+    let without_pack_avg = mean(without_pack);
+    (!with_pack.is_empty() && without_pack_avg > 0.0)
+        .then(|| 1.0 - (mean(with_pack) / without_pack_avg))
 }
 
 fn mean(values: &[f64]) -> f64 {

@@ -12,12 +12,12 @@ use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
+use crate::executor::automation::vcs::delivery::unmet_criteria::{
+    PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,
+};
 use crate::executor::automation::vcs::pr::answer::read_pr_status;
 use crate::executor::automation::vcs::pr::{
     PrMergeState, classify_pr_state, diagnostics, read_view,
-};
-use crate::executor::automation::vcs::unmet_criteria::{
-    PreflightBubblewrap, intent_preflight_bubblewrap, landed_pull_request_evidence,
 };
 use crate::executor::automation::vcs::worktree::{
     has_origin, is_contained_in, refresh_from_origin,

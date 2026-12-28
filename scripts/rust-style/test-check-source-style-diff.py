@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parents[1]
@@ -395,10 +398,7 @@ def commit(root, files, message):
 
 def make_repo(test):
     """A repository whose base commit carries the pinned tooling and recorded debt."""
-    # Scratch lives under the checkout's git-ignored .orbit/tmp, not the system temp directory.
-    scratch_root = ROOT / ".orbit/tmp"
-    scratch_root.mkdir(parents=True, exist_ok=True)
-    scratch = tempfile.TemporaryDirectory(prefix="source-style-gate.", dir=scratch_root)
+    scratch = tempfile.TemporaryDirectory(prefix="source-style-gate.", dir=SCRATCH_ROOT)
     test.addCleanup(scratch.cleanup)
     root = Path(scratch.name)
     run_git(root, "init", "-q")
@@ -415,6 +415,7 @@ def make_repo(test):
                 for path in sorted((SCRIPTS / "source_style").glob("*.py"))
             },
             WRAPPER: (SCRIPTS / "check-source-style-diff.py").read_bytes(),
+            "scripts/ci/guard_scratch.py": (SCRIPTS.parent / "ci/guard_scratch.py").read_bytes(),
             "src/lib.rs": LIB,
             "src/clean.rs": CLEAN,
             "src/debt.rs": DEBT,
@@ -432,8 +433,8 @@ def base_with_declaration(test):
     return root, run_git(root, "rev-parse", "HEAD")
 
 
-def gate(root, base):
-    env = dict(ENV, CI_TEST_BASE=base)
+def gate(root, base, **extra_env):
+    env = dict(ENV, CI_TEST_BASE=base, **extra_env)
     index = root / ".git/index"
     before = index.read_bytes()
     sidecars = {
@@ -454,9 +455,7 @@ def gate(root, base):
 
 def scratch_repo(test, files):
     """A repository holding `files`, the checker and the formatter profile."""
-    scratch_root = ROOT / ".orbit/tmp"
-    scratch_root.mkdir(parents=True, exist_ok=True)
-    scratch = tempfile.TemporaryDirectory(prefix="source-style-check.", dir=scratch_root)
+    scratch = tempfile.TemporaryDirectory(prefix="source-style-check.", dir=SCRATCH_ROOT)
     test.addCleanup(scratch.cleanup)
     root = Path(scratch.name)
     run_git(root, "init", "-q")
@@ -1651,6 +1650,81 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_singular_names_on_the_allow_list_pass(self):
+        root, base = make_repo(self)
+        commit(
+            root,
+            {
+                "src/pass.rs": ENTRY,
+                "src/process/mod.rs": ENTRY,
+                "src/access.rs": ENTRY,
+                "src/progress/mod.rs": ENTRY,
+                "src/address.rs": ENTRY,
+                "src/alias.rs": ENTRY,
+            },
+            "add files and directories named by the allow-list",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_singular_module_declarations_on_the_allow_list_pass(self):
+        root, base = make_repo(self)
+        lib = (
+            "//! Fixture crate.\n\nmod access;\nmod address;\nmod alias;\nmod clean;\n"
+            "mod debt;\nmod pass;\nmod process;\nmod progress;\n"
+        )
+        files = {"src/lib.rs": lib}
+        files.update({f"src/{name}.rs": ENTRY for name in ("access", "address", "alias", "pass")})
+        files.update({"src/process.rs": ENTRY, "src/progress.rs": ENTRY})
+        commit(root, files, "declare modules named by the allow-list")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_plural_files_outside_the_allow_list_fail(self):
+        for name in ("tasks", "notes", "aliases", "passes", "processes", "addresses", "pass_results"):
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {f"src/{name}.rs": ENTRY}, f"add {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"src/{name}.rs: R1", result.stderr)
+
+    def test_plural_directories_outside_the_allow_list_fail(self):
+        for name in ("tasks", "passes", "processes", "addresses"):
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {f"src/{name}/entry.rs": ENTRY}, f"add {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"src/{name}/: R1", result.stderr)
+
+    def test_plural_module_declarations_outside_the_allow_list_fail(self):
+        declarations = (
+            ("notes", "mod notes;\n"),
+            ("passes", "\npub mod passes {\n    pub fn live() {}\n}\n"),
+            ("aliases", '#[path = "aliases_impl.rs"]\nmod aliases;\n'),
+            ("pass_results", "mod pass_results;\n"),
+        )
+        for name, declaration in declarations:
+            with self.subTest(name=name):
+                root, base = make_repo(self)
+                commit(root, {"src/lib.rs": LIB + declaration}, f"declare {name}")
+                result = gate(root, base)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"module `{name}`: name it in the singular", result.stderr)
+
+    def test_widened_allow_list_with_old_pin_fails(self):
+        root, base = make_repo(self)
+        original = (SCRIPTS / "check-source-style.py").read_text(encoding="utf-8")
+        widened = original.replace("ALLOWED_SINGULARS = {", 'ALLOWED_SINGULARS = {"tasks", ', 1)
+        self.assertNotEqual(widened, original)
+        commit(root, {"scripts/rust-style/check-source-style.py": widened}, "allow a plural name")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("pinned", result.stderr)
+
     def test_edited_pinned_checker_fails(self):
         root, base = make_repo(self)
         edited = (SCRIPTS / "check-source-style.py").read_text(encoding="utf-8") + "\n# local edit\n"
@@ -1697,17 +1771,19 @@ class SourceStyleDiffGate(unittest.TestCase):
     def test_snapshot_is_removed(self):
         root, base = make_repo(self)
         commit(root, {"src/clean.rs": R22_ORDER}, "seed an impl-order violation")
-        result = gate(root, base)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("R22", result.stderr)
-        self.assertEqual(list((root / ".orbit/tmp").glob("source-style.*")), [])
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temporary:
+            result = gate(root, base, TMPDIR=temporary)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("R22", result.stderr)
+            self.assertEqual(list(Path(temporary).iterdir()), [])
+        self.assertFalse((root / ".orbit").exists(), "the gate leaves the walked checkout alone")
 
     def test_added_inline_crate_path_is_refused(self):
         root, base = make_repo(self)
         commit(root, {"src/refused.rs": REFUSED_INLINE}, "add an inline crate path")
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        findings = [line for line in result.stderr.splitlines() if "style-guard:" in line]
+        findings = [line for line in result.stderr.splitlines() if ": R28: " in line]
         expected_rows = [
             index
             for index, line in enumerate(REFUSED_INLINE.splitlines(), 1)
@@ -1719,10 +1795,9 @@ class SourceStyleDiffGate(unittest.TestCase):
             reported_rows.append(int(line.split(":", 2)[1]))
             self.assertIn("use", line)
             self.assertIn("super::", line)
-            self.assertIn("this repository's style guard", line)
-            self.assertNotIn("STD-12", line)
+            self.assertIn("STD-12 R28", line)
         self.assertEqual(sorted(set(reported_rows)), expected_rows)
-        self.assertNotIn(": R", result.stderr)
+        self.assertEqual(result.stderr.count(": R"), len(findings), result.stderr)
 
     def test_inline_crate_path_exemptions_pass(self):
         root, base = make_repo(self)
@@ -1730,7 +1805,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
 
     def test_existing_inline_crate_path_on_an_untouched_line_is_not_reported(self):
         root, _ = make_repo(self)
@@ -1743,7 +1818,7 @@ class SourceStyleDiffGate(unittest.TestCase):
         )
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
         self.assertNotIn("crate::a::b::Item", result.stderr)
 
     def test_renamed_file_does_not_report_its_existing_inline_crate_path(self):
@@ -1754,15 +1829,47 @@ class SourceStyleDiffGate(unittest.TestCase):
         commit(root, {}, "rename the file")
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("style-guard", result.stderr)
+        self.assertNotIn("R28", result.stderr)
 
     def test_untracked_inline_crate_path_is_refused(self):
         root, base = make_repo(self)
         write(root, {"src/refused.rs": REFUSED_INLINE})
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("src/refused.rs:2: style-guard:", result.stderr)
+        self.assertIn("src/refused.rs:2: R28:", result.stderr)
         self.assertIn("super::", result.stderr)
+
+
+    def test_only_an_inline_crate_path_is_reported_as_r28(self):
+        root, base = make_repo(self)
+        wide = "// " + "w" * 120
+        commit(
+            root,
+            {
+                # The refused path, and one whose exemption gives no two-word reason.
+                "src/refused.rs": "pub fn show() {\n    let _ = crate::a::b::Item;\n"
+                "    let _ = crate::a::b::Other; // style-guard: inline-crate-path: collide\n}\n",
+                # Two segments, and another rule's finding.
+                "src/other.rs": f"pub fn near() {{\n    let _ = crate::a::Item;\n}}\n\n{wide}\n",
+            },
+            "add a refused path beside unrelated lines",
+        )
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        reported = sorted(
+            line.split(": ", 2)[:2]
+            for line in result.stderr.splitlines()
+            if line.startswith("src/")
+        )
+        self.assertEqual(
+            reported,
+            [
+                ["src/other.rs:5", "R13"],
+                ["src/refused.rs:2", "R28"],
+                ["src/refused.rs:3", "R28"],
+            ],
+            result.stderr,
+        )
 
 
 def load_diff_wrapper():
@@ -1790,12 +1897,11 @@ class InlineCratePathRules(unittest.TestCase):
         found = self.findings("pub fn show() {\n    let _ = crate::a::b::Item;\n}\n")
         self.assertEqual(len(found), 1)
         path, row, rule, message = found[0]
-        self.assertEqual((path, row, rule), ("src/case.rs", 2, "style-guard"))
+        self.assertEqual((path, row, rule), ("src/case.rs", 2, "R28"))
         self.assertIn("crate::a::b::Item", message)
         self.assertIn("use", message)
         self.assertIn("super::", message)
-        self.assertIn("this repository's style guard", message)
-        self.assertNotIn("STD-12", message)
+        self.assertIn("STD-12 R28", message)
         associated = self.findings(
             "pub fn show() {\n    let _ = crate::a::b::Deadline::from_input();\n}\n"
         )
@@ -1819,7 +1925,7 @@ class InlineCratePathRules(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertEqual(found[0][1], 2 if "json!" in source else 1)
                 self.assertIn("crate::a::b::Item", found[0][3])
-                self.assertIn("this repository's style guard", found[0][3])
+                self.assertIn("STD-12 R28", found[0][3])
 
     def test_two_segments_after_one_colon_stay_allowed(self):
         source = 'fn stamp() {\n    let _ = json!({"item":crate::a::Item});\n}\n'

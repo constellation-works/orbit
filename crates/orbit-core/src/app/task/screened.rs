@@ -4,7 +4,7 @@
 //! their input and render the result.
 //!
 //! Internal callers keep the permissive writes ([`super::add::add_task`],
-//! [`crate::app::task::update_task_with_identity`]): task-pilot apply, automation
+//! `crate::app::task::update_task`): task-pilot apply, automation
 //! seeding and runtime host updates legitimately record targets a task is
 //! about to create, and they have no one to warn.
 
@@ -14,16 +14,17 @@ use orbit_types::task::{
     RegressionClassification, SeveritySource, Task, TaskRelation, TaskRelationType, TaskStatus,
     backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
 };
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::task;
-use crate::app::task::pilot::task_pilot_blocker_warnings;
+use crate::app::task::pilot::approval_blocker_warnings;
 use crate::app::task::{
-    ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams, TaskAutomationPort,
-    TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
+    AppliedTaskUpdate, ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams,
+    TaskAutomationPort, TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
     human_task_format_warnings,
 };
 use crate::runtime::Base;
@@ -121,13 +122,34 @@ pub enum TaskUpdateAuthority {
     Forced,
 }
 
-/// Who an update names as its writer: the agent and model, when known.
+/// Who makes an update: the agent and model it names, when known, and
+/// whether its surface proved the caller to be the operator.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskUpdateIdentity {
     /// The writing agent.
     pub agent: Option<String>,
     /// The writing model.
     pub model: Option<String>,
+    /// The surface resolved its caller to an unconfined operator. An update
+    /// that names nobody is not an operator's for that reason alone.
+    pub operator: bool,
+}
+
+impl TaskUpdateIdentity {
+    /// The identity of a write this process makes for its own caller.
+    pub(crate) fn of_process(rt: &Run, agent: Option<String>, model: Option<String>) -> Self {
+        Self {
+            agent,
+            model,
+            operator: rt.base().is_operator_write(&ToolSessionContext::default()),
+        }
+    }
+
+    /// Whether the write is an operator's: a proven one that names no agent
+    /// and no model.
+    pub(crate) fn is_operator(&self) -> bool {
+        self.operator && self.agent.is_none() && self.model.is_none()
+    }
 }
 
 /// Create a task for an operator or agent surface.
@@ -215,7 +237,9 @@ pub(crate) fn add_task_screened_guarded(
     })
 }
 
-/// Update a task for an operator or agent surface, under `authority`.
+/// A fixture's screened update under `authority`: the operator's, unless it
+/// names an agent or a model.
+#[cfg(feature = "test-support")]
 pub fn update_task_screened(
     rt: &Run,
     id: &str,
@@ -231,13 +255,17 @@ pub fn update_task_screened(
         params,
         screen,
         authority,
-        TaskUpdateIdentity { agent, model },
+        TaskUpdateIdentity {
+            agent,
+            model,
+            operator: true,
+        },
         None,
     )
 }
 
 /// Update a task for an operator surface with an optional status-change note.
-pub fn update_task_screened_with_note(
+pub(crate) fn update_task_screened_with_note(
     rt: &Run,
     id: &str,
     params: TaskUpdateParams,
@@ -246,15 +274,13 @@ pub fn update_task_screened_with_note(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
-    let TaskUpdateIdentity { agent, model } = identity;
     write_screened_update(rt, id, params, screen, false, |params| match authority {
         TaskUpdateAuthority::Lifecycle => {
             super::update::update_task_with_identity_and_note_applied(
                 rt,
                 id,
                 params,
-                agent,
-                model,
+                identity,
                 status_note,
             )
         }
@@ -263,8 +289,7 @@ pub fn update_task_screened_with_note(
                 rt,
                 id,
                 params,
-                agent,
-                model,
+                identity,
                 status_note,
             )
         }
@@ -278,13 +303,12 @@ pub(crate) fn update_task_screened_for_tool(
     id: &str,
     params: TaskUpdateParams,
     screen: &TaskWriteScreen,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
     note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
     write_screened_update(rt, id, params, screen, true, |params| {
-        task::update_task_with_owner(rt, id, params, agent, model, note, owner)
+        task::update_task_with_owner(rt, id, params, identity, note, owner)
     })
 }
 
@@ -296,10 +320,10 @@ pub(crate) fn start_task_screened(
     params: TaskUpdateParams,
     screen: &TaskWriteScreen,
     note: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
+    let operator = identity.is_operator();
     write_screened_update(rt, id, params, screen, true, |params| {
         task::start_task_with_identity_and_crew(
             rt,
@@ -307,15 +331,16 @@ pub(crate) fn start_task_screened(
             super::TaskStartRequest {
                 note,
                 comment: params.comment.clone(),
-                agent,
-                model,
+                agent: identity.agent,
+                model: identity.model,
+                operator,
                 crew_override: params.crew.clone().flatten(),
                 plan: params.plan.clone(),
                 field_edits: params,
                 artifact_owner: owner,
             },
         )
-        .map(|task| (task, None))
+        .map(AppliedTaskUpdate::from)
     })
 }
 
@@ -330,45 +355,29 @@ pub fn approve_task_screened(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, agent, model)?;
+    let task = task::approve_task_guarding_run_ownership(rt, id, note, comment, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
 /// Dashboard approval preserves an open revision-bound decision.
-pub fn approve_task_dashboard_screened(
+pub(crate) fn approve_task_dashboard_screened(
     rt: &Run,
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
+    identity: TaskUpdateIdentity,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::approve_task_for_dashboard(rt, id, note, comment, agent, model)?;
-    Ok(approval_write(rt, task, warnings))
-}
-
-/// The `orbit.task.update` approval (`status: backlog` on a proposed
-/// task), with the same warnings as [`approve_task_screened`].
-pub(crate) fn transition_task_to_backlog_screened(
-    rt: &Run,
-    id: &str,
-    note: Option<String>,
-    comment: Option<String>,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<ScreenedTaskWrite, OrbitError> {
-    let warnings = approval_blocker_warnings(rt.stored(), id)?;
-    let task = task::transition_task_to_backlog_with_identity(rt, id, note, comment, agent, model)?;
+    let task = task::approve_task_for_dashboard(rt, id, note, comment, identity)?;
     Ok(approval_write(rt, task, warnings))
 }
 
 /// Screen an update's replacement selectors, write it with `write`, and
-/// collect its warnings.
+/// collect its warnings, including the task-pilot blockers of a write that
+/// approved a proposal.
 ///
 /// With `allow_missing_context` every missing selector becomes a durable
 /// creation grant. Otherwise the strict check runs, keeping a selector
@@ -381,7 +390,7 @@ fn write_screened_update(
     mut params: TaskUpdateParams,
     screen: &TaskWriteScreen,
     records_artifact_owner: bool,
-    write: impl FnOnce(TaskUpdateParams) -> Result<(Task, Option<TaskRow>), OrbitError>,
+    write: impl FnOnce(TaskUpdateParams) -> Result<AppliedTaskUpdate, OrbitError>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let writes_coverage = params.upsert_artifacts.iter().any(|artifact| {
@@ -479,7 +488,12 @@ fn write_screened_update(
         && stored
             .as_ref()
             .is_some_and(|task| task.status != TaskStatus::InProgress);
-    let (mut task, mut row) = write(params)?;
+    let AppliedTaskUpdate {
+        mut task,
+        mut row,
+        approval_warnings,
+    } = write(params)?;
+    warnings.extend(approval_warnings);
     if stored
         .as_ref()
         .is_some_and(|prior| !prior.tags.iter().any(|tag| tag == RESIDENT_TAG))
@@ -614,13 +628,6 @@ fn unreadable_dependency_warnings(rt: &Stored, dependencies: &[String]) -> Vec<S
         .filter(|id| task::dependency_task_is_readable(rt, id).is_ok_and(|readable| !readable))
         .map(|id| format!("dependency task '{id}' was not found; recording it anyway"))
         .collect()
-}
-
-fn approval_blocker_warnings(rt: &Stored, id: &str) -> Result<Vec<String>, OrbitError> {
-    Ok(task_pilot_blocker_warnings(rt, id)?
-        .into_iter()
-        .map(|text| format!("Task-pilot blocker: {text}"))
-        .collect())
 }
 
 fn approval_write(rt: &Run, task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {

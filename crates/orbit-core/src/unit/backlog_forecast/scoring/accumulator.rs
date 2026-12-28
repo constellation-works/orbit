@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use super::ATTEMPT_USAGE_VERSION;
 use crate::unit::backlog_forecast::history::CompletionRoute;
+use crate::unit::backlog_forecast::usage::ForecastUsage;
 use crate::unit::statistics;
 
 pub(super) const METRICS: [&str; 3] = ["hours", "tokens", "usd"];
@@ -274,6 +275,7 @@ pub(super) struct LegacyCohort {
 }
 
 impl LegacyCohort {
+    // compat-until: 2026-11-25 (72d532c51f, ORB-18691)
     pub(super) fn settle(&self, forecast_at: DateTime<Utc>) -> (bool, bool, bool, Option<Value>) {
         let settled = self.pending == 0 && self.done + self.abandoned > 0;
         let scored = settled && self.excluded.total() == 0;
@@ -291,6 +293,16 @@ impl LegacyCohort {
             })
         });
         (settled, scored, drained, actual)
+    }
+
+    /// Add one task's tokens and USD to the totals; an unknown side makes
+    /// that total unknown.
+    pub(super) fn add_usage(&mut self, used: &ForecastUsage) {
+        self.tokens_total = self
+            .tokens_total
+            .zip(used.tokens)
+            .map(|(sum, one)| sum + one);
+        self.usd_total = self.usd_total.zip(used.usd).map(|(sum, one)| sum + one);
     }
 }
 

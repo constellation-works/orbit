@@ -222,6 +222,10 @@ pub const DEFAULT_ACTIVITY_FILES: &[(&str, &str)] = &[
         include_str!("../../../../orbit-core/assets/activities/fulfil_review_evidence.yaml"),
     ),
     (
+        "record_backlog_forecast",
+        include_str!("../../../../orbit-core/assets/activities/record_backlog_forecast.yaml"),
+    ),
+    (
         "refresh_baseline_holds",
         include_str!("../../../../orbit-core/assets/activities/refresh_baseline_holds.yaml"),
     ),
@@ -323,6 +327,10 @@ pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
     (
         "act_council_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/act_council_pipeline.yaml"),
+    ),
+    (
+        "backlog_forecast_pipeline",
+        include_str!("../../../../orbit-core/assets/jobs/backlog_forecast_pipeline.yaml"),
     ),
     (
         "baseline_hold_refresh_pipeline",

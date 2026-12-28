@@ -15,6 +15,7 @@ mod model;
 mod programs;
 mod sandbox;
 mod write_file;
+mod write_folder;
 
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::allowlisted_child_env_from;
@@ -36,9 +37,11 @@ use super::callback::{PLUGIN_CALLBACK_FD, PLUGIN_HOST_ROUTE_FD, PluginCallbackSe
 use super::loader::physical_with_missing_tail;
 use crate::context::{BrokeredCaller, PluginProgramGrants};
 use crate::program_policy::enforce_program_allowlist;
-use crate::{TIMEOUT_SLOW_MS, ToolContext, upsert_env};
+use crate::{TIMEOUT_SLOW_MS, ToolContext};
 
 pub use self::model::*;
-pub(crate) use self::model::{plugin_grant_witness_relative, plugin_program_links_relative};
+pub(crate) use self::model::{
+    plugin_grant_witness_relative, plugin_program_links_relative, refuse_wildcard_write_folder,
+};
 pub use self::programs::*;
 pub use self::sandbox::*;

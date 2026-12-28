@@ -1986,13 +1986,16 @@ fn owner_cli_claim_and_requeue_records_have_distinct_attribution() {
             event["kind"] == "operator_requeued" && event["attribution"] == "owner_cli"
         })
         .unwrap();
+    // An unlinked comment whose text starts with the rendered requeue lead
+    // (`operator requeue (candidate discarded): …`) carries no shared
+    // operation_id, so it is NOT collapsed onto `legacy`.
     assert!(
         events.iter().any(|event| {
             event["kind"] == "comment"
-                && event["related_event"] == legacy
+                && event.get("related_event").is_none()
                 && event["attribution"] == "uncertain"
         }),
-        "{report}"
+        "unlinked comment with rendered requeue lead must stay unlinked from {legacy}: {report}"
     );
     assert_eq!(interventions["raw_event_count"], events.len(), "{report}");
     for (kind, attribution) in [

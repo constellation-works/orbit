@@ -5,7 +5,7 @@ tool = "canon 0.1.0"
 [canon]
 url = "https://github.com/constellation-works/constellation-hub.git"
 name = "constellation"
-commit = "8711d51b09fac14e649d2efcf0887469a2e12a00"
+commit = "247eeba4bebaa6254548a4254b5e9da8e7054a33"
 
 [principles]
 version = 1
@@ -51,13 +51,13 @@ tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
 
 [[standard]]
 id = "STD-01"
-version = 7
-tree = "c7e563d5b8f7f587c77269a9430a3fc1ee383c57"
+version = 8
+tree = "f45488e07d08575bdb17940ebb98f2e17b637e1a"
 
 [[standard]]
 id = "STD-02"
-version = 16
-tree = "09edc4bc202bceba0495fed6d678ec3d2b4beb1a"
+version = 21
+tree = "c26d721ab4ab67d7c3d054dc145d9aab7b7e6399"
 
 [[standard]]
 id = "STD-03"
@@ -66,23 +66,23 @@ tree = "9f9ed3c511332f2f3c3aa0bad15718504109dd01"
 
 [[standard]]
 id = "STD-04"
-version = 6
-tree = "744350cb93a500b19b4c8ca9b1a8bb5e7d4ae7cc"
+version = 7
+tree = "bc55f6764e527e7c0a33d0951f920326530b38a4"
 
 [[standard]]
 id = "STD-05"
-version = 3
-tree = "a0a6da27a3f86c9b53005bfb2da2a1afd47653b6"
+version = 4
+tree = "318fc0acd3cbf9ba4c3a6a4a18eb2d93d40878c2"
 
 [[standard]]
 id = "STD-06"
-version = 7
-tree = "f03b28b1085785254653badb4c16447af7caa52d"
+version = 8
+tree = "c8ef6aea7670b4f5df54b19bbba84ed3ec96c8cc"
 
 [[standard]]
 id = "STD-07"
-version = 20
-tree = "810412569cf761b7cb662d29c2fdecc1b3a3c330"
+version = 22
+tree = "43faec7ed0351f81cae0ca64d9465df8e11549c8"
 
 [[standard]]
 id = "STD-09"
@@ -96,8 +96,8 @@ tree = "266b38a536e134a57e3307513a3e558e6f328b1b"
 
 [[standard]]
 id = "STD-12"
-version = 12
-tree = "b7f703b7845f650d16b40dd8708f83d85a1bcd79"
+version = 13
+tree = "91310ef713cda5256fcd1d0cb7243461cea32454"
 
 [[standard]]
 id = "STD-16"

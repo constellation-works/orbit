@@ -88,11 +88,26 @@ Every test job specifies `needs: [pr-state, scope, test-build]`, so it starts on
 
 Each test job installs the pinned Rust toolchain in the background (`Start the pinned toolchain install`) while checkout and archive download run. It uses the same exclusive lock pattern, and `Finish the pinned toolchain install` waits on that lock before any step invokes `cargo`. Keep that toolchain version aligned with `rust-toolchain.toml`.
 
-Each test job downloads all archive parts concurrently on Attempt 1 (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 4`, `continue-on-error: true`). Only if Attempt 1 fails does the job run per-part verified retries (`Download nextest archive part N attempt 2` and `attempt 3`, `name: nextest-archive-N`, four minutes each). A part retry runs only if Attempt 1 and every earlier attempt of that part failed, so a clean Attempt 1 finishes in one parallel step without re-downloading.
+Each test job downloads all archive parts concurrently on Attempt 1 (`Download nextest archive part 1-4`, `pattern: nextest-archive-*`, `merge-multiple: true`, `digest-mismatch: error`, `timeout-minutes: 2`, `continue-on-error: true`). The action cannot see a stalled connection, so only the step limit ends one.
 
-Each download attempt writes to its own directory and verifies the artifact digest (`digest-mismatch: error`). A failure or timeout on Attempt 1 triggers per-part Attempt 2; a failure or timeout on Attempt 2 triggers Attempt 3 for that part; a failure or timeout on Attempt 3 fails the job before extraction.
+If Attempt 1 fails or times out, `Download nextest archive part 1-4 attempt 2` fetches the parts in order with [ci-download-artifact.py](../../scripts/ci/ci-download-artifact.py). For each part the helper:
 
-`Gather verified nextest archive parts` moves each part from the directory of the attempt that succeeded into one directory (using Attempt 1's directory only when Attempt 1's outcome is `success`), never from a failed or timed-out attempt's partial output, and fails the job if any part has no successful attempt.
+- drops a connection that delivers no data for 30 seconds, and asks for the missing bytes on the next try. It starts over if storage ignores the range;
+- keeps a slow connection that is still delivering data;
+- finds the artifact through the GitHub API, in this run only, and sends the job token to the API but not to the storage host; and
+- creates the part file only after the whole zip matches the SHA-256 digest GitHub recorded at upload. A part that is incomplete or altered is never unpacked.
+
+A missing artifact, a missing digest or a refused API call fails at once. Other failures retry until the part's budget is spent.
+
+| Bound | Limit |
+|---|---|
+| One silent connection in Attempt 2 | 30 seconds |
+| All tries of one part | 6 minutes: 2 in Attempt 1, then a 4-minute budget in Attempt 2 (about 0.9 MB/s for a 207 MB part) |
+| All four parts | 19 minutes: 2 in Attempt 1, then Attempt 2's 17-minute step limit |
+
+Reading the run's artifacts through the API is why every test job has `actions: read` beside `contents: read`. A failed Attempt 2 fails the job before extraction. Its name keeps the prefix that `workflow.ci_infrastructure_retry.handoff_steps` matches, so Orbit reruns the job as an infrastructure failure.
+
+Each attempt writes to its own directory. `Gather verified nextest archive parts` moves the parts from the attempt whose outcome is `success` into one directory, never from a failed or timed-out attempt, and fails the job if any part is missing.
 
 Immediately after gathering, `Start nextest archive extraction` launches `ci-repack-nextest.py extract SOURCE DESTINATION --parts N` in the background under an exclusive `flock`, overlapping extraction with `Finish the pinned toolchain install`, the tool-cache restore/install steps (`cargo-nextest`, `ripgrep`, `uv`), and `Prepare and probe Bubblewrap`. `Finish nextest archive extraction` waits on that lock, prints extraction output, and propagates any non-zero or missing exit status before `Run nextest shard`. Extraction decodes the concatenated parts once under the checkout's `target/`, admitting only regular files and directories under `target/` through tarfile's `data` filter. Nextest's own decoder cannot accept the 512 MiB transfer window directly.
 
@@ -135,7 +150,7 @@ After any change to this job layout, re-measure the 400-second budget over the l
 
 Because `CI guardrails` builds no workspace target, it carries the `sccache` and Bubblewrap setup needed by the compiler-cache namespace regression. Its shared Bubblewrap step calls `scripts/ci/ci-probe-bubblewrap.sh` from the workflow revision, keeping repeated setup out of workflow YAML without changing its probes or bounds.
 
-On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed against the PR base. A push runs every self-test.
+On a pull request (`CI_SELF_TESTS=changed`), hosted guardrails run the `scripts/*/test-*` self-tests only when their inputs changed since the merge base of the PR head and its base. Commits that landed on the base after the PR forked do not count. A push runs every self-test.
 
 `CI guardrails` then selects per self-test. Each suite declares the repository paths it reads in `SELF_TEST_INPUTS` (`scripts/ci/self_test_inventory.py`). A changed input runs only the suites whose declarations match it, and the job log prints `ci-guardrails: SKIPPED <suite> (declared inputs unchanged)` for each other suite. Repository guards always run. The Markdown reader declaration check scans Rust source and test files against `FILE_READERS` on every pull request: `CI guardrails` runs it for code changes and `Docs guards` runs it for docs-only changes. Local `make ci-guards` runs the same check.
 
@@ -150,7 +165,7 @@ The registration guard fails on a missing declaration (see [Declared self-test i
 Self-test trigger inputs are:
 
 - `scripts/*`, `.github/*`, `Makefile`, `.cargo/*`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `desktop/rustfmt.toml`, `clippy.toml`, and `.config/nextest.toml`;
-- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, and `docs/development/examples/release-readiness/scripts/release-readiness.yaml`;
+- `install.sh`, `RELEASING.md`, `docs/runbooks/RB-15-release.md` (input to `test-release-promotion.py`), `docs/standards/*`, `AGENTS.md`, `CLAUDE.md`, `plugin/*`, `npm/*`, `.agents/*`, `.claude-plugin/*`, `server.json`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml`, and `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`;
 - `crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml`, `crates/orbit-core/assets/activities/task_pilot.yaml`, and `docs/design/task-pilot/specs/instruction-core.md`.
 
 In `--guards-core`, changing only `scripts/docs/removed-dashboard-labels-allowlist.json` runs `test-ci-fast-guards.py` without the other self-tests; `--guards-qa` and unsplit modes still run all self-tests for it.
@@ -275,7 +290,7 @@ Cargo metadata cannot see a test reading files from another crate or from the re
 | `crates/orbit-web/assets/dashboard/vendor` | `orbit-mcp` (compiles in vendored dashboard scripts without depending on `orbit-web`) |
 | `crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh`, `crates/orbit-tools/tests/fixtures/plugins`, `crates/orbit-agent/tests/provider_invocation/fixtures` | `orbit-core`, `orbit-cli`, and `orbit-engine` respectively |
 | `.github/workflows/{ci,ci-macos,website-check,codeql}.yml`, `scripts/build-budget.py`, `scripts/ci-await-jobs.py`, `scripts/release/release-readiness-adapter.py`, `docs/development/examples/release-readiness/scripts/release-readiness.yaml` | `orbit-engine` |
-| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/release/check_npm_package.py`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
+| `scripts/ci/ci-test-affected.py`, `scripts/qa/test-qa-full-sweep.py`, `scripts/qa/full_sweep/`, `scripts/release/check_npm_package.py`, `docs/development/examples/release-readiness/auto_tasks/release-prep.yaml`, `docs/design/auto-tasks/1_overview.md`, `docs/README.md` | `orbit-core` |
 | `docs/config/01-environment.md`, `docs/development/qa.md`, `website/src/content/docs/reference/config.md`, `plugin/hooks/`, `server.json` | `orbit-cli` |
 | Guard baselines/allowlists (listed below), `scripts/qa/qa-full-sweep-inventory.json`, `plugin/evals/`, and the `scripts/ux-rules/` files above | None (`()`; runs `ALWAYS_RUN` alone) |
 
@@ -317,7 +332,7 @@ Pull request jobs separate candidate code from trusted workflow orchestration in
 | Checkout location | Revision | What runs from it |
 |---|---|---|
 | Primary workspace root | `github.event.pull_request.head.sha` on PRs; `github.sha` on pushes | Candidate builds, tests, and candidate validation scripts (`ci-guardrails.sh`, advisories, compiler cache, CPU timing) |
-| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml` and `ci-macos.yml`) |
+| `.orbit/tmp/workflow-ci` (sparse checkout) | `github.sha` (the workflow's revision / PR merge ref) | Orchestration helpers: `ci-download-artifact.py`, `ci-download-verified.sh`, `ci-repack-nextest.py`, `ci-probe-bubblewrap.sh`, `ci-rust-dependency-cache-key.py`, and `ci-workspace-cache.py` in `ci.yml` (`ci-download-verified.sh` in `desktop.yml` and `ci-macos.yml`) |
 | `.orbit/tmp/dependency-producer` (full checkout in Check) | `github.event.pull_request.base.sha \|\| github.sha` | `scripts/ci-await-jobs.py` in Check's `Await the test build and nextest shards` step, hash-verified from the immutable base Git tree in a scrubbed environment |
 | `Change scope` job checkout | `github.sha` directly | `scripts/ci-change-scope.sh` |
 
@@ -326,6 +341,8 @@ Keep this rule when adding a workflow-coupled `scripts/ci/ci-*.py` or `scripts/c
 Candidate validation scripts stay in the primary checkout so they validate the PR's code and tests. For candidate guards, desktop advisories, compiler cache, and CPU timing scripts, workflow steps select the grouped path (such as `scripts/ci/ci-guardrails.sh`) when present and otherwise fall back to the older flat path.
 
 `scripts/ci/test-pr-state-workflows.py` guards helper ownership and executes an old-head two-revision checkout fixture.
+
+Every checkout sets `persist-credentials: false`, so the job token stays out of `.git/config` while build and test steps run. No job here pushes or fetches from the remote after checkout, and the one authenticated push (`release.yml`'s tap update) passes its credential to that command only. `CheckoutCredentialTests` in `scripts/ci/test-pr-state-workflows.py` fails when a `ci.yml` checkout omits the key.
 
 Orbit's CI-failure sweep (the host pipeline that reads failed GitHub runs and files remediation tasks) reads the workspace-root checkout as the commit under test. It ignores any checkout whose directory is a strict descendant of another checkout directory in the same job log. That keeps `.orbit/tmp/workflow-ci` and `.orbit/tmp/dependency-producer` from looking like a second commit identity. Two workspace checkouts naming different commits remain ambiguous.
 
@@ -450,7 +467,7 @@ Every `rust-cache` step sets `save-if: ${{ github.event_name == 'push' }}`. Pull
 Hosted CI keeps no shared compiler-object cache:
 
 - `Test build` and `Check / Clippy / Test` run `rustc` directly (`ORBIT_COMPILER_CACHE=0`).
-- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, using a fresh runner-local cache that nothing restores or saves.
+- Only `CI guardrails` installs `sccache`, solely for the compiler-cache namespace regression, which keeps its cache in a temporary folder.
 - `sccache` cannot cache folded workspace compilations running through `clippy-driver`, and `rust-cache` already supplies dependencies. See [hosted CI build caches](ci-build-caches.md#why-sccache-did-nothing) for measurements.
 
 ### Workspace output cache in Test build

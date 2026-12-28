@@ -277,6 +277,14 @@ fn date_filtered_friction_stats_uses_settled_done_transitions_and_excludes_other
         json!({"frictions": 1, "tasks_done": 2, "frictions_per_10_tasks": 5.0}),
         "{in_period}"
     );
+    let completed = &in_period["coverage"]["tasks_done"];
+    assert_eq!(completed["population"], 3, "{completed}");
+    assert_eq!(completed["counted"], 2, "{completed}");
+    assert_eq!(
+        completed["excluded"],
+        json!({"no_completion_date": 1, "no_implementer": 0}),
+        "the archived task records no completion to date it by"
+    );
 
     let future_from = (chrono::Utc::now() + chrono::Duration::hours(1))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);

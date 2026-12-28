@@ -8,7 +8,7 @@
 //! source app, and a skipped or neutral result passes only on a head whose
 //! complete history shows that check never failed.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -105,13 +105,19 @@ pub(super) fn enforce(
             return Err(CheckWaitRefusal::from_cause(error));
         }
         Err(error) => {
+            let reason = format!(
+                "required-check policy for '{base}' could not be read ({error}); refusing to land"
+            );
+            // A read lost to the network or to quota says nothing about the
+            // candidate: keep its class so the consumer can hold and retry.
+            if error.private_vcs_failure().is_some_and(|failure| {
+                failure.class == PrivateVcsFailureClass::TransientObservation
+                    || failure.read_throttle.is_some()
+            }) {
+                return Err(CheckWaitRefusal::unread(reason, error));
+            }
             unreported.refuse_configured_policy();
-            return Ok(PrMergeState::Blocked(
-                format!(
-                    "required-check policy for '{base}' could not be read ({error}); refusing to land"
-                )
-                .into(),
-            ));
+            return Ok(PrMergeState::Blocked(reason.into()));
         }
         Ok(document) => document,
     };

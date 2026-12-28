@@ -17,6 +17,7 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
          DROP TABLE IF EXISTS delivery_runs_stamp;
          DROP TABLE IF EXISTS agent_executions;
          DROP TABLE IF EXISTS worker_resource_limits;
+         DROP TABLE IF EXISTS run_memory_pressure;
          DROP TABLE IF EXISTS assistance_attempts;
          DROP TABLE IF EXISTS assistance_slots;
          DROP TABLE IF EXISTS assistance_budgets;

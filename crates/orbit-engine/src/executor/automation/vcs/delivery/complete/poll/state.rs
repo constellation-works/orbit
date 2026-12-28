@@ -22,10 +22,10 @@ use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldC
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
+use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
 use crate::executor::automation::vcs::pr::{DeliveryPin, PendingCheckTarget, PrMergeState};
-use crate::executor::automation::vcs::unmet_criteria::PreflightBubblewrap;
 
 /// Poll state shared by the phases, owned by one driver.
 pub(in crate::executor::automation::vcs::delivery::complete) struct PollDriver<'a, H: ?Sized> {
@@ -209,6 +209,7 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct MergeState {
         Option<String>,
     pub(in crate::executor::automation::vcs::delivery::complete) capabilities:
         Option<PermittedMerge>,
+    pub(in crate::executor::automation::vcs::delivery::complete) base_tip_advances: u32,
     pub(in crate::executor::automation::vcs::delivery::complete) base_modified_refusals: u32,
     /// The latest base-modification refusal, kept for the error that ends
     /// the wait.

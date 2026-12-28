@@ -2,6 +2,8 @@
 //! a registered test channel submits a human's answer through core with a per-request token, and
 //! every refusal in the §5 table applies nothing.
 
+mod dashboard_answer;
+
 use DecisionGate::{
     BlockTriage, ConsensusDecision as ConsensusGate, ProposedApproval, ReviewApproval,
 };
@@ -25,8 +27,8 @@ use orbit_core::test_support::EngineHost;
 use orbit_engine::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
-    DecisionGate, DecisionRequest, DecisionRequestState, DecisionRiskTier, Task, TaskComment,
-    TaskDecision, TaskHistoryEntry, TaskStatus,
+    DecisionGate, DecisionOption, DecisionRequest, DecisionRequestState, DecisionRewrite,
+    DecisionRiskTier, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
@@ -296,6 +298,15 @@ impl Fixture {
     }
 
     fn blocked_expiring(&self, expires_at: Option<chrono::DateTime<chrono::Utc>>) -> Blocked {
+        self.blocked_offering(expires_at, rewrite_answer("The old API stays retired."))
+    }
+
+    /// A blocked task whose open request offers `first` and a dismissal.
+    fn blocked_offering(
+        &self,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        first: DecisionAnswer,
+    ) -> Blocked {
         let task = self.task();
         self.escalate(&task);
         let hist = self.history(&task);
@@ -305,7 +316,7 @@ impl Fixture {
             .expect("block")
             .at;
         let answers = vec![
-            decision_answer("1", "Drop criterion 2", "the old API stays retired"),
+            first,
             decision_answer(
                 "dismiss",
                 "Dismiss",
@@ -324,19 +335,6 @@ impl Fixture {
         );
         req.expires_at = expires_at.unwrap_or(req.expires_at);
         let stored = self.append_req(&task, &req);
-        let comment = concat!(
-            "blocked_task_triage disposition=decision outcome=proposed\n\n",
-            "Option 1: Retire the old API criterion\n",
-            "Consequences: the criterion names the retired API\n",
-            "Applies to: acceptance_criteria\nReplacement text:\n",
-            "- The old API stays retired.\n\n",
-            "Recommended: option 1 (Retire the old API criterion)",
-        );
-        let up = TaskUpdateParams {
-            comment: Some(comment.into()),
-            ..Default::default()
-        };
-        task::force_update_task_with_identity(&self.runtime, &task, up, None, None).unwrap();
         let token = self.mint(&stored);
         Blocked {
             task,
@@ -634,6 +632,45 @@ fn decision_answer(id: &str, label: &str, consequence: &str) -> DecisionAnswer {
         option: None,
         acts: Vec::new(),
     }
+}
+
+/// A request as the retired blocked-task triage raised it keeps its change in a
+/// comment, which no answer reads: it lists, expires and can be dismissed, and a
+/// numbered answer applies nothing.
+fn an_answer_with_no_change_on_its_request_applies_nothing() {
+    let fx = registered_fixture();
+    let old = || decision_answer("1", "Drop criterion 2", "the old API stays retired");
+    let b = fx.blocked_offering(None, old());
+    let comment = "blocked_task_triage disposition=decision outcome=proposed\n\n\
+                   Option 1: Drop criterion 2\nApplies to: acceptance_criteria\n\
+                   Replacement text:\n- The old API stays retired.";
+    let up = TaskUpdateParams {
+        comment: Some(comment.into()),
+        ..Default::default()
+    };
+    task::force_update_task_with_identity(&fx.runtime, &b.task, up, None, None).unwrap();
+    fx.refused_untouched(&b, "answer_not_applicable", || fx.sub_b(&b, "1"));
+
+    let token = fx.mint(&b.request);
+    let dismissed = fx.sub(&b.request, "dismiss", &token).unwrap();
+    assert_answered(&dismissed, "dismiss");
+
+    let expired = fx.blocked_offering(Some(chrono::Utc::now() - chrono::Duration::hours(1)), old());
+    assert_eq!(expired.request.state, Expired);
+    refusal(fx.sub_b(&expired, "1"), "request_expired");
+}
+
+fn rewrite_answer(criterion: &str) -> DecisionAnswer {
+    let mut answer = decision_answer("1", "Drop criterion 2", "the old API stays retired");
+    answer.option = Some(DecisionOption {
+        summary: "Retire the old API criterion".into(),
+        rewrite: Some(DecisionRewrite {
+            description: None,
+            acceptance_criteria: Some(vec![criterion.into()]),
+        }),
+        action: None,
+    });
+    answer
 }
 
 fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
@@ -952,6 +989,41 @@ fn a_retired_consensus_request_is_offered_by_no_queue() {
     assert!(!att.to_string().contains(&req.id), "{att}");
 }
 
+fn attention_says_what_each_answer_of_a_stopped_task_changes() {
+    let fx = registered_fixture();
+    let blocked = fx.blocked();
+    let ctx = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let read = execute_tool_command_dispatch_with_session_context(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "blocked"}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ctx,
+    )
+    .unwrap()
+    .value;
+    let item = &read["items"][0];
+    assert_eq!(item["refs"]["task_id"], blocked.task.as_str(), "{read}");
+    assert_eq!(
+        item["answers"],
+        json!([
+            {"option_id": "1", "changes": true},
+            {"option_id": "dismiss", "changes": false},
+        ]),
+        "{read}"
+    );
+    assert_eq!(
+        item["cause"],
+        json!({"decision_id": blocked.request.id}),
+        "{read}"
+    );
+}
+
 fn the_digest_raises_one_proposed_approval_per_proposed_task_idempotently() {
     let fx = registered_fixture();
     let (one, two) = (
@@ -1112,6 +1184,173 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     }
 }
 
+#[test]
+fn unreadable_pilot_evidence_does_not_abort_workspace_decision_listings() {
+    use orbit_types::task::{PilotAdmissionVerdict, TaskArtifact};
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::unreadable_pilot_evidence_does_not_abort_workspace_decision_listings",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let ok_req = request_for(&fx.p_digest().requests, &healthy);
+
+    // One backlog task per kind of damage: an undecodable receipt body, a
+    // missing assessment artifact and a digest mismatch. Only the first
+    // carries a decision request.
+    let damaged: Vec<(String, &str)> = [
+        "decode pilot assessment:",
+        "not found",
+        "pilot assessment artifact digest mismatch",
+    ]
+    .into_iter()
+    .map(|cause| (fx.task(), cause))
+    .collect();
+    let dmg_req = fx.append_req(
+        &damaged[0].0,
+        &DecisionRequest::new(
+            damaged[0].0.clone(),
+            DecisionGate::PilotAdmission,
+            PilotAdmissionVerdict::decision_answers(),
+            DecisionBinding::PilotOperation {
+                operation_id: format!("{:064x}", 0),
+            },
+            "task_pilot".into(),
+            chrono::Utc::now(),
+        ),
+    );
+    let artifact = "pilot/assessment.json";
+    task::update_task_with_identity(
+        &fx.runtime,
+        &damaged[2].0,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(artifact, "{}")],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    for (variant, (id, _)) in damaged.iter().enumerate() {
+        let operation_id = format!("{variant:064x}");
+        let body = if variant == 0 {
+            "{\"assessment\":broken".to_string()
+        } else {
+            json!({
+                "summary": "damaged",
+                "assessment_artifact": artifact,
+                "assessment_sha256": "f".repeat(64),
+                "operation_id": operation_id,
+            })
+            .to_string()
+        };
+        task::update_task_as_human(
+            &fx.runtime,
+            id,
+            TaskUpdateParams {
+                comment: Some(format!("operation_id={operation_id}\n{body}")),
+                ..Default::default()
+            },
+            "task-pilot".to_string(),
+        )
+        .unwrap();
+    }
+
+    let assert_warnings =
+        |warnings: &[String]| {
+            assert_eq!(warnings.len(), damaged.len(), "{warnings:?}");
+            for (id, cause) in &damaged {
+                assert!(
+                    warnings.iter().any(|warning| warning.contains(id)
+                        && warning.to_ascii_lowercase().contains(cause)),
+                    "{id} {cause}: {warnings:?}"
+                );
+            }
+        };
+    let warnings_of = |value: &Value| -> Vec<String> {
+        serde_json::from_value(value["warnings"].clone()).expect("warnings")
+    };
+
+    let listed = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(listed["count"], 1, "{listed}");
+    assert_eq!(listed["requests"][0]["id"], ok_req.id);
+    let warnings = warnings_of(&listed);
+    assert_warnings(&warnings);
+
+    // The envelope `GET /api/decisions` serves.
+    let dashboard = task::list_decision_requests_projected(
+        &fx.runtime,
+        &task::DecisionListQuery::default(),
+        task::DecisionListProfile::Dashboard,
+    )
+    .unwrap();
+    assert_eq!(dashboard["total"], 1, "{dashboard}");
+    assert_eq!(dashboard["items"][0]["id"], ok_req.id);
+    assert_eq!(warnings_of(&dashboard), warnings);
+
+    let digest = fx.p_digest();
+    assert_eq!(digest.requests.len(), 1, "{digest:?}");
+    assert_eq!(digest.requests[0].id, ok_req.id);
+    assert_eq!(digest.warnings, warnings);
+
+    let found = run_tool(
+        &fx.runtime,
+        "orbit.search",
+        // The healthy request is open; search defaults to answered ones.
+        json!({"query": "reject", "kind": "decision", "all": true}),
+    )
+    .unwrap();
+    assert_eq!(found["results"][0]["id"], ok_req.id, "{found}");
+    let notes = found["notes"].to_string();
+    for warning in &warnings {
+        assert!(notes.contains(warning.as_str()), "{warning}: {found}");
+    }
+
+    let tasks = run_tool(
+        &fx.runtime,
+        "orbit.task.list",
+        json!({"fields": ["id", "open_decisions"], "limit": 10}),
+    )
+    .unwrap();
+    assert_eq!(warnings_of(&tasks).len(), damaged.len(), "{tasks}");
+    assert_warnings(&warnings_of(&tasks));
+    assert_eq!(tasks["tasks"].as_array().unwrap().len(), 4, "{tasks}");
+    for row in tasks["tasks"].as_array().unwrap() {
+        if row["id"] == healthy {
+            assert_eq!(row["open_decisions"][0]["id"], ok_req.id);
+        } else {
+            assert!(row["open_decisions"].is_null(), "{row}");
+        }
+    }
+
+    for (id, _) in &damaged {
+        let admission =
+            task::has_resolvable_pilot_admission_hold(fx.runtime.host(), id).unwrap_err();
+        for err in [
+            task::get_task_decision_requests(&fx.runtime, id).unwrap_err(),
+            task::list_decision_requests(&fx.runtime, None, Some(id), false).unwrap_err(),
+            run_tool(&fx.runtime, "orbit.decision.list", json!({"task_id": id})).unwrap_err(),
+        ] {
+            assert_eq!(err.to_string(), admission.to_string());
+        }
+    }
+    let admission =
+        task::has_resolvable_pilot_admission_hold(fx.runtime.host(), &damaged[0].0).unwrap_err();
+    let answer = task::answer_decision_request_as_human(
+        &fx.human(),
+        &dmg_req.id,
+        "clear",
+        None,
+        HUMAN.into(),
+        Some("cli".into()),
+    )
+    .unwrap_err();
+    assert_eq!(answer.to_string(), admission.to_string());
+    assert!(task::get_decision_request(&fx.runtime, &dmg_req.id).is_err());
+    assert!(task::list_decision_requests(&fx.runtime, None, None, false).is_err());
+}
+
 fn a_changed_proposal_supersedes_its_request_and_the_digest_raises_a_fresh_one() {
     let fx = registered_fixture();
     let task = fx.proposed("Mutable proposal");
@@ -1261,7 +1500,7 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
             .unwrap(),
         "channel approve",
     );
-    task::approve_task_screened(&fx.runtime, &direct, None, None, None, None).unwrap();
+    task::approve_task_screened(&fx.runtime, &direct, None, None, Default::default()).unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     fx.is_status(&decided, Backlog, "channel approve");
     fx.sub_m(&request_for(&d.raised, &rejected), "reject")
@@ -1770,11 +2009,13 @@ crate::scenario_table!(
     a_slow_decision_task_report_does_not_hold_the_channel_store_lock,
     a_registered_channel_applies_an_answer_as_the_human_with_provenance,
     every_refusal_applies_nothing,
+    an_answer_with_no_change_on_its_request_applies_nothing,
     a_plugin_minted_token_from_the_mirrored_secret_verifies,
     an_operator_caller_may_test_a_channel,
     an_empty_plugin_sender_is_refused_with_or_without_an_allowlist,
     registration_refuses_an_automation_human_and_a_duplicate,
     submission_is_refused_while_the_decision_channel_is_disabled,
+    attention_says_what_each_answer_of_a_stopped_task_changes,
     the_digest_raises_one_proposed_approval_per_proposed_task_idempotently,
     a_changed_proposal_supersedes_its_request_and_the_digest_raises_a_fresh_one,
     a_superseded_proposal_request_stays_superseded_after_the_task_is_restored,

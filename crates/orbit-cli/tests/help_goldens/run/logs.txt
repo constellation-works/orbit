@@ -3,23 +3,13 @@ Print raw stdout/stderr captured for a job run
 Usage: orbit run logs [OPTIONS] [RUN_ID]
 
 Arguments:
-  [RUN_ID]
-          Run ID to inspect. Defaults to the most recently scheduled run globally
+  [RUN_ID]  Run ID to inspect. Defaults to the most recently scheduled run globally
 
 Options:
-  -s, --step <STEP_ID>
-          Show raw logs for a single activity step.id from the v2 job YAML
-
-  -f, --follow
-          Stream output until the run is terminal. JSON output is JSONL
-
-      --no-reconcile
-          Report stored run records as-is, skipping stale-run reconciliation
-          
-          Reconciliation finalizes an orphaned pending or running run as interrupted, releases its task reservations, and settles with their owner the pull claims an ended drain or leaf left.
-
-  -h, --help
-          Print help (see a summary with '-h')
+  -s, --step <STEP_ID>  Show raw logs for a single activity step.id from the v2 job YAML
+  -f, --follow          Stream output until the run is terminal. JSON output is JSONL
+      --no-reconcile    Report stored run records as-is, skipping stale-run reconciliation
+  -h, --help            Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

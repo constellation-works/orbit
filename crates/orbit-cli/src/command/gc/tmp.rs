@@ -2,7 +2,7 @@ use clap::Args;
 
 #[derive(Args)]
 pub struct TmpGcArgs {
-    /// Remove scratch contents; without this flag the command only reports
+    /// Remove scratch contents; without it, only report
     #[arg(long, visible_alias = "yes", conflicts_with = "dry_run")]
     pub confirm: bool,
 

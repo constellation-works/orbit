@@ -58,6 +58,12 @@ struct Workspace {
     orbit_dir: PathBuf,
 }
 
+/// The `removed`, `reclaimed`, `kept` and `failed` counts of a worktree GC
+/// result or `reap` step output.
+fn summary_counts(result: &Value) -> [Option<u64>; 4] {
+    ["removed", "reclaimed", "kept", "failed"].map(|key| result[key].as_u64())
+}
+
 fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
@@ -109,6 +115,19 @@ fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_
     let dry = run_json(&repo, &home, &["gc", "worktrees", "--reclaim", "--json"]);
     assert_eq!(dry["dry_run"], true);
     assert_eq!(dry["bytes_reclaimed"], 11 * 1024 * 1024 * 1024u64 + 8);
+    assert_eq!(summary_counts(&dry), [0, 1, 0, 0].map(Some), "{dry}");
+    let preview = command(&repo, &home)
+        .args(["gc", "worktrees", "--reclaim"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let preview = String::from_utf8(preview).unwrap();
+    assert!(
+        preview.contains("would_remove=0 would_reclaim=1 kept=0 failed=0"),
+        "{preview}"
+    );
     let paths = dry["reports"][0]["reclaim"].as_array().unwrap();
     assert!(
         paths.iter().any(|path| path["pattern"] == "target"
@@ -161,12 +180,32 @@ fn reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_
     let applied: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(applied["dry_run"], false);
     assert_eq!(applied["bytes_reclaimed"], dry["bytes_reclaimed"]);
+    assert_eq!(
+        summary_counts(&applied),
+        [0, 1, 0, 0].map(Some),
+        "{applied}"
+    );
     assert!(!worktree.join("target").exists());
     assert!(!worktree.join(".orbit/tmp/codeql-fixture").exists());
     assert!(worktree.join(".git").exists());
     assert_eq!(
         fs::read_to_string(worktree.join(".orbit/tmp/evidence.json")).unwrap(),
         "evidence"
+    );
+    fs::create_dir_all(worktree.join("target")).unwrap();
+    fs::write(worktree.join("target/output"), "rebuilt").unwrap();
+    let confirmed = command(&repo, &home)
+        .env("ORBIT_OPERATOR", "1")
+        .args(["gc", "worktrees", "--reclaim", "--confirm"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let confirmed = String::from_utf8(confirmed).unwrap();
+    assert!(
+        confirmed.contains("removed=0 reclaimed=1 kept=0 failed=0"),
+        "{confirmed}"
     );
 }
 
@@ -883,6 +922,148 @@ fn direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree(
     );
 }
 
+/// A worktree holding a directory its owner cannot enter used to fail the
+/// sweep on every pass while `run show` listed nothing about it.
+#[cfg(unix)]
+fn failed_removals_are_named_and_the_rest_removed() {
+    use crate::git_repo::SeededRepo;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Lets the tempdir delete the fixture, also when an assertion fails.
+    struct Unlock(Vec<PathBuf>);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("workspace");
+    fs::create_dir_all(&home).expect("create isolated home");
+    fs::create_dir_all(&repo).expect("create repo");
+    SeededRepo::new(&repo)
+        .readme("# worktree gc failure test\n")
+        .build();
+    run_success(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "gc-failure-fixture",
+            "--task-prefix",
+            "GF",
+        ],
+    );
+    fixture_crew::configure_sol(&home.join(".orbit"));
+    let workspace = register_workspace(&repo, &home, "gc-failure");
+    // Seeded first, so the sweep meets the failure before the other two.
+    let (refused, _) = seed_eligible_worktree(&workspace, &home, "refused");
+    let (sealed, _) = seed_eligible_worktree(&workspace, &home, "sealed");
+    let (clean, _) = seed_eligible_worktree(&workspace, &home, "clean");
+    let mut exclude = fs::read_to_string(repo.join(".git/info/exclude")).unwrap_or_default();
+    exclude.push_str("\n.orbit/tmp/\n");
+    fs::write(repo.join(".git/info/exclude"), exclude).unwrap();
+
+    // Git refuses to remove a worktree whose administrative directory holds
+    // submodule data, which no permission repair changes.
+    let admin =
+        PathBuf::from(crate::git_repo::run(&refused, &["rev-parse", "--absolute-git-dir"]).trim());
+    fs::create_dir_all(admin.join("modules/held")).unwrap();
+
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(outside.join("kept")).unwrap();
+    let locked = sealed.join(".orbit/tmp/qa/home/workspaces");
+    fs::create_dir_all(locked.join("ws")).unwrap();
+    fs::write(locked.join("ws/state.db"), "state").unwrap();
+    std::os::unix::fs::symlink(&outside, sealed.join(".orbit/tmp/escape")).unwrap();
+    let _unlock = Unlock(vec![locked.clone(), outside.clone()]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let refused_path = refused.canonicalize().unwrap().display().to_string();
+    let stdout = |args: &[&str]| -> String {
+        let output = command(&repo, &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(output).unwrap()
+    };
+
+    let preview = stdout(&["gc", "worktrees", "--older-than-hours", "0"]);
+    assert!(
+        preview.contains("would_remove=3 would_reclaim=0 kept=0 failed=0"),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("only the selection was checked"),
+        "{preview}"
+    );
+    assert_eq!(mode(&locked), 0o600, "a dry run changes no permissions");
+
+    let confirmed = stdout(&["gc", "worktrees", "--older-than-hours", "0", "--confirm"]);
+    let failure = confirmed
+        .lines()
+        .find(|line| line.contains(&format!("path={refused_path} ")))
+        .unwrap_or_else(|| panic!("no line for the refused worktree:\n{confirmed}"));
+    assert!(
+        failure.contains("action=failed:") && failure.contains("submodules"),
+        "{failure}"
+    );
+    assert!(
+        confirmed.contains("removed=2 reclaimed=0 kept=0 failed=1"),
+        "{confirmed}"
+    );
+    assert!(refused.exists() && !sealed.exists() && !clean.exists());
+    assert_eq!(
+        mode(&outside),
+        0o600,
+        "nothing outside the worktree changes"
+    );
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        outside.join("kept").exists(),
+        "the symlink was only unlinked"
+    );
+
+    // The routine's job over the same checkout.
+    let fired: Value = serde_json::from_str(&stdout(&[
+        "run",
+        "job",
+        "worktree_gc_pipeline",
+        "--input",
+        "older_than_hours=0",
+        "--wait",
+        "--json",
+    ]))
+    .unwrap();
+    let run_id = fired["run_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no run_id: {fired}"));
+    let shown = stdout(&["run", "show", run_id]);
+    assert!(
+        shown.contains("removed=0 reclaimed=0 kept=0 failed=1"),
+        "{shown}"
+    );
+    let failure = shown
+        .lines()
+        .find(|line| line.starts_with("Failed worktree:"))
+        .unwrap_or_else(|| panic!("run show names no failed removal:\n{shown}"));
+    assert!(
+        failure.contains(&refused_path) && failure.contains("submodules"),
+        "{failure}"
+    );
+}
+
 #[test]
 fn worktree_gc_contracts() {
     if crate::isolated_test::run_in_child("worktree_gc_routing::worktree_gc_contracts") {
@@ -892,6 +1073,16 @@ fn worktree_gc_contracts() {
         ("reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout", reclaim_dry_run_reports_pattern_bytes_doctor_warns_and_confirm_preserves_the_checkout as fn()),
         ("routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspaces_worktree", routine_dispatch_ignores_ambient_orbit_root_and_reaps_only_the_owning_workspaces_worktree as fn()),
         ("direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree", direct_gc_cli_previews_refuses_dirty_and_reclaims_only_the_selected_worktree as fn()),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (
+            "full_sweeps_count_reclaimed_host_targets_apart_from_kept",
+            host_output::full_sweeps_count_reclaimed_host_targets_apart_from_kept as fn(),
+        ),
+        #[cfg(unix)]
+        (
+            "failed_removals_are_named_and_the_rest_removed",
+            failed_removals_are_named_and_the_rest_removed as fn(),
+        ),
     ] {
         tracing::info!(case = name, "CLI contract row");
         check();

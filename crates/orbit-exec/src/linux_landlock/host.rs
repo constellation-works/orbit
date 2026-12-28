@@ -27,6 +27,8 @@
 //! on `PATH` needs that tree named by an environment variable.
 
 use orbit_common::env_vars;
+use orbit_common::fs::path::find_in_colon_path;
+use orbit_common::security::child_env::env_pair;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -68,7 +70,7 @@ pub(crate) const RUNTIME_FILES: &[&str] = &[
 /// child's own `/proc/self` is absent too, so a confined child takes its
 /// identity from the parent or from the kernel (`getpid`, `getppid`, or a
 /// pidfd from `SO_PEERPIDFD`, as `runtime/plugin/broker/peer.rs` does). The
-/// `the_child_cannot_read_its_own_proc_entry` boundary test pins this.
+/// `a_bounded_child_cannot_read_proc_pid_entries` boundary test pins this.
 const RUNTIME_PROC_DIRS: &[&str] = &["/proc/sys"];
 
 const RUNTIME_PROC_FILES: &[&str] = &[
@@ -227,7 +229,9 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
     {
         push_existing_file(&mut grants, Path::new(file));
     }
-    let home = lookup(environment, env_vars::HOME).map(PathBuf::from);
+    let home = env_pair(environment, env_vars::HOME)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
     for dir in path_directories(environment, home.as_deref()) {
         push_existing_dir(&mut grants, &dir);
     }
@@ -243,7 +247,8 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
 /// `~/.local/bin` and `cargo` in `~/.cargo/bin`. `PATH` is the operator's own
 /// statement of where those programs are, so it is what the grants follow.
 fn path_directories(environment: &[(String, String)], home: Option<&Path>) -> Vec<PathBuf> {
-    let Some(search_path) = lookup(environment, env_vars::PATH) else {
+    let Some(search_path) = env_pair(environment, env_vars::PATH).filter(|value| !value.is_empty())
+    else {
         return Vec::new();
     };
     std::env::split_paths(search_path)
@@ -267,7 +272,8 @@ pub(super) fn program_grants(
 fn tool_state_paths(environment: &[(String, String)], home: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for entry in TOOL_STATE {
-        let candidate = lookup(environment, entry.variable)
+        let candidate = env_pair(environment, entry.variable)
+            .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .or_else(|| default_path(entry.default_path?, home));
         if let Some(candidate) = candidate {
@@ -294,7 +300,8 @@ fn default_path(default: &str, home: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn xdg_config_home(environment: &[(String, String)], home: Option<&Path>) -> Option<PathBuf> {
-    lookup(environment, env_vars::XDG_CONFIG_HOME)
+    env_pair(environment, env_vars::XDG_CONFIG_HOME)
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| Some(home?.join(".config")))
 }
@@ -341,23 +348,14 @@ fn top_level_credential_files(dir: &Path) -> BTreeSet<PathBuf> {
         .collect()
 }
 
-fn lookup<'a>(environment: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    environment
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
-        .filter(|value| !value.is_empty())
-}
-
 fn resolve_program(program: &str, environment: &[(String, String)]) -> Option<PathBuf> {
     if program.contains('/') {
         return Path::new(program).canonicalize().ok();
     }
-    let search_path = lookup(environment, env_vars::PATH)?;
-    std::env::split_paths(search_path).find_map(|dir| {
-        let candidate = dir.join(program);
-        candidate.is_file().then(|| candidate.canonicalize().ok())?
-    })
+    let search_path = env_pair(environment, env_vars::PATH).filter(|value| !value.is_empty())?;
+    find_in_colon_path(program, search_path)?
+        .canonicalize()
+        .ok()
 }
 
 fn push_existing_dir(grants: &mut Vec<LandlockPathGrant>, path: &Path) {

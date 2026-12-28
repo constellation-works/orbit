@@ -323,12 +323,31 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
             LandingWaitGate::ForgeObservationUnavailable,
             "transient_checks",
         ),
+        (
+            LandingWaitGate::ForgeObservationUnavailable,
+            "final_protection",
+        ),
     ] {
         let fixture = WaitingOwner::new();
         for number in 1..=4 {
             fixture.phase(stop_phase);
             let stopped = fixture.stop(gate);
             assert_eq!(stopped.attempt, number);
+            let evidence: Value =
+                serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
+            let reason = evidence["reason"]["value"].as_str().unwrap();
+            assert_eq!(
+                reason.contains("automatic landing attempts for this handoff are used up"),
+                number == 4,
+                "{stop_phase} attempt {number}: {reason}"
+            );
+            if number == 4 {
+                assert!(
+                    reason.contains("orbit task retry-handoff")
+                        && !reason.contains("sweep will re-observe"),
+                    "{stop_phase}: {reason}"
+                );
+            }
             fixture.phase("green");
             let due = stopped.updated_at + TimeDelta::seconds(60 * (1_i64 << (number - 1)));
             assert!(
@@ -363,6 +382,9 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
         "candidate_failure",
         "delivery_landing_conflict",
         "review_refused",
+        "final_policy_changed",
+        "final_policy_forbidden",
+        "final_rules_not_found",
     ] {
         let fixture = WaitingOwner::new();
         // Every leg runs the public landing action against its own forge
@@ -370,7 +392,8 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
         fixture.phase(match reason {
             "candidate_failure" => "candidate_failed",
             "review_refused" => "review",
-            _ => "conflict",
+            "delivery_landing_conflict" => "conflict",
+            read => read,
         });
         fixture.land_refused(reason);
         let stopped = fixture.attempt();
@@ -382,6 +405,19 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
                 text.contains("classified `candidate`"),
                 "the production classifier names the candidate's own failure: {text}"
             );
+        }
+        if reason.starts_with("final_") {
+            let text = evidence["reason"]["value"].as_str().unwrap();
+            assert!(
+                text.contains("delivery_evidence_stale")
+                    && text.contains(match reason {
+                        "final_policy_changed" => "changed its required-check policy",
+                        "final_policy_forbidden" => "HTTP 403",
+                        _ => "HTTP 404",
+                    }),
+                "{reason}: {text}"
+            );
+            assert!(!fixture.forge.join("merged").exists(), "{reason}");
         }
         assert!(
             evidence["waiting_gate"].is_null(),
@@ -469,6 +505,45 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
         fixture.owner.land(&fixture.task).unwrap()["phase"],
         "landed"
     );
+}
+
+/// Each read the owner makes just before the merge (base and tip, rulesets,
+/// classic protection) can be lost to the network with everything else
+/// answering. That says nothing about the base, so the sweep retries it.
+fn a_final_base_read_lost_to_the_network_waits_and_retries() {
+    for (lost_phase, unread) in [
+        ("final_base", "#42 base could not be read again"),
+        ("final_rules", "#42 base policy could not be read again"),
+        (
+            "final_protection",
+            "#42 base policy could not be read again",
+        ),
+    ] {
+        let fixture = WaitingOwner::new();
+        fixture.phase(lost_phase);
+        let stopped = fixture.stop(LandingWaitGate::ForgeObservationUnavailable);
+        let evidence: Value = serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
+        let reason = evidence["reason"]["value"].as_str().unwrap();
+        assert!(
+            reason.contains(unread)
+                && reason.contains("TLS handshake timeout")
+                && !reason.contains("delivery_evidence_stale")
+                && !reason.contains("are used up"),
+            "{lost_phase}: {reason}"
+        );
+        assert!(
+            !fixture.forge.join("merged").exists(),
+            "{lost_phase}: no merge was sent"
+        );
+        fixture.phase("green");
+        let retried = fixture.dispatch(stopped.updated_at + TimeDelta::seconds(60));
+        assert_eq!(retried.len(), 1, "{lost_phase}");
+        assert_eq!(retried[0].attempt, 2);
+        assert_eq!(
+            fixture.owner.land(&fixture.task).unwrap()["phase"],
+            "landed"
+        );
+    }
 }
 
 /// A held landing whose stop was recorded waits behind its typed gate and
@@ -706,13 +781,37 @@ f = pathlib.Path((pathlib.Path(os.environ['HOME']) / 'waiting-forge-path').read_
 c = json.loads((f / 'candidate.json').read_text())
 p = (f / 'phase').read_text()
 a = sys.argv[1:]
+# The merge-method lookup (a capability query, then the rulesets) is the last
+# read before the owner reads the base again; every landing pass starts with
+# `pr view`.
+final = f / 'final_reads'
+if a[:2] == ['pr','view']:
+    final.unlink(missing_ok=True)
+elif any('autoMergeAllowed' in x for x in a):
+    final.write_text('capabilities')
+elif final.exists() and final.read_text() == 'capabilities' and any('/rules/branches/' in x for x in a):
+    final.write_text('armed')
+elif p.startswith('final_') and final.exists() and final.read_text() == 'armed':
+    read = 'base' if 'graphql' in a else 'rules' if any('/rules/branches/' in x for x in a) else 'protection' if any(x.endswith('/protection') for x in a) else None
+    if p == 'final_' + str(read):
+        sys.stderr.write('Get "https://api.github.com/repos/owner/repository": net/http: TLS handshake timeout\n')
+        sys.exit(1)
+    if p == 'final_policy_forbidden' and read == 'protection':
+        sys.stderr.write('gh: Resource not accessible by integration (HTTP 403)\n')
+        sys.exit(1)
+    if p == 'final_rules_not_found' and read == 'rules':
+        sys.stderr.write('gh: Not Found (HTTP 404)\n')
+        sys.exit(1)
+    if p == 'final_policy_changed' and read == 'rules':
+        print(json.dumps([{'type':'required_status_checks','parameters':{'required_status_checks':[{'context':'Test'},{'context':'Added'}]}}]))
+        sys.exit(0)
 head = c['candidate']['commit']
 base = c['base']['commit']
-check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if p in ['green','base_green','transient_merge_capabilities'] else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
+check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if p in ['green','base_green','transient_merge_capabilities'] or p.startswith('final_') else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
 if p.startswith('base_') or p == 'candidate_failed':
     check['status'] = 'COMPLETED'
     check['conclusion'] = 'FAILURE'
-pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p in ['green','transient_merge_capabilities'] else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
+pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p in ['green','transient_merge_capabilities'] or p.startswith('final_') else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
 if p == 'review':
     pr['reviewDecision'] = 'REVIEW_REQUIRED'
 if p == 'conflict':
@@ -789,5 +888,6 @@ crate::scenario_table!(
     waiting_retries_are_bounded_and_candidate_stops_stay_parked,
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
     a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
+    a_final_base_read_lost_to_the_network_waits_and_retries,
     an_invalidated_pending_landing_does_not_starve_later_landings
 );

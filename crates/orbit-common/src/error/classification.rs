@@ -211,6 +211,11 @@ impl OrbitError {
         if let Some(did_you_mean) = self.did_you_mean() {
             fields.insert("did_you_mean".to_string(), serde_json::json!(did_you_mean));
         }
+        // A claim refusal displays as invalid input, so its kind travels here
+        // for a remote caller to branch on.
+        if let Some(kind) = self.claim_refusal() {
+            fields.insert("claim_refusal".to_string(), serde_json::json!(kind));
+        }
         if let Some(artifact_origin) = self.artifact_origin() {
             fields.insert(
                 "artifact_origin".to_string(),
@@ -630,6 +635,7 @@ impl OrbitError {
                 task_id,
                 path,
                 reason,
+                ..
             } => Some((task_id, path, reason)),
             _ => None,
         }

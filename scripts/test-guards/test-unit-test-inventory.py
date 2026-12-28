@@ -10,6 +10,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
 INVENTORY = SCRIPTS / "unit-test-inventory.py"
@@ -17,9 +20,7 @@ INVENTORY = SCRIPTS / "unit-test-inventory.py"
 
 class UnitTestRatchetTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit" / "tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch)
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.baseline = self.root / "baseline.json"
@@ -277,6 +278,53 @@ class UnitTestRatchetTests(unittest.TestCase):
         written = self.run_inventory("--write-baseline", str(self.baseline))
         self.assertEqual(written.returncode, 0, written.stderr)
         self.assertEqual(json.loads(self.baseline.read_text())["crates"]["alpha"], expected)
+        self.assertEqual(self.run_inventory("--check", str(self.baseline)).returncode, 0)
+
+    def test_absolute_test_attribute_matches_relative_identity(self):
+        # Leading `::` paths are valid in rustc and must match the equivalent
+        # relative spelling across print, --check, and --write-baseline.
+        self.write("crates/alpha/src/lib.rs", "#[::core::prelude::v1::test]\nfn absolute_path() {}\n")
+        printed_abs = self.run_inventory()
+        self.assertEqual(printed_abs.returncode, 0, printed_abs.stderr)
+        abs_paths = json.loads(printed_abs.stdout)["crates"]["alpha"]["test_function_paths"]
+        self.assertEqual(abs_paths, ["lib.rs::absolute_path"])
+
+        self.write("crates/alpha/src/lib.rs", "#[core::prelude::v1::test]\nfn absolute_path() {}\n")
+        printed_rel = self.run_inventory()
+        self.assertEqual(printed_rel.returncode, 0, printed_rel.stderr)
+        self.assertEqual(json.loads(printed_rel.stdout)["crates"]["alpha"]["test_function_paths"], abs_paths)
+
+        source = (
+            "#[::core::prelude::v1::test]\nfn absolute_path() {}\n"
+            "#[cfg(test)] #[::core::prelude::v1::test] fn same_line_abs() {}\n"
+            "#[::core::prelude::v1::r#test]\nfn raw_abs() {}\n"
+            "#[::tokio::test(flavor = \"multi_thread\")]\nasync fn flavored_abs() {}\n"
+        )
+        expected = [
+            "lib.rs::absolute_path",
+            "lib.rs::flavored_abs",
+            "lib.rs::raw_abs",
+            "lib.rs::same_line_abs",
+        ]
+        self.write("crates/alpha/src/lib.rs", source)
+        empty = {"schema_version": 2, "crates": {"alpha": {"test_function_paths": []}}}
+        self.baseline.write_text(json.dumps(empty), encoding="utf-8")
+        refused = self.run_inventory("--check", str(self.baseline))
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        for identity in expected:
+            self.assertIn(identity, refused.stderr)
+        written = self.run_inventory("--write-baseline", str(self.baseline))
+        self.assertEqual(written.returncode, 0, written.stderr)
+        self.assertEqual(json.loads(self.baseline.read_text())["crates"]["alpha"]["test_function_paths"], expected)
+        self.assertEqual(self.run_inventory("--check", str(self.baseline)).returncode, 0)
+
+        # Masked occurrences inside literals or nested comments still do not consume admissions.
+        masked_source = (
+            'pub const FIXTURE: &str = r#"#[::core::prelude::v1::test]\nfn fake() {}"#;\n'
+            "/* outer /* inner */ #[::core::prelude::v1::test]\nfn commented() {} */\n"
+        )
+        self.write("crates/alpha/src/lib.rs", masked_source)
+        self.baseline.write_text(json.dumps(empty), encoding="utf-8")
         self.assertEqual(self.run_inventory("--check", str(self.baseline)).returncode, 0)
 
     def test_fixture_literals_and_comments_do_not_consume_admissions(self):

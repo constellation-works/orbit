@@ -3,6 +3,7 @@
 use chrono::Utc;
 use orbit_core::app::auto_task::AutoTaskDeleteParams;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
+use orbit_core::runtime::Run;
 use orbit_types::workflow::automation::recovery::ResetRequest;
 use std::cell::Cell;
 use std::fs;
@@ -19,7 +20,12 @@ use crate::isolated_cli_fixture::Fixture;
 /// while that leader lives, repeatedly so readiness before the supervisor's
 /// first clock sample also times out. Reaping freezes time again, allowing a
 /// fresh Source to work while every pre-fetch Source stays expired.
-fn with_fetch_timeout<T>(fixture: &Fixture, fetches: usize, operation: impl FnOnce() -> T) -> T {
+fn with_fetch_timeout<T>(
+    fixture: &Fixture,
+    runtime: &Run,
+    fetches: usize,
+    operation: impl FnOnce(&Run) -> T,
+) -> T {
     let bin = fixture._temp.path().join("timeout-bin");
     fs::create_dir_all(&bin).unwrap();
     let ready = bin.join("fetch-pids");
@@ -45,6 +51,10 @@ fn with_fetch_timeout<T>(fixture: &Fixture, fetches: usize, operation: impl FnOn
         ("PATH", Some(path)),
         (orbit_core::test_support::SOURCE_ELAPSED_ENV, None),
     ]);
+    // Git children get the environment the runtime was composed with.
+    let runtime = runtime
+        .clone()
+        .map_host(|host| host.with_test_env(orbit_common::Env::capture()));
     let clock_ready = ready.clone();
     let ticks = Cell::new(0u32);
     let origin = Instant::now();
@@ -61,7 +71,7 @@ fn with_fetch_timeout<T>(fixture: &Fixture, fetches: usize, operation: impl FnOn
             }
             origin + Duration::from_secs(31) * ticks.get()
         },
-        operation,
+        || operation(&runtime),
     );
     let pids = fs::read_to_string(ready).unwrap();
     assert_eq!(
@@ -152,8 +162,8 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
         ],
     );
 
-    let preview = with_fetch_timeout(&fixture, 1, || {
-        reset_auto_task(&runtime, &definition, &ResetRequest::default(), Utc::now())
+    let preview = with_fetch_timeout(&fixture, &runtime, 1, |runtime| {
+        reset_auto_task(runtime, &definition, &ResetRequest::default(), Utc::now())
     })
     .expect("preview must recover from the spent fetch deadline");
     assert!(!preview.applied);
@@ -182,8 +192,8 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
         reason: "Reset after fetch deadline".into(),
         force: false,
     };
-    let reset = with_fetch_timeout(&fixture, 1, || {
-        reset_auto_task(&runtime, &definition, &request, Utc::now())
+    let reset = with_fetch_timeout(&fixture, &runtime, 1, |runtime| {
+        reset_auto_task(runtime, &definition, &request, Utc::now())
     })
     .expect("reset must inspect and release pins after the spent fetch deadline");
     assert!(reset.applied);
@@ -211,9 +221,9 @@ fn reset_and_delete_recover_after_fetch_exhausts_source_deadline() {
     // API. Delete previews and applies reset, so both fetches must time out.
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     git(&fixture, &["update-ref", &pin, "HEAD"]);
-    let removed = with_fetch_timeout(&fixture, 2, || {
+    let removed = with_fetch_timeout(&fixture, &runtime, 2, |runtime| {
         orbit_core::app::auto_task::auto_task_delete(
-            &runtime,
+            runtime,
             AutoTaskDeleteParams {
                 name: definition.name.clone(),
                 reason: Some("Delete after fetch deadline".into()),

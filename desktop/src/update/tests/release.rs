@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::update::release::{MANIFEST, SIGNATURE, VERSION_FILE, Version, newest_update};
+use crate::update::release::{
+    MANIFEST, SIGNATURE, VERSION_FILE, Version, confirm_version, newest_update,
+};
+use crate::update::trust::sha256_hex;
 
 const BUNDLE: &str = "orbit-desktop-universal-apple-darwin.dmg";
 
@@ -110,4 +113,18 @@ fn parses_only_stable_versions() {
     for invalid in ["1.2", "1.2.3.4", "1.2.3-rc.1", "v1.2.x", "1..3", "+1.2.3"] {
         assert_eq!(Version::parse(invalid), None, "{invalid}");
     }
+}
+
+#[test]
+fn refuses_assets_signed_for_another_version() {
+    let file = b"0.62.0\n";
+    let digest = sha256_hex(file);
+    assert_eq!(confirm_version(version("0.62.0"), file, &digest), Ok(()));
+    let error = confirm_version(version("0.63.0"), file, &digest).unwrap_err();
+    assert!(error.contains("assets of another version"), "{error}");
+    let error = confirm_version(version("0.63.0"), b"0.63.0\n", &digest).unwrap_err();
+    assert!(
+        error.contains("doesn't match its signed checksum"),
+        "{error}"
+    );
 }

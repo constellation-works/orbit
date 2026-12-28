@@ -7,7 +7,8 @@ spec:
   description: >
     Select the `proposed` tasks one `orbit run auto --approve-proposed` pass
     pilots for approval. Tasks tagged `no-auto-approve` or `no-drain` are held
-    (as that tag) and never approved. A proposed task whose description or
+    (as that tag) and never approved, as are tasks with a tag listed in
+    `workflow.approval_hold_tags` (as `approval_hold_tag`). A proposed task whose description or
     acceptance criteria changed after its applied assessment qualifies again
     for a fresh pilot like a new proposal, unless a live execution claim
     holds it; a failed repilot holds it until its meaning changes again or

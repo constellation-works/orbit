@@ -395,6 +395,22 @@ export function isOsTag(tag) {
   return typeof tag === "string" && tag.toLowerCase().startsWith("os:");
 }
 
+// Groups read in the order a person has to act on them: tasks waiting on a
+// human decision first, then running work, then the queue. The desktop chips
+// keep the lifecycle order; the grouped list and the phone filter menu use
+// this order.
+export const GROUP_ORDER = [
+  "proposed",
+  "review",
+  "blocked",
+  "in-progress",
+  "backlog",
+  "someday",
+  "done",
+  "rejected",
+  "archived",
+];
+
 // Chip words for each status. The five open statuses are the filter's
 // primary chips; the closed ones read as quieter text until they are on.
 export const STATUS_LABELS = {

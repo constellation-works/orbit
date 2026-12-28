@@ -74,6 +74,15 @@ impl std::fmt::Display for OwnerSourceIdentityRefusal {
     }
 }
 
+/// What moves a task on when a requeue of its published run is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PublicationAct {
+    /// The act in plain words, for a reader who has the task's buttons.
+    pub(crate) act: &'static str,
+    /// The same with the run, the refusal and the commands.
+    pub(crate) route: String,
+}
+
 /// How a task's bound run published through its own pipeline, for wait review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PipelineWaitPublication {

@@ -3,8 +3,9 @@ use orbit_core::app::InvocationAuditScope;
 use orbit_core::app::host::pin_executable_generation_as;
 
 use super::classify::report_refused_clock_tick;
-use super::discover::{explicit_root_source, parse_cli};
-use super::finish::{finish_command, print_error, refuse_plugin_child_cli};
+use super::discover::{ParsedCli, explicit_root_source, parse_cli};
+use super::finish::{finish_command, print_error, refuse_plugin_child_cli, report_error};
+use super::forward_warning::ForwardWarning;
 use super::resolved::Resolved;
 use super::run_broker::{self, refuse_beside_run_broker};
 use crate::command;
@@ -20,34 +21,52 @@ pub(crate) fn run(env: orbit_common::Env) {
     // Provider lines are retained for `run logs --follow`, while diagnostics
     // stay quiet on stderr. The last-resort actor fallback is expected in a
     // scrubbed environment (no USER/USERNAME/LOGNAME); it stays in the JSONL
-    // feed, and a machine-mode error must remain one JSON object on stderr
-    // (STD-01 R19). An explicit RUST_LOG still overrides both defaults.
+    // feed when one is installed. Committed friction projections
+    // (`orbit.friction.reported`) are live JSONL feed events, not terminal
+    // warnings, so they stay out of stderr by default too. Stderr diagnostics
+    // start held until the command and output mode settle so a warning never
+    // precedes a machine-mode JSON error on stderr (STD-01 R19), while any
+    // installed JSONL feed receives every event immediately. Human modes and
+    // long-lived server commands release the hold right after mode resolution;
+    // machine-mode commands release it when output is ready and discard it
+    // before printing a JSON error. An explicit valid RUST_LOG overrides both
+    // defaults and bypasses the hold.
     //
-    // A confined plugin backend's child keeps stderr only: the host that
-    // spawned the backend owns the feed, and nothing here opens it. This is
-    // decided from the environment's root, before the command line is read,
-    // so the first event already has its subscriber.
+    // Two routes install no local JSONL layer because the host owns the feed
+    // and this process must not open a log file: below a confined plugin
+    // backend (`host_owns_feed`, decided from the environment's root before CLI
+    // parsing so the first event already has its subscriber) and beside a run's
+    // broker (`ORBIT_PLUGIN_BROKER` set without an explicit root diverting the
+    // feed, decided in `init_subscriber_with_stderr_mode`). Because stderr is
+    // their only layer and must remain one JSON object on refusal (STD-01 R19),
+    // their held warnings are dropped with no local log copy when a
+    // machine-mode command ends in a JSON error — and likewise on a panic while
+    // held, an early exit on closed stdout, or held output past the 256 KiB
+    // cap. Setting an explicit valid RUST_LOG bypasses the hold.
     let host_owns_feed = below_confined_plugin_backend(
         &env,
         orbit_core::app::workspace::resolve_generation_root(&env, None)
             .as_deref()
             .ok(),
     );
-    if host_owns_feed {
-        orbit_common::observability::logging::init_stderr_subscriber(
-            &env,
-            "warn,orbit.core.actor=off",
-        );
-    } else {
-        orbit_common::observability::logging::init_subscriber_with_file_filter(
-            &env,
-            "warn,orbit.core.actor=off",
-            "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
-        );
-    }
+    let file_filter = (!host_owns_feed).then_some(
+        "warn,orbit_engine::activity_job::cli_runner::supervisor=info,orbit::mcp_config=info",
+    );
+    orbit_common::observability::logging::init_subscriber_with_stderr_mode(
+        &env,
+        "warn,orbit.core.actor=off,orbit.friction.reported=off",
+        file_filter,
+        orbit_common::observability::logging::StderrLogMode::HeldUntilReady,
+    );
     output::common::pipe::install_handler();
 
-    let (mut cli, requested_format, legacy_json, header) = parse_cli(&env);
+    let ParsedCli {
+        mut cli,
+        command_path,
+        requested_format,
+        legacy_json,
+        header,
+    } = parse_cli(&env);
     if run_broker::present(&env)
         && let command::Commands::Run(run) = &mut cli.command
     {
@@ -62,6 +81,21 @@ pub(crate) fn run(env: orbit_common::Env) {
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
     sink.apply_color_policy();
+    // Human modes and long-lived server/worker processes emit diagnostics live
+    // on stderr; machine modes hold stderr logs until the command succeeds (or
+    // a stream opens) so a refusal stays one JSON object (STD-01 R19).
+    let long_lived = matches!(
+        operation.participant_role,
+        orbit_common::fs::generation::ParticipantRole::McpServe
+            | orbit_common::fs::generation::ParticipantRole::McpListen
+            | orbit_common::fs::generation::ParticipantRole::Dashboard
+            | orbit_common::fs::generation::ParticipantRole::Drain
+    );
+    let machine_errors = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson)
+        || operation.json_error_preference.is_some();
+    if long_lived || !machine_errors {
+        orbit_common::observability::logging::release_stderr_logs();
+    }
     tracing::debug!(
         mode = ?sink.mode(),
         is_tty = sink.is_tty(),
@@ -86,17 +120,37 @@ pub(crate) fn run(env: orbit_common::Env) {
     // host routing, generation pinning, runtime bootstrap and dispatch — so no
     // plain command reads governed data around that allowlist.
     operation = operation.attribute_to(actor);
-    guard_invocation(&operation, &resolved, cli.root.as_deref(), &env, &sink);
+    guard_invocation(
+        &operation,
+        &command_path,
+        &resolved,
+        cli.root.as_deref(),
+        &env,
+        &sink,
+    );
     let env = run_broker::for_command(&resolved, cli.root.as_deref(), env);
     // A task id another host's prefix names, a selector another host lists,
     // or `--host` naming one: deliver there and open nothing here. `--host`
     // naming this machine rewrites the selector and runs on [ORB-14449].
     let mut command_changed = false;
-    match command::host_route::preflight(&mut cli, &env, &resolved, &mut command_changed) {
+    let mut forward_warning = ForwardWarning::new(sink.mode());
+    match command::host_route::preflight(
+        &mut cli,
+        &env,
+        &resolved,
+        &mut command_changed,
+        &mut forward_warning,
+    ) {
         Ok(command::host_route::Preflight::Local) => {}
         Ok(command::host_route::Preflight::Remote(result)) => {
             let json_error_preference = operation.json_error_preference;
-            finish_command(result, &sink, json_error_preference, None);
+            let succeeded = succeeded(&result);
+            let mut ready = || {
+                if succeeded {
+                    forward_warning.release();
+                }
+            };
+            finish_command(result, &sink, json_error_preference, None, None, &mut ready);
             return;
         }
         Err(error) => {
@@ -141,7 +195,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         rotates_jsonl_on_start: _,
         participant_role: _,
         handover_capability: _,
-        is_clock_tick: _,
+        is_clock_tick,
         claimed_owner_tool,
         skip_generation_pin: _,
         generation_pin_read_only: _,
@@ -149,6 +203,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         config_set_global,
         retry_owner_workspace: _,
         doctor_degraded,
+        audit_without_runtime,
     } = operation;
 
     // A claimed worker addresses the owner's task by ID, but the follower's
@@ -194,7 +249,7 @@ pub(crate) fn run(env: orbit_common::Env) {
                 RegisteredRuntimeFactory::resolve_workspace_selector(&env, &global_root, selector)
             && let Some(warning) = selected.forward_warning()
         {
-            eprintln!("warning: {warning}");
+            forward_warning.raise(&warning);
         }
         let result = dispatch(
             cli.command,
@@ -203,10 +258,52 @@ pub(crate) fn run(env: orbit_common::Env) {
                 workspace_selector.as_deref(),
                 &env,
                 &resolved,
+                sink.mode(),
                 &mut generation,
             ),
         );
-        finish_command(result, &sink, json_error_preference, None);
+        // The row is written before the result renders; its refusal reaches
+        // stderr through `finish_command`, so a JSON error stays one object.
+        let audit_failure = if audit_without_runtime
+            && let Some(meta) = &audit_meta
+            && let Ok(global_root) =
+                runtime_free_audit_root(&env, root_override.as_deref(), &resolved)
+        {
+            orbit_core::app::record_runtime_free_audit(
+                &env,
+                &global_root,
+                meta,
+                result.as_ref().err(),
+            )
+            .err()
+        } else {
+            None
+        };
+        // A machine-mode clock hold summary waits for a pass that exits 0 (see
+        // `pin_generation`), as a held forward warning does; `ready` runs only
+        // for a result that rendered.
+        let succeeded = succeeded(&result);
+        let machine = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
+        let mut ready = || {
+            if !succeeded {
+                return;
+            }
+            forward_warning.release();
+            if is_clock_tick
+                && machine
+                && let Ok(root) = resolved.process_generation_root()
+            {
+                print_clock_hold_summary(root, &env);
+            }
+        };
+        finish_command(
+            result,
+            &sink,
+            json_error_preference,
+            None,
+            audit_failure,
+            &mut ready,
+        );
         return;
     };
 
@@ -223,28 +320,34 @@ pub(crate) fn run(env: orbit_common::Env) {
             if let Some(degraded) = doctor_degraded
                 .and_then(|report| report(&cli.command, &env, root_override.as_deref(), &err))
             {
-                finish_command(degraded, &sink, json_error_preference, None);
+                finish_command(
+                    degraded,
+                    &sink,
+                    json_error_preference,
+                    None,
+                    None,
+                    &mut || {},
+                );
                 return;
             }
-            if let (Some(meta), Ok(global_root)) = (
+            let audit_failure = match (
                 &audit_meta,
                 resolved
                     .generation_root()
                     .or_else(|_| resolved.global_root()),
-            ) && let Err(failure) =
-                orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err)
-            {
-                eprintln!("{failure}");
-            }
-            print_error(&err, &sink, json_error_preference);
+            ) {
+                (Some(meta), Ok(global_root)) => {
+                    orbit_core::app::record_bootstrap_failure_audit(&env, global_root, meta, &err)
+                        .err()
+                }
+                _ => None,
+            };
+            report_error(&err, &sink, json_error_preference, audit_failure.as_ref());
             orbit_common::observability::logging::exit(1);
         }
     };
     if let Some(warning) = orbit_core::app::workspace::workspace_forward_warning(&core) {
-        eprintln!("warning: {warning}");
-    }
-    if let Some(warning) = orbit_core::app::workspace::pending_migration_warning(&core) {
-        eprintln!("warning: {warning}");
+        forward_warning.raise(warning);
     }
     let context = DispatchContext::with_core(
         &core,
@@ -252,6 +355,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         workspace_selector.as_deref(),
         &env,
         &resolved,
+        sink.mode(),
         &mut generation,
     );
     // An app's `exec` authorizes and audits the command. The scope settles
@@ -265,6 +369,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         &sink,
         json_error_preference,
         audit,
+        &mut forward_warning,
     );
 }
 
@@ -275,13 +380,59 @@ fn dispatch_command(
     sink: &OutputSink,
     json_error_preference: Option<bool>,
     audit: Option<InvocationAuditScope>,
+    forward_warning: &mut ForwardWarning,
 ) {
-    finish_command(
-        dispatch(command, context),
-        sink,
-        json_error_preference,
-        audit,
-    );
+    let pending_migration = context
+        .core()
+        .ok()
+        .and_then(orbit_core::app::workspace::pending_migration_warning);
+    // A report over state a migration has not reached can fail on a missing
+    // table or column; that store error names the setup step itself.
+    let result = dispatch(command, context).map_err(|error| match (&error, pending_migration) {
+        (orbit_common::OrbitError::Store(_), Some(warning)) => {
+            error.with_message_suffix(&format!("; {warning}"))
+        }
+        _ => error,
+    });
+    // Only a command that succeeded warns: a failure's error names its own
+    // remedy, and in a machine mode that object is all stderr may carry
+    // (STD-01 R19). The renderer says when to warn, because a stream can still
+    // fail while opening its input, and a followed one must not hold the
+    // warning back until it ends.
+    let succeeded = succeeded(&result);
+    let mut pending_migration = pending_migration;
+    let mut warn = || {
+        if succeeded {
+            forward_warning.release();
+        }
+        if let Some(warning) = pending_migration.take() {
+            eprintln!("warning: {warning}");
+        }
+    };
+    finish_command(result, sink, json_error_preference, audit, None, &mut warn);
+}
+
+/// Whether the command returned a result that exits 0.
+fn succeeded(result: &command::CommandOut) -> bool {
+    result.as_ref().is_ok_and(|output| output.exit_code() == 0)
+}
+
+/// The root a runtime-free audit row is written under. With `--root` or
+/// `ORBIT_ROOT` that is the store the command changed, resolved as the command
+/// resolves it; without either it stays the host-global root it has always
+/// been.
+fn runtime_free_audit_root(
+    env: &orbit_common::Env,
+    root_override: Option<&std::path::Path>,
+    resolved: &Resolved,
+) -> Result<std::path::PathBuf, orbit_common::OrbitError> {
+    if explicit_root_source(root_override, env).is_none() {
+        return resolved.global_root().map(std::path::Path::to_path_buf);
+    }
+    let cwd =
+        std::env::current_dir().map_err(|error| orbit_common::OrbitError::Io(error.to_string()))?;
+    RegisteredRuntimeFactory::resolve_roots_for_cwd(env, &cwd, root_override)
+        .map(|roots| roots.global_root)
 }
 
 fn pin_generation(
@@ -338,16 +489,11 @@ fn pin_generation(
             handover_capability,
         ) {
             Ok(guard) => {
-                if clock_tick
-                    && let Ok(digest) = orbit_common::fs::generation::process_generation(env)
-                    && let Ok(Some(summary)) =
-                        orbit_common::fs::generation::finish_clock_generation_hold(
-                            root,
-                            digest,
-                            chrono::Utc::now(),
-                        )
-                {
-                    eprintln!("{summary}");
+                // A machine mode owes stderr one JSON object when the pass
+                // fails (STD-01 R19), so there the summary waits for a pass
+                // that succeeds; the hold record stays until then.
+                if quiet_clock_tick {
+                    print_clock_hold_summary(root, env);
                 }
                 Some(guard)
             }
@@ -380,8 +526,24 @@ fn pin_generation(
     }
 }
 
+/// Print the one-line summary of the ticks a generation hold refused, once the
+/// refused generation can run again. Finishing the hold clears its record, so
+/// a caller prints the summary only once the pass it belongs to has succeeded.
+fn print_clock_hold_summary(root: &std::path::Path, env: &orbit_common::Env) {
+    if let Ok(digest) = orbit_common::fs::generation::process_generation(env)
+        && let Ok(Some(summary)) = orbit_common::fs::generation::finish_clock_generation_hold(
+            root,
+            digest,
+            chrono::Utc::now(),
+        )
+    {
+        eprintln!("{summary}");
+    }
+}
+
 fn guard_invocation(
     operation: &CommandOperation,
+    command_path: &str,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
     env: &orbit_common::Env,
@@ -395,7 +557,7 @@ fn guard_invocation(
     .and_then(|()| {
         refuse_beside_run_broker(
             &operation.beside_run_broker,
-            operation.audit_meta.as_ref(),
+            command_path,
             resolved,
             root_override,
             env,
@@ -404,15 +566,19 @@ fn guard_invocation(
     if let Err(error) = refusal {
         // A refusal beside a run's broker is reported to the run's host, as
         // the row this process cannot write; outside a run nothing is sent.
-        if let Err(failure) = orbit_core::app::report_refused_invocation(
+        let audit_failure = orbit_core::app::report_refused_invocation(
             env,
             resolved.generation_root().ok(),
             operation.audit_meta.as_ref(),
             &error,
-        ) {
-            eprintln!("{failure}");
-        }
-        print_error(&error, sink, operation.json_error_preference);
+        )
+        .err();
+        report_error(
+            &error,
+            sink,
+            operation.json_error_preference,
+            audit_failure.as_ref(),
+        );
         orbit_common::observability::logging::exit(1);
     }
 }

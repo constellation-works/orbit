@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod grants;
 pub mod host;
 pub mod paths;
+mod refusal;
 pub mod requirements;
 pub mod sandbox_mask;
 pub mod secrets;
@@ -21,6 +22,7 @@ mod witness_file;
 
 use crate::host::exec::command_exec::MAX_TIMEOUT_MS;
 
+pub use refusal::refused_claim_json;
 #[cfg(unix)]
 pub use store_report::{report_audit_row, report_invocation};
 

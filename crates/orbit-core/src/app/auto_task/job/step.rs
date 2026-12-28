@@ -68,17 +68,14 @@ pub(crate) fn freeze_auto_task_run(
     };
     let source_revision = if checked.pinned_revision {
         let branch = runtime.base().workflow_base_branch().to_string();
-        let revision = Source::new(
-            &runtime.base().paths().repo_root,
-            runtime.base().environment().delivery_environment(),
-        )
-        .verify_branch(&branch)
-        .map_err(|error| {
-            OrbitError::InvalidInput(format!(
-                "a release-readiness/v1 step pins the integration branch `{branch}` at \
+        let revision = Source::new(&runtime.base().paths().repo_root, runtime.base().env())
+            .verify_branch(&branch)
+            .map_err(|error| {
+                OrbitError::InvalidInput(format!(
+                    "a release-readiness/v1 step pins the integration branch `{branch}` at \
                  admission, which did not resolve: {error}; nothing was submitted"
-            ))
-        })?;
+                ))
+            })?;
         Some(revision.commit)
     } else {
         None

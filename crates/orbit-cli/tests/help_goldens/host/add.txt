@@ -3,15 +3,11 @@ Register a remote host, reading its identity from the host over SSH
 Usage: orbit host add [OPTIONS] <SSH_TARGET>
 
 Arguments:
-  <SSH_TARGET>
-          SSH alias or user@host that reaches the remote host
+  <SSH_TARGET>  SSH alias or user@host that reaches the remote host
 
 Options:
-      --name <NAME>
-          Name for the host (defaults to the remote's own machine.name)
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --name <NAME>  Name for the host (defaults to the remote's own machine.name)
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

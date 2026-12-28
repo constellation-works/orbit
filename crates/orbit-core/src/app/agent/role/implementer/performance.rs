@@ -93,6 +93,7 @@ pub(super) struct TaskExpectation<'a> {
     pub(super) task: &'a TaskFacts,
     pub(super) reviewed: bool,
     pub(super) expected: BTreeMap<&'static str, f64>,
+    pub(super) escape_bucket: usize,
 }
 
 /// The implementer rows and, per row in the same order, each task's
@@ -354,7 +355,7 @@ pub(super) fn evaluate_implementers(
         let expectations: Vec<TaskExpectation<'_>> = tasks
             .iter()
             .zip(regressions)
-            .map(|(&task, &regressions)| {
+            .map(|(&task, escape)| {
                 let reviewed = first_implementer_review(facts, task, key, window).is_some();
                 let expected = TERMS
                     .iter()
@@ -362,7 +363,7 @@ pub(super) fn evaluate_implementers(
                         // Regression risk follows change size, so escaped
                         // regressions take the size-adjusted expectation.
                         if term.key == ESCAPED_REGRESSIONS {
-                            return (term.key, regressions);
+                            return (term.key, escape.expected);
                         }
                         if is_implementer_review_term(term.key) && !reviewed {
                             return (term.key, 0.0);
@@ -374,6 +375,7 @@ pub(super) fn evaluate_implementers(
                     task,
                     reviewed,
                     expected,
+                    escape_bucket: escape.bucket,
                 }
             })
             .collect();
@@ -404,6 +406,7 @@ pub(super) fn evaluate_implementers(
         for unit in &mut row.sample_units {
             if let Some(task) = expectations_by_task.get(unit.id.as_str()) {
                 unit.expected.clone_from(&task.expected);
+                unit.escape_bucket = Some(task.escape_bucket);
                 if task.reviewed {
                     unit.denominator_terms
                         .extend(REVIEW_TERM_UNITS.iter().map(|(term, _)| (*term, 1)));
@@ -817,6 +820,7 @@ fn row_input<'a>(
         denominators,
         sample_units: Vec::new(),
         exposure_units: Vec::new(),
+        peer_resample: None,
         reviewed_units: Some(reviewed_units),
         unjudged: false,
     }

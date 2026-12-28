@@ -20,6 +20,9 @@ pub struct TaskStartRequest {
     pub agent: Option<String>,
     /// The writing model.
     pub model: Option<String>,
+    /// The surface proved the caller to be an operator who names no agent
+    /// and no model. Any other caller is held to an agent's field rules.
+    pub operator: bool,
     /// The crew to start under in place of the resolved one.
     pub crew_override: Option<String>,
     /// The plan recorded with the start.
@@ -30,12 +33,6 @@ pub struct TaskStartRequest {
     pub artifact_owner: Option<String>,
 }
 
-#[derive(Default)]
-struct StartTaskOptions {
-    request: TaskStartRequest,
-    actor_label_override: Option<String>,
-}
-
 #[cfg(feature = "test-support")]
 pub fn start_task(
     rt: &Run,
@@ -43,15 +40,12 @@ pub fn start_task(
     note: Option<String>,
     comment: Option<String>,
 ) -> Result<Task, OrbitError> {
-    start_task_with_actor_label_override(
+    start_task_with_identity_and_crew(
         rt,
         id,
-        StartTaskOptions {
-            request: TaskStartRequest {
-                note,
-                comment,
-                ..Default::default()
-            },
+        TaskStartRequest {
+            note,
+            comment,
             ..Default::default()
         },
     )
@@ -62,56 +56,18 @@ pub fn start_task_with_identity_and_crew(
     id: &str,
     request: TaskStartRequest,
 ) -> Result<Task, OrbitError> {
-    start_task_with_actor_label_override(
-        rt,
-        id,
-        StartTaskOptions {
-            request,
-            ..Default::default()
-        },
-    )
-}
-
-pub(crate) fn start_task_as_system(
-    rt: &Run,
-    id: &str,
-    note: Option<String>,
-    comment: Option<String>,
-) -> Result<Task, OrbitError> {
-    start_task_with_actor_label_override(
-        rt,
-        id,
-        StartTaskOptions {
-            request: TaskStartRequest {
-                note,
-                comment,
-                ..Default::default()
-            },
-            actor_label_override: Some(SYSTEM_ACTOR_LABEL.to_string()),
-        },
-    )
-}
-
-fn start_task_with_actor_label_override(
-    rt: &Run,
-    id: &str,
-    options: StartTaskOptions,
-) -> Result<Task, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let StartTaskOptions {
-        request:
-            TaskStartRequest {
-                note,
-                comment,
-                agent,
-                model,
-                crew_override,
-                plan,
-                field_edits,
-                artifact_owner,
-            },
-        actor_label_override,
-    } = options;
+    let TaskStartRequest {
+        note,
+        comment,
+        agent,
+        model,
+        operator,
+        crew_override,
+        plan,
+        field_edits,
+        artifact_owner,
+    } = request;
     let note = note.map(|value| redact_all(&value));
     if comment
         .as_deref()
@@ -128,14 +84,11 @@ fn start_task_with_actor_label_override(
         .base()
         .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
     let actor = rt.base().actor().clone();
-    let effective_label = match actor_label_override.clone() {
-        Some(label) => label,
-        None => effective_actor_label(
-            &actor.label,
-            canonical_agent.as_deref(),
-            canonical_model.as_deref(),
-        )?,
-    };
+    let effective_label = effective_actor_label(
+        &actor.label,
+        canonical_agent.as_deref(),
+        canonical_model.as_deref(),
+    )?;
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
     // A start that can make a seated mandate live takes the seat admission
     // boundary before the task lock, like an ordinary update: the seat check
@@ -152,7 +105,7 @@ fn start_task_with_actor_label_override(
     let start = || {
         task::with_task_write_locked(rt.stored(), id, || {
             let task = task::get_task(rt.stored(), id)?;
-            if actor_label_override.is_none() && task.status != TaskStatus::InProgress {
+            if task.status != TaskStatus::InProgress {
                 ensure_status_change_not_run_owned(
                     rt.stored(),
                     id,
@@ -187,10 +140,11 @@ fn start_task_with_actor_label_override(
                 admit_task_artifact(rt, &task, artifact)?;
             }
             // A start has no operator-decision grant. An attributed agent or
-            // model, or an agent envelope, still cannot add a light-delivery
-            // tag on the way into `in-progress` [ORB-16872].
+            // model, an agent envelope or an unproven caller still cannot add
+            // a light-delivery tag on the way into `in-progress` [ORB-16872].
             let writer = task_field_writer(
                 false,
+                !operator,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
                 effective_label.as_str(),
@@ -247,7 +201,7 @@ fn start_task_with_actor_label_override(
                 &task,
                 TaskAttributionInput {
                     default_actor_label: &actor.label,
-                    actor_override: actor_label_override.as_deref(),
+                    actor_override: None,
                     agent: canonical_agent.as_deref(),
                     model: canonical_model.as_deref(),
                     runtime_model_identity: None,
@@ -295,7 +249,7 @@ fn start_task_with_actor_label_override(
                         id,
                         StoreTaskUpdateParams {
                             actor: effective_label.clone(),
-                            status_event: Some("proposal_approved".to_string()),
+                            status_event: Some(super::PROPOSAL_APPROVED_EVENT.to_string()),
                             status_note: note.clone(),
                             expected_status: Some(vec![TaskStatus::Proposed]),
                             ..StoreTaskUpdateParams::from(TaskUpdateParams {

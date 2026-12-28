@@ -8,14 +8,16 @@ use orbit_common::governance::attention::page::{
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
-    AttentionHost, AttentionKind, AttentionWorkspace, McpCapability, ToolSessionContext,
+    AttentionHost, AttentionItem, AttentionKind, AttentionWorkspace, McpCapability,
+    ToolSessionContext,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{host, provider, runtime_source, source};
+use super::partial::ReadProgress;
+use super::{awaited_party, host, provider, runtime_source, source};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -63,7 +65,8 @@ const ATTENTION_WORKSPACE_READ_WORKERS: usize = 16;
 /// Sits above [`ATTENTION_SOURCE_TIMEOUT_SECONDS`] so a single slow source inside
 /// a healthy workspace still yields its per-source degraded entry, and well
 /// below the 20s federated fan-out budget so a stalled workspace in a batch
-/// returns completed workspaces before the outer deadline.
+/// returns completed workspaces before the outer deadline. A workspace past it
+/// keeps what its finished sources returned.
 const ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS: u64 = 12;
 
 /// Reserve held back from the workspace outer deadline so a timed-out `ci_red`
@@ -107,20 +110,23 @@ impl ResidentDueAttention<'_> {
             &ToolSessionContext::default(),
             Some(covered_workspaces),
             source::ProviderRead::CacheOnly,
-            AttentionReadTimeouts {
+            AttentionReadBounds {
                 workspace_read_timeout: Duration::from_secs(
                     ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS,
                 ),
                 ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+                only_item: None,
             },
             now,
         )
     }
 }
 
-struct AttentionReadTimeouts {
+/// How far one read goes: its deadlines, and the one item a lookup wants.
+struct AttentionReadBounds<'a> {
     workspace_read_timeout: Duration,
     ci_source_timeout: Duration,
+    only_item: Option<&'a str>,
 }
 
 struct AttentionQueryExec<'a>(&'a Run);
@@ -139,9 +145,10 @@ impl AttentionQueryExec<'_> {
             session_context,
             resident_scope,
             source::ProviderRead::Live,
-            AttentionReadTimeouts {
+            AttentionReadBounds {
                 workspace_read_timeout,
                 ci_source_timeout,
+                only_item: None,
             },
             Utc::now(),
         )?;
@@ -156,13 +163,14 @@ impl AttentionQueryExec<'_> {
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
         provider_read: source::ProviderRead,
-        timeouts: AttentionReadTimeouts,
+        bounds: AttentionReadBounds<'_>,
         now: DateTime<Utc>,
     ) -> Result<AttentionEnvelope, OrbitError> {
-        let AttentionReadTimeouts {
+        let AttentionReadBounds {
             workspace_read_timeout,
             ci_source_timeout,
-        } = timeouts;
+            only_item,
+        } = bounds;
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
         let operator = resolved_caller_capabilities(runtime.base().env(), session_context)
@@ -356,15 +364,24 @@ impl AttentionQueryExec<'_> {
             ci_source_timeout,
             ci_return_reserve,
         });
+        let progress = targets
+            .iter()
+            .map(|_| Arc::new(ReadProgress::default()))
+            .collect::<Vec<_>>();
+        let worker = Arc::clone(&reader);
         let reads = crate::fan_out::fan_out_until_with_workers(
-            targets.clone(),
+            targets
+                .iter()
+                .cloned()
+                .zip(progress.iter().cloned())
+                .collect(),
             ATTENTION_WORKSPACE_READ_WORKERS,
             deadline,
-            move |target| reader.read(&target),
+            move |(target, progress)| worker.read(&target, &progress),
         );
         let mut host_health_withheld = false;
         let mut seen_notice_items = BTreeSet::new();
-        for (target, read) in targets.iter().zip(reads) {
+        for ((target, read), progress) in targets.iter().zip(reads).zip(progress) {
             let workspace =
                 AttentionWorkspace::local(target.workspace_id.clone(), target.name.clone());
             let mut candidates = match read {
@@ -374,16 +391,28 @@ impl AttentionQueryExec<'_> {
                     } else {
                         target.name.as_str()
                     };
-                    degraded.extend(workspace_unavailable_degraded(
-                        &workspace,
-                        &filter,
-                        "source_timeout",
-                        format!(
-                            "workspace '{label}' attention read did not complete within {}s",
-                            workspace_read_timeout.as_secs_f64()
-                        ),
-                    ));
-                    continue;
+                    let message = format!(
+                        "workspace '{label}' attention read did not complete within {}s",
+                        workspace_read_timeout.as_secs_f64()
+                    );
+                    let answered = progress.answered();
+                    if !filter
+                        .kinds
+                        .iter()
+                        .any(|kind| answered.kinds.contains(kind))
+                    {
+                        degraded.extend(workspace_unavailable_degraded(
+                            &workspace,
+                            &filter,
+                            "source_timeout",
+                            message,
+                        ));
+                        continue;
+                    }
+                    let reads_runtime = reader.reads_runtime(target);
+                    workspaces.push(workspace.clone());
+                    host_health_withheld |= !reads_runtime;
+                    answered.timed_out(&workspace, &filter, reads_runtime, &message)
                 }
                 Some(WorkspaceCandidates::Unopened(unopened)) => {
                     workspaces.push(workspace);
@@ -400,7 +429,14 @@ impl AttentionQueryExec<'_> {
                 }
             };
             source_costs.insert(workspace.id.clone(), candidates.timings);
+            for item in &mut candidates.items {
+                item.awaits = awaited_party::attention_awaits(item);
+            }
             candidates.items.retain(|item| filter.matches(item));
+            // A lookup by id drops the rest first, so no cap can cut it.
+            candidates
+                .items
+                .retain(|item| only_item.is_none_or(|id| item.id == id));
             // A global notice is listed by every workspace read; keep the first.
             candidates.items.retain(|item| {
                 item.kind != AttentionKind::NoticeOpen || seen_notice_items.insert(item.id.clone())
@@ -432,6 +468,7 @@ impl AttentionQueryExec<'_> {
         }
         for selector in &foreign_hosts {
             degraded.push(AttentionDegraded {
+                awaits: Default::default(),
                 scope: format!("host:{selector}"),
                 kind: AttentionKind::HostUnhealthy.as_str().into(),
                 code: "source_unavailable".into(),
@@ -465,6 +502,9 @@ impl AttentionQueryExec<'_> {
             echoed.remove("wait_grant");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
+        for entry in &mut degraded {
+            entry.awaits = awaited_party::gap_awaits(entry);
+        }
         let response = if filter.candidate_read {
             attention_candidate_envelope(echoed, items, degraded, matching_before_cap, capped, now)
         } else {
@@ -518,16 +558,29 @@ struct WorkspaceRead {
 }
 
 impl WorkspaceRead {
-    fn read(&self, target: &FederatedWorkspaceTarget) -> WorkspaceCandidates {
+    /// Whether the runtime kinds and host health of `target` may be read.
+    fn reads_runtime(&self, target: &FederatedWorkspaceTarget) -> bool {
+        self.operator
+            || self
+                .resident_scope
+                .as_ref()
+                .is_some_and(|covered| covered.contains(&target.workspace_id))
+    }
+
+    fn read(
+        &self,
+        target: &FederatedWorkspaceTarget,
+        progress: &ReadProgress,
+    ) -> WorkspaceCandidates {
         let Self {
             runtime,
             current,
             session_context,
-            resident_scope,
+            resident_scope: _,
             host,
             filter,
             now,
-            operator,
+            operator: _,
             provider_read,
             workspace_deadline,
             ci_source_timeout,
@@ -574,40 +627,52 @@ impl WorkspaceRead {
             &open_tasks,
             session_context,
             *provider_read,
+            progress,
         ) {
             Ok(candidates) => candidates,
-            Err(error) => source::AttentionCandidates {
-                items: Vec::new(),
-                degraded: filter
-                    .kinds
-                    .iter()
-                    .filter(|kind| {
-                        AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
-                            || **kind == AttentionKind::NoticeOpen
-                    })
-                    .map(|kind| {
-                        source::workspace_degraded(
-                            &workspace,
-                            kind.as_str(),
-                            "source_unavailable",
-                            error.to_string(),
-                        )
-                    })
-                    .collect(),
-                timings: BTreeMap::new(),
-            },
+            // Only the shared task listing fails the whole read; what was
+            // published before it stands.
+            Err(error) => {
+                let mut candidates = progress.answered().candidates;
+                candidates.degraded.extend(
+                    filter
+                        .kinds
+                        .iter()
+                        .filter(|kind| AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str()))
+                        .map(|kind| {
+                            source::workspace_degraded(
+                                &workspace,
+                                kind.as_str(),
+                                "source_unavailable",
+                                error.to_string(),
+                            )
+                        }),
+                );
+                candidates
+            }
         };
-        let reads_runtime = *operator
-            || resident_scope
-                .as_ref()
-                .is_some_and(|covered| covered.contains(&target.workspace_id));
+        progress.publish(
+            &candidates,
+            filter.kinds.iter().copied().filter(|kind| {
+                !runtime_source::RUNTIME_KINDS.contains(kind)
+                    && !matches!(
+                        kind,
+                        AttentionKind::DeliveryStaleBase
+                            | AttentionKind::HostUnhealthy
+                            | AttentionKind::CiRed
+                    )
+            }),
+        );
+        let reads_runtime = self.reads_runtime(target);
         runtime_source::read_runtime_attention(
             &source_context,
             reads_runtime,
             &mut candidates,
             &open_tasks,
         );
+        progress.publish(&candidates, runtime_source::RUNTIME_KINDS);
         super::stale_base_source::read(&source_context, reads_runtime, &mut candidates);
+        progress.publish(&candidates, [AttentionKind::DeliveryStaleBase]);
         // Read local host health before the live provider call so a slow CI
         // provider cannot starve local checks or exhaust the outer workspace
         // deadline before healthy items are collected.
@@ -624,6 +689,7 @@ impl WorkspaceRead {
                 )),
             }
         }
+        progress.publish(&candidates, [AttentionKind::HostUnhealthy]);
         let ci_provider_timeout = workspace_deadline
             .saturating_duration_since(Instant::now())
             .saturating_sub(*ci_return_reserve)
@@ -636,6 +702,7 @@ impl WorkspaceRead {
             *provider_read == source::ProviderRead::CacheOnly,
             ci_provider_timeout,
         );
+        progress.publish(&candidates, [AttentionKind::CiRed]);
         WorkspaceCandidates::Read {
             candidates,
             reads_runtime,
@@ -704,6 +771,30 @@ pub(crate) fn attention_query(
     )
 }
 
+/// The open item of `kind` that `item_id` names in the call's own workspace,
+/// derived fresh: `None` only when no such item is open. Neither the
+/// per-workspace cap nor the public limit hides a low-ranked item.
+pub(super) fn attention_item(
+    runtime: &Run,
+    kind: &str,
+    item_id: &str,
+    session_context: &ToolSessionContext,
+) -> Result<Option<AttentionItem>, OrbitError> {
+    let response = AttentionQueryExec(runtime).envelope(
+        serde_json::json!({"kind": [kind]}),
+        session_context,
+        None,
+        source::ProviderRead::Live,
+        AttentionReadBounds {
+            workspace_read_timeout: Duration::from_secs(ATTENTION_WORKSPACE_READ_TIMEOUT_SECONDS),
+            ci_source_timeout: Duration::from_secs(ATTENTION_SOURCE_TIMEOUT_SECONDS),
+            only_item: Some(item_id),
+        },
+        Utc::now(),
+    )?;
+    Ok(response.items.into_iter().next())
+}
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn query_with_workspace_timeout_for_test(
@@ -745,7 +836,7 @@ pub fn query_with_timeouts_for_test(
 /// cursor or public limit applies; the cursor is minted empty and discarded.
 fn attention_candidate_envelope(
     filters: Value,
-    mut items: Vec<orbit_types::tool::AttentionItem>,
+    mut items: Vec<AttentionItem>,
     degraded: Vec<AttentionDegraded>,
     matching: usize,
     truncated: bool,

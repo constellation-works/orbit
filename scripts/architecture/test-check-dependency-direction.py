@@ -25,8 +25,12 @@ import app_order
 import dependency_guard_batches as batches
 import dependency_guard_fixture
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
+CHECKOUT = SCRIPTS.parents[1]
 
 # macOS /bin/bash is Bash 3.2 [ORB-32125]. Cases that must hold there pass it
 # as `shell`; every other case runs the guard under `bash` from PATH.
@@ -354,9 +358,7 @@ class RelativeImportTests(unittest.TestCase):
                     self.assertTrue(ps_calls)
 
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         # The mandatory scan roots and minimal workspace harness are shared with
@@ -364,6 +366,11 @@ class RelativeImportTests(unittest.TestCase):
         self.guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(self.root)
         self.env = dict(os.environ, **env_updates)
         self.unit = self.root / "crates/orbit-core/src/unit"
+
+    def test_fixture_trees_are_built_outside_the_checkout(self):
+        """docs/standards/check.sh walks the checkout while this suite runs beside it."""
+        self.assertFalse(SCRATCH_ROOT.is_relative_to(CHECKOUT), SCRATCH_ROOT)
+        self.assertFalse(self.root.resolve().is_relative_to(CHECKOUT), self.root)
 
     def test_worker_crash_cleans_scratch(self):
         scratch = self.root / "worker-scratch"
@@ -1464,9 +1471,7 @@ class RelativeImportTests(unittest.TestCase):
         The sources go to a scratch directory outside the guard's tree, so the
         check costs no guard run. Each compile has the fixture deadline.
         """
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=scratch) as compile_root:
+        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=SCRATCH_ROOT) as compile_root:
             crate = Path(compile_root)
             for relative, source in files.items():
                 (crate / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -1841,7 +1846,7 @@ class RelativeImportTests(unittest.TestCase):
         ])
         consumers = (
             ("delivery", "super::super::"),
-            ("base", "super::super::"),
+            ("delivery/base", "super::super::super::"),
             ("candidate/claim", "super::super::super::"),
         )
         self.check_rows([
@@ -1865,8 +1870,6 @@ class RelativeImportTests(unittest.TestCase):
              'const EVIDENCE: &str = "the landing waits";\n'),
             ("delivery/probe.rs", "use super::super::checks::Probe;\n"
              "use super::super::delivery::landing as l;\nuse l::Probe as Other;\n"),
-            # Base sits below delivery, so it cannot import landing either.
-            ("base/probe.rs", "use super::super::checks::Probe;\n"),
             # Candidate cannot import landing, even under an alias.
             ("candidate/claim/probe.rs", "use super::super::super::checks::Probe;\n"
              "use super::super::super::pr as p;\nuse p::Probe as Other;\n"),
@@ -1892,7 +1895,8 @@ class RelativeImportTests(unittest.TestCase):
             "pub(in crate::executor::automation::vcs::delivery) fn previous() {}",
             "use super::super::git::Probe;",
             "use super::super::{operations::Key, worktree::Probe};",
-            "use crate::executor::automation::vcs::handoff::Probe;",
+            "use crate::executor::automation::vcs::commit::handoff::Probe;",
+            "use crate::executor::automation::vcs::cleanup::Probe;",
             "use crate::executor::automation::{vcs::{commit as changed}};",
             "use crate::executor::automation::vcs as repo;\nuse repo::git::Probe;",
             "mod inner { use super::super::super::r#git::Probe; }",
@@ -1903,9 +1907,9 @@ class RelativeImportTests(unittest.TestCase):
         outside_worktree = (
             "use super::super::delivery::Probe;",
             "use super::super::{git::Reader, admission::Probe};",
-            "use crate::executor::automation::{vcs::{handoff as changed}};",
+            "use crate::executor::automation::{vcs::{commit::handoff as changed}};",
             "use crate::executor::automation::vcs as repo;\nuse repo::{operations::Key};",
-            "use super::super::delivery_marker as evidence;",
+            "use super::super::commit::delivery_marker as evidence;",
             "use super::super::cleanup::remove;",
             "mod inner { use super::super::super::r#pr::Probe; }",
             "use super::super::*;",
@@ -1957,14 +1961,14 @@ class RelativeImportTests(unittest.TestCase):
                for layer in ("evidence", "command", "baseline")
                for peer in ("adapter", "flaky", "host", "judgment", "log", "scope", "scratch_target")]
             + [(consumer, source + "\n")
-               for consumer in ("checks/probe.rs", "base/probe.rs", "candidate/resume/probe.rs")
+               for consumer in ("checks/probe.rs", "candidate/resume/probe.rs")
                for source in named_delivery]
             + [("candidate/claim/probe.rs", "use super::super::super::delivery::Probe;\n"),
                ("candidate/validate.rs", "use super::super::delivery::landing::Probe;\n"),
                ("candidate/checkout.rs", "use crate::review_gate as gate;\n"),
                ("candidate/checkout.rs", "use super::super::review::Gate;\n"),
                ("candidate/checkout.rs", "use crate::review_skip_decision as skip;\n"),
-               ("candidate/checkout.rs", "use super::super::base::chase;\n"),
+               ("candidate/checkout.rs", "use super::super::delivery::base::chase;\n"),
                ("candidate/checkout.rs", "use super::super::*;\n"),
                ("candidate/checkout.rs", "use crate::landing_wait_gate_cleared as cleared;\n"),
                ("candidate/freshness/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::delivery::Probe;\n")]
@@ -1973,6 +1977,8 @@ class RelativeImportTests(unittest.TestCase):
                ("delivery/probe.rs", "use crate::git::Reader;\n"),
                ("delivery/probe.rs", "use crate::executor::automation::vcs as root;\nuse root::git::Probe;\n"),
                ("delivery/probe.rs", "fn probe() { crate::executor::automation::vcs::git::read(); }\n"),
+               ("delivery/base/probe.rs", "use super::super::super::git::Probe;\n"),
+               ("delivery/failure/probe.rs", "use super::super::super::git::Probe;\n"),
                ("delivery/complete/probe.rs", "use super::super::super::validation::Probe;\n"),
                ("delivery/probe.rs", "use crate::validation::CommandPort;\n")],
             rejected=True, base=vcs, shared={
@@ -2027,7 +2033,6 @@ class RelativeImportTests(unittest.TestCase):
              "use super::super::pr::PullRequestStatus;\n"
              "fn keep(pr: u64) { let _ = pr; }\n"
              'const KEY: &str = "pr";\n'),
-            ("base/probe.rs", "fn keep() { let pr = 1; let _ = pr; }\n"),
             ("delivery/probe.rs",
              "use super::super::{candidate::BaseMerge, worktree::head_commit};\n"
              "// crate::executor::automation::vcs::git::read\n"
@@ -2043,6 +2048,154 @@ class RelativeImportTests(unittest.TestCase):
             "candidate/publication.rs": "use super::super::pr::Reader;\n",
             "candidate/claim/published.rs": "use super::super::super::pr::PullRequestStatus;\n",
         }, rejected=False, base=vcs)
+
+    # What each VCS subject may use of the others, as in "Allowed dependencies" of
+    # docs/design/vcs-domain/2_design.md.
+    VCS_ALLOWED = {
+        "git": "",
+        "operations": "git",
+        "worktree": "git",
+        "commit": "git",
+        "validation": "git",
+        "pr": "operations",
+        "checks": "git operations pr validation",
+        "candidate": "git operations pr worktree validation commit checks",
+        "review": "candidate validation pr",
+        "delivery": "candidate review pr worktree commit checks operations",
+    }
+
+    def check_reported_under(self, base, files, rows):
+        """Run the guard once; each row's line must be listed under that row's message.
+
+        `rows` maps a message to the `(relative, line)` places it must list. The
+        guard prints a check's hits first and its message after them.
+        """
+        with self.fixture_files(base, files):
+            result = self.run_guard()
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        listed, hits = {}, set()
+        for line in result.stdout.splitlines():
+            if line.startswith(f"{self.root}/"):
+                hits.add(":".join(line.split(":", 2)[:2]))
+            else:
+                listed.setdefault(line, set()).update(hits)
+                hits = set()
+        for message, places in rows.items():
+            wanted = {f"{base / relative}:{line}" for relative, line in places}
+            self.assertEqual(wanted - listed.get(message, set()), set(), message)
+
+    def test_vcs_subject_rows(self):
+        vcs = self.root / dependency_guard_fixture.VCS
+        path = "crate::executor::automation::vcs"
+        subjects = tuple(self.VCS_ALLOWED)
+        self.assertEqual(set(subjects), set(dependency_guard_fixture.VCS_SUBJECTS))
+        # Each subject's item, re-exported by all three modules that do so.
+        facades = {
+            "mod.rs": "pub fn root_item() {}\n" + "".join(
+                f"pub use {subject}::{subject}_item;\n" for subject in subjects),
+            "../mod.rs": "".join(
+                f"pub use vcs::{{{subject}_item as {subject}_action}};\n" for subject in subjects),
+            "../../../lib.rs": "".join(
+                f"pub use executor::automation::vcs::{subject}_item as {subject}_root;\n"
+                for subject in subjects)
+            # As in the engine, `crate::git` also carries an item of operations.
+            + "pub mod git {\n    pub use crate::executor::automation::vcs::git::*;\n"
+              "    pub use crate::executor::automation::vcs::operations_item;\n}\n",
+        }
+        # Each brings a re-exporting module's items, or the module itself, in unnamed.
+        globs = ("use super::super::*;", "use super::super::super::*;", f"use {path}::*;",
+                 "use crate::executor::automation::*;", "use crate::executor::*;",
+                 "use crate::executor::automation as actions;\nuse actions::*;", "use crate::*;")
+
+        def shapes(used):
+            return (
+                f"use super::super::{used}::Probe;",
+                f"use {path}::{used} as renamed;",
+                f"use crate::executor::automation::{{vcs::{{{used}::{{Probe as Tool}}}}}};",
+                f"fn probe() {{ {path}::{used}::read(); }}",
+                f"use {path}::{used}_item;",
+                f"use super::super::{{{used}_item as renamed}};",
+                f"fn probe() {{ {path}::{used}_item(); }}",
+                f"use crate::executor::automation::{used}_action;",
+                f"use crate::{{{used}_root as renamed}};",
+                f"fn probe() {{ crate::{used}_root(); }}",
+            )
+
+        files, rows, accepted = dict(facades), {}, dict(facades)
+        for subject, allowed in self.VCS_ALLOWED.items():
+            allowed = allowed.split()
+            places = rows[f"orbit-engine vcs {subject} may depend only on "
+                          f"{' '.join(allowed) or 'nothing'} among VCS siblings"] = []
+            refused = [source for other in subjects if other not in (subject, *allowed)
+                       for source in shapes(other)]
+            refused += [f"use super::super::{entry}::Probe;" for entry in dependency_guard_fixture.VCS_ENTRY_POINTS]
+            refused += [f"use {path}::root_item;", *globs]
+            if "operations" not in (subject, *allowed):
+                refused += ["use crate::git::operations_item;", "use crate::git::*;"]
+            # The last line of a row is the import or use that must be reported.
+            files[f"{subject}/refused.rs"] = "\n".join(refused) + "\n"
+            line = 0
+            for source in refused:
+                line += source.count("\n") + 1
+                places.append((f"{subject}/refused.rs", line))
+            accepted[f"{subject}/allowed.rs"] = "\n".join(
+                [source for other in (subject, *allowed) for source in shapes(other)]
+                + (["use crate::git::*;"] if {"git", "operations"} <= set(allowed) else [])
+                + [f"// {path}::delivery::Probe", 'const NOTE: &str = "vcs::review_gate";']) + "\n"
+            # Plant a refused import in every directory the subject has today, so a
+            # file moved below any of them is still read.
+            source = SCRIPTS.parents[1] / dependency_guard_fixture.VCS
+            upper = "review_gate" if subject == "delivery" else "delivery"
+            for directory in sorted((source / subject).rglob("*/")):
+                relative = directory.relative_to(source)
+                if "tests" not in relative.parts:
+                    files[f"{relative}/moved.rs"] = f"use {path}::{upper}::Probe;\n"
+                    places.append((f"{relative}/moved.rs", 1))
+        self.check_reported_under(vcs, files, rows)
+        self.check_files(accepted, rejected=False, base=vcs)
+
+    def test_recovery_callbacks_start_no_run(self):
+        core = self.root / "crates/orbit-core/src"
+        host = "adapter/engine_host/runtime_host"
+        exports = {"app/run/mod.rs":
+                   "pub(crate) use resume::{ResumePlan, submit_resume_run};\n"
+                   "pub use pipeline::{\n    execute_pipeline_run_worker, submit_ship_run,\n"
+                   "    submit_v2_run, wake_parked_job_runs,\n};\n"}
+        refused = (
+            "use crate::app::run::submit_resume_run;",
+            "use crate::app::run::{ResumePlan, submit_ship_run as ship};",
+            "use crate::app::run as app; fn probe() { app::submit_resume_run(); }",
+            "fn probe() { crate::app::run::submit_ship_run(); }",
+            "fn probe() { crate::app::run::spawn_claimed_leaf_worker(); }",
+            "use crate::app::run::start_task_pr_auto_fix;",
+            "use crate::app::run::submit_v2_run;",
+            "use crate::app::run::{execute_pipeline_run_worker};",
+            "fn probe() { crate::app::run::wake_parked_job_runs(); }",
+            "use crate::app::run::*;",
+            "use crate::app::*;",
+            "use crate::*;",
+            f"use crate::{host.replace('/', '::')}::claims::insert_job_run;",
+            f"use crate::{host.replace('/', '::')}::claims::*;",
+            f"use crate::{host.replace('/', '::')}::*;",
+        )
+        accepted = (
+            "use crate::app::run::{ResumePlan, admit_run_final_recovery, ensure_run_not_terminal};\n"
+            "use crate::app::run;\n"
+            "fn submit_resume_run() { run::apply_run_final_recovery(); }\n"
+            f"use crate::{host.replace('/', '::')}::claims::get_job_run;\n"
+            "// crate::app::run::submit_resume_run starts a run.\n"
+        )
+        callbacks = ("host/recovery", "activity_tools", "auto_task", "checkpoints", "crew",
+                     "invocation", "recovery", "recovery_evidence")
+        self.check_reported_under(
+            core,
+            {**exports, **{f"{host}/{name}.rs": "\n".join(refused) + "\n" for name in callbacks}},
+            {f"orbit-core recovery callback {name} must not start a run":
+             [(f"{host}/{name}.rs", line + 1) for line in range(len(refused))]
+             for name in callbacks})
+        self.check_files({**exports, **{f"{host}/{name}.rs": accepted for name in callbacks}},
+                         rejected=False, base=core)
 
     def test_missing_config_scan_paths_fail_closed(self):
         src = self.root / "crates/orbit-config/src"
@@ -2492,7 +2645,7 @@ class RelativeImportTests(unittest.TestCase):
              "use crate::app;\nfn drive_task(rt: &OrbitRuntime) { app::resident::validate_resident_comment_write(rt); }\n"),
         ], rejected=True)
         self.check_files({
-            "../app/task/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
+            "../app/task/port/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
                                      "    fn admit_locked_resident_comment(&self);\n}\n",
             "../app/task/update/locked.rs":
                 "use crate::app::port::TaskResident;\n"
@@ -2527,7 +2680,7 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/search/probe.rs", "use crate::bootstrap::Probe;\n"),
         ], rejected=True)
         self.check_files({
-            "../app/task/notice_port.rs":
+            "../app/task/port/notice_port.rs":
                 "pub(crate) trait TaskNoticePort {\n"
                 "    fn close_linked_notices_for_done_transition(&self);\n}\n",
             "../app/task/resolves.rs":
@@ -2933,10 +3086,10 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::super::app::{experiment::Probe};\n",
         }, rejected=True, base=self.unit.parent)
         self.check_files({
-            "app/task/experiment_port.rs":
+            "app/task/port/experiment_port.rs":
                 "pub(crate) trait TaskExperimentPort {\n"
                 "    fn task_has_experiment_crew_pool(&self);\n}\n",
-            "app/run/experiment_port.rs":
+            "app/run/port/experiment_port.rs":
                 "pub(crate) trait JobExperimentPort {\n"
                 "    fn job_experiment_crew_pool(&self);\n}\n",
             "app/experiment/task_port.rs":
@@ -3013,7 +3166,7 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::app::run::submit_probe_run;\n",
             "../app/run/record/definition.rs":
                 "/// Written by `crate::app::run::submit_probe_run`.\nfn pipeline_note() {}\n",
-            "../app/run/exec/entry.rs":
+            "../app/run/pipeline/exec/entry.rs":
                 "fn enter(rt: &OrbitRuntime) { crate::app::run::submit_probe_run(rt); }\n",
         }, rejected=False)
 
@@ -3087,7 +3240,12 @@ class RelativeImportTests(unittest.TestCase):
         # as they were. The rules that held them under the job module
         # follow them: review, automation, auto_task, experiment, landing and
         # the higher units stay behind the job ports.
-        moved = ("app/run/pipeline", "app/run/pipeline_action", "app/run/catalog", "app/run/record")
+        moved = (
+            "app/run/pipeline",
+            "app/run/pipeline/pipeline_action",
+            "app/run/catalog",
+            "app/run/record",
+        )
         self.check_rows([
             (f"{module}/probe.rs", f"use crate::{upper}::Probe;\n")
             for module in moved
@@ -3185,7 +3343,7 @@ class RelativeImportTests(unittest.TestCase):
             **method,
             "../app/task/handoff_claim.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn landing_claim(&self) {}\n}\n",
-            "../app/run/pr_repair/admission.rs":
+            "../app/run/resume/pr_repair/admission.rs":
                 "impl OrbitRuntime {\n    fn admit(&self) { self.landing_claim(); }\n}\n",
             "../app/review/landing_dispatch_port.rs":
                 "pub(crate) trait ReviewLandingDispatchPort {\n"
@@ -3715,8 +3873,9 @@ class RelativeImportTests(unittest.TestCase):
             self.check_rows([(relative, f"use {tree};\n") for relative, tree in (
                 ("../app/run/worker.rs", f"{climb}super::super::{{{module}::Probe}}"),
                 ("../app/run/worker.rs", f"{climb}super::super::{{\n    RunOwnerLiveness,\n    {module}::{{Probe}},\n}}"),
-                ("../app/run/exec/mod.rs", f"{climb}super::super::{{{module}::Probe}}"),
-                ("../app/run/pr_repair/adoption.rs", f"{climb}super::super::super::{{{module}::Probe}}"),
+                ("../app/run/pipeline/exec/mod.rs", f"{climb}super::super::super::{{{module}::Probe}}"),
+                ("../app/run/resume/pr_repair/adoption.rs",
+                 f"{climb}super::super::super::super::{{{module}::Probe}}"),
                 ("../app/run/worker.rs", f"super::{{super::{{{climb}{module}::Probe}}}}"),
             )], rejected=True)
 
@@ -4662,9 +4821,10 @@ class RelativeImportTests(unittest.TestCase):
         # Accepted rows share one run: any false hit on any row fails it.
         self.check_rows([
             (relative, f"use {tree};\n") for relative, tree in (
-                ("../app/run/pr_repair/adoption.rs", "super::super::{RunOwnerLiveness, run_owner_liveness}"),
+                ("../app/run/resume/pr_repair/adoption.rs",
+                 "super::super::super::{RunOwnerLiveness, run_owner_liveness}"),
                 ("../app/run/worker.rs", "super::{distributed::Probe, super::unit::pull_drain::Other}"),
-                ("../app/run/pr_repair/adoption.rs", "super::super::{distributed::Probe}"),
+                ("../app/run/resume/pr_repair/adoption.rs", "super::super::super::{distributed::Probe}"),
             )
         ], rejected=False)
 
@@ -5032,7 +5192,7 @@ class RunnerReportingTests(unittest.TestCase):
             "architecture_ratchet", SCRIPTS / "check-architecture-ratchet.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory(dir=SCRIPTS.parents[1] / ".orbit/tmp") as temp:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temp:
             root = Path(temp)
             path = root / "crates/example/src/lib.rs"
             path.parent.mkdir(parents=True)
@@ -5261,9 +5421,7 @@ class RunnerReportingTests(unittest.TestCase):
         case = RelativeImportTests("compile_rustc_fixture")
         case.guard = Path("guard.sh")
         case.env = dict(os.environ)
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="capture-failure-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="capture-failure-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         launchers = {
             "compiler": lambda: case.compile_rustc_fixture(["--version"]),
@@ -5299,9 +5457,7 @@ class RunnerReportingTests(unittest.TestCase):
         # the ordinary timeout diagnostic and group cleanup (STD-03 §R17/R22).
         # The concurrent runner shares this process, so the Popen stand-in only
         # misbehaves for children this thread launches.
-        scratch = SCRIPTS.parents[1] / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="reap-exhaustion-", dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix="reap-exhaustion-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         fake = Path(temporary.name) / "rustc"
         fake.write_text("#!/bin/sh\nexec sleep 30\n")

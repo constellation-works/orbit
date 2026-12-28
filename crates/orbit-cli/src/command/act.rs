@@ -74,7 +74,7 @@ impl ActSubcommand {
 pub struct ActCheckArgs {
     /// The command line, quoted as one argument
     pub line: String,
-    /// Directory the line would run in; a relative path is read from the current directory
+    /// Directory the line would run in; relative to the current directory
     #[arg(long, value_name = "DIR")]
     pub cwd: PathBuf,
 }

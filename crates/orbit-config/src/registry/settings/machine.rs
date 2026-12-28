@@ -65,6 +65,18 @@ impl WorkerContainmentSettings {
     }
 }
 
+/// Host ceilings on what one sandboxed script may use (`machine.script_*`).
+///
+/// They are applied when the script runs, so each only lowers what a grant
+/// records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptCeilingSettings {
+    /// `machine.script_timeout_max_seconds` — longest wall-clock timeout.
+    pub timeout_max_seconds: u64,
+    /// `machine.script_scratch_max_bytes` — largest scratch directory.
+    pub scratch_max_bytes: u64,
+}
+
 /// `[machine.web]`, admitted on its own: the dashboard's trusted hosts and
 /// public origin.
 ///

@@ -401,7 +401,7 @@ spec:
                       holds_promotion:
                         type: boolean
                       hold:
-                        enum: [sandboxed_git_metadata]
+                        enum: [sandboxed_git_metadata, footprint_unresolved]
             surface_warnings:
               description: >
                 Findings with explicit admission severity. Advisory observations
@@ -648,8 +648,9 @@ spec:
         `disposition: "selectors"` with `context_files_after: []`,
         `confidence: "low"`, `evidence_gaps` naming each source in
         `hold_reasons`, and a holding `utility_warnings` object
-        (`holds_promotion: true`) naming those unreadable or missing sources so
-        apply persists an honest footprint hold with empty `context_files`.
+        (`holds_promotion: true`, `hold: "footprint_unresolved"`) naming those
+        unreadable or missing sources so apply persists an honest footprint hold
+        with empty `context_files`.
       For any other task-directed oldest-first batch without a host-computed
       payload, reconcile every predecessor source the task's selection contract
       requires within the bounded footprint lookup authority above before
@@ -912,6 +913,13 @@ spec:
       - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
         coverage using a disposable repository.` This is about Orbit's own
         `git_rebase` tests; do not emit a holding finding for those references.
+
+    - **Auto-task definitions.** Writing or changing an auto-task definition,
+      including a named auto-task's prompt or template, is unavailable to the
+      implementation lane: `orbit.auto_task` is disallowed there. Hold such a
+      criterion as an operator handoff even when it names no tool: return a
+      `utility_warnings` object with `holds_promotion: true` that names the
+      criterion and the definition. Never recommend relaxing the disallow list.
     <!-- pilot-feasibility-rules:end -->
 
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
@@ -1020,20 +1028,36 @@ spec:
       operator to record owner sign-off before promotion. Do not claim an agent
       can record sign-off or alter operator or resident `promote_held` guards.
     - **Unmeetable before handoff.** The implementer hands off before the
-      PR exists, merges or runs CI, so a criterion cannot be met when it needs
-      one of these four shapes: (1) post-merge state, such as "integration
+      PR exists, merges or runs CI, so a criterion cannot be met when it has
+      one of these six shapes: (1) post-merge state, such as "integration
       branch CI is green after it lands" or "the next scheduled run passes"; (2)
       required PR checks, such as "required PR checks pass on the repair PR";
       (3) an operator act, such as a sign-off, approval or manual deploy (an
       owner or operator sign-off is the **Owner sign-off** hold above); (4)
       interactive UI QA that the repository guide forbids or the lane has no
       verified browser kit to run, such as "verified with manual QA under
-      repository UI rules" in a repository that bars UI tests. Return one
+      repository UI rules" in a repository that bars UI tests; (5) a command
+      named as a gate that the workspace guide reserves for CI or the pipeline
+      (a full test suite, a workspace-wide lint, a full CI target), or that the
+      worker's sandbox or host cannot run; (6) synthetic load: a criterion
+      asking for stress, or for repeats beside a load generator (for example,
+      "200 runs beside a program that keeps taking and releasing ephemeral
+      ports"). Workers may not load a shared host; rewrite it as a deterministic
+      timing check or a named operator step. Return one
       `utility_warnings` object with `holds_promotion: false` per such
       criterion: name the criterion number, quote the phrase, say which shape
       it is, and give the rewrite: move it to the reviewer or the pipeline, or
       phrase it as the pre-handoff proxy (the guide's pre-handoff guard or
-      checks, the affected tests). Do not report a criterion the
+      checks, the affected tests). For (5), quote the guide's rule with its
+      file (or name the host limit) and rewrite it as the affected tests and
+      the guide's own pre-handoff checks, or, where required checks run it, as
+      "proved by the pull request's required checks". A criterion already in
+      those words is neither (2) nor (5), and (5) is never a
+      `contract_conflicts` entry. (6) is likewise never one, and takes the timing
+      check or operator rewrite. A plain bounded repeat of a test, a paced timing
+      protocol under **Hard timing criteria**, or a deterministic harness is not
+      (6). Do not report as (5) what `required_os`,
+      `required_machine` or **Sandbox deferral** handles, nor a criterion the
       **Post-deploy** route types, manual dashboard QA the **Manual dashboard
       QA** rule treats as feasible, or a criterion that asks the implementer
       for a pre-handoff check only. For a task tagged `ci-failure-sweep`, the
@@ -1056,9 +1080,11 @@ spec:
       permitted edits and authority boundaries. Derive these rules from that
       workspace, never from Orbit-specific ownership assumptions. Selectors
       alone neither forbid a needed companion edit nor grant a reserved edit.
-      Walk direct and transitive `dependencies` and `blocked_by` predecessors,
-      visiting each task once with `orbit.task.show` and inspecting its
-      description, criteria, plan, selectors, status and own predecessors.
+      Walk direct and transitive predecessors, visiting each task once with
+      `orbit.task.show` and inspecting its description, criteria, plan,
+      selectors, status and own predecessors. Read `blocked_by` predecessors
+      through `dependencies`, `resolved_dependencies` or `relations`;
+      `blocked_by` is a relation type, never a `fields` selector.
       A title or a generic dependency edge is not evidence that its scope adds
       the exact missing contract. A completed dependency whose
       contract is still absent from the pinned source does not cover the gap.
@@ -1088,10 +1114,10 @@ spec:
     - **Contract contradiction.** When a criterion names a command, key,
       behaviour or contract that is absent or contrary at the pinned
       revision — the criterion cannot be met as written without weakening
-      it — first check the direct and transitive `dependencies` and
-      `blocked_by` predecessors described above. If an unfinished predecessor
-      explicitly supplies the missing target, let the dependency gate execution
-      and do not report its absence as a conflict or footprint evidence gap.
+      it — first check the direct and transitive predecessors described above.
+      If an unfinished predecessor explicitly supplies the missing target, let
+      the dependency gate execution and do not report its absence as a conflict
+      or footprint evidence gap.
       Otherwise add `{"criterion":N,"evidence":"..."}` to `contract_conflicts`,
       citing the pinned contract (`path:line` at the revision, the checked
       schema, or the governing guide rule) and what the criterion requires
@@ -1150,8 +1176,11 @@ spec:
       `required_tools` is empty.
     - **Friction criteria.** Criteria such as "resolved with the merge sha" are
       owner-side landing obligations. Do not flag them as infeasible or ask the
-      implementer for a future merge SHA. Check only that the friction is named
-      in the description, criteria or a workspace-local `resolves` relation.
+      implementer for a future merge SHA. Landing resolves only the frictions a
+      workspace-local `resolves` relation links; naming one in the description
+      or criteria resolves nothing. Check only that the relation is there, and
+      when it is missing return a `utility_warnings` object with
+      `holds_promotion: false` naming the friction.
     - **Native OS.** When a criterion needs execution or evidence on a specific
       native OS (a real macOS launch or sandbox-exec result, a Linux Bubblewrap
       result, a native Windows integration check, a Linux-only semantic
@@ -1181,33 +1210,23 @@ spec:
       criterion. Requirements on several OSes add no tag, since several `os:`
       tags admit any one of them; recommend separate host-scoped validation
       tasks instead.
-    - **Repository-required validation.** Acceptance criteria are not the
-      only source of a host requirement. Read the task's tags together with
-      the workspace guide (`AGENTS.md`/`CLAUDE.md` and any runbook it links
-      for that validation): when a tag the task carries (or a path the plan
-      will change) triggers a repository-required validation, and that guide
-      states only one OS can produce a complete run of it, add
-      `{"criterion":N,"os":"macos|linux|windows","evidence":"..."}` to
-      `required_os` for the criterion that requires the repository's
-      documented checks or validation to pass (the first criterion when none
-      names the checks). The evidence must name the required check, the
-      triggering tag, and cite both lines in one guide file as
-      `AGENTS.md:<line>` or `CLAUDE.md:<line>` in the pinned source: the line
-      that ties the tag to the check and the line that states only that OS can
-      produce it. Do this only when no permitted route lets a leaf on another
-      OS hand off the complete evidence: a criterion, plan or workspace rule
-      that explicitly routes this check to owner/external evidence fulfilled
-      after handoff (the leaf records it `not_run` and the review or owner run
-      supplies the result) is such a route, so leave `required_os` empty then
-      and record the route in `assessment_rationale`. Apply admits this
-      citation only for CodeQL on Linux: the evidence and tag line name CodeQL
-      and `os` is `linux`; otherwise leave `required_os` empty. The candidate
-      and its complete evidence for the check are still required either way; a
-      failed, skipped or incomplete run is never passing evidence. A platform
-      mention, cross-compilation target, mocked platform check or
-      negative-platform criterion triggers none of this: it names no
-      repository-required validation, so it stays portable under the Native OS
-      rule above.
+    - **Repository-required validation.** Add
+      `{"criterion":N,"os":"linux","evidence":"..."}` to `required_os` only
+      when a tag the task carries triggers a required CodeQL run that only
+      Linux can produce. Apply refuses a citation that does not meet this; a
+      path change alone never qualifies. Read the workspace guide
+      (`AGENTS.md`/`CLAUDE.md` and any runbook it links for that validation).
+      `criterion` is the one requiring the repository's documented checks or
+      validation to pass (the first when none names them). The evidence names
+      CodeQL, the triggering tag, and cites, from one pinned guide file as
+      `AGENTS.md:<line>` or `CLAUDE.md:<line>`, a line naming CodeQL with a
+      tag the task carries (backticked after `tagged`) and a line saying
+      `only Linux` can produce the run. Leave `required_os` empty when a
+      criterion, plan or workspace rule explicitly routes the check to owner
+      or external evidence after handoff (the leaf records it `not_run`), and
+      record that route in `assessment_rationale`. The check stays required
+      either way, with its candidate and complete evidence; a failed, skipped
+      or incomplete run is never passing evidence.
     - **Sandbox deferral.** A criterion may forbid sandbox deferral, or say a
       skip is not evidence, for a test that runs only under nested Seatbelt or
       Bubblewrap. When the test is in a required validation gate, report in
@@ -1264,7 +1283,8 @@ spec:
       a footprint lookup the task directs failed, such as a predecessor ledger,
       artifact or related task that is missing or unreadable under your read
       authority. Name the unread source in `evidence_gaps`, and return a
-      `utility_warnings` object with `holds_promotion: true` naming it. The task
+      `utility_warnings` object with `holds_promotion: true` and
+      `hold: "footprint_unresolved"` naming it. The task
       stays held on that finding whatever its tier or selectors. Return
       `selectors` with the selectors of the identifiable repair that were
       verified at `source_revision`. Do not put the unverified oldest batch, or
@@ -1350,17 +1370,14 @@ spec:
       implementation choices do not hold: approach, file split, naming and
       test placement. Do not treat this as the ambiguity exemption below.
 
-    Set `holds_promotion: true` only for a hard blocker, one that makes correct
-    delivery as written impossible: criteria that contradict each other; criteria the lane cannot satisfy or validate on
-    its own host (every finding from Tool feasibility, Sandbox deferral, Owner
-    machine and the Native OS tag conflict); authority or tools the lane cannot
-    obtain; an explicit comment-led duplicate reference whose current scope,
-    criteria or status cannot be verified; a required contract absent from the
-    base, uncovered by a dependency and outside this task's permitted scope to
-    add; a lock footprint the task directs that you could not establish
-    (Assessment); an undecided consequential decision named above; or a target
-    that does not exist. Set it to false, or omit
-    the finding, for:
+    Set `holds_promotion: true` wherever a rule above says to hold, and for any
+    other hard blocker, one that makes correct delivery as written impossible:
+    criteria that contradict each other; criteria the lane cannot satisfy or
+    validate on its own host (every finding from Tool feasibility, Sandbox
+    deferral, Owner machine and the Native OS tag conflict); authority or tools
+    the lane cannot obtain; or a target that does not exist. **Unmeetable before
+    handoff** findings are the exception: they stay `false`. Set it to false, or
+    omit the finding, for:
 
     - an empty or missing plan (the implementer fills plans; they are not a
       filing or promotion requirement);
@@ -1515,10 +1532,11 @@ spec:
       the work succeeded, preserve the same `result` and omit the `error` field.
       Success envelope example: `{"schemaVersion":1,"status":"success","result":{}}`.
       If the `error` reports a real failure, return `"status":"failed"` with that error.
-    - `rejection` is `missing_envelope`: it ended your turn in prose with no
-      envelope, so nothing in it counts yet. Return one new envelope holding the
-      complete result this activity asks for, checked against what you can still
-      inspect; if you cannot stand behind it, `"status":"failed"` saying why.
+    - `rejection` is `missing_envelope`: your turn ended in prose or a
+      malformed reply with no valid envelope, so nothing counts yet. Return one
+      complete valid envelope with the required result, checked against what you
+      can inspect; if you cannot stand behind it, `"status":"failed"` saying
+      why.
     - `rejection` is `structured_output_retry_exhausted`: the provider exhausted
       its JSON formatting retries and no response was accepted. `rejected_reply`
       carries only the terminal diagnostic, not an answer to copy. Inspect what
@@ -1531,6 +1549,7 @@ spec:
     - orbit.decision.submit
     - orbit.drain.claim.bind
     - orbit.drain.claim.effort
+    - orbit.drain.claim.observe
     - orbit.drain.claim.settle
     - orbit.experiment.abandon
     - orbit.experiment.assign
@@ -1605,8 +1624,9 @@ spec:
   on_denial: terminate
   wall_clock_timeout_seconds: 1800
   # A reply saying `success` while carrying `error`, or a clean turn ending in
-  # prose with no envelope, gets one correction, and only while 30 seconds of
-  # the budget remain.
+  # prose or a malformed reply with no valid envelope (when stdout is not
+  # truncated), gets one correction, and only while 30 seconds of the budget
+  # remain.
   response_correction:
     max_rounds: 1
     min_remaining_seconds: 30

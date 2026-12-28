@@ -61,9 +61,16 @@ pub fn derive_cost_usd(
     )
 }
 
+/// Whether the recorded provider reports cache-exclusive input for every
+/// model, so its counting rule does not depend on a price row.
+fn provider_reports_exclusive_input(provider: Option<&str>) -> bool {
+    matches!(provider, Some("antigravity" | "claude"))
+}
+
 /// Derive cost using the provider's input reporting convention when known.
-/// Antigravity reports cache-exclusive input independently of the model's
-/// API-equivalent price row; other providers retain the row's convention.
+/// Antigravity and Claude report cache-exclusive input independently of the
+/// model's API-equivalent price row; other providers retain the row's
+/// convention.
 pub fn derive_provider_cost_usd(
     provider: Option<&str>,
     model: &str,
@@ -71,7 +78,7 @@ pub fn derive_provider_cost_usd(
     usage: &TokenUsage,
     long_prompt_requests: Option<&[TokenUsage]>,
 ) -> Option<f64> {
-    if provider != Some("antigravity") {
+    if !provider_reports_exclusive_input(provider) {
         return derive_cost_usd(model, at, usage, long_prompt_requests);
     }
     static EXCLUSIVE_PRICES: OnceLock<Vec<PriceRow>> = OnceLock::new();
@@ -115,7 +122,7 @@ pub fn normalize_provider_token_usage(
     at: DateTime<Utc>,
     usage: &TokenUsage,
 ) -> Option<TokenUsage> {
-    if provider == Some("antigravity") {
+    if provider_reports_exclusive_input(provider) {
         Some(usage.clone())
     } else {
         normalize_token_usage(model, at, usage)

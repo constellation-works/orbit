@@ -156,6 +156,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Classify the change
         id: scope
@@ -188,6 +189,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           # The removed-dashboard-label and removed-code-identifier guards compare against the event base.
           fetch-depth: 0
+          persist-credentials: false
 
       # Orchestration follows the workflow revision; candidate checks stay at the PR head.
       - &workflow-ci
@@ -204,6 +206,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/ci-bubblewrap-coverage.py
+            /scripts/ci/ci-download-artifact.py
             /scripts/ci/ci-download-verified.sh
             /scripts/ci/ci-repack-nextest.py
             /scripts/ci/ci-probe-bubblewrap.sh
@@ -229,6 +232,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/ci-bubblewrap-coverage.py
+            /scripts/ci/ci-download-artifact.py
             /scripts/ci/ci-download-verified.sh
             /scripts/ci/ci-repack-nextest.py
             /scripts/ci/ci-probe-bubblewrap.sh
@@ -362,6 +366,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -629,6 +634,7 @@ jobs:
           # Pull request self-test selection diffs against the base. The body
           # history check uses saved fixtures for revisions missing in a shallow clone.
           fetch-depth: 0
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -658,11 +664,10 @@ jobs:
 
       # The live enabled-cache namespace regression in the guardrails
       # (ORBIT_COMPILER_CACHE_REQUIRE_NS) needs a real sccache, installed and
-      # verified by the existing pinned installer. With it installed, the
-      # wrapper is enabled for this job's compiles too, each through a fresh
-      # runner-local cache: nothing is restored or saved across runs. An
-      # install failure turns the wrapper off and the regression reports
-      # itself not applicable.
+      # verified by the existing pinned installer. This job's own compiles run
+      # outside a worker sandbox, so they stay on ordinary rustc. An install
+      # failure turns the wrapper off and the regression reports itself not
+      # applicable.
       - name: Install sccache for the compiler-cache namespace regression
         id: compiler-setup
         run: |
@@ -671,7 +676,7 @@ jobs:
           mkdir -p .orbit/tmp
           install_log=$(mktemp .orbit/tmp/compiler-install.XXXXXX)
           export TMPDIR="$PWD/.orbit/tmp"
-          cache_bin="$HOME/.orbit/cache/bin/sccache"
+          cache_bin="${CARGO_HOME:-$HOME/.cargo}/bin/sccache"
           ready=false
           if timeout 60s $(test -f scripts/build/compiler-cache.sh && echo scripts/build/compiler-cache.sh || echo scripts/compiler-cache.sh) setup --install >"$install_log" 2>&1 \
             && timeout 10s "$cache_bin" --version >>"$install_log" 2>&1; then
@@ -834,6 +839,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           # Use the same base and complete history as the core guardrails job.
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
         with:
@@ -906,6 +912,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -1191,6 +1198,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      # Lets the archive download's retry list and fetch this run's artifacts.
+      actions: read
     env:
       SHARD: "1"
       PARTITION: "1"
@@ -1243,6 +1252,7 @@ jobs:
           # triggered it, not whatever the branch points to once it starts.
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - *workflow-ci
       - *workflow-ci-clean
@@ -1250,22 +1260,30 @@ jobs:
       - *workflow-ci-final-clean
 
       # Attempt 1 downloads all four archive parts concurrently through one
-      # `actions/download-artifact` pattern invocation (median 5.6 s across 285
-      # hosted transfers vs 19-32 s when four sequential steps run on every
-      # shard), verifying every part's digest (`digest-mismatch: error`) inside
-      # this run only (no `run-id`, token or artifact-id input). If attempt 1
-      # fails or times out, retries fall back to one step per part (attempts 2
-      # and 3, 4 min each, own directory per attempt) so a transient stall on
-      # different parts across attempts never discards verified parts
-      # (ORB-35607). Run 48971492765: nextest-archive-1 (195191806 bytes) hit a
-      # two-minute bound on all three attempts; four minutes admits about 0.8 MB/s.
-      # Every attempt writes to its own directory, and "Gather
-      # verified nextest archive parts" reads a directory only when its step's
-      # outcome is `success`. The step names keep the `Download nextest archive
-      # part *` prefix matched by workflow.ci_infrastructure_retry.handoff_steps.
+      # `actions/download-artifact` pattern invocation (median 5.6 s, maximum
+      # 50.7 s across 285 hosted transfers), verifying every part's digest
+      # (`digest-mismatch: error`) inside this run only (no `run-id`, token or
+      # artifact-id input). The action cannot see a stalled connection, so its
+      # two-minute step limit is the only thing that ends one.
+      #
+      # If attempt 1 fails, the retry fetches the parts in order with
+      # ci-download-artifact.py. It drops a connection that is silent for 30 s,
+      # resumes the part at the byte it reached and checks the digest GitHub
+      # recorded at upload. A slow part that keeps moving is not dropped. It
+      # reads this run's artifacts through the API, hence `actions: read`.
+      #
+      # Bound for all tries of one part: 2 min in attempt 1 plus a 4 min budget
+      # in the retry, 6 min. All four parts: 2 min plus the retry step's 17 min
+      # limit (4 x 4 min and a margin), 19 min. Four minutes admits a part at
+      # about 0.9 MB/s.
+      #
+      # Each attempt has its own directory, and "Gather verified nextest
+      # archive parts" reads one only when its step's outcome is `success`. The
+      # step names keep the `Download nextest archive part *` prefix matched by
+      # workflow.ci_infrastructure_retry.handoff_steps.
       - name: Download nextest archive part 1-4
         id: nextest-archive-download
-        timeout-minutes: 4
+        timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1274,115 +1292,30 @@ jobs:
           digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-parts/all-attempt-1
 
-      - name: Download nextest archive part 1 attempt 2
-        id: nextest-part-1-attempt-2
+      - name: Download nextest archive part 1-4 attempt 2
+        id: nextest-archive-retry
         if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-1
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-2
+        timeout-minutes: 17
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/nextest-archive-parts/all-attempt-2"
+          mkdir -p "$directory"
+          for ((part = 1; part <= NEXTEST_ARCHIVE_PARTS; part++)); do
+            python3 .orbit/tmp/workflow-ci/scripts/ci/ci-download-artifact.py "nextest-archive-$part" "nextest-transfer.tar.zst.$part" "$directory" --budget-seconds 240 --stall-seconds 30
+          done
+          echo "download-path=$directory" >>"$GITHUB_OUTPUT"
 
-      - name: Download nextest archive part 1 attempt 3
-        id: nextest-part-1-attempt-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-1-attempt-2.outcome == 'failure' }}
-        timeout-minutes: 4
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-1
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/1-attempt-3
-
-      - name: Download nextest archive part 2 attempt 2
-        id: nextest-part-2-attempt-2
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-2
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-2
-
-      - name: Download nextest archive part 2 attempt 3
-        id: nextest-part-2-attempt-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-2-attempt-2.outcome == 'failure' }}
-        timeout-minutes: 4
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-2
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/2-attempt-3
-
-      - name: Download nextest archive part 3 attempt 2
-        id: nextest-part-3-attempt-2
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-3
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-2
-
-      - name: Download nextest archive part 3 attempt 3
-        id: nextest-part-3-attempt-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-3-attempt-2.outcome == 'failure' }}
-        timeout-minutes: 4
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-3
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/3-attempt-3
-
-      - name: Download nextest archive part 4 attempt 2
-        id: nextest-part-4-attempt-2
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 4
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-4
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-2
-
-      - name: Download nextest archive part 4 attempt 3
-        id: nextest-part-4-attempt-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-part-4-attempt-2.outcome == 'failure' }}
-        timeout-minutes: 4
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nextest-archive-4
-          digest-mismatch: error
-          path: ${{ runner.temp }}/nextest-archive-parts/4-attempt-3
-
-      # Collect each part from the attempt that verified it into one directory
-      # for extraction. A part with no successful attempt stops the job here (the
-      # last attempt of each part already failed it), so nothing extracts or runs
-      # on a partial archive. A part is moved, not copied: a directory holds it
-      # once, and a leftover from a failed attempt stays unread.
+      # Move the parts from the attempt that verified all of them into one
+      # directory for extraction. A failed retry has already stopped the job, so
+      # nothing extracts or runs on a partial archive. A part is moved, not
+      # copied: a directory holds it once, and a leftover from a failed attempt
+      # stays unread.
       - name: Gather verified nextest archive parts
         env:
-          NEXTEST_PART_1_DIR: >-
-            ${{ steps.nextest-part-1-attempt-3.outcome == 'success' && steps.nextest-part-1-attempt-3.outputs.download-path
-                || steps.nextest-part-1-attempt-2.outcome == 'success' && steps.nextest-part-1-attempt-2.outputs.download-path
-                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
-                || '' }}
-          NEXTEST_PART_2_DIR: >-
-            ${{ steps.nextest-part-2-attempt-3.outcome == 'success' && steps.nextest-part-2-attempt-3.outputs.download-path
-                || steps.nextest-part-2-attempt-2.outcome == 'success' && steps.nextest-part-2-attempt-2.outputs.download-path
-                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
-                || '' }}
-          NEXTEST_PART_3_DIR: >-
-            ${{ steps.nextest-part-3-attempt-3.outcome == 'success' && steps.nextest-part-3-attempt-3.outputs.download-path
-                || steps.nextest-part-3-attempt-2.outcome == 'success' && steps.nextest-part-3-attempt-2.outputs.download-path
-                || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
-                || '' }}
-          NEXTEST_PART_4_DIR: >-
-            ${{ steps.nextest-part-4-attempt-3.outcome == 'success' && steps.nextest-part-4-attempt-3.outputs.download-path
-                || steps.nextest-part-4-attempt-2.outcome == 'success' && steps.nextest-part-4-attempt-2.outputs.download-path
+          NEXTEST_PARTS_DIR: >-
+            ${{ steps.nextest-archive-retry.outcome == 'success' && steps.nextest-archive-retry.outputs.download-path
                 || steps.nextest-archive-download.outcome == 'success' && steps.nextest-archive-download.outputs.download-path
                 || '' }}
         run: |
@@ -1390,14 +1323,12 @@ jobs:
           dest="$RUNNER_TEMP/nextest-archive"
           mkdir "$dest"
           for ((part = 1; part <= NEXTEST_ARCHIVE_PARTS; part++)); do
-            variable="NEXTEST_PART_${part}_DIR"
-            directory="${!variable:-}"
             file="nextest-transfer.tar.zst.$part"
-            if [[ -z "$directory" || ! -f "$directory/$file" ]]; then
+            if [[ -z "$NEXTEST_PARTS_DIR" || ! -f "$NEXTEST_PARTS_DIR/$file" ]]; then
               echo "nextest archive part $part has no verified download" >&2
               exit 1
             fi
-            mv "$directory/$file" "$dest/$file"
+            mv "$NEXTEST_PARTS_DIR/$file" "$dest/$file"
           done
           ls -l "$dest"
 
@@ -1693,9 +1624,9 @@ jobs:
           fi
 
       # The two native plugin-build tests return early with a `DEFERRED:`
-      # notice only for a nested namespace refusal reported by the failed
-      # Bubblewrap capability probe while the capability is optional. Any
-      # other unavailable prerequisite fails the test, as does every
+      # notice only for a nested namespace refusal or a host root refusal
+      # reported by the Bubblewrap capability probe while the capability is
+      # optional. Any other unavailable prerequisite fails the test, as does every
       # unavailable probe with the capability required. Run them once, in
       # the first shard, with the capability required: a runner that cannot
       # apply it fails this step instead of reporting the install-time build
@@ -1861,6 +1792,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "2"
       PARTITION: "3"
@@ -1874,6 +1806,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "3"
       PARTITION: "4"
@@ -1891,6 +1824,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "extra"
       PARTITION: "5"
@@ -1906,6 +1840,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-2"
       PARTITION: "2"
@@ -1924,6 +1859,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-6"
       PARTITION: "6"
@@ -1943,6 +1879,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-7"
       PARTITION: "7"
@@ -1956,6 +1893,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-8"
       PARTITION: "8"
@@ -1969,6 +1907,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-9"
       PARTITION: "9"
@@ -1982,6 +1921,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-10"
       PARTITION: "10"
@@ -1995,6 +1935,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-11"
       PARTITION: "11"
@@ -2008,6 +1949,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-12"
       PARTITION: "12"
@@ -2023,6 +1965,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     env:
       SHARD: "partition-13"
       PARTITION: "13"

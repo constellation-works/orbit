@@ -2,7 +2,14 @@
 //! §3.1 card, operator-only run, refusals that run nothing, and degraded-host
 //! coverage when a registered remote host does not answer.
 
+use chrono::Utc;
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::Run;
+use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workspace::WorkspaceCheckout;
 use serde_json::{Value, json};
 use std::fs;
 #[cfg(unix)]
@@ -215,6 +222,151 @@ fn attention_lists_write_items_shows_card_and_runs_once_as_operator() {
     );
 }
 
+/// A backlog task held by `no-drain` alone for long enough to be a
+/// `held_ready` item; the later `ready_hours_ago`, the higher it ranks.
+fn add_held_task(runtime: &Run, title: &str, ready_hours_ago: i64) -> String {
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: "Attention held task HTTP fixture".into(),
+            status: Some(TaskStatus::Backlog),
+            tags: vec!["no-drain".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let mut entered = TaskHistoryEntry::new(
+        Utc::now() - chrono::Duration::hours(ready_hours_ago),
+        "system",
+        "status_changed",
+    );
+    entered.to_status = Some(TaskStatus::Backlog);
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![entered],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    id
+}
+
+fn operator_server(fixture: &Fixture) -> Server {
+    let blank = std::ffi::OsStr::new("");
+    fixture.server_with_envs(
+        true,
+        &[("ORBIT_AGENT_NAME", blank), ("ORBIT_AGENT_MODEL", blank)],
+    )
+}
+
+/// The card of `item_id`'s `held_ready` step, then its run with `values`.
+fn press_held(operator: &Server, item_id: &str, also: Option<usize>, values: Value) -> Value {
+    let also_query = also.map_or_else(String::new, |index| format!("&also={index}"));
+    let card = json_ok(operator.get(&format!(
+        "/api/attention/items/{item_id}/next{WS}&kind=held_ready{also_query}"
+    )));
+    json_ok(operator.send(
+        "POST",
+        &format!("/api/attention/items/{item_id}/next/run{WS}"),
+        json!({
+            "kind": "held_ready",
+            "also": also,
+            "tool": card["tool"],
+            "input": card["input"],
+            "values": values,
+        }),
+    ))
+}
+
+#[test]
+fn attention_records_a_hold_from_the_held_task_card() {
+    isolated(
+        "attention::attention_records_a_hold_from_the_held_task_card",
+        || {
+            let fixture = Fixture::new();
+            let id = add_held_task(&fixture.runtime, "Held by tag only", 3);
+            let operator = operator_server(&fixture);
+
+            let envelope = json_ok(operator.get(&format!("/api/attention{WS}&kind=held_ready")));
+            let item = &envelope["items"][0];
+            assert_eq!(item["refs"]["task_id"], id, "{envelope}");
+            let also = item["next"]["also"].as_array().unwrap();
+            let record = also
+                .iter()
+                .position(|step| step["needs"].is_array())
+                .unwrap_or_else(|| panic!("no record-hold step: {item}"));
+            let needs = &also[record]["needs"];
+            let values = json!({
+                needs[0].as_str().unwrap(): "waiting for the vendor",
+                needs[1].as_str().unwrap(): "the vendor ships",
+            });
+
+            press_held(
+                &operator,
+                item["id"].as_str().unwrap(),
+                Some(record),
+                values,
+            );
+
+            let task = json_ok(operator.get(&format!("/api/tasks/{id}{WS}")));
+            assert_eq!(task["hold"]["reason"], "waiting for the vendor", "{task}");
+            assert_eq!(task["hold"]["until"], "the vendor ships", "{task}");
+            assert!(
+                task["tags"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("no-drain")),
+                "{task}"
+            );
+        },
+    );
+}
+
+#[test]
+fn attention_runs_a_step_of_an_item_beyond_the_workspace_cap() {
+    isolated(
+        "attention::attention_runs_a_step_of_an_item_beyond_the_workspace_cap",
+        || {
+            let fixture = Fixture::new();
+            // The item that became ready last ranks last of its severity.
+            let shown = add_held_task(&fixture.runtime, "Shown, then displaced", 3);
+            let operator = operator_server(&fixture);
+            let list = format!("/api/attention{WS}&kind=held_ready");
+            let item_id = json_ok(operator.get(&list))["items"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            for index in 0..200 {
+                add_held_task(&fixture.runtime, &format!("Higher ranked {index}"), 4);
+            }
+            let envelope = json_ok(operator.get(&list));
+            assert!(
+                !envelope["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == item_id.as_str()),
+                "the fixture must displace the shown item: {envelope}"
+            );
+
+            // The displaced item's card and run still reach it: release it.
+            press_held(&operator, &item_id, None, json!({}));
+            let task = json_ok(operator.get(&format!("/api/tasks/{shown}{WS}")));
+            assert!(
+                !task["tags"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("no-drain")),
+                "{task}"
+            );
+        },
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn attention_reports_unreachable_registered_host_as_degraded_not_empty() {
@@ -266,6 +418,102 @@ fn attention_reports_unreachable_registered_host_as_degraded_not_empty() {
                 }),
                 "expected hm_downhost000001 non-reachable in hosts: {envelope}"
             );
+        },
+    );
+}
+
+/// Register another workspace whose task partition is not its id, as for a
+/// checkout bound before `workspace init` supplied one.
+fn add_partitioned_workspace(fixture: &Fixture, name: &str) -> Run {
+    let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
+    let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
+    let mut workspace = registry.workspaces[0].clone();
+    workspace.id = format!("ws_http_{name}");
+    workspace.name = name.into();
+    let repo = fixture.path(name);
+    let work = repo.join(".orbit");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(
+        work.join("config.yaml"),
+        format!("schema_version: 1\nworkspace_id: ws_{name}_partition\n"),
+    )
+    .unwrap();
+    let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo, work);
+    registry.workspaces.push(workspace.clone());
+    registry.checkouts.push(checkout.clone());
+    orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
+    orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
+        .and_then(orbit_core::composition::Opening::into_run)
+        .unwrap()
+}
+
+fn add_task(runtime: &Run, title: &str, dependencies: Vec<String>) -> String {
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            description: "Attention cause HTTP fixture".into(),
+            status: Some(TaskStatus::Backlog),
+            dependencies,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+}
+
+/// A task stopped on `dependency`, its recovery escalated so it is an item.
+fn add_stopped_task(runtime: &Run, dependency: &str) {
+    let id = add_task(runtime, "Use the schema", vec![dependency.to_string()]);
+    for status in [TaskStatus::InProgress, TaskStatus::Blocked] {
+        let update = TaskUpdateParams {
+            status: Some(status),
+            ..Default::default()
+        };
+        task::update_task_with_identity(runtime, &id, update, Some("codex".into()), None).unwrap();
+    }
+    let escalated = TaskHistoryEntry::new(Utc::now(), "system", "final_recovery_escalated");
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![escalated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it() {
+    isolated(
+        "attention::attention_cause_names_a_task_of_another_workspace_by_the_id_that_reads_it",
+        || {
+            let fixture = Fixture::new();
+            let owner = add_partitioned_workspace(&fixture, "awaited");
+            let awaited = add_task(&owner, "Ship the schema", Vec::new());
+            // One waits in the serving workspace, one in a sibling of it.
+            add_stopped_task(&fixture.runtime, &awaited);
+            add_stopped_task(&add_partitioned_workspace(&fixture, "waiting"), &awaited);
+            let server = fixture.server(true);
+
+            let envelope = json_ok(server.get("/api/attention?workspace=all&kind=blocked"));
+            let items = envelope["items"].as_array().unwrap();
+            assert_eq!(items.len(), 2, "{envelope}");
+            for item in items {
+                assert_eq!(
+                    item["cause"]["dependencies"],
+                    json!([{
+                        "task_id": awaited,
+                        "title": "Ship the schema",
+                        "workspace_id": "ws_http_awaited",
+                    }]),
+                    "{envelope}"
+                );
+            }
+            let page =
+                json_ok(server.get(&format!("/api/tasks/{awaited}?workspace=ws_http_awaited")));
+            assert_eq!(page["title"], "Ship the schema", "{page}");
         },
     );
 }

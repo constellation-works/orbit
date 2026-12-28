@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::physical::physical_with_missing_tail;
 #[cfg(target_os = "linux")]
 use orbit_types::policy::WorkspaceWriteScope;
 use std::fs::{File, OpenOptions};
@@ -238,4 +239,47 @@ pub(super) fn push_mount(args: &mut Vec<String>, option: &str, path: &Path) {
     args.push(option.to_string());
     args.push(rendered.clone());
     args.push(rendered);
+}
+
+/// Binds of a path onto itself already in `args`, in application order, by
+/// physical path.
+pub(super) fn identity_mounts(args: &[String]) -> Vec<(&'static str, PathBuf)> {
+    args.windows(3)
+        .filter(|args| args[1] == args[2] && (args[1] != "/" || args[0] == "--bind"))
+        .filter_map(|args| {
+            let option = match args[0].as_str() {
+                "--bind" => "--bind",
+                "--ro-bind" => "--ro-bind",
+                _ => return None,
+            };
+            Some((option, physical_with_missing_tail(Path::new(&args[1]))))
+        })
+        .collect()
+}
+
+/// Bind each writable directory above `denied` onto itself, parent first,
+/// unless it is already the exact target of the last bind that covers it.
+///
+/// A directory that is a mount point cannot be renamed aside, which keeps
+/// `denied` at the path its rule names. A bind covers whatever was mounted
+/// below it, so this runs just before the deny, after every mount that could
+/// cover these directories.
+pub(super) fn anchor_deny_parents(
+    args: &mut Vec<String>,
+    mounts: &mut Vec<(&'static str, PathBuf)>,
+    denied: &Path,
+) {
+    let mut ancestors: Vec<&Path> = denied.ancestors().skip(1).collect();
+    ancestors.reverse();
+    for anchor in ancestors {
+        let covering = mounts
+            .iter()
+            .rev()
+            .find(|(_, target)| anchor.starts_with(target));
+        if !matches!(covering, Some(("--bind", target)) if target != anchor) {
+            continue;
+        }
+        push_mount(args, "--bind", anchor);
+        mounts.push(("--bind", anchor.to_path_buf()));
+    }
 }

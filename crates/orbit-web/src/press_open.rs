@@ -15,14 +15,10 @@ use crate::press_binding::{self, PressKey};
 #[command(about = "Enrol a browser to write on this host's dashboard")]
 pub struct OpenArgs {
     /// Print the ticket URL instead of opening a browser
-    ///
-    /// The URL enrols the first browser that opens it, within five minutes.
     #[arg(long)]
     pub no_open: bool,
 
     /// Write the URL for a trusted host name instead of this host's loopback
-    ///
-    /// The name must be listed in machine.web.trusted_hosts.
     #[arg(long, value_name = "NAME", conflicts_with_all = ["port", "bind"])]
     pub host: Option<String>,
 
@@ -31,14 +27,10 @@ pub struct OpenArgs {
     pub port: u16,
 
     /// Loopback IP the dashboard listens on: 127.0.0.1 or ::1
-    ///
-    /// Use the same IP as the `--host` of `orbit web serve`.
     #[arg(long, value_name = "IP", default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
     pub bind: IpAddr,
 
     /// Replace this host's press key first
-    ///
-    /// Every browser enrolled on this host must enrol again.
     #[arg(long)]
     pub reset: bool,
 }

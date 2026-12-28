@@ -124,9 +124,12 @@ fn accepted_task_page(
 /// coverage the supplement reads the substring index over the raw
 /// chunk text (trigram, or a chunk scan for short or non-ASCII
 /// needles); only tasks without that coverage (not yet indexed, or
-/// indexed before it was recorded) still go through the bundle matcher,
-/// so a fully covered store performs no bundle-document reads and one
-/// index freshness pass for the whole search. Coverage is a freshness
+/// indexed before it was recorded) still go through the bundle matcher.
+/// So do those whose chunks cannot answer a query containing
+/// whitespace, which may cross a chunk boundary
+/// (`split_field_task_ids`). Otherwise a fully covered store performs no
+/// bundle-document reads. Either way the whole search makes one index
+/// freshness pass. Coverage is a freshness
 /// claim as well as a field-shape claim: every task write that can
 /// change searchable text — ordinary updates and committed claim
 /// mutations alike (see `mutate_execution_claim_outcome`) — replaces
@@ -218,8 +221,15 @@ fn lexical_task_candidates(
     if candidates.len() < candidate_limit {
         match (lexical, selectable_order.as_ref()) {
             (Some(index), Some(order)) => {
-                let covered = index.sidecar_indexed_task_ids()?;
+                let mut covered = index.sidecar_indexed_task_ids()?;
                 let substring = index.substring_task_ids(query)?;
+                // A match across two chunks of one field is in neither, so
+                // the bundle matcher settles those tasks.
+                for id in index.split_field_task_ids(query)? {
+                    if !substring.contains(&id) {
+                        covered.remove(&id);
+                    }
+                }
                 // Bundle-matcher matches for the tasks the substring
                 // index cannot vouch for, collected first (capped at
                 // the remaining budget, which bounds how many of them

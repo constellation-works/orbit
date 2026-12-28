@@ -5,6 +5,7 @@ use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 use crate::Core;
+use crate::runtime::authorization::resolved_caller;
 
 /// An authenticated server session and the grants it holds.
 ///
@@ -66,10 +67,7 @@ impl Caller {
         match self {
             Self::Session(session) => session.capabilities(),
             Self::CommandLine | Self::Tool => {
-                CallerCapabilities::resolve(&CallerEnvelope::from_process_env(
-                    core.base().env(),
-                    &ToolSessionContext::default(),
-                ))
+                resolved_caller(core.base().env(), &ToolSessionContext::default())
             }
         }
     }

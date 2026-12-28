@@ -49,8 +49,13 @@ pub const COMPLETE_PR_STEP_ID: &str = "complete_pr";
 /// Shipped `complete_reviewed_pr` step id. Run records persist this string.
 pub const COMPLETE_REVIEWED_PR_STEP_ID: &str = "complete_reviewed_pr";
 
-/// Shipped `worktree_setup` step id. Run records persist this string.
-pub const WORKTREE_SETUP_STEP_ID: &str = "worktree_setup";
+/// Step id the shipped delivery jobs give their worktree setup. Run records
+/// persist this string.
+pub const WORKTREE_STEP_ID: &str = "worktree";
+
+/// Deterministic action that sets up a delivery worktree. It is not a step
+/// id: the shipped jobs run it as step [`WORKTREE_STEP_ID`].
+pub const WORKTREE_SETUP_ACTION: &str = "worktree_setup";
 
 /// Shipped `agent_implement` activity. Run records persist this string.
 pub const AGENT_IMPLEMENT_ACTIVITY: &str = "agent_implement";

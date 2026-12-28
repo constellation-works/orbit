@@ -14,7 +14,7 @@
 use serde_json::Value;
 use std::fmt::Write as _;
 
-use super::support::text;
+use super::support::{safe_json, safe_str, text};
 
 /// Whether any option of `request` carries an act.
 pub(super) fn has_acts(request: &Value) -> bool {
@@ -42,7 +42,12 @@ pub(super) fn calls_section(out: &mut String, request: &Value) {
             call_lines(out, act);
             let approval = &act["card"]["approval"];
             if let Some(who) = approval["approval"].as_str() {
-                let _ = write!(out, "\n    approval: {who} — {}", text(&approval["reason"]));
+                let _ = write!(
+                    out,
+                    "\n    approval: {} — {}",
+                    safe_str(who),
+                    text(&approval["reason"])
+                );
             }
         }
     }
@@ -60,11 +65,12 @@ pub(super) fn council_section(out: &mut String, request: &Value) {
         return;
     }
     let panel = &council["panel"];
-    let members: Vec<&str> = council["members"]
+    let members: Vec<_> = council["members"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|member| member["member"].as_str())
+        .map(safe_str)
         .collect();
     let cast = panel["votes_cast"]
         .as_u64()
@@ -98,12 +104,12 @@ pub(super) fn council_section(out: &mut String, request: &Value) {
     );
     let _ = write!(out, "\n  ballots cast: {cast} of {}", members.len());
     if let Some(reason) = council["to_operator"].as_str() {
-        let _ = write!(out, "\n  handed to the operator: {reason}");
+        let _ = write!(out, "\n  handed to the operator: {}", safe_str(reason));
     }
     if let Some(tally) = panel["tally"].as_object() {
         let counts: Vec<String> = tally
             .iter()
-            .map(|(verdict, count)| format!("{verdict} {count}"))
+            .map(|(verdict, count)| format!("{} {}", safe_str(verdict), safe_json(count)))
             .collect();
         let _ = write!(
             out,
@@ -131,13 +137,14 @@ pub(super) fn raiser_section(out: &mut String, request: &Value) {
         .unwrap_or("an unnamed raiser");
     let _ = write!(
         out,
-        "\n\nThe raiser's words (raised by {raiser}). Orbit did not write or check these:"
+        "\n\nThe raiser's words (raised by {}). Orbit did not write or check these:",
+        safe_str(raiser)
     );
     if let Some(question) = request["summary"].as_str() {
-        let _ = write!(out, "\n  question: {question}");
+        let _ = write!(out, "\n  question: {}", safe_str(question));
     }
     if let Some(topic) = request["topic"].as_str() {
-        let _ = write!(out, "\n  topic: {topic}");
+        let _ = write!(out, "\n  topic: {}", safe_str(topic));
     }
     for (index, answer) in options(request).enumerate() {
         let _ = write!(
@@ -173,16 +180,16 @@ pub(super) fn rows_section(out: &mut String, request: &Value) {
             text(&row["state"]),
         );
         if let Some(code) = row["code"].as_str() {
-            let _ = write!(out, " ({code})");
+            let _ = write!(out, " ({})", safe_str(code));
         }
         if let Some(message) = row["message"].as_str() {
-            let _ = write!(out, " — {message}");
+            let _ = write!(out, " — {}", safe_str(message));
         }
         if let Some(run_id) = row["run_id"].as_str() {
-            let _ = write!(out, "\n  run: {run_id}");
+            let _ = write!(out, "\n  run: {}", safe_str(run_id));
         }
         if !row["output"].is_null() {
-            let _ = write!(out, "\n  output: {}", row["output"]);
+            let _ = write!(out, "\n  output: {}", safe_json(&row["output"]));
         }
     }
 }
@@ -214,7 +221,7 @@ fn call_lines(out: &mut String, act: &Value) {
     }
     let _ = write!(out, "\n    tool: {}", text(&act["tool"]));
     if let Some(command) = card["command"].as_str() {
-        let _ = write!(out, "\n    command: {command}");
+        let _ = write!(out, "\n    command: {}", safe_str(command));
     }
     input_lines(out, act);
     let _ = write!(out, "\n    digest: {}", text(&act["digest"]));
@@ -239,10 +246,10 @@ fn call_lines(out: &mut String, act: &Value) {
         hint("idempotent"),
         hint("open_world"),
         hint("operator_only"),
-        registry["plugin"].as_str().unwrap_or("no"),
+        safe_str(registry["plugin"].as_str().unwrap_or("no")),
     );
     if let Some(rationale) = registry["rationale"].as_str() {
-        let _ = write!(out, "\n    operator-only because: {rationale}");
+        let _ = write!(out, "\n    operator-only because: {}", safe_str(rationale));
     }
     match card["targets"]
         .as_array()
@@ -263,13 +270,14 @@ fn call_lines(out: &mut String, act: &Value) {
     } else {
         out.push_str("\n    dry run: would be refused");
         if let Some(denial) = admission["denial"].as_str() {
-            let _ = write!(out, " — {denial}");
+            let _ = write!(out, " — {}", safe_str(denial));
         }
-        let missing: Vec<&str> = admission["missing"]
+        let missing: Vec<_> = admission["missing"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            .map(safe_str)
             .collect();
         if !missing.is_empty() {
             let _ = write!(out, " — missing input: {}", missing.join(", "));
@@ -282,11 +290,12 @@ fn call_lines(out: &mut String, act: &Value) {
 fn line_lines(out: &mut String, act: &Value) {
     let card = &act["card"];
     let names = |names: &Value| {
-        let names: Vec<&str> = names
+        let names: Vec<_> = names
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
+            .map(safe_str)
             .collect();
         if names.is_empty() {
             "none".to_string()
@@ -299,8 +308,8 @@ fn line_lines(out: &mut String, act: &Value) {
         let _ = write!(
             out,
             "\n    host: {} · user: {}",
-            card["host"].as_str().unwrap_or("this host"),
-            card["user"].as_str().unwrap_or("not known"),
+            safe_str(card["host"].as_str().unwrap_or("this host")),
+            safe_str(card["user"].as_str().unwrap_or("not known")),
         );
     }
     let _ = write!(out, "\n    directory: {}", text(&act["cwd"]));
@@ -316,14 +325,15 @@ fn line_lines(out: &mut String, act: &Value) {
         if let Some(workspace) = card["workspace"].as_str() {
             let _ = write!(
                 out,
-                "\n    read now: workspace {workspace} · branch {} · head {}",
-                card["branch"].as_str().unwrap_or("none"),
-                card["head"].as_str().unwrap_or("no commit"),
+                "\n    read now: workspace {} · branch {} · head {}",
+                safe_str(workspace),
+                safe_str(card["branch"].as_str().unwrap_or("none")),
+                safe_str(card["head"].as_str().unwrap_or("no commit")),
             );
         }
     }
     if let Some(at_head) = act["at_head"].as_str() {
-        let _ = write!(out, "\n    runs only at head: {at_head}");
+        let _ = write!(out, "\n    runs only at head: {}", safe_str(at_head));
         if card["at_head_matches"].as_bool() == Some(false) {
             out.push_str(
                 " — the directory is not at it now; approving it fails as script_act_head_moved and runs nothing",
@@ -331,7 +341,11 @@ fn line_lines(out: &mut String, act: &Value) {
         }
     }
     let _ = write!(out, "\n    environment names: {}", names(&act["env"]));
-    let _ = write!(out, "\n    timeout: {}s", act["timeout_seconds"]);
+    let _ = write!(
+        out,
+        "\n    timeout: {}s",
+        safe_json(&act["timeout_seconds"])
+    );
     out.push_str(concat!(
         "\n    runs with: the `host` capability, for this one run — `/bin/sh -c`, no sandbox ",
         "profile, a cleared environment, no stdin and no terminal"
@@ -357,7 +371,7 @@ fn input_lines(out: &mut String, act: &Value) {
     match act["input"].as_object().filter(|input| !input.is_empty()) {
         Some(input) => {
             for (field, value) in input {
-                let _ = write!(out, "\n      {field}: {value}");
+                let _ = write!(out, "\n      {}: {}", safe_str(field), safe_json(value));
             }
         }
         None => out.push_str(" (no fields)"),
@@ -376,7 +390,7 @@ fn script_card_lines(out: &mut String, card: &Value) {
         return;
     }
     if let Some(description) = card["description"].as_str() {
-        let _ = write!(out, "\n    description: {description}");
+        let _ = write!(out, "\n    description: {}", safe_str(description));
     }
     let _ = write!(out, "\n    entry: {}", text(&card["entry"]));
     match card["args"].as_array() {
@@ -399,7 +413,8 @@ fn script_card_lines(out: &mut String, card: &Value) {
     if let Some(grantor) = grant["grantor"].as_str() {
         let _ = write!(
             out,
-            "\n    granted by {grantor} at {} ({})",
+            "\n    granted by {} at {} ({})",
+            safe_str(grantor),
             text(&grant["granted_at"]),
             text(&grant["provenance"])
         );
@@ -424,10 +439,14 @@ fn script_card_lines(out: &mut String, card: &Value) {
     ));
     let _ = write!(out, "\n    requested: {}", capabilities(&card["requested"]));
     let _ = write!(out, "\n    granted:   {}", capabilities(&card["granted"]));
-    if let Some(diff) = card["diff"].as_str().filter(|diff| !diff.is_empty()) {
+    if let Some(diff) = card["diff"]
+        .as_str()
+        .map(|diff| diff.trim_end_matches('\n'))
+        .filter(|diff| !diff.is_empty())
+    {
         out.push_str("\n    diff against the granted bytes:");
-        for line in diff.lines() {
-            let _ = write!(out, "\n      {line}");
+        for line in diff.split('\n') {
+            let _ = write!(out, "\n      {}", safe_str(line));
         }
         if card["diff_truncated"].as_bool() == Some(true) {
             out.push_str("\n      (truncated)");

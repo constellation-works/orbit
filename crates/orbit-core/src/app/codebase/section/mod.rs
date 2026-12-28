@@ -7,6 +7,10 @@
 //! so a popular file does not lead merely because many tasks touch it. Rows whose denominator is below
 //! the minimum support are omitted and counted in `below_support`.
 //!
+//! Each section's `coverage` reconciles its records with its population and
+//! its listed rows with every path found. One record counts under every path
+//! it touched, so the paths overlap and never sum to a total.
+//!
 //! The Regressions ranking counts a regressed task against the paths its
 //! `regression_from` links record as `regression.sites`, not against its
 //! whole footprint; links without sites are reported as `unsited`.
@@ -26,6 +30,7 @@ mod rollup;
 use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
 use orbit_types::task::TaskStatus;
+use orbit_types::telemetry::FigureCoverage;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
@@ -44,5 +49,6 @@ pub(in crate::app::codebase) use locks::{lock_rows, lock_tally};
 pub(in crate::app::codebase) use regressions::{regressed_fields, regression_rows, site_entries};
 pub(in crate::app::codebase) use rejected::rejected_rows;
 pub(in crate::app::codebase) use rollup::{
-    LARGE_FOOTPRINT_CAP, Params, ROW_LIMIT, Rollup, Tally, all_sections, merge, rank, rate_fields,
+    BELOW_SUPPORT, LARGE_FOOTPRINT_CAP, Params, ROW_LIMIT, ROW_LIMIT_CUT, Rollup, Tally,
+    all_sections, merge, rank, rate_fields,
 };

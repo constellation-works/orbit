@@ -64,6 +64,70 @@ fn search_reindex_rejects_query_filters_at_the_cli_boundary() {
     }
 }
 
+/// The goldens are piped, where clap strips every style, so color is forced
+/// here. The expected styles are read off each page's own `Options:` section.
+#[test]
+fn grouped_help_headings_and_names_are_styled_like_the_rest_of_the_page() {
+    let temp = tempdir().expect("tempdir");
+    let help = |args: &[&str], no_color: bool| {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("USERPROFILE", temp.path())
+            .env("TERM", "xterm")
+            .env("CLICOLOR_FORCE", "1")
+            .env_remove("NO_COLOR")
+            .args(args)
+            .arg("--help");
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let output = command.output().expect("run orbit");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("help is UTF-8")
+    };
+
+    for (args, title, name) in [
+        (&[][..], "Setup", "init"),
+        (&["run"][..], "Workflows", "auto"),
+        (&["task"][..], "Tasks", "add"),
+        (&["plugin"][..], "Install", "add"),
+    ] {
+        let page = help(args, false);
+        let (header, header_end) = page
+            .lines()
+            .find_map(|line| line.split_once("Options:"))
+            .expect("Options heading");
+        // The row is `  <literal>-h, --help<reset>  Print help`.
+        let (literal, literal_end) = page
+            .lines()
+            .find(|line| line.contains("Print help"))
+            .and_then(|line| line.trim_start().split_once("-h, --help"))
+            .and_then(|(start, rest)| Some((start, rest.split_once(' ')?.0)))
+            .expect("help flag row");
+        assert!(
+            !header.is_empty() && !literal.is_empty(),
+            "color was not forced:\n{page:?}"
+        );
+        for expected in [
+            format!("\n{header}{title}:{header_end}\n"),
+            format!("\n  {literal}{name}{literal_end}  "),
+        ] {
+            assert!(
+                page.contains(&expected),
+                "{args:?} lacks {expected:?}:\n{page:?}"
+            );
+        }
+
+        let plain = help(args, true);
+        assert!(!plain.contains('\u{1b}'), "{args:?}:\n{plain:?}");
+    }
+}
+
 fn collect_help_fixture_files(directory: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory)
         .unwrap_or_else(|err| panic!("list help fixtures {}: {err}", directory.display()))
@@ -562,10 +626,10 @@ fn plugin_help_wraps_and_aligns_in_a_pty_and_stays_flat_when_piped() {
     assert!(!String::from_utf8_lossy(&no_plugin.stdout).contains("Plugins:"));
 }
 
-/// Grouped `orbit run` / `orbit task` help must keep every description in one
-/// column with a clear gap, and never stack a description onto its own line in
-/// piped output [ORB-19912]. Piped output is width 0, so this is the wide
-/// alignment boundary; narrow TTY wrapping is checked separately.
+/// Grouped command help pages must keep every description in one column with
+/// a clear gap, and never stack a description onto its own line in piped output
+/// [ORB-19912]. Piped output is width 0, so this is the wide alignment
+/// boundary; narrow TTY wrapping is checked separately.
 #[test]
 fn grouped_command_help_stays_aligned_without_stacked_rows() {
     let temp = tempdir().expect("tempdir");
@@ -574,60 +638,309 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
     fs::create_dir_all(&home).expect("fixture home");
     fs::create_dir_all(&work).expect("fixture work");
 
-    let run_sections: &[(&str, &[&str])] = &[
-        ("Workflows", &["auto", "ship", "task-pilot", "job"]),
+    type GroupedSection = (&'static str, &'static [&'static str]);
+    let families: &[(&str, &[GroupedSection])] = &[
         (
-            "Audits",
+            "run",
             &[
-                "history",
-                "show",
-                "logs",
-                "events",
-                "trace",
-                "settlements",
-                "settlements-hydrate",
+                ("Workflows", &["auto", "ship", "task-pilot", "job"]),
+                (
+                    "Audits",
+                    &[
+                        "history",
+                        "show",
+                        "logs",
+                        "events",
+                        "trace",
+                        "settlements",
+                        "settlements-hydrate",
+                    ],
+                ),
+                (
+                    "Maintenance",
+                    &["cancel", "concurrency", "extend", "readiness", "profiles"],
+                ),
             ],
         ),
         (
-            "Maintenance",
-            &["cancel", "concurrency", "extend", "readiness", "profiles"],
-        ),
-    ];
-    let task_sections: &[(&str, &[&str])] = &[
-        (
-            "Tasks",
+            "task",
             &[
-                "add", "update", "repilot", "archive", "list", "eligible", "show", "artifact",
+                (
+                    "Tasks",
+                    &["add", "update", "repilot", "artifact", "archive"],
+                ),
+                ("Inspect", &["list", "eligible", "show"]),
+                (
+                    "Health",
+                    &["lint", "locks", "review-reset", "reconcile-review"],
+                ),
+                (
+                    "Recovery",
+                    &[
+                        "retry-handoff",
+                        "recover-claim",
+                        "revoke-handoff",
+                        "requeue",
+                        "recheck-blocked",
+                        "settle-merged",
+                    ],
+                ),
+                ("Bundles", &["export", "import", "publication", "reindex"]),
             ],
         ),
         (
-            "Health",
+            "plugin",
             &[
-                "lint",
-                "locks",
-                "review-reset",
-                "reconcile-review",
-                "retry-handoff",
-                "recover-claim",
-                "revoke-handoff",
-                "requeue",
-                "recheck-blocked",
-                "settle-merged",
+                ("Install", &["add", "sync", "upgrade", "remove"]),
+                ("Control", &["enable", "disable", "secret"]),
+                ("Inspect", &["list", "show", "doctor"]),
+                ("Author", &["scaffold", "validate", "test", "migrate"]),
             ],
         ),
-        ("Bundles", &["export", "import", "publication", "reindex"]),
+        (
+            "experiment",
+            &[
+                ("Define", &["create", "update", "clone"]),
+                ("Run", &["start", "pause", "resume", "reweight", "assign"]),
+                ("Inspect", &["list", "show", "readout"]),
+                ("Close", &["conclude", "abandon", "delete"]),
+            ],
+        ),
+        (
+            "workspace",
+            &[
+                (
+                    "Manage",
+                    &["init", "sync", "rebind", "rename", "remove", "teardown"],
+                ),
+                ("Inspect", &["list", "show", "readiness"]),
+                (
+                    "Configure",
+                    &["source-remote", "ship-mode", "role", "publication"],
+                ),
+            ],
+        ),
+        (
+            "decision",
+            &[
+                ("Requests", &["list", "show", "raise", "answer", "reverse"]),
+                ("Channels", &["channel", "digest", "submit"]),
+                ("Policy", &["rule-auto", "council-report", "apply-tool"]),
+            ],
+        ),
+        (
+            "auto-task",
+            &[
+                (
+                    "Definitions",
+                    &["add", "update", "toggle", "delete", "restore"],
+                ),
+                ("Inspect", &["list", "show"]),
+                ("Operate", &["mint", "recover", "reset"]),
+            ],
+        ),
+        (
+            "tool",
+            &[
+                ("Use", &["list", "show", "run"]),
+                ("Manage", &["add", "enable", "disable", "remove"]),
+                ("Health", &["doctor", "call-state"]),
+            ],
+        ),
+        (
+            "friction",
+            &[
+                ("Records", &["add", "update", "resolve", "rehome"]),
+                ("Inspect", &["list", "show", "stats", "tags"]),
+            ],
+        ),
+        (
+            "routine",
+            &[
+                ("Inspect", &["list", "show"]),
+                ("Definitions", &["enable", "disable"]),
+                ("Host", &["pause", "resume", "breaker", "init"]),
+            ],
+        ),
+        (
+            "resident",
+            &[
+                ("Operate", &["grant", "relay", "control", "checkpoint"]),
+                ("Inspect", &["list", "show", "digest", "metrics"]),
+            ],
+        ),
     ];
 
-    for family in ["run", "task"] {
-        let sections = if family == "run" {
-            run_sections
-        } else {
-            task_sections
-        };
+    for (family, sections) in families {
         for flag in ["--help", "-h"] {
             let help = read_help_with_flag(&[family], flag, &home, &work);
             check_grouped_sections_aligned(family, flag, &help, sections);
         }
+    }
+}
+
+/// End-to-end fixture-plugin test for STD-01 R41: a plugin namespace page with
+/// more than seven verbs groups them with at most seven per heading, and more
+/// than seven enabled plugins split the root `Plugins` section so no heading
+/// holds more than seven.
+#[cfg(unix)]
+#[test]
+fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    let root = temp.path().join("root");
+    fs::create_dir_all(&home).expect("create fixture home");
+    fs::create_dir_all(&work).expect("create fixture work");
+    crate::git_repo::init(&work);
+
+    let fixture_command = || {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(&work)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("NO_COLOR", "1")
+            .env_remove("ORBIT_FORMAT")
+            .env_remove("ORBIT_SKIP_HOST_PREREQUISITES")
+            .arg("--root")
+            .arg(&root);
+        command
+    };
+
+    fixture_command()
+        .args([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "plugin-groups",
+            "--task-prefix",
+            "PLG",
+        ])
+        .assert()
+        .success();
+    fixture_command()
+        .args(["workspace", "init", "--name", "plugin-groups"])
+        .assert()
+        .success();
+
+    let install_plugin = |name: &str, tools_yaml: &str| {
+        let source = temp.path().join(format!("src-{name}"));
+        fs::create_dir_all(source.join(".orbit-plugin/bin")).expect("create plugin source");
+        fs::write(
+            source.join(".orbit-plugin/plugin.yaml"),
+            format!(
+                "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {name}\n  version: 0.1.0\n  \
+                 description: Fixture plugin {name}.\nspec:\n  backend:\n    type: exec\n    \
+                 command: bin/backend.sh\n  tools:\n{tools_yaml}"
+            ),
+        )
+        .expect("write plugin manifest");
+        let backend = source.join(".orbit-plugin/bin/backend.sh");
+        fs::write(
+            &backend,
+            "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+        )
+        .expect("write plugin backend");
+        fs::set_permissions(&backend, fs::Permissions::from_mode(0o755))
+            .expect("make plugin backend executable");
+        fixture_command()
+            .args(["plugin", "add"])
+            .arg(&source)
+            .arg("--enable")
+            .assert()
+            .success();
+    };
+
+    // First plugin: 8 read-only verbs + 2 mutating verbs (10 total -> Read 1, Read 2, Write).
+    let mut big_tools = String::new();
+    for index in 1..=8 {
+        big_tools.push_str(&format!(
+            "    - name: read-{index}\n      description: Read verb {index}.\n      \
+             execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        \
+             type: object\n"
+        ));
+    }
+    for index in 1..=2 {
+        big_tools.push_str(&format!(
+            "    - name: write-{index}\n      description: Write verb {index}.\n      \
+             execution_kind: mutating\n      mcp_scope: workspace\n      input_schema:\n        \
+             type: object\n"
+        ));
+    }
+    install_plugin("plug-a", &big_tools);
+
+    // Seven more single-verb plugins -> 8 active plugins total at root.
+    let single_tool = "    - name: status\n      description: Report status.\n      \
+                       execution_kind: read_only\n      mcp_scope: workspace\n      \
+                       input_schema:\n        type: object\n";
+    for suffix in ["b", "c", "d", "e", "f", "g", "h"] {
+        install_plugin(&format!("plug-{suffix}"), single_tool);
+    }
+
+    // Root help must split the 8 plugins into `Plugins 1:` (7) and `Plugins 2:` (1).
+    for flag in ["--help", "-h"] {
+        let root_output = fixture_command().arg(flag).output().expect("root help");
+        assert!(root_output.status.success());
+        let root_help = String::from_utf8(root_output.stdout).expect("UTF-8 root help");
+        check_grouped_sections_aligned(
+            "orbit",
+            flag,
+            &root_help,
+            &[
+                (
+                    "Plugins 1",
+                    &[
+                        "plug-a", "plug-b", "plug-c", "plug-d", "plug-e", "plug-f", "plug-g",
+                    ],
+                ),
+                ("Plugins 2", &["plug-h"]),
+            ],
+        );
+
+        // Long plugin namespace page must group its 10 verbs with <= 7 per heading.
+        let big_output = fixture_command()
+            .args(["plug-a", flag])
+            .output()
+            .expect("plug-a help");
+        assert!(big_output.status.success());
+        let big_help = String::from_utf8(big_output.stdout).expect("UTF-8 plug-a help");
+        assert!(
+            !big_help.contains("\nCommands:\n"),
+            "10-verb plugin page must not stay flat:\n{big_help}"
+        );
+        check_grouped_sections_aligned(
+            "plug-a",
+            flag,
+            &big_help,
+            &[
+                (
+                    "Read 1",
+                    &[
+                        "read-1", "read-2", "read-3", "read-4", "read-5", "read-6", "read-7",
+                    ],
+                ),
+                ("Read 2", &["read-8"]),
+                ("Write", &["write-1", "write-2"]),
+            ],
+        );
+
+        // Short plugin namespace page stays flat under `Commands:`.
+        let small_output = fixture_command()
+            .args(["plug-b", flag])
+            .output()
+            .expect("plug-b help");
+        assert!(small_output.status.success());
+        let small_help = String::from_utf8(small_output.stdout).expect("UTF-8 plug-b help");
+        assert!(
+            small_help.contains("\nCommands:\n"),
+            "1-verb plugin page should stay flat:\n{small_help}"
+        );
     }
 }
 

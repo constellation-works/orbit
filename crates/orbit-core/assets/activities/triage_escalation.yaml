@@ -31,6 +31,7 @@ spec:
     - orbit.command.exec
     - orbit.drain.claim.bind
     - orbit.drain.claim.effort
+    - orbit.drain.claim.observe
     - orbit.drain.claim.settle
     - orbit.pipeline.invoke
     - orbit.routine.control

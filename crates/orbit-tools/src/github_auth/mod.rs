@@ -14,7 +14,7 @@ pub mod app;
 pub mod permission;
 pub mod refusal;
 
-use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
+use orbit_common::security::child_env::{AGENT_SUBPROCESS_BASELINE_VARS, env_pair};
 use orbit_common::{Env, OrbitError, env_vars};
 use orbit_exec::{EnvironmentMode, ExecRequest};
 use std::time::Instant;
@@ -226,7 +226,7 @@ pub fn invalidate_diagnostic_by_deadline(
 ) -> Result<(), OrbitError> {
     if confirmed_401(diagnostic)
         && let EnvironmentMode::ClearAndSet(pairs) = &request.environment_mode
-        && let Some((_, token)) = pairs.iter().find(|(name, _)| name == env_vars::GH_TOKEN)
+        && let Some(token) = env_pair(pairs, env_vars::GH_TOKEN)
     {
         app::invalidate(env, token, deadline)?;
     }

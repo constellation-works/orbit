@@ -6,9 +6,20 @@ use super::host_ssh::host_ssh_command;
 use super::output_args::{install_output_args, plain_header, requested_output};
 use super::resolved::generation_root;
 use crate::command;
+use crate::help;
 use crate::output::common::sink::FormatArg;
 use crate::plugin_cli;
 use crate::usage_error;
+
+/// Parsed CLI invocation together with its canonical typed command path and
+/// resolved output-mode flags.
+pub(super) struct ParsedCli {
+    pub cli: command::Cli,
+    pub command_path: String,
+    pub requested_format: Option<FormatArg>,
+    pub legacy_json: bool,
+    pub header: bool,
+}
 
 /// Repoint clap's default "pass it after `--`" tip when the rejected flag is
 /// `--crew` on `orbit run job` / `orbit job run` (matched by the `<JOB_ID>`
@@ -128,15 +139,15 @@ pub(super) fn cli_command(
 }
 
 /// Assemble the root command with the width selected for its output sink.
-fn cli_command_with_width(
+pub(super) fn cli_command_with_width(
     groups: &[orbit_core::app::plugin::PluginCliGroup],
     term_width: u16,
 ) -> Command {
-    // Clap's own help text (flag descriptions, about, command lists,
-    // after-help) wraps to the same width with its hanging indent. `0`, the
-    // piped width, tells Clap to keep source formatting rather than assume a
-    // terminal; it also overrides Clap's own 100-column ceiling, so a long
-    // line wraps at 120 as it does at 60.
+    // Clap's own help text (about, command lists, after-help) wraps to the
+    // same width with its hanging indent. `0`, the piped width, tells Clap to
+    // keep source formatting rather than assume a terminal; it also overrides
+    // Clap's own 100-column ceiling, so a long line wraps at 120 as it does at
+    // 60. The option rows are laid out by `help::install_option_rows`.
     // `--version` adds the build commit on a second line; the first line stays
     // `orbit <version>`, which `orbit update` reads back from a candidate.
     let build = orbit_common::process::build::current_orbit_build();
@@ -153,16 +164,44 @@ fn cli_command_with_width(
         .term_width(usize::from(term_width));
     // The hand-rolled top-level template lists plugin groups alongside the
     // built-ins so their names share the root description column and width.
+    // The Plugins section travels as the grouped prefix, not template text:
+    // a manifest description may hold braces clap reads as tags.
     let plugin_rows = plugin_cli::help_rows(groups);
-    let mut root = root.help_template(crate::help::root_help_template(term_width, &plugin_rows));
-    root = root.mut_subcommand("run", |cmd| {
-        cmd.help_template(crate::help::run_help_template(term_width))
-    });
-    root = root.mut_subcommand("task", |cmd| {
-        cmd.help_template(crate::help::task_help_template(term_width))
-    });
-    // After `install_output_args`, which adds the global-options footer.
-    crate::help::hang_wrap_footers(install_output_args(root, true), usize::from(term_width))
+    let styles = root.get_styles().clone();
+    let (root_template, plugin_section) =
+        help::root_help_template(term_width, &plugin_rows, &styles);
+    let mut grouped = vec![
+        ("orbit".to_string(), root_template, plugin_section),
+        (
+            "orbit run".to_string(),
+            help::run_help_template(term_width, &styles),
+            String::new(),
+        ),
+        (
+            "orbit task".to_string(),
+            help::task_help_template(term_width, &styles),
+            String::new(),
+        ),
+    ];
+    for group in groups {
+        if group.verbs.len() > help::MAX_GROUP_COMMANDS {
+            let rows = plugin_cli::verb_rows(group);
+            let (template, sections) =
+                help::plugin_group_help_template(term_width, &rows.read, &rows.write, &styles);
+            grouped.push((format!("orbit {}", group.namespace), template, sections));
+        }
+    }
+    let width = usize::from(term_width);
+    // After `install_output_args`, which adds the global-options footer and
+    // hides the options it lists.
+    let root = help::install_option_rows(install_output_args(root, true), &grouped, width);
+    help::hang_wrap_footers(root, width)
+}
+
+/// Assemble the command tree with explicit plugin groups at piped width `0`.
+#[cfg(test)]
+pub(super) fn cli_command_for_test(groups: &[orbit_core::app::plugin::PluginCliGroup]) -> Command {
+    cli_command_with_width(groups, 0)
 }
 
 /// Assemble the static built-in command tree without discovering plugins.
@@ -182,9 +221,22 @@ fn exit_parse_error(err: clap::error::Error, args: &[std::ffi::OsString], env: &
     usage_error::exit(err, requested, legacy, env)
 }
 
-/// Parse argv into the derived CLI, the two inputs to mode resolution, and
-/// whether `--header` asked for a plain-form header row.
-pub(super) fn parse_cli(env: &Env) -> (command::Cli, Option<FormatArg>, bool, bool) {
+/// The canonical command path as typed (for example `orbit task locks list`),
+/// taken from clap's parsed subcommand chain.
+fn typed_command_path(matches: &clap::ArgMatches) -> String {
+    let mut parts = vec!["orbit"];
+    let mut current = matches;
+    while let Some((name, sub)) = current.subcommand() {
+        parts.push(name);
+        current = sub;
+    }
+    parts.join(" ")
+}
+
+/// Parse argv into the derived CLI, its canonical typed command path, the two
+/// inputs to mode resolution, and whether `--header` asked for a plain-form
+/// header row.
+pub(super) fn parse_cli(env: &Env) -> ParsedCli {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     // Try the built-in tree first: a successful parse cannot be a plugin
     // group, so it pays no plugin discovery. A plugin namespace equal to a
@@ -206,8 +258,9 @@ pub(super) fn parse_cli(env: &Env) -> (command::Cli, Option<FormatArg>, bool, bo
             }
         }
     };
-    let (requested, legacy) = requested_output(&matches)
+    let (requested_format, legacy_json) = requested_output(&matches)
         .unwrap_or_else(|err| usage_error::exit(err, Some(FormatArg::Json), true, env));
+    let command_path = typed_command_path(&matches);
     let cli = match plugin_cli::invocation_from_matches(&groups, &matches) {
         // A plugin group is not a `Commands` variant clap can build, so the
         // two global arguments are read here and the rest of the invocation
@@ -218,7 +271,13 @@ pub(super) fn parse_cli(env: &Env) -> (command::Cli, Option<FormatArg>, bool, bo
             command: command::Commands::PluginGroup(Box::new(invocation)),
         },
         None => command::Cli::from_arg_matches(&matches)
-            .unwrap_or_else(|err| usage_error::exit(err, requested, legacy, env)),
+            .unwrap_or_else(|err| usage_error::exit(err, requested_format, legacy_json, env)),
     };
-    (cli, requested, legacy, plain_header(&matches))
+    ParsedCli {
+        cli,
+        command_path,
+        requested_format,
+        legacy_json,
+        header: plain_header(&matches),
+    }
 }

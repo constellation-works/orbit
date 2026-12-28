@@ -364,6 +364,20 @@
       "path": null,
       "shadowed_by": []
     },
+    "machine.script_scratch_max_bytes": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "machine.script_timeout_max_seconds": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "machine.task_prefix": {
       "scope": "built-in",
       "state": "unset",
@@ -456,6 +470,13 @@
       "shadowed_by": []
     },
     "pr.missing_required_section": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "pr.publish_held_task_text": {
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
@@ -613,6 +634,13 @@
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
+    "workflow.approval_hold_tags": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
       "path": null,
       "shadowed_by": []
     },

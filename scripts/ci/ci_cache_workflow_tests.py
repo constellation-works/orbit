@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 
 try:
     import yaml
@@ -23,9 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipIf(yaml is None, "PyYAML is required to execute workflow controls")
 class CiDependencyCacheWorkflowTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="dependency-cache-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="dependency-cache-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())

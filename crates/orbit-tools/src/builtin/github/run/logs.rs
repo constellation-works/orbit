@@ -56,7 +56,7 @@ impl Tool for GithubRunLogsTool {
                 ),
                 tool_param(
                     "job",
-                    "Numeric job ID to narrow the log to one job",
+                    "Numeric job ID to narrow the log to one job; pass the `job_id` returned by `github.run.view` as `job`",
                     "string",
                     false,
                 ),
@@ -116,6 +116,13 @@ impl Tool for GithubRunLogsTool {
                 ),
             ],
         )
+    }
+
+    /// Reads GitHub. Its one write is a masked, atomically published copy of a
+    /// completed log under the data root, which only this tool reads
+    /// (`log_cache.rs`): an interrupted call leaves no change to reconcile.
+    fn execution_kind(&self) -> crate::ToolExecutionKind {
+        crate::ToolExecutionKind::ReadOnly
     }
 
     fn execute(&self, ctx: &crate::ToolContext, input: Value) -> Result<Value, OrbitError> {

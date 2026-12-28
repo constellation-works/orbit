@@ -8,10 +8,6 @@ mod orchestrator;
 mod plugin_broker;
 mod prompt_file;
 mod response_diagnostics;
-/// Compatibility re-export shim for `crate::sandbox_spawn`, kept for
-/// `cli_runner` internals while callers migrate (retiring the shim is a
-/// follow-up).
-mod spawn;
 mod spawn_diagnostics;
 mod stdout_preview;
 mod supervisor;
@@ -30,8 +26,6 @@ pub(crate) use orchestrator::{CliDispatchContext, run_cli_backend_for_step};
 pub use inspection::with_source_inspection_fetch_deadline;
 #[cfg(feature = "test-support")]
 pub use orchestrator::{ComposedActivityToolPolicy, composed_activity_tool_policy};
-#[cfg(feature = "test-support")]
-pub use spawn::with_bwrap_probe_unavailable;
 #[cfg(feature = "test-support")]
 pub use supervisor::with_cli_supervision_clock;
 

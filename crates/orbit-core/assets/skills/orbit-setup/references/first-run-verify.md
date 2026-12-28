@@ -9,9 +9,15 @@ orbit tool run orbit.task.list --input '{"workspace":"<workspace-id>"}'
 orbit doctor
 ```
 
-Run `orbit.task.list` before `orbit doctor`: registering a checkout doesn't create
-the host's task and workspace databases, and without them a write-free
-`orbit doctor` prints only a `runtime` error row asking for `orbit task list`.
+Run `orbit.task.list` before `orbit doctor`, unless the task registry is lost (see below).
+`orbit init` creates the host's store database and `orbit workspace init` creates its task
+registry.
+
+If either file is still missing, a write-free `orbit doctor` prints a `runtime` error row.
+With no task partitions (first-time setup), that row asks for `orbit task list` to create
+the missing store from writable storage. If the task registry is missing while partitions
+remain, it was lost: skip the listing, which recreates it empty, and follow the recovery
+steps in doctor's row instead.
 
 `orbit doctor` is the real check (config, database, disk, indexes, locks, runs).
 Report its output, separating failures that affect the requested workflow from

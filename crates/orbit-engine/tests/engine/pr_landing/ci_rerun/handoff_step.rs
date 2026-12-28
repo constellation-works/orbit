@@ -56,7 +56,9 @@ fn handoff_step_failure_with_truncated_log_reruns_as_transient() {
                     "{message}"
                 );
                 assert!(
-                    pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty(),
+                    pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                        .unwrap()
+                        .is_empty(),
                     "no repair attempt: {:?}",
                     host.history(TASK_ID)
                 );

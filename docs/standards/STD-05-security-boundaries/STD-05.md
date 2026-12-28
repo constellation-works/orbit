@@ -3,11 +3,11 @@ id: STD-05-security-boundaries
 title: Security boundaries — authority, filesystem containment, child environments, redaction, local network surfaces, supply chain and consent
 summary: Normative trust-boundary rules for constellation CLIs and small local services — authority from host-owned state, symlink-safe path containment, private local state, allowlisted child environments, value-based redaction at the durability boundary, loopback surfaces that check Host and Origin, no phoning home, digest-bound consent, pinned and verified supply chain, CSPRNG tokens; follow it in any tool that runs untrusted children, persists state, or listens on a socket.
 tags: [standard]
-version: 3
+version: 4
 status: active
 concern: "Does this keep authority, files, secrets and the network inside their boundaries?"
 created_date: 2026-09-26
-updated_date: 2026-12-15
+updated_date: 2026-12-17
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification]
 binds:
@@ -20,7 +20,7 @@ binds:
 These rules decide where a tool's trust boundaries sit and how it keeps them. A trust boundary is where input from something the tool does not control reaches something it protects: an agent subprocess calling back into the tool, a path a plugin names, a browser page reaching a loopback socket, a dependency pulled at build time. Most rules below come from Orbit security reviews that found a boundary which only looked like one. The rules are written for a small CLI or a local service that is not Orbit. Orbit is the worked example, not the audience. Orbit paths are relative to `codebases/orbit/`.
 
 Three things this standard does not repeat:
-- **Secrets in the repository.** Polaris CONVENTIONS §4 ["Never commit secrets"](../../CONVENTIONS.md#never-commit-secrets) is a standing policy for every agent. It covers docs, records, commit messages and filenames. The rules here cover what a running program does with secrets.
+- **Secrets in the repository.** Never commit secrets, in code, docs, records, commit messages or filenames. That is a standing policy for every agent, not a numbered rule here. The rules here cover what a running program does with secrets.
 - **Fail closed.** When a rule below cannot be decided — the authority fact, the path, the digest or the owner cannot be verified — the tool refuses. That is STD-02 (fail closed on unverifiable security state), and every rule here inherits it.
 - **Subprocess lifecycle.** Process groups, termination and reaping are STD-03 §R11–R16, and test-fixture environments are STD-03 §R20. The rules here cover what a child is *given*.
 
@@ -71,7 +71,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 
 ### Supply chain and consent
 
-- **R21.** A consent or grant MUST bind to a digest of the content that was approved, not to a name. When the content on disk no longer matches the recorded digest, the grant does not apply until the operator approves again.
+- **R21.** A consent or grant MUST bind to a digest of the content that was approved, not to a name. The digest covers every input that decides what runs under the grant: the approved file, every file staged or loaded with it, and the interpreter or loader that executes it unless that sits where the running user cannot write. The operation MUST use the exact bytes that were verified, such as a staged copy or an already open descriptor, never a fresh read of the source. When the content no longer matches the recorded digest, the grant does not apply until the operator approves again.
 - **R22.** A registry that accepts names from a less-trusted source (plugins, extensions, user definitions) MUST refuse a name that collides with a built-in or with another source's entry. It never overwrites or shadows it silently.
 - **R23.** Build, CI and install inputs MUST be pinned to immutable identifiers and verified when they are fetched: a committed lockfile, CI actions pinned by full commit SHA, and downloaded tools and release artifacts checked against a recorded checksum or signature.
 - **R24.** Every third-party dependency, including code vendored or copied into the repository, MUST have a machine-readable record that advisory monitoring reads.

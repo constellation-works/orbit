@@ -639,7 +639,7 @@ only):
 | Create a mandate | `POST /api/residents` | One action: the `resident`-tagged assignment and its `resident/mandate.json`. The draft is checked first by the rule every mandate read applies (the `resident.mandate/v1` parser plus a configured crew), and a refused draft returns that message and writes nothing |
 | Widen | `POST /api/residents/{id}/grant` with rights or workspaces to add and a quote | The request-and-answer of [§3](#3-authority), recorded `via: decision:<id>` |
 | Narrow | the same route with rights or workspaces to remove | `orbit.resident.grant` |
-| Answer a `resident_authority` request another caller raised | `POST /api/decisions/{id}/answer` | The decision channel; operator session only for this gate |
+| Answer a `resident_authority` request another caller raised | `POST /api/decisions/{id}/answer` | The decision channel; operator session only, as for [every gate](../human-decision-channel/2_design.md#124-the-apply-step) |
 | Pause, resume, wake with a status request, take over, release, stop | `POST /api/residents/{id}/control` | `orbit.resident.control` |
 | Relay a direction | `POST /api/residents/{id}/relay` | `orbit.resident.relay`, source `via: dashboard` |
 | Enable or disable the workspace's resident cycle routine | `POST /api/routines/toggle` | The existing routine toggle, audited like other operator toggles |
@@ -815,10 +815,9 @@ reporting only.
 `interventions.raw_events` contains the underlying candidate records, and `raw_event_count` is its
 length. `count` and `items` represent distinct human interventions. A paired comment has a
 `related_event` index into the same `raw_events` array. A shared recorded operation ID can pair a
-comment with an action on the same task. Requeue records without an operation ID can pair when
-the generated comment and action record the exact same reason, with compatible provenance,
-within five seconds. A pair must be unique in both directions. The action represents the
-intervention and supplies its timestamp to recovery metrics.
+comment with an action on the same task. Records without an operation ID stay unlinked. A pair
+must be unique in both directions. The action represents the intervention and supplies its
+timestamp to recovery metrics.
 
 **Rate divisors and escalation states.** `per_mandate_day` divides by **mandate active days**: for
 each mandate, its bounded active span within the window rounded up to whole days with a 1-day floor

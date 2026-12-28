@@ -14,10 +14,10 @@ use super::observe::{claimed_base_sync, observe, observe_with, require_clean_can
 use super::{already_resolved, no_diff};
 use crate::context::{ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::candidate::light_delivery::light_delivery_decision;
 use crate::executor::automation::vcs::candidate::replay::{claimed_deferred_replays, with_replays};
 use crate::executor::automation::vcs::candidate::{Identity, Summary};
 use crate::executor::automation::vcs::git::{BaseSyncMode, normalize_base_branch};
-use crate::executor::automation::vcs::light_delivery::light_delivery_decision;
 use crate::executor::automation::vcs::validation::{
     Command, Evaluation, HostEvidence, Lane, RequiredCommandRun, Retention, Validation,
     validation_decision,

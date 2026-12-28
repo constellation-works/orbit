@@ -825,10 +825,11 @@ independent work to nextest instead of hiding it behind one serial test.
 The CI priority filter covers the whole family; the exact-once partition
 proof still derives its set from the actual test listing. No row is retired.
 The guardrail fixture runner executes every case once with at most four
-workers, each with its own root, environment and result. Its five rendezvous,
+workers, each with its own root, environment and result. Its seven rendezvous,
 relative-timing and lane-ordering controls run serially before those workers.
-Named-case invocations retain unittest's serial runner; the bare class name does
-not. Errors, failures, unexpected successes and an empty or lost case set determine
+Any command-line argument, such as a named case or the bare class name,
+hands the run to unittest's serial runner; no argument runs the fixture runner.
+Errors, failures, unexpected successes and an empty or lost case set determine
 the exit status;
 skips remain visible and, as under unittest, do not fail the run.
 
@@ -1449,6 +1450,9 @@ median measured for all four parts together.
 
 ### Shard download attempts widened to four minutes (2026-12-12)
 
+The per-part retry steps and the four-minute limits below were replaced on 2026-12-23; see
+[Shard download retry drops and resumes stalls](#shard-download-retry-drops-and-resumes-stalls-2026-12-23).
+
 Run [48971492765](https://github.com/constellation-works/orbit/actions/runs/48971492765),
 job `Test shard 3/3` (150625044807), head `828e6565`. `actions/download-artifact`
 for `nextest-archive-1` (195191806 bytes) started, then each of the three attempts
@@ -1476,6 +1480,25 @@ with five minutes to observe success. The job cap allows 10 minutes of checks be
 wait and time to report expiry; queue delays or longer checks consume those margins.
 `test-pr-state-workflows.py` models the retry path and near-cap jobs, and rejects the
 former 70-minute wait for early entry.
+
+### Shard download retry drops and resumes stalls (2026-12-23)
+
+Friction F2026-12-505. In runs 50760979014 and 51190618178, `Test partition 11` failed
+before any test ran: one 207 MB part stalled in the parallel attempt and in both of its
+retries, each for the full four minutes, while other parts finished in 8 to 11 s. A
+longer limit only lengthens such a stall.
+
+The eight per-part retry steps are now one step that runs `ci-download-artifact.py` for
+each part. It drops a connection that is silent for 30 s and resumes at the byte it
+reached, so a slow part no longer needs a longer limit to pass. That lets the parallel
+attempt go back to two minutes, over twice the 50.7 s maximum of 285 measured healthy
+downloads. The current bounds are in [hosted CI](../development/hosted-ci.md).
+
+`test-ci-download-artifact.py` runs the helper against a local server that stops
+sending, sends slowly, closes early or alters bytes. `test-pr-state-workflows.py` keeps
+the workflow contract: the retry's condition, limits, permissions and directory. The
+cases that checked the chain of per-part steps went with those steps. No hosted stall
+has been observed with this helper yet.
 
 ### Thirteenth count partition (2026-11-20)
 
@@ -2210,7 +2233,7 @@ Regression tests follow STD-04 §R1: drive the entry point production callers us
 
 `scripts/test-guards/unit-test-inventory.py` inventories the unit-test functions under each `crates/<crate>/src/**`, inline or in a sibling `tests/` directory. [`scripts/test-guards/unit-test-baseline.json`](../../scripts/test-guards/unit-test-baseline.json) records sorted admitted identities as `<path relative to src>::<function name>` per crate (schema version 2). Repeated names in separate inline modules in one file retain their multiplicity. `make ci-fast` fails when a present test is not named in the baseline, even when the crate's total count stays the same. The change that adds or renames unit tests must update the baseline too, so each admission appears as a reviewed diff. Concurrent admissions then either merge with both identities recorded or conflict textually and require reconciliation; identical count bumps can no longer silently lose an admission.
 
-Removing tests still passes with stale baseline entries; those entries do not admit different tests in their place. Run `scripts/test-guards/unit-test-inventory.py` for the current counts and identities, and `scripts/test-guards/unit-test-inventory.py --write-baseline scripts/test-guards/unit-test-baseline.json` to regenerate the baseline, including removing retired identities. The inventory scans test attributes, including the raw identifier spelling `#[r#test]`, without evaluating `cfg` or expanding macros, as in the original retirement measure. A test attribute counts wherever it sits on a masked source line, so `#[cfg(test)]`, `#[allow(dead_code)]`, or another attribute before `#[test]`, `#[r#test]`, or `#[path::test]` does not hide the test. `#[cfg(test)]` by itself is not a test. The baseline stays the reviewed admission list: a scan that newly sees a real test is a missing admission, and the baseline is not rewritten only to conceal it. Rust strings, character literals and comments (including nested block comments) are excluded, so source fixture data does not consume admissions.
+Removing tests still passes with stale baseline entries; those entries do not admit different tests in their place. Run `scripts/test-guards/unit-test-inventory.py` for the current counts and identities, and `scripts/test-guards/unit-test-inventory.py --write-baseline scripts/test-guards/unit-test-baseline.json` to regenerate the baseline, including removing retired identities. The inventory scans test attributes, including the raw identifier spelling `#[r#test]`, without evaluating `cfg` or expanding macros, as in the original retirement measure. A test attribute counts wherever it sits on a masked source line, so `#[cfg(test)]`, `#[allow(dead_code)]`, or another attribute before `#[test]`, `#[r#test]`, `#[path::test]`, or `#[::path::test]` does not hide the test. `#[cfg(test)]` by itself is not a test. The baseline stays the reviewed admission list: a scan that newly sees a real test is a missing admission, and the baseline is not rewritten only to conceal it. Rust strings, character literals and comments (including nested block comments) are excluded, so source fixture data does not consume admissions.
 
 ORB-24325's package-wide library deferral is no longer admitted as a unit test.
 `a_package_wide_deferral_is_covered_by_the_same_lib_filter` called the private
@@ -2532,6 +2555,7 @@ The [orbit-config audit delivery](../agents/records/reviews/unit-test-audit-orbi
 
 - `crates/orbit-core/src/app/task/desktop/tests/write.rs::completion_replay_finishes_side_effects_after_a_post_lock_read_failure` (criterion 2, fault injection). A one-shot read seam stops a desktop completion after its receipt commits and before resolves or PR closure. The isolated fixture verifies a same-request retry resolves the target and closes the stale PR, and that another retry leaves a human-reopened friction and a recorded PR closure alone. The public boundary cannot deterministically fail only that post-lock read.
 - The [worker resource-sampler tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/usage/sampler.rs): `sampler_records_one_row_per_minute_with_mean_cores_and_peak_memory`, `counter_intervals_credit_the_minutes_they_cover`, `memory_counts_shmem_but_not_page_cache` and `concurrent_workers_store_one_host_row_per_minute` (criteria 1 and 2). Fixture `cpu.stat`, `memory.current` and `memory.stat` files and a fixture `/proc` are rewritten between samples taken at injected times, so minutes of per-scope aggregation, the resume continuation, boundary-ending bursts, intervals crossing one or several minutes, and the page-cache/tmpfs split are checked in milliseconds without a systemd scope or host load. The third holds concurrent offers of one host minute at a barrier, through separate connections, and asserts exactly one insert wins. A boundary worker cannot choose its cgroup, its `/proc` or its clock.
+- `crates/orbit-core/src/app/run/pipeline/worker/tests/usage/stall.rs::memory_stall_is_recorded_only_while_pressure_is_sustained` (criterion 1). One table drives the memory stall monitor through missing and unreadable `memory.pressure` files, high memory without pressure, two spikes, a sustained stall, the band where it holds, its end, the run's end and a restarted worker, at injected times against a fixture cgroup. Reaching the ten-minute threshold through a real worker would need ten minutes of real memory pressure. What attention does with the record is tested at the public boundary.
 - The [process-tree sampler tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs): `tree_intervals_charge_deltas_and_new_processes_only` and `an_unreadable_tree_skips_that_sample_and_keeps_the_run` (criteria 1 and 2). One table drives injected snapshots through the same minute aggregator: a child that exits, a new child, a reused pid, a counter that steps backwards, and a missed read between two successes. The assertions pin non-negative cores, the full CPU of a process that appeared, the peak footprint, and that a miss adds no sample and does not move the baseline. A live tree cannot make a process exit on the sample boundary or refuse one read and then succeed. `macos_worker_records_a_spawned_child_tree` (criterion 4) spawns a child and grandchild that touch anonymous pages, then checks the stored minute covers that tree's footprint and CPU. It owns the child's process group from spawn, so a readiness failure or timeout still kills both, and teardown checks both identities are dead. `hold_child_tree` is the ignored re-exec those processes run; it is not a second invariant. `native_tree_attributes_a_build_like_workload` (criterion 4, native macOS kernel behavior; explicitly ignored) re-executes the worker in a fresh session, drives build-like processes through the production sampling interval, and compares the worker's session-tree CPU with each workload process's `getrusage` total. It asserts 85–110% attribution and emits the workload, tree-only, and host non-idle measurements as JSON. The host comparison is noisy on a shared machine, so this is run explicitly for native acceptance rather than as a recurring gate. The sampler is crate-private, and a boundary worker cannot substitute the tree it walks or reproduce launchd reparenting in another platform's integration test.
 - `crates/orbit-common/src/process/tests/ancestry.rs::a_child_is_in_the_process_tree_until_it_exits` (criterion 4). It reads this process's libproc tree, checks the root's `ri_phys_footprint` against `proc_pid_rusage` (under the lifetime maximum, and nearer the footprint than resident size when those differ), then spawns `/bin/sleep`, waits until that pid is in the tree, reaps it, and checks it is gone. A sandbox that refuses the tree defers only when `ps` itself is denied. No other test walks `proc_listchildpids`.
 - `crates/orbit-common/src/process/tests/ancestry.rs::native_cpu_time_agrees_with_getrusage` (criterion 4, native macOS kernel accounting). This explicitly ignored calibration compares own CPU nanoseconds from the production process tree with `getrusage`, retaining the native Mach timebase and raw counters. An exact child of the existing test binary isolates `RUSAGE_SELF` from concurrent tests; the workload is bounded to 250 ms of wall time with a 5% plus 5 ms sampling tolerance. No integration test performs this native comparison, and another binary would duplicate the isolated platform harness for the task's one-time calibration. Run it explicitly for native evidence, never as a recurring gate. It guards the nonunit Mach-timebase undercount [ORB-15994].
@@ -2547,7 +2571,7 @@ The [orbit-config audit delivery](../agents/records/reviews/unit-test-audit-orbi
 - `crates/orbit-store/src/driver/sqlite/host/schema/tests/ledger/registry.rs::task_registry_schema_prefix_goldens` (criterion 3, persisted-schema safety): the same per-prefix golden for the task registry's own ledger (`task_index/schema/tests/registry_schema.golden`), a separate SQLite file the store-open boundary never builds. Adoption, the `user_version` fence and newer-registry decisions use the public registry boundary in `tests/store/task_registry_ledger.rs`.
 
 - `the_hold_includes_the_horizon_and_a_later_instant_admits` (criterion 1), beside `crates/orbit-runtime/src/host/signal.rs`. One table pins the horizon arithmetic: equality holds, one second later admits, and a past timestamp holds. The pull and local drain tests, and the sweep test below, place the schedule with `Utc::now()` at minute granularity, so they cannot pin the one-second boundary without a race [ORB-15796].
-- `crates/orbit-core/src/app/routine/tests/sweep.rs::a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires` (criterion 2). The public `test_support::run_sweep_at` hardcodes the default host-signal probe, so a crate-root test cannot place a shutdown on either side of the horizon. The test drives `run_sweep_pass` with a `SweepContext` that injects the clock and a `FixedHostSignals` shutdown probe; it injects no horizon. The horizon is the fixed `HOST_SHUTDOWN_HOLD_MINUTES` (180). A shutdown 180 minutes after the tick is held. A shutdown 182 minutes after the tick baselines the routine, and a tick one minute later, with the shutdown 181 minutes away, fires it. These observations pin the horizon to exactly 180 minutes at minute granularity, so any other value fails the test, but the test cannot tell the constant from a literal 180 [ORB-15796].
+- [`sweep_shutdown_horizon.rs`](../../crates/orbit-core/tests/runtime/sweep_shutdown_horizon.rs): `a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires` now runs at the crate-root boundary in the `orbit-core` runtime integration binary. `test_support::run_sweep_at` hardcodes `FixedHostSignals::none()`, while `app::routine::run_sweep_pass` and `SweepContext` are public, so the crate-root test drives `run_sweep_pass` directly with an injected clock and `FixedHostSignals` shutdown probe (and no injected horizon). The horizon is the fixed `HOST_SHUTDOWN_HOLD_MINUTES` (180). A shutdown 180 minutes after the tick is held. A shutdown 182 minutes after the tick baselines the routine, and a tick one minute later, with the shutdown 181 minutes away, fires it. These observations pin the horizon to exactly 180 minutes at minute granularity, so any other value fails the test, but the test cannot tell the constant from a literal 180 [ORB-15796].
 
 - `schema` in `crates/orbit-runtime/src/stored/recovery_authority/tests/mod.rs` (criterion 3, persisted-authority safety): exercises adoption from a frozen pre-ledger SQL fixture across the shipped certificate and optional binding shapes, preserving each existing SQLite table definition and row, and checks newer-schema writer/read-only/refusal decisions and WAL sidecar retention after those opens close. Host authority is private and cannot be seeded or opened directly through the public leaf runtime API without weakening its trust boundary. Mutable cases re-execute in isolated children.
 

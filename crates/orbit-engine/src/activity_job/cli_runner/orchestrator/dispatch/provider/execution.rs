@@ -2,6 +2,7 @@
 
 use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
+use orbit_common::security::child_env::env_pair;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
 use orbit_common::text::floor_char_boundary;
 use orbit_tools::plugin::BrokeredCaller;
@@ -328,13 +329,9 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
     let orbit_env = orbit_tool_env(&host.run_settings().execution.launcher, &child_env)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let codex_mcp_args = if provider == "codex" {
-        let orbit_bin = orbit_env
-            .iter()
-            .find(|(name, _)| name == env_vars::ORBIT_BIN)
-            .map(|(_, value)| value.as_str())
-            .ok_or_else(|| {
-                DispatchError::CliInvocationPermanent("managed ORBIT_BIN missing".into())
-            })?;
+        let orbit_bin = env_pair(&orbit_env, env_vars::ORBIT_BIN).ok_or_else(|| {
+            DispatchError::CliInvocationPermanent("managed ORBIT_BIN missing".into())
+        })?;
         Some(codex_mcp_server_launch_args(orbit_bin).map_err(|error| {
             DispatchError::CliInvocationPermanent(format!("encode codex MCP command: {error}"))
         })?)

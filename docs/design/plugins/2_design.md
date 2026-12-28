@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Accepted
 feature: plugins
@@ -164,7 +164,9 @@ Rules:
   `{{config.<key>}}`. Filesystem templates render against the effective `[plugins.<ns>]`
   values (workspace config over global config over manifest defaults), stringifying non-string
   scalars. Conformance instead uses manifest defaults plus explicit fixture overrides (§5),
-  excluding caller settings. A workspace root that is not valid UTF-8 is refused.
+  excluding caller settings. A workspace root, plugin root or plugin state folder is refused
+  when its path is not valid UTF-8 or contains `*` or `?`: filesystem rules are text and read
+  those two characters as wildcards.
 - Every path is canonicalised and must stay inside the plugin root or the granted fs profile.
   A rendered relative fs root is relative to the plugin root everywhere (validation,
   registration, conformance, call-time sandboxing), never to Orbit's working directory.
@@ -425,7 +427,7 @@ plugin that is not installed or lacks requested grants gets its tools registered
 **The recorded grant set is tamper-evident.** `orbit plugin enable` and an upgrading `--grant`
 write an integrity value over the authorized set to `~/.orbit/plugins/.grants/<ns>.json`. The
 loader refuses a row whose grants do not match it: no tools, a `doctor` finding, and a `denied`
-audit row per load pass. The value is
+audit row when the refusal begins (§4.4). The value is
 `sha256("orbit.plugin.grants.v1\n<ns>\n<enabled|disabled>\n<sorted grants>")` — a plain
 digest, not a MAC, because the child can read the whole global root. What bounds an attacker
 is the write boundary: `orbit_tools` makes no Orbit store writable and never `plugins/` (the
@@ -562,11 +564,27 @@ Refused:
 - a root that contains the plugin install tree or Orbit's global root;
 - any root beneath the global root outside the plugin's own `{{plugin_state}}`;
 - a root that contains or lies inside the workspace's `.orbit` or `.git` (compared by path
-  component, so `{{workspace}}/.orbit-graph` is fine).
+  component, so `{{workspace}}/.orbit-graph` is fine);
+- a root whose path contains `*` or `?`, as given or once its links are resolved: a write
+  entry names one exact folder, and the macOS compiler reads those characters as wildcards.
+  Linux refuses it too, so a manifest means the same on both.
+
+A write path is resolved once, when the profile for a start is built: these checks, the
+operator's roots, a calling agent's rules and the sandbox rule all use that one path. A link
+in the path can change before the child runs. The start then refuses (`now resolves to …
+rather than the granted …`), and the next start resolves and checks the path anew.
 
 The rule runs at `orbit plugin validate`, registration (against a synthetic workspace) and
 call time (against the real one). An `fs` grant therefore cannot reopen `bin/`,
 `plugins/.grants`, another plugin's tree, workspace control files or Git hooks.
+
+*Links.* A `read` or `write` root may be reached through a symbolic link made where the
+plugin cannot write. The broker follows the path one link at a time, continuing with each
+link's target, and asks at every link whether the folder holding it is plugin-writable (the
+plugin's state or a granted write root; for a `write` root also the workspace). Such a link
+must resolve, and both it and the root it grants must stay inside that folder. A path
+through more than 40 links, the Linux lookup bound, is refused, and so a loop is. A `write`
+root below the workspace or the plugin's state may pass through no link at all.
 
 **Exact-file write admission.** `permissions.fs.write_files` requests writes to
 existing regular files, separately from directory roots in `fs.write`. It uses the
@@ -641,8 +659,10 @@ ORBIT_ALLOWED_TOOLS=orbit.task.show,orbit.search  ORBIT_PROC_ALLOWED_PROGRAMS=gi
 ```
 
 `ORBIT_PLUGIN_CALLBACK_FD` names the inherited descriptor carrying this backend's host-issued
-callback credential; its value is `3`, and the value itself is not a credential. Keep descriptor
-3 open in the backend and any descendant that needs callbacks. The host no longer issues
+callback credential; its value is `3`, and the value itself is not a credential. Descriptor `4`
+is the route on which the host runs a confined backend's calls; no variable names it. Keep
+both open in the backend and any descendant that needs callbacks: without `3` the credential
+is lost, without `4` a call the host must run is refused. The host no longer issues
 an environment token as a callback credential. `ORBIT_PLUGIN_CALLBACK` carries only a
 non-secret marker: without a valid descriptor it causes refusal, including after an
 unsandboxed descendant detaches from its original process tree. It grants no authority.
@@ -860,7 +880,9 @@ normally fd 3. Both entry points authenticate the descriptor and enforce the rec
 install. `ORBIT_PLUGIN` and the retired `ORBIT_PLUGIN_CALLBACK` token are not the current gate.
 A confined backend's nested `orbit` runs no host-run tool itself: it hands the call to the
 host that spawned the backend, which decides, runs and audits it (**The host runs a confined
-backend's calls**, below).
+backend's calls**, below). The call stays the backend's: the host's own terminal,
+`ORBIT_OPERATOR` and session decide none of it, so a task write on this route never has an
+operator's authority, and its artifacts carry no operator stamp.
 
 **The session carries the caller's ceiling.** One plugin is reachable from callers with
 different allowlists, so a name-only gate would admit the whole manifest list [ORB-12801].
@@ -944,7 +966,7 @@ recorded allowlist and session ceiling, and the host runs and audits them (below
 A `hm_*/ws_*` selector is decided by the host it names:
 
 - This machine's own ID names a local workspace, subject to the same checkout preflight.
-- For `orbit tool run`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` on stderr records the plugin, tool, selector and refusal. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
+- For `orbit tool run` and a plugin's `orbit <ns> <verb>`, a host registered with `orbit host add` is refused before any SSH attempt with `policy_denied`. The error names the selector and explains that cross-host callbacks are not supported from confined plugins. A `WARN` on stderr records the plugin, tool, selector and refusal. This is a preflight refusal, before the runtime’s persistent CLI audit guard opens. Local callbacks still use the recorded allowlist and session ceiling.
 - A host this machine does not list is refused before the selected workspace is opened, with `invalid_input` naming the host.
 
 For ordinary clients, MCP `tools/call` takes the same selectors. A host-qualified selector there goes through the MCP server's federated router, which refuses a machine it does not list with `unknown_selector` before contacting any destination, a host that does not answer with `unreachable_destination`, a host that answers without the workspace with `stale_route`, and an ambiguous workspace name with `unknown_selector`. (`unknown_host` belongs to the distinct explicit host-resolution entry point `host_workspace_selector`, not to `tools/call` selector routing.)
@@ -952,7 +974,8 @@ For ordinary clients, MCP `tools/call` takes the same selectors. A host-qualifie
 **Credential binding.** The descriptor must hold a current session record whose token names
 the same device and inode in the host-owned session directory; a forged file is no credential.
 The descriptor survives `setsid`, `exec` and a cleared environment when the backend keeps it
-open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3.
+open. `ORBIT_PLUGIN_CALLBACK_FD` selects the descriptor number, defaulting to 3. The host
+route below is always descriptor 4.
 
 **The host runs a confined backend's calls.** A confined backend's process tree is granted
 no Orbit store (§4.3), so its nested `orbit` changes none. The registration split that
@@ -1066,6 +1089,7 @@ matches a record, rejecting pid reuse.
 `state/plugin-callbacks/` (§4.3), so a caller that cannot is inside a plugin sandbox and, with
 no valid descriptor, is refused on both entry points. Clearing the child environment
 (`env -i`) retains identity when fd 3 stays open; closing that descriptor loses the credential.
+A confined backend also needs fd 4, its host route.
 Identity never reads another process's `environ`.
 
 ### 4.3 Sandboxing
@@ -1274,8 +1298,15 @@ granting no ancestor of a denied path and granting each allowed sibling in its o
 
 ### 4.4 Audit and provenance
 
-- A plugin refused for mismatched grants is audited at load as `plugin.load` / `denied` with
-  the claimed grant set (§3).
+- A plugin whose record is refused at load (grants, install path or build record) is audited
+  as `plugin.load` / `denied` with the claimed grant set (§3). Only the load pass that first
+  meets a refusal writes the row. Later passes in any process add to its count and last-seen
+  time in `plugin_load_refusals`, whose `execution_id` names that row. Another plugin, check,
+  message or claim (version, grants, install path, manifest digest or build) writes its own
+  row at once. A pass that finds the plugin no longer refused ends its refusals, so the same
+  refusal returning later writes a new row. While a refusal
+  stands, the `plugin-load` row of `orbit doctor` warns, and through it `host_unhealthy` in
+  `orbit attention`. `orbit audit stats` lists refusals met in its window.
 - Every call goes through the audited dispatch with `ToolEntryPoint` plus
   `plugin: {name, version, manifest_digest}`, where `manifest_digest` is the SHA-256 of the
   `plugin.yaml` bytes loaded for that call.
@@ -1427,13 +1458,18 @@ removed. A typed task field would do the same job as the tag but change the pers
 - `--input '<json>'` and `--input-file` are always accepted and win. The group declares the
   same `CommandOperation` and dispatches through the same `ToolRunArgs` as `orbit tool run`, so
   both spellings are one audited operation. `--dry-run` is accepted.
+- A workspace selector naming a registered remote host delivers the call there, as
+  `orbit tool run` does, including the refusal of a remote `--dry-run`. The group still comes
+  from this host's enabled plugins; `--explain` stays local.
 - Only a host-enabled plugin contributes a group. There is no passthrough: an unknown
   `orbit <word>`, including a host-disabled plugin's namespace, is clap's unknown-subcommand
   error. A plugin switched off in the current workspace keeps its group, and a call refuses
   through the audited dispatch with `plugin_disabled_in_workspace`.
   `orbit --help` lists groups under `Plugins:`; `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
-  full description is in `--help` and `orbit plugin show`.
+  full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
+  to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
+  <NAME>` prints it whole.
 - The tree is built at startup from the enabled `plugins` rows (SQLite opened read-only; no
   enabled row, no manifest read). Each load revalidates the plugin tree and resolves its
   schemas and definition patterns, including when `plugin.yaml` is unchanged. Parsed

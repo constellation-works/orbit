@@ -3,15 +3,11 @@ Archive a task
 Usage: orbit task archive [OPTIONS] <ID>
 
 Arguments:
-  <ID>
-          Task ID
+  <ID>  Task ID
 
 Options:
-      --force
-          Archive even if a live local run owns the task
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --force  Archive even if a live local run owns the task
+  -h, --help   Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

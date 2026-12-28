@@ -144,7 +144,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     `ensure_task_can_enter_workflow_honouring_schedule`
     (`app/task/transition/`), which is shared by explicit ship
     (`app/run/pipeline/submit/ship.rs`), the gate's dispatch re-check
-    (`app/run/pipeline_action/gate/admission.rs`) and worktree
+    (`app/run/pipeline/pipeline_action/gate/admission.rs`) and worktree
     admission (`admit_task_for_workflow_as_system`, reached from
     `adapter/engine_host/runtime_host/claims.rs`). Tool ship enforces the
     hold; an operator's CLI or dashboard ship may override it once the

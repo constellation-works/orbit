@@ -31,8 +31,8 @@ pub use settings::{
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
     AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigSnapshot, CouncilCeiling, ExperimentSettings, MachineSettings, MachineWebSettings,
-    MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
-    WorkerContainmentSettings, parse_resident_shift_start,
+    MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings, ScriptCeilingSettings,
+    StandingDrainSettings, WorkerContainmentSettings, parse_resident_shift_start,
 };
 pub(crate) use settings::{
     AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, COUNCIL_REFUSAL_PREFIX,

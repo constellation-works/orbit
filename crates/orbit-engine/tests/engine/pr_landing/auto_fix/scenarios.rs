@@ -213,7 +213,7 @@ fn read_deferral_entries(host: &DeliveryHost) -> Vec<TaskHistoryEntry> {
 }
 
 fn repair_attempts(host: &DeliveryHost) -> Vec<PrAutoFixAttempt> {
-    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER).unwrap()
 }
 
 fn rerun_count(host: &DeliveryHost) -> usize {
@@ -224,7 +224,7 @@ fn rerun_count(host: &DeliveryHost) -> usize {
 }
 
 fn repair_pushes(host: &DeliveryHost) -> Vec<PrAutoFixPush> {
-    orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER)
+    orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER).unwrap()
 }
 
 fn scripted_ran(host: &DeliveryHost, name: &str) -> bool {
@@ -927,10 +927,15 @@ fn docs_only_pr_with_base(
 // task/worktree ownership but inheriting only its durable ancestor authority.
 fn resume_auto_fix(fx: &Fixture, host: &DeliveryHost, reviewed: bool) -> Result<Value, String> {
     let mut input = auto_fix_input(fx);
-    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     if reviewed {
         input["reviewed_head_sha"] = json!(fx.candidate);
     }
+    resume_completion(fx, host, input)
+}
+
+/// [`resume_auto_fix`] with the completion step's own `input`.
+fn resume_completion(fx: &Fixture, host: &DeliveryHost, mut input: Value) -> Result<Value, String> {
+    input["published_head_sha"] = json!("{{ steps.push.output.local_sha }}");
     host.script("test_stub_checkpoint", json!({"unexpected": true}));
     let mut resume = PipelineState::new(RUN_ID.into(), "fixture-job".into(), json!({}));
     resume.step_states = BTreeMap::from([
@@ -1312,6 +1317,7 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
             if case != "unpublished" {
                 assert!(
                     orbit_types::workflow::pr_auto_fix_pushes(&host.history(TASK_ID), PR_NUMBER)
+                        .unwrap()
                         .is_empty()
                 );
             }
@@ -1496,6 +1502,138 @@ fn completion_hold_reevaluated_for_repaired_heads() {
                 assert_eq!(fx.merge_requests(), squash(&repair), "{case}");
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
             }
+        },
+    );
+}
+
+/// A recorded hold stays the outcome when the auto-fix watch of the held pull
+/// request fails: the error is reported after it. A repair handoff still fails
+/// the step, so the repair runs, and names the hold first.
+#[test]
+fn completion_hold_outlasts_a_failed_watch() {
+    auto_fix_table(
+        "auto_fix::completion_hold_outlasts_a_failed_watch",
+        "draft closed repair watched unwatched unheld_draft",
+        |case, row| {
+            // The repair row needs a candidate with readable failed-check logs.
+            let (fx, host, changed) = if case == "repair" {
+                let (fx, host) = docs_only_pr(row);
+                let log = "error: source failure\n --> src/contract:1:1\n";
+                plant_head_and_base_ci(&fx, log, ("success", log));
+                fx.script_checks(&["failure"]);
+                (fx, host, "README.md")
+            } else {
+                let (fx, host) = opened_review(row);
+                (fx, host, FEATURE)
+            };
+            match case {
+                "draft" | "unheld_draft" => {
+                    fx.script_checks(&["success"]);
+                    fs::write(fx.forge.join("pr-draft"), "").unwrap();
+                }
+                "closed" => fx.script_checks(&["closed"]),
+                "watched" | "unwatched" => fx.script_checks(&["success"]),
+                _ => {}
+            }
+            if case != "unheld_draft" {
+                host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                    name: Some("changed-paths".into()),
+                    paths: vec![changed.into()],
+                    ..Default::default()
+                }]);
+            }
+            let mut input = fx.complete_ungated_input();
+            input["auto_fix"] = json!(case != "unwatched");
+            let result = action(&host, "pr_complete", &input);
+            match case {
+                "unheld_draft" => {
+                    assert_refusal(
+                        &result.unwrap_err(),
+                        DeliveryRefusal::PullRequestDraft,
+                        case,
+                    );
+                }
+                "repair" => {
+                    let message = result.unwrap_err().to_string();
+                    assert!(is_check_repair(&message), "{case}: {message}");
+                    let hold = message.find("(rule changed-paths)").expect(case);
+                    let repair = message.find("pr_auto_fix_check_repair").expect(case);
+                    assert!(hold < repair, "{case}: {message}");
+                    assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+                }
+                _ => {
+                    let output = result.expect(case);
+                    assert_eq!(output["held_task_ids"], json!([TASK_ID]), "{case}");
+                    assert_eq!(output["completed_task_ids"], json!([]), "{case}");
+                    assert_eq!(output["completion_hold"]["rule"], "changed-paths", "{case}");
+                    assert_eq!(output["completion_hold"]["matched"], FEATURE, "{case}");
+                    assert_eq!(output["merge"]["merged"], false, "{case}");
+                    let code = match case {
+                        "draft" => Some(DeliveryRefusal::PullRequestDraft.error_code()),
+                        "closed" => Some(DeliveryRefusal::PullRequestClosed.error_code()),
+                        _ => None,
+                    };
+                    let Some(code) = code else {
+                        assert!(output.get("watch_error").is_none(), "{case}: {output}");
+                        assert!(output.get("advice").is_none(), "{case}: {output}");
+                        let reason = if case == "watched" {
+                            "auto_fix_mergeable"
+                        } else {
+                            "completion_held"
+                        };
+                        assert_eq!(output["merge"]["reason"], reason, "{case}");
+                        assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+                        return;
+                    };
+                    assert_eq!(output["watch_error"]["code"], code, "{case}: {output}");
+                    let message = output["watch_error"]["message"].as_str().expect(case);
+                    let advice = output["advice"].as_str().expect(case);
+                    let decision = advice.find("A person must decide this hold").expect(case);
+                    let failure = advice.find(message).expect(case);
+                    assert!(decision < failure, "{case}: {advice}");
+                }
+            }
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// A hold covers only a watch that ends in a typed delivery refusal or a
+/// timeout. A refusal, a failed validation and a lost push of a repair that
+/// the watch publishes still fail the step and name themselves.
+#[test]
+fn completion_hold_does_not_cover_a_refused_repair() {
+    auto_fix_table(
+        "auto_fix::completion_hold_does_not_cover_a_refused_repair",
+        "required_dirty required_revision validation_failed push_drift",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            host.set_completion_hold_rules(vec![orbit_types::workflow::CompletionHoldRule {
+                name: Some("changed-paths".into()),
+                paths: vec![FEATURE.into()],
+                ..Default::default()
+            }]);
+            fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
+            git(&fx.repo, &["add", "repair.txt"]);
+            git(&fx.repo, &["commit", "-m", "admitted repair"]);
+            let expected = repair_validation_case(&fx, &host, case).unwrap_or("23");
+            fx.script_checks(&["success"]);
+            let remote_before = fx.remote_tip(BRANCH);
+            let mut input = auto_fix_input(&fx);
+            input["completion"] = json!("done");
+            let error = resume_completion(&fx, &host, input).expect_err(case);
+            if case.starts_with("required_") {
+                assert!(error.contains("policy denied"), "{case}: {error}");
+            }
+            assert!(error.contains(expected), "{case}: {error}");
+            assert!(
+                host.history(TASK_ID)
+                    .iter()
+                    .any(|entry| entry.event == orbit_types::workflow::COMPLETION_HELD_EVENT),
+                "{case}: the hold is recorded before the watch"
+            );
+            assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );
 }
@@ -2046,7 +2184,29 @@ fn docs_only_auto_fix_repairs_shared_source_and_watches_published_green_head() {
                     },
                 );
             }
+            let written = host.tasks.lock().unwrap()[TASK_ID]
+                .execution_summary
+                .clone();
             let (outcome, events) = run_repair_job_with_audit(&host, input);
+            let recorded = host.tasks.lock().unwrap()[TASK_ID]
+                .execution_summary
+                .clone();
+            if fx.head() == fx.candidate || matches!(mode, "landed" | "landed_reviewed") {
+                assert_eq!(recorded, written, "{mode}: no repair commit, no entry");
+            } else {
+                let entry = recorded
+                    .strip_prefix(&written)
+                    .expect("the implementer's text is unchanged");
+                assert_eq!(entry.matches("## Repair ").count(), 1, "{mode}: {entry}");
+                for fact in [
+                    format!("Run `{RUN_ID}` repaired the failed step `complete_pr`"),
+                    format!("in commit `{}`", fx.head()),
+                    "earlier claims about them may no longer hold".to_string(),
+                    "- `src/contract`".to_string(),
+                ] {
+                    assert!(entry.contains(&fact), "{mode}: {fact}: {entry}");
+                }
+            }
             if matches!(mode, "unrelated" | "repair") {
                 let decision = events
                     .iter()
@@ -2732,6 +2892,48 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
                 "{case}: rerun happens at most once per head and repair"
             );
             assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+            assert_candidate_head_unchanged(&fx, case);
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+/// A no-edit repair record that cannot be read may be of this head, so the
+/// watcher stops, naming it, instead of admitting another repair.
+#[test]
+fn unreadable_no_edit_record_admits_no_repair() {
+    auto_fix_table(
+        "auto_fix::unreadable_no_edit_record_admits_no_repair",
+        "blocked conflicting",
+        |case, row| {
+            let (fx, host) = docs_only_pr(row);
+            host.script("test_ci_repair", json!({"mode":"no_edit_red"}));
+            if case == "conflicting" {
+                script_source_contract_checks(&fx, &host, "source_contract_dirty", "true");
+                land_base_fix(
+                    &host.repo,
+                    &[("README.md", "the base rewrites the readme\n")],
+                );
+            } else {
+                script_source_contract_repair(&fx, &host);
+            }
+            seed_auto_fix_history(
+                &host,
+                orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+                &json!({"pr_number": PR_NUMBER}),
+            );
+            let at = host.history(TASK_ID).last().unwrap().at.to_rfc3339();
+            let error = super::complete_with_logical_clock(&host, &auto_fix_input(&fx))
+                .expect_err(case)
+                .to_string();
+            assert!(
+                error.contains("auto_fix_stopped")
+                    && error.contains(orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)
+                    && error.contains(&at),
+                "{case}: {error}"
+            );
+            assert!(repair_attempts(&host).is_empty(), "{case}");
+            assert_eq!(rerun_count(&host), 0, "{case}");
             assert_candidate_head_unchanged(&fx, case);
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
@@ -4012,7 +4214,7 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
     let input = waited_auto_fix_input(&fx, 15, Some(5));
     let result = super::complete_with_logical_clock(&host, &input);
     let history = host.history(TASK_ID);
-    let attempts = pr_auto_fix_attempts(&history, PR_NUMBER);
+    let attempts = pr_auto_fix_attempts(&history, PR_NUMBER).unwrap();
     let base_red = history
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_base_red")

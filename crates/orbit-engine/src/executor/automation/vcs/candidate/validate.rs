@@ -60,7 +60,7 @@
 //! and whose every changed path since `base_sha` matches
 //! `workflow.light_delivery_paths` runs no command: the decision is
 //! `skipped_light_delivery` and each task's history records why (see
-//! [`crate::executor::automation::vcs::light_delivery`]). Any other changed path ignores the tag.
+//! [`super::light_delivery`]). Any other changed path ignores the tag.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -73,6 +73,7 @@ use std::collections::BTreeSet;
 use super::claim::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
 };
+use super::light_delivery::{light_delivery_decision, record_light_delivery};
 use super::{Identity, require_clean_checkout};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{
@@ -81,12 +82,9 @@ use crate::context::{
 };
 use crate::executor::automation::input::{input_string_field, required_job_run_id};
 use crate::executor::automation::vcs::candidate::replay::{deferred_replays, with_replays};
+use crate::executor::automation::vcs::commit::handoff::completed_task_ids_from_input;
 use crate::executor::automation::vcs::commit::{WideningProvenance, attribute_candidate_paths};
 use crate::executor::automation::vcs::git::{git_output, git_output_paths, is_ancestor};
-use crate::executor::automation::vcs::handoff::completed_task_ids_from_input;
-use crate::executor::automation::vcs::light_delivery::{
-    light_delivery_decision, record_light_delivery,
-};
 use crate::executor::automation::vcs::validation::{
     Command, Evaluation, HostEvidence, Lane, Validation, validation_decision, validation_scope,
 };

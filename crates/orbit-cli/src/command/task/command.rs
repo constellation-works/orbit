@@ -33,8 +33,7 @@ pub struct TaskCommand {
 }
 
 impl TaskCommand {
-    /// Run the command. Every subcommand but lock contention, which has no
-    /// app yet, runs through the task app's `exec`.
+    /// Run the command. Every subcommand runs through the task app's `exec`.
     pub(crate) fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
         self.command.execute_in(context)
     }

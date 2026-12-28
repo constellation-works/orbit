@@ -13,9 +13,13 @@ The gate that enforces each rule in the [`rust`](rules.md) subgroup of [STD-02](
 | R7 | Dependency-direction check bans surface crates (`clap`, terminal and log-subscriber crates) in the domain crate; the split decision itself is review-only |
 | R48 | review-only |
 | R49 | review-only |
-| R53 | Structure gate, copyable: `schema/mod.rs` defines no function, struct or enum, e.g. `! rg -n '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?(fn\|struct\|enum)\s' --glob '**/schema/mod.rs' src crates`; that every other file holds only table statements or step helpers is review-only |
+| R53 | `checks/schema_mod.py` reports any `fn`, `struct` or `enum` declared in a `schema/mod.rs`, ignoring comments and literals, and exits 2 when it cannot read the tree; that every other file holds only table statements or step helpers is review-only |
 | R8 | review-only (optionally `unreachable_pub = "warn"`, not in Orbit's baseline) |
 | R9 | review-only (Orbit does not gate it; see *Deviations* in [`STD-02.md`](../STD-02.md#deviations)) |
+| R58 | review-only: reject a new root or parent `pub use` of a descendant's function, constant or type, a caller that reaches through a sibling into a private leaf (including through an alias), and a `pub(in …)` path to a distant ancestor; read each domain's summary and its exports together. |
+| R59 | review-only: flag an exported free operation in a domain unit; reject a stateless type that only groups unrelated functions; reject a utility leaf that holds policy, a delivery decision or an artifact write. |
+| R60 | review-only: read each constructor's fields and each callback's target against the unit's declared imports; reject a domain unit that stores a host or context object, creates its own client, or takes a callback that calls a forbidden unit. |
+| R61 | local, partial: a dependency-direction check keeps a row per subdomain with its allowed siblings and refuses any other import, alias or re-export; a case that passes and a forbidden import that fails per row. Callbacks that reach a forbidden unit stay with review. |
 | R11 | review-only |
 | R12 | Error-translation check (registry of boundary errors → translator in owning unit; no `FooError::X => SurfaceError::Y` at call sites) — adopt once there are two or more translators |
 | R13 | `clippy::unwrap_used`, `clippy::expect_used` (+ `-D warnings`) |

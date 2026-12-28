@@ -53,21 +53,11 @@ impl<'a> Host<'a> {
         let root = &self.runtime.base().paths().repo_root;
         if self.dry_run {
             match self.inspection_cache {
-                Some(cache) => Source::read_only_with_cache(
-                    root,
-                    cache,
-                    self.runtime.base().environment().delivery_environment(),
-                ),
-                None => Source::read_only(
-                    root,
-                    self.runtime.base().environment().delivery_environment(),
-                ),
+                Some(cache) => Source::read_only_with_cache(root, cache, self.runtime.base().env()),
+                None => Source::read_only(root, self.runtime.base().env()),
             }
         } else {
-            Source::new(
-                root,
-                self.runtime.base().environment().delivery_environment(),
-            )
+            Source::new(root, self.runtime.base().env())
         }
     }
 

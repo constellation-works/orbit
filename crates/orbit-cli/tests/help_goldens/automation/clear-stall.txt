@@ -3,15 +3,11 @@ Clear a stalled condition on the workspace owner, audited
 Usage: orbit automation clear-stall [OPTIONS] --reason <REASON> <DEFINITION>
 
 Arguments:
-  <DEFINITION>
-          Routine or auto-task name (routine:<name> or auto-task:<name> when both exist)
+  <DEFINITION>  Routine or auto-task name; `routine:` or `auto-task:` prefix when both exist
 
 Options:
-      --reason <REASON>
-          Why the stall is cleared; kept in the audit record
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --reason <REASON>  Why the stall is cleared; kept in the audit record
+  -h, --help             Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

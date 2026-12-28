@@ -687,3 +687,49 @@ fn resident_checkpoint_refused_keeps_invalid_input_wire_and_serde_contract() {
         "invalid input: resident_record_invalid: `notes` exceeds 600 characters"
     );
 }
+
+#[test]
+fn task_bundle_payload_fault_survives_rebuilds_and_stays_off_the_wire() {
+    use orbit_common::ArtifactPayloadFault;
+    use orbit_common::security::redaction::redact_all_error;
+
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    for (fault, problem) in [
+        (ArtifactPayloadFault::Missing, "references missing file"),
+        (ArtifactPayloadFault::SizeMismatch, "size mismatch for"),
+        (ArtifactPayloadFault::DigestMismatch, "sha256 mismatch for"),
+    ] {
+        let reason = format!("store error: artifact manifest {problem} /b/files/x");
+        let corrupt = |reason: &str| OrbitError::TaskBundleCorrupt {
+            task_id: "ORB-1".into(),
+            path: "/b".into(),
+            reason: reason.into(),
+            payload_fault: Some(fault),
+        };
+        let error = corrupt(&reason);
+        assert_eq!(
+            error.to_string(),
+            format!("task bundle corrupt for ORB-1 at /b: {reason}")
+        );
+        assert_eq!(error.wire_code(), "task_bundle_corrupt");
+        assert_eq!(
+            serde_json::to_string(&error).expect("serialize"),
+            format!(
+                r#"{{"TaskBundleCorrupt":{{"task_id":"ORB-1","path":"/b","reason":"{reason}"}}}}"#
+            )
+        );
+
+        let rebuilt = redact_all_error(corrupt(&format!("{reason} {secret}")))
+            .with_message_suffix("; restore it");
+        let text = rebuilt.to_string();
+        assert!(!text.contains(secret), "{text}");
+        assert!(text.ends_with("; restore it"), "{text}");
+        assert!(
+            matches!(
+                rebuilt,
+                OrbitError::TaskBundleCorrupt { payload_fault, .. } if payload_fault == Some(fault)
+            ),
+            "{text}"
+        );
+    }
+}

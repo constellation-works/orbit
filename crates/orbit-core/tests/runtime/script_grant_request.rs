@@ -153,6 +153,45 @@ fn fixture() -> Fixture {
     fx
 }
 
+/// `fixture` with the repository reached through a symlink, so the
+/// runtime's repo root is spelled via the link while the script paths it
+/// loads resolve physically.
+#[cfg(unix)]
+fn fixture_through_symlink() -> Fixture {
+    crate::scenarios::require_isolated_mutable_fixture(
+        "script_grant_request::fixture_through_symlink",
+    );
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit/resources/scripts")).unwrap();
+    std::fs::create_dir_all(repo.join("tools")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[decision_channel]\nenabled = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("sweep.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: sweep\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:{SCRIPT}\n"
+        ),
+    )
+    .unwrap();
+    let link = root.path().join("repo-link");
+    std::os::unix::fs::symlink(&repo, &link).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &link.join(".orbit")).unwrap();
+    let fx = Fixture {
+        _root: root,
+        repo: link,
+        runtime,
+    };
+    fx.write_manifest("");
+    fx.write_entry("echo '{}'\n");
+    fx
+}
+
 fn agent_session() -> ToolSessionContext {
     ToolSessionContext {
         effective_capabilities: [McpCapability::Agent].into(),
@@ -282,6 +321,7 @@ fn stored_script_grant_timeout_checks() {
                 workspace_path: None,
                 timeout_seconds: None,
             },
+            orbit_common::process::Launch::plain(),
         )
         else {
             panic!("the grant gate must refuse before sandbox supervision");
@@ -316,6 +356,7 @@ fn script_grant_request_scenarios() {
     a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it();
     a_human_answer_grants_the_reviewed_digest_and_the_step_passes_the_grant_gate();
     a_stale_grant_raises_a_request_with_both_digests_and_the_diff();
+    a_stale_grant_names_its_commit_through_a_symlinked_repo_root();
     an_answer_after_the_script_changed_is_refused_and_grants_nothing();
     an_insufficient_grant_raises_a_request_naming_requested_and_granted();
     a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashboard();
@@ -325,6 +366,8 @@ fn script_grant_request_scenarios() {
     a_symlinked_witness_is_refused_by_the_verified_read();
     a_non_ascii_witness_hex_is_refused_without_panicking();
     agents_and_unauthorized_callbacks_cannot_answer_or_grant();
+    script_grant_holder_matches_script_tag_not_rendered_title();
+    legacy_script_grant_holder_is_reused_deduplicated_and_superseded();
 }
 
 fn granted_bytes_come_from_the_verified_witness_snapshot() {
@@ -557,6 +600,66 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
         payload.diff
     );
 }
+
+#[cfg(unix)]
+fn a_stale_grant_names_its_commit_through_a_symlinked_repo_root() {
+    let fx = fixture_through_symlink();
+    // The reproduction's precondition: the runtime spells the repo root
+    // through the link, while the entry it loads is resolved physically.
+    // Without the spelling difference this scenario proves nothing.
+    assert_eq!(
+        fx.runtime.base().paths().repo_root,
+        fx.repo,
+        "the runtime reached the repository through the symlink"
+    );
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::run(&fx.repo, args).unwrap();
+        assert!(output.success, "git {args:?}: {}", output.stderr);
+    };
+    git(&["init", "-q"]);
+    git(&["add", "tools"]);
+    git(&[
+        "-c",
+        "user.name=qa",
+        "-c",
+        "user.email=qa@example.com",
+        "commit",
+        "-qm",
+        "Add the report",
+    ]);
+    fx.runtime
+        .stored()
+        .grant_script(SCRIPT, &ScriptGrantOptions::default())
+        .unwrap();
+    fx.write_entry("echo '{\"changed\": true}'\n");
+    git(&[
+        "-c",
+        "user.name=qa",
+        "-c",
+        "user.email=qa@example.com",
+        "commit",
+        "-qam",
+        "Report a change",
+    ]);
+    let overview = orbit_core::app::run::script_grant_overview(&fx.runtime)
+        .unwrap()
+        .into_iter()
+        .find(|script| script.name == SCRIPT)
+        .unwrap();
+    assert_eq!(overview.state, "stale");
+    assert!(
+        overview
+            .stale_commit
+            .as_deref()
+            .is_some_and(|commit| commit.ends_with(" Report a change")),
+        "the overview names the commit that made the grant stale through a \
+         symlinked repo root: {:?}",
+        overview.stale_commit
+    );
+}
+
+#[cfg(not(unix))]
+fn a_stale_grant_names_its_commit_through_a_symlinked_repo_root() {}
 
 fn an_answer_after_the_script_changed_is_refused_and_grants_nothing() {
     let fx = fixture();
@@ -907,5 +1010,345 @@ fn agents_and_unauthorized_callbacks_cannot_answer_or_grant() {
     assert_eq!(
         still_open.id, request.id,
         "the request stays open for the human"
+    );
+}
+
+fn script_grant_holder_matches_script_tag_not_rendered_title() {
+    use orbit_types::task::TaskStatus;
+    use orbit_types::workflow::activity_job::{SCRIPT_GRANT_TASK_TAG, script_grant_script_tag};
+
+    let fx = fixture();
+    // A decoy task with the exact rendered holder title (and even the generic
+    // `script-grant` tag, without `script-grant:<script>`) must NOT be chosen
+    // as the holder task.
+    let decoy = task::add_task(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: format!("Script grant requests: `{SCRIPT}`"),
+            description: "Decoy task quoting the rendered holder title.".into(),
+            acceptance_criteria: vec!["Decoy remains untouched.".into()],
+            tags: vec![SCRIPT_GRANT_TASK_TAG.to_string()],
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    fx.run();
+    let (first_request, _) = fx.only_open();
+    assert_ne!(
+        first_request.task_id, decoy.id,
+        "holder lookup must not match by rendered title alone"
+    );
+    let holder = task::get_task(fx.runtime.stored(), &first_request.task_id).unwrap();
+    assert!(
+        holder
+            .tags
+            .iter()
+            .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+        "holder task must carry the scoped script-grant:<script> tag: {:?}",
+        holder.tags
+    );
+
+    // Renaming the real holder task's title must still reuse it on a later
+    // refusal because lookup matches the typed tag, not the rendered title.
+    task::update_task_as_human(
+        &fx.runtime,
+        &holder.id,
+        task::TaskUpdateParams {
+            title: Some("Renamed script grant holder".into()),
+            ..Default::default()
+        },
+        HUMAN.into(),
+    )
+    .unwrap();
+    fx.write_entry("echo '{\"changed\":true}'\n");
+    fx.run();
+    let (second_request, _) = fx.only_open();
+    assert_ne!(
+        second_request.id, first_request.id,
+        "changed digest supersedes the earlier request"
+    );
+    assert_eq!(
+        second_request.task_id, holder.id,
+        "renamed holder must be reused via its script-grant:<script> tag"
+    );
+}
+
+fn legacy_script_grant_holder_is_reused_deduplicated_and_superseded() {
+    use orbit_types::task::{DecisionRequestState, TaskStatus};
+    use orbit_types::workflow::activity_job::{SCRIPT_GRANT_TASK_TAG, script_grant_script_tag};
+
+    let strip_script_tag = |fx: &Fixture, task_id: &str| {
+        task::update_task_as_human(
+            &fx.runtime,
+            task_id,
+            task::TaskUpdateParams {
+                tags: Some(vec![
+                    SCRIPT_GRANT_TASK_TAG.to_string(),
+                    "script-steps".to_string(),
+                ]),
+                ..Default::default()
+            },
+            HUMAN.into(),
+        )
+        .unwrap();
+        let stripped = task::get_task(fx.runtime.stored(), task_id).unwrap();
+        assert!(
+            !stripped
+                .tags
+                .iter()
+                .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+            "pre-tag holder fixture must omit script-grant:<script>: {:?}",
+            stripped.tags
+        );
+    };
+
+    let open_script_grant_holders = |fx: &Fixture| {
+        task::list_task_metadata(fx.runtime.stored())
+            .unwrap()
+            .into_iter()
+            .filter(|task| task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG))
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Pre-ORB-40898 holder reuse + deduplication against an open request,
+    // while ignoring a title-only decoy and an untagged holder for another script.
+    let fx = fixture();
+    let decoy = task::add_task(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: format!("Script grant requests: `{SCRIPT}`"),
+            description: "Decoy task quoting the rendered holder title.".into(),
+            acceptance_criteria: vec!["Decoy remains untouched.".into()],
+            tags: vec![
+                SCRIPT_GRANT_TASK_TAG.to_string(),
+                "script-steps".to_string(),
+            ],
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let other_script = "other_report";
+    std::fs::write(
+        fx.repo
+            .join(format!(".orbit/resources/scripts/{other_script}.yaml")),
+        format!(
+            "schemaVersion: 1\nkind: Script\nmetadata:\n  name: {other_script}\nspec:\n  description: Other report.\n  entry: tools/other.sh\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(fx.repo.join("tools/other.sh"), "#!/bin/sh\necho '{}'\n").unwrap();
+    std::fs::write(
+        fx.repo.join("other.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: other\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: run\n      target: script:{other_script}\n"
+        ),
+    )
+    .unwrap();
+    let _ = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &fx.repo.join("other.yaml"),
+        json!({}),
+    );
+    let (other_request, _) = fx.only_open();
+    strip_script_tag(&fx, &other_request.task_id);
+
+    fx.run();
+    let first_request = fx
+        .open()
+        .into_iter()
+        .find(|request| {
+            request
+                .script_grant
+                .as_ref()
+                .is_some_and(|grant| grant.name == SCRIPT)
+        })
+        .expect("an open script_grant request for SCRIPT");
+    assert_ne!(first_request.task_id, decoy.id);
+    assert_ne!(first_request.task_id, other_request.task_id);
+    let holder_id = first_request.task_id.clone();
+
+    // Put the real holder into pre-ORB-40898 shape (no script-grant:<script> tag)
+    // and rename its title so lookup cannot rely on the rendered title.
+    strip_script_tag(&fx, &holder_id);
+    task::update_task_as_human(
+        &fx.runtime,
+        &holder_id,
+        task::TaskUpdateParams {
+            title: Some("Renamed legacy script grant holder".into()),
+            ..Default::default()
+        },
+        HUMAN.into(),
+    )
+    .unwrap();
+    let holder_count_before = open_script_grant_holders(&fx).len();
+
+    let repeat = fx.run();
+    assert!(
+        repeat.contains("existing grant request"),
+        "repeat refusal must deduplicate against open request on legacy holder: {repeat}"
+    );
+    let open_for_script: Vec<_> = fx
+        .open()
+        .into_iter()
+        .filter(|request| {
+            request
+                .script_grant
+                .as_ref()
+                .is_some_and(|grant| grant.name == SCRIPT)
+        })
+        .collect();
+    assert_eq!(open_for_script.len(), 1, "{open_for_script:?}");
+    assert_eq!(open_for_script[0].id, first_request.id);
+    assert_eq!(open_for_script[0].task_id, holder_id);
+    assert_eq!(
+        open_script_grant_holders(&fx).len(),
+        holder_count_before,
+        "reusing the legacy holder must not create a duplicate holder task"
+    );
+    let reused = task::get_task(fx.runtime.stored(), &holder_id).unwrap();
+    assert!(
+        reused
+            .tags
+            .iter()
+            .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+        "reused legacy holder must backfill script-grant:<script>: {:?}",
+        reused.tags
+    );
+    assert!(
+        task::get_task_decision_requests(&fx.runtime, &decoy.id)
+            .unwrap()
+            .is_empty(),
+        "title-only decoy must remain untouched"
+    );
+
+    // 2. Deduplication against an operator-rejected request on a pre-ORB-40898 holder.
+    let fx = fixture();
+    fx.run();
+    let (rejected_request, _) = fx.only_open();
+    let rejected_holder_id = rejected_request.task_id.clone();
+    fx.answer(&rejected_request, "reject")
+        .expect("operator rejects the script grant request");
+    assert!(fx.open().is_empty());
+    strip_script_tag(&fx, &rejected_holder_id);
+    let holder_count_before = open_script_grant_holders(&fx).len();
+
+    let repeat_rejected = fx.run();
+    assert!(
+        repeat_rejected.contains("existing grant request"),
+        "repeat refusal must deduplicate against rejected request on legacy holder: {repeat_rejected}"
+    );
+    assert!(
+        fx.open().is_empty(),
+        "repeat refusal after rejection must not raise a duplicate open request"
+    );
+    assert_eq!(
+        open_script_grant_holders(&fx).len(),
+        holder_count_before,
+        "reusing a legacy holder with a rejected request must not create a duplicate holder"
+    );
+    let rejected_holder = task::get_task(fx.runtime.stored(), &rejected_holder_id).unwrap();
+    assert!(
+        rejected_holder
+            .tags
+            .iter()
+            .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+        "reused legacy holder must backfill script-grant:<script>: {:?}",
+        rejected_holder.tags
+    );
+
+    // 3. Superseding on a pre-ORB-40898 holder when digest or capability set changes.
+    let fx = fixture();
+    let decoy = task::add_task(
+        &fx.runtime,
+        task::TaskAddParams {
+            title: format!("Script grant requests: `{SCRIPT}`"),
+            description: "Decoy task quoting the rendered holder title.".into(),
+            acceptance_criteria: vec!["Decoy remains untouched.".into()],
+            tags: vec![
+                SCRIPT_GRANT_TASK_TAG.to_string(),
+                "script-steps".to_string(),
+            ],
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    fx.run();
+    let (first_open, _) = fx.only_open();
+    let holder_id = first_open.task_id.clone();
+    assert_ne!(holder_id, decoy.id);
+    strip_script_tag(&fx, &holder_id);
+    let holder_count_before = open_script_grant_holders(&fx).len();
+
+    // Changed script digest supersedes the earlier open request on the same legacy holder.
+    fx.write_entry("echo '{\"changed_digest\":true}'\n");
+    fx.run();
+    let (second_open, _) = fx.only_open();
+    assert_ne!(second_open.id, first_open.id);
+    assert_eq!(
+        second_open.task_id, holder_id,
+        "changed digest must reuse the legacy holder so the earlier open request is superseded"
+    );
+    assert_eq!(
+        open_script_grant_holders(&fx).len(),
+        holder_count_before,
+        "superseding on a legacy holder must not create a duplicate holder task"
+    );
+    let requests = task::get_task_decision_requests(&fx.runtime, &holder_id).unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .find(|request| request.id == first_open.id)
+            .map(|request| request.state),
+        Some(DecisionRequestState::Superseded),
+        "earlier open request must be superseded: {requests:?}"
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .find(|request| request.id == second_open.id)
+            .map(|request| request.state),
+        Some(DecisionRequestState::Open),
+        "replacement request must be open: {requests:?}"
+    );
+
+    // Strip the tag again and change the capability set: supersedes on the same holder.
+    strip_script_tag(&fx, &holder_id);
+    fx.write_manifest("  requests:\n    network: https\n");
+    fx.run();
+    let (third_open, _) = fx.only_open();
+    assert_ne!(third_open.id, second_open.id);
+    assert_eq!(
+        third_open.task_id, holder_id,
+        "changed capability set must reuse the legacy holder and supersede the prior open request"
+    );
+    assert_eq!(open_script_grant_holders(&fx).len(), holder_count_before);
+    let requests = task::get_task_decision_requests(&fx.runtime, &holder_id).unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .find(|request| request.id == second_open.id)
+            .map(|request| request.state),
+        Some(DecisionRequestState::Superseded),
+        "second request must be superseded after capability change: {requests:?}"
+    );
+    let final_holder = task::get_task(fx.runtime.stored(), &holder_id).unwrap();
+    assert!(
+        final_holder
+            .tags
+            .iter()
+            .any(|tag| tag == &script_grant_script_tag(SCRIPT)),
+        "legacy holder must backfill script-grant:<script> after capability-change reuse: {:?}",
+        final_holder.tags
+    );
+    assert!(
+        task::get_task_decision_requests(&fx.runtime, &decoy.id)
+            .unwrap()
+            .is_empty(),
+        "title-only decoy must remain ignored"
     );
 }

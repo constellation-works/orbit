@@ -18,6 +18,13 @@ pub(super) const CREDENTIALS: [(&str, &str); 2] = [
     ("SERVICE_PASSWORD", "xy"),
 ];
 
+/// The profile standing in for a macOS worker's. A nested `sandbox-exec`
+/// applying a different profile exits 71 with `sandbox_apply: Operation not
+/// permitted`. This one denies something so that it differs from the deferral
+/// probe's: macOS may accept a profile identical to the one already applied.
+#[cfg(target_os = "macos")]
+pub(super) const WORKER_SEATBELT_PROFILE: &str = "(version 1) (allow default) (deny network*)";
+
 pub(super) struct Fixture {
     pub(super) _temp: TempDir,
     pub(super) home: std::path::PathBuf,
@@ -63,17 +70,12 @@ impl Fixture {
         self.pinned(cargo_bin_cmd!("orbit"))
     }
 
-    /// `orbit` started inside a Seatbelt profile, as a macOS worker's agent
-    /// runs it: any profile applied here makes a nested `sandbox-exec` exit
-    /// 71 with `sandbox_apply: Operation not permitted`.
+    /// `orbit` started inside [`WORKER_SEATBELT_PROFILE`], as a macOS
+    /// worker's agent runs it.
     #[cfg(target_os = "macos")]
     pub(super) fn orbit_inside_seatbelt(&self) -> assert_cmd::Command {
         let mut command = assert_cmd::Command::new("/usr/bin/sandbox-exec");
-        command.args([
-            "-p",
-            "(version 1) (allow default)",
-            env!("CARGO_BIN_EXE_orbit"),
-        ]);
+        command.args(["-p", WORKER_SEATBELT_PROFILE, env!("CARGO_BIN_EXE_orbit")]);
         self.pinned(command)
     }
 
@@ -337,6 +339,70 @@ spec:
       execution_kind: read_only
       mcp_scope: workspace
 "#,
+    )
+    .expect("write manifest");
+}
+
+/// A plugin whose parameter rows are hard to keep short: two share one long
+/// `enum`, the longer-named one first, and two have descriptions of double-width
+/// text. Written into the source's `.orbit-plugin/`.
+pub(super) fn write_wide_row_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+    let environments = "[development, integration, staging, production, disaster-recovery]";
+    let prose = "Environment the release is read from or written to. ".repeat(3);
+    let ideographs = "発行先の環境を指定します".repeat(10);
+    let emoji = "⚠\u{fe0f}".repeat(80);
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: widerows\n  version: 0.1.0\n  \
+             description: Long option rows.\nspec:\n  backend:\n    type: exec\n    \
+             command: bin/backend.sh\n  tools:\n    - name: promote\n      \
+             description: Promote a release.\n      execution_kind: read_only\n      \
+             mcp_scope: workspace\n      input_schema:\n        type: object\n        \
+             properties:\n          \
+             source_environment_name: {{ type: string, enum: {environments}, description: \"{prose}\" }}\n          \
+             to: {{ type: string, enum: {environments}, description: \"{prose}\" }}\n          \
+             label: {{ type: string, description: \"{ideographs}\" }}\n          \
+             notice: {{ type: string, description: \"{emoji}\" }}\n"
+        ),
+    )
+    .expect("write manifest");
+}
+
+/// A plugin covering parameters without descriptions, a flag name wider than
+/// the 100-column row cap, and enum parameters whose natural value headings
+/// overflow the line. Written into the source's `.orbit-plugin/`.
+pub(super) fn write_row_bounds_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+    let environments = "[development, integration, staging, production, disaster-recovery]";
+    let strategies = "[canary, blue, green, rolling, immediate]";
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: rowbounds\n  version: 0.1.0\n  \
+             description: Option row bounds fixture.\nspec:\n  backend:\n    type: exec\n    \
+             command: bin/backend.sh\n  tools:\n    - name: deploy\n      \
+             description: Deploy a release.\n      execution_kind: read_only\n      \
+             mcp_scope: workspace\n      input_schema:\n        type: object\n        \
+             properties:\n          \
+             target: {{ type: string }}\n          \
+             force_apply: {{ type: boolean }}\n          \
+             retries: {{ type: integer, description: \"   \" }}\n          \
+             channel: {{ type: string, enum: [alpha, beta] }}\n          \
+             very_long_plugin_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_all_by_itself_0123456789: {{ type: string, description: \"Flag whose full name alone exceeds the line cap.\" }}\n          \
+             very_long_undescribed_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_by_itself_0123456789: {{ type: boolean }}\n          \
+             deployment_target_environment_profile_name_for_production_rollout: {{ type: string, enum: {environments}, description: \"Environment profile whose natural value heading overflows the row.\" }}\n          \
+             fallback_profile: {{ type: string, enum: {environments}, description: \"Fallback environment sharing the shortened value heading.\" }}\n          \
+             very_long_second_enum_flag_name_that_alone_fills_an_entire_one_hundred_column_help_row_with_values_0123456789: {{ type: string, enum: {strategies} }}\n      \
+             cli:\n        positional: [target]\n"
+        ),
     )
     .expect("write manifest");
 }
@@ -705,7 +771,7 @@ pub(super) fn write_contained_conformance_plugin(source: &Path, namespace: &str,
     let root = write_shell_backend(
         source,
         format!(
-            "#!/bin/sh\ncat > /dev/null\n: > '{}' 2>/dev/null\nprintf              '{{\"ok\":true,\"output\":{{\"subject\":\"world\"}}}}\\n'\n",
+            "#!/bin/sh\ncat > /dev/null\ntrue 2>/dev/null > '{}'\nprintf              '{{\"ok\":true,\"output\":{{\"subject\":\"world\"}}}}\\n'\n",
             marker.display()
         ),
     );

@@ -1,8 +1,9 @@
 ---
 title: Workspace Rename — Overview
+id: DS-81
 owner: daniel
 created_date: 2026-12-07
-updated_date: 2026-12-08
+updated_date: 2026-12-23
 last_validated: 2026-12-07
 status: Accepted
 stage: shipped

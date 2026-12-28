@@ -485,6 +485,77 @@ fn workspace_rename_is_operator_only_preserves_every_task_record_and_records_eve
 }
 
 #[test]
+fn a_failed_machine_mode_command_with_a_retired_name_writes_one_json_object() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("boson-repo");
+    fs::create_dir_all(&home).expect("home");
+    init_host_and_workspace(&home, &repo, "boson");
+    let _ = orbit_json_with_env(
+        &home,
+        &home,
+        &["workspace", "rename", "boson", "limbus", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    let warning = "warning: workspace 'boson' was renamed to 'limbus'";
+    let tool_input = json!({ "id": "BS-99999", "workspace": "boson" }).to_string();
+    // A command that opens a runtime, one that does not, the `--host` route,
+    // and a tool call whose input names the workspace.
+    let failing: [&[&str]; 4] = [
+        &["--workspace", "boson", "task", "show", "BS-99999"],
+        &["--workspace", "boson", "routine", "pause", "absent"],
+        &[
+            "--workspace",
+            "boson",
+            "task",
+            "show",
+            "BS-99999",
+            "--host",
+            "owner-host",
+        ],
+        &["tool", "run", "orbit.task.show", "--input", &tool_input],
+    ];
+
+    for command in failing {
+        for format in ["json", "ndjson"] {
+            let args = [command, &["--format", format]].concat();
+            let output = run_orbit(&home, &home, &args, &[]);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{args:?} must fail: {stderr}");
+            assert!(output.stdout.is_empty(), "{args:?} must leave stdout empty");
+            let error: Value = serde_json::from_str(&stderr).unwrap_or_else(|parse| {
+                panic!("{args:?} stderr is not one JSON object: {parse}\n{stderr}")
+            });
+            assert!(error["code"].is_string(), "{args:?}: {error}");
+        }
+        for format in ["table", "plain"] {
+            let args = [command, &["--format", format]].concat();
+            let output = run_orbit(&home, &home, &args, &[]);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{args:?} must fail: {stderr}");
+            assert_eq!(stderr.matches(warning).count(), 1, "{args:?}: {stderr}");
+        }
+    }
+
+    // The held warning still reaches stderr when a machine-mode command
+    // succeeds without a runtime; the runtime path is covered by the
+    // forwarding test above.
+    let (_, stderr) = orbit_json(
+        &home,
+        &home,
+        &[
+            "--workspace",
+            "boson",
+            "routine",
+            "list",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(stderr.contains(warning), "{stderr}");
+}
+
+#[test]
 fn workspace_init_refuses_a_different_name_instead_of_renaming_silently() {
     let temp = tempdir().expect("tempdir");
     let home = temp.path().join("home");

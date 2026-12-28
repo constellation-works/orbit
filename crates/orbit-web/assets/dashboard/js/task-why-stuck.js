@@ -1,6 +1,6 @@
 // Orbit dashboard task description and criteria toggles, why-stuck and the block callout.
 
-import { captureWorkspaceVisit, el, fetchJson, onWorkspaceChange, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, onWorkspaceChange, postJson, refusalText } from './common.js';
 import { taskState, absTimeNode, taskRunHref, aggregateRefusalTitle, canMutateTask, refreshTasks, rerender, taskDispatchIdentity, taskMutationPath } from './task-shared.js';
 import { confirmActPress } from './act-press.js';
 import * as taskComments from './task-comments.js';
@@ -181,11 +181,6 @@ function forgetStepOutcome(key, context) {
   if (stepOutcomes.delete(key)) rerender(context);
 }
 
-function refusalText(error) {
-  const message = error && error.message ? error.message : String(error);
-  return error && error.code ? `Refused (${error.code}): ${message}` : `Refused: ${message}`;
-}
-
 // Read the step's card as it is now, show it, and on Run make the call the
 // card showed. The server derives the step again and refuses a call that
 // moved, so a stale card runs nothing; the tool's own refusal comes back as
@@ -240,7 +235,7 @@ function whyStuckEscalationValue(task, fact) {
   const note = whyStuckNote(fact);
   const block = task.block || {};
   const readableNote = fact && fact.availability === "read" && typeof fact.text === "string" && fact.text.trim();
-  if (task.status === "blocked" && block.cause === "escalation" && readableNote &&
+  if (task.status === "blocked" && !taskDecision.blockDecision(task) && block.cause === "escalation" && readableNote &&
       typeof block.reason === "string" && block.reason.trim() === fact.text.trim()) {
     const reference = el("a", { text: "See blocked note above" });
     const headingId = `block-heading-${task.id}`;
@@ -350,46 +345,45 @@ function whyStuckChecks(pull) {
 
 // Core selects the latest block or escalation and supplies readable evidence.
 // Render it as text: diagnoses and operator actions are untrusted task content.
-// The blocked task's attention card. A final-recovery decision shows its short
-// summary and one button per option; a block with no decision shows the summary
-// and the exact human action. The raw diagnosis, the block time and the links to
-// the escalation and the run sit under a collapsed "Details".
-export function buildTaskBlockCallout(task, context, detail) {
-  if (task.status !== "blocked") return null;
+// The blocked task's attention card when no decision asks about the block: the
+// reason and the exact human action, then the links to the escalation and the
+// run. Only the block time sits under a collapsed "Details". With an open block
+// decision, the decision section shows `buildBlockEvidence` instead.
+export function buildTaskBlockCallout(task, detail) {
+  if (task.status !== "blocked" || taskDecision.blockDecision(task)) return null;
   const block = task.block || {};
-  const decision = taskDecision.blockDecision(task);
   const headingId = `block-heading-${task.id}`;
   const reason = block.reason || "No block reason was recorded.";
-  const summary = (decision && decision.summary) || reason;
   const content = el("div", { class: "task-attention-content" }, [
     el("h3", { class: "task-attention-title", id: headingId, text: "Blocked · needs your attention" }),
   ]);
-  if (decision) {
-    content.appendChild(taskDecision.buildDecisionCard(task, decision, detail, context));
-    if (!decision.summary) {
-      content.insertBefore(el("p", { class: "task-attention-body task-block-reason", text: summary }), content.children[1]);
-    }
-  } else {
-    content.appendChild(el("p", { class: "task-attention-body task-block-reason", text: summary }));
-    const next = block.next_action || (task.next_step && task.next_step.resume_command
-      ? "Review the failed run, resolve the cause, then resume the run or move this task back to backlog."
-      : "Review the task and its evidence, resolve the cause, then move this task back to backlog when it is ready to retry.");
-    content.appendChild(el("p", { class: "decision-human-action task-block-next" }, [
-      el("strong", { text: "Do this: " }),
-      el("span", { text: next }),
-    ]));
-  }
-  content.appendChild(buildBlockDetails(task, block, context, detail, summary));
+  content.appendChild(el("p", { class: "task-attention-body task-block-reason", text: reason }));
+  const next = block.next_action || (task.next_step && task.next_step.resume_command
+    ? "Review the failed run, resolve the cause, then resume the run or move this task back to backlog."
+    : "Review the task and its evidence, resolve the cause, then move this task back to backlog when it is ready to retry.");
+  content.appendChild(el("p", { class: "decision-human-action task-block-next" }, [
+    el("strong", { text: "Do this: " }),
+    el("span", { text: next }),
+  ]));
+  content.append(buildBlockActions(task, block, detail), buildBlockDetails(block, reason));
   return el("section", { class: "task-attention warning task-block-callout", "aria-labelledby": headingId }, [
     el("span", { class: "task-attention-icon", "aria-hidden": "true" }), content,
   ]);
 }
 
-function buildBlockDetails(task, block, context, detail, summary) {
+// The block behind a decision: its escalation and run, then the raw diagnosis
+// when the question does not already say it, and the block time. `exact` is the
+// finding and route the request recorded, which say the diagnosis in full.
+export function buildBlockEvidence(task, decision, detail, exact = "") {
+  const block = task.block || {};
+  return [buildBlockActions(task, block, detail), buildBlockDetails(block, decision.summary || block.reason, exact)];
+}
+
+function buildBlockDetails(block, summary, exact = "") {
   const details = el("details", { class: "task-block-details" }, [
     el("summary", { text: "Details" }),
   ]);
-  const raw = block.reason || "";
+  const raw = exact || block.reason || "";
   if (raw && raw !== summary) {
     details.appendChild(el("p", { class: "task-block-diagnosis", text: raw }));
   }
@@ -400,6 +394,10 @@ function buildBlockDetails(task, block, context, detail, summary) {
     time.textContent = "Block time not recorded.";
   }
   details.appendChild(time);
+  return details;
+}
+
+function buildBlockActions(task, block, detail) {
   const actions = el("div", { class: "task-attention-actions" });
   if (Number.isInteger(block.comment_index) && Array.isArray(task.comments) && task.comments[block.comment_index]) {
     const read = el("button", { class: "attention-action", type: "button", text: "Read escalation" });
@@ -423,6 +421,5 @@ function buildBlockDetails(task, block, context, detail, summary) {
     history.addEventListener("click", () => detail.activateTab("history"));
     actions.appendChild(history);
   }
-  details.appendChild(actions);
-  return details;
+  return actions;
 }

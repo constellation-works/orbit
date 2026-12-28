@@ -3,12 +3,10 @@ Reinstate a deleted shipped default with its shipped content
 Usage: orbit auto-task restore [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Shipped default name
+  <NAME>  Shipped default name
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

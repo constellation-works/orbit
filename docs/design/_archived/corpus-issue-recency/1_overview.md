@@ -1,8 +1,9 @@
 ---
 title: Corpus Issue Recency — Overview
+id: DS-73
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-11-30
+updated_date: 2026-12-23
 last_validated: 2026-11-29
 status: Deprecated
 feature: corpus-issue-recency

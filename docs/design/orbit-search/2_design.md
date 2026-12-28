@@ -2,7 +2,7 @@
 title: Task Search — Design
 owner: codex
 created_date: 2026-11-28
-updated_date: 2026-12-12
+updated_date: 2026-12-22
 status: Draft
 feature: orbit-search
 doc_role: design
@@ -42,6 +42,12 @@ rebuild. It matches answered requests by default and is read-only
   and in comments, external references, or artifact manifest paths. It uses case-insensitive
   Unicode matching and preserves the query's raw whitespace; tasks without indexed sidecar
   fields use the same substring semantics through the bundle matcher.
+- Index chunks do not keep the whitespace at their boundaries, so a query containing whitespace
+  can cross one unseen. For a task with a field split into several chunks, the bundle matcher
+  settles such a query when the chunks hold its three longest words but no single chunk holds the
+  whole query. That search reads those tasks' documents.
+- The any-term pass accepts at most 32,000 words. A longer query that needs it is refused as
+  invalid input.
 - There is no semantic inference backend. Tasks are found through token, partial-term, or
   literal substring matches; search does not infer synonyms.
 - The index is disposable: after an import or restore it covers only what a rebuild

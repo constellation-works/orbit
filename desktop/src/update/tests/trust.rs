@@ -93,15 +93,28 @@ fn finds_bare_and_path_qualified_manifest_entries() {
     );
     assert_eq!(
         checksum_for(&manifest, "orbit-desktop-version.txt"),
-        Some(digest)
+        Ok(Some(digest))
     );
     assert_eq!(
         checksum_for(&manifest, "orbit-desktop-x.deb"),
-        Some("b".repeat(64))
+        Ok(Some("b".repeat(64)))
     );
-    assert_eq!(checksum_for(&manifest, "orbit-desktop-x.AppImage"), None);
+    assert_eq!(
+        checksum_for(&manifest, "orbit-desktop-x.AppImage"),
+        Ok(None)
+    );
     assert_eq!(
         checksum_for("abc  orbit-desktop-x.deb\n", "orbit-desktop-x.deb"),
-        None
+        Ok(None)
     );
+}
+
+#[test]
+fn refuses_a_manifest_that_lists_a_name_twice() {
+    let digest = "a".repeat(64);
+    let manifest = format!("{digest}  dist/orbit-desktop-x.deb\n{digest}  *orbit-desktop-x.deb\n");
+    for asset in ["orbit-desktop-x.deb", "orbit-desktop-version.txt"] {
+        let error = checksum_for(&manifest, asset).unwrap_err();
+        assert_eq!(error, "orbit-desktop-x.deb is listed more than once");
+    }
 }

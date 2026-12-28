@@ -25,6 +25,7 @@ use super::args::Invocation;
 use crate::command::tool::{ToolRunArgs, ToolRunBootstrap};
 use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore};
 use crate::entry::resolved::Resolved;
+use crate::output::common::sink::OutputMode;
 use crate::plugin_cli::PluginGroupInvocation;
 
 pub use orbit_core::app::CommandMeta;
@@ -96,10 +97,14 @@ pub enum RuntimeNeed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BesideRunBroker {
     /// Refused, unless every root it would open is an explicit root that
-    /// shares nothing with the run's. `tool` names the tool call that does the
-    /// same through the broker, when one exists. The default, so a command
-    /// nobody classified is refused.
-    Refused { tool: Option<String> },
+    /// shares nothing with the run's. `tool` names the active, agent-callable
+    /// tool call that does the same through the broker, when one exists;
+    /// `reason`, when set, explains why a command whose name looks read-only
+    /// changes state. The default, so a command nobody classified is refused.
+    Refused {
+        tool: Option<String>,
+        reason: Option<&'static str>,
+    },
     /// Refused whatever root it names: it changes host state outside any
     /// Orbit root.
     RefusedOnHost,
@@ -107,6 +112,26 @@ pub enum BesideRunBroker {
     Reads,
     /// Ends in a tool call the run's broker carries to the host.
     Forwards,
+}
+
+impl BesideRunBroker {
+    /// Refused naming `tool_name` only when it is active on the agent tool
+    /// surface; inactive or run-bound tools fall back to the no-tool refusal.
+    pub(super) fn refused_for_tool(tool_name: &str) -> Self {
+        Self::Refused {
+            tool: orbit_core::app::tool::is_active_builtin_tool(tool_name)
+                .then(|| tool_name.to_string()),
+            reason: None,
+        }
+    }
+
+    /// Refused with no agent-callable tool replacement.
+    pub(super) const fn refused_without_tool() -> Self {
+        Self::Refused {
+            tool: None,
+            reason: None,
+        }
+    }
 }
 
 pub struct DispatchContext<'a> {
@@ -121,6 +146,9 @@ pub struct DispatchContext<'a> {
     /// The roots, worker invocation, actor and managed workspace the entry
     /// resolved once from `env`.
     pub(super) resolved: &'a Resolved,
+    /// The resolved output mode, for a command that owes stdout a line when it
+    /// fails and so returns no payload for the renderer.
+    output_mode: OutputMode,
     /// The entry's pin, which a drained stdio server releases before exec.
     generation: &'a mut Option<GenerationGuard>,
 }
@@ -132,6 +160,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
@@ -140,6 +169,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            output_mode,
             generation,
         }
     }
@@ -149,6 +179,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        output_mode: OutputMode,
         generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
@@ -157,6 +188,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            output_mode,
             generation,
         }
     }
@@ -217,6 +249,9 @@ pub struct CommandOperation {
     /// [`BesideRunBroker::Reads`] or [`BesideRunBroker::Forwards`]; the
     /// default refuses.
     pub beside_run_broker: BesideRunBroker,
+    /// Whether this runtime-free invocation writes its own audit row once it
+    /// ends. No app `exec` runs to write one.
+    pub audit_without_runtime: bool,
 }
 
 impl CommandOperation {
@@ -244,7 +279,8 @@ impl CommandOperation {
             json_error_preference,
             dispatch,
             plugin_callback_entry_point: false,
-            beside_run_broker: BesideRunBroker::Refused { tool: None },
+            beside_run_broker: BesideRunBroker::refused_without_tool(),
+            audit_without_runtime: false,
         }
     }
 
@@ -319,14 +355,17 @@ pub(super) fn dispatch_mismatch(variant: &str) -> CommandOut {
     )))
 }
 
-/// `run logs`/`run events` reconcile stale runs at runtime open by default;
-/// `--no-reconcile` opens read-only so the whole command observes stored run
-/// state without finalizing an orphaned run.
-pub(super) fn observation_runtime_need(no_reconcile: bool) -> RuntimeNeed {
+/// A stored-run read opens as `reconciling` by default, so it may settle an
+/// orphaned run. `--no-reconcile` promises a pure report, so it opens as
+/// [`RuntimeNeed::Report`] and leaves pending migrations in place too.
+pub(super) fn observation_runtime_need(
+    no_reconcile: bool,
+    reconciling: RuntimeNeed,
+) -> RuntimeNeed {
     if no_reconcile {
-        RuntimeNeed::ReadOnly
+        RuntimeNeed::Report
     } else {
-        RuntimeNeed::Required
+        reconciling
     }
 }
 
@@ -362,9 +401,7 @@ pub(super) fn registry_operation<V: OperationVerb>(
         Effect::Read => (RuntimeNeed::ReadOnly, BesideRunBroker::Reads),
         Effect::Write => (
             RuntimeNeed::Required,
-            BesideRunBroker::Refused {
-                tool: Some(invocation.spec.tool_name.to_string()),
-            },
+            BesideRunBroker::refused_for_tool(invocation.spec.tool_name),
         ),
     };
     CommandOperation::new(
@@ -401,10 +438,14 @@ pub(super) fn task_operation(
             operation.beside_run_broker = BesideRunBroker::Reads;
         }
         TaskVerb::LocksList | TaskVerb::LocksReserve => {
-            // Listing releases expired reservations, so it writes.
-            operation.beside_run_broker = BesideRunBroker::Refused {
-                tool: Some(invocation.spec.tool_name.to_string()),
-            };
+            if invocation.spec.verb == TaskVerb::LocksList {
+                // Listing releases expired reservations, so it writes.
+                operation.beside_run_broker = BesideRunBroker::Refused {
+                    tool: orbit_core::app::tool::is_active_builtin_tool(invocation.spec.tool_name)
+                        .then(|| invocation.spec.tool_name.to_string()),
+                    reason: Some("listing releases expired reservations"),
+                };
+            }
             if let Some(meta) = &mut operation.audit_meta {
                 meta.target_type = None;
                 meta.target_id = None;
@@ -574,6 +615,7 @@ pub(super) fn dispatch_sweep(command: Commands, context: DispatchContext<'_>) ->
             context.root_override,
             context.workspace_selector,
             context.env,
+            context.output_mode,
         ),
         _ => dispatch_mismatch("Sweep"),
     }
@@ -586,6 +628,7 @@ pub(super) fn dispatch_clock(command: Commands, context: DispatchContext<'_>) ->
             context.workspace_selector,
             context.env,
             context.resolved,
+            context.output_mode,
         ),
         _ => dispatch_mismatch("Clock"),
     }
@@ -684,9 +727,11 @@ pub(super) fn tool_operation(
             Some(false),
         ),
         ToolSubcommand::List(_) => ("list", None, None, None, "admin".to_string(), None),
+        // `show` and `doctor` invoke no tool, so the tool they inspect is
+        // only their target. A `tool_name` would claim it ran.
         ToolSubcommand::Show(args) => (
             "show",
-            Some(args.name.clone()),
+            None,
             Some("tool".to_string()),
             Some(args.name.clone()),
             "admin".to_string(),
@@ -726,7 +771,7 @@ pub(super) fn tool_operation(
         ),
         ToolSubcommand::Doctor(args) => (
             "doctor",
-            args.name.clone(),
+            None,
             Some("tool".to_string()),
             args.name.clone(),
             "admin".to_string(),
@@ -777,7 +822,7 @@ pub(super) fn tool_operation(
         ToolSubcommand::Add(_)
         | ToolSubcommand::Remove(_)
         | ToolSubcommand::Enable(_)
-        | ToolSubcommand::Disable(_) => BesideRunBroker::Refused { tool: None },
+        | ToolSubcommand::Disable(_) => BesideRunBroker::refused_without_tool(),
     });
     if let ToolSubcommand::Run(args) = &command.command {
         operation.claimed_owner_tool = is_claimed_owner_call(args);

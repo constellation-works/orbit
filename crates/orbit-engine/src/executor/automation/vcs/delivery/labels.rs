@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::context::HostEnvironment;
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::pr::{Publication, publish};
 
 pub(super) fn apply_task_labels<H: HostEnvironment + ?Sized>(

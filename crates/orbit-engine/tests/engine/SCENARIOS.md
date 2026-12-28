@@ -385,6 +385,7 @@ certifies the repaired head as both the original head and publication lease.
 - `a_codex_run_records_the_window_its_own_rollout_reports`
 - `a_claude_stream_records_both_windows_and_projects_as_its_result_alone`
 - `a_claude_rate_limit_event_marks_rejected_and_overage_windows`
+- `a_claude_unified_windows_event_replaces_earlier_event_readings_only_when_complete`
 
 ### `recovery_evidence::recovery_evidence_contracts_1`
 
@@ -744,6 +745,7 @@ Each named row keeps a fresh disposable home, temporary directory, cwd, authorit
 ### `admission_audit::trusted_host::trusted_host_authority_contracts`
 
 - `a_forged_admission_value_does_not_admit_the_mode`
+- `a_stored_admission_does_not_admit_removed_trusted_host_execution`
 - `an_admission_alone_does_not_remove_an_ordinary_activitys_sandbox`
 
 ## QA required selector reconciliation

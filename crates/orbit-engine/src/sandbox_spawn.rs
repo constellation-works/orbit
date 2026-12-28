@@ -1,6 +1,6 @@
 //! Sandboxed child-process spawn and permanent/transient spawn failure classification; imports `context`, `orbit-common`, `orbit-exec`, and `orbit-types`.
 
-use orbit_common::process::OwnedChild;
+use orbit_common::process::{Launch, OwnedChild};
 #[cfg(any(test, feature = "test-support"))]
 use orbit_exec::bwrap_program_for_audit;
 use orbit_exec::{
@@ -8,8 +8,8 @@ use orbit_exec::{
     LinuxBwrapPostRunGuard, LinuxBwrapSpawnRequest, MacosSandboxSpawnRequest,
     UnsatisfiedWriteGrant, append_macos_file_mask, append_macos_subpath_mask,
     compile_linux_bwrap_scoped_argv, compile_macos_scoped_sandbox_profile,
-    prepare_linux_bwrap_write_grants, probe_bwrap, sandbox_exec_available,
-    sandbox_exec_unavailable_message, spawn_under_linux_bwrap, spawn_under_macos_sandbox,
+    launch_under_linux_bwrap, launch_under_macos_sandbox, prepare_linux_bwrap_write_grants,
+    probe_bwrap, sandbox_exec_available, sandbox_exec_unavailable_message,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
 #[cfg(any(test, feature = "test-support"))]
@@ -87,6 +87,16 @@ pub(crate) struct SandboxDispatchMetadata {
     pub(crate) probe_outcome: Option<String>,
     pub(crate) write_enforcement: String,
     pub(crate) read_enforcement: String,
+}
+
+/// The child to start: its argv, its complete environment and its directory.
+#[derive(Clone, Copy)]
+pub(crate) struct ChildStart<'a> {
+    pub(crate) program: &'a str,
+    pub(crate) args: &'a [String],
+    pub(crate) env: &'a [(String, String)],
+    pub(crate) cwd: Option<&'a Path>,
+    pub(crate) launch: Launch<'a>,
 }
 
 pub(crate) struct PreparedSandbox<'a> {
@@ -291,25 +301,22 @@ fn prepare_linux_sandbox_for_dispatch_with_probe<'a>(
 
 pub(crate) fn spawn_child_with_optional_sandbox(
     process_env: &orbit_common::Env,
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    cwd: Option<&Path>,
+    start: ChildStart<'_>,
     sandbox: Option<&ResolvedSandbox>,
     provider: &str,
 ) -> Result<SpawnedChild, SpawnError> {
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::MacosSandboxExec => {
-            spawn_macos_sandboxed(process_env, program, args, env, cwd, sb, provider)
+            spawn_macos_sandboxed(process_env, start, sb, provider)
         }
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
-            spawn_linux_bwrap(process_env, program, args, env, cwd, sb)
+            spawn_linux_bwrap(process_env, start, sb)
         }
         Some(sb) => Err(SpawnError::permanent(format!(
             "unsupported sandbox backend `{}`",
             sb.kind
         ))),
-        None => spawn_bare(program, args, env, cwd),
+        None => spawn_bare(start),
     }
 }
 
@@ -327,12 +334,16 @@ pub(crate) fn spawn_child_with_optional_sandbox(
 /// decided the path is writable.
 fn spawn_linux_bwrap(
     process_env: &orbit_common::Env,
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    cwd: Option<&Path>,
+    start: ChildStart<'_>,
     sandbox: &ResolvedSandbox,
 ) -> Result<SpawnedChild, SpawnError> {
+    let ChildStart {
+        program,
+        args,
+        env,
+        cwd,
+        launch,
+    } = start;
     if let Some(worktree) = sandbox.managed_worktree.then_some(cwd).flatten() {
         let prepared = prepare_linux_bwrap_write_grants(&sandbox.fs_profile, worktree)
             .map_err(|error| SpawnError::permanent(error.to_string()))?;
@@ -366,22 +377,23 @@ fn spawn_linux_bwrap(
     report_unsatisfied_grants(&plan.dropped_grants);
     // Test builds can keep this compiled guard and exec the provider bare
     // when the host refuses the user namespace `bwrap` needs. Production
-    // always reaches `spawn_under_linux_bwrap` below.
+    // always reaches `launch_under_linux_bwrap` below.
     #[cfg(any(test, feature = "test-support"))]
     if post_run_guard_without_user_namespace() {
-        let mut spawned = spawn_bare(program, args, env, cwd)?;
+        let mut spawned = spawn_bare(start)?;
         spawned._linux_mount_plan = Some(plan);
         return Ok(spawned);
     }
-    let child = spawn_under_linux_bwrap(LinuxBwrapSpawnRequest {
+    let request = LinuxBwrapSpawnRequest {
         plan: &plan,
         env,
         cwd,
         stdin: Stdio::piped(),
         stdout: Stdio::piped(),
         stderr: Stdio::piped(),
-    })
-    .map_err(|error| SpawnError::transient(error.to_string()))?;
+    };
+    let child = launch_under_linux_bwrap(request, launch)
+        .map_err(|error| SpawnError::transient(error.to_string()))?;
     Ok(SpawnedChild {
         child: OwnedChild::from_spawned(child),
         _linux_mount_plan: Some(plan),
@@ -475,33 +487,37 @@ fn describe_grants(grants: &[UnsatisfiedWriteGrant]) -> String {
         .join("; ")
 }
 
-fn spawn_bare(
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    cwd: Option<&Path>,
-) -> Result<SpawnedChild, SpawnError> {
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        // `env` is the complete child environment, composed from the
-        // `[execution.env]` allowlist by the dispatcher. Nothing ambient is
-        // added here: seeding a cleared environment from the parent is what
-        // let benignly named credentials reach the provider. [ORB-10917]
-        .env_clear()
-        .envs(env.iter().map(|(key, value)| (key, value)))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(path) = cwd {
-        command.current_dir(path);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let child_result = orbit_common::test_process::retry_executable_busy(|| command.spawn());
+fn spawn_bare(start: ChildStart<'_>) -> Result<SpawnedChild, SpawnError> {
+    let ChildStart {
+        program,
+        args,
+        env,
+        cwd,
+        launch,
+    } = start;
+    let child_result = orbit_common::test_process::retry_executable_busy(|| {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            // `env` is the complete child environment, composed from the
+            // `[execution.env]` allowlist by the dispatcher. Nothing ambient is
+            // added here: seeding a cleared environment from the parent is what
+            // let benignly named credentials reach the provider. [ORB-10917]
+            .env_clear()
+            .envs(env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(path) = cwd {
+            command.current_dir(path);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        launch.spawn(command)
+    });
     let child = child_result.map_err(|err| SpawnError::from_spawn_io(program, &err))?;
     Ok(SpawnedChild {
         child: OwnedChild::from_spawned(child),
@@ -511,13 +527,17 @@ fn spawn_bare(
 
 fn spawn_macos_sandboxed(
     process_env: &orbit_common::Env,
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    cwd: Option<&Path>,
+    start: ChildStart<'_>,
     sandbox: &ResolvedSandbox,
     provider: &str,
 ) -> Result<SpawnedChild, SpawnError> {
+    let ChildStart {
+        program,
+        args,
+        env,
+        cwd,
+        launch,
+    } = start;
     if !sandbox_exec_available() {
         // Fallback is decided during preparation, before inner sandbox flags,
         // audit argv and the plugin broker are selected. A wrapper lost after
@@ -558,7 +578,7 @@ fn spawn_macos_sandboxed(
         cwd,
         Path::new(DEFAULT_MACOS_CA_CERTIFICATE),
     )?;
-    let child = spawn_under_macos_sandbox(MacosSandboxSpawnRequest {
+    let request = MacosSandboxSpawnRequest {
         profile_text: &profile_text,
         program,
         args,
@@ -568,8 +588,9 @@ fn spawn_macos_sandboxed(
         stdout: Stdio::piped(),
         stderr: Stdio::piped(),
         inherited_fds: &[],
-    })
-    .map_err(|err| SpawnError::transient(err.to_string()))?;
+    };
+    let child = launch_under_macos_sandbox(request, launch)
+        .map_err(|err| SpawnError::transient(err.to_string()))?;
     Ok(SpawnedChild {
         child: OwnedChild::from_spawned(child),
         _linux_mount_plan: None,

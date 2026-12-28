@@ -22,13 +22,13 @@ const SOURCE_DIR: &str = "/ws/.orbit";
 /// A scriptable dispatch double: records submissions, hands back deterministic
 /// run ids, and answers `run_state` from a table the test primes.
 #[derive(Default)]
-struct FakeDispatch {
+pub(super) struct FakeDispatch {
     counter: Cell<u32>,
     submits: RefCell<Vec<(PathBuf, String)>>,
-    states: RefCell<HashMap<String, JobRunState>>,
+    pub(super) states: RefCell<HashMap<String, JobRunState>>,
     /// Owner liveness per run id. Absent means `Stopped`, the historical
     /// assumption that a terminal run has finished working.
-    liveness: RefCell<HashMap<String, RunOwnerLiveness>>,
+    pub(super) liveness: RefCell<HashMap<String, RunOwnerLiveness>>,
 }
 
 impl FakeDispatch {
@@ -192,20 +192,20 @@ fn routine(name: &str, overlap: &str) -> LoadedRoutine {
     }
 }
 
-fn collection(routines: Vec<LoadedRoutine>) -> RoutineCollection {
+pub(super) fn collection(routines: Vec<LoadedRoutine>) -> RoutineCollection {
     RoutineCollection {
         routines,
         ..RoutineCollection::default()
     }
 }
 
-fn ts(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Utc> {
+pub(super) fn ts(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(y, mo, d, h, mi, s)
         .single()
         .expect("valid ts")
 }
 
-fn fires(store: &Store, name: &str) -> Vec<RoutineFireRecord> {
+pub(super) fn fires(store: &Store, name: &str) -> Vec<RoutineFireRecord> {
     store
         .read()
         .unwrap()
@@ -449,7 +449,7 @@ fn interrupted_run_with_unprobeable_owner_is_reclaimed_at_the_policy_timeout() {
     assert_eq!(seeded.state, RoutineFireState::TimedOut);
 }
 
-fn routine_spec(
+pub(super) fn routine_spec(
     name: &str,
     cron: &str,
     missed_run: &str,
@@ -477,7 +477,7 @@ fn routine_spec(
     }
 }
 
-fn claim(
+pub(super) fn claim(
     store: &Store,
     name: &str,
     slot: DateTime<Utc>,
@@ -583,7 +583,10 @@ fn catch_up_once_fires_one_makeup_and_skip_records_each_missed_slot() {
         .find(|report| report.routine == "operator-skip")
         .unwrap();
     assert_eq!(skipped.action, "skipped");
-    assert_eq!(skipped.reason.as_deref(), Some("missed_run: skip"));
+    assert_eq!(
+        skipped.reason.as_deref(),
+        Some("missed_run: skip (reason not known)")
+    );
     let gc_fires = fires(&store, "worktree-gc");
     assert_eq!(gc_fires.len(), 1);
     assert!(
@@ -599,7 +602,7 @@ fn catch_up_once_fires_one_makeup_and_skip_records_each_missed_slot() {
     );
     assert!(skip_fires.iter().all(|fire| {
         fire.state == RoutineFireState::Skipped
-            && fire.detail.as_deref() == Some("missed_run: skip")
+            && fire.detail.as_deref() == Some("missed_run: skip (reason not known)")
     }));
 
     let catch_up = routine_spec(
@@ -842,7 +845,10 @@ fn skip_records_a_bounded_batch_before_the_next_natural_fire() {
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 0);
-    assert_eq!(reports[0].reason.as_deref(), Some("missed_run: skip"));
+    assert_eq!(
+        reports[0].reason.as_deref(),
+        Some("missed_run: skip (reason not known)")
+    );
     assert_eq!(
         store
             .read()

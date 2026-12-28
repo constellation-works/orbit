@@ -3,23 +3,13 @@ Requeue a blocked task onto its published or kept candidate, or discard a stoppe
 Usage: orbit task requeue [OPTIONS] --reason <REASON> <ID>
 
 Arguments:
-  <ID>
-          Task to requeue (blocked, or any open task with --discard-candidate)
+  <ID>  Task to requeue (blocked, or any open task with --discard-candidate)
 
 Options:
-      --host <HOST>
-          Host that `--workspace` names (`orbit host list` name or `machine_id`); without it a task id routes by its prefix
-
-      --reason <REASON>
-          Explanation recorded with the operator decision
-
-      --discard-candidate
-          Operator only: discard a stopped candidate and rerun from scratch
-          
-          Applies to any open task (or a blocked task) and closes undelivered PRs
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --host <HOST>        Host that `--workspace` names: a host name or `machine_id`
+      --reason <REASON>    Explanation recorded with the operator decision
+      --discard-candidate  Operator only: discard a stopped candidate and rerun from scratch
+  -h, --help               Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

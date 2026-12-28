@@ -1,4 +1,4 @@
-use orbit_common::OrbitError;
+use orbit_common::{ArtifactPayloadFault, OrbitError};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +7,12 @@ const ARTIFACT_BLOB_OUTSIDE_ROOT: &str = "resolves outside the task artifact dir
 #[derive(Debug)]
 pub(crate) enum BlobReadError {
     OutsideRoot(String),
+    /// A manifest entry's payload failed verification. Reads as
+    /// `OrbitError::Store(message)` where no bundle wrap keeps the fault.
+    Payload {
+        fault: ArtifactPayloadFault,
+        message: String,
+    },
     Other(OrbitError),
 }
 
@@ -20,6 +26,7 @@ impl From<BlobReadError> for OrbitError {
     fn from(error: BlobReadError) -> Self {
         match error {
             BlobReadError::OutsideRoot(blob) => artifact_blob_outside_root(&blob),
+            BlobReadError::Payload { message, .. } => OrbitError::Store(message),
             BlobReadError::Other(error) => error,
         }
     }

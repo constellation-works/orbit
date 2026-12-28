@@ -131,7 +131,9 @@ safe to repeat. `orbit doctor` on the replica warns while results are waiting.
 
 `run cancel` returns immediately. Claims the drain has not launched go back to
 the owner's `backlog`. The drain reports `cancelling` until its launched tasks
-finish, then `cancelled`; follow it with `orbit run show <drain-run>`.
+finish, then `cancelled`; follow it with `orbit run show <drain-run>`. An operator
+MCP session on the replica can make the same cancel, without `--force`, with
+`orbit.pipeline.cancel`.
 
 With `--force`, the stopped tasks' claims return to the owner's `backlog`. If
 a task's stop cannot be confirmed, its claim stays on the owner and the

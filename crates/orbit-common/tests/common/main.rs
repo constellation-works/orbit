@@ -21,6 +21,8 @@ mod pricing;
 #[cfg(unix)]
 #[path = "mechanisms/process.rs"]
 mod process;
+#[cfg(unix)]
+mod process_launch;
 #[path = "mechanisms/security.rs"]
 mod security;
 #[cfg(feature = "sqlite")]
@@ -529,6 +531,9 @@ mod durability_syncs {
         assert_syncs(relaxed);
     }
 }
+
+#[cfg(target_os = "linux")]
+mod unrelated_process_cancellation;
 
 use chrono::Utc;
 use fs2::FileExt;

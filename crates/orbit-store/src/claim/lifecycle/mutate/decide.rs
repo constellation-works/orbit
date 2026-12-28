@@ -166,6 +166,7 @@ impl TaskCoordination {
                 merge_commit,
                 note,
                 verified_candidate_head,
+                observed,
             } => self.decide_settle_external_merge(
                 auth,
                 handoff_id,
@@ -175,6 +176,7 @@ impl TaskCoordination {
                     merge_commit,
                     note,
                     verified_candidate_head: verified_candidate_head.as_deref(),
+                    observed,
                 },
                 decision,
             ),

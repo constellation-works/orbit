@@ -13,15 +13,15 @@ Use the **Tasks** view and its detail pane to find work across workspaces, filte
 
 Human-crew tasks have no **Ship** action in the list or detail; other eligible backlog tasks can ship from either place. On a proposed or review row, an open revision-bound decision replaces the row action with **Decision**. Otherwise, a review row links to its pull request or falls back to **Approve**.
 
-A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**.
+A task with a recorded hold shows its reason, release condition, and setter in its detail. Expand long text with **Show full hold**. On a screen 760px or narrower, the hold stands directly under the status steps.
 
 To find work, search from the top bar on any page across every active owned workspace, or press `/` to jump to the box. Press Enter on an exact task ID or `jrun-…` run ID to jump straight to it, switching workspace if needed.
 
 Task ID-prefix matches rank ahead of title or text matches, preferring the selected workspace within each group. For example, searching `ABC-1` puts `ABC-123` from another workspace ahead of a selected-workspace task `XYZ-5` titled “Investigate ABC-1”.
 
-Status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Double-Shift filters only loaded rows. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. **New task** proposes a task.
+Above 760px, status chips pick which tasks load from the server; changing them can fetch tasks not yet listed. Uncommon filters—such as **Done**, **Not ready**, **Pilot warnings**, and **My work**—sit under **More**. At 760px and below there are no chips and no **More**: one filter button, labelled **Open** by default, opens a menu whose status rows pick which tasks load (**Done** included) and whose extra-filters group holds **My work** and the other extra filters. Double-Shift filters only loaded rows. **New task** proposes a task.
 
-A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason.
+A backlog row names what it waits on, such as `Waits on ABC-2` or `Throttled`. Percentages estimate regression risk from change size and completed-task history; `~` marks partial support. If no percentage appears, open the **Risk** chip in detail for the reason; a screen 760px or narrower draws that chip only where there is an estimate.
 
 Open a task to inspect its detail and status actions:
 
@@ -39,13 +39,13 @@ Approval and decision rules on **approve**:
 - **Pending decision:** while an open revision-bound decision exists, detail hides **approve** and displays `Answer decision <id> above before approving.`; direct calls refuse with ``Answer decision request `<id>` before approving this task``.
 - **Approval decision answers:** choosing **Approve** moves a proposal to `backlog` or closes a reviewed task as `done`; **Reject** rejects it. Use **approve** afterward only if the task stays `proposed` or `review`.
 
-You can also change the crew from any row and change the status from task detail. Standard moves in the [lifecycle table](/concepts/tasks/#transition-rules) still require their evidence, such as a plan or completion summary:
+You can also change the crew from any row and change the status from task detail. Standard moves in the [lifecycle table](/concepts/tasks/#transition-rules) still require their evidence, such as a plan or completion summary (**Approve** on a `review` task is the exception in the completion guard below):
 
 - **Off-table moves:** non-standard targets sit under **force (off-table)**, ask for confirmation, and apply an operator override like `orbit task update <id> --status <status> --force`.
 - **Human-crew bypass:** tasks assigned to a [human crew](/reference/config/#human-crews) list every status directly without **force (off-table)** or override confirmation, logging a human-crew bypass.
 - **Hold confirmations:** moving to `blocked`, `archived`, or `rejected` asks for confirmation first, even on a human-crew task.
 - **Running owner override:** for non-terminal targets (such as `backlog` or `blocked`) while a non-terminal local run owns the task, the dashboard can offer force confirmation and log a normal `forced` event without the human-crew bypass note. Closing targets (`archived`, `rejected`, and `done`) use the cancel-active-runs confirmation instead.
-- **Completion guard:** `done` is never offered under **force (off-table)** and always enforces normal completion evidence. Closing to `done` offers to cancel the task's own active runs, but refuses while a shared run, unverified task ownership, unresolved merge, or remote claim remains.
+- **Completion guard:** `done` is never offered under **force (off-table)**. Closing to `done` always runs the completion gates: an open approval decision, owed post-deploy criteria, unapplied mutation proposals, and a `resolves` target in another workspace refuse it. **Approve** on a `review` task completes it as `done` without requiring completion evidence: an empty execution summary and no successful job run do not refuse it. That evidence requirement applies to an ordinary move to `done`, such as choosing **Done** outside **Approve**; other tasks then need `review` status and completion evidence (a non-empty execution summary or a successful job run). On that ordinary **Done** route, a [human-crew](/reference/config/#human-crews) task with no active run of its own skips that status rule and evidence check, so **Done** can close it from `proposed` with an empty summary; see [Human-crew tasks](/concepts/tasks/#human-crew-tasks). Closing to `done` offers to cancel the task's own active runs, but refuses while a shared run, unverified task ownership, unresolved merge, or remote claim remains.
 - **Already closed tasks:** tasks already `done` or `archived` keep the lifecycle table and **force (off-table)** group, human crew or not.
 
 The detail's [**Artifacts**](/concepts/tasks/#task-artifacts) tab lists and previews files already stored on the task; it does not attach files.
@@ -117,7 +117,7 @@ Choose a recovery action from the evidence:
 Recovery conditions and holds:
 
 - **Blocked reasons:** **Resume candidate** and **Discard and re-implement** appear on `blocked` tasks and require a reason saved in history; an empty reason shows `[requeue_reason_required]`. **Settle merged PR** also appears on `in-progress` and `review` tasks.
-- **Unmet-criteria hold:** a merged PR stays unsettled while the newest unmet-criteria report cannot be read or still has an unmet or partial criterion that observed evidence did not clear. Ordinary external settlement observes `merged` and records `merged`-owed partials met. It never observes `base_ci`, and it observes `required_checks` and Bubblewrap evidence only from proof Orbit recorded when its own landing merged the PR, bound to that exact PR, head and merge commit, so a retry after a failed post-merge read can settle without your approval. A stopped or revoked `handed_off` claim observes none. For an unclaimed `review` task with no `unmet_criteria_held` on that report whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold; independent holds such as outstanding post-deploy criteria still keep the task open. Otherwise settlement refuses with the remaining criteria until you approve an eligible `review` task, recover a `handed_off` claim, or a later handoff reports every criterion met.
+- **Unmet-criteria hold:** a merged PR stays unsettled while the newest unmet-criteria report cannot be read or still has an unmet or partial criterion that observed evidence did not clear. Ordinary external settlement observes `merged` and records `merged`-owed partials met. It never observes `base_ci`, and it observes `required_checks` and Bubblewrap evidence only from proof Orbit recorded when its own landing merged the PR, bound to that exact PR, head and merge commit, so a retry after a failed post-merge read can settle without your approval. A stopped `handed_off` claim whose completion authority is intact, after checking that the merge delivered the accepted candidate, observes `merged` on the verified merged head, plus `required_checks` or `bubblewrap_tests` read fresh from that head when its report owes one. An operator's approval of that handoff accepts a readable shortfall once the merge and every other hold pass. A revoked `handed_off` claim observes no post-handoff evidence and records no criterion met, so any reported criterion or an unreadable report keeps the task in `review`. For an unclaimed `review` task with no `unmet_criteria_held` on that report whose newest delivery run never carried `--complete`, your merge releases the unmet-criteria hold; independent holds such as outstanding post-deploy criteria still keep the task open. Otherwise settlement refuses with the remaining criteria until you approve an eligible `review` task, recover a `handed_off` claim, or a later handoff reports every criterion met.
 - **Review approval and claims:** approving an unclaimed `review` task completes it directly without settling. Approval is refused while an execution claim protects the task; recover a `handed_off` claim instead.
 
 The same three actions from the command line:
@@ -173,13 +173,17 @@ orbit task update "$TASK_ID" \
 
 ### Human tasks and decisions
 
-The **My work** filter, under **More**, shows only your human crew's open tasks.
+Above 760px, the **My work** filter sits under **More**. At 760px and below there are no chips and no **More**: it is a row in the Tasks filter menu's extra-filters group. Either way, it shows only your human crew's open tasks.
 
 A decision whose options carry commands for Orbit to run shows each one whole before you press. A command line appears in a fixed-width face, followed by its host, user, directory with workspace, branch and head commit, environment names, timeout and what it runs with, then the raiser's reason. After the press, the row shows the exit code and links the run.
 
-An open decision on a task is a card with a note field and one button per option, listing the recommended option first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
+An open decision comes first in the task's detail, right under its title: the question, one option per choice with what it does, a note field, then who asked and when it expires. The recommended option is listed first. Clicking an option shows its consequence, asks you to confirm, and records the answer with your note, like `orbit decision answer`. A refused answer changes nothing and shows the code and message across refreshes until dismissed or expired.
 
-Open revision-bound decisions on `proposed` or `review` tasks appear as their own card in task detail. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) sits in its block callout, and a pilot-warning decision sits in the pilot-hold callout unless a revision-bound card is present. Every other open decision lists under **Decision needed**; see [Decision channels](/how-to/decision-channels/#decisions-and-acts-an-agent-raises).
+Several open decisions stand in the order they expire, and the first one says how many follow. A blocked task's [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery) carries the links to its escalation and run, and a pilot-warning decision carries the pilot's findings.
+
+At 760px and below, the bar of such a task shows **Answer**, which returns to the first decision, and **More**, which opens the task's other actions.
+
+For decisions that agents raise, see [Decision channels](/how-to/decision-channels/#decisions-and-acts-an-agent-raises).
 
 ### If a task action is refused
 

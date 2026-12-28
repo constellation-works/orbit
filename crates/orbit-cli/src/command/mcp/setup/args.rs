@@ -62,7 +62,7 @@ pub struct ProviderSelectionArgs {
     /// Use auto-detected provider targets for the current workspace.
     #[arg(long)]
     pub auto: bool,
-    /// Target a supported MCP client integration. Can be repeated.
+    /// Target this MCP client (repeatable)
     #[arg(long = "client", value_enum, value_name = "CLIENT")]
     pub(super) clients: Vec<McpProvider>,
     /// Target Claude Code integration only.
@@ -163,10 +163,10 @@ impl ProviderSelectionArgs {
 pub struct InitArgs {
     #[command(flatten)]
     pub providers: ProviderSelectionArgs,
-    /// Scope for written config files (workspace: repo-local, home: user-level).
+    /// Where to write config files
     #[arg(long, value_enum, default_value_t = ScopeArg::Workspace)]
     pub scope: ScopeArg,
-    /// Register the federated mux as a separate `orbit-federated` MCP server, launched by `orbit mcp serve --mode federated`.
+    /// Register the federated mux as a separate `orbit-federated` server
     #[arg(long)]
     pub federated: bool,
     /// Register a server with the operator profile and authority.
@@ -229,7 +229,7 @@ impl InitArgs {
 pub struct RemoveArgs {
     #[command(flatten)]
     pub providers: ProviderSelectionArgs,
-    /// Scope for config files to remove (workspace: repo-local, home: user-level).
+    /// Which config files to remove
     #[arg(long, value_enum, default_value_t = ScopeArg::Workspace)]
     pub scope: ScopeArg,
     /// Remove the separate `orbit-federated` entry instead of the v1 `orbit`

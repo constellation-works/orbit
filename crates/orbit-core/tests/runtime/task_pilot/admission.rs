@@ -985,6 +985,7 @@ fn assess_unresolved_footprint(workspace: &Workspace, task: &Task) {
             "utility_warnings": [{
                 "text": "Footprint unresolved: the predecessor ledger was unread.",
                 "holds_promotion": true,
+                "hold": "footprint_unresolved",
             }],
         }),
     );

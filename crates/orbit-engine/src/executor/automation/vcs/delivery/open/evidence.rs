@@ -8,7 +8,7 @@ use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, VcsEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{Revision, ValidationRecord};
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::review::Gate;
 use crate::executor::automation::vcs::worktree::{commit_at, head_commit};
 

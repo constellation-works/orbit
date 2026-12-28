@@ -199,6 +199,7 @@ pub mod test_support {
     use crate::app::run;
     use crate::app::task::ci_sweep_resolution::{CiSweepResolution, refuse_resolved_repair};
     use crate::app::task::pilot::feasibility_rules_digest;
+    use crate::runtime::host_signal::FixedHostSignals;
     #[cfg(unix)]
     use crate::runtime::plugin::broker::PluginBroker;
 
@@ -255,6 +256,9 @@ pub mod test_support {
     pub use crate::runtime::{
         with_host_load_sampling_wait, with_owner_read_retry_wait, with_pipeline_poll_wait,
     };
+    /// The forecast step a submitted `backlog_forecast_pipeline` run executes,
+    /// at a given time, for a fixture that stands in for that run's worker.
+    pub use crate::unit::backlog_forecast::record_backlog_forecast_step_at;
     /// Replace the backlog forecast's wall-time budget for a scenario with
     /// arrivals, in milliseconds, or its generated-node bound, in an isolated
     /// test's server child.
@@ -272,7 +276,8 @@ pub mod test_support {
     pub use crate::unit::landing::with_landing_retry_reservation_hook;
     pub use crate::unit::managed_asset::with_auto_task_manifest_read_hook;
     pub use crate::unit::pull_drain::{
-        deliver_recorded_pull_settlements, pending_pull_settlements, settle_orphaned_pulls,
+        deliver_recorded_pull_settlements, pending_pull_settlements, report_live_claimed_leaves,
+        settle_orphaned_pulls,
     };
     pub use crate::unit::workspace_auto::with_post_forecast_checkpoint;
     /// Fail the next drain pass's release of its unadmitted gap-fit reservations.
@@ -473,7 +478,9 @@ pub mod test_support {
     }
 
     /// One clock tick against an explicit global root at `now`, so a test can
-    /// make a routine slot or an auto-task interval due.
+    /// make a routine slot or an auto-task interval due. The tick reports no
+    /// pending host shutdown, so the host's own schedule never changes its
+    /// result; a test that needs a shutdown injects one through `SweepContext`.
     pub fn run_sweep_at(
         global_root: &std::path::Path,
         options: SweepOptions,
@@ -484,6 +491,7 @@ pub mod test_support {
         run_sweep_pass(
             crate::composition::store_opener(),
             SweepContext {
+                host_signals: std::sync::Arc::new(FixedHostSignals::none()),
                 now_utc: now,
                 ..SweepContext::production(
                     &orbit_common::Env::capture(),

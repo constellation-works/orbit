@@ -277,6 +277,15 @@ pub(crate) fn ensure_tool_agent_facing_with_context(
     if let Some(owner) = rt.plugin_load().workspace_disabled_owner(name) {
         return Err(plugin_disabled_in_workspace(rt.base(), &owner.name));
     }
+    // A plugin refused before tool registration (for example, an unverified
+    // grant witness or install path) keeps no entries in the registry. Report
+    // its refusal diagnostic rather than claiming the tool does not exist.
+    if let Some(diagnostic) = rt
+        .plugin_load()
+        .refused_tool_diagnostic(name, rt.tool_registry())
+    {
+        return Err(OrbitError::PolicyDenied(diagnostic.to_string()));
+    }
     // Catalog/read failures suppress guidance rather than changing the refusal.
     let definitions = list_mcp_tool_definitions(rt).unwrap_or_default();
     Err(tool_suggestions::unknown_tool_error(

@@ -3,7 +3,6 @@
 //! records no image digest, and a command that stores state is refused at
 //! admission rather than part-way through its writes.
 
-#![allow(missing_docs)]
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -11,8 +10,11 @@ use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::test_env;
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const REFUSAL: &str = "another executable generation is still running";
@@ -100,6 +102,53 @@ impl Workspace {
 
     fn global_root(&self) -> PathBuf {
         self.home.join(".orbit")
+    }
+
+    /// The first job the fixture workspace registered.
+    fn first_job_id(&self) -> String {
+        let jobs = self.json(&["job", "list", "--json"]);
+        jobs.pointer("/0/job_id")
+            .or_else(|| jobs.pointer("/jobs/0/job_id"))
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("no job in {jobs}"))
+            .to_string()
+    }
+
+    /// Insert a still-running run row for `run logs --follow --no-reconcile`.
+    fn insert_running_run(&self) -> String {
+        let job_id = self.first_job_id();
+        let config = fs::read_to_string(self.repo.join(".orbit/config.yaml"))
+            .expect("read workspace config");
+        let workspace_id = config
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("workspace_id:"))
+            .expect("workspace id in config")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_string();
+        let run_id = "jrun-20260101-0000-rf";
+        let at = "2026-01-01T00:00:00+00:00";
+        rusqlite::Connection::open(self.global_root().join("orbit.db"))
+            .expect("open fixture store")
+            .execute(
+                "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, \
+                 input_json, scheduled_at, started_at, finished_at, created_at, pid) \
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8, ?6, ?9)",
+                rusqlite::params![
+                    run_id,
+                    workspace_id,
+                    job_id,
+                    "running",
+                    "{}",
+                    at,
+                    at,
+                    None::<&str>,
+                    i32::try_from(std::process::id()).expect("pid fits i32"),
+                ],
+            )
+            .expect("insert running run");
+        run_id.to_string()
     }
 
     /// Hold a generation recorded by another executable, which admits this
@@ -305,6 +354,112 @@ fn reports_under_their_own_generation_leave_pending_migrations_in_place() {
         "{stderr}"
     );
     assert_eq!(ledger(), pending, "the report migrated the registry");
+}
+
+#[test]
+fn run_reads_with_no_reconcile_leave_pending_migrations_in_place() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+    let run_id = workspace.insert_running_run();
+    let run_id = run_id.as_str();
+    let reads: [&[&str]; 6] = [
+        &["run", "history", "--no-reconcile"],
+        &["--workspace", "access", "run", "history", "--no-reconcile"],
+        &["run", "show", run_id, "--no-reconcile"],
+        &["run", "logs", run_id, "--no-reconcile"],
+        &["run", "events", run_id, "--no-reconcile"],
+        &["run", "settlements", "--no-reconcile"],
+    ];
+    // Every read succeeds; `pending` names the migration it must warn about
+    // and leave in `ledger`.
+    let check = |pending: Option<&str>, ledger: &dyn Fn() -> String| {
+        let before = ledger();
+        for args in reads {
+            let output = workspace.output(&workspace.repo, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "orbit {args:?}: {stderr}");
+            match pending {
+                Some(subject) => assert!(
+                    stderr.contains(&format!("{subject} migration is pending"))
+                        && stderr.contains("orbit migrate --confirm"),
+                    "orbit {args:?}: {stderr}"
+                ),
+                None => assert!(
+                    !stderr.contains("migration is pending"),
+                    "orbit {args:?}: {stderr}"
+                ),
+            }
+            assert_eq!(ledger(), before, "orbit {args:?} applied a migration");
+        }
+    };
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    let layout = || fs::read_to_string(&marker).expect("layout marker");
+    check(None, &layout);
+    let current = layout();
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    check(Some("workspace layout"), &layout);
+    fs::write(&marker, current).expect("restore the layout marker");
+
+    for (subject, path) in [
+        ("task registry", "tasks/index.sqlite"),
+        ("host store", "orbit.db"),
+    ] {
+        let database = rusqlite::Connection::open(workspace.global_root().join(path))
+            .expect("open the ledger database");
+        let newest: (String, String, String) = database
+            .query_row(
+                "SELECT key, value, updated_at FROM schema_meta \
+                 WHERE key LIKE 'migration.v%' ORDER BY key DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("newest ledger row");
+        database
+            .execute("DELETE FROM schema_meta WHERE key = ?1", [&newest.0])
+            .expect("make a migration pending");
+        check(Some(subject), &|| {
+            database
+                .query_row(
+                    "SELECT group_concat(key) FROM schema_meta WHERE key LIKE 'migration.v%'",
+                    [],
+                    |row| row.get(0),
+                )
+                .expect("migration ledger")
+        });
+        // Put the row back so the next ledger is the only one pending.
+        database
+            .execute(
+                "INSERT INTO schema_meta(key, value, updated_at) VALUES (?1, ?2, ?3)",
+                [&newest.0, &newest.1, &newest.2],
+            )
+            .expect("restore the ledger row");
+    }
+
+    // A much older host store lacks tables these reads need: each fails, and
+    // its one error object names the setup step.
+    let database = rusqlite::Connection::open(workspace.global_root().join("orbit.db"))
+        .expect("open the host store");
+    database
+        .execute_batch(
+            "DROP TABLE job_run_steps; DROP TABLE task_coordination_rows; \
+             DELETE FROM schema_meta WHERE key = (SELECT max(key) FROM schema_meta \
+             WHERE key LIKE 'migration.v%');",
+        )
+        .expect("leave the host store owing tables");
+    for args in reads {
+        let output = workspace.output(&workspace.repo, &[args, &["--json"]].concat());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+    }
 }
 
 /// The state an older binary leaves: the authority still records its image, and
@@ -605,6 +760,233 @@ fn reports_leave_a_pre_ledger_task_registry_unadopted_until_a_writable_open() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(!stderr.contains("migration is pending"), "{stderr}");
+}
+
+#[test]
+fn a_failing_machine_report_under_a_pending_migration_writes_one_error_object() {
+    let workspace = Workspace::new();
+    workspace.task_with_artifact();
+
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    let output = workspace.output(&workspace.repo, &["audit", "list", "--json"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    serde_json::from_slice::<Value>(&output.stdout).expect("stdout is only the report");
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    workspace.ok(&["migrate", "--confirm"]);
+
+    // A pre-ledger registry without action keys cannot be read as it stands.
+    rusqlite::Connection::open(workspace.global_root().join("tasks/index.sqlite"))
+        .expect("open task registry")
+        .execute_batch(
+            "DROP TABLE schema_meta; DROP TABLE task_action_keys; PRAGMA user_version = 5;",
+        )
+        .expect("leave the registry owing a writable migration");
+    // `config show` also records an audit row, which the registry refuses too.
+    for (args, audited) in [
+        (&["audit", "list", "--json"][..], false),
+        (&["audit", "list", "--format", "ndjson"], false),
+        (&["config", "show", "--json"], true),
+    ] {
+        let output = workspace.output(&workspace.repo, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "orbit {args:?} wrote stdout");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert_eq!(error["code"], "store_error", "orbit {args:?}: {stderr}");
+        assert!(
+            error["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("orbit migrate --confirm")),
+            "orbit {args:?}: {stderr}"
+        );
+        assert_eq!(
+            error.get("audit_warning").is_some(),
+            audited,
+            "orbit {args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_log_tail_that_cannot_start_under_a_pending_migration_writes_one_error_object() {
+    let workspace = Workspace::new();
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+
+    let missing = workspace.temp.path().join("missing.jsonl");
+    // The name of the host log, which is read together with its agent feed.
+    let missing_split = workspace.temp.path().join("absent/orbit.jsonl");
+    // Opens, then fails on the first read.
+    let directory = workspace.temp.path().join("directory.jsonl");
+    fs::create_dir(&directory).expect("directory in place of a log");
+    let [missing, missing_split, directory] =
+        [&missing, &missing_split, &directory].map(|path| path.to_str().expect("UTF-8 path"));
+    for args in [
+        &["--path", missing, "--json"][..],
+        &["--path", missing, "--format", "json"],
+        &["--path", missing, "--format", "ndjson"],
+        &["--path", missing, "--follow", "--json"],
+        &["--path", missing_split, "--json"],
+        &["--path", directory, "--json"],
+    ] {
+        let args = [&["log", "tail"], args].concat();
+        let output = workspace.output(&workspace.repo, &args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "orbit {args:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "orbit {args:?} wrote stdout");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|failure| panic!("orbit {args:?}: {failure}: {stderr}"));
+        assert_eq!(error["code"], "invalid_input", "orbit {args:?}: {stderr}");
+    }
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), "0\n");
+}
+
+#[test]
+fn a_log_tail_that_starts_under_a_pending_migration_warns_on_stderr() {
+    let workspace = Workspace::new();
+    fs::write(workspace.repo.join(".orbit/state/layout.version"), "0\n")
+        .expect("make the layout upgrade pending");
+    let log = workspace.temp.path().join("feed.jsonl");
+    let record = "{\"message\":\"kept\"}\n";
+    fs::write(&log, record).expect("log feed");
+    let args = [
+        "log",
+        "tail",
+        "--path",
+        log.to_str().expect("UTF-8 path"),
+        "--json",
+    ];
+
+    let output = workspace.output(&workspace.repo, &args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), record);
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+
+    // A followed tail never ends by itself: the warning has to precede that.
+    let mut child = workspace
+        .command(&workspace.repo)
+        .args(args)
+        .arg("--follow")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("follow the log");
+    let stdout = first_line(child.stdout.take().expect("piped stdout"));
+    let stderr = first_line(child.stderr.take().expect("piped stderr"));
+    let stdout = stdout.recv_timeout(Duration::from_secs(60));
+    let stderr = stderr.recv_timeout(Duration::from_secs(60));
+    child.kill().expect("stop the followed tail");
+    child.wait().expect("reap the followed tail");
+    assert_eq!(stdout.expect("followed record"), record);
+    let stderr = stderr.expect("warning while following");
+    assert!(
+        stderr.starts_with("warning: ") && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_followed_run_log_warns_about_a_pending_migration_while_the_run_is_active() {
+    let workspace = Workspace::new();
+    let run_id = workspace.insert_running_run();
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    let logs = workspace.global_root().join("state/logs");
+    fs::create_dir_all(&logs).expect("log directory");
+    fs::write(logs.join("orbit.jsonl"), "").expect("empty log feed");
+
+    // A followed run log never ends by itself while the run is active: the
+    // warning has to precede that, once the initial read succeeds.
+    let mut child = workspace
+        .command(&workspace.repo)
+        .args(["run", "logs", &run_id, "--follow", "--no-reconcile"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("follow the run log");
+    let stderr = first_line(child.stderr.take().expect("piped stderr"));
+    let received = stderr.recv_timeout(Duration::from_secs(60));
+    let still_running = child
+        .try_wait()
+        .expect("check the followed run log")
+        .is_none();
+    child.kill().expect("stop the followed run log");
+    child.wait().expect("reap the followed run log");
+    let stderr = received.expect("warning while following");
+    assert!(
+        still_running,
+        "warning arrived only after following ended: {stderr}"
+    );
+    assert!(
+        stderr.starts_with("warning: ")
+            && stderr.contains("migration is pending")
+            && stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), "0\n");
+}
+
+#[test]
+fn a_followed_run_log_that_cannot_start_under_a_pending_migration_writes_one_error_object() {
+    let workspace = Workspace::new();
+    let run_id = workspace.insert_running_run();
+    let marker = workspace.repo.join(".orbit/state/layout.version");
+    fs::write(&marker, "0\n").expect("make the layout upgrade pending");
+    let logs = workspace.global_root().join("state/logs");
+    fs::create_dir_all(&logs).expect("log directory");
+    let feed = logs.join("orbit.jsonl");
+    let _ = fs::remove_file(&feed);
+    // Opens, then fails on the first read.
+    fs::create_dir(&feed).expect("directory in place of a log");
+
+    let output = workspace.output(
+        &workspace.repo,
+        &[
+            "run",
+            "logs",
+            &run_id,
+            "--follow",
+            "--no-reconcile",
+            "--json",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "orbit run logs: {stderr}");
+    assert!(output.stdout.is_empty(), "orbit run logs wrote stdout");
+    let error: Value = serde_json::from_slice(stderr.trim().as_bytes())
+        .unwrap_or_else(|failure| panic!("orbit run logs: {failure}: {stderr}"));
+    assert!(
+        error["code"].is_string(),
+        "orbit run logs: stderr is not one error object: {stderr}"
+    );
+    assert!(
+        !stderr.contains("warning:") && !stderr.contains("orbit migrate --confirm"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), "0\n");
+}
+
+/// The first line a child writes to `pipe`, read aside so a silent child
+/// cannot hang the test.
+fn first_line(pipe: impl Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if BufReader::new(pipe).read_line(&mut line).is_ok() {
+            let _ = sender.send(line);
+        }
+    });
+    receiver
 }
 
 #[test]

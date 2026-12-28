@@ -3,14 +3,10 @@ Generate a static shell completion script for Orbit's command tree
 Usage: orbit completions [OPTIONS] <shell>
 
 Arguments:
-  <shell>
-          Shell whose completion script to generate
-          
-          [possible values: bash, zsh, fish]
+  <shell>  Shell whose completion script to generate [values: bash, zsh, fish]
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -205,7 +205,12 @@ pub(super) async fn read_panel(
             workspace.runtime(),
             (namespace, panel),
             read.ttl(),
-            move || read.read().map(bounded_panel_response),
+            // The read is an audited tool call, so it settles its record even
+            // when the client has left.
+            move || {
+                orbit_common::fs::lock_wait::to_completion(|| read.read())
+                    .map(bounded_panel_response)
+            },
         )
         .await
     {
@@ -265,8 +270,10 @@ async fn active_page(
         }
     }
     let core = workspace.core.clone();
-    match tokio::task::spawn_blocking(move || exec(&core, Command::ReadPage { namespace, page }))
-        .await
+    match crate::request_load::spawn_blocking(move || {
+        exec(&core, Command::ReadPage { namespace, page })
+    })
+    .await
     {
         Ok(Ok(Outcome::Page(source))) => Ok(*source),
         Ok(Ok(_)) => Err(Box::new(page_error(&unexpected_outcome(

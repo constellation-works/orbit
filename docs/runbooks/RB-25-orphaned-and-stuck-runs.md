@@ -126,7 +126,7 @@ Cancellation is truthful about the race with completion. A run that reached a te
 It cancels a job run that has not reached a terminal state. It is the primary remediation for a stuck `pending` run with no live worker. Orphan reconciliation also clears those on workspace open. It does four things:
 
 1. Signals the owner process of a running run (TERM, then KILL).
-2. Stops the agent processes the run still has open.
+2. Stops the agent processes and the shell and script step processes the run still has open.
 3. Releases the run's task reservations.
 4. Finalizes the run as `cancelled`.
 
@@ -136,16 +136,30 @@ Cancellation signals the run's owner process group only when the owner leads tha
 
 It then stops every agent process the run's audit trail still shows open. `provider processes stopped: N` counts the requested run's own agents, and each cascaded child run stops its own. Agents run in their own process groups, so the owner signal alone never reaches them.
 
+It also stops the process of every shell step and script step the audit trail still shows open, with everything that process started in its own process group. Such a process gets TERM first and 2 seconds to clean up, then KILL. The group is identified before the worker is signalled, so a program that ignores TERM is stopped even when the shell that started it ends first. The count above leaves these out. The record is a `step.process.started` event, written before the process runs its program, and `step.process.finished` closes it, so `orbit run events <run_id> --type step.process.started` lists the PIDs. A run whose worker is older than this record leaves none: look for its leftovers by hand. A process that moved itself into a session or process group of its own is not found either.
+
 A process is signalled only while its recorded start token still matches, so a recycled pid is left alone. One whose identity cannot be verified is never signalled.
 
 These make cancellation fail and keep the run non-terminal, with its reservation and claim retained, even if the owner already stopped:
 
-- unreadable provider audit evidence;
-- unknown provider liveness;
-- an unverified identity; or
-- an agent surviving SIGKILL.
+- unreadable audit evidence of either kind of process;
+- unknown liveness;
+- an unverified identity;
+- a process surviving SIGKILL; or
+- a step's process group that still runs although the process that led it was gone before the cancel (`leader_alive=false, group_alive=true`).
 
-Restore readable evidence or confirm the provider has exited, then retry cancellation.
+Restore readable evidence or confirm the process has exited, then retry cancellation.
+
+Orbit does not signal a group whose leader is gone, because nothing proves any more whose group it is. Orphan reconciliation leaves the run open for the same reason. List the group with the `pgid` from the error:
+
+```bash
+ps -axo pid,pgid,lstart,command | awk -v group=<pgid> '$2 == group'
+```
+
+Compare each command and start time with the step: `orbit run events <run_id> --type step.process.started` shows when its process started.
+
+- **They are the step's.** Stop them by PID and cancel again.
+- **They are not.** The number was given to another program after the step's group had ended. Do not stop them. The run can be cancelled, and orphan reconciliation closes it, once they have ended. No command closes it earlier. If the run cannot wait, restart the host as a last resort.
 
 ### Cancel a drain
 
@@ -185,19 +199,23 @@ A linked pull request merged into another branch, one that does not deliver the 
 
 An orphaned run is one whose owner process is gone. Newly submitted runs record their owner `pid` plus a pid-start-time token. Pipeline workers claim their queued run at startup, so `pending` runs may carry an owner too [ORB-10070].
 
-A reconcile pass probes the owner and any recorded provider child. It finalizes conclusively orphaned runs to `interrupted`, releasing their task reservations:
+A reconcile pass probes the owner and checks two kinds of recorded process evidence: provider children and the recorded processes of open shell or script steps. It finalizes conclusively orphaned runs to `interrupted`, releasing their task reservations, only when that evidence is readable and shows no live or unverifiable process of either kind. Unreadable process evidence also defers finalization.
 
 | Run | Finalized when |
 | --- | --- |
-| `running` | The owner is dead and there is no live or unverifiable provider child. |
-| `pending`, claimed | The claimed worker died and there is no live or unverifiable provider child. |
+| `running` | On Unix, after any two-second startup grace measured from a recorded `started_at`, the owner is dead, the process evidence is readable, and there is no live or unverifiable provider child or recorded shell or script step process. |
+| `pending`, claimed | The claimed worker died, the process evidence is readable, and there is no live or unverifiable provider child or recorded shell or script step process. |
 | `pending`, never claimed | It stayed unclaimed for a 30-minute grace window, such as queued children stranded when their parent run was interrupted by a reboot. |
+
+On Unix, orphan reconciliation defers a `running` run with a recorded `started_at` during its two-second startup grace, measured from `started_at`, before evaluating whether the vanished owner and cleared provider and step-process evidence permit finalization. Even when the worker is already gone, a freshly started run can remain `running` until that window passes, including during reconciliation triggered on workspace open. After the grace, a live or unverifiable shell or script step process, or unreadable process evidence, still defers finalization. That deferral is expected, not a stuck reconciler.
+
+A recorded shell or script step can keep a run open even when there is no provider invocation. On Unix, the programs a step started may still be running in the process group its leader led after the leader has exited; reconciliation treats that surviving group as live, so the run stays nonterminal until the group ends. This is the same surviving-group case as in [What `orbit run cancel` does](#what-orbit-run-cancel-does). Follow the diagnosis there to tell the step's own programs from a recycled group number.
 
 ### What the worker observer does
 
-The parent-side worker observer applies the same provider guard after an unexpected worker exit. While a recorded provider is alive or unverifiable, the run stays nonterminal and keeps its reservations.
+The parent-side worker observer applies the same guard after an unexpected worker exit. While a recorded provider or shell or script step process is alive or unverifiable, or their evidence is unreadable, the run stays nonterminal and keeps its reservations.
 
-The observer retries once per second. It retains the original exit status and worker-log diagnostic until it can finalize. It does not kill surviving providers. If the observer itself stops, lazy orphan reconciliation remains available with its stale-owner diagnostic.
+The observer retries once per second. It retains the original exit status and worker-log diagnostic until it can finalize. It does not kill surviving providers or step processes. If the observer itself stops, lazy orphan reconciliation remains available with its stale-owner diagnostic.
 
 ### When reconciliation runs
 
@@ -404,7 +422,7 @@ A job-level diagnostic names the pipeline, so it never supplies `STEP`. Without 
 
 An auto drain dispatches its leaves detached and never observes their outcomes, so the drain's own `State: success` only means the coordinator ran. `orbit run show <drain-run-id>` adds these:
 
-- A `Leaves:` line: admitted, succeeded, failed, running and cancelled counts, and `held_in_review` when a leaf's task is in review under a delivery hold or a current completion hold.
+- A `Leaves:` line: admitted, succeeded, failed, running and cancelled counts, `held` when a leaf ended held for another reason, such as a host-manager stop, and `held_in_review` when a leaf's task is in review under a delivery hold or a current completion hold.
 - A `WARNING:` with each failed leaf.
 - A `Still waiting:` block naming the backlog tasks the drain's last pass never started and what blocked them.
 

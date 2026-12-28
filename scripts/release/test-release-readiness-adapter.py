@@ -16,6 +16,9 @@ import unittest
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = "b" * 40
@@ -24,10 +27,35 @@ CERTIFICATE = "macos-platform-evidence.json"
 IDENTITY_PATHS = (
     "scripts/ci/check-ci-macos.sh", "scripts/qa/qa-full-sweep-inventory.json",
     "scripts/qa/test-qa-full-sweep.py", ".github/workflows/ci-macos.yml",
+    "scripts/qa/full_sweep/__init__.py",
+    "scripts/qa/full_sweep/builtin_scenarios.py",
+    "scripts/qa/full_sweep/capabilities.py",
+    "scripts/qa/full_sweep/contract_self_tests.py",
+    "scripts/qa/full_sweep/darwin_observation.py",
+    "scripts/qa/full_sweep/evidence.py",
+    "scripts/qa/full_sweep/group_cleanup_self_tests.py",
+    "scripts/qa/full_sweep/inventory.py",
+    "scripts/qa/full_sweep/native_evidence.py",
+    "scripts/qa/full_sweep/process.py",
+    "scripts/qa/full_sweep/process_self_tests.py",
+    "scripts/qa/full_sweep/supervisor.py",
 )
 RELEASING = ROOT / "RELEASING.md"
 RELEASE_PREP_EXAMPLE = ROOT / "docs/development/examples/release-readiness/auto_tasks/release-prep.yaml"
 ADAPTER = ROOT / "scripts/release/release-readiness-adapter.py"
+
+
+# The adapter accepts a host-run Linux row only when it runs on Linux itself.
+# The QA report cases name that host, so they judge alike on every platform.
+ADAPTER_ON_HOST = """\
+import importlib.util, os, sys
+sys.path[0] = os.path.dirname(sys.argv[1])
+spec = importlib.util.spec_from_file_location("adapter", sys.argv[1])
+adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adapter)
+adapter.HOST_OS = sys.argv[2]
+adapter.main()
+"""
 
 
 def runbook_selectors():
@@ -74,12 +102,11 @@ class SecurityReadinessRegression(unittest.TestCase):
     )
 
     def run_adapter(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout), result.stdout, result.stderr
 
@@ -877,9 +904,7 @@ class SecurityReadinessRegression(unittest.TestCase):
 class NativeReadinessRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        cls.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="readiness-native-")
+        cls.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-native-")
         cls.addClassCleanup(cls.temp.cleanup)
         cls.inputs = Path(cls.temp.name)
         # Mirror the sandbox's flat input mounts, without the checkout cwd.
@@ -887,6 +912,8 @@ class NativeReadinessRegression(unittest.TestCase):
         for entry in manifest["spec"]["files"]["inputs"]:
             target = cls.inputs / entry["as"]
             shutil.copyfile(ROOT / entry["from"], target)
+        modules = {str(path.relative_to(ROOT)) for path in (ROOT / "scripts/qa/full_sweep").glob("*.py")}
+        assert modules <= set(IDENTITY_PATHS), "a harness module has no source identity"
         inventory_bytes = (cls.inputs / "qa-full-sweep-inventory.json").read_bytes()
         inventory = json.loads(inventory_bytes)
         cls.native_scenario = next(s for s in inventory["scenarios"] if s.get("capability") == "macos")
@@ -926,7 +953,9 @@ class NativeReadinessRegression(unittest.TestCase):
         report = {
             "schema_version": 2, "candidate": {"id": CANDIDATE, "source_revision": REVISION},
             "source_state": {"status": []}, "environment": {"os": "Linux"}, "decision": "INCOMPLETE",
-            "findings": [f"{cls.native_scenario['id']}: missing, failed, or unrun evidence"],
+            "findings": [f"{cls.native_scenario['id']}: unrun evidence"],
+            "finding_records": [{"scenario": cls.native_scenario["id"], "kind": "unrun-evidence",
+                                 "finding": f"{cls.native_scenario['id']}: unrun evidence"}],
             "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(), "results": [],
         }
         for scenario in inventory["scenarios"]:
@@ -989,14 +1018,18 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = native
                 row["native_certificate_sha256"] = row_digest or hashlib.sha256(
                     json.dumps(native, sort_keys=True).encode()).hexdigest()
+        return self.judge_on_host(request)
+
+    def judge_on_host(self, request, host="Linux"):
+        """The adapter's verdict on `request` when it runs on a `host` machine."""
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+            [sys.executable, "-B", "-c", ADAPTER_ON_HOST, str(ADAPTER), host],
             input=json.dumps(request), text=True, capture_output=True, timeout=30,
             cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def judged(self, mutate):
+    def judged(self, mutate, host="Linux"):
         """Judge the positive QA request after `mutate(request, report)` breaks it."""
         request = copy.deepcopy(self.request)
         digest = hashlib.sha256(json.dumps(self.native, sort_keys=True).encode()).hexdigest()
@@ -1008,12 +1041,7 @@ class NativeReadinessRegression(unittest.TestCase):
                 row["native_evidence"] = self.native
                 row["native_certificate_sha256"] = digest
         mutate(request, report)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=self.inputs, env={**os.environ, "ORBIT_SCRIPT_IN": str(self.inputs)})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        verdict = json.loads(result.stdout)
+        verdict = self.judge_on_host(request, host)
         return verdict["status"], verdict["reasons"][0]["code"] if verdict["reasons"] else None
 
     def test_required_linux_rows_need_trusted_host_or_authenticated_import(self):
@@ -1092,6 +1120,11 @@ class NativeReadinessRegression(unittest.TestCase):
         # when the owner authenticated an exact-digest Linux QA report for this candidate.
         self.assertEqual(self.judged(imported()), ("passed", None))
         self.assertEqual(self.judged(imported("Linux")), ("passed", None))
+        # On a host that is not Linux, a Linux row counts only when imported: the
+        # report's own claim to have run on Linux does not replace the host.
+        self.assertEqual(self.judged(lambda request, report: None, host="Darwin"),
+                         ("unavailable", "platform-evidence-missing"))
+        self.assertEqual(self.judged(imported(), host="Darwin"), ("passed", None))
         # Truthy but unauthenticated strings (the ORB-20165 bypass) are refused.
         cases = {
             "truthy-strings": (lambda request, report: (
@@ -1339,10 +1372,10 @@ class NativeReadinessRegression(unittest.TestCase):
         browser = next(row for row in producer_results if row["scenario"] == "browser-x")
         self.assertEqual(browser.get("outcome"), "FAIL", browser)
         self.assertIn("retained", browser.get("retained_evidence_error", ""), browser)
-        self.assertTrue(any(item.startswith("browser-x:") for item in failures), failures)
+        self.assertTrue(any(item["scenario"] == "browser-x" for item in failures), failures)
 
         # Adapter verdict on the same inventory/report shapes.
-        inputs = Path(tempfile.mkdtemp(dir=ROOT / ".orbit/tmp", prefix="readiness-parity-"))
+        inputs = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT, prefix="readiness-parity-"))
         self.addCleanup(shutil.rmtree, inputs, True)
         inventory_bytes = json.dumps(inventory).encode()
         (inputs / "qa-full-sweep-inventory.json").write_bytes(inventory_bytes)
@@ -1350,7 +1383,7 @@ class NativeReadinessRegression(unittest.TestCase):
             "schema_version": 2, "candidate": {"id": CANDIDATE, "source_revision": REVISION},
             "source_state": {"status": []}, "environment": {"os": "Linux"}, "decision": "PASS",
             "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
-            "results": _copy.deepcopy(results),
+            "results": _copy.deepcopy(results), "findings": [], "finding_records": [],
         }
         # The adapter judges the original PASS rows, which omit retained evidence.
         for row in report["results"]:
@@ -1448,12 +1481,11 @@ class PrepReadinessRegression(unittest.TestCase):
         }
 
     def verdict(self, request):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
-            input=json.dumps(request), text=True, capture_output=True, timeout=30,
-            cwd=scratch)
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="readiness-adapter-") as cwd:
+            result = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/release/release-readiness-adapter.py")],
+                input=json.dumps(request), text=True, capture_output=True, timeout=30,
+                cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 

@@ -31,6 +31,7 @@ use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::plugin::grants::call_time_program_grants;
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
+use crate::unit::backlog_forecast::record_backlog_forecast_step;
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
 
@@ -328,6 +329,11 @@ pub(crate) fn run_deterministic(
         // detached refresh run reaches this; the clock tick never does.
         CoreDeterministicAction::RefreshBaselineHolds => {
             refresh_baseline_holds_step(runtime, action)
+        }
+        // Compute and store the hourly backlog forecast. The clock tick only
+        // submits the run that reaches this.
+        CoreDeterministicAction::RecordBacklogForecast => {
+            record_backlog_forecast_step(runtime, action)
         }
         // [ORB-11333] Reserve a fresh reviewer start for the committed,
         // base-synchronized candidate and hand it a pinned manifest; then

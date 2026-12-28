@@ -1,8 +1,9 @@
 ---
 title: State Compatibility — Overview
+id: DS-24
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-11-03
+updated_date: 2026-12-23
 last_validated: 2026-11-03
 status: Draft
 stage: shipped

@@ -4,6 +4,11 @@ use super::linux_sandbox::*;
 #[cfg(target_os = "linux")]
 #[test]
 fn descriptor_inheritance_preserves_the_command_exec_error_pipe() {
+    if crate::defer_in_worker_sandbox(
+        "linux_sandbox::tests::descriptor::descriptor_inheritance_preserves_the_command_exec_error_pipe",
+    ) {
+        return;
+    }
     use std::process::{Command, Stdio};
 
     use super::linux_sandbox::{
@@ -103,6 +108,11 @@ fn descriptor_inheritance_preserves_the_command_exec_error_pipe() {
 #[cfg(target_os = "linux")]
 #[test]
 fn descriptor_mount_plan_rejects_an_external_symlink_replacement() {
+    if crate::defer_in_worker_sandbox(
+        "linux_sandbox::tests::descriptor::descriptor_mount_plan_rejects_an_external_symlink_replacement",
+    ) {
+        return;
+    }
     use std::os::unix::fs::symlink;
 
     use super::linux_sandbox::{
@@ -147,6 +157,11 @@ fn descriptor_mount_plan_rejects_an_external_symlink_replacement() {
 #[cfg(target_os = "linux")]
 #[test]
 fn descriptor_directory_mount_rejects_an_external_symlink_replacement() {
+    if crate::defer_in_worker_sandbox(
+        "linux_sandbox::tests::descriptor::descriptor_directory_mount_rejects_an_external_symlink_replacement",
+    ) {
+        return;
+    }
     use std::os::unix::fs::symlink;
 
     use super::linux_sandbox::{

@@ -160,6 +160,10 @@ The guard applies only when a layout migration is pending. Opening a current
   authority) and a fresh explicit-root data directory record or match their own authority
   and keep working.
 
+A host read that selects no registered checkout, such as `orbit workspace list` or
+  `orbit workspace show` outside any workspace, neither checks nor upgrades a workspace
+  layout. An old layout stamp in `~/.orbit` does not refuse it, and needs no adoption.
+
 To recover from a refusal that names a recorded authority, run the command under that
 authority: the same home directory, `--root` or `ORBIT_ROOT`. Admission there waits for
 incompatible clients to quiesce, as described below.
@@ -367,3 +371,14 @@ runs its `migrate --dry-run --json` *before* replacing anything and requires an
 explicit up-to-date report with matching current/supported layout and schema versions.
 Missing reports and forward-compatible success (newer state the older binary could still
 open) both refuse replacement.
+
+`orbit update` installs only releases after 0.62.0, because the signed checksum list of an older
+release does not name its version. To install 0.62.0 or older, run the installer from an Orbit
+checkout:
+
+```sh
+ORBIT_VERSION=0.62.0 sh install.sh
+```
+
+`install.sh` does not check whether that release can open your workspace state. Restore a
+compatible backup first.

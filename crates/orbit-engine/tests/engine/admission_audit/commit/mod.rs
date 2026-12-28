@@ -1,6 +1,7 @@
 mod candidate_paths;
 mod commit_email;
 mod git_ops;
+mod kept_ref;
 mod message_standard;
 mod settled_review;
 mod test_support;

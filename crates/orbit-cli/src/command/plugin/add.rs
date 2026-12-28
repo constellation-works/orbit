@@ -12,36 +12,20 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 #[derive(Args)]
 pub struct PluginAddArgs {
     /// Plugin source holding `.orbit-plugin/`: directory, `git+<url>#<ref>`, archive or URL
-    ///
-    /// The source is a directory, a `git+<url>#<ref>` reference, a local
-    /// archive, or an `https://` archive URL.
     pub source: String,
     /// Replace an existing install of the same version
     #[arg(long)]
     pub force: bool,
     /// `sha256:<hex>` the archive at an `https://` source must hash to
-    ///
-    /// Required for such a source; Orbit never installs a downloaded archive
-    /// it has not been told the hash of.
     #[arg(long)]
     pub digest: Option<String>,
     /// Enable the plugin as part of the install
     #[arg(long)]
     pub enable: bool,
-    /// Complete permission grant set to record when enabling (repeatable)
-    ///
-    /// Comma-separated: fs, network, env_pass, orbit_tools, unsandboxed,
-    /// agent_tools. Replaces any recorded set.
-    /// Scope fs to particular roots with `fs=<root>[,<root>]`, as
-    /// `orbit plugin enable --grant` documents.
+    /// Record grants: fs, network, env_pass, orbit_tools, unsandboxed, agent_tools
     #[arg(long = "grant", value_delimiter = ',', requires = "enable")]
     pub grants: Vec<String>,
     /// Consent to build this source on this host
-    ///
-    /// A `git+<url>#<full commit id>` source whose manifest declares
-    /// `spec.build` is refused without it; the refusal prints the build plan
-    /// to review. Consent covers this one command and never comes from a pin
-    /// or config.
     #[arg(long)]
     pub allow_build: bool,
 }

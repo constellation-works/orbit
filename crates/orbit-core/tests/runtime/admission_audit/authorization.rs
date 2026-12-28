@@ -18,6 +18,8 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::json;
 use std::collections::BTreeSet;
 
+use super::store_support;
+use super::tool_support;
 use crate::task_params_test_support::task_create_params;
 
 fn context_with(capabilities: [McpCapability; 1]) -> ToolContext {
@@ -31,7 +33,7 @@ fn context_with(capabilities: [McpCapability; 1]) -> ToolContext {
 }
 
 fn seed_task(runtime: &Run) -> String {
-    crate::admission_audit::store_support::tasks(runtime)
+    store_support::tasks(runtime)
         .create_task(task_create_params(
             "Governed operation fixture",
             "Exercise the capability chokepoint",
@@ -82,7 +84,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     ) {
         return;
     }
-    let (_root, runtime, _repo) = crate::admission_audit::tool_support::test_runtime();
+    let (_root, runtime, _repo) = tool_support::test_runtime();
     let task = task::add_task(
         &runtime,
         orbit_core::app::task::TaskAddParams {
@@ -166,6 +168,17 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     let denials =
         orbit_core::app::audit::audit_denials_by_operation(runtime.stored(), None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
+    // Both rows stay on record; the statistics count the one refused call.
+    let denied_rows = events
+        .iter()
+        .filter(|event| event.status == orbit_types::telemetry::AuditEventStatus::Denied)
+        .count();
+    assert_eq!(denied_rows, 2, "{events:#?}");
+    for tool in [None, Some("orbit.auto_task.update".to_string())] {
+        let stats =
+            orbit_core::app::audit::audit_event_stats(runtime.stored(), None, tool).unwrap();
+        assert_eq!(stats.denied_count, 1, "{stats:?}");
+    }
     assert_eq!(
         task::get_task(runtime.stored(), &task.id)
             .unwrap()

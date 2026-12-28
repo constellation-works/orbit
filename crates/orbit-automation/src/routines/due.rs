@@ -29,8 +29,9 @@ use super::cron_instant::CronInstant;
 /// slot as missed.
 pub const NATURAL_SLOT_GRACE_SECONDS: i64 = 120;
 
-/// Detail stored on a fire when `missed_run: skip` consumes a slot without
-/// dispatching. Stable so `orbit routine list --json` and run history can
+/// Start of the detail stored on a fire when `missed_run: skip` consumes a
+/// slot without dispatching; the reason the slot was missed follows in
+/// parentheses. Stable so `orbit routine list --json` and run history can
 /// show why the slot was skipped.
 pub const MISSED_SLOT_SKIP_DETAIL: &str = "missed_run: skip";
 

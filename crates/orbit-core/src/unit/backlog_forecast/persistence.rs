@@ -147,7 +147,8 @@ pub(super) fn persist_forecast(
                         .collect::<Vec<_>>(),
                     "footprint": admission.surface_hash(index),
                     "profile_source": admission.profile_source(index).map(|source| source.as_str()),
-                    "unforecastable": if item.drain_hold.is_some() { None } else { plan.backlog[index] },
+                    "unforecastable":
+                        if item.drain_hold.is_some() { None } else { plan.backlog[index] },
                     "drain_hold": item.drain_hold.as_ref().map(super::model::DrainHold::to_json),
                     "predicted_start_hours": field("predicted_start_hours"),
                     "predicted_start_rank": field("predicted_start_rank"),

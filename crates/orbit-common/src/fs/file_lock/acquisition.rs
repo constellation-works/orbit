@@ -16,6 +16,7 @@ use crate::fs::io::{
     classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
     open_read_only_no_follow_with_path,
 };
+use crate::fs::lock_wait;
 
 const FILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -55,7 +56,7 @@ impl Drop for FileLockGuard {
     fn drop(&mut self) {
         hold_step("holder cleanup", || {
             if let Some(record) = &self.shared_record {
-                let _ = std::fs::remove_file(record);
+                let _ = lock_wait::holder_record(|| std::fs::remove_file(record));
             }
             if self.clear_holder_on_drop
                 && let Some(file) = &self.file
@@ -113,10 +114,18 @@ struct ContentionWait<'a> {
     warned: bool,
     /// The pause before the next attempt; see [`CONTENDED_RETRY_FIRST`].
     retry: Duration,
+    /// Give up once nobody wants the result
+    /// ([`crate::fs::lock_wait::unwanted`]). Only shared acquisitions do.
+    abandonable: bool,
 }
 
 impl<'a> ContentionWait<'a> {
-    fn new(lock_path: &'a Path, label: &'a str, options: FileLockOptions) -> Self {
+    fn new(
+        lock_path: &'a Path,
+        label: &'a str,
+        options: FileLockOptions,
+        abandonable: bool,
+    ) -> Self {
         Self {
             lock_path,
             label,
@@ -124,19 +133,22 @@ impl<'a> ContentionWait<'a> {
             started: Instant::now(),
             warned: false,
             retry: CONTENDED_RETRY_FIRST,
+            abandonable,
         }
     }
 
-    /// Account for one refusal: time out past the deadline, warn once past
+    /// Account for one refusal: time out past the deadline or once the
+    /// result of an abandonable wait is unwanted, warn once past
     /// the warning threshold naming `holder()`, otherwise sleep before the
     /// next attempt.
     fn refused(&mut self, holder: impl FnOnce() -> String) -> io::Result<()> {
         let elapsed = self.started.elapsed();
-        if elapsed >= self.options.timeout {
+        let unwanted = self.abandonable && lock_wait::unwanted();
+        if unwanted || elapsed >= self.options.timeout {
             let timeout = FileLockTimeout {
                 lock_path: self.lock_path.to_path_buf(),
                 label: self.label.to_string(),
-                timeout_ms: duration_millis(self.options.timeout),
+                timeout_ms: duration_millis(elapsed.min(self.options.timeout)),
                 holder: read_file_lock_holder(self.lock_path),
                 shared_holders: read_shared_file_lock_holders(self.lock_path),
             };
@@ -365,7 +377,7 @@ fn acquire_file_lock(
     exclusive: bool,
 ) -> io::Result<FileLockGuard> {
     let _timing = AcquisitionTiming(Instant::now());
-    let mut wait = ContentionWait::new(lock_path, label, options);
+    let mut wait = ContentionWait::new(lock_path, label, options, !exclusive);
     let requested = wait.started;
     let turnstile_path = options
         .prefer_exclusive_waiters
@@ -405,7 +417,7 @@ fn acquire_file_lock(
                         write_file_lock_holder(&lock_file, label);
                         None
                     } else if options.record_shared_holders {
-                        write_shared_holder_record(lock_path, label)
+                        lock_wait::holder_record(|| write_shared_holder_record(lock_path, label))
                     } else {
                         None
                     }

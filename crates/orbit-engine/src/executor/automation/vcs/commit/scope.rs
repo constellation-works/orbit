@@ -21,7 +21,7 @@ const SCRATCH_DIR: &str = ".orbit/tmp";
 /// requires; selectors and footprint locks are not a delivery gate. Delivery
 /// widens the task's selectors to cover what it accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NewPathPolicy {
+pub(in crate::executor::automation::vcs) enum NewPathPolicy {
     /// An owner run: every untracked path outside scratch. A symlink,
     /// directory or `.git` component is refused, except a crate guide at
     /// `crates/<name>/AGENTS.md` whose literal target is the sibling
@@ -52,7 +52,7 @@ pub(in crate::executor::automation::vcs) struct WideningProvenance<'a> {
 /// index the worker left behind.
 /// Rename detection stays off so both source deletions and destination
 /// additions are available for task attribution and path-scoped commits.
-pub(super) fn task_candidate_paths(
+pub(in crate::executor::automation::vcs) fn task_candidate_paths(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,
     policy: NewPathPolicy,

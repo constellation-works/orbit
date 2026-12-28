@@ -420,13 +420,25 @@ Inside an agent-executor or job-run worktree, live `bwrap` fails with a namespac
 
 That is the environment, not a defect. Replay the live spawn checks (`spawn_under_linux_bwrap`, `--run-ignored`) on the owning Linux host. Never disable `linux-bwrap` or try to make it nest ([runbook](../runbooks/RB-11-linux-sandbox.md#verify-the-bubblewrap-boundary-natively)).
 
-The native plugin-build tests print a `DEFERRED:` notice only for a nested namespace refusal from the failed capability probe, and only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. These fail the test instead:
+The native plugin-build tests print a `DEFERRED:` notice only while `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset, and only for:
+
+- a nested namespace refusal from the failed capability probe
+- the probe's host root refusal (`sandbox host root must be root-owned …`), where the outer sandbox maps `/` to the worker's user
+
+These fail the test instead:
 
 - a missing or unsuitable Bubblewrap
-- a probe that could not execute
+- any other probe that could not execute
 - any other probe failure
 
 The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1`, so every unavailable probe fails there.
+
+A test that cannot reach its assertions inside a worker sandbox, such as one that compiles a Bubblewrap plan, starts with `orbit_exec::defer_in_worker_sandbox("<test>")` and returns when it answers true. It prints the `DEFERRED:` notice and returns early only when both hold:
+
+- the test runs in a managed run (`ORBIT_MANAGED_RUN_CONTEXT`)
+- the capability probe reports one of the two refusals listed above
+
+Anywhere else the same refusal fails the test, so hosted checks and a developer's machine keep full coverage.
 
 ### The notices a test may print
 
@@ -435,8 +447,27 @@ The hosted `Linux plugin build sandbox gate` sets `ORBIT_REQUIRE_PLUGIN_BUILD_SA
 | Bubblewrap on Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap: …` | Bubblewrap-gated tests |
 | Seatbelt on macOS | `SKIP: sandbox-exec cannot apply a profile: …` | The Seatbelt guard |
 | `ps` denied on macOS | `DEFERRED: ps denied: …` | Process-identity tests |
+| Any sandbox that confines the test process | `DEFERRED: kernel-confined process cannot answer a decision: …` | CLI tests that answer a decision |
 
 Each notice passes the test, so `make ci-test-affected` can exit 0 without having run it. Inside the agent sandbox that is expected. [Hand off a gate that deferred sandbox tests](deferred-sandbox-validation.md) says how to hand the gap off [ORB-15287] [ORB-15409] [ORB-15587].
+
+### Git features the installed Git lacks
+
+A test whose assertion needs a Git feature probes the installed `git` itself: `proc_spawn_lockdown`'s `git config get` read and the pilot source's `fsck` ref-name check. When the probe finds the feature missing, the test skips only that assertion and prints one diagnostic line through `test_env::report_git_feature_deferral`:
+
+```text
+test-note: git feature unavailable: git version 2.43.0 lacks config get: <test>: <skipped assertion> skipped
+```
+
+The line uses `test-note: git feature unavailable:` (`GIT_FEATURE_NOTE_PREFIX`) instead of `DEFERRED:` so required validation (`RequiredCommandRun`), the host test judge (`judge_host_test_output`), and deferred-sandbox handoffs (`DeferralHandoff::derive`) do not reject a host with an older Git as a sandbox deferral. Every other assertion in the test runs. The affected-test gate relays the line from a passing test into `make ci-test-affected` output and archives it in the nextest log, but does not list it in the summary's `notices`. The hosted checks are expected to run a Git that has each feature and print no such line; a line in a hosted log means that runner's Git lacks the feature.
+
+### Tests that answer a decision
+
+Answering a decision refuses a kernel-confined process with `caller_not_allowed`, and a child inherits its parent's confinement.
+
+- A CLI test that runs the built `orbit` calls `defer_confined_answer` (`crates/orbit-cli/tests/support/confined_answer.rs`) just before the first step that needs an answer to get past that refusal. Outside a sandbox it does nothing.
+- A deferred-sandbox hand-off does not accept this notice. Record the named tests as `not_run`.
+- A fixture that opens its own runtime supplies the observation instead, so every assertion runs. `composition::from_roots` does this, and so does the dashboard server child.
 
 ## Contract tables in the task and MCP CLI binaries
 
@@ -458,6 +489,7 @@ Exact-child fixtures isolate the complete table once, rather than re-executing r
 - Each mutable fixture re-executes its exact test with inherited authority cleared. It launches `serve_from_env` against a disposable registry and workspace, under the [shared hang guard](#keep-a-tests-outcome-independent-of-host-load).
 - Readiness and each HTTP request are bounded by `FIXTURE_STEP_DEADLINE` (120 s), with host load reported on expiry. Process guards reap servers after a failed assertion.
 - Servers bind port zero, and the launcher reads the address from the child's listening announcement. Never reserve and release a port: a concurrent fixture can take it and receive your first request.
+- The server child reports itself unconfined to decision answering, so those routes are tested inside an agent sandbox too.
 - Submission fixtures use a harmless worker stub. The replay fixture runs the real worker through the ignored `replay_worker_child` entry point. It waits for terminal run state before it drops its roots.
 - The security table discovers literal routes from the API router, and their mutating methods from HTTP `Allow` responses. It then checks origin and Host protection on every mutation, and operator admission on governed actions.
 - A new mutating route defaults to operator-only. Existing ordinary writes have explicit exceptions.

@@ -1,6 +1,8 @@
 use orbit_common::env_vars;
-use orbit_common::security::child_env::allowlisted_child_env;
+use orbit_common::security::child_env::{allowlisted_child_env, env_pair, upsert_env};
 
+use super::model::wildcard_spelling;
+use super::write_folder::{WriteFolder, moved, refuse_writable_tree_symlink_escape};
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
@@ -34,24 +36,26 @@ impl PluginBackendSpec {
         &self,
         workspace_root: Option<&Path>,
     ) -> Result<PluginTemplateVars, PluginManifestError> {
-        // A template value is text, so a root that text cannot name exactly is
-        // refused rather than rendered.
         let workspace = workspace_root
-            .map(|path| {
-                path.to_str().map(str::to_owned).ok_or_else(|| {
-                    PluginManifestError::new(
-                        "{{workspace}}",
-                        format!("workspace root `{}` is not valid UTF-8", path.display()),
-                    )
-                })
-            })
+            .map(|path| rule_folder("{{workspace}}", "workspace root", path))
             .transpose()?;
         Ok(PluginTemplateVars {
             workspace,
-            plugin_root: self.plugin_root.to_string_lossy().into_owned(),
-            plugin_state: self.state_dir.to_string_lossy().into_owned(),
+            plugin_root: rule_folder("{{plugin_root}}", "plugin root", &self.plugin_root)?,
+            plugin_state: rule_folder("{{plugin_state}}", "plugin state folder", &self.state_dir)?,
             config: self.config.rendered_values(),
         })
+    }
+
+    /// Refuses when filesystem rules cannot name the plugin's own folders or
+    /// `workspace_root`.
+    pub(super) fn refuse_unnameable_folders(
+        &self,
+        workspace_root: Option<&Path>,
+    ) -> Result<(), OrbitError> {
+        self.template_vars(workspace_root)
+            .map(drop)
+            .map_err(plugin_refusal)
     }
 
     /// The manifest's `fs.write_files` entries rendered for a call made from
@@ -137,35 +141,17 @@ impl PluginBackendSpec {
             .collect();
         let mut dropped = Vec::new();
         let mut read = vec![self.plugin_root.clone()];
-        if self.granted(PluginGrant::Fs) {
-            for root in scope_fs_roots(
+        let scoped_read = if self.granted(PluginGrant::Fs) {
+            scope_fs_roots(
                 &roots.read,
                 &self.permissions.fs.read,
                 granted_roots.as_deref(),
                 "spec.permissions.fs.read",
                 &mut dropped,
-            ) {
-                // Both platforms grant a read root that sits *inside* a
-                // denied tree — that is how the host hands a child its own
-                // record — so a manifest root there would buy back another
-                // plugin's state, session or witness. Only the host names
-                // those re-allows; a manifest root inside a denied tree is
-                // dropped unless it is within this plugin's own state.
-                if self.inside_foreign_denied_tree(&root.path, &read_denies) {
-                    tracing::warn!(
-                        target: "orbit.tools.plugin",
-                        plugin = %self.provenance.name,
-                        field = %root.field,
-                        requested = %root.declared,
-                        "plugin requests a read root inside host-owned Orbit state (another \
-                         plugin's state, the callback sessions or the grant witnesses); it is \
-                         not on the sandbox profile and no grant can add it",
-                    );
-                    continue;
-                }
-                read.push(root.path);
-            }
-        }
+            )
+        } else {
+            Vec::new()
+        };
         let scoped_write = if self.granted(PluginGrant::Fs) {
             scope_fs_roots(
                 &roots.write,
@@ -214,7 +200,7 @@ impl PluginBackendSpec {
                 crate::plugin::loader::fs_write_root_covers
             };
             if let Some(protected) = check(
-                &root.path,
+                &root.physical,
                 &self.plugin_root,
                 &self.global_root,
                 &self.state_dir,
@@ -231,13 +217,83 @@ impl PluginBackendSpec {
                 )));
             }
         }
-        let write: Vec<PathBuf> = scoped_write.into_iter().map(|root| root.path).collect();
+        for root in &scoped_write {
+            refuse_wildcard_write_folder(&root.field, &root.declared, &root.path, &root.physical)
+                .map_err(plugin_refusal)?;
+        }
+        // A plugin that can write a tree (its own state, a granted write
+        // folder, or the workspace) could plant a symbolic link there on one
+        // run and have the next start resolve a child entry onto an arbitrary
+        // existing host folder. Refuse any entry that leaves such a tree
+        // through a symbolic link found inside it, while leaving operator-made
+        // links outside those trees intact.
+        let mut writable_trees = vec![physical_with_missing_tail(&self.state_dir)];
+        for root in &scoped_write {
+            if !writable_trees.contains(&root.physical) {
+                writable_trees.push(root.physical.clone());
+            }
+        }
+        let mut write_check_trees = writable_trees.clone();
+        if let Some(workspace) = workspace_root.map(physical_with_missing_tail)
+            && !write_check_trees.contains(&workspace)
+        {
+            write_check_trees.push(workspace);
+        }
+        for root in &scoped_write {
+            refuse_writable_tree_symlink_escape(
+                &root.field,
+                &root.declared,
+                &root.path,
+                &root.physical,
+                &write_check_trees,
+            )
+            .map_err(plugin_refusal)?;
+        }
+        for root in scoped_read {
+            // Both platforms grant a read root that sits *inside* a
+            // denied tree — that is how the host hands a child its own
+            // record — so a manifest root there would buy back another
+            // plugin's state, session or witness. Only the host names
+            // those re-allows; a manifest root inside a denied tree is
+            // dropped unless it is within this plugin's own state.
+            if self.inside_foreign_denied_tree(&root.path, &read_denies) {
+                tracing::warn!(
+                    target: "orbit.tools.plugin",
+                    plugin = %self.provenance.name,
+                    field = %root.field,
+                    requested = %root.declared,
+                    "plugin requests a read root inside host-owned Orbit state (another \
+                     plugin's state, the callback sessions or the grant witnesses); it is \
+                     not on the sandbox profile and no grant can add it",
+                );
+                continue;
+            }
+            refuse_writable_tree_symlink_escape(
+                &root.field,
+                &root.declared,
+                &root.path,
+                &root.physical,
+                &writable_trees,
+            )
+            .map_err(plugin_refusal)?;
+            read.push(root.path);
+        }
+        let write_folders = scoped_write
+            .into_iter()
+            .map(|root| WriteFolder {
+                requested: root.path,
+                granted: root.physical,
+            })
+            .collect();
         // Each manifest file resolves to the physical file the kernel will
         // check: itself, or the in-workspace target of a final symlink.
         let manifest_write_files = scoped_files
             .into_iter()
             .map(|root| {
                 let granted = super::write_file::resolve(&root.path, workspace_root)?;
+                if granted != root.physical {
+                    return Err(moved("write_files", &root.path, &granted, &root.physical));
+                }
                 Ok(super::write_file::ManifestWriteFile {
                     requested: root.path,
                     granted,
@@ -296,7 +352,7 @@ impl PluginBackendSpec {
             read,
             read_denies,
             state_dir: self.state_dir.clone(),
-            write,
+            write_folders,
             write_files,
             manifest_write_files,
             // The whole host-materialized prefix set, stated once: the
@@ -565,12 +621,8 @@ impl PluginBackendSpec {
         };
         let path_override = if let Some(program_dir) = program_dir {
             let mut path_dirs = vec![program_dir];
-            if let Some(existing) = env_pairs
-                .iter()
-                .find(|(key, _)| key == env_vars::PATH)
-                .map(|(_, value)| value.clone())
-            {
-                for dir in std::env::split_paths(&existing) {
+            if let Some(existing) = env_pair(&env_pairs, env_vars::PATH) {
+                for dir in std::env::split_paths(existing) {
                     if !dir.as_os_str().is_empty() && !path_dirs.contains(&dir) {
                         path_dirs.push(dir);
                     }
@@ -651,10 +703,33 @@ impl PluginBackendSpec {
     }
 }
 
+/// The text of a folder that filesystem rules are built from. Rules name paths
+/// as text and read `*` and `?` as wildcards, so a folder that text cannot name
+/// exactly, or whose own path holds a wildcard, is refused.
+fn rule_folder(field: &str, what: &str, path: &Path) -> Result<String, PluginManifestError> {
+    let refuse = |folder: &Path, reason: &str| {
+        PluginManifestError::new(field, format!("{what} `{}` {reason}", folder.display()))
+    };
+    let physical = physical_with_missing_tail(path);
+    for folder in [path, physical.as_path()] {
+        if folder.to_str().is_none() {
+            return Err(refuse(folder, "is not valid UTF-8"));
+        }
+    }
+    if let Some(folder) = wildcard_spelling(path, &physical) {
+        return Err(refuse(
+            folder,
+            "contains `*` or `?`, which filesystem rules read as wildcards; rename or move the \
+             folder",
+        ));
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// A manifest problem discovered while building the call-time sandbox
 /// boundary — a template that cannot render, or a requested root that covers
 /// a path a plugin may never write — is the host's security boundary
 /// refusing the call, not malformed caller input.
-fn plugin_refusal(error: PluginManifestError) -> OrbitError {
+pub(super) fn plugin_refusal(error: PluginManifestError) -> OrbitError {
     OrbitError::PolicyDenied(error.to_string())
 }

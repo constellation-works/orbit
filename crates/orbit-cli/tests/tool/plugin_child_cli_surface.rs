@@ -508,15 +508,63 @@ fn a_plugin_child_remote_host_flag_is_refused_before_ssh_with_a_warning() {
     );
 }
 
+/// The `orbit <ns> <verb>` spelling is a tool call too, so the same authority
+/// check refuses it before it can be delivered.
+#[test]
+fn a_plugin_child_remote_selector_on_a_plugin_verb_is_refused_before_ssh_with_a_warning() {
+    let base = DisposableCliFixture::new("plugin-verb-host", "child-fixture-ws");
+    let source = base.home.join("probe-source/.orbit-plugin");
+    std::fs::create_dir_all(source.join("bin")).expect("plugin source");
+    std::fs::write(source.join("bin/backend.sh"), "#!/bin/sh\n").expect("plugin backend");
+    std::fs::write(
+        source.join("plugin.yaml"),
+        "schemaVersion: 2\nkind: Plugin\nmetadata: { name: probe, version: 0.1.0, description: Probe. }\n\
+         spec:\n  backend: { type: exec, command: bin/backend.sh }\n  tools:\n    \
+         - { name: status, description: Report., execution_kind: read_only, mcp_scope: workspace }\n",
+    )
+    .expect("plugin manifest");
+    let source = source.parent().expect("source root");
+    // Install before the callback credential is open: a child that inherits it
+    // is the plugin backend, which may not manage plugins.
+    let added = base.orbit(&[
+        "plugin",
+        "add",
+        source.to_str().expect("utf8 source"),
+        "--enable",
+    ]);
+    assert!(added.status.success(), "{}", stderr_of(&added));
+
+    assert_remote_callback_refused_for(
+        PluginChildFixture::from_base(base),
+        &[
+            "probe",
+            "status",
+            "--workspace",
+            "hm_1111111111111111/ws_remote",
+        ],
+        "probe.status",
+        "hm_1111111111111111/ws_remote",
+    );
+}
+
 #[test]
 fn a_plugin_child_remote_task_id_is_refused_before_ssh_with_a_warning() {
     assert_remote_callback_refused(&[], "orbit.task.show", r#"{"id":"REM-1"}"#, "REM-1");
 }
 
 fn assert_remote_callback_refused(flags: &[&str], tool: &str, input: &str, destination: &str) {
+    let args = [&["tool", "run", tool, "--input", input], flags].concat();
+    assert_remote_callback_refused_for(PluginChildFixture::new(), &args, tool, destination);
+}
+
+fn assert_remote_callback_refused_for(
+    fixture: PluginChildFixture,
+    args: &[&str],
+    tool: &str,
+    destination: &str,
+) {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = PluginChildFixture::new();
     let global = fixture.root.clone();
     std::fs::write(
         global.join("hosts.toml"),
@@ -545,8 +593,7 @@ task_prefix = "REM"
     .unwrap();
     let output = fixture
         .command_without_root()
-        .args(["tool", "run", tool, "--input", input])
-        .args(flags)
+        .args(args)
         .env("PATH", path)
         .env("SSH_SENTINEL", &sentinel)
         .env("RUST_LOG", "warn")

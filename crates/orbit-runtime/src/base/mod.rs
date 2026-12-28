@@ -23,7 +23,7 @@ mod validation_warning;
 
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
 use orbit_policy::PolicyEngine;
-use orbit_types::tool::AgentSessionMetadata;
+use orbit_types::tool::{AgentSessionMetadata, McpCapability, ToolSessionContext};
 use orbit_types::workspace::WorkspacePaths;
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,11 @@ use self::policy::OrbitPolicyContext;
 pub use environment::BaseEnvironment;
 pub use open::OrbitRuntimeRoots;
 pub use store_host::StoreHost;
+
+/// The confinement observation for every runtime a fixture process opens, for
+/// a server that opens its runtimes itself.
+#[cfg(any(test, feature = "test-support"))]
+static FIXTURE_PROCESS_CONFINEMENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 #[cfg(test)]
 mod tests;
@@ -118,6 +123,13 @@ pub struct Base {
 }
 
 impl Base {
+    /// Supply that observation for the rest of this process. The first call
+    /// wins.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_fixture_process_confinement(confined: bool) {
+        let _ = FIXTURE_PROCESS_CONFINEMENT.set(confined);
+    }
+
     pub fn with_coordination_write_owner(mut self, owner: Option<String>) -> Self {
         self.role = self
             .role
@@ -133,17 +145,35 @@ impl Base {
 
     /// Whether the decision is made for a confined caller. A base serving a
     /// brokered caller ([`Base::serving_caller`]) always is, though the host
-    /// process running the call is not. Only standalone test fixtures supply
-    /// a confinement observation.
+    /// process running the call is not. Only test fixtures supply a
+    /// confinement observation.
     pub fn decision_process_confined(&self) -> bool {
         if self.caller_working_directory.is_some() {
             return true;
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(value) = self.fixture_confinement {
+        if let Some(value) = self
+            .fixture_confinement
+            .or_else(|| FIXTURE_PROCESS_CONFINEMENT.get().copied())
+        {
             return value;
         }
         orbit_common::governance::authorization::process_is_confined()
+    }
+
+    /// Whether a task write made under `session` in this process is an
+    /// operator's: its caller is positively known to hold operator capability
+    /// and is not confined.
+    ///
+    /// The capability comes from the resolution governed operations use, so a
+    /// write that names nobody is nobody's. A call this process makes for
+    /// someone else, a sandboxed worker or a plugin backend, counts as
+    /// confined although this process is not.
+    pub fn is_operator_write(&self, session: &ToolSessionContext) -> bool {
+        !self.decision_process_confined()
+            && !orbit_tools::plugin::answering_host_routed_callback()
+            && policy::resolved_caller_capabilities(&self.env, session)
+                .contains(&McpCapability::Operator)
     }
 
     /// The repository this checkout delivers to, read with `read` the first

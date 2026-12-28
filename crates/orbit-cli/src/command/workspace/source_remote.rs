@@ -54,7 +54,7 @@ impl ExecuteCore for WorkspaceSourceRemoteShowArgs {
 
 #[derive(Args)]
 pub struct WorkspaceSourceRemoteRebindArgs {
-    /// New portable Git URL. Credentials, local paths, and remote aliases are refused.
+    /// New portable Git URL; no credentials, local paths or remote aliases
     #[arg(long, value_name = "URL")]
     remote: String,
     /// Validate and report the transition without changing the registry.

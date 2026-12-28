@@ -35,14 +35,16 @@
 //!    [ORB-16890]. A spent repair of an inherited failure requeues the same
 //!    way [ORB-16890].
 //! 4. **Settle every run.** A provider transport failure (a TLS or request
-//!    timeout, a reset connection, a 5xx) that interrupts a pass before it
-//!    records a merge intent or requests a check recovery is retried
-//!    against the same handoff, a bounded number of times with backoff,
-//!    from the owner's current state. A run that still fails, for that or
-//!    any other reason, records a stop with its error, so the attempt never
-//!    stays dispatched behind a finished run. The one exception is a merge
-//!    intent this owner sent and could not resolve: that attempt keeps its
-//!    recorded uncertainty, which the next attempt reconciles first.
+//!    timeout, a reset connection, a 5xx) that interrupts a pass before any
+//!    external write is retried against the same handoff, a bounded number of
+//!    times with backoff, from the owner's current state; once an answered
+//!    check rerun or branch update has run with no merge intent open, a later
+//!    lost verdict read holds behind the waiting gate at once without another
+//!    pass. A run that still fails, for that or any other reason, records a
+//!    stop with its error, so the attempt never stays dispatched behind a
+//!    finished run. The one exception is a merge intent this owner sent and
+//!    could not resolve: that attempt keeps its recorded uncertainty, which
+//!    the next attempt reconciles first.
 //!
 //! The guarded `review -> done` transition is the owner store's, behind its own
 //! recheck of the current authorization and the digest-pinned validation

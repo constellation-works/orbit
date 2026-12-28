@@ -12,7 +12,7 @@ same flow runs [from the terminal](#from-the-terminal).
 ## Before you start
 
 Finish the [Quickstart](/getting-started/) setup: Orbit connected to your
-agent in this repository, and the dashboard open with `orbit web serve`. Use a
+agent in this repository, and the dashboard open with `orbit web serve --operator`. Use a
 repository where a throwaway change is fine.
 
 ## 1. Ask for a change
@@ -96,8 +96,12 @@ authorized delivery, a `partial` criterion owed to pipeline evidence the route
 observed — `merged` on ordinary external settlement, or `merged` and
 `required_checks` on `--complete`, auto-landing, and claimed PR owner
 landing — is recorded met automatically; the task reaches `done` once none
-remain and no independent hold applies. Stopped or revoked claimed handoffs
-observe no pipeline evidence and still hold on any reported criterion.
+remain and no independent hold applies. A stopped claimed handoff whose
+authority is intact observes the pipeline evidence its report owes on the
+merged head, so a criterion that evidence clears is recorded met; an
+operator's approval of that handoff accepts a readable shortfall. A revoked
+claimed handoff observes no pipeline evidence and still holds on any reported
+criterion.
 
 When a shortfall still holds, the task stays in `review` until you approve it
 after reading the reasons, recover the claim if one owns it, or a later

@@ -23,7 +23,11 @@ pub(in crate::executor::automation::vcs) const DECISION: &str = "skipped_no_diff
 
 /// The checkpoint a claimed tagged leaf commits to instead of a verifier
 /// report. Unlike the owner's skip, it names its run and pinned base.
-pub(super) fn checkpoint(task_id: &str, run_id: &str, base_sha: &str) -> Value {
+pub(in crate::executor::automation::vcs) fn checkpoint(
+    task_id: &str,
+    run_id: &str,
+    base_sha: &str,
+) -> Value {
     json!({
         "phase": "commit",
         "decision": DECISION,
@@ -37,7 +41,7 @@ pub(super) fn checkpoint(task_id: &str, run_id: &str, base_sha: &str) -> Value {
 
 /// A claimed tagged task left a change or moved HEAD: refuse it by name rather
 /// than publish code from a task that declared it would change nothing.
-pub(super) fn diff_refused(
+pub(in crate::executor::automation::vcs) fn diff_refused(
     task_id: &str,
     workspace: &Path,
     paths: usize,

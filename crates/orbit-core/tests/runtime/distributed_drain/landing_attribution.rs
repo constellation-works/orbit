@@ -86,7 +86,7 @@ fn complete_landing(pair: &Pair) -> String {
     delivered.task_id
 }
 
-fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
+fn landing_resolves_linked_frictions_and_preserves_prior_resolutions() {
     for (named, claimed) in [(true, true), (false, true), (true, false), (false, false)] {
         let pair = Pair::new(1);
         let owner = &pair.wire.owner;
@@ -95,6 +95,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
             FrictionStatus::Open,
             FrictionStatus::Resolved,
             FrictionStatus::Triaged,
+            FrictionStatus::Open,
             FrictionStatus::Open,
         ]
         .into_iter()
@@ -116,12 +117,21 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
         })
         .collect::<Vec<_>>();
         if named {
-            orbit_core::adapter::tool_execution::run_tool(owner, "orbit.task.update", json!({
-                "id": pair.tasks[0], "model": "codex",
-                "description": format!("Fix `{}`; also cites {}.", records[0].id, records[1].id),
-                "acceptance_criteria": [format!("Friction {} is resolved with the merge sha; duplicate {}.", records[2].id, records[0].id)],
-                "relations": [{"type": "resolves", "target": records[3].id}],
-            })).unwrap();
+            orbit_core::adapter::tool_execution::run_tool(
+                owner,
+                "orbit.task.update",
+                json!({
+                    "id": pair.tasks[0], "model": "codex",
+                    "description": format!("Fix it; `{}` is background.", records[0].id),
+                    "acceptance_criteria": [format!("{} is resolved on landing.", records[4].id)],
+                    "relations": [
+                        {"type": "resolves", "target": records[1].id},
+                        {"type": "resolves", "target": records[2].id},
+                        {"type": "resolves", "target": records[3].id},
+                    ],
+                }),
+            )
+            .unwrap();
         }
         let before = Utc::now();
         let task = if claimed {
@@ -149,7 +159,8 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
         let history = task::get_task_history(owner.stored(), &task).unwrap();
         for (index, original) in records.iter().enumerate() {
             let actual = store.show(&original.id).unwrap().unwrap().record;
-            if !named || index == 1 {
+            // 0 and 4 are only quoted; 1 was resolved before the landing.
+            if !named || ![2, 3].contains(&index) {
                 assert_eq!(&actual, original);
                 continue;
             }
@@ -179,12 +190,12 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
                 .iter()
                 .filter(|entry| entry.event == "friction_resolved_on_landing")
                 .count(),
-            if named { 3 } else { 0 }
+            if named { 2 } else { 0 }
         );
     }
 }
 
-fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
+fn landing_retries_failed_targets_with_the_original_delivery_evidence() {
     let pair = Pair::new(1);
     let owner = &pair.wire.owner;
     let store = frictions(owner);
@@ -206,7 +217,8 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         owner,
         "orbit.task.update",
         json!({
-            "id": pair.tasks[0], "model": "codex", "description": format!("Fix {}.", friction.id),
+            "id": pair.tasks[0], "model": "codex",
+            "relations": [{"type": "resolves", "target": friction.id}],
         }),
     )
     .unwrap();
@@ -234,7 +246,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
                     .as_deref()
                     .is_some_and(|note| note.contains(friction.id.as_str()))
         })
-        .expect("the landing commits its text target as owed");
+        .expect("the landing commits its linked target as owed");
     let landed = history
         .iter()
         .position(|entry| entry.to_status == Some(TaskStatus::Done))
@@ -480,8 +492,8 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
 
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
-    landing_resolves_named_frictions_and_preserves_prior_resolutions_scenarios,
-    landing_resolves_named_frictions_and_preserves_prior_resolutions,
-    landing_retries_failed_prose_targets_with_the_original_delivery_evidence,
+    landing_resolves_linked_frictions_and_preserves_prior_resolutions_scenarios,
+    landing_resolves_linked_frictions_and_preserves_prior_resolutions,
+    landing_retries_failed_targets_with_the_original_delivery_evidence,
     the_owners_review_batch_names_the_tasks_handoff_landings_delivered
 );

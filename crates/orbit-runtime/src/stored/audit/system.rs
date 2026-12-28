@@ -103,8 +103,6 @@ pub(crate) fn record_system_audit_event_with_execution(
     };
     runtime.record_audit_event_with_invocation(
         &AuditEventInsertParams {
-            execution_id: audit_execution_id(execution_id_prefix),
-            command: command.to_string(),
             subcommand: subcommand.map(ToOwned::to_owned),
             tool_name: tool_name.map(ToOwned::to_owned),
             target_type: Some(target_type.to_string()),
@@ -129,8 +127,6 @@ pub(crate) fn record_system_audit_event_with_execution(
                 .to_string_lossy()
                 .into_owned(),
             arguments_json: Some(durable_arguments_json(&arguments_json)),
-            stdout_truncated: None,
-            stderr_truncated: None,
             error_message: error_message.map(|message| redact_all(&message)),
             host: runtime
                 .base()
@@ -138,22 +134,12 @@ pub(crate) fn record_system_audit_event_with_execution(
                 .hostname()
                 .and_then(std::ffi::OsStr::to_str)
                 .map(ToOwned::to_owned),
-            pid: std::process::id(),
-            session_id: None,
             workspace_id: workspace_id.map(ToOwned::to_owned),
-            caller_machine_id: None,
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
-            effective_capabilities: Default::default(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
             task_id: task_id.map(ToOwned::to_owned),
             job_run_id,
             activity_id,
             step_index,
+            ..AuditEventInsertParams::unattributed(audit_execution_id(execution_id_prefix), command)
         },
         AuditInvocationFields::default(),
     )

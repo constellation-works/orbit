@@ -2,9 +2,10 @@
 summary: "Activity / Job — Overview"
 type: design
 title: "Activity / Job — Overview"
+id: DS-01
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-12-09
+updated_date: 2026-12-23
 last_validated: 2026-12-09
 status: Draft
 stage: shipped
@@ -123,7 +124,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | Completion contracts / accepted history, historical reuse and condition facts (shipped); release-readiness example (disabled, nonseeded) | [Auto-task step specification](./specs/auto-task-step.md) | [ORB-20165], [ORB-22649], [ORB-20397] (shipped), [ORB-20166] (disabled example) |
 | Instruction sections (approved, not built) | [Instruction sections specification](./specs/instruction-sections.md) | [ORB-33786] |
 | Target-ref resolution | `crates/orbit-engine/src/activity_job/catalog/resolve.rs` | [T20260418-2019] |
-| v2 job run entrypoint and runtime host boundary, with port-owned dispatch contracts and `DECLARED_FAILURE_EVIDENCE_KEY` | `crates/orbit-core/src/app/run/exec/entry.rs`, `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, `crates/orbit-engine/src/context/dispatch_contract.rs`, `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs` | [T20260418-2143], [T20260418-2210], [ORB-25491], [ORB-26097] |
+| v2 job run entrypoint and runtime host boundary, with port-owned dispatch contracts and `DECLARED_FAILURE_EVIDENCE_KEY` | `crates/orbit-core/src/app/run/pipeline/exec/entry.rs`, `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, `crates/orbit-engine/src/context/dispatch_contract.rs`, `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs` | [T20260418-2143], [T20260418-2210], [ORB-25491], [ORB-26097] |
 | Sandboxed child spawn leaf (`context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`) | `crates/orbit-engine/src/sandbox_spawn.rs` | [ORB-26097] |
 | Retired-backend rejection | `crates/orbit-types/src/workflow/activity_job/activity_v2.rs` | [ORB-10801] |
 | v2 DAG executor | `crates/orbit-engine/src/activity_job/job_executor/` | [T20260418-2018], [T20260509-2] |
@@ -131,7 +132,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | CLI agent runtime path | `crates/orbit-engine/src/activity_job/cli_runner/mod.rs` | [T20260419-0104] |
 | `fsProfile` enforcement | `crates/orbit-policy`, `tool_context_for_activity`, CLI describe/get surfaces | [T20260419-0503] |
 | Delivery-leaf job ids and membership predicates (one owner for store, runtime, engine and core) | `crates/orbit-types/src/workflow/job.rs` | [ORB-24042] |
-| Shared task projections for delivery conventions, PR rendering, commit and handoff admission (owned by the lower conventions module) | `crates/orbit-engine/src/executor/automation/vcs/conventions.rs` | [ORB-24097] |
+| Shared task projections for delivery conventions, PR rendering, commit and handoff admission (owned by the lower convention module) | `crates/orbit-engine/src/executor/automation/vcs/commit/convention.rs` | [ORB-24097] |
 | Shared hosted-check evidence, classification, rerun planning and recovery for landing, PR auto-fix/completion, base refresh and claim | `crates/orbit-engine/src/executor/automation/vcs/checks/` | [ORB-25310] |
 | PR read model (provider answers, merge-state classification, delivery pin, bounded diagnostics, source-repair identity comparison). Order: `operations < pr < candidate_resume < delivery` | `crates/orbit-engine/src/executor/automation/vcs/pr/` | [ORB-25311], [ORB-25493] |
 | Seeded reference activities and pipeline jobs | `crates/orbit-core/assets/activities/`, `crates/orbit-core/assets/jobs/` | [T20260419-2347], [T20260419-0622-3], [T20260419-0623] |
@@ -141,12 +142,12 @@ workspace auto run still treats a required child workflow failure as a parent fa
 ## Task References
 
 - **[ORB-24042]** — Give the delivery-leaf job ids one owner in `orbit-types`.
-- **[ORB-24097]** — Cut delivery conventions' dependency on PR rendering: `vcs::conventions` owns the shared task projections; PR rendering, commit admission and handoff admission consume that owner.
+- **[ORB-24097]** — Cut delivery conventions' dependency on PR rendering: `vcs::commit::convention` owns the shared task projections; PR rendering, commit admission and handoff admission consume that owner.
 - **[ORB-25310]** — Lift shared hosted-check handling out of landing into `vcs::checks`: landing, PR, base and claim consume it directly. The remaining `checks → pr` read-model dependency is cut by [ORB-25311].
 - **[ORB-25311]** — Move the PR read model to `vcs::pr_answers`. The order is `operations < pr_answers < checks < pr < landing`, `pr_answers < base, push, claim`, and `pr_answers < candidate_resume < pr`. Callers import the read model from `pr_answers` directly; `pr` re-exports none of it.
 - **[ORB-25493]** — Move the source-repair identity comparison into `vcs::pr_answers` so candidate resume reads it there and no longer names `pr`. `pr` still calls candidate resume for publication admission. The order is `pr_answers < candidate_resume < pr`.
 - **[ORB-25491]** — Put the dispatch contracts below `RuntimeHost` in `context::dispatch_contract`; the dependency guard rejects `context` paths into `activity_job` and any `crate::` path in the leaf. The dispatcher preserves the public paths with explicit re-exports; migrating the remaining consumers and retiring that shim is a follow-up. The remaining activity execution and automation cycle is outside this change.
-- **[ORB-26097]** — Cut `orbit-engine`'s production module cycle: move sandboxed child spawning to the crate-root leaf `sandbox_spawn` (naming only `crate::context`), below both `executor/automation` and `activity_job`, keeping `activity_job::cli_runner::spawn` as a narrow compatibility re-export shim whose retirement is a follow-up (`spawn_diagnostics.rs` stays in `cli_runner`); move `DECLARED_FAILURE_EVIDENCE_KEY` into `context::dispatch_contract`; repoint `executor/automation` callers from `activity_job` and its crate-root re-exports to `sandbox_spawn` and `context::dispatch_contract`. The in-crate order is `context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`, enforced by `scripts/architecture/check-dependency-direction.sh`.
+- **[ORB-26097]** — Cut `orbit-engine`'s production module cycle: move sandboxed child spawning to the crate-root leaf `sandbox_spawn` (naming only `crate::context`), below both `executor/automation` and `activity_job` (`spawn_diagnostics.rs` stays in `cli_runner`; the compatibility re-export shim it left was retired by [ORB-41038]); move `DECLARED_FAILURE_EVIDENCE_KEY` into `context::dispatch_contract`; repoint `executor/automation` callers from `activity_job` and its crate-root re-exports to `sandbox_spawn` and `context::dispatch_contract`. The in-crate order is `context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`, enforced by `scripts/architecture/check-dependency-direction.sh`.
 - **[T20260418-2010]** — Add the first v2 activity runtime scaffolding.
 - **[T20260418-2018]** — Add `JobV2` DAG constructs (`parallel`, `fan_out`, `loop`, `retry`, `when`).
 - **[T20260418-2019]** — Add v2 activity name resolution and pipeline skeleton assets.

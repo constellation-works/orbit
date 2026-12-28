@@ -1,6 +1,7 @@
 //! A workspace whose `.orbit/` layout is newer than this binary: the runtime
 //! refuses to open it, while `orbit_cmd::migrate_dry_run_at` still inspects it.
 //! A build that is not the installed orbit cannot migrate the layout past it.
+//! A host read outside any workspace leaves the global root's layout alone.
 
 use std::fs;
 
@@ -44,6 +45,111 @@ fn workspace_layout_newer_than_binary_refuses_to_open() {
     assert_eq!(status.layout_version, 99);
     assert!(status.newer_than_binary());
     assert!(status.pending_layout.is_empty());
+}
+
+/// The global root is not a workspace: a listing run outside one must neither
+/// refuse nor migrate a layout stamp left there, whether it is old, newer than
+/// this binary, or unreadable.
+#[test]
+fn host_reads_outside_a_workspace_leave_an_old_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("3\n");
+}
+
+#[test]
+fn host_reads_outside_a_workspace_leave_a_newer_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("99\n");
+}
+
+#[test]
+fn host_reads_outside_a_workspace_leave_a_corrupt_global_layout_alone() {
+    assert_host_reads_leave_global_stamp("not a version\n");
+}
+
+/// Runs host reads outside any workspace against a global root whose layout
+/// stamp is `stamp`, then asserts that stamp and the global authority files
+/// are unchanged.
+fn assert_host_reads_leave_global_stamp(stamp: &str) {
+    let temp =
+        tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    let unregistered = temp.path().join("unregistered");
+    let install_dir = temp.path().join("installed-bin");
+    for dir in [&home, &repo, &unregistered, &install_dir] {
+        fs::create_dir_all(dir).expect("fixture dir");
+    }
+    let init = crate::git_repo::command()
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .output()
+        .expect("git init");
+    assert!(init.status.success(), "{init:?}");
+    let orbit = |cwd: &std::path::Path, args: &[&str]| {
+        let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
+        orbit_common::test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        let output = command
+            .current_dir(cwd)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("ORBIT_INSTALL_DIR", &install_dir)
+            .args(args)
+            .output()
+            .expect("run orbit");
+        assert!(output.status.success(), "{cwd:?} {args:?}: {output:?}");
+        output.stdout
+    };
+    let json = |cwd: &std::path::Path, args: &[&str]| -> serde_json::Value {
+        serde_json::from_slice(&orbit(cwd, args)).expect("orbit JSON")
+    };
+    orbit(
+        &repo,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "host-read",
+            "--task-prefix",
+            "HR",
+        ],
+    );
+    orbit(&repo, &["workspace", "init", "--name", "host-read"]);
+
+    let global_root = home.join(".orbit");
+    let state = global_root.join("state");
+    fs::create_dir_all(&state).expect("global state dir");
+    let marker = state.join("layout.version");
+    fs::write(&marker, stamp).expect("stamp the global layout");
+    let authority_files = [
+        "generation-authority.json",
+        "generation-authorities.json",
+        "generation-authority.lock",
+    ]
+    .map(|name| state.join(name));
+    let read_authority_files = || authority_files.each_ref().map(|path| fs::read(path).ok());
+    let authority_before = read_authority_files();
+    assert_eq!(
+        authority_before[0], None,
+        "the global root must start with no authority record"
+    );
+
+    let root = global_root.to_str().expect("UTF-8 root");
+    for cwd in [&unregistered, &home] {
+        let listed = json(cwd, &["workspace", "list", "--json"]);
+        assert_eq!(listed[0]["name"], "host-read", "{listed}");
+        let id = listed[0]["id"].as_str().expect("workspace id");
+
+        let shown = json(cwd, &["workspace", "show", "--json"]);
+        assert_eq!(shown["registered"], false, "{shown}");
+        let selected = json(cwd, &["--workspace", id, "workspace", "show", "--json"]);
+        assert_eq!(selected["workspace"]["id"], id, "{selected}");
+        orbit(cwd, &["--root", root, "workspace", "list", "--json"]);
+    }
+
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), stamp);
+    assert_eq!(read_authority_files(), authority_before);
 }
 
 /// A build that is not the host's installed orbit (a development or candidate
@@ -302,26 +408,6 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
         assert!(stderr.contains("upgrade admission refused"), "{stderr}");
         assert!(stderr.contains("cannot read store schema"), "{stderr}");
         assert!(stderr.contains("may still hold the store lock"), "{stderr}");
-
-        // The probe refuses before the installed binary reports: with a
-        // non-reporting stand-in the same held lock still refuses with the
-        // probe error instead of warning and allowing the open.
-        install_non_reporting_stand_in(&install_dir);
-        let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
-            &env,
-            &global_root,
-            &workspace_root,
-        ) else {
-            panic!("probe must refuse before the installed binary reports compatibility");
-        };
-        let message = error.to_string();
-        assert!(message.contains("upgrade admission refused"), "{message}");
-        assert!(message.contains("cannot read store schema"), "{message}");
-        assert!(
-            message.contains("may still hold the store lock"),
-            "{message}"
-        );
-        install_stand_in(&install_dir, &installed_identity);
     }
 
     // Once unlocked, probing succeeds (the store is already at the compiled schema).
@@ -353,6 +439,24 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
     assert!(stderr.contains("upgrade admission refused"), "{stderr}");
     assert!(stderr.contains("cannot read store schema"), "{stderr}");
     assert!(stderr.contains("orbit doctor --deep"), "{stderr}");
+
+    // The probe refuses before the installed binary reports: with a
+    // non-reporting stand-in the corrupt store still refuses with the probe
+    // error instead of warning and allowing the open. Checking on the corrupt
+    // arm exercises the same pre-report refusal path without another busy wait.
+    install_non_reporting_stand_in(&install_dir);
+    let Err(error) = orbit_core::composition::verify_workspace_layout_authority(
+        &env,
+        &global_root,
+        &workspace_root,
+    ) else {
+        panic!("probe must refuse before the installed binary reports compatibility");
+    };
+    let message = error.to_string();
+    assert!(message.contains("upgrade admission refused"), "{message}");
+    assert!(message.contains("cannot read store schema"), "{message}");
+    assert!(message.contains("orbit doctor --deep"), "{message}");
+    install_stand_in(&install_dir, &installed_identity);
 }
 
 /// Install an `orbit` stand-in that reports `identity` through

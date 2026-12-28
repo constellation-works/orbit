@@ -2,11 +2,13 @@
 
 use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
+use orbit_types::workflow::UnmetCriteriaReport;
 use orbit_types::workflow::handoff::*;
 
 use super::{AUTHORIZATION, HANDOFF, REVOCATION, START, TaskCoordination};
 use crate::claim::lifecycle::{decode, invalid, row};
 use crate::contract::*;
+use crate::repository::task_bundle::task_history_from_events;
 
 impl TaskCoordination {
     pub(super) fn add_handoff_authorization(
@@ -86,7 +88,22 @@ impl TaskCoordination {
             &auth.machine_id,
             HandoffAuthorizationSource::Operator,
             params,
-        )
+        )?;
+        // Approval accepts a shortfall that can be read. An unreadable newest
+        // report is named on the approval itself: the change may still land,
+        // but the landing then leaves the task in `review` held on that
+        // report, so the approver is never told a completion they cannot
+        // judge is simply accepted.
+        let history =
+            task_history_from_events(self.boundary.read_bundle(&accepted.handoff.task_id)?.events);
+        if let Err(reason) = UnmetCriteriaReport::current_unmet(&history) {
+            params.status_note = Some(format!(
+                "the unmet-criteria report cannot be read ({reason}); approval still \
+                 records completion authority and the change may land, but the task stays \
+                 in review after landing until a person resolves the report"
+            ));
+        }
+        Ok(())
     }
 
     pub(in crate::claim) fn revoke_handoff_authority(

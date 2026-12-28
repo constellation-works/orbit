@@ -12,15 +12,19 @@ use crate::app::update::observed_admission_authorities;
 #[test]
 fn inventory_keeps_later_authority_when_earlier_root_changes() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let first = temp.path().join("first");
-    let later = temp.path().join(".orbit");
-    let alias = temp.path().join("alias");
+    // Resolve links in the temp folder (e.g. `/var` -> `/private/var` on
+    // macOS) once, so every path below compares equal to the resolved
+    // authorities Orbit returns.
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let first = root.join("first");
+    let later = root.join(".orbit");
+    let alias = root.join("alias");
     fs::create_dir(&first).expect("first root");
     fs::create_dir(&later).expect("later root");
     std::os::unix::fs::symlink(&later, &alias).expect("alias");
     let env = Env::from_vars([
-        ("HOME", temp.path().as_os_str()),
-        ("USERPROFILE", temp.path().as_os_str()),
+        ("HOME", root.as_os_str()),
+        ("USERPROFILE", root.as_os_str()),
     ]);
     let digest = "a".repeat(64);
     let identity = crate::composition::compiled_compatibility();

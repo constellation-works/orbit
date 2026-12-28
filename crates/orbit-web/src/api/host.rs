@@ -423,14 +423,16 @@ async fn host_blocking<F>(label: &'static str, op: F) -> Response
 where
     F: FnOnce() -> Result<Response, OrbitError> + Send + 'static,
 {
-    match tokio::task::spawn_blocking(op).await {
+    match crate::request_load::spawn_blocking(op).await {
         Ok(Ok(response)) => response,
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
-        Ok(Err(error)) => failure(
-            HostApiErrorCode::from_orbit_error(&error),
-            error.to_string(),
-            None,
-        ),
+        Ok(Err(error)) => crate::request_load::shortage_response(&error).unwrap_or_else(|| {
+            failure(
+                HostApiErrorCode::from_orbit_error(&error),
+                error.to_string(),
+                None,
+            )
+        }),
         Err(join) => failure(
             HostApiErrorCode::InternalError,
             format!("{label} panicked: {join}"),

@@ -49,6 +49,27 @@ impl Gate {
         gate
     }
 
+    pub(crate) fn summary(tests: u64) -> String {
+        format!(
+            "printf '{{\"schema_version\":1,\"selection\":{{\"packages\":[\"fixture\"]}},\
+             \"tests_run\":{tests}}}' > \"$ORBIT_VALIDATION_SUMMARY\""
+        )
+    }
+
+    pub(crate) fn notice() -> String {
+        orbit_exec::bwrap_deferral_notice(
+            "spawn_under_linux_bwrap",
+            "bwrap: No permissions to create new namespace",
+        )
+    }
+
+    pub(crate) fn seatbelt_notice() -> String {
+        orbit_exec::seatbelt_deferral_notice(
+            "spawn_under_macos_sandbox",
+            orbit_types::workflow::SEATBELT_APPLY_REFUSAL,
+        )
+    }
+
     /// The gate as a host's configuration names it.
     pub(crate) fn command(&self) -> String {
         format!("sh '{}'", self.script.display())
@@ -60,13 +81,6 @@ impl Gate {
             format!("echo ran >> '{}'\n{body}\n", self.runs.display()),
         )
         .unwrap();
-    }
-
-    pub(crate) fn summary(tests: u64) -> String {
-        format!(
-            "printf '{{\"schema_version\":1,\"selection\":{{\"packages\":[\"fixture\"]}},\
-             \"tests_run\":{tests}}}' > \"$ORBIT_VALIDATION_SUMMARY\""
-        )
     }
 
     /// Runs `tests` tests and reports them, as `make ci-test-affected` does.
@@ -82,20 +96,6 @@ impl Gate {
             Self::notice(),
             Self::summary(3)
         ));
-    }
-
-    pub(crate) fn notice() -> String {
-        orbit_exec::bwrap_deferral_notice(
-            "spawn_under_linux_bwrap",
-            "bwrap: No permissions to create new namespace",
-        )
-    }
-
-    pub(crate) fn seatbelt_notice() -> String {
-        orbit_exec::seatbelt_deferral_notice(
-            "spawn_under_macos_sandbox",
-            orbit_types::workflow::SEATBELT_APPLY_REFUSAL,
-        )
     }
 
     pub(crate) fn runs(&self) -> usize {
@@ -182,31 +182,6 @@ pub(crate) struct CleanLeaf {
 impl CleanLeaf {
     pub(crate) fn new(already_landed: bool, completion: &str) -> Self {
         Self::build(already_landed, completion, &[], true)
-    }
-
-    /// A clean leaf whose owner already holds unrelated evidence. This avoids
-    /// creating a large worker mutation receipt just to prepare read fixtures.
-    pub(crate) fn with_evidence(
-        already_landed: bool,
-        completion: &str,
-        artifacts: &[TaskArtifact],
-    ) -> Self {
-        Self::build_requiring(
-            already_landed,
-            completion,
-            &[],
-            EvidenceSeed {
-                report: true,
-                artifacts,
-            },
-            None,
-            CHECK,
-            FixtureHosts {
-                follower_config: "",
-                owner_os: None,
-                follower_os: None,
-            },
-        )
     }
 
     /// A clean leaf whose task carries the `no-diff-expected` tag, claimed by
@@ -529,7 +504,8 @@ impl CleanLeaf {
             "workspace_path": follower, "base_sha": base, "base_ref": "origin/main",
             "base": "main", "base_sync": "remote", "completed_task_ids": [task],
             "verify_already_landed": true,
-            "implementation": {"execution_summary": "Outcome: success\nCurrent base satisfies the acceptance criteria; no change needed."},
+            "implementation": {"execution_summary": "Outcome: success\nCurrent base satisfies \
+                the acceptance criteria; no change needed."},
         });
         let mut fixture = Self {
             pair,
@@ -568,14 +544,28 @@ impl CleanLeaf {
                 "schema_version": 1, "task_id": fixture.task, "run_id": fixture.leaf,
                 "tested_head": fixture.base, "covering_commit": fixture.base,
                 "covering_task_id": fixture.task, "scope": already_landed_scope(&task, &comments),
-                "required_commands": [CHECK], "criteria_evidence": ["The base contains the delivered scope and validation passes."],
-                "validation": [{"command": CHECK, "outcome": "passed", "role": "required", "log_artifact": "implementation-validation.json"}],
+                "required_commands": [CHECK],
+                "criteria_evidence": [
+                    "The base contains the delivered scope and validation passes."
+                ],
+                "validation": [
+                    {
+                        "command": CHECK, "outcome": "passed", "role": "required",
+                        "log_artifact": "implementation-validation.json",
+                    }
+                ],
             })
         } else {
             json!({
                 "schema_version": 1, "task_id": fixture.task, "run_id": fixture.leaf,
-                "tested_head": fixture.base, "reason": "The requested behavior is already satisfied on this clean base.",
-                "validation": [{"command": CHECK, "exit_code": 0, "log_artifact": "implementation-validation.json"}],
+                "tested_head": fixture.base,
+                "reason": "The requested behavior is already satisfied on this clean base.",
+                "validation": [
+                    {
+                        "command": CHECK, "exit_code": 0,
+                        "log_artifact": "implementation-validation.json",
+                    }
+                ],
             })
         };
         fixture.write_evidence(
@@ -587,20 +577,6 @@ impl CleanLeaf {
             report,
         );
         fixture
-    }
-
-    pub(crate) fn write_evidence(&mut self, path: &str, value: Value) {
-        let scratch = self.pair.follower_repo.join(".orbit/tmp");
-        std::fs::create_dir_all(&scratch).unwrap();
-        std::fs::write(scratch.join(path), serde_json::to_vec(&value).unwrap()).unwrap();
-        let artifacts = self.input["implementation"]
-            .as_object_mut()
-            .unwrap()
-            .entry("no_diff_artifacts")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .unwrap();
-        artifacts.push(json!({"path": path, "source_path": format!(".orbit/tmp/{path}")}));
     }
 
     /// Real stored media sufficient to exceed the old numeric-byte response.
@@ -615,6 +591,31 @@ impl CleanLeaf {
                 created_by: None,
             })
             .collect()
+    }
+
+    /// A clean leaf whose owner already holds unrelated evidence. This avoids
+    /// creating a large worker mutation receipt just to prepare read fixtures.
+    pub(crate) fn with_evidence(
+        already_landed: bool,
+        completion: &str,
+        artifacts: &[TaskArtifact],
+    ) -> Self {
+        Self::build_requiring(
+            already_landed,
+            completion,
+            &[],
+            EvidenceSeed {
+                report: true,
+                artifacts,
+            },
+            None,
+            CHECK,
+            FixtureHosts {
+                follower_config: "",
+                owner_os: None,
+                follower_os: None,
+            },
+        )
     }
 
     pub(crate) fn assert_bulk_evidence_exceeds_ceiling(&self) {
@@ -849,15 +850,23 @@ impl CleanLeaf {
             "NoDiff creates no PR: {task:#}"
         );
     }
+
+    pub(crate) fn write_evidence(&mut self, path: &str, value: Value) {
+        let scratch = self.pair.follower_repo.join(".orbit/tmp");
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join(path), serde_json::to_vec(&value).unwrap()).unwrap();
+        let artifacts = self.input["implementation"]
+            .as_object_mut()
+            .unwrap()
+            .entry("no_diff_artifacts")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap();
+        artifacts.push(json!({"path": path, "source_path": format!(".orbit/tmp/{path}")}));
+    }
 }
 
 impl CleanLeaf {
-    /// The implementer's record of a passing gate whose only gap is a
-    /// Bubblewrap deferral, backed by a failing namespace probe [ORB-15287].
-    pub(crate) fn hand_off_deferral(&mut self) {
-        self.input["implementation"]["deferred_sandbox_validation"] = self.deferral(false);
-    }
-
     /// The implementer's record of the gate passing with one sandbox's
     /// deferrals: Seatbelt's, as a macOS lane reports them, or Bubblewrap's.
     pub(crate) fn deferral(&self, seatbelt: bool) -> Value {
@@ -949,6 +958,12 @@ impl CleanLeaf {
         );
         self.assert_no_blocked();
         refusal
+    }
+
+    /// The implementer's record of a passing gate whose only gap is a
+    /// Bubblewrap deferral, backed by a failing namespace probe [ORB-15287].
+    pub(crate) fn hand_off_deferral(&mut self) {
+        self.input["implementation"]["deferred_sandbox_validation"] = self.deferral(false);
     }
 }
 
@@ -1427,6 +1442,11 @@ impl Replay {
         replay
     }
 
+    /// The command line the claim host runs for [`Self::SELECTOR`].
+    pub(crate) fn host_command() -> String {
+        format!("{} -- --nocapture", Self::SELECTOR)
+    }
+
     /// The follower configuration that puts this `cargo` first.
     pub(crate) fn config(&self) -> String {
         format!(
@@ -1472,10 +1492,5 @@ impl Replay {
         std::fs::read_to_string(&self.runs)
             .map(|runs| runs.lines().map(str::to_string).collect())
             .unwrap_or_default()
-    }
-
-    /// The command line the claim host runs for [`Self::SELECTOR`].
-    pub(crate) fn host_command() -> String {
-        format!("{} -- --nocapture", Self::SELECTOR)
     }
 }

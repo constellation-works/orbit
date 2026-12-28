@@ -7,8 +7,8 @@ use orbit_config::AutoConcurrencySettings;
 use orbit_store::TaskDefectFiling;
 use orbit_store::contract::{TaskCandidates, TaskChangeStamp, TaskListFilter};
 use orbit_store::{
-    ActivityInvocationMetrics, InvocationInsertParams, InvocationQuery, InvocationRecord,
-    TaskInvocationMetrics, ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventRow,
+    InvocationInsertParams, InvocationQuery, InvocationRecord, TaskInvocationMetrics,
+    ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventRow,
 };
 use orbit_types::task::{DecisionRequest, Task, TaskArtifact, TaskHistoryEntry};
 use orbit_types::workflow::JobRun;
@@ -23,7 +23,7 @@ use crate::app::task::TerminalTaskDates;
 use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
-use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
+use crate::runtime::engine::{ActivityMetrics, FirstImplementEdits, OrchestratorInvocationMetrics};
 use crate::runtime::host_resource::HostResourceMonitor;
 use crate::runtime::host_resource::forecast::HostCapacity;
 use crate::runtime::host_resource::profile::ProfileSet;
@@ -52,8 +52,8 @@ macro_rules! dashboard_reads {
 }
 
 dashboard_reads! {
-    /// Invocation counts and durations per activity.
-    activity_metrics() -> Vec<ActivityInvocationMetrics> = "activity-metrics",
+    /// Invocation counts and durations per activity, and what they cover.
+    activity_metrics() -> ActivityMetrics = "activity-metrics",
         |rt| rt.stored().activity_invocation_metrics();
     /// Invocation counts and durations per tool.
     tool_metrics() -> Vec<ToolInvocationMetrics> = "tool-metrics",

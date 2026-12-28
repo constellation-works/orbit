@@ -239,7 +239,10 @@ fn resumed_step_errors_keep_each_attempts_reason_and_mark_run_recovery() {
                     (
                         "error",
                         5,
-                        json!({"body_kind":"step_finished", "step_id":"X", "outcome":"error", "error_message":"second failure"}),
+                        json!({
+                            "body_kind":"step_finished", "step_id":"X", "outcome":"error",
+                            "error_message":"second failure", "error_code":"image_not_seen",
+                        }),
                     ),
                     (
                         "resume",
@@ -300,6 +303,14 @@ fn resumed_step_errors_keep_each_attempts_reason_and_mark_run_recovery() {
             let row = |id: &str| rows.iter().find(|row| row["event_id"] == id).unwrap();
             assert_eq!(row("first")["message"], "boom");
             assert_eq!(row("second")["message"], "second failure");
+            assert_eq!(
+                row("second")["error_sentence"],
+                "The agent did not see the picture it was given"
+            );
+            assert!(
+                row("first").get("error_sentence").is_none(),
+                "an attempt that recorded no code has no sentence, not a null one"
+            );
             assert_eq!(row("first")["step_index"], 0);
             assert_eq!(row("second")["step_index"], 0);
             assert_eq!(row("first")["recovered"], true);

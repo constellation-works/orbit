@@ -381,6 +381,9 @@ impl_test_host! {
             if let Some(status) = update.status {
                 task.status = status;
             }
+            if let Some(summary) = update.execution_summary {
+                task.execution_summary = summary;
+            }
             for external_ref in update.external_refs {
                 push_external_ref_if_missing(&mut task.external_refs, external_ref);
             }
@@ -564,7 +567,7 @@ impl_test_host! {
 
         fn admit_pr_auto_fix(&self, request: &PrAutoFixRequest) -> Res<PrAutoFixAdmission> {
             let history = self.history(TASK_ID);
-            let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
+            let attempts = pr_auto_fix_attempts(&history, &request.pr_number).unwrap();
             let source_repairs = orbit_types::workflow::source_repair_reservations(&history)
                 .unwrap()
                 .iter()

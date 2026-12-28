@@ -6,6 +6,7 @@ use orbit_types::telemetry::AuditEventStatus;
 use std::path::Path;
 
 use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
+use super::store_support;
 
 #[cfg(unix)]
 fn enter_fake_git_install_child(test: &str) -> bool {
@@ -260,7 +261,7 @@ fn upgrade_broadens_a_templated_fs_default_only_when_the_resolved_root_grows() {
         diagnostic.contains(&parent.display().to_string()),
         "the widening report names the broader root: {diagnostic}"
     );
-    let row = crate::admission_audit::store_support::plugins(&fixture.runtime)
+    let row = store_support::plugins(&fixture.runtime)
         .read()
         .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read row")
@@ -481,4 +482,60 @@ fn disabled_grantless_install_cannot_be_enabled_by_database_edit() {
             .contains("do not match")
     );
     assert!(fixture.call(&runtime, "demo.hello").is_err());
+}
+
+/// `add` copies a directory source twice, into a private snapshot and then into
+/// the install staging tree. A link must be refused before either copy turns
+/// its target into a regular file below the host's plugin root.
+#[cfg(unix)]
+#[test]
+fn add_refuses_a_directory_source_with_a_symlink_and_installs_nothing() {
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "add_refuses_a_directory_source_with_a_symlink_and_installs_nothing",
+    ) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
+    let outside = fixture.sources.join("outside-secret");
+    std::fs::write(&outside, "outside-canary-71fd").expect("outside file");
+    std::os::unix::fs::symlink(&outside, source.join("leaked")).expect("symlink");
+
+    let error = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions::default(),
+    )
+    .expect_err("a source holding a symbolic link must be refused")
+    .to_string();
+    assert!(
+        error.contains("leaked") && error.contains("symbolic link"),
+        "the refusal must name the link and why: {error}"
+    );
+    assert!(
+        orbit_core::app::plugin::show_plugin(fixture.runtime.host(), "demo").is_err(),
+        "a refused source records no install"
+    );
+    assert_no_file_holds(&fixture.global_root.join("plugins"), "outside-canary-71fd");
+}
+
+#[cfg(unix)]
+fn assert_no_file_holds(dir: &Path, canary: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            assert_no_file_holds(&path, canary);
+        } else {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains(canary),
+                "{} holds the outside file's bytes",
+                path.display()
+            );
+        }
+    }
 }

@@ -2,9 +2,10 @@
 summary: "Agent Families — Overview"
 type: design
 title: "Agent Families — Overview"
+id: DS-08
 owner: grok
 created_date: 2026-05-15
-updated_date: 2026-11-16
+updated_date: 2026-12-23
 last_validated: 2026-11-19
 status: Draft
 stage: shipped

@@ -46,7 +46,7 @@ const ROLE: &[ParamSpec] = &[required(both(
     ParamType::Enum(ROLES),
     "The agent role to score: implementers, reviewers or pilots.",
     CliArgKind::flag("role"),
-    "The agent role to score",
+    "Agent role to score",
 ))];
 
 pub(crate) const EXECUTIONS: &[EnumValue] = &[
@@ -63,7 +63,7 @@ const SELECTION: &[ParamSpec] = &[
             ParamType::Enum(WINDOWS),
             "Counts work in this period ending now: 1h, 24h, 7d, 30d, 90d or all (served as 90d, the scan's reach), or over the newest delivery attempts the scan holds: last50, last200, last500 or last1000. Default: 30d.",
             CliArgKind::flag("window"),
-            "Count work in this period, or over the newest delivery attempts",
+            "Period or newest attempts to count",
         ),
         "30d",
     ),
@@ -73,7 +73,7 @@ const SELECTION: &[ParamSpec] = &[
             ParamType::Integer,
             "Units of the role's work a row needs before it is ranked, at least 1; rows below it are listed last without a rank. Default: 10.",
             CliArgKind::flag("min-support"),
-            "Units of work a row needs before it is ranked",
+            "Units of work a row needs to be ranked",
         ),
         "10",
     ),
@@ -83,7 +83,7 @@ const SELECTION: &[ParamSpec] = &[
             ParamType::Enum(EXECUTIONS),
             "Which tasks implementer counts read, by how each was executed (derived from its runs): managed (a job worked its final implementation attempt), all (managed and interactive) or interactive (reached review or done in an interactive session, without a job) as a separate series. Tasks neither yet are in none. Cost and run time count managed tasks whatever this says. Other roles ignore it. Default: managed.",
             CliArgKind::flag("execution"),
-            "Which implementer tasks to count: managed, all or interactive",
+            "Which tasks to count",
         ),
         "managed",
     ),
@@ -162,7 +162,7 @@ const ROW: &[ParamSpec] = &[
             value_name: Some("EFFORT"),
             multiple: false,
         },
-        "The row's recorded effort; optional when the crew and model name one row",
+        "Recorded effort; optional when crew and model name one row",
     ),
     both(
         "row_model",
@@ -212,7 +212,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
             ParamType::String,
             "Failures first recorded in this period ending at until: all, or a duration such as 14d (units m, h, d or w). Default: 30d.",
             CliArgKind::flag("window"),
-            "Failures first recorded in this period (all, or a duration such as 14d)",
+            "Failures first recorded in this period: all or e.g. 14d",
         ),
         "30d",
     ),
@@ -235,7 +235,7 @@ const CI_FAILURE_SELECTION: &[ParamSpec] = &[
         ParamType::Enum(CI_FAILURE_CLASSES),
         "Filter by current failure class (definitions: Orbit skill `references/tool-surface-scorecards.md`). Classes: code (the head's own change), flaky (the same head passed on a rerun), infrastructure (a declared infrastructure signature, the runner or network, or a base that fails the same check) or unknown (no cause established).",
         CliArgKind::flag("class"),
-        "Only failures of this class: code, flaky, infrastructure or unknown",
+        "Only this class",
     ),
 ];
 

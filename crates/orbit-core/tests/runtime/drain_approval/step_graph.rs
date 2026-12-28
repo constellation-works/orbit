@@ -10,6 +10,7 @@ use orbit_engine::RunLifecycle;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::dispatch_admission::PressureProbe;
 
 pub(super) const PILOT_JOB: &str = "task_pilot_pipeline";
 
@@ -87,7 +88,7 @@ impl Workspace {
             orbit_core::runtime::with_host_resource_probe(
                 orbit_core::composition::from_roots(&global, &workspace.repo.join(".orbit"))
                     .unwrap(),
-                crate::dispatch_admission::PressureProbe::calm(),
+                PressureProbe::calm(),
             ),
             Some("fixture-machine".into()),
         );

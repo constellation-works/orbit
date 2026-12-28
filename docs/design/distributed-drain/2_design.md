@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-13
+updated_date: 2026-12-26
 last_validated: 2026-12-13
 status: Draft
 feature: distributed-drain
@@ -746,6 +746,19 @@ generic blocked update carries no evidence (`failure settlement requires evidenc
 the settlement is persisted locally and retried; the owner holds the claim until settlement or
 recovery. TTL is not settlement.
 
+**A refused bind** ([ORB-42153]). A leaf whose bind the owner refuses is never launched, and the
+follower cannot tell whether the owner recorded an earlier send of that bind. It sends the
+settlement naming the leaf, which ends a bound claim. An owner with no run bound refuses that as
+`stale_claim`; for a leaf with no recorded start, the same delivery then sends the settlement once
+more without a run, which the owner takes only for an unbound claim from the same machine. If that
+unbound `Fail` or `Release` commits on the owner and its reply is lost, redelivery still sends the
+leaf's run first and the owner refuses replay with `mutation_mismatch` (the stored receipt records
+no run); for a leaf with no recorded start, the delivery resends without a run to replay that
+receipt cleanly instead of closing the admission obsolete. The follower reads `stale_claim` from
+the error answer's `claim_refusal` field and `mutation_mismatch` from the invalid-input refusal, so
+against an owner that does not send `claim_refusal` a first refusal stays pending. When both sends
+are refused (including a genuine payload mismatch), the first answer stands.
+
 **Settlement ownership** ([ORB-13663]). The admission record is the outbox, and no single process
 owns delivery:
 
@@ -1032,7 +1045,10 @@ Any other write to a protected task is refused with `active execution claim requ
 claim-scoped mutation`, naming the task and the claiming run. The one exception is a human
 operator's comment: a write through `orbit task update <id> --comment` or the dashboard comment
 path whose only effect is appending one comment. Orbit-core classifies it as an operator write
-from the entry point's authority; the store re-checks that the write appends exactly one comment
+from the entry point's authority: the command's resolved caller, or the dashboard's operator
+session (`orbit web serve --operator`). The label a comment carries grants nothing, so a comment
+from a dashboard without that session, or from a command nothing identifies, is refused like any
+other write. The store re-checks that the write appends exactly one comment
 and changes nothing else, inside the same fence. The comment joins the owner's comment log, so the
 claimed leaf's steering gate sees it ([mid-run steering](../mid-run-steering/2_design.md)), and
 the write changes no status, field, relation, tag, crew, footprint, artifact, creation grant or
@@ -1042,7 +1058,7 @@ claim state. A comment combined with any other change, or any write from an agen
 caller's process environment, as other operator writes do; it is not an authentication boundary.
 
 - Ownership is the claim plus machine/run pair, enforced on the owner; the local run-ownership
-  read in `vcs/handoff.rs::load_handoff_context` is not sufficient alone. Worker task writes must
+  read in `vcs/commit/handoff.rs::load_handoff_context` is not sufficient alone. Worker task writes must
   carry claim context; omitting it cannot bypass fencing.
 - Changing a claimed task's status, run binding, dependencies or footprint must preserve the claim
   invariant or revoke it through recovery. Footprint expansion during execution is refused.
@@ -1247,6 +1263,14 @@ ceiling. Other stops and stops after the automatic retry budget is exhausted use
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
+After an answered check rerun or branch update with no merge intent open, a transport failure on any
+verdict read (pull request status, pending check runs, required-check evidence, required-check
+policy, base-refresh or post-update current-gates checks, merge-method capabilities, or the final
+base read before merge) records that same hold and waiting gate at once without retrying another
+pass; a rerun or branch update whose own request failed with an unknown outcome keeps the un-gated
+stop, except for a lost final base read, which holds behind the same waiting gate.
+The verdict's read of the base's required-check policy is one of these reads; a permission or
+not-found answer to it stops the landing without a waiting gate.
 Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the
 host's quota guard refused before dispatch, whose intent resolves as unmerged first. The gate stays
 closed while the host's quota record shows `core` or `graphql` exhausted. A merge that may have
@@ -1503,18 +1527,18 @@ the probe reports the first refusal admission would raise by running the same or
   names both fingerprints.
   Matching crate versions alone are insufficient on development branches. This is not the
   scoreboard's `ORCHESTRATION_SCHEMA_VERSION`, and MCP initialization metadata is insufficient.
-- The six distributed-drain protocol operations are `orbit.drain.probe`,
+- The seven distributed-drain protocol operations are `orbit.drain.probe`,
   `orbit.drain.receipt.lookup`, `orbit.task.pull`, `orbit.drain.claim.bind`,
-  `orbit.drain.claim.settle` ([ORB-12495], [ORB-13625]) and `orbit.drain.claim.effort`
-  ([ORB-24115]). The owner serves them over its
+  `orbit.drain.claim.settle` ([ORB-12495], [ORB-13625]), `orbit.drain.claim.effort`
+  ([ORB-24115]) and `orbit.drain.claim.observe` ([ORB-40378]). The owner serves them over its
   deterministic internal runtime route; a follower uses that route, with no public MCP
-  fallback. The MCP adapter omits all six from ordinary discovery and refuses public calls
+  fallback. The MCP adapter omits all seven from ordinary discovery and refuses public calls
   under both their dotted names and underscore aliases, including in an operator session.
   Their handlers remain active in the CLI/runtime tool registry. Owner-side diagnostic calls
   use `orbit tool run`: probe and receipt lookup are read-only, while the separate
   `orbit.drain.claims` listing is operator-only ([§3.1](#31-attempt-ownership-and-recovery)),
   except for a live resident cycle holding `recover`
-  and is not a public MCP tool or one of the six protocol operations. `orbit run settlements`
+  and is not a public MCP tool or one of the seven protocol operations. `orbit run settlements`
   lists only settled claims' failure and release settlements and needs no operator capability
   ([ORB-14439]). Handoff approval is dashboard-only; operators can also recover claims and
   revoke handoffs through the `orbit task recover-claim` and `orbit task revoke-handoff` CLI
@@ -1564,6 +1588,16 @@ the probe reports the first refusal admission would raise by running the same or
   predates `crew_model` ignores the field with a warning and records the effort; it changes no
   claim, task, run or settlement outcome. A settlement's existing crew remains authoritative;
   otherwise the later report can supply crew even when its effort was already held.
+  The live-leaf report `orbit.drain.claim.observe` (`claim_id`, `run_id`, optional
+  `memory_stalled_since`) is sent by the follower's clock sweep ([ORB-40378]), which runs
+  outside the leaf's own throttled scope. It covers a running leaf that is stalled on its memory
+  limit, was last reported stalled, or whose reservation has expired or is about to, at most
+  every 5 minutes. The owner accepts it only from the machine running the claim's bound leaf
+  while the claim is `claimed` or `running`, and keeps the newest one in a
+  `distributed-leaf-observation-v1` row that lifecycle readers never touch. It is a diagnostic
+  for attention: it renews no reservation and changes no claim, task or run. Attention ignores
+  it after 15 minutes. An owner that predates the operation refuses it; the follower retries at
+  the same interval and its leaf is unaffected.
   Handoff settlements are stored separately as immutable
   `distributed-handoff-settlement-v1` rows, committed with handoff authority and projected
   into inspection results. The lifecycle row keeps its released `fail` / `release`

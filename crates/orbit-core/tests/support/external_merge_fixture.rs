@@ -14,8 +14,8 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{
-    ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
-    PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
+    BaseCiRun, ForgeMergeBase, ForgePullRequest, LeasePullRequest, MergedPullRequest,
+    PullRequestBlockers, PullRequestIdentity, PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -27,12 +27,14 @@ use orbit_store::contract::{
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition, TaskHandoff,
 };
-use orbit_types::workflow::{ReviewTiming, UnmetCriterion};
+use orbit_types::workflow::{
+    OwedCriterion, POST_DEPLOY_OWED_EVENT, PostDeployOwed, ReviewTiming, UnmetCriterion,
+};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
@@ -51,14 +53,27 @@ pub(crate) const COMPLETION_POLICY: &str = "workspace-config:workflow.distribute
 /// The branch a claimed handoff lands on, unlike the workspace base branch.
 pub(crate) const LANDING: &str = "release-landing";
 
+/// The follower's machine ID, shaped as a real one: the owner writes its
+/// handoff records under it, and only a machine ID reads back as automation.
+const FOLLOWER_ID: &str = "hm_follower";
+
 /// How far a claimed handoff's completion authority got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Authority {
-    Unapproved, // `review` contract: awaits approval
-    Authorized, // `done` contract: owner's landing job carries it
-    Stopped,    // landing stopped, claim still holds authority
-    Revoked,    // stopped, then operator-revoked
+    Unapproved,      // `review` contract: awaits approval
+    Authorized,      // `done` contract: owner's landing job carries it
+    Stopped,         // landing stopped, claim still holds authority
+    ApprovedStopped, // `review` contract: operator approved, then the landing stopped
+    Revoked,         // stopped, then operator-revoked
     RevokedWhileDispatched,
+}
+
+impl Authority {
+    /// The landing stopped with completion authority intact, at a real
+    /// candidate.
+    pub(crate) fn stopped(self) -> bool {
+        matches!(self, Self::Stopped | Self::ApprovedStopped)
+    }
 }
 
 /// A claimed delivery the owner accepted as a typed handoff.
@@ -106,6 +121,10 @@ pub(crate) struct ForgeState {
     /// Runs once, during the next by-number merged read: what another writer
     /// does between that read and the caller's write lock.
     pub(crate) during_merged_read: Option<Box<dyn FnOnce() + Send>>,
+    /// Runs once, during the next read of a merged head's checks: what another
+    /// writer does between a settlement's evidence read and its write.
+    pub(crate) during_checks_read: Option<Box<dyn FnOnce() + Send>>,
+    pub(crate) merged_check_reads: u32,
     /// The head reports no required check run at all.
     pub(crate) no_required_checks: bool,
     /// Required checks the scripted head reports as failed, and per-read overrides.
@@ -115,6 +134,9 @@ pub(crate) struct ForgeState {
     pub(crate) inconclusive_checks: Vec<String>,
     pub(crate) requires_status_checks: Option<bool>,
     pub(crate) coverage: Option<(String, Vec<String>)>,
+    /// The base CI runs the forge lists, and each commit and branch asked for.
+    pub(crate) base_ci: Vec<BaseCiRun>,
+    pub(crate) base_ci_reads: Vec<(String, String)>,
     /// Required checks the scripted head reports as pending, and per-read overrides.
     pub(crate) pending_checks: Vec<String>,
     pub(crate) pending_check_answers: VecDeque<Vec<String>>,
@@ -335,6 +357,19 @@ impl FakeForge {
 }
 
 impl TaskPrForge for FakeForge {
+    fn base_ci_runs(
+        &self,
+        _: &Path,
+        merge_commit: &str,
+        landing_branch: &str,
+    ) -> Result<Option<Vec<BaseCiRun>>, OrbitError> {
+        let mut state = self.0.lock().unwrap();
+        state
+            .base_ci_reads
+            .push((merge_commit.into(), landing_branch.into()));
+        Ok(Some(state.base_ci.clone()))
+    }
+
     fn hosted_bubblewrap_tests(
         &self,
         _: &Path,
@@ -493,7 +528,12 @@ impl TaskPrForge for FakeForge {
         _: &Path,
         merge: &MergedPullRequest,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        let state = self.0.lock().unwrap();
+        let during = self.0.lock().unwrap().during_checks_read.take();
+        if let Some(during) = during {
+            during();
+        }
+        let mut state = self.0.lock().unwrap();
+        state.merged_check_reads += 1;
         Ok(state.merged_checks.get(&merge.pull.number).cloned())
     }
 
@@ -556,9 +596,19 @@ pub(crate) struct Fixture {
     /// before its claim binds, as an earlier delivery's report: a bound claim
     /// refuses the owner's history writes.
     pub(crate) report_before_claim: std::cell::RefCell<Option<String>>,
+    /// Whether a completion also held the task on that report before the claim
+    /// bound, so attention reads it as a current hold while the claim is live.
+    pub(crate) hold_report_before_claim: std::cell::Cell<bool>,
     /// The `unmet_criteria` every handoff this fixture builds carries, which
     /// the owner records as the task's report when it accepts the handoff.
     pub(crate) handoff_unmet_criteria: std::cell::RefCell<Option<Vec<UnmetCriterion>>>,
+    /// The `owed_criteria` every handoff this fixture builds carries, which
+    /// the owner records as owed after deploy when it accepts the handoff.
+    pub(crate) handoff_owed_criteria: std::cell::RefCell<Vec<OwedCriterion>>,
+    /// An earlier delivery's owed criterion and the operator's `met` or
+    /// `failed` result for it, recorded on the next claimed task before its
+    /// claim binds: a bound claim refuses both writes.
+    pub(crate) measured_before_claim: std::cell::RefCell<Option<(OwedCriterion, &'static str)>>,
 }
 
 impl Fixture {
@@ -615,7 +665,10 @@ impl Fixture {
             forge,
             base,
             report_before_claim: std::cell::RefCell::new(None),
+            hold_report_before_claim: std::cell::Cell::new(false),
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
+            handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
+            measured_before_claim: std::cell::RefCell::new(None),
         }
     }
 
@@ -721,6 +774,12 @@ impl Fixture {
         if let Some(note) = self.report_before_claim.borrow_mut().take() {
             self.report_unmet_criteria(&task, &note);
         }
+        if self.hold_report_before_claim.take() {
+            self.hold_unmet_criteria(&task);
+        }
+        if let Some((owed, outcome)) = self.measured_before_claim.borrow_mut().take() {
+            self.record_earlier_measurement(&task, owed, outcome);
+        }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
             mode: mode.into(),
@@ -746,8 +805,8 @@ impl Fixture {
         request.review_gate = true;
         let repo = self._root.path().join("repo");
         let location = ExecutionLocation {
-            machine_id: "follower".into(),
-            machine_name: None,
+            machine_id: FOLLOWER_ID.into(),
+            machine_name: Some("follower".into()),
         };
         let identity = if mode == "local" {
             AdmissionIdentity::trusted_local(location)
@@ -778,13 +837,13 @@ impl Fixture {
             .unwrap_or_else(|| panic!("task not admitted: {receipt:?}"));
         assert_eq!(claim.task_id, task);
         let run = ClaimRun {
-            machine_id: "follower".into(),
+            machine_id: FOLLOWER_ID.into(),
             run_id: format!("leaf-{number}"),
         };
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
-            "follower".into(),
+            FOLLOWER_ID.into(),
             None,
         );
         task::mutate_execution_claim(
@@ -800,7 +859,7 @@ impl Fixture {
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
-            "follower".into(),
+            FOLLOWER_ID.into(),
             Some(run),
         );
         (task, claim.claim_id, worker)
@@ -880,7 +939,7 @@ impl Fixture {
             workspace_id: self.runtime.base().workspace_id().unwrap(),
             task_id: task.into(),
             claim_id: claim_id.into(),
-            machine_id: "follower".into(),
+            machine_id: FOLLOWER_ID.into(),
             run_id: format!("leaf-{number}"),
             candidate: HandoffCandidate {
                 repository: "owner/repository".into(),
@@ -899,7 +958,7 @@ impl Fixture {
             execution_summary: summary.into(),
             validation: vec![],
             footprint_widening: vec![],
-            owed_criteria: vec![],
+            owed_criteria: self.handoff_owed_criteria.borrow().clone(),
             unmet_criteria: self.handoff_unmet_criteria.borrow().clone(),
             regression_from: vec![],
             visual: None,
@@ -917,7 +976,10 @@ impl Fixture {
         authority: Authority,
         delivery: HandoffDelivery,
     ) -> Handoff {
-        let authorized = authority != Authority::Unapproved;
+        let authorized = !matches!(
+            authority,
+            Authority::Unapproved | Authority::ApprovedStopped
+        );
         let mode = if matches!(&delivery, HandoffDelivery::LocalCandidate) {
             "local"
         } else {
@@ -925,7 +987,7 @@ impl Fixture {
         };
         let (task, claim_id, worker) =
             self.bound_claim_with_mode(number, LANDING, authorized, mode);
-        let (candidate_revision, base_revision) = if authority == Authority::Stopped {
+        let (candidate_revision, base_revision) = if authority.stopped() {
             let repo = self.runtime.base().paths().repo_root.clone();
             settlement_git(&repo, &["init", "-q", "-b", &self.base]);
             settlement_git(&repo, &["add", "shared.txt"]);
@@ -966,7 +1028,7 @@ impl Fixture {
         };
         task::mutate_execution_claim(
             self.runtime.host(),
-            Some(&worker.with_handoff_observation(observation)),
+            Some(&worker.with_handoff_observation(observation.clone())),
             "handoff",
             &ClaimMutation::AcceptHandoff(handoff),
         )
@@ -988,10 +1050,27 @@ impl Fixture {
             )
             .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
         };
+        if authority == Authority::ApprovedStopped {
+            task::mutate_execution_claim(
+                self.runtime.host(),
+                Some(
+                    &operator
+                        .clone()
+                        .with_handoff_observation(observation.clone()),
+                ),
+                "approve",
+                &ClaimMutation::ApproveHandoff {
+                    handoff_id: handoff_id.clone(),
+                    candidate: observation.candidate,
+                },
+            )
+            .expect("the operator approves the handoff");
+        }
         if matches!(
             authority,
-            Authority::Revoked | Authority::RevokedWhileDispatched | Authority::Stopped
-        ) {
+            Authority::Revoked | Authority::RevokedWhileDispatched
+        ) || authority.stopped()
+        {
             landing(
                 "dispatch",
                 ClaimMutation::DispatchLanding {
@@ -1000,7 +1079,7 @@ impl Fixture {
                 },
             );
         }
-        if matches!(authority, Authority::Revoked | Authority::Stopped) {
+        if authority == Authority::Revoked || authority.stopped() {
             landing(
                 "stop",
                 ClaimMutation::StopLanding {
@@ -1088,6 +1167,26 @@ impl Fixture {
                             orbit_types::workflow::UNMET_CRITERIA_REPORTED_EVENT,
                         )
                         .with_note(Some(note.to_string())),
+                    ],
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .unwrap();
+    }
+
+    /// The hold a completion records on the task's current report.
+    pub(crate) fn hold_unmet_criteria(&self, task: &str) {
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        orbit_types::task::TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            orbit_types::workflow::UNMET_CRITERIA_HELD_EVENT,
+                        )
+                        .with_note(Some("held for review: criterion 2 partial".into())),
                     ],
                     ..TaskAutomationUpdate::default()
                 },
@@ -1200,6 +1299,40 @@ impl Fixture {
         )
         .unwrap();
         console["claims"][0]["handoff"]["authority"].clone()
+    }
+
+    /// An earlier delivery's `post_deploy_owed` entry on `task`, then the
+    /// operator's `outcome` for it.
+    fn record_earlier_measurement(&self, task: &str, owed: OwedCriterion, outcome: &str) {
+        let criterion = owed.criterion;
+        let record = PostDeployOwed {
+            run_id: "jrun-earlier".into(),
+            criteria: vec![owed],
+        };
+        let entry = TaskHistoryEntry::new(Utc::now(), "system", POST_DEPLOY_OWED_EVENT)
+            .with_note(Some(serde_json::to_string(&record).unwrap()))
+            .with_decision(Some(TaskDecision::PostDeployOwed(record)));
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .apply_task_automation_update(
+                task,
+                TaskAutomationUpdate {
+                    append_history: vec![entry],
+                    ..Default::default()
+                },
+            )
+            .expect("record the earlier owed criterion");
+        task::update_task_as_human(
+            &self.runtime,
+            task,
+            task::TaskUpdateParams {
+                comment: Some(format!(
+                    "post-deploy: {outcome} {criterion}\nmeasured on the deployed build"
+                )),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .expect("record the earlier measurement");
     }
 }
 

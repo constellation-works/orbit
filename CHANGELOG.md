@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+## 0.63.0 - 2026-12-28
+
+Upgrade the owner and every follower that share work to 0.63.0 together. The store moves from schema 120 to 123 and the workspace layout stays at 13, so 0.62.0 can still read and write a store that has moved. `orbit update` finishes the workspace you run it in. For the others, run `orbit migrate --confirm` in each workspace and then `orbit workspace sync --all` once on each host, so that Orbit's own jobs and auto-tasks match the new version.
+
+A correction to the 0.62.0 notes: `orbit sweep` was not removed. It still runs as another name for `orbit clock tick`. ([ORB-40669])
+
+### Breaking
+
+- **Work that waits for a base build**: a handoff that owes `base_ci` now names the proof it waits for, which 0.62.0 cannot read -> upgrade the owner and every follower together; a custom implementer adds the `base_ci` object ([ORB-40687])
+- **Resolving a friction**: a friction id in a task's text no longer resolves it -> add a `resolves` relation to the task ([ORB-40907])
+- **`caller_review_policy`**: removed from `orbit.drain.probe` and `orbit.task.pull` -> use `caller_before_pr` ([ORB-41037])
+- **Plugins that start Orbit**: since 0.62.0, whose notes left this out, a sandboxed plugin backend that runs `orbit` itself also needs file descriptor 4 -> keep descriptors 3 and 4 open in the backend and its children (GHSA-x4j2-c54h-v36q)
+- **Folders named with `*` or `?`**: a workspace, plugin, plugin state or plugin write folder with one of them in its path is refused -> rename or move the folder ([ORB-40633])
+- **Rust: task decisions**: `TaskDecision` gains `PrAutoFixAdmitted` and `PrAutoFixOutOfRunStart` -> add an arm for each in an exhaustive match ([ORB-40658])
+- **Rust: corrupt task bundles**: `OrbitError::TaskBundleCorrupt` gains `payload_fault` -> set it, or use `..` in a pattern ([ORB-40660])
+- **Rust: pull request repair counts**: `pr_auto_fix_attempts`, `pr_auto_fix_pushes` and `pr_auto_fix_no_edit_reruns` can now fail -> handle the `Result` they return ([ORB-40875])
+
+### Security
+
+Upgrade to 0.63.0. Each advisory names the affected versions and what to do until you have upgraded.
+
+- **Operator rights**: Task changes that only the operator may make now need the operator's own session. A caller that does not say who it is has an agent's rights, and answering a decision in the dashboard needs its operator session. Upgrade. (GHSA-84x5-2rm2-vvp2)
+- **Act council**: A council can release only the creation and change of auto-tasks without extra tools. Every other call to Orbit waits for you. Upgrade, and review your settings if `acts.machine_approval` was `on`. (GHSA-xqr2-6rr2-c4q2)
+- **Plugin folders**: A plugin stays inside the folders you granted it; an entry that does not lead to the folder it names is refused. Upgrade. (GHSA-jr2m-3h8x-jgh5)
+- **Downloads**: `orbit update`, the npm package, `install.sh` and the bundled Bubblewrap now check that the signed checksum list belongs to the version they install. ([ORB-37484])
+- **Text in the terminal**: Lists and detail views print terminal control characters in stored text as visible codes, so that they cannot change what you see. `--json` output is unchanged. ([ORB-42261])
+- **Hidden files on macOS**: When a run starts outside the checkout and Orbit's own worktrees, rules that hide files now also apply in every Git checkout above its start folder, up to your home folder. ([ORB-40454])
+
+### Highlights
+
+- **For you**: The dashboard opens on a page that lists what only you can settle, from every workspace on the host, with one action each. `orbit attention --awaits operator` prints the same choice in a terminal. ([ORB-41329])
+- **Dashboard on a phone**: Every page starts with its answer, filters sit behind one button and no control is cut off. When Orbit cannot be reached, the page says so and keeps what you were reading. ([ORB-42038])
+- **Why something stopped**: The run page, Attention and `orbit run show --json` say in a sentence why a run stopped, with the original text behind it. ([ORB-41371])
+- **Security proposals are held back**: No drain, CI sweep, resident or act council approves a proposal tagged `security` or `security-review`. Change the tags with `workflow.approval_hold_tags`; `[]` turns this off. ([ORB-41434])
+- **Cancelling a run**: `orbit run cancel` also stops the program a shell or script step started, even when it ignores the first signal. ([ORB-40292])
+- **Script steps on macOS 27**: A script step you granted starts again on macOS 27. ([ORB-40849])
+
 ## 0.62.0 - 2026-12-22
 
 Upgrade every machine that shares an Orbit store or workspace at the same time. 0.62.0 moves the store from schema 113 to 120 and the workspace layout from 12 to 13. Orbit 0.61.1 and older refuse to open them afterwards, and there is no way back without a backup. Let running agents finish, or stop them, before you upgrade. Afterwards, run `orbit migrate --confirm` in each workspace: `orbit audit list` and `orbit audit stats` fail with a database error until the store has moved.

@@ -1,8 +1,9 @@
 ---
 title: Agent Scorecards — Overview
+id: DS-33
 owner: claude
 created_date: 2026-10-18
-updated_date: 2026-12-13
+updated_date: 2026-12-23
 last_validated: 2026-12-11
 status: Draft
 stage: shipped

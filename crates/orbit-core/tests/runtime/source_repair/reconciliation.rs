@@ -84,6 +84,7 @@ fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
             &task::get_task_history(f.runtime.stored(), &f.task).unwrap(),
             "17",
         )
+        .unwrap()
         .len() as u32
             + 1,
         review: serde_json::from_value(inspection["review"].clone()).unwrap(),
@@ -690,6 +691,7 @@ fn fresh_submit_and_reconcile_record_typed_source_repair_decisions() {
                 &task::get_task_history(f2.runtime.stored(), &f2.task).unwrap(),
                 "17",
             )
+            .unwrap()
             .len() as u32
                 + 1,
             review: serde_json::from_value(inspection["review"].clone()).unwrap(),

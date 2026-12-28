@@ -1,12 +1,18 @@
 use orbit_common::Env;
 #[cfg(target_os = "macos")]
 use orbit_common::fs::physical::canonicalize_existing_prefix;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use orbit_common::fs::physical::{physical_with_missing_tail, refuse_unnameable_root};
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::host_cache::deny_program_folder;
+#[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
+use super::host_cache::protected_program_folder;
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
 #[cfg(target_os = "linux")]
@@ -66,8 +72,8 @@ fn resolve_executor_sandbox_on_with_env(
     subprocess_cwd: Option<&Path>,
     host_os: &str,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
-    // Only the Linux sandbox reads provider state roots from the environment.
-    #[cfg(not(target_os = "linux"))]
+    // The backends read provider state roots and the home folder from it.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = env;
     let executor = runtime.get_executor_def(provider).map_err(|err| {
         DispatchError::CliInvocationFailed(format!(
@@ -86,6 +92,13 @@ fn resolve_executor_sandbox_on_with_env(
         return Err(DispatchError::CliInvocationPermanent(
             sandbox_unavailable_message(provider, kind, host_os),
         ));
+    }
+    // The cache grant, the recovery deny and the mask below are all built from
+    // the global root. `off` builds no rules.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if kind != ExecutorSandboxKind::Off {
+        refuse_unnameable_root("global Orbit folder", &runtime.base().paths().global_dir)
+            .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let recovery_checkout =
@@ -169,6 +182,26 @@ fn resolve_executor_sandbox_on_with_env(
                 {
                     append_read_denies(&mut resolved, resolve_profile(Some(own))?.0.read);
                 }
+                // A run started outside the checkout and its managed
+                // worktrees may start below its worktree's root, so the read
+                // denies also apply at each `.git` folder above the start.
+                if let Some(cwd) = subprocess_cwd
+                    && active_worktree_root(runtime.base(), cwd).is_none()
+                {
+                    let own = canonicalize_existing_prefix(cwd);
+                    let checkout = canonicalize_existing_prefix(&runtime.base().paths().repo_root);
+                    if !own.starts_with(checkout) {
+                        let home = env
+                            .var("HOME")
+                            .map(|home| canonicalize_existing_prefix(Path::new(home)));
+                        for folder in enclosing_git_folders(&own, home.as_deref()) {
+                            append_read_denies(
+                                &mut resolved,
+                                resolve_profile(Some(folder))?.0.read,
+                            );
+                        }
+                    }
+                }
                 // Same boundary as linux-bwrap: an activity profile with an
                 // empty modify surface stays a non-writer of the source tree
                 // and the primary workspace, and gets no host cache. Provider
@@ -177,9 +210,11 @@ fn resolve_executor_sandbox_on_with_env(
                 // every store change on the host.
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
-                if grants_workspace_modify {
-                    append_host_cache_write_root(runtime.base(), &mut resolved);
-                }
+                let host_cache_programs = if grants_workspace_modify {
+                    append_host_cache_write_root(runtime.base(), &mut resolved)
+                } else {
+                    None
+                };
                 // A profile anchored at the registered checkout names its live
                 // host-clock stores in the policy carve-outs. Deny them after
                 // the host cache grant from every cwd; a worktree anchor keeps
@@ -191,6 +226,7 @@ fn resolve_executor_sandbox_on_with_env(
                     recovery_checkout.as_deref(),
                     &mut resolved,
                 )?;
+                deny_program_folder(host_cache_programs, &mut resolved);
                 Ok(Some(ResolvedSandbox {
                     kind,
                     fs_profile: resolved,
@@ -227,7 +263,7 @@ fn resolve_executor_sandbox_on_with_env(
                 let grants_workspace_modify =
                     resolved.modify.iter().any(|rule| !rule.starts_with('!'));
                 let mut runtime_write_authority = Vec::new();
-                append_linux_runtime_write_roots(
+                let host_cache_programs = append_linux_runtime_write_roots(
                     runtime.base(),
                     grants_workspace_modify,
                     &mut resolved,
@@ -247,6 +283,7 @@ fn resolve_executor_sandbox_on_with_env(
                     recovery_checkout.as_deref(),
                     &mut resolved,
                 )?;
+                deny_program_folder(host_cache_programs, &mut resolved);
                 // Recovery is host-prepared too. Its policy includes future
                 // filename denies that need the same post-run guard as a task
                 // worktree, even after the .orbit mount anchor exists.
@@ -275,6 +312,21 @@ fn append_read_denies(resolved: &mut ResolvedFsProfile, rules: Vec<String>) {
     resolved
         .read
         .extend(rules.into_iter().filter(|rule| rule.starts_with('!')));
+}
+
+/// The folders above `start` that hold a `.git` entry. The walk stops below the
+/// home folder: a dotfiles repository in the home folder must not deny the
+/// sign-in files of the providers.
+#[cfg(target_os = "macos")]
+fn enclosing_git_folders<'a>(
+    start: &'a Path,
+    home: Option<&'a Path>,
+) -> impl Iterator<Item = &'a Path> {
+    start
+        .ancestors()
+        .skip(1)
+        .take_while(move |folder| !home.is_some_and(|home| home.starts_with(folder)))
+        .filter(|folder| folder.join(".git").symlink_metadata().is_ok())
 }
 
 /// Append recovery and Git denies after every OS-specific convenience grant.
@@ -412,15 +464,9 @@ pub(super) fn resolve_fs_profile_absolute(
         .def()
         .effective_profile(profile_name)?;
     let given = workspace_override.unwrap_or(&runtime.paths().repo_root);
-    let workspace_root = given.canonicalize().unwrap_or_else(|_| given.to_path_buf());
-    // Rules are text, so a root that text cannot name exactly gets none.
-    let (Some(_), Some(workspace_str)) = (given.to_str(), workspace_root.to_str()) else {
-        return Err(orbit_common::OrbitError::PolicyDenied(format!(
-            "workspace root `{}` is not valid UTF-8, so no filesystem rule can name it",
-            given.display()
-        )));
-    };
-    let workspace_str = workspace_str.to_string();
+    let workspace_root = physical_with_missing_tail(given);
+    refuse_unnameable_root("workspace root", given)?;
+    let workspace_str = workspace_root.to_string_lossy().into_owned();
 
     let profile = ResolvedFsProfile {
         name: resolved.name,
@@ -443,22 +489,27 @@ pub(super) fn resolve_fs_profile_absolute(
 /// the language-neutral seam shared across worktrees. Not an Orbit store and
 /// not a shared Cargo target directory. [ORB-11259]
 ///
-/// It is the only runtime root an agent sandbox may write. No Orbit store is
+/// Returns the program folder below it, which the caller denies after every
+/// grant. It is the only runtime root an agent sandbox may write. No Orbit store is
 /// granted: a nested Orbit process reads the stores and sends every change to
 /// the run's broker, where the host makes it under the run's recorded
 /// identity, so a sandboxed process cannot write a task, decision or audit
 /// record directly. The cache must stay inside the global root after symlink
 /// resolution.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
-pub(super) fn append_host_cache_write_root(runtime: &Base, resolved: &mut ResolvedFsProfile) {
+pub(super) fn append_host_cache_write_root(
+    runtime: &Base,
+    resolved: &mut ResolvedFsProfile,
+) -> Option<PathBuf> {
     let global_root = runtime
         .paths()
         .global_dir
         .canonicalize()
         .unwrap_or_else(|_| runtime.paths().global_dir.clone());
-    if let Some(physical) = contained_runtime_store(&global_root, "cache") {
-        append_unique_modify_root(resolved, format!("{}/**", physical.display()));
-    }
+    let cache = contained_runtime_store(&global_root, "cache")?;
+    let programs = protected_program_folder(&cache)?;
+    append_unique_modify_root(resolved, format!("{}/**", cache.display()));
+    Some(programs)
 }
 
 /// The physical path of runtime store `relative`, or `None` when its

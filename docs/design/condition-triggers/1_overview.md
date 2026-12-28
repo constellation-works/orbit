@@ -1,8 +1,9 @@
 ---
 title: Condition Triggers — Overview
+id: DS-48
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-29
+updated_date: 2026-12-23
 last_validated: 2026-11-03
 status: Draft
 stage: building
@@ -123,7 +124,7 @@ The current code shapes the fix in four ways:
   worktree GC (`worktree_gc_pipeline`) and store GC (`store_gc_pipeline`); every
   other routine, auto-task and recovery stays owner-only (`runs_in_replica`,
   `crates/orbit-core/src/app/routine/loader.rs`; `collect_host_routines`
-  consumed at `crates/orbit-core/src/app/routine/sweep/tick.rs`).
+  consumed at `crates/orbit-core/src/app/routine/sweep/tick/run.rs`).
 - **Any path to tag or publish must keep release authority with Daniel.** RELEASING.md
   and the constellation rules forbid an agent from tagging or publishing unasked.
   npm publish needs Daniel's OTP.

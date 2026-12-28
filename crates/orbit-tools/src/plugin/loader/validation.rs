@@ -98,7 +98,8 @@ pub fn validate_loaded_plugin(
 /// allowed there. Paths that need `{{workspace}}` are rendered against a
 /// synthetic root here, so validation and registration can enforce the
 /// workspace-relative rule before a concrete workspace is selected. Call time
-/// repeats the check against the real workspace root.
+/// repeats the check against the real workspace root. A write folder whose path
+/// contains `*` or `?` is refused here too.
 pub fn refuse_covering_fs_write_roots(
     spec: &PluginBackendSpec,
     workspace_root: Option<&Path>,
@@ -121,13 +122,18 @@ pub fn refuse_covering_fs_write_roots(
     ] {
         for (index, absolute) in paths.iter().enumerate() {
             let field = format!("spec.permissions.fs.{kind}[{index}]");
+            let physical = physical_with_missing_tail(absolute);
+            if !exact_file {
+                let declared = declared.get(index).map(String::as_str).unwrap_or_default();
+                refuse_wildcard_write_folder(&field, declared, absolute, &physical)?;
+            }
             let check = if exact_file {
                 fs_write_file_covers
             } else {
                 fs_write_root_covers
             };
             if let Some(protected) = check(
-                absolute,
+                &physical,
                 &spec.plugin_root,
                 &spec.global_root,
                 &spec.state_dir,
@@ -157,7 +163,7 @@ pub(crate) fn fs_write_file_covers(
     plugin_state: &Path,
     workspace_root: Option<&Path>,
 ) -> Option<&'static str> {
-    if physical_with_missing_tail(write).starts_with(physical_with_missing_tail(plugin_root)) {
+    if write.starts_with(physical_with_missing_tail(plugin_root)) {
         return Some("plugin install root");
     }
     fs_write_root_covers(
@@ -176,12 +182,13 @@ pub(crate) fn fs_write_file_covers(
 /// `.orbit` or `.git`; component comparisons mean `.orbit-graph` remains an
 /// ordinary workspace directory.
 ///
-/// Every side of every comparison is resolved with
-/// [`physical_with_missing_tail`], the same resolution the sandbox compiles
-/// its rules under: a root whose tail does not exist yet is still read at the
-/// place its existing ancestors physically live, so an alias a backend
-/// planted in its own writable state cannot present a protected install tree
-/// as a path inside `{{plugin_state}}` [ORB-12799].
+/// `write` is a path the caller has resolved with
+/// [`physical_with_missing_tail`], the one the sandbox rule is written from.
+/// The paths it is compared with are resolved the same way here: a root whose
+/// tail does not exist yet is still read at the place its existing ancestors
+/// physically live, so an alias a backend planted in its own writable state
+/// cannot present a protected install tree as a path inside
+/// `{{plugin_state}}` [ORB-12799].
 pub fn fs_write_root_covers(
     write: &Path,
     plugin_root: &Path,
@@ -189,24 +196,23 @@ pub fn fs_write_root_covers(
     plugin_state: &Path,
     workspace_root: Option<&Path>,
 ) -> Option<&'static str> {
-    let write = physical_with_missing_tail(write);
     let plugin_root = physical_with_missing_tail(plugin_root);
     let global_root = physical_with_missing_tail(global_root);
     let plugin_state = physical_with_missing_tail(plugin_state);
-    if is_path_prefix(&write, &plugin_root) {
+    if is_path_prefix(write, &plugin_root) {
         return Some("plugin install root");
-    } else if is_path_prefix(&write, &global_root) {
+    } else if is_path_prefix(write, &global_root) {
         return Some("Orbit global root");
-    } else if is_path_prefix(&global_root, &write) && !is_path_prefix(&plugin_state, &write) {
+    } else if is_path_prefix(&global_root, write) && !is_path_prefix(&plugin_state, write) {
         return Some("protected path beneath Orbit global root");
     } else if let Some(workspace_root) = workspace_root {
         let workspace_root = physical_with_missing_tail(workspace_root);
         let workspace_orbit = physical_with_missing_tail(&workspace_root.join(".orbit"));
         let workspace_git = physical_with_missing_tail(&workspace_root.join(".git"));
-        if is_path_prefix(&write, &workspace_orbit)
-            || is_path_prefix(&workspace_orbit, &write)
-            || is_path_prefix(&write, &workspace_git)
-            || is_path_prefix(&workspace_git, &write)
+        if is_path_prefix(write, &workspace_orbit)
+            || is_path_prefix(&workspace_orbit, write)
+            || is_path_prefix(write, &workspace_git)
+            || is_path_prefix(&workspace_git, write)
         {
             return Some("workspace metadata paths `.orbit` / `.git`");
         }

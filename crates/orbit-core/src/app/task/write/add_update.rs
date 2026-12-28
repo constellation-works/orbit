@@ -67,11 +67,6 @@ const APPROVAL_ALLOWED_FIELDS: &[&str] = &[
     "field",
 ];
 
-enum GuardedLifecycleWrite {
-    Approve,
-    Start,
-}
-
 /// The persisted identity travels beside the caller's response projection so
 /// redaction audit attribution does not depend on which fields were requested.
 pub(in crate::app::task) struct TaskWriteOutput {
@@ -80,7 +75,7 @@ pub(in crate::app::task) struct TaskWriteOutput {
 }
 
 /// The CLI-only options of a request the CLI built; `None` for any other
-/// caller. The tool entry refuses the field from MCP.
+/// caller. The tool entry refuses the field from every other caller.
 fn cli_options<'a>(input: &'a Value, allowed: &[&str]) -> Result<Option<&'a Value>, OrbitError> {
     let Some(options) = input.get(TASK_CLI_OPTIONS_PARAM) else {
         return Ok(None);
@@ -268,8 +263,11 @@ pub(in crate::app::task) fn update(
                 &id,
                 params,
                 &screen,
-                caller.agent,
-                caller.model,
+                TaskUpdateIdentity {
+                    agent: caller.agent,
+                    model: caller.model,
+                    operator,
+                },
                 Some(note),
             )?;
             screened_write_response(runtime, &written, response_fields.as_ref())
@@ -323,8 +321,11 @@ pub(in crate::app::task) fn update(
                 &id,
                 params,
                 &screen,
-                caller.agent,
-                caller.model,
+                TaskUpdateIdentity {
+                    agent: caller.agent,
+                    model: caller.model,
+                    operator,
+                },
                 note,
             )?;
             screened_write_response(runtime, &written, response_fields.as_ref())
@@ -360,9 +361,13 @@ pub(in crate::app::task) fn update(
                     )));
                 }
             }
-            let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
-                task::pilot::resident_promotion_assessment(runtime, task)
-            })?;
+            let audit = ticket.task_update_audit(
+                runtime.stored(),
+                &current,
+                status,
+                tags.as_deref(),
+                &|task| task::pilot::resident_promotion_assessment(runtime, task),
+            )?;
             if let Some(audit) = audit {
                 reject_fields_for_approval_transition(input)?;
                 let response_fields = write_response_fields(input)?;
@@ -493,7 +498,7 @@ fn update_without_repilot(
 ) -> Result<TaskWriteOutput, OrbitError> {
     let manual_delivery = manual_delivery_bind(runtime, caller.session_context, input)?;
     if let Some(options) = cli_options(input, UPDATE_CLI_OPTIONS)? {
-        return cli_update(runtime, caller, input, options, manual_delivery);
+        return cli_update(runtime, caller, input, options, manual_delivery, operator);
     }
     let origin = runtime.stored().artifact_origin(caller.session_context);
     let ToolCaller {
@@ -526,7 +531,12 @@ fn update_without_repilot(
             .tasks()
             .task_envelope(&id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.clone()))?;
-        if let Some(kind) = guarded_lifecycle_write(current.status, target, input, operator)? {
+        // The shared update below records the approval; this surface only
+        // narrows what an agent-callable approval may carry.
+        if current.status == TaskStatus::Proposed && target == TaskStatus::Backlog {
+            reject_fields_for_approval_transition(input)?;
+        }
+        if starts_work(current.status, target, input, operator)? {
             if manual_delivery.is_some() {
                 return Err(OrbitError::InvalidInput(format!(
                     "task '{id}' cannot link a manually opened pull request in the write that \
@@ -534,36 +544,27 @@ fn update_without_repilot(
                      delivery on its own or with the move to review"
                 )));
             }
-            let written = match kind {
-                GuardedLifecycleWrite::Approve => task::transition_task_to_backlog_screened(
-                    runtime,
-                    &id,
-                    optional_string(input, "note")?,
-                    optional_string(input, "comment")?,
+            let params = assemble_task_update_from_input(
+                input,
+                requested_status,
+                ToolUpdateExtras {
+                    trusted_artifact_origin: origin.clone(),
+                    ..Default::default()
+                },
+            )?
+            .params;
+            let written = task::start_task_screened(
+                runtime,
+                &id,
+                params,
+                &screen,
+                optional_string(input, "note")?,
+                TaskUpdateIdentity {
                     agent,
                     model,
-                )?,
-                GuardedLifecycleWrite::Start => {
-                    let params = assemble_task_update_from_input(
-                        input,
-                        requested_status,
-                        ToolUpdateExtras {
-                            trusted_artifact_origin: origin.clone(),
-                            ..Default::default()
-                        },
-                    )?
-                    .params;
-                    task::start_task_screened(
-                        runtime,
-                        &id,
-                        params,
-                        &screen,
-                        optional_string(input, "note")?,
-                        agent,
-                        model,
-                    )?
-                }
-            };
+                    operator,
+                },
+            )?;
             return screened_write_response(runtime, &written, response_fields.as_ref());
         }
     }
@@ -578,21 +579,27 @@ fn update_without_repilot(
         },
     )?
     .params;
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator,
+    };
     let written =
-        task::update_task_screened_for_tool(runtime, &id, params, &screen, agent, model, note)?;
+        task::update_task_screened_for_tool(runtime, &id, params, &screen, identity, note)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
 /// `orbit task update`: the operator command's write. `approve` takes the
 /// task's next approval step, `force` applies a status the lifecycle refuses
 /// (recorded as forced), and the status change runs as a plain lifecycle
-/// update rather than the tool's guarded transitions.
+/// update rather than the tool's start body.
 fn cli_update(
     runtime: &Run,
     caller: ToolCaller<'_>,
     input: &Value,
     options: &Value,
     manual_delivery: Option<task::ManualDeliveryBind>,
+    operator: bool,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let ToolCaller {
         agent,
@@ -603,6 +610,11 @@ fn cli_update(
     let id = required_string(input, &["id"], "id")?;
     let response_fields = write_response_fields(input)?;
     let note = optional_string(input, "note")?;
+    let identity = TaskUpdateIdentity {
+        agent,
+        model,
+        operator,
+    };
     if optional_bool_alias(options, &["approve"])?.unwrap_or(false) {
         reject_fields_for_approve(input)?;
         let written = task::approve_task_screened(
@@ -610,8 +622,7 @@ fn cli_update(
             &id,
             note,
             optional_string(input, "comment")?,
-            agent,
-            model,
+            identity,
         )?;
         return screened_write_response(runtime, &written, response_fields.as_ref());
     }
@@ -641,7 +652,7 @@ fn cli_update(
             reservation_owner,
         ),
         assembled.authority,
-        TaskUpdateIdentity { agent, model },
+        identity,
         note,
     )?;
     screened_write_response(runtime, &written, response_fields.as_ref())
@@ -720,40 +731,29 @@ fn reject_fields_for_approve(input: &Value) -> Result<(), OrbitError> {
     )))
 }
 
-/// Choose the special transition body only when this write actually needs it.
+/// Whether this write takes the start body.
 ///
-/// `proposed → backlog` is approval. Every `in-progress` write goes through
-/// `start_task` so crew resolution and `TaskStarted` survive, and so a
-/// non-pickup source is refused the same way with or without extra fields.
-/// Field edits on a start write are absorbed by the start body. The one
-/// exception is an operator's rescue close of a `blocked` task, which starts
-/// no work and takes the ordinary governed update. Any other `backlog`
-/// combination — including `someday → backlog` plus a field edit — falls
-/// through to the ordinary governed update.
-fn guarded_lifecycle_write(
+/// Every `in-progress` write goes through `start_task` so crew resolution and
+/// `TaskStarted` survive, and so a non-pickup source is refused the same way
+/// with or without extra fields. Field edits on a start write are absorbed by
+/// the start body. The one exception is an operator's rescue close of a
+/// `blocked` task, which starts no work and takes the ordinary governed
+/// update, as every other status write does.
+fn starts_work(
     from: TaskStatus,
     to: TaskStatus,
     input: &Value,
     operator: bool,
-) -> Result<Option<GuardedLifecycleWrite>, OrbitError> {
-    match (from, to) {
-        (TaskStatus::Proposed, TaskStatus::Backlog) => {
-            reject_fields_for_approval_transition(input)?;
-            Ok(Some(GuardedLifecycleWrite::Approve))
-        }
-        (_, TaskStatus::InProgress)
-            if is_operator_rescue_close(
-                from,
-                to,
-                optional_raw_string(input, "execution_summary")?.as_deref(),
-                operator,
-            ) =>
-        {
-            Ok(None)
-        }
-        (_, TaskStatus::InProgress) => Ok(Some(GuardedLifecycleWrite::Start)),
-        _ => Ok(None),
+) -> Result<bool, OrbitError> {
+    if to != TaskStatus::InProgress {
+        return Ok(false);
     }
+    Ok(!is_operator_rescue_close(
+        from,
+        to,
+        optional_raw_string(input, "execution_summary")?.as_deref(),
+        operator,
+    ))
 }
 
 fn reject_fields_for_approval_transition(input: &Value) -> Result<(), OrbitError> {

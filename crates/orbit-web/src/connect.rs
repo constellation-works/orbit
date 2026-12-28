@@ -80,31 +80,22 @@ const REMOTE_TICKET_OUTPUT_LIMIT: usize = 16 * 1024;
 #[derive(Args, Clone)]
 #[command(about = "Open a remote workspace's dashboard over an SSH tunnel")]
 pub struct ConnectArgs {
-    /// SSH destination — anything `ssh` accepts (`host`, `user@host`, or a
-    /// `~/.ssh/config` alias).
+    /// SSH destination: `host`, `user@host` or a `~/.ssh/config` alias
     pub ssh_host: String,
 
-    /// Local port for the tunnel. Defaults to 7878, falling back to an
-    /// ephemeral port if 7878 is already in use.
+    /// Local tunnel port (default: 7878, else an ephemeral port)
     #[arg(long)]
     pub port: Option<u16>,
 
-    /// Port the remote `orbit web serve` listens on (remote loopback).
+    /// Port of the remote `orbit web serve`
     #[arg(long, default_value_t = DEFAULT_DASHBOARD_PORT)]
     pub remote_port: u16,
 
-    /// Workspace hint for the remote dashboard's `orbit web serve --workspace`
-    ///
-    /// An existing server keeps its hint. Accepts a registered name, logical
-    /// ID (`ws_*`), or remote checkout path.
+    /// Workspace hint for the remote `orbit web serve --workspace`
     #[arg(long, value_name = "SELECTOR")]
     pub workspace: Option<String>,
 
     /// Deprecated; does nothing
-    ///
-    /// Remote dashboards always serve every registered workspace. The flag is
-    /// still forwarded when spawning a dashboard, for compatibility with
-    /// older remote binaries.
     #[arg(long)]
     pub global: bool,
 
@@ -113,9 +104,6 @@ pub struct ConnectArgs {
     pub no_open: bool,
 
     /// Spawn the remote dashboard without operator capability
-    ///
-    /// Operations controls stay read-only. The default passes `--operator`
-    /// because the SSH login is the operator act.
     #[arg(long)]
     pub no_operator: bool,
 }

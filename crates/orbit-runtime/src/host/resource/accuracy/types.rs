@@ -1,6 +1,7 @@
 //! Selection and serialized forecast-accuracy report types.
 
 use chrono::{DateTime, Utc};
+use orbit_store::contract::ForecastMemoryTerms;
 use orbit_types::workflow::{DrainPassCounters, DrainPassOutcome};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -107,6 +108,21 @@ pub struct OffsetAccuracy {
     /// Forecast minus (baseline-at-forecast plus covered deliveries' measured load).
     pub attributed_cpu: ErrorSummary,
     pub attributed_memory: ErrorSummary,
+    /// The attributed pairs' memory under-rate by how many deliveries their
+    /// forecast covered, fewest first. Their `paired` counts sum to
+    /// [`Self::attributed_paired`].
+    pub attributed_memory_by_covered_deliveries: Vec<CoveredDeliveriesUnderRate>,
+}
+
+/// The attributed memory under-rate of the forecasts that covered one number
+/// of deliveries.
+#[derive(Debug, Clone, Serialize)]
+pub struct CoveredDeliveriesUnderRate {
+    pub covered_deliveries: u64,
+    pub paired: u64,
+    /// Share of those pairs, `0..=1`, whose forecast was below the measured
+    /// value.
+    pub under_rate: f64,
 }
 
 /// Forecast errors over one offset's pairs; every field is `None` without
@@ -153,6 +169,12 @@ pub struct ForecastPair {
     /// unresolved pending reservation, or lacks covered worker evidence.
     pub attributed_cpu_cores: Option<f64>,
     pub attributed_memory_bytes: Option<f64>,
+    /// How many deliveries the forecast covered. Absent when the forecast
+    /// predates attribution recording.
+    pub covered_deliveries: Option<u64>,
+    /// What `forecast_memory_bytes` was computed from. Absent when the
+    /// forecast was recorded without its terms.
+    pub memory_terms: Option<ForecastMemoryTerms>,
 }
 
 /// One drain's shadow and enforce decisions against what it admitted.

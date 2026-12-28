@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::executor::automation::vcs::delivery_marker::{commits_matching_ids, delivery_markers};
+use crate::executor::automation::vcs::commit::delivery_marker::{
+    commits_matching_ids, delivery_markers,
+};
 use crate::executor::automation::vcs::git::git_run_count;
 
 fn git(repo: &Path, args: &[&str]) -> String {

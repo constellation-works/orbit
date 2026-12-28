@@ -12,27 +12,15 @@ pub struct PluginEnableArgs {
     /// Plugin namespace
     pub name: String,
     /// Permission grants to record, or `none`, `all` or `requested`
-    ///
-    /// Set the complete grant set, including optional filesystem roots. See the installed Orbit
-    /// skill reference `cli-flag-details.md` for details.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
-    /// Follow a declared program's PATH symlink when its target changes (repeatable, host scope)
+    /// Follow a declared program's PATH symlink when it moves (repeatable)
     #[arg(long, value_name = "PROGRAM")]
     pub follow: Vec<String>,
     /// Overwrite a seeded routine or auto-task edited after Orbit wrote it
-    ///
-    /// Without this, a customised file is preserved with a warning.
     #[arg(long)]
     pub force: bool,
-    /// Enable state to write: `host` (default) or `workspace`
-    ///
-    /// `host` (the default) enables the plugin
-    /// on this machine for every workspace. `workspace` only turns a
-    /// host-enabled plugin back on in the selected workspace (`--workspace`
-    /// or the current directory) and seeds its routines and auto-tasks there;
-    /// it is refused while the host has the plugin disabled, and never
-    /// records grants.
+    /// Enable state to write
     #[arg(long, value_enum, default_value_t = PluginScope::Host)]
     pub scope: PluginScope,
 }

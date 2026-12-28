@@ -14,6 +14,7 @@
 //! the previous shape, an `if self.json { … } else { … }` fork in every
 //! command, is what let them drift.
 
+use orbit_common::OrbitError;
 use serde_json::Value;
 
 use crate::output::common::sink::OutputSink;
@@ -46,6 +47,15 @@ impl CommandOutput {
             Self::Payload(payload) => payload.audit_message(),
         }
     }
+
+    /// What stopped the command after it produced this output, for the caller
+    /// to report on stderr once the output is rendered.
+    pub(crate) fn take_failure(&mut self) -> Option<Box<Failure>> {
+        match self {
+            Self::Silent => None,
+            Self::Payload(payload) => payload.failure.take(),
+        }
+    }
 }
 
 // Hand-written because a view holds a `comfy_table`-backed `Table` and a
@@ -67,6 +77,13 @@ impl From<Payload> for CommandOutput {
     }
 }
 
+/// The error of a command that still has records to show.
+pub(crate) struct Failure {
+    pub(crate) error: OrbitError,
+    /// A line for the human forms to print after the error.
+    pub(crate) tip: &'static str,
+}
+
 /// A document and its human rendering.
 pub struct Payload {
     /// The `json`-mode document: an array for a list, an object for a detail
@@ -82,6 +99,8 @@ pub struct Payload {
     /// Why a nonzero exit is recorded as it is in the audit row; `None` leaves
     /// the row without a message.
     audit_message: Option<String>,
+    /// Why the command failed after collecting these records.
+    failure: Option<Box<Failure>>,
 }
 
 impl Payload {
@@ -94,6 +113,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -107,6 +127,7 @@ impl Payload {
             records: Some(records),
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -130,6 +151,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -165,6 +187,7 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
     }
 
@@ -179,7 +202,18 @@ impl Payload {
             records: None,
             exit_code: 0,
             audit_message: None,
+            failure: None,
         }
+    }
+
+    /// Fail the command with `error` while still rendering these records, as
+    /// when a request stops partway through. The error goes to stderr in every
+    /// mode (STD-01 R19), so neither the document nor the view carries it.
+    #[must_use]
+    pub(crate) fn with_failure(mut self, error: OrbitError, tip: &'static str) -> Self {
+        self.failure = Some(Box::new(Failure { error, tip }));
+        self.exit_code = 1;
+        self
     }
 
     /// The document and human rendering, for tests that inspect a payload.
@@ -221,9 +255,13 @@ pub type CustomBlockFn = Box<dyn FnOnce(&OutputSink)>;
 /// or two inside it (`orbit tool show` labels a tool, then tabulates its
 /// parameters), so a view is a sequence rather than one or the other.
 pub enum Block {
-    /// Text the command formatted itself. Written verbatim; any color in it
-    /// was already gated by the sink when the command built it.
+    /// Text the command formatted itself. The renderer escapes control
+    /// characters in it, so stored text needs no escape of its own; color comes
+    /// only from the `output::common::color` helpers.
     Text(String),
+    /// A stored file's own content: written as it is to a pipe or file, and
+    /// escaped like other text on a terminal.
+    Content(String),
     /// Human prose, word-wrapped to the sink width in terminal table mode.
     /// Explicit line breaks survive; pipes and plain mode keep the text whole.
     Prose(String),
@@ -246,6 +284,16 @@ pub enum Block {
 }
 
 impl Block {
+    /// A stored file's content; one trailing newline is dropped as for
+    /// [`Block::text`].
+    pub(crate) fn content(text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        Self::Content(text)
+    }
+
     /// A summary or explanation that may wrap between words on a terminal.
     pub(crate) fn prose(text: impl Into<String>) -> Self {
         let mut text = text.into();
@@ -305,6 +353,7 @@ impl std::fmt::Debug for Block {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
+            Self::Content(text) => f.debug_tuple("Content").field(text).finish(),
             Self::Prose(text) => f.debug_tuple("Prose").field(text).finish(),
             Self::Notice(text) => f.debug_tuple("Notice").field(text).finish(),
             Self::TerminalNotice(text) => f.debug_tuple("TerminalNotice").field(text).finish(),
@@ -338,5 +387,15 @@ impl std::fmt::Debug for View {
 }
 
 /// A payload rendered by writing to stdout as records arrive.
-pub type StreamFn =
-    Box<dyn FnOnce(&OutputSink, &mut dyn std::io::Write) -> Result<(), orbit_common::OrbitError>>;
+///
+/// The last argument announces that the stream has opened its input, which
+/// releases advisories held back while it could still fail to start. A stream
+/// that then blocks (a followed log) calls it first; any other may ignore it,
+/// because the renderer calls it when the stream succeeds.
+pub type StreamFn = Box<
+    dyn FnOnce(
+        &OutputSink,
+        &mut dyn std::io::Write,
+        &mut dyn FnMut(),
+    ) -> Result<(), orbit_common::OrbitError>,
+>;

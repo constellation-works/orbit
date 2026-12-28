@@ -14,7 +14,7 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimEvidence, ClaimedReviewCarry, ExecutionClaim};
-use orbit_types::workflow::{FinalRecoveryDecision, ReviewLedger};
+use orbit_types::workflow::{FinalRecoveryDecision, MAX_DECISION_TEXT_CHARS, ReviewLedger};
 use std::path::Path;
 
 use crate::app::review::ledger::import_claimed_ledger;
@@ -170,23 +170,37 @@ pub(super) fn import_claimed_review_ledgers(rt: &Stored, carry: Option<&ClaimedR
     }
 }
 
-/// For an exhausted claimed-leaf escalation, replace the human action with
-/// the owner's requeue. This preparation has no store writes.
+/// For an exhausted claimed-leaf escalation, ask for the owner's requeue in
+/// plain words and put its command in the diagnosis. This preparation has no
+/// store writes, and repeating it changes nothing.
 pub(super) fn prepare_claimed_review_settlement(
     rt: &Stored,
     claim: &ExecutionClaim,
     mut evidence: ClaimEvidence,
 ) -> ClaimEvidence {
-    if let Some(action) = claimed_review_requeue_action(rt, claim, &evidence)
+    if let Some(route) = claimed_review_requeue_route(rt, claim, &evidence)
         && let Some(recovery) = evidence.final_recovery.as_mut()
-        && let FinalRecoveryDecision::Escalate { human_action, .. } = &mut recovery.decision
+        && let FinalRecoveryDecision::Escalate {
+            diagnosis,
+            human_action,
+            summary,
+            ..
+        } = &mut recovery.decision
+        && !diagnosis.contains(&route)
     {
-        *human_action = action;
+        // The route must survive the bound on a decision's text.
+        let room = MAX_DECISION_TEXT_CHARS.saturating_sub(route.chars().count() + 1);
+        let found: String = diagnosis.trim().chars().take(room).collect();
+        *diagnosis = format!("{found}\n{route}");
+        *summary = Some("The review used up its rounds or its time and did not pass.".to_string());
+        *human_action = "Press \"Resume candidate\" on this task. Its next run gets a new review \
+                         budget and goes on with the change if one was kept."
+            .to_string();
     }
     evidence
 }
 
-fn claimed_review_requeue_action(
+fn claimed_review_requeue_route(
     rt: &Stored,
     claim: &ExecutionClaim,
     evidence: &ClaimEvidence,
@@ -225,7 +239,7 @@ fn claimed_review_requeue_action(
     let owner_machine = super::contract::distributed_owner_machine_id(rt)?;
     let owner_root = rt.base().global_root();
     let owner_workspace = command_workspace_selector(rt.base())?;
-    Some(executable_requeue_action(
+    Some(executable_requeue_route(
         &owner_machine,
         &owner_root,
         &owner_workspace,
@@ -252,7 +266,7 @@ fn mentions_review_reset(text: &str) -> bool {
         || lower.contains("review_budget")
 }
 
-fn executable_requeue_action(
+fn executable_requeue_route(
     owner_machine_id: &str,
     owner_global_root: &Path,
     owner_workspace: &str,

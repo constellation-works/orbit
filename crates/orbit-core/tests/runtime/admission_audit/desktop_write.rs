@@ -4,6 +4,7 @@ use orbit_types::task::{TASK_EVENTS_FILE_NAME, TaskDecision};
 use serde_json::{Value, json};
 
 use super::desktop_support::{create, session};
+use super::store_support;
 use super::task_support::test_runtime;
 
 // Rewrite only receipt rows to model bytes persisted by an older process or
@@ -76,7 +77,7 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
         title: Some("Before upgrade".into()),
         ..Default::default()
     };
-    crate::admission_audit::store_support::tasks(&runtime)
+    store_support::tasks(&runtime)
         .apply_desktop_task_mutation(
             &snapshot.task.id,
             &orbit_store::contract::DesktopTaskMutationParams {

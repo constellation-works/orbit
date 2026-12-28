@@ -3,25 +3,13 @@ Uninstall a plugin from this machine
 Usage: orbit plugin remove [OPTIONS] <NAME>
 
 Arguments:
-  <NAME>
-          Plugin namespace
+  <NAME>  Plugin namespace
 
 Options:
-      --confirm
-          Confirm permanent removal of the plugin install
-          
-          [aliases: --yes]
-
-      --record-only
-          Remove only this host's record of the plugin, leaving installed files in place
-          
-          Clears a record whose install path this host refuses, without deleting the path it names.
-
-      --purge-state
-          Also delete this plugin's Orbit-owned state directory
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --confirm      Confirm permanent removal of the plugin install [aliases: --yes]
+      --record-only  Remove only this host's record of the plugin, leaving installed files in place
+      --purge-state  Also delete this plugin's Orbit-owned state directory
+  -h, --help         Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

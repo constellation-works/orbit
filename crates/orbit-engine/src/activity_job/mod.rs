@@ -13,6 +13,7 @@ pub mod dispatcher;
 pub mod job_executor;
 pub mod script_catalog;
 pub mod sqlite_sink;
+pub(crate) mod step_child;
 pub mod workspace;
 
 pub use asset_loader::{

@@ -20,6 +20,7 @@ pub(crate) struct HostRuntimeSettings {
     pub(crate) resource_throttle: orbit_config::ResourceThrottleSettings,
     pub(crate) auto_concurrency: orbit_config::AutoConcurrencySettings,
     pub(crate) worker_containment: orbit_config::WorkerContainmentSettings,
+    pub(crate) script_ceilings: orbit_config::ScriptCeilingSettings,
     pub(crate) worktree_reclaim: Vec<String>,
     pub(crate) worktree_reclaim_below_free_mib: Option<u64>,
 }
@@ -54,6 +55,7 @@ pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) legacy_pilot_corpus_mapping: std::collections::BTreeMap<String, String>,
     pub(crate) pilot_notes: orbit_config::PilotNoteSettings,
     pub(crate) review_skip_tags: orbit_config::ReviewSkipSettings,
+    pub(crate) approval_hold_tags: Vec<String>,
     pub(crate) tag_label_requirements: orbit_types::task::TagLabelRequirements,
     pub(crate) activity_timeouts: std::collections::BTreeMap<String, u64>,
     pub(crate) task_types: Vec<orbit_config::TaskTypeDefinition>,
@@ -138,6 +140,8 @@ pub struct OrbitRuntimeSettings {
     operation: orbit_config::OperationPolicy,
     /// Global `machine.worker_*` limits for detached workers [ORB-12903].
     worker_containment: orbit_config::WorkerContainmentSettings,
+    /// Global `machine.script_*` ceilings on sandboxed scripts.
+    script_ceilings: orbit_config::ScriptCeilingSettings,
     /// Existing machine identity's task namespace; ORB for legacy runtimes.
     machine_task_prefix: String,
     /// How close a scheduled shutdown must be before unattended admission
@@ -186,6 +190,9 @@ pub struct OrbitRuntimeSettings {
     generated_paths: std::collections::BTreeMap<String, String>,
     /// `workflow.activity_timeouts`: exact activity name to wall-clock seconds.
     activity_timeouts: std::collections::BTreeMap<String, u64>,
+    /// `workflow.approval_hold_tags`: normalized tags whose proposals no
+    /// automatic promotion authority approves.
+    approval_hold_tags: Vec<String>,
     /// `workflow.light_delivery_paths`: the paths a `skip-review` or
     /// `skip-validation` candidate may change [ORB-16855].
     light_delivery_paths: Vec<String>,
@@ -252,6 +259,7 @@ impl OrbitRuntimeSettings {
             provider_limit: crews.provider_limit,
             operation: workflow.operation,
             worker_containment: host.worker_containment,
+            script_ceilings: host.script_ceilings,
             machine_task_prefix: host.machine_task_prefix,
             host_shutdown_hold_minutes: HOST_SHUTDOWN_HOLD_MINUTES,
             worktree_reclaim: host.worktree_reclaim,
@@ -273,6 +281,7 @@ impl OrbitRuntimeSettings {
             post_sync_check_commands: path_policy.post_sync_check_commands,
             generated_paths: path_policy.generated_paths,
             activity_timeouts: workflow.activity_timeouts,
+            approval_hold_tags: workflow.approval_hold_tags,
             light_delivery_paths: delivery.light_delivery_paths,
             completion_hold: delivery.completion_hold,
             diff_test_paths: path_policy.diff_test_paths,
@@ -384,6 +393,10 @@ impl OrbitRuntimeSettings {
         &self.generated_paths
     }
 
+    pub(crate) fn approval_hold_tags(&self) -> &[String] {
+        &self.approval_hold_tags
+    }
+
     pub(crate) fn light_delivery_paths(&self) -> &[String] {
         &self.light_delivery_paths
     }
@@ -431,6 +444,11 @@ impl OrbitRuntimeSettings {
 
     pub fn worker_containment(&self) -> &orbit_config::WorkerContainmentSettings {
         &self.worker_containment
+    }
+
+    /// The host's ceilings on a sandboxed script's timeout and scratch size.
+    pub fn script_ceilings(&self) -> orbit_config::ScriptCeilingSettings {
+        self.script_ceilings
     }
 
     pub fn machine_task_prefix(&self) -> &str {

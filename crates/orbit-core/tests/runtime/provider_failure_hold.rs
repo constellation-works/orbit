@@ -115,7 +115,7 @@ const CONTENT_FILTER: &str = "This content was flagged for possible cybersecurit
      Trusted Access for Cyber program: https://chatgpt.com/cyber";
 
 pub(super) struct Fixture {
-    _root: TempDir,
+    pub(super) _root: Arc<TempDir>,
     pub(super) runtime: Run,
     pub(super) repo: PathBuf,
     jobs: Arc<JobRuns>,
@@ -338,7 +338,7 @@ pub(super) fn fixture_in(
         runtime.base().workspace_id().unwrap(),
     );
     Fixture {
-        _root: root,
+        _root: Arc::new(root),
         runtime,
         repo,
         jobs,

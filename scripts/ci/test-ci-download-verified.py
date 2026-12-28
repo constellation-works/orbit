@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import select
 import self_test_hang
+from guard_scratch import SCRATCH_ROOT
 import shlex
 import shutil
 import subprocess
@@ -384,9 +385,7 @@ def run_step(argv, *, step, env=None, cwd=None, text=False, check=False, hang_qu
 
 class VerifiedDownloadTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch, prefix="download-test-")
+        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="download-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.bin = self.root / "bin"

@@ -26,6 +26,7 @@ use checkpoint::{
 use dashboard::dashboard_grant_splits_a_mixed_form_and_answers_its_request;
 use default_right::default_rights_enforces_widening_rule_and_grants_mandates;
 use request::{
+    grant_answer_keeps_workspace_refusal_expected_and_propagates_io_error,
     grant_request_reuse_ignores_workspace_order, rejected_or_superseded_requests_change_nothing,
     stopped_mandate_refuses_pending_grant_but_allows_rejection,
     widening_request_shows_all_newly_effective_combinations,
@@ -48,4 +49,5 @@ crate::scenario_table!(
     default_rights_enforces_widening_rule_and_grants_mandates,
     widening_request_shows_all_newly_effective_combinations,
     grant_request_reuse_ignores_workspace_order,
+    grant_answer_keeps_workspace_refusal_expected_and_propagates_io_error,
 );

@@ -11,9 +11,7 @@ pub struct PluginSyncArgs {
     /// Report what would be installed without installing it
     #[arg(long)]
     pub dry_run: bool,
-    /// Complete permission grant set to enable pinned plugins whose manifests request grants
-    ///
-    /// Repeatable and comma-separated.
+    /// Record grants: fs, network, env_pass, orbit_tools, unsandboxed, agent_tools
     #[arg(long = "grant", value_delimiter = ',', conflicts_with = "dry_run")]
     pub grants: Vec<String>,
 }
@@ -41,8 +39,8 @@ impl ExecuteCore for PluginSyncArgs {
             })
             .collect::<Vec<_>>();
 
+        use crate::output::common::table::Cell;
         use crate::output::common::table::{Column, Table};
-        use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("PLUGIN").fixed(),
             Column::new("STATUS").fixed(),

@@ -24,10 +24,11 @@ use crate::executor::automation::vcs::candidate::freshness::divergence::{
 use crate::executor::automation::vcs::candidate::freshness::rebase_recovery::{
     abort_owned_rebase, ensure_clean_for_rewrite, unmerged_paths,
 };
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
 use crate::executor::automation::vcs::git::{
-    self, commit_sha, git_failure_error, git_timeout_error, timeout_recovery_error,
+    self, commit_sha, git_failure_error, git_timeout_error, rebase_in_progress,
+    timeout_recovery_error,
 };
-use crate::executor::automation::vcs::handoff::{HandoffContext, rebase_in_progress};
 
 /// How many times one step may carry its certified recovery onto a base that
 /// advanced past it. Every chase either rebases cleanly, which costs seconds,

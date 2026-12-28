@@ -33,7 +33,9 @@ fn complete_auto_fix(fx: &Fixture, host: &DeliveryHost) -> Res<Value> {
 
 fn assert_no_auto_fix(host: &DeliveryHost) {
     assert!(
-        pr_auto_fix_attempts(&host.history(TASK_ID), "42").is_empty(),
+        pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+            .unwrap()
+            .is_empty(),
         "a transient cancellation spends no auto-fix attempt: {:?}",
         host.history(TASK_ID)
     );
@@ -137,7 +139,12 @@ fn mixed_failure_and_cancelled_job_is_not_transient() {
                 "{error}"
             );
             assert!(fx.forge_lines("retry-sends").is_empty());
-            assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
+            assert_eq!(
+                pr_auto_fix_attempts(&host.history(TASK_ID), "42")
+                    .unwrap()
+                    .len(),
+                1
+            );
         },
     );
 }

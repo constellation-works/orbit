@@ -9,16 +9,16 @@ import tempfile
 
 import dependency_guard_fixture
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 SCRIPTS = Path(__file__).resolve().parent
-ROOT = SCRIPTS.parents[1]
 
 
 def main() -> int:
     """Build the clean fixture tree once and run check-dependency-direction.sh against it."""
-    scratch = ROOT / ".orbit/tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="dependency-guard-fixture-", dir=scratch) as tmp:
+    with tempfile.TemporaryDirectory(prefix="dependency-guard-fixture-", dir=SCRATCH_ROOT) as tmp:
         guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(
             Path(tmp),
             guard_source=SCRIPTS / "check-dependency-direction.sh",

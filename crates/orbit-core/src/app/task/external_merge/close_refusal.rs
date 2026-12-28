@@ -212,6 +212,7 @@ fn ended_handoff(
     };
     let owed = owed_criteria(&history);
     let hold = candidate::handed_off_criteria_hold(&history, task, handoff);
+    let unmeasured = measurement_hold(rt, &task.id, &history, hold.is_some());
     // The delivery decides first: accepting a shortfall completes the task,
     // which only a merge proven to be the accepted work may do.
     let next = match (merge, hold) {
@@ -226,6 +227,11 @@ fn ended_handoff(
              task reconcile-review inspect {}` before closing the task{owed}",
             task.id
         ),
+        // As in settlement, an owed measurement precedes the unmet report:
+        // no shortfall can be accepted while completion still refuses.
+        (Ok(Some(_)), _) if unmeasured.is_some() => {
+            format!("{}{owed}", unmeasured.unwrap_or_default())
+        }
         (Ok(Some(_)), Some(hold)) => format!("The task is {hold}{owed}"),
         (Ok(Some(_)), None) => format!(
             "Run `orbit task settle-merged {}` on this owner: it checks that merge and completes \
@@ -244,6 +250,71 @@ fn ended_handoff(
         ),
     };
     format!("{delivered}. {landing}. {next}")
+}
+
+/// Why `task_id` cannot complete yet for lack of a post-deploy measurement,
+/// or `None` when none is owed. The operator can record the result while the
+/// `handed_off` claim stays open, then settle or follow up on any remaining
+/// shortfall.
+fn measurement_hold(
+    rt: &Stored,
+    task_id: &str,
+    history: &[TaskHistoryEntry],
+    has_criteria_hold: bool,
+) -> Option<String> {
+    let outstanding = match task::outstanding_owed_criteria(rt, task_id, None) {
+        Ok(outstanding) => outstanding,
+        Err(error) => {
+            return Some(format!(
+                "The task is held because its owed measurements cannot be read: {error}"
+            ));
+        }
+    };
+    if outstanding.is_empty() {
+        return None;
+    }
+    let noun = if outstanding.len() == 1 {
+        "criterion"
+    } else {
+        "criteria"
+    };
+    let list =
+        |item: fn(&usize) -> String| outstanding.iter().map(item).collect::<Vec<_>>().join(", ");
+    Some(format!(
+        "The task is held: a post-deploy measurement is still needed for {noun} {}. Measure on \
+         the deployed build, and record each result on this owner as a task comment whose first \
+         line is {}, with the evidence below it. {}",
+        list(ToString::to_string),
+        list(|criterion| format!("`post-deploy: met {criterion}`")),
+        after_measurement(task_id, history, has_criteria_hold),
+    ))
+}
+
+/// What completes or resolves the task once its measurements are recorded.
+fn after_measurement(
+    task_id: &str,
+    history: &[TaskHistoryEntry],
+    has_criteria_hold: bool,
+) -> String {
+    if !has_criteria_hold {
+        return format!(
+            "Then run `orbit task settle-merged {task_id}` on this owner to complete the task"
+        );
+    }
+    match UnmetCriteriaReport::current_unmet(history) {
+        Ok(None) => format!(
+            "Then run `orbit task settle-merged {task_id}` on this owner to complete the task"
+        ),
+        Ok(Some(_)) => "After that, the shortfall named here still holds settlement: close the \
+                        task again for the recovery command to accept it, or recover the claim \
+                        with `--status blocked` or `--status backlog` to follow it up"
+            .to_string(),
+        Err(reason) => format!(
+            "After that, a report of unmet criteria that cannot be read ({reason}) still holds \
+             settlement: close the task again for the recovery command to accept it, or recover \
+             the claim with `--status blocked` to diagnose it"
+        ),
+    }
 }
 
 /// The proof each unmet or partial criterion still lacks, as the implementer

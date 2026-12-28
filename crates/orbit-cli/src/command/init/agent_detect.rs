@@ -7,9 +7,7 @@
 //! host.
 
 use orbit_common::Env;
-use orbit_common::fs::path::is_executable_file;
-use std::env;
-use std::path::PathBuf;
+use orbit_common::fs::path::find_in_path;
 
 /// Snapshot of which agent CLIs are available. Orbit executes agent activities
 /// through the CLI agent path only [ORB-10801], so a detected provider CLI is
@@ -36,32 +34,22 @@ pub struct DetectedAgents {
     pub ollama_cli: bool,
 }
 
-/// Returns true when an executable named `name` is found on `PATH`. Walks the
-/// process `PATH` manually (no extra crate dep).
+/// Returns true when an executable named `name` is found on `PATH`.
 fn binary_on_path(name: &str, env: &Env) -> bool {
-    let Some(path_var) = env.path() else {
+    let Some(path) = env.path() else {
         return false;
     };
-    for dir in env::split_paths(path_var) {
-        if dir.as_os_str().is_empty() {
-            continue;
-        }
-        let candidate: PathBuf = dir.join(name);
-        if is_executable_file(&candidate) {
-            return true;
-        }
-        // On Windows the binary may have an extension. Orbit only ships on
-        // Unix today, but this keeps the detector honest if that changes.
-        #[cfg(windows)]
-        for ext in ["exe", "cmd", "bat"] {
-            let mut with_ext = candidate.clone();
-            with_ext.set_extension(ext);
-            if is_executable_file(&with_ext) {
-                return true;
-            }
-        }
+    let found = |program: &str| find_in_path(program, path).is_some();
+    // On Windows the binary may have an extension. Orbit only ships on
+    // Unix today, but this keeps the detector honest if that changes.
+    #[cfg(windows)]
+    if ["exe", "cmd", "bat"]
+        .iter()
+        .any(|ext| found(&format!("{name}.{ext}")))
+    {
+        return true;
     }
-    false
+    found(name)
 }
 
 /// Probe the host `PATH` and return a [`DetectedAgents`] snapshot.

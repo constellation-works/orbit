@@ -8,8 +8,7 @@ Commands:
   open     Enrol a browser to write on this host's dashboard
 
 Options:
-  -h, --help
-          Print help (see a summary with '-h')
+  -h, --help  Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

@@ -30,7 +30,7 @@ To start a window:
 | **Window length** | Whole hours from 1 to 24 (`--for`). The default is `1h`. |
 | **Parallel tasks** | The maximum number of tasks at once. Blank uses the drain job's default (5 in the shipped job); the forecast may admit fewer. |
 | **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On grants completion authority (`--complete`): each change the window ships may land, and its task moves to `done` unless a completion hold keeps it in `review`. |
-| **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity (or `no-diff-expected`), and a clean task-pilot verification. Tasks tagged `no-pilot`, `no-drain`, or `no-auto-approve` are skipped. |
+| **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity (or `no-diff-expected`), and a clean task-pilot verification. Tasks tagged `no-pilot`, `no-drain`, or `no-auto-approve`, or with a tag listed in [`workflow.approval_hold_tags`](/reference/config/) (default `security` and `security-review`), are skipped. Approving a listed-tag task yourself releases it; the tag can stay. |
 | **Auto-fix PR blockers** | Off by default. On (`--auto-fix`) repairs failed required checks and merge conflicts on the window's own pull requests and on eligible earlier Orbit delivery pull requests no run is watching. It authorizes repair only: it does not merge (merging still needs **Mark shipped tasks done**) or approve anything. |
 | **Review before landing** | On adds before-landing review to this window only (`--review before-landing`). A window can add review, never remove it. See [Review layers](/concepts/tasks/#adding-review-to-one-run). |
 | **Stop** | Stops new admissions (`orbit run auto --stop`). Admitted workers keep running; this is not cancellation. |
@@ -136,10 +136,38 @@ failures or **Doctor** to work through checks for the selected workspace.
 In **Incidents**, choose a time window in the header. It offers `1h`, `6h`,
 `24h`, and `7d`, plus the currently selected shared window when that is
 `30d` or **all**. The `6h` option applies only to Incidents; the other
-windows also set the dashboard's shared time scope. The class tiles filter
-the list to **Unexpected failures**, **Expected refusals**,
-**Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. Each
-tile shows incident, event, and affected-run counts for that class and window.
+windows also set the dashboard's shared time scope. Each class tile shows the
+incident, event, and affected-run counts for that class in the window. Select a
+tile to filter the list to **Unexpected failures**, **Expected refusals**,
+**Policy denials**, **Lifecycle diagnostics**, or **Deferred, not failed**. The
+tile counts cover every class; a selection changes only the list and its
+heading.
+
+The counts come from a scan of the failed and denied audit events in the
+window, read newest first. The scan reads at most a fixed number of rows, and
+the counts cover only the rows it read. Events beyond that limit are not read,
+so a class can show no incidents while its older events lie past the scan.
+When the scan reaches the limit, a **Scan limit reached** note appears under
+the class tiles: older events in the window may be missing from the counts. To
+check them, narrow the window. A narrower window has fewer rows, and when its
+scan does not reach the limit, its counts cover every failed or denied event in
+it. A wider window has more rows for the same limit, so it is more likely to
+reach it.
+
+**Load older**, in the list footer, adds grouped incident rows, up to a page
+limit, when more match than the list shows. It does not read more events: the
+scan limit and the note stay the same.
+
+On a screen 760px or narrower, the window and the grouping choice sit behind
+one **Filters** button in the header, which names what is set, such as
+`Filters: 24h, by cause`; open it to change either. A tile shows only its
+short name (**failures**, **refusals**, **denials**, **diagnostics**, or
+**deferred**) and its loaded incident count, the count from the rows the scan
+read. A class with no incident in those rows has no tile, and the tiles section
+hides when no class has one and the scan note is not showing. So on a phone, a
+missing tile does not prove the class is clear while the note shows: narrow the
+window to check. The event and run counts of the selected class move to the
+list heading, after the signature count.
 
 The default **By cause** view groups signatures that share a structured cause;
 choose **By signature** to see a flat list. Use the search box to filter by
@@ -182,13 +210,25 @@ runs cover every task in flight. It shows `M runs in flight` from the run total
 the server reports for the query, and `in-flight runs truncated` when no total
 is reported. **All** and **Failed** show the number of runs listed instead.
 
-Click a run for its steps, events, and child runs. A failed, timed-out, or
-interrupted run opens on the step it stopped at and the error it recorded.
+Above 600px, click a run for its steps, events, and child runs. At 600px and
+below, each task (or standalone run) starts as a closed entry; tap it to open
+it in place for its task link (when present) and each run's job link, state,
+copyable run ID, age, duration, and **Cancel** button (for `pending` or
+`running` runs), then follow a run's job link for its steps, events, and child
+runs. On a phone, closed entries withhold **Cancel**, and failed entries keep **Resume** visible without opening; in a multi-run
+group, each failed run inside the opened entry also has its own **Resume**
+button.
+
+A run opens on its outcome: whether it succeeded, failed, is held or still
+runs, the step it stopped at or is at now, how long it ran, and the error it
+recorded. Click the step to open its error and logs. The steps come next, then
+the facts and the child runs. Long messages and lists show their beginning;
+**Full message** or **N more** opens the rest.
 
 | Action | Available for | Effect |
 |---|---|---|
 | **cancel** | `pending` or `running` | Cancels the run. |
-| **Resume** | `failed`, `interrupted`, or `timeout` | Restarts from the first step that did not succeed. Resuming a run authorized to mark tasks done requires an operator session. |
+| **Resume** | `failed`, `interrupted`, or `timeout` | Restarts from the first step that did not succeed. Resuming a run started with authority to mark tasks done, approve proposed tasks or fix pull requests, or with its own concurrency mode, requires an operator session. |
 | **Replay run** | Any run | Submits a new run of the same job. Requires an operator session. |
 
 A `409` from ship or another start means a conflicting run or workspace
@@ -217,15 +257,19 @@ Tasks with multiple in-flight runs are grouped.
   appears once as a plain row when none of its tasks has a group.
 - A task group's header names its task and shows the most severe state among
   its runs (failed, timeout, interrupted, running, then pending).
-- Its expanded child rows always show the job, run ID, age, and duration.
-- A child shows its state only when that differs from the header's, and lists
-  only the tasks the header does not name, leaving the cell blank when none
-  remain.
-- So a child whose state matches the header's, such as a running child of a
-  running group, has a blank State cell.
-- Its Task cell is blank only when the run names no task besides the group's
-  task: two running children that name only that task show neither cell, while
-  a running child that also names task B keeps a link to B.
+- Above 600px, an expanded group's child rows always show the job, run ID, age,
+  and duration, and omit cells that repeat the header:
+  - A child shows its state only when that differs from the header's, so a
+    child whose state matches the header's (such as a running child of a
+    running group) has a blank State cell.
+  - A child lists only the tasks the header does not name, leaving its Task
+    cell blank only when the run names no task besides the group's task: two
+    running children that name only that task show neither cell, while a
+    running child that also names task B keeps a link to B.
+- At 600px and below, every run inside an opened entry always shows its state
+  alongside its job link, copyable run ID, age, and duration, and lists only
+  the tasks the entry header does not name (omitting the line when none
+  remain).
 - A child of a group of repeated failures of one job keeps its task links,
   because that header names no task.
 

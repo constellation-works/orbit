@@ -217,7 +217,7 @@ plugin.
 
 | Field under permissions | Requests |
 |---|---|
-| fs.read, fs.write | Directory roots to read or write. |
+| fs.read, fs.write | Directory roots to read or write. A write root names one exact folder: a path containing `*` or `?`, directly or through a link, is refused. |
 | fs.write_files | Existing files to modify without access to their parent directory. |
 | network | `none`, `loopback` or `any`. |
 | env_pass | Environment variables to pass through. `ORBIT_*` names are reserved. |
@@ -225,6 +225,20 @@ plugin.
 
 The default sandbox uses the host's confinement. `backend.sandbox: none` needs
 an explicit `unsandboxed` grant.
+
+### Symbolic links in a listed folder
+
+A listed folder may be reached through a symbolic link that the operator made where
+the plugin cannot write. Every link on the way is judged, also one behind such a link,
+and these are refused before the backend starts:
+
+- in `fs.write`, any link below the workspace or the plugin's state;
+- in `fs.write` and `fs.read`, a link that lies in a folder the plugin may write (its
+  state or a listed write folder) and leads out of that folder or to nothing. For
+  `fs.write` the workspace counts as such a folder;
+- a path through more than 40 links, as a loop of links is.
+
+So list the folder by the path that really holds it.
 
 ### Single-file writes
 

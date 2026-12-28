@@ -71,6 +71,17 @@ pub struct ToolCommandCall<'a> {
     pub session_context: ToolSessionContext,
 }
 
+/// What a forwarded call reads, which decides whether the run's broker is told
+/// the workspace the call was opened in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForwardedSubject {
+    /// Whatever the opened workspace holds.
+    OpenedWorkspace,
+    /// The GitHub repository the input names, or none (the auth probe),
+    /// whichever workspace sends it.
+    NamedRepository,
+}
+
 /// Execute a tool by name and return its JSON value. CLI-callers use this
 /// path; the runtime tags the audit row with [`ToolEntryPoint::Cli`].
 pub fn execute_tool_command(
@@ -161,6 +172,34 @@ pub fn execute_tool_command_dispatch_with_session_context(
     )
 }
 
+/// A host-credentialed read a use case makes of a workspace it opened itself,
+/// naming that workspace's repository in `input`, or the auth probe ahead of
+/// such reads, which reads no repository. It is not a read the adapter opened
+/// in that workspace, so a sandboxed caller forwards it without the workspace
+/// and the run's broker reads the named repository.
+pub(crate) fn execute_named_repository_read(
+    rt: &Run,
+    name: &str,
+    input: Value,
+    session_context: ToolSessionContext,
+) -> Result<Value, OrbitError> {
+    let env = rt.base().environment().tool_dispatch_environment();
+    dispatch_tool_call(
+        rt,
+        env,
+        ToolCommandCall {
+            name,
+            input,
+            agent_override: None,
+            model_override: None,
+            entry_point: ToolEntryPoint::Cli,
+            session_context,
+        },
+        ForwardedSubject::NamedRepository,
+    )
+    .map(|outcome| outcome.value)
+}
+
 /// Execute a tool using the caller's captured process environment.
 ///
 /// Transport adapters that own the process environment pass their startup
@@ -172,6 +211,15 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     env: &Env,
     call: ToolCommandCall<'_>,
 ) -> Result<ToolDispatchOutcome, OrbitError> {
+    dispatch_tool_call(rt, env, call, ForwardedSubject::OpenedWorkspace)
+}
+
+fn dispatch_tool_call(
+    rt: &Run,
+    env: &Env,
+    call: ToolCommandCall<'_>,
+    subject: ForwardedSubject,
+) -> Result<ToolDispatchOutcome, OrbitError> {
     let ToolCommandCall {
         name,
         input,
@@ -180,6 +228,9 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         entry_point,
         mut session_context,
     } = call;
+    // Only a Unix caller has a broker to tell.
+    #[cfg(not(unix))]
+    let _ = subject;
     // The authorization decision and entry-point row describe one call.
     // CLI invocations have no transport-minted trace, so create it here
     // before either path receives the session (and preserve MCP's trace).
@@ -359,7 +410,8 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
     // claimed worker's owner calls (routed below), a call the owner makes
     // for a remote worker, and a read the adapter opened in another
     // workspace: the broker serves only the run's own workspace, and such a
-    // read stays under the policy this process applies to it.
+    // read stays under the policy this process applies to it. A read that
+    // needs the host's credentials is forwarded all the same.
     #[cfg(unix)]
     let other_workspace = env.orbit_plugin_broker().is_some() && serves_another_workspace(rt, env);
     #[cfg(unix)]
@@ -385,10 +437,11 @@ pub fn execute_tool_command_dispatch_with_session_context_and_env(
         // selector to this runtime. Send its logical identity so the
         // broker can reject a selector for another run, even when the
         // original spelling was a checkout path.
-        // A write the adapter opened in another workspace names it, so the
-        // broker refuses it rather than applying it to the run's own.
+        // Any forwarded call the adapter opened in another workspace names
+        // it, whatever its kind, so the broker refuses it rather than
+        // answering from, or applying it to, the run's own.
         let workspace = (input.get("workspace").and_then(Value::as_str).is_some()
-            || (ordinary_call && other_workspace))
+            || (other_workspace && subject == ForwardedSubject::OpenedWorkspace))
             .then(|| rt.base().workspace_id())
             .transpose()?;
         let result = forward_call_with_status(

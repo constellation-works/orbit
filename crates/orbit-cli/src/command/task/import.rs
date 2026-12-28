@@ -13,13 +13,10 @@ pub struct TaskImportArgs {
     /// Archive to import (tar.zst produced by `orbit task export`).
     #[arg(value_name = "ARCHIVE")]
     pub archive: PathBuf,
-    /// Target task-registry workspace id (default: the archive's source
-    /// workspace, registering it locally if unknown).
+    /// Registry workspace to import into (default: the archive's)
     #[arg(long = "task-workspace", value_name = "TASK_WORKSPACE")]
     pub task_workspace: Option<String>,
-    /// How to resolve an incoming task id that already exists locally
-    ///
-    /// Use owner-wins for a repeatable cross-host sync of task mirrors.
+    /// On an ID clash
     #[arg(long = "on-conflict", value_enum, default_value_t = ConflictArg::Renumber)]
     pub on_conflict: ConflictArg,
 }

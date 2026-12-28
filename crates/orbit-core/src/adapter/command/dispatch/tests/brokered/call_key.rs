@@ -306,13 +306,24 @@ fn plugin_call_record(serving: &Serving, fixture: &Fixture) -> (Value, Vec<Strin
             None => return (Value::Null, Vec::new()),
         }
     };
-    let stores = serving.runtime.stored().stores();
-    let steps = stores
+    let steps = plugin_call_steps(
+        serving,
+        call["execution_id"].as_str().expect("execution id"),
+    );
+    (call, steps)
+}
+
+/// The `plugin_call` steps of the call under `execution_id`, as `outcome: receipt`.
+fn plugin_call_steps(serving: &Serving, execution_id: &str) -> Vec<String> {
+    serving
+        .runtime
+        .stored()
+        .stores()
         .host_store()
         .read()
         .expect("read the host store")
         .audit_step()
-        .list(call["execution_id"].as_str().expect("execution id"))
+        .list(execution_id)
         .expect("list the call's steps")
         .into_iter()
         .filter(|step| step.kind == "plugin_call")
@@ -324,8 +335,36 @@ fn plugin_call_record(serving: &Serving, fixture: &Fixture) -> (Value, Vec<Strin
                 step.receipt.unwrap_or_default()
             )
         })
-        .collect();
-    (call, steps)
+        .collect()
+}
+
+/// Wait in-process until the host has recorded the call under [`KEY`] as
+/// prepared: claimed, with its `prepared` plugin step in the store, before its
+/// backend runs. Each poll asks the broker, so a broker that stops answering
+/// fails the poll at once. A call that settles without that step can never
+/// reach it, so it fails too. The wait is bounded by a deadline.
+fn await_prepared_call(serving: &Serving, fixture: &Fixture) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(call) = calls(&serving.call(state_read(&fixture.worktree, Some(KEY)))).pop() {
+            let execution_id = call["execution_id"].as_str().expect("execution id");
+            if plugin_call_steps(serving, execution_id)
+                .iter()
+                .any(|step| step == "prepared: ")
+            {
+                return;
+            }
+            assert_eq!(
+                call["state"], "pending",
+                "settled before its prepared step: {call}"
+            );
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no prepared step was recorded for the call within 30s"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// A plugin's call is one step of its reserved call, recorded before the
@@ -476,7 +515,7 @@ fn a_plugin_call_whose_backend_never_answered_stays_unsettled() {
         .write_all(&u32::try_from(body.len()).expect("len").to_be_bytes())
         .expect("send length");
     stream.write_all(body.as_bytes()).expect("send body");
-    std::thread::sleep(Duration::from_secs(2));
+    await_prepared_call(&serving, &fixture);
     drop(stream);
     let (call, steps) = plugin_call_record(&serving, &fixture);
     assert_eq!(call["state"], "unsettled", "hung up: {call}");

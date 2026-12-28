@@ -433,6 +433,19 @@ crate::scenario_table!(
     fresh_preparation_certificates_bind_all_observations_across_restart_scenario
 );
 
+/// Orbit cannot repair a SQLite file's permissions on macOS and refuses a
+/// database other users can read, so there the fixture is owner-only from the
+/// start. Elsewhere the open under test still does the repair.
+fn restrict_where_orbit_cannot(db: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(db, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = db;
+}
+
 /// Databases created by builds before `authority.db` moved under `orbit-store`
 /// (both pre-ledger `ensure_schema` files and v1 ledgered files) open cleanly
 /// through the new driver and verify their persisted certificates without
@@ -473,6 +486,7 @@ fn pre_change_authority_database_opens_and_verifies_certificates_scenario() {
             .unwrap()
             .execute_batch(include_str!("../fixtures/pre_change_authority_v0.sql"))
             .unwrap();
+        restrict_where_orbit_cannot(&db_path);
 
         let authority = RecoveryAuthority::open(global.path()).unwrap();
         let legacy = base_checkpoint(
@@ -542,6 +556,7 @@ fn pre_change_authority_database_opens_and_verifies_certificates_scenario() {
             .unwrap()
             .execute_batch(include_str!("../fixtures/pre_change_authority_v1.sql"))
             .unwrap();
+        restrict_where_orbit_cannot(&db_path);
 
         let authority = RecoveryAuthority::open(global.path()).unwrap();
         let ledgered_attempt = base_checkpoint(

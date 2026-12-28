@@ -1,8 +1,9 @@
 ---
 title: Standing Residents — Overview
+id: DS-79
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-23
 status: Accepted
 stage: shipped
 next: "—"
@@ -72,7 +73,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 | 1 | Where the wake trigger lives | a. Orbit's due check reads attention items. b. An external watch process calls `orbit resident control wake`. c. Condition-triggered routines | a |
 | 2 | How a shift opens and ends | a. A keeper opens it, with default rights, and the handoff goes to the next shift and the digest. b. Default rights only; the operator opens and reviews each shift. c. As today | a |
 | 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep | Adopted 2026-12-13 (delegated on [ORB-32066]) after 128 `ws_orbit` `resident.wake.would` records across eight shifts (Dec 6–13): 10-minute floor, 10-minute hold (`since + hold`), 60-minute heartbeat, 360-minute sweep |
-| 4 | Order | a. This feature before [resident consensus](../_archived/resident-consensus/1_overview.md) (since removed at 1.0.0 in [ORB-38938]). b. After. c. Side by side | a |
+| 4 | Order | a. This feature before [resident consensus](../_archived/resident-consensus/1_overview.md) (since removed in v0.62.0, [ORB-38938]). b. After. c. Side by side | a |
 
 ## Task References
 

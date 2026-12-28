@@ -229,7 +229,7 @@ fn worktree_inventory_accepts_trailing_newline_lock_reason() {
 fn worktree_inventory_preserves_newline_path_with_modern_git() {
     use orbit_common::fs::git::list_worktrees;
     use std::process::Command;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).unwrap();
     let repo = temp.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -316,7 +316,9 @@ fn legacy_worktree_porcelain_decoder_keeps_non_utf8_branch_identity() {
     );
 }
 
-#[cfg(unix)]
+// Git keeps a branch as a file of that name, and APFS refuses names that are not
+// UTF-8 (EILSEQ). The decoder cases above cover those bytes on macOS.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn worktree_inventory_preserves_non_utf8_branch_with_modern_git() {
     use orbit_common::fs::git::list_worktrees;

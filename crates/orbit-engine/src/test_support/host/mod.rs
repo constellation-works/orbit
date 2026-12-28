@@ -18,6 +18,7 @@ pub use execution::{
 };
 pub use orbit_common;
 pub use orbit_common::OrbitError;
+pub use orbit_common::process::Launch;
 pub use orbit_exec;
 pub use orbit_store;
 pub use orbit_tools;

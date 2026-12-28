@@ -13,9 +13,11 @@ Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
 `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
 `drain_breaker_open`.
 
-A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, or a recorded hold. A task assigned to a configured human crew emits no `pilot_warning` item at all; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
+A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, a tag listed in `workflow.approval_hold_tags` (default `security` and `security-review`), or a recorded hold. A task of a human crew emits no `pilot_warning`; `orbit task list --pilot-warnings` still lists it. Filter the held items out when looking for actionable warnings; other pilot warnings have `detail.held: false` and retain their normal severity and age escalation.
 
-For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds).
+A `blocked` or `pilot_hold` item carries `cause` where the records say what it waits for: `blocker_kind`, unfinished `dependencies`, `duplicate_of` or `decision_id`. An item with an open request carries `answers` as `{option_id, changes}`; `changes: false` means choosing it only records the answer. Neither is read from the words of a reason.
+
+For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `unknown` means the owner cannot be judged, not that it is alive or dead. `current_step_source` identifies a `step_row`, `audit`, or `none`; see [runtime kinds](attention-kinds.md#runtime-kinds). `detail.cause` `memory_pressure` means the run is alive but stalled on its own memory limit.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 
@@ -48,21 +50,24 @@ While its home workspace has a pending task commit, the cycle cannot verify its 
 
 MCP advertises `orbit.attention` in `tasks-read`, included by the default surface and every role: operator, manager, resident, agent and reader. A role selects the tool surface; it grants no operator capability and never widens a bound workspace.
 
-Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
+Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
 
 ```sh
 orbit attention --kind pilot_warning --status proposed --json
 orbit attention --all --severity high --json
+orbit attention --all --awaits operator --json
 orbit attention --host build-box --exclude-kind host_unhealthy --json
 orbit attention --since '<cursor.next from the previous read>' --json
 orbit tool run orbit.attention --input '{"kind":["pilot_hold","blocked"]}'
 ```
 
+Each item's `awaits` says who settles it: `operator` (only an operator or a person can), `agent` (an agent or Orbit does) or `held` (held on purpose). An item without it comes from an older host and counts as `operator`.
+
 ## Response envelope
 
 The envelope includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
 
-`degraded` means a source or host was unreadable or capped; empty is not all-clear. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
+`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
 
 ## Delta cursor
 
@@ -76,16 +81,11 @@ To wait without spending a model turn, mint a grant on a read and block in the s
 
 The grant lasts two hours, covers only the workspaces that read named, and gives agent-level reads (operator kinds stay `degraded`); a shell without one is refused with `capability_denied`, and so is a plain `orbit attention` that names `--workspace`, `--host` or `--all`: a selector is not a capability.
 
-Exit `0`: a nonempty attention delta is printed with the next cursor. It can
-contain new items or materially changed existing items, so it does not imply a
-new subject. Exit `3`: timeout with no change. Exit `4`: the `degraded` set
-changed. Exit `5`: the final read failed before the deadline, either every read
-failed or only the last one after earlier reads succeeded. No envelope is
-printed and the `wait` record carries the error, so exit `5` alone does not show
-that every poll failed.
+Exit `0`: a nonempty delta and next cursor; items can be new or materially changed. Exit `3`: timeout with no change. Exit `4`: the `degraded` set changed. Exit `5`: the final read failed; no envelope is printed and the `wait` record carries the error. Earlier reads may have succeeded, so exit `5` alone does not show that every poll failed.
 
-A timeout still lists `degraded`, and `wait.all_sources_readable` is false while
-any source is unreadable: not all-clear. Re-mint when the grant expires.
+No additional poll starts once the wait deadline passes. A read started before it can finish afterward, returning a delta (exit `0`), changed `degraded` set (exit `4`) or error (exit `5`). Its ordinary workspace read timeout is independent of the remaining wait budget. A change the last read does not see can appear on a later wait.
+
+A timeout still lists `degraded`; `wait.all_sources_readable` is false while any source is unreadable: not all-clear. Re-mint when the grant expires.
 
 ## Fixed values
 

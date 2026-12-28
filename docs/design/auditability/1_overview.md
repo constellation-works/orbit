@@ -2,9 +2,10 @@
 summary: "Auditability — Overview"
 type: design
 title: "Auditability — Overview"
+id: DS-02
 owner: codex
 created_date: 2026-04-25
-updated_date: 2026-11-14
+updated_date: 2026-12-23
 last_validated: 2026-11-25
 status: Draft
 stage: shipped

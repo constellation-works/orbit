@@ -5,18 +5,20 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
 
 SCRIPTS = Path(__file__).resolve().parent
 
 
 class PanicInventoryTests(unittest.TestCase):
     def setUp(self):
-        scratch = SCRIPTS.parents[1] / '.orbit/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix='panic-inventory-', dir=scratch)
+        temporary = tempfile.TemporaryDirectory(prefix='panic-inventory-', dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 

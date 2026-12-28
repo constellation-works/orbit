@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::registry_runtime::RegisteredRuntimeFactory;
+use crate::registry_runtime::{RegisteredRuntimeFactory, workspace_runtime_binding};
 
 /// Resolves federated scope against this machine's workspace registry.
 ///
@@ -202,6 +202,28 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             })
             .collect(),
         ))
+    }
+
+    fn workspace_of_task_partition(
+        &self,
+        partition_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        let registry = self.load_registry()?;
+        // A shared root partitions by the logical id itself.
+        if registry
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.id == partition_id)
+        {
+            return Ok(Some(partition_id.to_string()));
+        }
+        Ok(workspace_registry::local_workspaces(&registry)
+            .find(|(workspace, checkout)| {
+                // An unreadable checkout cannot be told apart from another one.
+                workspace_runtime_binding(workspace, checkout)
+                    .is_ok_and(|binding| binding.task_partition_id == partition_id)
+            })
+            .map(|(workspace, _)| workspace.id.clone()))
     }
 
     fn resolve_scope(

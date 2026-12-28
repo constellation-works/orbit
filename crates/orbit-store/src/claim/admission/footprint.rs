@@ -14,6 +14,21 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
         }
         Ok(())
     }
+
+    /// Like [`Self::refuse_unscoped_claim_write`], except a `handed_off` claim
+    /// is admitted and reported as `Ok(true)` (an unclaimed task is
+    /// `Ok(false)`). Any protecting claim in another phase keeps the ordinary
+    /// refusal [ORB-40870].
+    pub(crate) fn protecting_handed_off_claim_for_task(
+        &self,
+        task_id: &str,
+    ) -> Result<bool, OrbitError> {
+        match self.protecting_claim_for_task(task_id)? {
+            None => Ok(false),
+            Some(claim) if claim.phase == ExecutionClaimPhase::HandedOff => Ok(true),
+            Some(claim) => Err(OrbitError::InvalidInput(active_claim_reason(&claim))),
+        }
+    }
 }
 
 impl TaskCoordination {

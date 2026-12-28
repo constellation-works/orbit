@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/ci-p90.py"
@@ -26,9 +28,7 @@ def job(name, ended, started=0):
 
 class CiP90ReplayTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="ci-p90-")
+        temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="ci-p90-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
 

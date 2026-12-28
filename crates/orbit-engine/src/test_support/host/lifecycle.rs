@@ -138,14 +138,6 @@ macro_rules! __orbit_test_host_lifecycle {
                 Ok(None)
             }
 
-            fn write_run_state(
-                &self,
-                _run_id: &str,
-                _state: &fixture::orbit_types::workflow::PipelineState,
-            ) -> Result<(), fixture::OrbitError> {
-                Err(fixture::unsupported_runtime_capability("write_run_state"))
-            }
-
             fn get_task(
                 &self,
                 _task_id: &str,
@@ -268,16 +260,6 @@ macro_rules! __orbit_test_host_lifecycle {
                     None,
                     None,
                 )
-            }
-
-            fn start_task(
-                &self,
-                task_id: &str,
-                note: Option<String>,
-                comment: Option<String>,
-            ) -> Result<fixture::orbit_types::task::Task, fixture::OrbitError> {
-                let _ = (task_id, note, comment);
-                Err(fixture::unsupported_runtime_capability("start_task"))
             }
 
             fn admit_task_for_workflow(

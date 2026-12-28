@@ -3,7 +3,8 @@
 Normal delivery is `proposed → backlog → in-progress → review → done`.
 Moving to `in-progress` requires a plan from every status except `backlog`;
 starting `proposed`, `someday`, or `blocked` work also needs authorization.
-`done` is reachable only from `review` and needs completion evidence.
+Completion evidence applies to an ordinary move to `done`, which is reachable
+only from `review`; approving a `review` task completes it without that check.
 
 The
 lifecycle table does not reopen `done` or `archived`; file a regression as a

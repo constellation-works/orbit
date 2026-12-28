@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_types::task::{APPROVAL_HOLD_TAGS_KEY, DEFAULT_APPROVAL_HOLD_TAGS, normalize_task_tags};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::primitive::{resolve_bounded_range, resolve_name_list};
@@ -20,6 +21,26 @@ const NOTICE_AFTER_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// Default `resident.shift_start`: 07:00 local time.
 pub(in crate::registry::settings) const DEFAULT_RESIDENT_SHIFT_START: &str = "07:00";
+
+/// `workflow.approval_hold_tags`: unset is Orbit's default list and `[]` holds
+/// no tag. Each entry takes the persisted task-tag form, so a leading hyphen is
+/// a valid tag and matching ignores case and surrounding whitespace.
+pub(in crate::registry::settings) fn resolve_approval_hold_tags(
+    raw: Option<Vec<String>>,
+) -> Result<Vec<String>, OrbitError> {
+    let Some(raw) = raw else {
+        return Ok(DEFAULT_APPROVAL_HOLD_TAGS
+            .iter()
+            .map(|tag| (*tag).to_string())
+            .collect());
+    };
+    if raw.iter().any(|tag| tag.trim().is_empty()) {
+        return Err(OrbitError::InvalidInput(format!(
+            "{APPROVAL_HOLD_TAGS_KEY} must not contain an empty entry"
+        )));
+    }
+    Ok(normalize_task_tags(raw))
+}
 
 /// Tag matching is exact, including case: unlike static forge names, keep
 /// differently cased entries so neither configured tag is lost.

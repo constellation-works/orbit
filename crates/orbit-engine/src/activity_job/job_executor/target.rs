@@ -4,6 +4,7 @@ use super::reviewer::ReviewerInvocation;
 use super::*;
 use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::check_named_base_ci_tests;
 
 /// Run-input keys the executor owns and hands every nested target of the
 /// step they belong to unchanged: a final-recovery `resume`'s context and a
@@ -535,13 +536,7 @@ fn implementer_contract_refusal(output: &Value) -> Option<(&'static str, String)
         ));
     }
     if let Err(defect) = orbit_types::workflow::UnmetCriterion::from_output(output) {
-        return Some((
-            orbit_types::workflow::UNMET_CRITERIA_FIELD,
-            format!(
-                "{marker}: {defect}. Return `unmet_criteria` as `[{{\"criterion\": N, \
-                 \"status\": \"unmet\"|\"partial\", \"reason\": ...}}]`."
-            ),
-        ));
+        return Some(unmet_criteria_refusal(&defect));
     }
     if let Err(defect) = orbit_types::workflow::OwedCriterion::from_output(output) {
         return Some((
@@ -553,6 +548,32 @@ fn implementer_contract_refusal(output: &Value) -> Option<(&'static str, String)
         ));
     }
     None
+}
+
+fn unmet_criteria_refusal(defect: &str) -> (&'static str, String) {
+    let marker = orbit_types::workflow::CONTRACT_REFUSAL_MARKER;
+    (
+        orbit_types::workflow::UNMET_CRITERIA_FIELD,
+        format!(
+            "{marker}: {defect}. Return `unmet_criteria` as `[{{\"criterion\": N, \
+             \"status\": \"unmet\"|\"partial\", \"reason\": ...}}]`."
+        ),
+    )
+}
+
+/// The refusal of a base CI test the task's acceptance criteria do not name,
+/// which a correction can fix like a shape defect. An unreadable task asks for
+/// no correction: recording the list reports that failure.
+fn base_ci_test_refusal(
+    ctx: &ExecCtx<'_>,
+    input: &Value,
+    output: &Value,
+) -> Option<(&'static str, String)> {
+    let unmet = orbit_types::workflow::UnmetCriterion::from_output(output).ok()?;
+    check_named_base_ci_tests(ctx.host, input, &unmet)
+        .ok()?
+        .err()
+        .map(|defect| unmet_criteria_refusal(&defect))
 }
 
 /// Ask an agent-loop implementer once to correct a successful response that
@@ -581,7 +602,8 @@ fn correct_implementer_contract(
     {
         return None;
     }
-    let (field, refusal) = implementer_contract_refusal(&first.output)?;
+    let (field, refusal) = implementer_contract_refusal(&first.output)
+        .or_else(|| base_ci_test_refusal(ctx, input, &first.output))?;
     emit_job_event_lossy(
         &ctx.audit,
         ctx.task_id(),

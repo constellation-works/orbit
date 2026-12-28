@@ -1604,7 +1604,7 @@ fn verified_no_diff_promotion_refuses_untracked_bytecode() {
 /// form: `ls-files` omits it (or matches a distinct tracked path) while the
 /// ordinary change still commits. Delivery must refuse the whole candidate
 /// before touching the index or HEAD, then deliver once the names are gone.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn commit_and_no_diff_preserve_non_utf8_and_replacement_colliding_paths() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -1747,6 +1747,7 @@ commit_contracts!(commit_evidence_contracts_4:
     commit_verifier_derives_already_landed_requirements_from_the_workspace,
     commit_delivers_untracked_files_with_cache_shaped_paths,
     verified_no_diff_promotion_refuses_untracked_bytecode,
-    #[cfg(unix)]
+    // Needs file names that are not UTF-8, which APFS refuses (EILSEQ).
+    #[cfg(all(unix, not(target_os = "macos")))]
     commit_and_no_diff_preserve_non_utf8_and_replacement_colliding_paths,
 );

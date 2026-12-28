@@ -116,6 +116,8 @@ fn squash_of_motivating_pr_composes_one_standard_message() {
         "fix: Footprint-held requeue drops the [ORB-24993] (#9663)\n\n\
          {title}\n\n\
          A footprint-held resumed published delivery keeps its preserved publication.\n\n\
+         The text above predates automatic repair of this change: the repair of failed step \
+         `complete_pr` changed `b.txt`.\n\n\
          Orbit-Task: ORB-24993\n\
          Fixes: 6025f86d1a2b (\"Hold resumed review repairs when their deferred footprint \
          stays busy (#9660)\")\n\
@@ -147,6 +149,81 @@ fn squash_of_motivating_pr_composes_one_standard_message() {
         "git reads all nine trailers from the one final block: {parsed}"
     );
     assert!(!rendered.contains("@orbit.local"), "{rendered}");
+}
+
+/// Each repair commit that changed files is named after the implementer's
+/// paragraph; one that changed nothing, or another task's, adds no text.
+#[test]
+fn squash_names_the_files_each_repair_changed() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::squash_names_the_files_each_repair_changed"
+    )) {
+        return;
+    }
+    let mut task = task_with_file("ORB-9", "Add the guard", "a.txt", "codex");
+    task.execution_summary = "The guard refuses stale heads.".to_string();
+    let temp = initialized_git_repo();
+    let repo = temp.path();
+    let base = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+    let repair = |id: &str, step: &str| {
+        format!(
+            "chore: repair [{id}]\n\nOrbit-Task: {id}\nOrbit-Recovery-Run: jrun-1\n\
+             Orbit-Recovery-Step: {step}\nOrbit-Recovery-Activity: step_failure_recovery"
+        )
+    };
+    let body = || {
+        let head = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+        let message = orbit_engine::compose_squash_merge_message(
+            &orbit_common::Env::capture(),
+            repo,
+            std::slice::from_ref(&task),
+            &orbit_engine::PrConfig::default(),
+            Some(&base),
+            &head,
+            12,
+        );
+        validate(&format!("{}\n\n{}", message.title, message.body)).expect("standard message");
+        let (prose, _) = message.body.split_once("\n\nOrbit-Task: ORB-9\n").unwrap();
+        prose.to_string()
+    };
+    let email = "recovery@orbit.invalid";
+
+    commit_as(
+        repo,
+        "orbit",
+        email,
+        "feat: guard [ORB-9]\n\nOrbit-Task: ORB-9",
+        "a.txt",
+    );
+    let no_edit = repair("ORB-9", "validate");
+    git_output(repo, &["commit", "-q", "--allow-empty", "-m", &no_edit]).unwrap();
+    commit_as(
+        repo,
+        "orbit",
+        email,
+        &repair("ORB-8", "validate"),
+        "other.txt",
+    );
+    assert_eq!(body(), "The guard refuses stale heads.");
+
+    commit_as(repo, "orbit", email, &repair("ORB-9", "validate"), "b.txt");
+    let one = "The guard refuses stale heads.\n\n\
+               The text above predates automatic repair of this change: the repair of failed \
+               step `validate` changed `b.txt`";
+    assert_eq!(body(), format!("{one}."));
+
+    commit_as(
+        repo,
+        "orbit",
+        email,
+        &repair("ORB-9", "complete_pr"),
+        "@scope.txt",
+    );
+    assert_eq!(
+        body(),
+        format!("{one}; the repair of failed step `complete_pr` changed `@scope.txt`.")
+    );
 }
 
 /// [ORB-25009] Task, finalize and single-task batch commits, reviewer repairs and a

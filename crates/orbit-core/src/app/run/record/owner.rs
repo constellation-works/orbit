@@ -526,7 +526,7 @@ fn owner_process_group_id(pid: u32) -> Option<libc::pid_t> {
 }
 
 #[cfg(unix)]
-fn process_group_is_alive(pgid: libc::pid_t) -> bool {
+pub(super) fn process_group_is_alive(pgid: libc::pid_t) -> bool {
     !matches!(probe_process_group_liveness(pgid), KernelLiveness::Exited)
 }
 
@@ -736,6 +736,13 @@ pub(crate) fn run_owner_liveness(run: &JobRun) -> RunOwnerLiveness {
 #[cfg(not(unix))]
 pub(crate) fn run_owner_liveness(_run: &JobRun) -> RunOwnerLiveness {
     RunOwnerLiveness::Unknown
+}
+
+/// `run` has a recorded finish time and its worker is conclusively stopped, so
+/// another run may act on its work. `Unknown` liveness is not stopped. Callers
+/// add their own run-state, job and task checks.
+pub(crate) fn run_finished_and_owner_stopped(run: &JobRun) -> bool {
+    run.finished_at.is_some() && run_owner_liveness(run) == RunOwnerLiveness::Stopped
 }
 
 /// Builds the diagnostic message recorded in the failure step when a stale

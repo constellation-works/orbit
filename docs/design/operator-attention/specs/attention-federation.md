@@ -36,18 +36,23 @@ is authoritative for, from its catalog role for each workspace
 
 | Checkout role on the answering host | Kinds derived |
 |---|---|
-| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`, `drain_breaker_open`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
+| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`, `drain_breaker_open`, its own `run_failed` / `run_stuck`, `run_stuck` for a claimed run another machine reports stalled on memory, its own `host_unhealthy` |
 | **Replica** | its own `run_failed` / `run_stuck`, its own `host_unhealthy`, and `routine_tripped` for the routines its workspace defines |
 
 Task, decision, review, claim, notice, resident, standing-drain and friction records on a replica are not authoritative, so a
 replica never reports them, and no caller substitutes a replica's copy for an unreachable
-owner. `routine_tripped` reads host-local scheduler state (`routine_breakers`), so every checkout reports it for the routines its workspace defines. This matches the rule that Orbit does not fail over to a cached or substitute route
+owner. A direct read of a replica says it cannot inspect claims (`claim_stale`,
+`source_unavailable`); on the aggregator's candidate read it says nothing about them, because the
+owner is asked and an owner that does not answer is a gap of its own. `routine_tripped` reads host-local scheduler state (`routine_breakers`), so every checkout reports it for the routines its workspace defines. This matches the rule that Orbit does not fail over to a cached or substitute route
 ([federated-mcp 2_design.md §6](../../federated-mcp/2_design.md)). Runs are authoritative on the
 host that executes them, so a follower reports its own leaf runs; when that run fails and
 settles to the owner, the owner's `blocked` item carries the task-level consequence.
 
-By construction no two hosts report the same condition, so merging needs no de-duplication
-beyond the folding rule inside one host.
+One condition is reported by two hosts: a claimed run stalled on its memory limit, by the
+follower running it and by the owner from the follower's report. A read of the owner alone must
+show it, because a selector naming the owner's machine never reads the follower. Both items
+carry the executing machine and the same `refs`, so they have the same id and merging keeps
+one. No other condition is reported twice.
 
 ## Three scopes
 
@@ -58,11 +63,16 @@ beyond the folding rule inside one host.
    registry order, so the merge equals reading each workspace alone. A workspace whose
    derivation fails or exceeds the 12-second per-workspace read deadline contributes `degraded`
    entries (`source_unavailable` or `source_timeout`) and does not fail or withhold the other
-   workspaces. In `candidate_read` mode, a selector that became stale since discovery degrades
+   workspaces. A workspace past its deadline keeps the items of the sources that had answered,
+   and each kind with no answer yet is `source_timeout`; the sources are read in turn, so that
+   includes the ones queued behind the slow one. A workspace where no selected source answered
+   is not echoed in `filters.workspace`. In `candidate_read` mode, a selector that became stale since discovery degrades
    the same way instead of rejecting sibling workspaces in its batch. Per workspace,
    at most 200 items are kept, highest severity
    first, with `degraded` code `item_cap` when it cuts. The public response limit is applied
-   once, after this merge, not once per workspace.
+   once, after this merge, not once per workspace. A host also applies this cap before the
+   aggregator filters by `awaits`, so with more than 200 items in one workspace an operator item
+   of low severity can be cut; the `item_cap` entry says so.
 3. **All hosts.** The caller-side aggregator described next.
 
 An unbound destination may borrow any active local checkout to open the attention
@@ -129,7 +139,9 @@ The hop is a `tools/call` of `orbit.attention` with these arguments:
 ```
 
 The caller's item filters are included: `kind`, `exclude_kind`, `severity`, `status`, `tag`,
-`task`, `crew`, `orchestrator` and `older_than`. `since` and `limit` are omitted. When the
+`task`, `crew`, `orchestrator` and `older_than`. `since` and `limit` are omitted, and so is
+`awaits`: the aggregator applies it to the merged items, so no destination that predates it is
+sent it, and that destination's items count as `operator`. When the
 outer call named workspaces, `workspace` replaces `all` and `candidate_read` stays `true`.
 
 `candidate_read` is a reserved input, not a filter. The CLI has no flag for it, and the

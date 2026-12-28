@@ -246,6 +246,104 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
     );
 }
 
+#[test]
+fn fleet_drains_names_each_held_provider_account_once() {
+    isolated(
+        "aggregate_pages::fleet_drains_names_each_held_provider_account_once",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let global = tmp.path().join("global");
+            std::fs::create_dir_all(&global).unwrap();
+            let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
+            write_registry(&global, &[("alpha", &alpha_repo)]);
+            let alpha = orbit_core::composition::from_roots(&global, &alpha_orbit).unwrap();
+            let now = Utc::now();
+            let limit = |provider: &str, account: Option<&str>, window: &str| {
+                orbit_types::telemetry::ProviderLimitObservation {
+                    provider: provider.into(),
+                    account: account.map(str::to_string),
+                    model: None,
+                    window: Some(window.into()),
+                    exhausted: true,
+                    source: orbit_types::telemetry::ProviderLimitSource::Event,
+                    resets_at: Some(now + chrono::Duration::hours(2)),
+                    used_percent: Some(100.0),
+                    window_minutes: Some(if window == "seven_day" { 10080 } else { 300 }),
+                    gating: true,
+                    partial: false,
+                    observed_at: now,
+                    run_id: None,
+                    crew: None,
+                    detail: String::new(),
+                }
+            };
+            orbit_core::runtime::record_provider_limit(
+                alpha.stored(),
+                &limit("antigravity", None, "five_hour"),
+            )
+            .unwrap();
+            orbit_core::runtime::record_provider_limit(
+                alpha.stored(),
+                &limit("antigravity", None, "seven_day"),
+            )
+            .unwrap();
+            orbit_core::runtime::record_provider_limit(
+                alpha.stored(),
+                &limit("codex", None, "five_hour"),
+            )
+            .unwrap();
+            orbit_core::runtime::record_provider_limit(
+                alpha.stored(),
+                &limit("codex", Some("sol"), "five_hour"),
+            )
+            .unwrap();
+            let server = spawn_server(
+                tmp.path(),
+                false,
+                false,
+                false,
+                &tmp.path().join("process.log"),
+                None,
+                &[],
+            );
+            let payload = json_ok(server.get("/api/fleet/drains"));
+            let row = payload["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["workspace_id"] == "alpha")
+                .unwrap();
+            let holds: Vec<&str> = row["holds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap())
+                .collect();
+            let mut seen = std::collections::HashSet::new();
+            assert!(
+                holds.iter().all(|hold| seen.insert(*hold)),
+                "duplicate hold labels in fleet drains row: {holds:?}"
+            );
+            assert_eq!(
+                holds
+                    .iter()
+                    .filter(|hold| **hold == "antigravity usage limit")
+                    .count(),
+                1,
+                "repeated account windows must collapse to one label: {holds:?}"
+            );
+            assert!(
+                holds.contains(&"codex usage limit"),
+                "other held default provider must remain named: {holds:?}"
+            );
+            assert!(
+                holds.contains(&"codex/sol usage limit"),
+                "distinct crew account on the same provider must remain named: {holds:?}"
+            );
+        },
+    );
+}
+
 /// Hosts needs the independent phase and pull facts from one read per host,
 /// with a failed workspace isolated from the other nine.
 #[test]

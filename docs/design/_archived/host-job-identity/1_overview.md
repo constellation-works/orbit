@@ -1,8 +1,9 @@
 ---
 title: Host Job Identity — Overview
+id: DS-85
 owner: daniel
 created_date: 2026-12-13
-updated_date: 2026-12-19
+updated_date: 2026-12-23
 status: Deprecated
 feature: host-job-identity
 doc_role: overview

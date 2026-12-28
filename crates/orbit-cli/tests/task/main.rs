@@ -32,6 +32,8 @@ mod claimed_operator_comment;
 mod codebase_cli;
 mod condition_auto_task_cli;
 mod config_show_task_reads;
+#[path = "../support/confined_answer.rs"]
+mod confined_answer;
 mod context_selector_external_root;
 mod context_selector_worktree;
 mod crew_effort_admission;

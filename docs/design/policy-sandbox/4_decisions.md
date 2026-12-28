@@ -286,7 +286,7 @@ Shipped Linux agent executors use the concrete `linux-bwrap` backend. Orbit reso
 ## Sandbox availability is a host precondition, not a runtime fallback
 
 **Recorded:** 2026-08-08 19:13:44.348233Z
-**Paths:** `crates/orbit-exec/src/linux_sandbox/`, `crates/orbit-engine/src/activity_job/cli_runner/spawn.rs`, `crates/orbit-core/assets/executors/**`, `docs/runbooks/**`
+**Paths:** `crates/orbit-exec/src/linux_sandbox/`, `crates/orbit-engine/src/sandbox_spawn.rs`, `crates/orbit-core/assets/executors/**`, `docs/runbooks/**`
 
 ### Context
 
@@ -323,7 +323,7 @@ Making a host capable of running the sandbox is an operator responsibility, and 
 
 **Recorded:** 2026-08-09 03:42:52.076176Z · [ORB-10602]
 **Status:** Superseded; the current rule-derived anchor-kind contract treats exact rules as file anchors and `<root>/**` rules as directory anchors.
-**Paths:** `crates/orbit-exec/src/linux_sandbox/`, `crates/orbit-engine/src/activity_job/cli_runner/spawn.rs`
+**Paths:** `crates/orbit-exec/src/linux_sandbox/`, `crates/orbit-engine/src/sandbox_spawn.rs`
 
 ### Context
 

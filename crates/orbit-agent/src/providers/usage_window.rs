@@ -49,9 +49,10 @@ pub fn provider_usage_windows(
     provider_usage_snapshot(provider, stdout, codex_home, now).observations
 }
 
-/// [`provider_usage_windows`] with whether the reading is complete. Only
-/// Antigravity's `/usage` command names every window of the account, so every
-/// other provider's reading is incomplete.
+/// [`provider_usage_windows`] with whether the reading is complete.
+/// Antigravity's `/usage` command and Claude's `unifiedWindows` events report
+/// the account's full set of windows when every reported entry parses cleanly;
+/// every other provider's reading is incomplete.
 #[must_use]
 pub fn provider_usage_snapshot(
     provider: Provider,
@@ -64,7 +65,13 @@ pub fn provider_usage_snapshot(
         complete: false,
     };
     match provider {
-        Provider::Claude => incomplete(claude_usage_windows(stdout, now)),
+        Provider::Claude => {
+            let (observations, complete) = claude_usage_windows(stdout, now);
+            ProviderUsageSnapshot {
+                observations,
+                complete,
+            }
+        }
         Provider::Codex => incomplete(
             codex_home.map_or_else(Vec::new, |home| codex_usage_windows(stdout, home, now)),
         ),

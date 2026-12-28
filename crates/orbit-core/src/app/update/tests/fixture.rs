@@ -13,7 +13,8 @@
 use chrono::NaiveDate;
 use orbit_common::OrbitError;
 use orbit_common::security::release::{
-    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
+    RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, RELEASE_VERSION_FILENAME,
+    TrustedReleaseKey,
 };
 use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
@@ -130,7 +131,8 @@ impl Fixture {
         std::fs::write(directory.join(&asset), archive).expect("write archive");
 
         let digest = orbit_common::security::release::sha256_hex(archive);
-        let manifest = format!("{digest}  {asset}\n");
+        let named = orbit_common::security::release::sha256_hex(format!("{version}\n").as_bytes());
+        let manifest = format!("{digest}  {asset}\n{named}  {RELEASE_VERSION_FILENAME}\n");
         std::fs::write(directory.join(RELEASE_CHECKSUMS_FILENAME), &manifest)
             .expect("write manifest");
         std::fs::write(

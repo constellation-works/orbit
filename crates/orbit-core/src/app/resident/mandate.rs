@@ -53,6 +53,7 @@ pub struct ResidentEffectiveAuthority {
 /// Whether `right` is retired: `config` and `auto_task` still parse, so a
 /// mandate and its grant history that list them load, but they grant nothing,
 /// because a resident raises those writes as `orbit` acts.
+// compat-until: 2027-01-18 (c679a8d607, ORB-38938)
 pub(crate) fn is_retired_right(right: ResidentRight) -> bool {
     matches!(right, ResidentRight::Config | ResidentRight::AutoTask)
 }

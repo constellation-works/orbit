@@ -477,6 +477,25 @@ fn an_old_host_bwrap_gets_the_bundled_one_and_its_failures_stop_before_sudo() {
     let error = prepare_with(&mut host, true).unwrap_err().to_string();
     assert!(error.contains("signature verification failed"), "{error}");
     assert!(host.calls.is_empty(), "{:?}", host.calls);
+
+    // An older bundled one is replaced, and still reporting another version
+    // afterwards is an error.
+    let current = format!("ready-bundled:{BUNDLED_BWRAP_VERSION}");
+    for (after, refreshed) in [(current.as_str(), true), ("ready-bundled:0.11.9", false)] {
+        let mut host = FixtureHost::new("ubuntu", "22.04", &["ready-bundled:0.11.0", after]);
+        let result = prepare_with(&mut host, true);
+        assert_eq!(host.calls[1..], BUNDLED_INSTALL);
+        match result {
+            Ok(reason) => assert!(
+                refreshed && reason.contains("refreshed from 0.11.0"),
+                "{reason}"
+            ),
+            Err(error) => assert!(
+                !refreshed && error.to_string().contains("Bubblewrap is 0.11.9"),
+                "{error}"
+            ),
+        }
+    }
 }
 
 // Fault injection: bytes that differ from the verified staging file once

@@ -3,15 +3,11 @@ Remove a registered host
 Usage: orbit host remove [OPTIONS] <HOST>
 
 Arguments:
-  <HOST>
-          Host name (case-insensitive) or machine_id
+  <HOST>  Host name (case-insensitive) or machine_id
 
 Options:
-      --force
-          Remove the entry even while a replica checkout or pull drain routes to it
-
-  -h, --help
-          Print help (see a summary with '-h')
+      --force  Remove the entry even while a replica checkout or pull drain routes to it
+  -h, --help   Print help
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>

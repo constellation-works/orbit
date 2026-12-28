@@ -14,17 +14,18 @@ pub use classification::{
     is_lock_busy_message,
 };
 pub use kinds::{
-    ArtifactOrigin, ArtifactOriginMode, BoundWorkspace, BoundWorkspaceRemedy, CandidateAbsorbed,
-    ClaimRefusalKind, ConflictedFile, DecisionRefusalCode, DependencyNotDelivered,
-    ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
-    PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode,
-    ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
+    ArtifactOrigin, ArtifactOriginMode, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy,
+    CandidateAbsorbed, ClaimRefusalKind, ConflictedFile, DecisionRefusalCode,
+    DependencyNotDelivered, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
+    FrictionNotLocal, GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode,
+    PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict,
+    RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
     UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
     WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 pub use kinds::{FileLockHolderInfo, FileLockTimeout, is_readonly_or_access_error};
 pub(crate) use kinds::{describe_shared_holders, write_access_error_message};
+pub use orbit_error::guidance as not_found_guidance;
 pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

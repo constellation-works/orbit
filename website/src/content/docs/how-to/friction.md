@@ -263,6 +263,12 @@ orbit friction stats --json
 - `by_family`: per agent family, its friction count, `tasks_done` and
   `frictions_per_10_tasks`
 - `by_tag`: the same rates split by tag within each family
+- `coverage`: what `by_family`, `by_tag` and `tasks_done` each cover. `population`
+  equals `counted` plus the `excluded` counts, given by reason, such as a report
+  with no model or no tag
+
+A report with several tags counts under each of them, so `by_tag` counts do not
+add up to a total. `coverage.by_tag` marks this with `groups_overlap: true`.
 
 A rate is frictions per 10 done tasks. Shared rates sum reports and
 completions over the same origin workspaces. Use `--month` for a calendar

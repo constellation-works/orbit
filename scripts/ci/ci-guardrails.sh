@@ -287,10 +287,16 @@ selected_self_tests=""
 if [[ "$static" == true ]]; then
   run_self_tests=false
 elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == changed) ]]; then
-  # Match ci-test-affected's delivery-base override and merge-base fallback.
+  # Compare from the fork point: the merge base of HEAD and the delivery base.
+  # Commits that landed on the base after the fork are not this change's inputs.
+  # An unresolvable base or no merge base leaves $base empty, which runs every
+  # self-test below.
   base=""
   if [[ -n "${CI_TEST_BASE:-}" ]]; then
-    base="$(git rev-parse --verify "${CI_TEST_BASE}^{commit}" 2>/dev/null || true)"
+    delivery_base="$(git rev-parse --verify "${CI_TEST_BASE}^{commit}" 2>/dev/null || true)"
+    if [[ -n "$delivery_base" ]]; then
+      base="$(git merge-base HEAD "$delivery_base" 2>/dev/null || true)"
+    fi
   else
     for branch in refs/remotes/origin/agent-main refs/heads/agent-main; do
       if git rev-parse --verify --quiet "$branch" >/dev/null; then
@@ -662,6 +668,19 @@ skipped() {
         # in --fast/full mode, outside the static lane.
         return 0
         ;;
+      test-pilot-fixtures.py | test-gitignore-bytecode.py)
+        # Offline and under a second. Run them on every handoff so a fixture
+        # that contradicts the pilot activity or a dropped .gitignore rule
+        # fails here, not only in CI.
+        return 1
+        ;;
+      test-*)
+        # The one static-lane line covers every other self-test. Do not print
+        # one SKIPPED line per suite. The QA inventory is not one of them.
+        if [[ "$name" != test-qa-full-sweep.py ]]; then
+          return 0
+        fi
+        ;;
     esac
   fi
   if [[ "$name" == test-ci-fast-guards.py && "$run_dashboard_fixture" == true && "$static" == false ]]; then
@@ -777,12 +796,19 @@ start_check_chain() {
 # pool and before the workspace tests start. Each suite is mostly one process,
 # so the lane leaves most of the host to that lowered work.
 guard_phase_started=$SECONDS
+# docs/standards/check.sh walks the whole checkout in the pool and fails when a
+# directory vanishes during the walk, so nothing in either lane may build scratch
+# in the checkout. TMPDIR may point there; both lanes get the shared root instead.
+if [[ "$checks" == false ]]; then
+  guard_tmpdir="$(python3 "$repo_root/scripts/ci/guard_scratch.py")"
+fi
 if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_started=$SECONDS
   (
     # Capture completion before the parent joins or replays buffered output.
     trap 'printf "%s\n" "$SECONDS" >"$guard_logs/exclusive.end"' EXIT
     slot_prefix=exclusive-
+    export TMPDIR="$guard_tmpdir"
     open_done_fifo
     run_exclusive_guard "$repo_root/scripts/build/test-build-budget.sh"
     run_exclusive_guard "$repo_root/scripts/ci/test-ci-await-jobs.py"
@@ -800,12 +826,38 @@ if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_lane_pid=$!
 fi
 
+# A promotion pull request into main (RELEASING.md step 10b) carries a release
+# tag's commit whose checks already passed on agent-main. Against main, the
+# source-style and removed-identifier guards would judge the whole release as
+# one new change, so they take that commit as their own base instead. Every
+# other pull request, hotfixes included, keeps CI_TEST_BASE. GitHub sets
+# GITHUB_BASE_REF only for pull requests, whose jobs check out the PR head with
+# full history and tags.
+diff_guard_base="${CI_TEST_BASE:-}"
+if [[ "$checks" == false && "${GITHUB_BASE_REF:-}" == main ]] &&
+  git merge-base --is-ancestor HEAD refs/remotes/origin/agent-main 2>/dev/null; then
+  release_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+  while IFS= read -r tag; do
+    if [[ "$tag" =~ $release_tag_pattern ]]; then
+      diff_guard_base="$(git rev-parse --verify 'HEAD^{commit}')"
+      echo "ci-guardrails: this pull request into main promotes $tag; check-source-style-diff.py and check-removed-code-identifiers.py use base $diff_guard_base (the promoted commit), not main"
+      break
+    fi
+  done < <(git tag --points-at HEAD)
+fi
+
 if [[ "$checks" == false ]]; then
 guard_pool_started=$SECONDS
 (
   # Save both the pool boundary and the end of its out-of-pool waiting guard.
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
+  export TMPDIR="$guard_tmpdir"
   open_done_fifo
+  # The pilot-fixture and .gitignore checks run below. Every other self-test
+  # stays in make ci-fast and full CI; one line says so, instead of one line each.
+  if [[ "$static" == true ]]; then
+    echo "ci-guardrails: other self-tests were not run; they run in make ci-fast and full CI"
+  fi
   # Beside the exclusive lane, each pool command starts at lowered priority.
   # About 6 s of CPU time across about 63 s of wall time, nearly all of it
   # fixed slow-child and hang delays. The helper's deadlines run on an
@@ -855,17 +907,18 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/architecture/check-dependency-direction.sh"
   run_guard "$repo_root/scripts/architecture/check-dependency-guard-fixture.py"
   run_guard "$repo_root/scripts/ci/check-self-test-registration.py"
+  run_guard "$repo_root/scripts/ci/check-self-test-scratch.py"
   run_guard "$repo_root/scripts/ci/ci-test-affected.py" --check-markdown-readers
   run_guard "$repo_root/scripts/architecture/check-architecture-ratchet.py"
   run_guard "$repo_root/scripts/rust-style/check-rust-module-order.py"
   run_guard "$repo_root/scripts/architecture/check-too-many-arguments.py"
   run_guard "$repo_root/scripts/rust-style/check-rust-source-order.py" --check-baseline
-  run_guard "$repo_root/scripts/rust-style/check-source-style-diff.py"
+  CI_TEST_BASE="$diff_guard_base" run_guard "$repo_root/scripts/rust-style/check-source-style-diff.py"
   run_guard "$repo_root/scripts/architecture/check-architecture-map.py"
   run_guard "$repo_root/scripts/ci/check-workflow-yaml.py"
   run_guard "$repo_root/scripts/test-guards/check-test-shell-waits.py"
   run_guard "$repo_root/scripts/docs/check-removed-dashboard-labels.py"
-  run_guard "$repo_root/scripts/docs/check-removed-code-identifiers.py"
+  CI_TEST_BASE="$diff_guard_base" run_guard "$repo_root/scripts/docs/check-removed-code-identifiers.py"
   run_guard "$repo_root/scripts/test-guards/check-test-child-runners.py"
   run_guard "$repo_root/scripts/codeql/check-codeql-production-paths.py"
   run_guard "$repo_root/scripts/codeql/check-codeql-extension-schema.py"
@@ -929,6 +982,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/release/test-check-npm-package.py"
   run_guard "$repo_root/scripts/dev/test-cross-revision-check.sh"
   run_guard "$repo_root/scripts/dev/test-cleanup-branches.sh"
+  run_guard "$repo_root/scripts/ci/test-check-self-test-scratch.py"
   run_guard "$repo_root/scripts/ci/test-check-nextest-partitions.py"
   run_guard "$repo_root/scripts/ci/test-ci-p90.py"
   run_guard "$repo_root/scripts/ci/test-security-review-trial.py"
@@ -936,6 +990,7 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/mcp/test-smoke-claude-mcp.py"
   run_guard "$repo_root/scripts/qa/test-wsl2-smoke.py"
   run_guard "$repo_root/scripts/ci/test-ci-repack-nextest.py"
+  run_guard "$repo_root/scripts/ci/test-ci-download-artifact.py"
   run_guard "$repo_root/scripts/build/test-cpu-utilisation.py"
   run_guard "$repo_root/scripts/build/test-gitignore-bytecode.py"
   run_guard "$repo_root/scripts/build/test-bench-build-budget.py"

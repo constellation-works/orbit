@@ -1,4 +1,3 @@
-#![allow(missing_docs, clippy::expect_used)]
 #![cfg(unix)]
 
 //! Operator opt-out regression through persisted resources and real dispatch.

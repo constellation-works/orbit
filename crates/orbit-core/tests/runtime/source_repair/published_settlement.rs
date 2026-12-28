@@ -14,12 +14,15 @@ use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, Final
 use orbit_core::runtime::Run;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
-use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskHistoryEntry};
+use orbit_types::task::{
+    CANDIDATE_DISCARDED_EVENT, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskHistoryEntry,
+};
 use orbit_types::workflow::POST_DEPLOY_OWED_EVENT;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::external_merge_fixture;
 use close_skip_evidence::{
     an_empty_policy_holds_settlement_on_every_reported_check,
     an_empty_policy_refuses_to_settle_past_an_unnamed_or_blank_check,
@@ -35,6 +38,8 @@ use completion_wait::{
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     a_quota_refused_operator_merge_is_unsent_and_retryable,
     an_unsent_operator_merge_can_be_retried,
+    operator_landing_fails_closed_on_unproven_mutation_history,
+    the_operator_can_merge_after_a_local_base_refresh,
     the_operator_can_merge_during_the_exact_owners_check_wait,
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
 };
@@ -261,6 +266,72 @@ fn final_recovery_publication_settles_through_both_entry_points() {
     }
 }
 
+fn local_base_refresh_without_publication_checkpoint_stays_unsettled() {
+    let f = requeued_publisher();
+    let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["pr_open"] = Value::Null;
+    orbit_core::app::run::write_run_state(f.runtime.stored(), &f.source.run_id, &state).unwrap();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            orbit_engine::TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                external_refs: vec![
+                    ExternalRef::try_new(
+                        GITHUB_PR_EXTERNAL_REF_SYSTEM.to_string(),
+                        "17".to_string(),
+                        None,
+                    )
+                    .unwrap(),
+                ],
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT,
+                    )
+                    .with_note(Some(
+                        json!({
+                            "run_id": f.source.run_id,
+                            "operation": "base_refresh_merge",
+                            "pr_number": "17",
+                        })
+                        .to_string(),
+                    )),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let observed_task = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(
+        observed_task.github_pr_number(),
+        Some("17"),
+        "the checkpoint test needs the recorded delivery PR: {:?}",
+        observed_task.external_refs
+    );
+    let runtime = runtime_with_merge(&f, Some(external_merge(&f)), None);
+    let reason = task::settle_externally_merged_task(&runtime, &f.task)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        reason.contains("completion mutation has no authenticated publication checkpoint"),
+        "{reason}"
+    );
+    assert!(
+        task::settle_externally_merged_tasks(&runtime)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        task::get_task(runtime.stored(), &f.task).unwrap().status,
+        TaskStatus::Review
+    );
+}
+
 fn assert_refused(runtime: &Run, id: &str, case: &str) {
     assert!(
         task::settle_externally_merged_task(runtime, id).is_err(),
@@ -329,7 +400,7 @@ fn requeued_publication_keeps_its_lifecycle_and_completion_guards() {
                     published_owner::save_run(&f, &successor);
                 }
             }
-            "live claim" => crate::external_merge_fixture::Fixture::insert_claim(
+            "live claim" => external_merge_fixture::Fixture::insert_claim(
                 &f.runtime, &f.task, "jrun-late-claim", "running",
             ),
             "owed evidence" => append_history(&f, POST_DEPLOY_OWED_EVENT, Some(json!({
@@ -530,7 +601,10 @@ crate::scenario_table!(
     reviewer_binding_is_required_for_external_settlement,
     settlement_refuses_a_task_in_another_workspace,
     final_recovery_publication_settles_through_both_entry_points,
+    local_base_refresh_without_publication_checkpoint_stays_unsettled,
     the_operator_can_merge_during_the_exact_owners_check_wait,
+    the_operator_can_merge_after_a_local_base_refresh,
+    operator_landing_fails_closed_on_unproven_mutation_history,
     a_lost_operator_merge_reply_reconciles_without_a_second_request,
     an_unsent_operator_merge_can_be_retried,
     a_quota_refused_operator_merge_is_unsent_and_retryable,

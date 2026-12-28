@@ -7,7 +7,8 @@ use std::path::Path;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{Recovery, RunLifecycle};
 use crate::executor::automation::input::required_input_string;
-use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::handoff::HandoffContext;
+use crate::executor::automation::vcs::commit::retry_lineage::ensure_retry_descends_from;
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {
@@ -112,7 +113,7 @@ pub(super) fn recovery_checkpoint_lookup<
                 .ok_or_else(|| {
                     OrbitError::Execution("recovered rebase has no task identity".to_string())
                 })?;
-            crate::executor::automation::vcs::resume::ensure_retry_descends_from(
+            ensure_retry_descends_from(
                 host,
                 "rebase recovery",
                 "recovery run",
@@ -144,7 +145,7 @@ pub(super) fn recovery_checkpoint_lookup<
 /// The certified recovery checkpoint for `head_sha`, or `None` if there is
 /// none — whether because nothing matches at all or because the only match
 /// carries no host certificate. Both are equally untrusted for a caller that
-/// has no redo fallback of its own (see `resume.rs`'s identity checks); only
+/// has no redo fallback of its own (see `failure_handoff.rs`'s identity checks); only
 /// [`super::rebase_recovery::recovered_rewrite`] needs the finer distinction, via
 /// [`recovery_checkpoint_lookup`] directly.
 pub(in crate::executor::automation::vcs) fn recovered_head_checkpoint<

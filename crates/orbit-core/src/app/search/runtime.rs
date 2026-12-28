@@ -55,11 +55,11 @@ pub(super) fn search_index_stats(
 /// replicas where coordination listings hide local task records. Count
 /// that same corpus through the store's observational metadata path.
 ///
-/// A fresh workspace may have no index file before its first writable
-/// runtime open. Opening that runtime creates the empty index, even if no
-/// task is written. A missing file reports an empty index so the doctor can
-/// show the coverage gap and its reindex remedy. A file that exists but
-/// cannot be read stays an error.
+/// A fresh workspace may have no index file until something first uses the
+/// index, such as a search, a task write or a plugin-broker run. `orbit task list`
+/// does not create it. A missing file reports an empty index so the doctor can
+/// show the coverage gap and its reindex remedy. A file that exists but cannot
+/// be read stays an error.
 pub(crate) fn search_index_coverage(
     rt: &Stored,
 ) -> Result<(orbit_search::SearchIndexStats, usize), OrbitError> {

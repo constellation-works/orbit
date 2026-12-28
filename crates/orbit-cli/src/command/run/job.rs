@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::support::WaitArgs;
 use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
+use crate::output::common::render::detail_text;
 
 #[derive(Args)]
 #[command(
@@ -40,11 +41,10 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
 pub struct JobRunArgs {
     /// Job ID from the catalog, or a direct path to a schemaVersion 2 job YAML.
     pub job_id: String,
-    /// Input key=value pairs passed to all job steps (repeatable).
-    /// Example: --input task_id=T123 --input base=main
+    /// Input key=value for all job steps (repeatable), e.g. --input task_id=T123
     #[arg(long)]
     pub input: Vec<String>,
-    /// Issue a global run binding that permits operator dispatch (operator terminal only)
+    /// Issue a global run binding for operator dispatch (operator terminal only)
     #[arg(long, value_name = "NAME")]
     pub binding: Option<String>,
     #[command(flatten)]
@@ -67,7 +67,7 @@ impl JobRunArgs {
                 input,
                 self.binding.as_deref(),
                 timeout_seconds,
-                |message| eprintln!("warning: {message}"),
+                |message| eprintln!("warning: {}", detail_text(&message)),
             ),
         )?
         .value;

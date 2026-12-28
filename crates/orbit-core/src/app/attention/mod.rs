@@ -19,13 +19,16 @@
 //!
 //! Tier: composing. Names: task, run, notice, resident, routine.
 
+mod awaited_party;
 mod drain_keeper_source;
 mod host;
 mod next_run;
 mod notice_source;
+mod partial;
 mod provider;
 pub(super) mod query;
 mod routine_source;
+mod run_memory;
 mod runtime_source;
 mod source;
 mod stale_base_source;
@@ -43,6 +46,7 @@ use super::tool_call;
 use crate::Core;
 use crate::app::DashboardOrigin;
 use crate::app::resident;
+use crate::runtime::Base;
 use query::{
     ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS, ATTENTION_RUN_STUCK_AFTER_MINUTES,
     ATTENTION_RUN_WINDOW_HOURS, ATTENTION_SOURCE_TIMEOUT_SECONDS,
@@ -59,6 +63,9 @@ pub use provider::{ci_in_flight_waiter_count_for_test, expire_ci_cache_for_test}
 pub use query::{
     ResidentDueAttention, query_with_timeouts_for_test, query_with_workspace_timeout_for_test,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use wait::wait_with_workspace_timeout_for_test;
 
 /// What the attention app can be asked to do.
 pub enum Command {
@@ -234,6 +241,13 @@ pub fn annotate_next_writes(core: &Core, envelope: &mut Value) -> Result<(), cra
 /// Run one attention command: authorize it, audit it and return its outcome.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<AttentionApp>(core, command)
+}
+
+/// Whether this caller reaches host-credentialed reads through a plugin
+/// broker: a sandboxed agent, which holds no forge credentials of its own.
+/// Tool dispatch forwards such a caller's `github.*` reads by the same test.
+fn behind_broker(runtime: &Base) -> bool {
+    cfg!(unix) && runtime.env().orbit_plugin_broker().is_some()
 }
 
 #[cfg(test)]

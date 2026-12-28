@@ -168,6 +168,7 @@ impl Base {
                 resource_throttle: runtime_config.resource_throttle.clone(),
                 auto_concurrency: runtime_config.auto_concurrency.clone(),
                 worker_containment: runtime_config.snapshot.worker_containment(),
+                script_ceilings: runtime_config.snapshot.script_ceilings(),
                 worktree_reclaim: runtime_config.snapshot.worktree_reclaim.clone(),
                 worktree_reclaim_below_free_mib: runtime_config
                     .snapshot
@@ -201,6 +202,7 @@ impl Base {
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
+                approval_hold_tags: runtime_config.snapshot.workflow_approval_hold_tags.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels

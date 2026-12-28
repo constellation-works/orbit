@@ -12,6 +12,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from guard_scratch import SCRATCH_ROOT
+
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = Path("crates/orbit-core/assets/auto_tasks")
@@ -20,9 +23,7 @@ SOURCES = Path("crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.j
 
 class BodyHistoryTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temporary = tempfile.TemporaryDirectory(dir=scratch, prefix="body-history-")
+        self.temporary = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT, prefix="body-history-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name) / "repo"
         isolated_home = Path(self.temporary.name) / "home"
@@ -242,6 +243,17 @@ template:
         self.git("checkout", "-q", "task")
         self.git("merge", "--no-ff", "-qm", "Merge base", branch)
         self.run_generator("--check")
+        # With the merge below HEAD, HEAD's first-parent line leads to the old
+        # base; revisions landed since then must still count.
+        (self.root / "task.txt").write_text("More unrelated task work\n")
+        self.git("add", "task.txt")
+        self.git("commit", "-qm", "Task change after base merge")
+        self.run_generator("--check")
+        before = self.snapshot()
+        self.run_generator()
+        self.assertEqual(self.snapshot(), before)
+        self.asset.write_text(self.asset.read_text().replace("Latest body", "Unrecorded body"))
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
 
     def test_available_presquash_record_with_landed_body_remains_stable(self):
         branch = self.git("branch", "--show-current").strip()
@@ -656,9 +668,7 @@ template:
 
 class HistorySignalTests(unittest.TestCase):
     def test_escaping_is_not_envelope(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temp_dir:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temp_dir:
             bundle = Path(temp_dir) / "task"
             bundle.mkdir()
             payload = '"line"\n café'
@@ -675,10 +685,8 @@ class HistorySignalTests(unittest.TestCase):
             self.assertEqual(surface["boilerplate_ratio"], round(envelope / (envelope + payload_bytes), 3))
 
     def test_requires_explicit_canonical_bundle_root_and_measures_it(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
         script = ROOT / "scripts/history/measure-history-signal.py"
-        with tempfile.TemporaryDirectory(dir=scratch) as temp_dir:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temp_dir:
             root = Path(temp_dir)
             legacy = root / ".orbit/tasks/ORB-00001"
             legacy.mkdir(parents=True)
@@ -713,9 +721,7 @@ class HistorySignalTests(unittest.TestCase):
             self.assertEqual(report["surfaces"][1]["entries"]["n"], 1)
 
     def test_documented_measurement_commands(self):
-        scratch = ROOT / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temp_dir:
+        with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as temp_dir:
             home = Path(temp_dir) / "home with spaces"
             bundle = home / ".orbit/tasks/workspaces/ws_example/ORB-00001"
             bundle.mkdir(parents=True)

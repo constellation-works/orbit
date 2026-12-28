@@ -26,7 +26,7 @@ pub(super) use approve::{
     assess_drain_admission, drain_admission_hold_decision,
 };
 pub(crate) use approve::{
-    ExplicitAssessmentReuse, approval_disqualification, approval_note, approved_by_drain,
+    ExplicitAssessmentReuse, approval_note, approval_readiness_gap, approved_by_drain,
     dispatched_child_pilot, held_classification, live_execution_claim_tasks,
 };
 pub(super) use reuse::classify_reuse;
