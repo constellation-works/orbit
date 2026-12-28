@@ -167,7 +167,7 @@ function stoppedLanding(claim, evidence, hold) {
     return { ...stopped, next: "A required check failed.", failedCheck: true,
       why: [...failure, " Try again if the check was at fault; otherwise the work needs a fix."] };
   }
-  return { ...stopped, why: [firstLine(evidence?.reason), " Try the same version again, or submit a fix."].filter(Boolean) };
+  return { ...stopped, why: [firstLine(evidence?.reason) || "Try the same version again, or submit a fix."] };
 }
 
 /// The state of one claim. `kind` names it, `tone` colours it, `title` and

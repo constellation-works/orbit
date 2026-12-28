@@ -3,18 +3,19 @@
 // above the state.
 
 import { captureWorkspaceVisit, el } from './common.js';
-import { approveHandoff, consoleGeneration, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
+import { approveHandoff, consoleGeneration, invalidateDistributedConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
 import { buildDeliverySection } from './delivery-section.js';
 import { sentence } from './delivery-state.js';
 
 const FEEDBACK_TTL_MS = 20000;
 
-// The outcome of the operator's last action. It outlives the section that
-// reported it: the detail is rebuilt once the action changes the task, and a
-// line written only to the old section would be lost with it.
-let lastFeedback = null;
+// The outcome of the operator's last action on each task. It outlives the
+// section that reported it: the detail is rebuilt once the action changes the
+// task, and a line written only to the old section would be lost with it.
+const outcomes = new Map();
 // The section on screen. A dialog can outlive the section that opened it, so an
-// outcome goes to the one that shows the task now.
+// outcome goes to the one that shows the task now, and a replaced section no
+// longer writes anything.
 let latest = null;
 
 const REQUESTS = {
@@ -52,65 +53,72 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   const announce = (shown) => {
     container.hidden = !shown;
     onContent?.(shown);
-    return shown;
   };
 
-  const showFeedback = () => {
-    container.querySelector(".delivery-feedback")?.remove();
-    const note = feedbackNode(lastFeedback);
-    container.prepend(note);
-    return note;
-  };
+  const isShown = () => latest === own && visit.isCurrent();
 
   const remember = (text, kind, remedy = null) => {
-    lastFeedback = { taskId, text, kind, remedy, at: Date.now(), generation: consoleGeneration() };
-  };
-
-  const feedback = (text, kind, remedy) => {
-    if (!visit.isCurrent()) return;
-    remember(text, kind, remedy);
-    showFeedback();
+    if (visit.isCurrent()) outcomes.set(taskId, { text, kind, remedy, at: Date.now(), generation: consoleGeneration() });
   };
 
   // The last outcome, while it is recent and about the read now on screen.
-  const recentFeedback = () => (lastFeedback?.taskId === taskId && lastFeedback.generation === consoleGeneration()
-    && Date.now() - lastFeedback.at < FEEDBACK_TTL_MS ? lastFeedback : null);
+  const recentOutcome = () => {
+    const outcome = outcomes.get(taskId);
+    return outcome?.generation === consoleGeneration() && Date.now() - outcome.at < FEEDBACK_TTL_MS ? outcome : null;
+  };
+
+  const showOutcome = () => {
+    const outcome = recentOutcome();
+    if (!isShown() || !outcome) return;
+    container.querySelector(".delivery-feedback")?.remove();
+    const note = feedbackNode(outcome);
+    container.prepend(note);
+    carryFocus(note);
+  };
 
   // The pressed control is gone once the section repaints, and focus falls to
-  // the page. Put it on the outcome, so a keyboard or screen-reader user lands
-  // where the result is.
+  // the page. Put it on the outcome, or else on what the section now shows, so
+  // a keyboard or screen-reader user lands where the result is.
   const focusOutcome = () => {
-    const target = container.querySelector(".delivery-feedback") || container.querySelector(".delivery-button");
-    if (!target || !visit.isCurrent()) return;
-    if (target.tagName === "DIV") target.tabIndex = -1;
-    target.focus();
-    if (lastFeedback?.taskId === taskId) lastFeedback.focused = target;
+    if (!isShown()) return;
+    const target = [".delivery-feedback", ".delivery-button", ".delivery-now"]
+      .map((selector) => container.querySelector(selector)).find(Boolean);
+    if (target && !target.matches("a, button")) target.tabIndex = -1;
+    target?.focus();
+    const outcome = recentOutcome();
+    // Without a target the section is still reading: the outcome takes focus
+    // once it shows.
+    if (outcome) outcome.focused = target || document.body;
   };
 
   // Take focus for the rebuilt copy of an outcome, only while focus is still on
-  // the old line or has fallen to the page. A section already replaced by
-  // another leaves it to that one.
+  // the old line or has fallen to the page.
   const carryFocus = (note) => {
-    const previous = lastFeedback.focused;
-    if (!previous || latest !== own) return;
-    lastFeedback.focused = null;
+    const outcome = recentOutcome();
+    if (!outcome?.focused) return;
     // A render from the cached read runs before the caller has placed the
     // rebuilt section on the page, where it could not take focus yet.
     setTimeout(() => {
+      // A section replaced in the meantime leaves the focus to its successor.
+      if (!isShown() || !note.isConnected) return;
       const active = document.activeElement;
-      if (!visit.isCurrent() || (active && active !== document.body && active !== previous)) return;
+      const free = !active || active === document.body || active === outcome.focused;
+      outcome.focused = free ? note : null;
+      if (!free) return;
       note.tabIndex = -1;
       note.focus();
-      if (lastFeedback) lastFeedback.focused = note;
     }, 0);
   };
 
   const render = (payload) => {
-    if (!visit.isCurrent()) return false;
+    if (!isShown()) return;
     const console = taskConsole(payload, taskId);
     container.replaceChildren();
     onConsole?.(console);
-    if (!console.claims.length) return announce(false);
+    if (!console.claims.length) {
+      announce(false);
+      return;
+    }
     // One replay identity per rendered section and decision: a retry of the
     // same choice replays the stored outcome, a different choice is a new one.
     const requestIds = new Map();
@@ -120,45 +128,49 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
       return act(key, claim, () => REQUESTS[key](claim, args, requestIds.get(identity)), onAnswer, button);
     };
     container.append(buildDeliverySection(console.claims, { ...console, hold, pullRequest, run }));
-    if (recentFeedback()) carryFocus(showFeedback());
-    return announce(true);
+    showOutcome();
+    announce(true);
   };
 
   // A failed read is one line with a way to try again. After an action it also
   // carries the outcome, so an error never hides that the action went through.
-  const failed = (error, recorded) => {
-    if (!visit.isCurrent()) return false;
-    const outcome = recorded || recentFeedback()?.text;
+  const failed = (error) => {
+    if (!isShown()) return;
+    const outcome = recentOutcome();
     const detail = sentence(`Delivery state could not be read: ${error?.message || error}`);
     const retry = el("button", { class: "delivery-button", type: "button", text: "Retry" });
     retry.addEventListener("click", () => {
       retry.disabled = true;
       refresh(outcome).then(focusOutcome);
     });
-    const note = feedbackNode({ text: [outcome, detail].filter(Boolean).join(" "), kind: "error" });
+    const note = feedbackNode({ text: [outcome?.text, detail].filter(Boolean).join(" "), kind: "error" });
     container.replaceChildren(note, retry);
-    if (recentFeedback()) carryFocus(note);
-    return announce(true);
+    if (outcome) carryFocus(note);
+    announce(true);
   };
 
   // A read that began before an action can answer after the one that followed
-  // it, so only the newest read may paint.
+  // it, so only the newest read may paint. Resolves to whether it did, with
+  // the owner's answer.
   let reads = 0;
-  const read = (options, recorded) => {
+  const read = (options) => {
     const ticket = ++reads;
-    return loadDistributedConsole({ taskId, ...options }).then(
-      (payload) => {
-        if (ticket === reads) render(payload);
-        return true;
-      },
-      (error) => {
-        if (ticket === reads) failed(error, recorded);
-        return false;
-      },
-    );
+    const settle = (paint, answered) => (value) => {
+      const newest = ticket === reads && isShown();
+      if (newest) paint(value);
+      return newest && answered;
+    };
+    return loadDistributedConsole({ taskId, ...options }).then(settle(render, true), settle(failed, false));
   };
 
-  const refresh = (recorded) => (visit.isCurrent() ? read({ force: true }, recorded) : Promise.resolve(false));
+  // Read again. `outcome` is what the reader still has to be told; it stays
+  // current for this read, which drops every older one.
+  const refresh = (outcome = recentOutcome()) => {
+    if (!isShown()) return Promise.resolve(false);
+    const reading = read({ force: true });
+    if (outcome) outcomes.set(taskId, Object.assign(outcome, { at: Date.now(), generation: consoleGeneration() }));
+    return reading;
+  };
 
   const lock = (button) => {
     const buttons = [...container.querySelectorAll("button.delivery-button")];
@@ -177,7 +189,9 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
       return;
     }
     const unlock = lock(button);
-    const shown = () => (latest?.taskId === taskId ? latest : own);
+    // The section that shows this task now, or none after a switch to another.
+    // The outcome is kept either way, for when the task is opened again.
+    const shown = () => (latest?.taskId === taskId ? latest : null);
     try {
       let body;
       try {
@@ -185,26 +199,29 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
       } finally {
         unlock();
         onAnswer();
+        // No section reads again now, so the next one must not paint the state
+        // from before the action.
+        if (!shown()) invalidateDistributedConsole();
       }
-      // Re-read before reporting, and before the task list is told to refresh:
-      // the operator sees the decision together with the state it produced.
-      const text = outcomeText(key, claim, body);
-      if (await shown().refresh(text)) shown().feedback(text, "ok");
-      else remember(text, "ok");
+      // Re-read before the task list is told to refresh: the operator sees the
+      // decision together with the state it produced.
+      remember(outcomeText(key, claim, body), "ok");
+      await shown()?.refresh();
       if (visit.isCurrent()) onTaskChanged?.();
     } catch (error) {
       // A refused action is the point of the owner's check, not a fault in it.
       // Stale state is read again before the operator decides again.
       const text = sentence(error?.message || String(error));
       const stale = error?.code === "stale_claim" || error?.code === "handoff_not_current";
-      if (!stale) shown().feedback(text, "error", error?.remedy);
-      else if (await shown().refresh(text)) shown().feedback(`${text} The state is refreshed.`, "stale", error?.remedy);
+      remember(text, stale ? "stale" : "error", error?.remedy);
+      if (stale && await shown()?.refresh()) remember(`${text} The state is refreshed.`, "stale", error?.remedy);
+      shown()?.showOutcome();
     } finally {
-      shown().focusOutcome();
+      shown()?.focusOutcome();
     }
   };
 
-  const own = { taskId, refresh, feedback, focusOutcome };
+  const own = { taskId, refresh, showOutcome, focusOutcome };
   latest = own;
   container.hidden = true;
   const cached = peekDistributedConsole(taskId);
