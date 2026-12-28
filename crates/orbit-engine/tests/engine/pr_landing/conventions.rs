@@ -589,6 +589,7 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                 "manual",
                 "missing",
                 "ready_failure",
+                "edit_failure",
                 "human_after_failure",
                 "other_reason",
                 "legacy",
@@ -647,6 +648,20 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                         r#"{"sections":{"Rollback":"The change can be reverted."}}"#,
                     );
                     host.put_artifact_bytes(TASK_ID, SCREENSHOTS[2], &png(SCREENSHOTS[2]));
+                }
+                if case == "edit_failure" {
+                    // A description that could not be replaced leaves a draft.
+                    fx.write_forge("edit-failure", "");
+                    let error = action_err(
+                        &host,
+                        "pr_open",
+                        &fx.open_input(&fx.candidate, &fx.base_sha),
+                    );
+                    assert!(error.to_string().contains("Forbidden"), "{error}");
+                    assert!(fx.forge_state("pr-draft").is_some());
+                    assert_eq!(fx.forge_state("pr-body").unwrap(), original_body);
+                    assert!(!fx.forge_calls().iter().any(|call| call == "pr ready"));
+                    continue;
                 }
                 if matches!(case, "ready_failure" | "human_after_failure") {
                     fx.write_forge("ready-failure", "");
@@ -723,11 +738,44 @@ fn pr_open_recovers_only_section_gap_drafts_on_resume() {
                     assert_eq!(
                         fx.forge_calls()
                             .iter()
-                            .filter(|call| call.as_str() == "pr edit")
+                            .filter(|call| call.starts_with("PATCH "))
                             .count(),
                         usize::from(case == "human_after_failure"),
                         "{case}"
                     );
+                }
+            }
+        },
+    );
+}
+
+/// Task labels join the ones the pull request has; losing them costs no delivery.
+#[test]
+fn pr_open_adds_task_labels_and_survives_their_failure() {
+    isolated(
+        "conventions::pr_open_adds_task_labels_and_survives_their_failure",
+        |sandbox| {
+            for fails in [false, true] {
+                let (fx, host) = fx_host(sandbox);
+                host.set_conventions(DeliveryConventions {
+                    labels: vec!["orbit".into()],
+                    task_tag_labels: vec!["ui".into()],
+                    ..DeliveryConventions::default()
+                });
+                tag_ui(&host);
+                if fails {
+                    fx.write_forge("label-failure", "");
+                }
+                let opened = open_ok(&fx, &host);
+                assert_eq!(opened["pr_number"], "42", "{opened}");
+                let labels = fx.forge_state("pr-labels").unwrap();
+                if fails {
+                    assert_eq!(opened["task_labels"]["applied"], json!([]));
+                    assert_eq!(opened["task_labels"]["failed"][0]["label"], "ui");
+                    assert_eq!(labels, "orbit");
+                } else {
+                    assert_eq!(opened["task_labels"]["applied"], json!(["ui"]));
+                    assert_eq!(labels, "orbit\nui");
                 }
             }
         },
@@ -1063,7 +1111,7 @@ fn pr_open_recovers_matching_field_drafts_and_keeps_edits() {
                     assert!(
                         !fx.forge_calls()
                             .iter()
-                            .any(|call| call == "pr edit" || call == "pr ready"),
+                            .any(|call| call.starts_with("PATCH ") || call == "pr ready"),
                         "{case}: {:?}",
                         fx.forge_calls()
                     );
@@ -1620,9 +1668,10 @@ fn pr_failure_handoff_honors_draft_and_evidence_policy() {
                 assert_eq!(handoff["pr_created"], false, "{policy:?}: {handoff}");
                 assert!(host.pr_create_payloads().is_empty(), "{policy:?}");
                 assert!(
-                    !fx.forge_calls()
-                        .iter()
-                        .any(|call| matches!(call.as_str(), "pr create" | "pr ready" | "pr edit")),
+                    !fx.forge_calls().iter().any(|call| {
+                        call.starts_with("PATCH ")
+                            || matches!(call.as_str(), "pr create" | "pr ready")
+                    }),
                     "{policy:?}: {:?}",
                     fx.forge_calls()
                 );

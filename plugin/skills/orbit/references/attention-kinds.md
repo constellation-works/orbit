@@ -46,7 +46,7 @@ Severity starts medium, rising on age thresholds. The item names PR, head, and b
 
 Severity starts at medium and follows the regular age thresholds. For `unmet_criteria_held`, `next` suggests approving or accepting an eligible partial shortfall (`orbit task update <id> --approve`, with `orbit task settle-merged <id>` in `also`).
 
-For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number>`, approval and settlement in `also`) for an unclaimed task. For other refusals, `next` suggests `orbit task settle-merged <id>`. It clears when the task leaves `review`.
+For `unverified_merged_head`, `next` suggests reconciliation on the owner (`orbit task reconcile-review inspect <id>`) for a protected stopped follower handoff, or reviewing the merged PR head (`gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup`, approval and settlement in `also`) for an unclaimed task. For other refusals, `next` suggests `orbit task settle-merged <id>`. It clears when the task leaves `review`.
 
 ## Untriaged friction
 
