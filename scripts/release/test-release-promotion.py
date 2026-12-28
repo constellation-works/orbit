@@ -772,7 +772,7 @@ class ReleaseTagTests(PromotionFixture):
 
 
 class RunbookTagEvidenceTests(unittest.TestCase):
-    def test_tag_step_requires_exact_sha_test_evidence_and_full_dispatch_recovery(self):
+    def test_tag_step_requires_exact_sha_test_check_and_full_ci_evidence_and_full_dispatch_recovery(self):
         text = RUNBOOK.read_text(encoding="utf-8")
         start = text.find("7. **Tag the release commit on `agent-main`.**")
         end = text.find("\n8. **Watch", start)
@@ -782,11 +782,17 @@ class RunbookTagEvidenceTests(unittest.TestCase):
 
         for required in (
             "explicit evidence that every job whose name starts with `Test` concluded `success` on that exact merged `release` SHA",
+            "`Check / Clippy / Test` concluded `success` on that exact merged `release` SHA",
+            "the overall CI workflow run's `conclusion` is `success` on that same SHA",
+            "formatting, production Clippy, documentation and the supply-chain gate",
+            "awaits `CI guardrails` and `CI QA guardrails`",
             "A green push run or required-check summary alone is insufficient",
             "[RELEASING.md §9b](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit)",
-            "If the push run is missing or any Test job does not conclude `success`",
+            "If the push run is missing, or any Test job does not conclude `success`, or `Check / Clippy / Test` does not conclude `success`, or the overall CI run's `conclusion` is not `success`",
             "[full CI dispatch and verification procedure](../development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha)",
             "for that exact SHA",
+            "the manual `workflow_dispatch` fallback",
+            "wait for the full CI run to conclude `success`, including `Check / Clippy / Test` concluding `success` and every Test job concluding `success`, before tagging",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, tag_step)
