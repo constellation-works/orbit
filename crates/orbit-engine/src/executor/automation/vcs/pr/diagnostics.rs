@@ -11,14 +11,26 @@ const MAX_ITEMS: usize = 32;
 
 const MAX_TEXT_CHARS: usize = 512;
 
+const MAX_CATEGORY_TEXT_CHARS: usize = 256;
+
 /// Redact the complete string before truncating, so a token crossing the
 /// truncation boundary cannot escape redaction. Counts describe original input.
 pub(in crate::executor::automation::vcs) fn text(raw: &str) -> Value {
+    bounded_text(raw, MAX_TEXT_CHARS)
+}
+
+/// [`text`] with a tighter character cap for summary projections that sit
+/// beside the full status and required-check diagnostics.
+pub(in crate::executor::automation::vcs) fn category_text(raw: &str) -> Value {
+    bounded_text(raw, MAX_CATEGORY_TEXT_CHARS)
+}
+
+fn bounded_text(raw: &str, limit: usize) -> Value {
     let redacted = redact_all(raw);
     json!({
-        "value": redacted.chars().take(MAX_TEXT_CHARS).collect::<String>(),
+        "value": redacted.chars().take(limit).collect::<String>(),
         "original_chars": raw.chars().count(),
-        "truncated": redacted.chars().count() > MAX_TEXT_CHARS,
+        "truncated": redacted.chars().count() > limit,
     })
 }
 
@@ -61,11 +73,35 @@ pub(in crate::executor::automation::vcs) fn collection<T>(
         "items":items.iter().take(MAX_ITEMS).map(project).collect::<Vec<_>>()})
 }
 
-fn check(check: &StatusCheck) -> Value {
+pub(in crate::executor::automation::vcs) fn check_entry(check: &StatusCheck) -> Value {
     json!({"name":optional_text(check.name.as_deref()),
         "workflow":optional_text(check.workflow_name.as_deref()),
         "state":check.state.map(|state| format!("{state:?}")).unwrap_or_else(|| "unknown".into()),
         "owed_state":check.owed_state.map(|state| format!("{state:?}")).unwrap_or_else(|| "unknown".into())})
+}
+
+/// Compact check entry for check-category summaries (`required`,
+/// `review_owed`, `optional`), using [`category_text`] so adversarial check
+/// names remain strictly bounded alongside `pr.rollup` and `required_checks`.
+pub(in crate::executor::automation::vcs) fn check_category_entry(check: &StatusCheck) -> Value {
+    let optional_category = |raw: Option<&str>| {
+        raw.map(category_text)
+            .unwrap_or_else(|| json!({"state":"missing"}))
+    };
+    let state = check
+        .state
+        .map(|state| format!("{state:?}"))
+        .unwrap_or_else(|| "unknown".into());
+    let owed_state = check
+        .owed_state
+        .map(|state| format!("{state:?}"))
+        .unwrap_or_else(|| "unknown".into());
+    json!({
+        "name": optional_category(check.name.as_deref()),
+        "workflow": optional_category(check.workflow_name.as_deref()),
+        "state": state,
+        "owed_state": owed_state,
+    })
 }
 
 pub(in crate::executor::automation::vcs) fn status(status: &PullRequestStatus) -> Value {
@@ -91,7 +127,7 @@ pub(in crate::executor::automation::vcs) fn status(status: &PullRequestStatus) -
     "is_draft":status.is_draft, "review":review,
     "rollup":match status.provider_state().get("statusCheckRollup") {
         Some(Value::Null) => json!({"state":"null"}),
-        raw => status.status_checks.as_deref().map(|checks| collection(checks, check))
+        raw => status.status_checks.as_deref().map(|checks| collection(checks, check_entry))
             .unwrap_or_else(|| json!({"state":match raw {
                 None => "missing",
                 _ => "unreadable",
@@ -127,7 +163,7 @@ pub(in crate::executor::automation::vcs) fn required_response(response: &Value) 
     },
     "contexts": match nodes {
         Some(Value::Array(nodes)) => collection(nodes, |node| {
-            let mut entry = check(&StatusCheck::parse(node));
+            let mut entry = check_entry(&StatusCheck::parse(node));
             entry["workflow"] = field(node.pointer("/checkSuite/workflowRun/workflow/name"));
             entry["is_required"] = field(node.get("isRequired"));
             entry["provider_status"] = field(node.get("status"));

@@ -259,6 +259,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(actions) = self.recovery.evidence() {
             evidence["check_recovery"] = actions;
         }
+        if let Some((_, checks)) = self
+            .observed_checks
+            .as_ref()
+            .filter(|(head, _)| head.is_some() && head.as_deref() == delivered.head_sha())
+        {
+            evidence["checks"] = checks.clone();
+        }
         // The owner records a partial owed to this evidence met when the
         // completion write lands.
         let task_ids = std::slice::from_ref(&context.task_id);

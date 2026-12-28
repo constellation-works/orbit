@@ -12,8 +12,7 @@ use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, VcsEnvironment,
 };
 use crate::executor::automation::vcs::checks::{
-    CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
-    recover_failed_checks,
+    CheckRecoveryStep, ReadWait, landing_log_read_wait, landing_read_wait, recover_failed_checks,
 };
 use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
 use crate::executor::automation::vcs::delivery::landing::observe::landing_tip;
@@ -49,6 +48,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         );
         self.diagnostic["required_checks"] = self.unreported.required_observation.clone();
         self.diagnostic["unreported_wait"] = self.unreported.diagnostic();
+        let check_categories = self
+            .unreported
+            .check_categories_diagnostic(status, &context.owed_hosted_checks);
+        self.diagnostic["checks"] = check_categories.clone();
+        if check_categories.get("state").and_then(|v| v.as_str()) == Some("collected") {
+            self.observed_checks = Some((status.head_sha.clone(), check_categories));
+        }
         let state = match checked {
             Ok(state) => state,
             Err(reason) => {
@@ -72,7 +78,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         };
         self.diagnostic["classification"] = diagnostics::text(&describe(&state));
         self.waiting_for_checks = matches!(state, PrMergeState::Pending)
-            && failed_checks(status).is_empty()
+            && self
+                .unreported
+                .gating_failed_checks(status, &context.owed_hosted_checks)
+                .is_empty()
             && (self.unreported.awaiting_policy_checks()
                 || status
                     .status_checks
@@ -126,7 +135,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
         let (host, context) = (self.host, self.context);
         let pr_number = &self.pr_number;
-        let failed = failed_checks(status);
+        let failed = self
+            .unreported
+            .gating_failed_checks(status, &context.owed_hosted_checks);
         let check_reason = match (owed, state) {
             _ if matches!(
                 state,

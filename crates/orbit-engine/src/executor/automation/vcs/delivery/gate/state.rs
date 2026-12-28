@@ -1,9 +1,10 @@
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, RequiredGate};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::check_category::ObservedCheckPolicy;
 use super::configured_gate::describe_failure;
 use crate::executor::automation::vcs::delivery::workflow_failure;
 use crate::executor::automation::vcs::operations;
@@ -15,7 +16,7 @@ use crate::executor::automation::vcs::pr::current_gate::{
     CurrentGatesError, PolicyGates, read_current_gates,
 };
 use crate::executor::automation::vcs::pr::merge_state::{
-    BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
+    BlockedCheckRefusal, PrMergeBlock, blocked_checks, has_failed_pr_check,
 };
 use crate::executor::automation::vcs::pr::{
     PendingCheckTarget, PrMergeState, classify_pr_state, diagnostics,
@@ -30,7 +31,9 @@ pub(in crate::executor::automation::vcs::delivery) const UNSETTLED_BLOCKED_POLLS
 /// Which consumer may refine a failed rollup into a bounded required-check wait.
 #[derive(Clone, Copy)]
 pub(in crate::executor::automation::vcs) enum BlockedCheckWait<'a> {
-    /// Owner landing retains its failed-rollup refusal and captured owed checks.
+    /// Owner landing classifies failed checks against branch policy and
+    /// captured review-owed checks so optional failures do not abort a
+    /// required wait or trigger recovery.
     Owner(&'a [String]),
     /// Completion without auto-fix shares the bounded policy graces, but a
     /// running check current policy does not require never waits: the head
@@ -114,6 +117,9 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// holds a BLOCKED head on. Any other Pending is held only locally, so
     /// the forge would merge it without waiting.
     forge_holds_pending: bool,
+    /// Policy classification established by the latest `checked_pr_state`
+    /// observation, separating required, review-owed and optional checks.
+    observed_policy: ObservedCheckPolicy,
 }
 
 impl UnreportedChecks {
@@ -132,6 +138,7 @@ impl UnreportedChecks {
             configured_policy_refusal: false,
             merge_base: None,
             forge_holds_pending: false,
+            observed_policy: ObservedCheckPolicy::NotCollected,
         }
     }
 
@@ -195,6 +202,11 @@ impl UnreportedChecks {
                 .checks
                 .iter()
                 .any(|check| check.state == Some(CheckState::Failed))
+                || checks.iter().any(|check| {
+                    (check.state == Some(CheckState::Failed)
+                        || check.owed_state == Some(CheckState::Failed))
+                        && owed.iter().any(|name| check.matches_name(name))
+                })
             {
                 return None;
             }
@@ -332,6 +344,28 @@ impl UnreportedChecks {
         }
     }
 
+    /// Failed checks that actually gate owner landing under the latest
+    /// observed policy: required and review-owed failures only. When branch
+    /// policy was not collected or the base requires no status checks, every
+    /// failed check remains gating.
+    pub(in crate::executor::automation::vcs) fn gating_failed_checks(
+        &self,
+        status: &PullRequestStatus,
+        owed: &[String],
+    ) -> Vec<(Option<String>, String)> {
+        self.observed_policy.gating_failed_checks(status, owed)
+    }
+
+    /// Bounded, redacted landing-record projection distinguishing required,
+    /// review-owed and optional checks from the latest gate observation.
+    pub(in crate::executor::automation::vcs) fn check_categories_diagnostic(
+        &self,
+        status: &PullRequestStatus,
+        owed: &[String],
+    ) -> Value {
+        self.observed_policy.diagnostic(status, owed)
+    }
+
     /// Record required checks the configured union still has in flight.
     pub(in crate::executor::automation::vcs) fn note_configured_pending(
         &mut self,
@@ -367,6 +401,22 @@ impl UnreportedChecks {
 
     pub(super) fn note_merge_base(&mut self, evidence: super::base_guard::MergeBaseEvidence) {
         self.merge_base = Some(evidence);
+    }
+
+    pub(super) fn note_branch_rule_policy(
+        &mut self,
+        required_checks: RequiredChecks,
+        configured: Vec<RequiredGate>,
+    ) {
+        self.observed_policy = ObservedCheckPolicy::BranchRules {
+            required_checks,
+            configured,
+        };
+    }
+
+    pub(super) fn note_unrequired_base_policy(&mut self, required_checks: RequiredChecks) {
+        self.observed_policy =
+            ObservedCheckPolicy::AllReportedWithoutBranchRule { required_checks };
     }
 
     /// Drop cached required-check and base-tip evidence after the base tip
@@ -500,6 +550,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
     unreported.failed_workflow_runs.clear();
     unreported.required_observation = json!({"state":"not_collected"});
     unreported.policy_observation = json!({"state":"not_collected"});
+    unreported.observed_policy = ObservedCheckPolicy::NotCollected;
     let state = classify_pr_state(status);
     // A draft is already refused. Refining BLOCKED into a check wait would
     // hand it to auto-merge or repair [ORB-16342].
@@ -527,10 +578,12 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
     let owed_pending = checks.iter().any(|check| {
         check.state == Some(CheckState::Pending) && owed.iter().any(|name| check.matches_name(name))
     });
-    if matches!(
-        wait,
-        BlockedCheckWait::Owner(_) | BlockedCheckWait::Completion
-    ) && !matches!(state, PrMergeState::Mergeable)
+    let owed_failed = checks.iter().any(|check| {
+        (check.state == Some(CheckState::Failed) || check.owed_state == Some(CheckState::Failed))
+            && owed.iter().any(|name| check.matches_name(name))
+    });
+    if matches!(wait, BlockedCheckWait::Completion)
+        && !matches!(state, PrMergeState::Mergeable)
         && checks
             .iter()
             .any(|check| check.state == Some(CheckState::Failed))
@@ -541,8 +594,9 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
     // this BLOCKED poll from the last head-verified answer: which checks
     // are required for a head does not change between polls, and Pending
     // authorizes nothing but another wait. Mergeable heads, a changed
-    // head, and polls whose rollup no longer shows a cached-required
-    // pending check all read fresh below.
+    // head, a failed cached-required or review-owed check, and polls whose
+    // rollup no longer shows a cached-required pending check all read fresh
+    // below.
     if matches!(state, PrMergeState::Blocked(_)) {
         if unreported
             .cached_required_checks
@@ -552,19 +606,28 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             unreported.cached_required_checks = None;
             unreported.cached_required_observation = json!({"state":"not_collected"});
         }
-        let cache_answers_pending =
-            unreported
-                .cached_required_checks
-                .as_ref()
-                .is_some_and(|cached| {
-                    checks.iter().any(|check| {
-                        check.state == Some(CheckState::Pending)
+        let cached_pending = (!owed_failed)
+            .then(|| {
+                unreported.cached_required_checks.as_ref().filter(|cached| {
+                    let cached_required_failed = checks.iter().any(|check| {
+                        check.state == Some(CheckState::Failed)
                             && check.name.as_deref().is_some_and(|name| {
                                 cached.requires(check.workflow_name.as_deref(), name)
                             })
-                    })
-                });
-        if cache_answers_pending {
+                    });
+                    !cached_required_failed
+                        && checks.iter().any(|check| {
+                            check.state == Some(CheckState::Pending)
+                                && check.name.as_deref().is_some_and(|name| {
+                                    cached.requires(check.workflow_name.as_deref(), name)
+                                })
+                        })
+                })
+            })
+            .flatten()
+            .cloned();
+        if let Some(cached) = cached_pending {
+            unreported.note_branch_rule_policy(cached, Vec::new());
             let mut observation = unreported.cached_required_observation.clone();
             observation["reused"] = json!(true);
             unreported.required_observation = observation;
@@ -613,6 +676,9 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
     // Only a head-verified answer may answer a later poll.
     unreported.cached_required_checks = Some(required.clone());
     unreported.cached_required_observation = unreported.required_observation.clone();
+    if !required.checks.is_empty() {
+        unreported.note_branch_rule_policy(required.clone(), Vec::new());
+    }
     let mut pending = false;
     let mut failed = None;
     for check in &required.checks {
@@ -674,10 +740,13 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
             deadline_ms,
         );
     }
-    // A failed check keeps its existing recovery or stop.
-    if checks
-        .iter()
-        .any(|check| check.state == Some(CheckState::Failed))
+    // Auto-fix separates required and optional failures in its own route, and
+    // a failed review-owed check stops owner landing directly for recovery.
+    if (matches!(wait, BlockedCheckWait::AutoFix)
+        && checks
+            .iter()
+            .any(|check| check.state == Some(CheckState::Failed)))
+        || owed_failed
     {
         return Ok(state);
     }
@@ -700,14 +769,50 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
         }
     };
     match missing {
-        Ok(assessment) if assessment.missing.is_empty() && assessment.pending.is_empty() => {
+        Ok(assessment) => {
+            if !required.checks.is_empty() || !assessment.required.is_empty() {
+                unreported.note_branch_rule_policy(required.clone(), assessment.required.clone());
+            } else {
+                unreported.note_unrequired_base_policy(required.clone());
+            }
+            if !assessment.failed.is_empty() {
+                return Ok(PrMergeState::Blocked(
+                    format!("required check '{}' failed", assessment.failed[0]).into(),
+                ));
+            }
+            if !assessment.missing.is_empty() || !assessment.pending.is_empty() {
+                unreported.head_workflow_present = assessment.head_workflow_present;
+                unreported.no_required_check_run = assessment.every_required_missing
+                    && assessment.pending.is_empty()
+                    && assessment.failed.is_empty()
+                    && required.checks.is_empty();
+                unreported.last = if assessment.missing.is_empty() {
+                    UnreportedWait::Pending(assessment.pending)
+                } else {
+                    UnreportedWait::Missing(assessment.missing)
+                };
+                return Ok(PrMergeState::Pending);
+            }
+            let gating_failed = unreported.gating_failed_checks(status, owed);
+            if !gating_failed.is_empty() {
+                return if unreported.observed_policy.has_branch_rules() {
+                    Ok(PrMergeState::Blocked(
+                        format!("required check '{}' failed", gating_failed[0].1).into(),
+                    ))
+                } else {
+                    Ok(state)
+                };
+            }
+            let optional_failed = unreported
+                .observed_policy
+                .optional_failed_names(status, owed);
             // The rollup can report checks still running before either policy
             // view identifies them as required. Owner landing may keep
             // observing within its existing deadline, but BLOCKED grants no
             // merge authority. Completion without auto-fix stops instead.
             // A failed policy gate still keeps its refusal.
             if matches!(wait, BlockedCheckWait::Owner(_))
-                && assessment.failed.is_empty()
+                && optional_failed.is_empty()
                 && checks
                     .iter()
                     .any(|check| check.state == Some(CheckState::Pending))
@@ -720,59 +825,106 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state(
                 unreported.last = UnreportedWait::RollupPending(running);
                 return Ok(PrMergeState::Pending);
             }
-            // Nothing is owed and every reported check explicitly
-            // succeeded, yet the provider still reads BLOCKED: its
-            // merge state can lag seconds behind the last required check
-            // going green [ORB-22350]. Re-poll it for the same bounded
-            // grace an unreadable policy gets, within the caller's
-            // existing deadline (this branch is only reached with one);
-            // a genuine block still returns BLOCKED after the bound and
-            // is never bypassed. Auto-fix keeps its own unsettled grace.
+            // Nothing is owed and every required check explicitly succeeded,
+            // yet the provider still reads BLOCKED: its merge state can lag
+            // seconds behind the last required check going green [ORB-22350].
+            // Re-poll it for the same bounded grace an unreadable policy gets,
+            // within the caller's existing deadline (this branch is only
+            // reached with one); a genuine block still returns BLOCKED after
+            // the bound and is never bypassed. Auto-fix keeps its own
+            // unsettled grace.
+            let required_passed = (!required.checks.is_empty()
+                && required
+                    .checks
+                    .iter()
+                    .all(|check| check.owed_state == Some(CheckState::Passed)))
+                || (!assessment.required.is_empty()
+                    && checks.iter().any(|check| {
+                        unreported.observed_policy.is_required(check)
+                            && check.owed_state == Some(CheckState::Passed)
+                    }));
+            let rollup_ready_for_lag = if optional_failed.is_empty() {
+                !checks.is_empty()
+                    && checks
+                        .iter()
+                        .all(|check| check.owed_state == Some(CheckState::Passed))
+            } else {
+                matches!(wait, BlockedCheckWait::Owner(_))
+                    && checks.iter().any(|check| {
+                        unreported.observed_policy.is_required(check)
+                            && check.owed_state == Some(CheckState::Passed)
+                    })
+                    && checks.iter().all(|check| {
+                        if unreported.observed_policy.is_required(check)
+                            || ObservedCheckPolicy::is_review_owed(check, owed)
+                        {
+                            check.owed_state == Some(CheckState::Passed)
+                        } else {
+                            check.owed_state == Some(CheckState::Passed)
+                                || check.state == Some(CheckState::Failed)
+                        }
+                    })
+            };
             match wait {
                 BlockedCheckWait::Owner(_) | BlockedCheckWait::Completion
-                    if assessment.failed.is_empty()
-                        && !required.checks.is_empty()
-                        && required
-                            .checks
-                            .iter()
-                            .all(|check| check.owed_state == Some(CheckState::Passed))
-                        && !checks.is_empty()
-                        && checks
-                            .iter()
-                            .all(|check| check.owed_state == Some(CheckState::Passed))
+                    if required_passed
+                        && rollup_ready_for_lag
                         && unreported.lagging_blocked_polls < UNSETTLED_BLOCKED_POLLS =>
                 {
                     unreported.lagging_blocked_polls += 1;
                     unreported.last = UnreportedWait::LaggingMergeState;
                     Ok(PrMergeState::Pending)
                 }
+                BlockedCheckWait::Owner(_) if !optional_failed.is_empty() => {
+                    Ok(PrMergeState::Blocked(PrMergeBlock::held(
+                        format!(
+                            "required reviews or checks are not satisfied (only optional check(s) failed: {})",
+                            optional_failed.join(", ")
+                        ),
+                        DeliveryRefusal::RequirementsUnsatisfied,
+                    )))
+                }
                 _ => Ok(state),
             }
         }
-        Ok(assessment) => {
-            unreported.head_workflow_present = assessment.head_workflow_present;
-            unreported.no_required_check_run = assessment.every_required_missing
-                && assessment.pending.is_empty()
-                && assessment.failed.is_empty()
-                && required.checks.is_empty();
-            unreported.last = if assessment.missing.is_empty() {
-                UnreportedWait::Pending(assessment.pending)
-            } else {
-                UnreportedWait::Missing(assessment.missing)
-            };
-            Ok(PrMergeState::Pending)
-        }
         // Auto-fix applies the same grace in its own BLOCKED verdict.
-        Err(why) => match wait {
-            BlockedCheckWait::Owner(_) | BlockedCheckWait::Completion
-                if unreported.unsettled_polls < UNSETTLED_BLOCKED_POLLS =>
-            {
-                unreported.unsettled_polls += 1;
-                unreported.last = UnreportedWait::Unsettled(why.to_string());
-                Ok(PrMergeState::Pending)
+        Err(why) => {
+            let optional_failed = unreported
+                .observed_policy
+                .optional_failed_names(status, owed);
+            let optional_only_owner = matches!(wait, BlockedCheckWait::Owner(_))
+                && unreported.observed_policy.has_branch_rules()
+                && !optional_failed.is_empty()
+                && unreported.gating_failed_checks(status, owed).is_empty();
+            if optional_only_owner && matches!(why, CurrentGatesError::NoWaitBudget) {
+                return Ok(PrMergeState::Blocked(PrMergeBlock::held(
+                    format!(
+                        "required reviews or checks are not satisfied (only optional check(s) failed: {})",
+                        optional_failed.join(", ")
+                    ),
+                    DeliveryRefusal::RequirementsUnsatisfied,
+                )));
             }
-            _ => Ok(state),
-        },
+            match wait {
+                BlockedCheckWait::Owner(_) | BlockedCheckWait::Completion
+                    if unreported.unsettled_polls < UNSETTLED_BLOCKED_POLLS =>
+                {
+                    unreported.unsettled_polls += 1;
+                    unreported.last = UnreportedWait::Unsettled(why.to_string());
+                    Ok(PrMergeState::Pending)
+                }
+                BlockedCheckWait::Owner(_) if optional_only_owner => {
+                    Ok(PrMergeState::Blocked(PrMergeBlock::held(
+                        format!(
+                            "required reviews or checks are not satisfied (only optional check(s) failed: {}; branch policy is unreadable: {why})",
+                            optional_failed.join(", ")
+                        ),
+                        DeliveryRefusal::RequirementsUnsatisfied,
+                    )))
+                }
+                _ => Ok(state),
+            }
+        }
     }
 }
 

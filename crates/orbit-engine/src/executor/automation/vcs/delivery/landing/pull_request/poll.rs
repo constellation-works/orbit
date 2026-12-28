@@ -91,6 +91,10 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     // the observed head changes or a base refresh restarts polling, so a loop
     // deadline never blames checks already observed passing on this head.
     observed_owed: Option<(Option<String>, OwedHostedChecks)>,
+    // Latest bounded check-category projection (required, review-owed and
+    // optional) observed for the current PR head, carried into merge
+    // completion evidence.
+    pub(super) observed_checks: Option<(Option<String>, Value)>,
     pub(super) diagnostic: Value,
 }
 
@@ -138,8 +142,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             preflight_bubblewrap: None,
             pending_check_wait: None,
             observed_owed: None,
+            observed_checks: None,
             diagnostic: json!({"pr":{"state":"not_collected"},
-                "required_checks":{"state":"not_collected"}, "status_observations":0,
+                "required_checks":{"state":"not_collected"},
+                "checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
         }
     }
@@ -346,6 +352,13 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         {
             self.observed_owed = None;
         }
+        if self
+            .observed_checks
+            .as_ref()
+            .is_some_and(|(head, _)| head.as_deref() != status.head_sha.as_deref())
+        {
+            self.observed_checks = None;
+        }
         let has_failures = !failed_checks(status).is_empty();
         // [model ranking §5.1] A check recorded failing with no known cause
         // that now passes on the same head was flaky.
@@ -375,6 +388,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         diagnostic["pr"] = diagnostics::status(status);
         diagnostic["base_suspicion"] = Value::Null;
         diagnostic["required_checks"] = json!({"state":"not_collected"});
+        diagnostic["checks"] = json!({"state":"not_collected"});
         diagnostic["unreported_wait"] = json!({"state":"not_collected"});
         diagnostic["status_observations"] = json!(
             diagnostic["status_observations"]
@@ -579,6 +593,7 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         let refresh = poll.refresh_base(&status, false)?;
         if matches!(refresh, RefreshStep::Changed) {
             poll.observed_owed = None;
+            poll.observed_checks = None;
             continue;
         }
         let mut refresh_wait = matches!(
@@ -597,6 +612,7 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         let state = poll.read_required_checks(&status)?;
         if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
             poll.observed_owed = None;
+            poll.observed_checks = None;
             continue;
         }
         poll.note_elapsed()?;
