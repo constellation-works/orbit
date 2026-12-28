@@ -357,7 +357,7 @@ fn task_list_all_refusal_names_status_omission_and_search() {
 /// refusal of `query` (the `orbit.search` name) and of the `q` shorthand names
 /// `view: "bounded"` with `workspace` and `search`, plus `orbit.search` for
 /// full-text search, instead of listing the valid fields; `q` is not suggested
-/// as `query`. A default `search` still lists, and an unrelated unknown field
+/// as `query`. The bounded search route works, and an unrelated unknown field
 /// keeps the generic refusal with no `query` hint.
 #[test]
 fn task_list_query_refusal_names_search_and_orbit_search() {
@@ -414,7 +414,12 @@ fn task_list_query_refusal_names_search_and_orbit_search() {
         &[
             "orbit.task.list",
             "--input",
-            &json!({"search": "foo"}).to_string(),
+            &json!({
+                "view": "bounded",
+                "workspace": "task-list-query-hint",
+                "search": "foo"
+            })
+            .to_string(),
         ],
     );
 
