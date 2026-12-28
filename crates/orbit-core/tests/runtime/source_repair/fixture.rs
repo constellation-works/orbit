@@ -933,6 +933,14 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
+/// Run `operation` on a source clock that does not advance. Review proof reads
+/// git under a wall-clock budget that a loaded test host can overrun, and these
+/// scenarios assert verdicts, not that budget.
+pub(super) fn with_steady_source_clock<T>(operation: impl FnOnce() -> T) -> T {
+    let now = std::time::Instant::now();
+    orbit_core::test_support::with_delivery_source_clock(move || now, operation)
+}
+
 /// The commit `branch` names on the fixture's origin, read through its
 /// rewritten URL, which must reach this fixture's own bare remote.
 fn origin_head(f: &Fixture) -> String {
