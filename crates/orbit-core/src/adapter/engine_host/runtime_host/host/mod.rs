@@ -62,6 +62,11 @@ impl<'a> EngineHost<'a> {
             )),
             activity_wall_clock_timeouts: settings.activity_wall_clock_timeouts().clone(),
             requires_claude_worker_credential: cfg!(target_os = "macos"),
+            dropped_credentials: runtime
+                .base()
+                .execution_env_policy()
+                .dropped_credentials()
+                .cloned(),
             validation_build_output_env: runtime
                 .base()
                 .validation_env_policy()
