@@ -201,6 +201,7 @@ pub(super) fn cli_command_with_width(
 }
 
 /// Assemble the command tree with explicit plugin groups at piped width `0`.
+#[cfg(test)]
 pub(super) fn cli_command_for_test(groups: &[orbit_core::app::plugin::PluginCliGroup]) -> Command {
     cli_command_with_width(groups, 0)
 }

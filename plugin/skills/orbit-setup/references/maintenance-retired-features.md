@@ -1,5 +1,13 @@
 # Maintenance: retired features and their keys
 
+## Contents
+
+- [Retired features and their keys](#retired-features-and-their-keys)
+- [Renamed commands](#renamed-commands)
+- [Workspace-agent corpus](#workspace-agent-corpus)
+- [Retired seeded routines](#retired-seeded-routines)
+- [Retired activity backends](#retired-activity-backends)
+
 ## Retired features and their keys
 
 A removed feature can leave configuration keys or an MCP toolset name behind; a
