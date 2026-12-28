@@ -775,6 +775,72 @@ fn tool_toggles_and_mcp_registration_print_json_documents() {
 }
 
 #[test]
+fn unknown_crew_errors_offer_recovery_and_keep_json_candidates() {
+    let fixture = Fixture::new();
+    fixture.init_machine_and_workspace();
+    let task = fixture
+        .orbit()
+        .args(["task", "add", "--title", "qa", "--complexity", "low"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let task = String::from_utf8(task).expect("task id").trim().to_owned();
+    let cases: Vec<Vec<&str>> = vec![
+        vec![
+            "task",
+            "add",
+            "--title",
+            "qa",
+            "--complexity",
+            "low",
+            "--crew",
+            "opsu",
+        ],
+        vec!["task", "update", &task, "--crew", "opsu"],
+        vec!["run", "auto", "--allow-crew", "opsu"],
+        vec!["run", "ship", &task, "--allow-crew", "opsu"],
+        vec!["config", "set", "workflow.default_crew", "opsu"],
+    ];
+    for args in cases {
+        let output = fixture.orbit().args(&args).output().expect("run command");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Did you mean 'opus'?"),
+            "{args:?}: {stderr}"
+        );
+        assert!(stderr.contains("orbit config show"), "{args:?}: {stderr}");
+        let output = fixture
+            .orbit()
+            .args(&args)
+            .arg("--json")
+            .output()
+            .expect("run JSON command");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).expect("JSON error");
+        assert_eq!(error["code"], "invalid_input", "{args:?}: {error}");
+        assert!(
+            error["did_you_mean"]
+                .as_array()
+                .expect("candidates")
+                .contains(&Value::String("opus".into())),
+            "{args:?}: {error}"
+        );
+    }
+    let output = fixture
+        .orbit()
+        .args(["task", "update", &task, "--crew", "zzzzzzzzzz"])
+        .output()
+        .expect("run command");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("orbit config show"), "{stderr}");
+    assert!(!stderr.contains("Did you mean"), "{stderr}");
+}
+
+#[test]
 fn task_update_refuses_empty_updates_and_unknown_pr_statuses() {
     let fixture = Fixture::new();
     fixture.init_machine_and_workspace();
