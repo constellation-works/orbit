@@ -554,7 +554,7 @@ It drives task writes and provider output through the CLI under `sandbox: off`, 
 
 ## Run the runtime test suite on Linux, not on a Mac
 
-Don't run Orbit's runtime test suite (`crates/orbit-core/tests/runtime`, `cargo test --test runtime`) on a Mac, neither whole nor in large parts. Its many short-lived temporary workspaces overload macOS's file-event service, `fseventsd`, which can use up the machine's memory.
+Don't run Orbit's runtime test suite (`crates/orbit-core/tests/runtime`, `cargo test --test runtime`) on a Mac, neither whole nor in large parts. Its many short-lived temporary workspaces overload macOS's file-event service, `fseventsd`, which can use up the machine's memory. `make ci`, `make test` and `cargo test -p orbit-core` include the suite.
 
 Let hosted CI run the suite, or run it on a Linux host. On a Mac, run a single test by its full name:
 
