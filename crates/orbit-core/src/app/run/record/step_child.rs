@@ -1,10 +1,10 @@
-//! Stopping the processes that the shell and script steps of a run left
-//! running.
+//! Stopping the agent processes and shell/script step processes that a run
+//! left running.
 //!
-//! Each of them leads a process group of its own. The worker passes a SIGTERM
-//! on to that group, and the leader may end on it while a program it started
-//! does not. Once the leader is gone, nothing proves whose group the number
-//! names, so the group is bound before the worker is signalled.
+//! Each of them leads a process group of its own. The leader may end on
+//! SIGTERM while a program it started ignores it. Once the leader is gone,
+//! nothing proves whose group the number names, so every open process and its
+//! group are bound before the worker is signalled.
 
 use orbit_common::OrbitError;
 use orbit_common::process::identity::{
@@ -20,26 +20,52 @@ use super::owner::{
     RUN_OWNER_TERMINATION_GRACE, RUN_OWNER_TERMINATION_POLL, process_group_is_alive,
 };
 use crate::runtime::Stored;
-use crate::runtime::audit::run::OpenStepProcess;
 
-/// The step children of one run, bound while their leaders can be verified.
-pub(super) struct StepChildren<'a> {
-    stored: &'a Stored,
-    run_id: &'a str,
-    bound: Vec<(OpenStepProcess, StepGroup)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChildKind {
+    Provider,
+    Step,
 }
 
-impl<'a> StepChildren<'a> {
-    /// Bind the step children `run_id` has open. One that cannot be bound now
-    /// is looked at again by [`stop`](Self::stop), which reports it.
+impl ChildKind {
+    fn unverified_reason(self) -> &'static str {
+        match self {
+            Self::Provider => "provider liveness or identity could not be verified; no signal sent",
+            Self::Step => {
+                "liveness or identity of a shell or script step's process could not be \
+                 verified; no signal sent"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordedChild {
+    kind: ChildKind,
+    pid: u32,
+    pid_start_time: Option<String>,
+}
+
+/// The open agent processes and shell/script step children of one run, bound
+/// while their leaders can be verified.
+pub(super) struct RunChildren<'a> {
+    stored: &'a Stored,
+    run_id: &'a str,
+    bound: Vec<(RecordedChild, ChildGroup)>,
+}
+
+impl<'a> RunChildren<'a> {
+    /// Bind the agent and step children `run_id` has open. One that cannot be
+    /// bound now is looked at again by [`stop`](Self::stop), which reports it.
     pub(super) fn bind(stored: &'a Stored, run_id: &'a str) -> Self {
-        let bound = stored
-            .open_step_processes(run_id)
-            .unwrap_or_default()
+        let providers = open_provider_children(stored, run_id).unwrap_or_default();
+        let steps = open_step_children(stored, run_id).unwrap_or_default();
+        let bound = providers
             .into_iter()
-            .filter_map(|process| {
-                let group = StepGroup::bind(&process).ok().flatten()?;
-                Some((process, group))
+            .chain(steps)
+            .filter_map(|child| {
+                let group = ChildGroup::bind(&child).ok().flatten()?;
+                Some((child, group))
             })
             .collect();
         Self {
@@ -49,54 +75,66 @@ impl<'a> StepChildren<'a> {
         }
     }
 
-    /// Stop the bound children, then those that were recorded since. All are
-    /// tried before the first failure is reported.
-    pub(super) fn stop(self) -> Result<(), OrbitError> {
-        let mut outcome = Ok(());
+    /// Stop the bound children, then those that were recorded since, returning
+    /// how many agent processes were stopped. All are tried before the first
+    /// failure is reported.
+    pub(super) fn stop(self) -> Result<usize, OrbitError> {
+        let mut outcome: Result<usize, OrbitError> = Ok(0);
         let mut known = Vec::new();
-        for (process, group) in self.bound {
-            outcome = outcome.and(group.stop());
-            known.push(process);
+        for (child, group) in self.bound {
+            outcome = combine(outcome, group.stop(), child.kind);
+            known.push(child);
         }
-        let open = self
-            .stored
-            .open_step_processes(self.run_id)
-            .map_err(|error| OrbitError::RunProviderTeardownUnconfirmed {
-                pid: None,
-                reason: format!("could not read step process evidence: {error}"),
-            })?;
-        for process in open.iter().filter(|process| !known.contains(process)) {
-            outcome = outcome.and(match StepGroup::bind(process) {
-                Ok(Some(group)) => group.stop(),
-                Ok(None) => Ok(()),
-                Err(error) => Err(error),
-            });
+        // Read both sources before failing so both kinds are still tried even
+        // when one audit read fails.
+        let providers = open_provider_children(self.stored, self.run_id);
+        let steps = open_step_children(self.stored, self.run_id);
+        for open in [providers, steps] {
+            match open {
+                Ok(children) => {
+                    for child in children {
+                        if known.contains(&child) {
+                            continue;
+                        }
+                        let stopped = match ChildGroup::bind(&child) {
+                            Ok(Some(group)) => group.stop(),
+                            Ok(None) => Ok(false),
+                            Err(error) => Err(error),
+                        };
+                        outcome = combine(outcome, stopped, child.kind);
+                        known.push(child);
+                    }
+                }
+                Err(error) => {
+                    if outcome.is_ok() {
+                        outcome = Err(error);
+                    }
+                }
+            }
         }
         outcome
     }
 }
 
-/// One step child's process group: its leader and every member seen in it,
-/// each bound to its identity.
-struct StepGroup {
+/// One child's process group: its leader and every member seen in it, each
+/// bound to its identity.
+struct ChildGroup {
     leader: u32,
     members: Vec<(u32, BoundProcess)>,
 }
 
-impl StepGroup {
+impl ChildGroup {
     /// `None` when nothing of the child is left.
     ///
     /// # Errors
     /// Fails when the leader cannot be verified, or is gone while its group
     /// still runs.
-    fn bind(process: &OpenStepProcess) -> Result<Option<Self>, OrbitError> {
+    fn bind(process: &RecordedChild) -> Result<Option<Self>, OrbitError> {
         let pid = process.pid;
         let token = process.pid_start_time.as_deref();
         let unverified = || OrbitError::RunProviderTeardownUnconfirmed {
             pid: Some(pid),
-            reason: "liveness or identity of a shell or script step's process could not be \
-                     verified; no signal sent"
-                .to_string(),
+            reason: process.kind.unverified_reason().to_string(),
         };
         // SAFETY: `getpgrp` takes no arguments and only reads this process's
         // group id.
@@ -117,6 +155,13 @@ impl StepGroup {
                     members: vec![(pid, leader)],
                 };
                 group.adopt()?;
+                if group.members.len() == 1 && !group.members[0].1.is_alive()? {
+                    return if group_left_behind(pid, token) {
+                        Err(incomplete(pid, false, false))
+                    } else {
+                        Ok(None)
+                    };
+                }
                 Ok(Some(group))
             }
             // A process of another user cannot be bound, but its start time may
@@ -156,17 +201,23 @@ impl StepGroup {
             && !group_left_behind(self.leader, None)
     }
 
-    /// The leader last, so that it can still reap its children.
-    fn signal(&self, signal: libc::c_int) {
+    /// The leader last, so that it can still reap its children. Returns whether
+    /// at least one live member received the signal.
+    fn signal(&self, signal: libc::c_int) -> bool {
         let (leader, others): (Vec<_>, Vec<_>) = self
             .members
             .iter()
             .partition(|(pid, _)| *pid == self.leader);
+        let mut signalled = false;
         for (pid, member) in others.into_iter().chain(leader) {
-            if let Err(error) = member.signal(signal) {
-                tracing::debug!(pid, signal, %error, "step process not signalled");
+            match member.signal(signal) {
+                Ok(sent) => signalled |= sent,
+                Err(error) => {
+                    tracing::debug!(pid, signal, %error, "child process not signalled");
+                }
             }
         }
+        signalled
     }
 
     fn pgid(&self) -> libc::pid_t {
@@ -199,7 +250,9 @@ impl StepGroup {
     }
 
     /// SIGTERM, a grace, then SIGKILL until nothing of the group is left.
-    fn stop(mut self) -> Result<(), OrbitError> {
+    /// Returns whether any live member was signalled by this stop.
+    fn stop(mut self) -> Result<bool, OrbitError> {
+        let mut signalled = false;
         for signal in [libc::SIGTERM, libc::SIGKILL] {
             let deadline = Instant::now() + RUN_OWNER_TERMINATION_GRACE;
             let mut due = true;
@@ -207,13 +260,13 @@ impl StepGroup {
                 // A process missed or not signalled here is still running
                 // when the group is checked, so it cannot pass for stopped.
                 if let Err(error) = self.adopt() {
-                    tracing::debug!(leader = self.leader, %error, "step group not read");
+                    tracing::debug!(leader = self.leader, %error, "child group not read");
                 }
                 if self.exited() {
-                    return Ok(());
+                    return Ok(signalled);
                 }
                 if due {
-                    self.signal(signal);
+                    signalled |= self.signal(signal);
                 }
                 // What a member starts to clean up gets no SIGTERM of its own.
                 due = signal == libc::SIGKILL;
@@ -221,7 +274,7 @@ impl StepGroup {
             }
         }
         if self.exited() {
-            return Ok(());
+            return Ok(signalled);
         }
         let leader_alive = self
             .members
@@ -240,6 +293,54 @@ pub(super) fn group_left_behind(leader: u32, token: Option<&str>) -> bool {
     !token.is_some_and(token_is_from_another_boot)
         && process_group_is_alive(leader as libc::pid_t)
         && !process_is_alive(leader)
+}
+
+fn open_provider_children(stored: &Stored, run_id: &str) -> Result<Vec<RecordedChild>, OrbitError> {
+    let processes = stored
+        .collect_run_provider_processes_with(run_id, |_, _| ProcessLiveness::Unknown)
+        .map_err(|error| OrbitError::RunProviderTeardownUnconfirmed {
+            pid: None,
+            reason: format!("could not read provider process evidence: {error}"),
+        })?;
+    Ok(processes
+        .into_iter()
+        .filter(|process| !process.finished)
+        .map(|process| RecordedChild {
+            kind: ChildKind::Provider,
+            pid: process.pid,
+            pid_start_time: process.pid_start_time,
+        })
+        .collect())
+}
+
+fn open_step_children(stored: &Stored, run_id: &str) -> Result<Vec<RecordedChild>, OrbitError> {
+    let processes = stored.open_step_processes(run_id).map_err(|error| {
+        OrbitError::RunProviderTeardownUnconfirmed {
+            pid: None,
+            reason: format!("could not read step process evidence: {error}"),
+        }
+    })?;
+    Ok(processes
+        .into_iter()
+        .map(|process| RecordedChild {
+            kind: ChildKind::Step,
+            pid: process.pid,
+            pid_start_time: process.pid_start_time,
+        })
+        .collect())
+}
+
+fn combine(
+    outcome: Result<usize, OrbitError>,
+    stopped: Result<bool, OrbitError>,
+    kind: ChildKind,
+) -> Result<usize, OrbitError> {
+    match (outcome, stopped) {
+        (Ok(count), Ok(true)) if kind == ChildKind::Provider => Ok(count + 1),
+        (Ok(count), Ok(_)) => Ok(count),
+        (Err(first), _) => Err(first),
+        (Ok(_), Err(error)) => Err(error),
+    }
 }
 
 fn incomplete(leader: u32, signalled: bool, leader_alive: bool) -> OrbitError {

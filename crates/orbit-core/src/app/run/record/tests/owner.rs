@@ -1,68 +1,14 @@
-//! Owner and provider signalling safety with injected identity probes.
+//! Owner signalling safety with injected identity probes.
 
 #[cfg(unix)]
 use orbit_common::process::identity::STABLE_TOKEN_PREFIX;
 #[cfg(unix)]
-use orbit_common::process::identity::{
-    PidNamespaceScope, ProbeOutcome, ProcessLiveness, probe_process_start_identity,
-    process_is_alive,
-};
+use orbit_common::process::identity::{PidNamespaceScope, ProbeOutcome};
 
 #[cfg(any(target_os = "linux", unix))]
 use crate::app::run::record;
 #[cfg(unix)]
-use crate::app::run::record::owner::{
-    OwnerIdentity, ProviderStop, classify_run_owner_with_probes, stop_provider_process,
-    stop_provider_process_with_probe,
-};
-
-/// Fault injection: conservative Alive cannot authorize signalling when the
-/// live start identity is unreadable, absent, or different [ORB-15618]. The
-/// public cancellation boundary cannot force these kernel probe outcomes.
-#[cfg(unix)]
-#[test]
-fn provider_signalling_requires_a_verified_live_identity() {
-    let persisted = format!("{STABLE_TOKEN_PREFIX}pidns=-:Sun Aug  2 20:13:45 2026");
-    for (probe, expected) in [
-        (ProbeOutcome::Unavailable, ProviderStop::Unverified),
-        (ProbeOutcome::NoProcess, ProviderStop::Unverified),
-        (
-            ProbeOutcome::Token(format!(
-                "{STABLE_TOKEN_PREFIX}pidns=-:Sun Aug  2 20:13:46 2026"
-            )),
-            ProviderStop::NotRunning,
-        ),
-    ] {
-        let provider = orbit_common::test_env::spawn_unrelated_process();
-        let outcome = stop_provider_process_with_probe(
-            provider.pid(),
-            Some(&persisted),
-            |_, _| ProcessLiveness::Alive,
-            |_| probe.clone(),
-        )
-        .unwrap();
-        assert_eq!(outcome, expected, "identity probe {probe:?}");
-        assert!(
-            process_is_alive(provider.pid()),
-            "an unverified provider must receive no signal [ORB-15618]: {probe:?}"
-        );
-    }
-
-    // Positive control: real probes and process-group teardown still stop an
-    // owned child once its recorded start identity is positively verified.
-    let provider = orbit_common::test_env::spawn_unrelated_process();
-    let ProbeOutcome::Token(token) = probe_process_start_identity(provider.pid()) else {
-        panic!("an owned provider child's start identity must be readable");
-    };
-    assert_eq!(
-        stop_provider_process(provider.pid(), Some(&token)).unwrap(),
-        ProviderStop::Stopped
-    );
-    assert!(
-        !process_is_alive(provider.pid()),
-        "verified provider teardown must leave the child stopped"
-    );
-}
+use crate::app::run::record::owner::{OwnerIdentity, classify_run_owner_with_probes};
 
 // ---- Cross-PID-namespace regression coverage (ORB-10594) ----
 //
@@ -155,13 +101,12 @@ fn signal_owner_after_exit_returns_already_exited() {
 }
 
 /// Deterministic exit/reuse at cancellation boundaries that the runtime API
-/// cannot force. Both callers share the same identity-bound teardown protocol.
+/// cannot force: owner teardown retains its initial binding and never
+/// escalates against a replacement identity.
 #[cfg(unix)]
 #[test]
-fn owner_and_provider_never_escalate_against_a_replacement_identity() {
-    use crate::app::run::record::owner::{
-        TeardownTarget, signal_run_owner_with_binding, stop_provider_process_with_binding,
-    };
+fn owner_never_escalates_against_a_replacement_identity() {
+    use crate::app::run::record::owner::{TeardownTarget, signal_run_owner_with_binding};
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::time::Duration;
@@ -244,159 +189,108 @@ fn owner_and_provider_never_escalate_against_a_replacement_identity() {
     } else {
         43210
     };
-    for provider in [false, true] {
-        for grouped in [false, true] {
-            for (change_at, ignore_term, expected_signals) in [
-                (0, true, vec![]),               // replacement during initial verification
-                (1, true, vec![]),               // bound original exits just before TERM
-                (2, true, vec![libc::SIGTERM]),  // reuse during grace
-                (3, false, vec![libc::SIGTERM]), // ordinary TERM
-                (3, true, vec![libc::SIGTERM, libc::SIGKILL]), // escalation
-                (4, true, vec![libc::SIGTERM]),  // unbound/reused group remains
-                (5, true, vec![libc::SIGTERM]),  // exit/reuse just before KILL
-                (
-                    6,
-                    true,
-                    if grouped {
-                        vec![]
-                    } else {
-                        vec![libc::SIGTERM, libc::SIGKILL]
-                    },
-                ),
-            ] {
-                let state = Rc::new(RefCell::new(State::default()));
-                let bind = |_, _: Option<&str>| {
-                    Ok(Some(Target {
-                        state: state.clone(),
-                        change_at,
-                        grouped,
-                        ignore_term,
-                        captured_generation: state.borrow().generation,
-                        pid,
-                    }))
-                };
-                if provider {
-                    let result = stop_provider_process_with_binding(
-                        pid,
-                        Some(&token),
-                        |_, _| {
-                            assert!(!state.borrow().prepared);
-                            ProcessLiveness::Alive
-                        },
-                        |_| {
-                            assert!(
-                                !state.borrow().prepared,
-                                "prepare groups only after the identity probe"
-                            );
-                            state.borrow_mut().authorized = true;
-                            if change_at == 0 {
-                                state.borrow_mut().generation = 1;
-                            }
-                            ProbeOutcome::Token(token.clone())
-                        },
-                        bind,
-                    );
-                    if grouped && change_at == 6 {
-                        assert!(
-                            matches!(result, Err(orbit_common::OrbitError::Execution(_))),
-                            "group snapshot refusal must survive authorization and stop teardown"
-                        );
-                    } else if grouped && change_at == 4 {
-                        assert!(
-                            matches!(
-                                result,
-                                Err(orbit_common::OrbitError::RunCancellationIncomplete {
-                                    group_alive: true,
-                                    leader_alive: false,
-                                    ..
-                                })
-                            ),
-                            "an uncertain group must never be reported stopped"
-                        );
-                    } else {
-                        let result = result.unwrap();
-                        assert_eq!(result, ProviderStop::Stopped);
-                    }
+    for grouped in [false, true] {
+        for (change_at, ignore_term, expected_signals) in [
+            (0, true, vec![]),               // replacement during initial verification
+            (1, true, vec![]),               // bound original exits just before TERM
+            (2, true, vec![libc::SIGTERM]),  // reuse during grace
+            (3, false, vec![libc::SIGTERM]), // ordinary TERM
+            (3, true, vec![libc::SIGTERM, libc::SIGKILL]), // escalation
+            (4, true, vec![libc::SIGTERM]),  // unbound/reused group remains
+            (5, true, vec![libc::SIGTERM]),  // exit/reuse just before KILL
+            (
+                6,
+                true,
+                if grouped {
+                    vec![]
                 } else {
-                    let result = signal_run_owner_with_binding(
-                        &owner_run(Some(pid), Some(token.clone())),
-                        || {
-                            assert!(
-                                !state.borrow().prepared,
-                                "prepare groups only after the identity probe"
-                            );
-                            state.borrow_mut().authorized = true;
-                            if change_at == 0 {
-                                state.borrow_mut().generation = 1;
-                            }
-                            OwnerIdentity::Verified
-                        },
-                        bind,
+                    vec![libc::SIGTERM, libc::SIGKILL]
+                },
+            ),
+        ] {
+            let state = Rc::new(RefCell::new(State::default()));
+            let bind = |_, _: Option<&str>| {
+                Ok(Some(Target {
+                    state: state.clone(),
+                    change_at,
+                    grouped,
+                    ignore_term,
+                    captured_generation: state.borrow().generation,
+                    pid,
+                }))
+            };
+            let result = signal_run_owner_with_binding(
+                &owner_run(Some(pid), Some(token.clone())),
+                || {
+                    assert!(
+                        !state.borrow().prepared,
+                        "prepare groups only after the identity probe"
                     );
-                    if grouped && change_at == 6 {
-                        assert!(
-                            matches!(result, Err(orbit_common::OrbitError::Execution(_))),
-                            "group snapshot refusal must survive authorization and stop teardown"
-                        );
-                    } else if grouped && change_at == 4 {
-                        assert!(
-                            matches!(
-                                result,
-                                Err(orbit_common::OrbitError::RunCancellationIncomplete {
-                                    group_alive: true,
-                                    leader_alive: false,
-                                    ..
-                                })
-                            ),
-                            "an uncertain group must never be reported stopped"
-                        );
-                    } else {
-                        let result = result.unwrap();
-                        assert_eq!(
-                            result,
-                            match (change_at, ignore_term, grouped) {
-                                (3 | 5 | 6, true, true) => "killed_process_group",
-                                (3 | 5 | 6, true, false) => "killed_owner",
-                                (_, _, true) => "terminated_process_group",
-                                (_, _, false) => "terminated_owner",
-                            }
-                        );
+                    state.borrow_mut().authorized = true;
+                    if change_at == 0 {
+                        state.borrow_mut().generation = 1;
                     }
-                }
+                    OwnerIdentity::Verified
+                },
+                bind,
+            );
+            if grouped && change_at == 6 {
+                assert!(
+                    matches!(result, Err(orbit_common::OrbitError::Execution(_))),
+                    "group snapshot refusal must survive authorization and stop teardown"
+                );
+            } else if grouped && change_at == 4 {
+                assert!(
+                    matches!(
+                        result,
+                        Err(orbit_common::OrbitError::RunCancellationIncomplete {
+                            group_alive: true,
+                            leader_alive: false,
+                            ..
+                        })
+                    ),
+                    "an uncertain group must never be reported stopped"
+                );
+            } else {
+                let result = result.unwrap();
                 assert_eq!(
-                    state.borrow().signals,
-                    expected_signals
-                        .into_iter()
-                        .map(|signal| (0, signal))
-                        .collect::<Vec<_>>(),
-                    "replacement must never receive TERM/KILL: provider={provider}, group={grouped}, boundary={change_at}"
+                    result,
+                    match (change_at, ignore_term, grouped) {
+                        (3 | 5 | 6, true, true) => "killed_process_group",
+                        (3 | 5 | 6, true, false) => "killed_owner",
+                        (_, _, true) => "terminated_process_group",
+                        (_, _, false) => "terminated_owner",
+                    }
                 );
             }
+            assert_eq!(
+                state.borrow().signals,
+                expected_signals
+                    .into_iter()
+                    .map(|signal| (0, signal))
+                    .collect::<Vec<_>>(),
+                "replacement must never receive TERM/KILL: group={grouped}, boundary={change_at}"
+            );
         }
     }
-    // Binding must precede the liveness probe too: its real implementation
-    // compares the persisted identity internally, before the explicit probe.
+    // Binding must precede the identity check: its real implementation retains
+    // the handle before the observational probe can race exit and reuse.
     let order = Rc::new(RefCell::new(Vec::new()));
-    let result = stop_provider_process_with_binding::<_, _, Target>(
-        pid,
-        Some(&token),
-        |_, _| {
-            order.borrow_mut().push("liveness");
-            ProcessLiveness::Alive
-        },
-        |_| {
+    let result = signal_run_owner_with_binding::<Target>(
+        &owner_run(Some(pid), Some(token)),
+        || {
             order.borrow_mut().push("identity");
-            ProbeOutcome::Token(token.clone())
+            OwnerIdentity::Verified
         },
         |_, _| {
             order.borrow_mut().push("bind");
             Ok(None)
         },
     );
-    assert_eq!(result.unwrap(), ProviderStop::NotRunning);
+    assert_eq!(result.unwrap(), "already_exited");
     assert_eq!(
         *order.borrow(),
-        ["bind", "liveness", "identity"],
-        "the native handle must be retained before either identity-bearing probe"
+        ["bind", "identity"],
+        "the native handle must be retained before the identity probe"
     );
 }

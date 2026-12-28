@@ -30,8 +30,6 @@ use std::collections::HashMap;
 #[cfg(unix)]
 use std::collections::HashSet;
 
-#[cfg(unix)]
-use super::owner::{ProviderStop, stop_provider_process};
 use super::owner::{signal_run_owner_confirmed, signal_run_owner_process};
 use super::state_write::RunStateCreation;
 #[cfg(test)]

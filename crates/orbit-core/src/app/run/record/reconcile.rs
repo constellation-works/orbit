@@ -617,21 +617,25 @@ where
     let providers = processes
         .iter()
         .filter(|process| !process.finished)
-        .map(|process| (process.liveness, process.pid_start_time.as_deref()));
+        .map(|process| {
+            (
+                process.pid,
+                process.pid_start_time.as_deref(),
+                process.liveness,
+            )
+        });
     // The child of a shell or script step holds the worktree the same way.
     let steps = step_processes.iter().map(|process| {
         let token = process.pid_start_time.as_deref();
-        let liveness = match provider_probe(process.pid, token) {
+        (process.pid, token, provider_probe(process.pid, token))
+    });
+    for (pid, token, liveness) in providers.chain(steps) {
+        let liveness = match liveness {
             // Its programs may go on in the group it led.
             #[cfg(unix)]
-            ProcessLiveness::Exited if group_left_behind(process.pid, token) => {
-                ProcessLiveness::Alive
-            }
+            ProcessLiveness::Exited if group_left_behind(pid, token) => ProcessLiveness::Alive,
             liveness => liveness,
         };
-        (liveness, token)
-    });
-    for (liveness, token) in providers.chain(steps) {
         open += 1;
         match liveness {
             ProcessLiveness::Alive if token.is_some_and(is_stable_token) => {
