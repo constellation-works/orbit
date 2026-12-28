@@ -3,7 +3,7 @@ use orbit_common::{Env, env_vars};
 use std::ffi::OsStr;
 
 use super::host_ssh::host_ssh_command;
-use super::old_names;
+use super::old_name;
 use super::output_args::{install_output_args, plain_header, requested_output};
 use super::resolved::generation_root;
 use crate::command;
@@ -268,7 +268,7 @@ pub(super) fn parse_cli(env: &Env) -> ParsedCli {
     // tree, so help, suggestions and errors keep their current wording.
     let mut root = cli_command(&[], env);
     let parsed = root.try_get_matches_from_mut(&args).or_else(|error| {
-        let Some(renamed) = old_names::rewrite(&root, &args) else {
+        let Some(renamed) = old_name::rewrite(&root, &args) else {
             return Err(error);
         };
         args = renamed.args;

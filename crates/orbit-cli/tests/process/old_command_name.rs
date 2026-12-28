@@ -61,15 +61,16 @@ impl Fixture {
                 .expect("make fake clock manager executable");
         }
         crate::git_repo::init(&work);
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").expect("PATH is set")
+        );
         let fixture = Self {
-            path: format!(
-                "{}:{}",
-                bin.display(),
-                std::env::var("PATH").expect("PATH is set")
-            ),
             _temp: temp,
             home,
             work,
+            path,
         };
         fixture.ok(&[
             "init",

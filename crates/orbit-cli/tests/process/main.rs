@@ -29,7 +29,7 @@ mod git_repo;
 mod isolated_test;
 mod job_resume_detached;
 #[cfg(unix)]
-mod old_command_names;
+mod old_command_name;
 mod run_observation;
 mod server_readiness;
 /// The CLI's short UTC time form, so expected human text follows the clock.

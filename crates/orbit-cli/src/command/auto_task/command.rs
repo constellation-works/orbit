@@ -29,6 +29,27 @@ pub struct AutoTaskCommand {
     pub command: AutoTaskInvocation,
 }
 
+impl ExecuteCore for AutoTaskCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Invocation { spec, mut input } = self.command.invocation;
+        let filter = prepare(spec.verb, &mut input)?;
+        let name = input
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let value =
+            auto_task::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value();
+        let value = if spec.verb == AutoTaskVerb::List {
+            orbit_core::app::auto_task::AutoTaskListingProfile::Cli
+                .project_auto_task_tool_document(value)
+        } else {
+            value
+        };
+        render(spec.verb, &name, value, filter)
+    }
+}
+
 /// One parsed auto-task command: its registry operation and the name typed
 /// for it.
 pub struct AutoTaskInvocation {
@@ -37,34 +58,7 @@ pub struct AutoTaskInvocation {
     state_command: Option<&'static str>,
 }
 
-/// Enable a definition
-#[derive(Args)]
-struct EnableArgs {
-    /// Definition name
-    name: String,
-    /// For a condition definition: preview the effect without enabling it
-    #[arg(long)]
-    dry_run: bool,
-}
-
-/// Disable a definition (the kill-switch; it is kept, not removed)
-#[derive(Args)]
-struct DisableArgs {
-    /// Definition name
-    name: String,
-}
-
 impl AutoTaskInvocation {
-    pub(crate) fn invocation(&self) -> &Invocation<AutoTaskVerb> {
-        &self.invocation
-    }
-
-    /// The audit `subcommand` label: the command as typed.
-    pub(crate) fn audit_subcommand(&self) -> String {
-        self.state_command
-            .map_or_else(|| self.invocation.audit_subcommand(), str::to_owned)
-    }
-
     fn toggle(command: &'static str, state: &str, name: String, dry_run: bool) -> Self {
         let mut input = Map::new();
         input.insert("name".into(), json!(name));
@@ -79,6 +73,16 @@ impl AutoTaskInvocation {
             },
             state_command: Some(command),
         }
+    }
+
+    pub(crate) fn invocation(&self) -> &Invocation<AutoTaskVerb> {
+        &self.invocation
+    }
+
+    /// The audit `subcommand` label: the command as typed.
+    pub(crate) fn audit_subcommand(&self) -> String {
+        self.state_command
+            .map_or_else(|| self.invocation.audit_subcommand(), str::to_owned)
     }
 }
 
@@ -118,23 +122,19 @@ impl FromArgMatches for AutoTaskInvocation {
     }
 }
 
-impl ExecuteCore for AutoTaskCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        let Invocation { spec, mut input } = self.command.invocation;
-        let filter = prepare(spec.verb, &mut input)?;
-        let name = input
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let value =
-            auto_task::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value();
-        let value = if spec.verb == AutoTaskVerb::List {
-            orbit_core::app::auto_task::AutoTaskListingProfile::Cli
-                .project_auto_task_tool_document(value)
-        } else {
-            value
-        };
-        render(spec.verb, &name, value, filter)
-    }
+/// Enable a definition
+#[derive(Args)]
+struct EnableArgs {
+    /// Definition name
+    name: String,
+    /// For a condition definition: preview the effect without enabling it
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// Disable a definition (the kill-switch; it is kept, not removed)
+#[derive(Args)]
+struct DisableArgs {
+    /// Definition name
+    name: String,
 }

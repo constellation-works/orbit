@@ -6,17 +6,6 @@
 use clap::Command;
 use std::ffi::OsString;
 
-/// How the words after an old command path become the new command's.
-#[derive(Clone, Copy)]
-enum Move {
-    /// Only the path changes.
-    Path(&'static [&'static str]),
-    /// `routine init [--install-clock]`: without the flag it installed nothing.
-    ClockInstall,
-    /// `auto-task toggle NAME on|off`: the state names the command.
-    AutoTaskState,
-}
-
 // Each entry leaves with the release after the one that ships it.
 const OLD_NAMES: &[(&[&str], Move)] = &[
     // compat-until: 2027-01-28 (ORB-42692)
@@ -47,6 +36,17 @@ const OLD_NAMES: &[(&[&str], Move)] = &[
     // compat-until: 2027-01-28 (ORB-42692)
     (&["log", "tail"], Move::Path(&["log"])),
 ];
+
+/// How the words after an old command path become the new command's.
+#[derive(Clone, Copy)]
+enum Move {
+    /// Only the path changes.
+    Path(&'static [&'static str]),
+    /// `routine init [--install-clock]`: without the flag it installed nothing.
+    ClockInstall,
+    /// `auto-task toggle NAME on|off`: the state names the command.
+    AutoTaskState,
+}
 
 /// An old command line in the new command's words.
 #[derive(Debug, PartialEq, Eq)]

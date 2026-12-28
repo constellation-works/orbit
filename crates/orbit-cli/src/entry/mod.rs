@@ -6,7 +6,7 @@ mod discover;
 mod finish;
 pub(crate) mod forward_warning;
 mod host_ssh;
-mod old_names;
+mod old_name;
 mod output_args;
 pub(crate) mod resolved;
 pub(super) mod run;
