@@ -1,6 +1,6 @@
+use cw_sandbox::rule::Glob;
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex, render_glob_path};
-use regex::Regex;
+use orbit_types::policy::ResolvedFsProfile;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
@@ -55,10 +55,10 @@ pub struct PreparedWriteGrants {
 }
 
 /// The profile's `modify` rules compiled once, in rule order. Every
-/// last-match-wins lookup a compile makes shares these regexes instead of
-/// rebuilding one per rule per lookup.
+/// last-match-wins lookup a compile makes shares these globs instead of
+/// compiling one per rule per lookup.
 pub(super) struct CompiledModifyRules<'a> {
-    rules: Vec<(&'a str, Regex)>,
+    rules: Vec<(&'a str, Glob)>,
 }
 
 impl<'a> CompiledModifyRules<'a> {
@@ -66,18 +66,18 @@ impl<'a> CompiledModifyRules<'a> {
         let rules = profile
             .modify
             .iter()
-            .map(|rule| compile_rule_regex(rule).map(|regex| (rule.as_str(), regex)))
-            .collect::<Result<_, _>>()?;
+            .map(|rule| Glob::new(rule).map(|glob| (rule.as_str(), glob)))
+            .collect::<Result<_, _>>()
+            .map_err(crate::sandbox_error::sandbox_error)?;
         Ok(Self { rules })
     }
 
     /// The rule that decides `path` under last-match-wins, if any matches.
     fn deciding_rule(&self, path: &Path) -> Option<&'a str> {
-        let rendered = render_glob_path(path);
         self.rules
             .iter()
             .rev()
-            .find(|(_, regex)| regex.is_match(&rendered))
+            .find(|(_, glob)| glob.matches(path))
             .map(|(rule, _)| *rule)
     }
 
@@ -423,14 +423,4 @@ fn write_anchor_kind(rule: &str) -> WriteAnchorKind {
     } else {
         WriteAnchorKind::File
     }
-}
-
-/// Compile a rule body (or a `!`-prefixed rule) into its glob regex.
-pub(super) fn compile_rule_regex(rule: &str) -> Result<Regex, OrbitError> {
-    let body = rule.strip_prefix('!').unwrap_or(rule);
-    compile_glob_regex(body).map_err(|error| {
-        OrbitError::InvalidInput(format!(
-            "invalid linux-bwrap filesystem glob `{body}`: {error}"
-        ))
-    })
 }

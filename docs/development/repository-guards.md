@@ -420,7 +420,7 @@ Several regressions also execute the registered tests: escaped or spaced attribu
 - a normal dependency that only test targets use;
 - a `[workspace.dependencies]` entry no member declares.
 
-Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
+Keep a feature-only dependency in its `FEATURE_ONLY` allowlist, with a reason. Keep a dependency that only fixes the version of a crate another dependency brings in in `VERSION_ONLY`, with a reason; its manifest must declare an exact version (`=x.y.z`). Self-test: `python3 scripts/architecture/test-check-unused-dependencies.py`.
 
 ## Portability guards
 

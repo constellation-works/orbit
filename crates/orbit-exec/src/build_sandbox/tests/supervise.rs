@@ -71,7 +71,6 @@ fn a_timed_out_phase_takes_its_process_group_with_it() {
     let started = Instant::now();
     let end = run(
         shell("sleep 30 & echo $! > background.pid; echo started; wait"),
-        (),
         &request(&build_dir, Duration::from_millis(500), u64::MAX, &env),
         &mut log,
     )
@@ -102,7 +101,6 @@ fn a_phase_that_outgrows_the_build_directory_cap_is_killed() {
     let mut log = BuildLog::default();
     let end = run(
         shell("head -c 8192 /dev/zero > big; sleep 30"),
-        (),
         &request(dir.path(), Duration::from_secs(20), 4096, &env),
         &mut log,
     )
@@ -120,7 +118,6 @@ fn a_fast_phase_cannot_exit_with_an_oversized_build_directory() {
     let mut log = BuildLog::default();
     let end = run(
         shell("head -c 8192 /dev/zero > big"),
-        (),
         &request(dir.path(), Duration::from_secs(20), 4096, &env),
         &mut log,
     )
@@ -151,7 +148,6 @@ fn unreadable_build_content_fails_closed_during_and_after_a_phase() {
             shell(&format!(
                 "mkdir hidden && head -c 8192 /dev/zero > hidden/big && chmod 000 hidden{tail}"
             )),
-            (),
             &request(dir.path(), Duration::from_secs(20), 4096, &env),
             &mut log,
         );
@@ -191,7 +187,6 @@ fn a_phase_reports_exit_codes_and_signals() {
         let mut log = BuildLog::default();
         let end = run(
             shell(script),
-            (),
             &request(dir.path(), Duration::from_secs(20), u64::MAX, &env),
             &mut log,
         )
@@ -218,7 +213,6 @@ fn phase_output_shares_one_capped_log_across_streams_and_phases() {
                 "head -c 1024 /dev/zero | tr '\\000' {byte}; \
                  head -c 1024 /dev/zero | tr '\\000' {byte} >&2"
             )),
-            (),
             &request(dir.path(), Duration::from_secs(20), u64::MAX, &env),
             &mut log,
         )
@@ -240,7 +234,6 @@ fn phase_output_shares_one_capped_log_across_streams_and_phases() {
     missing.arg(secret);
     let error = run(
         missing,
-        (),
         &request(dir.path(), Duration::from_secs(20), u64::MAX, &env),
         &mut BuildLog::default(),
     )
@@ -344,7 +337,7 @@ fn the_fetch_ruleset_refuses_tcp_to_any_port_but_443() {
 
     let required = std::env::var(REQUIRE_LANDLOCK_RULESET_ENV).as_deref() == Ok("1");
     let ready = fetch_ruleset_ready(
-        crate::linux_landlock::abi_version(),
+        cw_sandbox::landlock::abi(),
         Path::new("/bin/bash").exists(),
         required,
         &mut std::io::stderr(),
@@ -363,10 +356,9 @@ fn the_fetch_ruleset_refuses_tcp_to_any_port_but_443() {
     let connect = |confined: bool| {
         let mut command = Command::new("/bin/bash");
         command.args(["-c", &format!("exec 3<>/dev/tcp/127.0.0.1/{port}")]);
-        let _ruleset = confined.then(|| {
-            crate::linux_landlock::restrict_child_tcp_connect_to_port(&mut command, 443)
-                .expect("ruleset")
-        });
+        if confined {
+            cw_sandbox::landlock::tcp_connect_only(&mut command, 443).expect("ruleset");
+        }
         run_probe(&mut command, FETCH_PROBE_TIMEOUT)
             .expect("bounded bash probe")
             .status

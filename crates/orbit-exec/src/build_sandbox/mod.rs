@@ -176,13 +176,13 @@ pub fn run_build_phase(
     }
     #[cfg(target_os = "linux")]
     {
-        let (command, guard) = linux::command(env, request)?;
-        supervise::run(command, guard, request, log)
+        let command = linux::command(env, request)?;
+        supervise::run(command, request, log)
     }
     #[cfg(target_os = "macos")]
     {
         let command = macos::command(env, request)?;
-        supervise::run(command, (), request, log)
+        supervise::run(command, request, log)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
