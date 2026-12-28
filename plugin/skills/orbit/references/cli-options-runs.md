@@ -44,7 +44,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `add --tag <TAGS>`: Tag applied to each minted task (in addition to the provenance tag). Repeat.
 - `add --granted-tools <GRANTED_TOOLS>`: Exact canonical tool names an operator grants every minted task's
   implementing activity (operator only).
-- `delete --force`: Delete even while a minted task is open or a delivery action is executing. The open tasks stay as
+- `remove --force`: Remove even while a minted task is open or a delivery action is executing. The open tasks stay as
   they are.
 - `list --include-inactive-plugins`: Also list definitions seeded by a plugin that is switched off. Covers a plugin
   switched off in this workspace or on the host; each is marked inactive with the reason.

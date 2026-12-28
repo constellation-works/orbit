@@ -41,12 +41,14 @@ the same flag.
 | `orbit workspace role <workspace> <owner\|replica>` | Validate or reassert this checkout's role. |
 | `orbit workspace publication show\|bind\|rebind\|remove` | Manage the binding to a [task-publication repository](/how-to/task-publication/). |
 | `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit`. `teardown --confirm` removes all Orbit artifacts from it. |
-| `orbit host list` \| `show <host>` \| `add <ssh-target>` \| `rename <host> <new-name>` \| `remove <host>` | Register, inspect, rename, and remove [remote Orbit hosts](/how-to/multi-host/). |
+| `orbit host list` \| `show <host>` \| `add <ssh-target>` \| `rename <host> <new-name>` | Register, inspect, and rename [remote Orbit hosts](/how-to/multi-host/). |
 | `orbit host offline --reason <REASON> [--until <TIMESTAMP>] <HOST>` \| `online <HOST>` | [Acknowledge planned downtime](/how-to/multi-host/#acknowledge-planned-downtime) while keeping a host registered, or mark it online again. |
+| `orbit host remove <host>` | Remove a [remote Orbit host](/how-to/multi-host/). |
 | `orbit plugin list\|show <name>\|doctor` \| `validate <dir>` | [Inspect plugins](/how-to/plugins/) or check a plugin source without installing it. |
 | `orbit plugin add <source>` \| `scaffold <namespace>` \| `migrate <binary>` | [Install a plugin](/how-to/plugins/), generate a starter, or convert v1 tool sidecars ([manifest reference](/reference/plugin-manifest/)). |
-| `orbit plugin test <dir>` \| `sync` \| `upgrade\|enable\|disable\|remove <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, disable, or uninstall a plugin. |
+| `orbit plugin test <dir>` \| `sync` \| `upgrade\|enable\|disable <name>` | Test conformance cases, sync pinned plugins, upgrade, enable, or disable a plugin. |
 | `orbit plugin secret list <plugin>` \| `set\|rm <plugin> <name>` | Manage a plugin's [declared secrets](/how-to/plugins/#set-secrets); values are never shown. |
+| `orbit plugin remove <name>` | Uninstall a plugin. |
 | `orbit migrate` | List pending `.orbit` migrations; `--confirm` applies them. The `--backfill-*` and `--adopt-authority` options are [repairs](/how-to/workspace-maintenance/#inspect-and-apply-migrations). |
 | `orbit completions <bash\|zsh\|fish>` | Print a static completion script for Orbit's built-in commands to stdout. See the [installation guide](/getting-started/install/#shell-completions) to load the zsh script. |
 
@@ -132,7 +134,7 @@ an exact time.
 
 | Command | Purpose |
 |---|---|
-| `orbit friction list\|stats\|tags` \| `show <id>` \| `add --body <text> --model <model>` \| `update\|resolve <id>` \| `rehome <id> --to-workspace <workspace>` | [Report and triage friction](/how-to/friction/) records. `rehome` moves a record to the workspace that owns it. |
+| `orbit friction list` \| `show <id>` \| `stats\|tags` \| `add --body <text> --model <model>` \| `update <id>` \| `rehome <id> --to-workspace <workspace>` \| `resolve <id>` | [Report and triage friction](/how-to/friction/) records. `rehome` moves a record to the workspace that owns it. |
 
 ### Decision requests
 
@@ -344,8 +346,9 @@ The [dashboard](/how-to/dashboard/analytics/#agents) shows the same rankings.
 
 | Command | Purpose |
 |---|---|
-| `orbit audit list` \| `show <id>` \| `stats` \| `export --output <file>` \| `prune --older-than <duration> --confirm` | Query, export, and prune the audit event log. |
+| `orbit audit list` \| `show <id>` \| `stats` \| `export --output <file>` | Query and export the audit event log. |
 | `orbit audit resolve <execution_id> --finding <made\|not-made\|partial> --note <text>` | Operator only: settle an unresolved call, or one with an unknown step, with what you found it did. |
+| `orbit audit prune --older-than <duration> --confirm` | Prune old audit events. |
 | `orbit log` | Print recent lines of the unified Orbit log feed. `-f` follows it. |
 | `orbit agent show --role <role> --crew <crew>` | Show one row's terms and the tasks behind each count. |
 | `orbit agent scorecard --role <implementers\|reviewers\|pilots>` | Score one role's rows by model and recorded effort. `--window` (default `30d`), `--until`, and `--min-support` select; `--by-type` and `--per-task` break implementers down. |
