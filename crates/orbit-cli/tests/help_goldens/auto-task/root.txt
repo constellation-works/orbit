@@ -2,22 +2,22 @@ Define and manage recurring auto-task templates
 
 Usage: orbit auto-task [OPTIONS] <COMMAND>
 
-Definitions:
-  add      Create a new auto-task definition
-  update   Update an existing definition (present fields only)
-  enable   Enable a definition
-  disable  Disable a definition (the kill-switch; it is kept, not removed)
-  remove   Remove a definition with its scheduler cursor and delivery consumer state
-  restore  Reinstate a removed shipped default with its shipped content
-
-Inspect:
+Read:
   list     List every auto-task definition in this workspace
   show     Show a single definition by name
 
-Operate:
+Create:
+  add      Create a new auto-task definition
   mint     Mint a task from a definition now (ignores schedule, dedupe, and `enabled`; leaves the scheduler cursor untouched)
+
+Change:
+  update   Update an existing definition (present fields only)
+  enable   Enable a definition
+  disable  Disable a definition (the kill-switch; it is kept, not removed)
+  restore  Reinstate a removed shipped default with its shipped content
   recover  Preview or apply the audited recovery for a delivery consumer stalled by a settings change (retains all coverage debt)
   reset    Preview or apply the audited reset of a delivery consumer: forget its coverage debt and re-baseline at the branch head
+  remove   Remove a definition with its scheduler cursor and delivery consumer state
 
 Options:
   -h, --help  Print help
