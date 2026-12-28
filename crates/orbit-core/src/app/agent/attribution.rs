@@ -199,10 +199,12 @@ impl Draft<'_> {
         let Some(review) = review else {
             return self.not_scored("no_review");
         };
-        let run_id = self
+        let runner = self
             .task
             .attempt_at(review.at)
-            .and_then(|index| self.task.attempts[index].runner.run_id.clone());
+            .map(|index| &self.task.attempts[index].runner);
+        let run_id = runner.and_then(|runner| runner.run_id.clone());
+        let accounting_run_id = runner.and_then(|runner| runner.accounting_run_id.clone());
         let after = self
             .task
             .reviews
@@ -217,6 +219,7 @@ impl Draft<'_> {
             run_id,
             review.at,
         );
+        charge.accounting_run_id = accounting_run_id;
         charge.activity_id.clone_from(&review.activity_id);
         charge.after = after;
         charge
@@ -490,7 +493,10 @@ pub(super) fn strip(facts: &AgentFacts, window: WindowBounds) -> Value {
                 let effort = super::effort::main_invocation_effort(
                     facts,
                     super::effort::MainInvocationUnit {
-                        run_id: charge.run_id.as_deref(),
+                        run_id: charge
+                            .accounting_run_id
+                            .as_deref()
+                            .or(charge.run_id.as_deref()),
                         activity,
                         task_id: Some(&charge.task_id),
                         model: charge.model.as_deref(),
