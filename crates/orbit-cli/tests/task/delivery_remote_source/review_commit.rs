@@ -217,6 +217,12 @@ fn a_derived_summary_leaves_the_batch_owed() {
         before.active
     );
 
+    if crate::confined_answer::defer_confined_answer(
+        "delivery_remote_source::review_commit::review_commit_contracts",
+    ) {
+        return;
+    }
+
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
@@ -287,6 +293,12 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         "Examined the frozen delivery and its changed paths; no defects found.",
         "--json",
     ]);
+    if crate::confined_answer::defer_confined_answer(
+        "delivery_remote_source::review_commit::review_commit_contracts",
+    ) {
+        return;
+    }
+
     fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);

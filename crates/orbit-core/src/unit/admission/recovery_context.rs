@@ -12,9 +12,8 @@ use orbit_engine::ReviewGate;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{
-    CANDIDATE_DISCARDED_EVENT, CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening,
-    ContextWideningStep, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry,
-    names_task_delivery_pull_request,
+    CANDIDATE_DISCARDED_EVENT, GITHUB_PR_EXTERNAL_REF_SYSTEM, RECOVERY_CONTEXT_RECONCILED_EVENT,
+    Task, TaskHistoryEntry, names_task_delivery_pull_request, outstanding_recovery_selectors,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,8 +26,6 @@ use crate::app::task::EngineHostPort;
 use crate::app::task::read_pull_request_status;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
-
-const RECONCILED: &str = "recovery_context_reconciled";
 
 const RUN_WINDOW: usize = 128;
 
@@ -50,34 +47,9 @@ pub(super) fn reconcile_recovery_context(runtime: &Run, tasks: &mut BTreeMap<Str
 
 fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitError> {
     let history = task::get_task_history(runtime.stored(), &metadata.id)?;
-    let mut repair = BTreeMap::new();
-    for entry in &history {
-        if entry.by == SYSTEM_ACTOR_LABEL && entry.event == CONTEXT_FILES_WIDENED_EVENT {
-            let Some(widening) = ContextFilesWidening::from_entry(entry) else {
-                return Ok(None);
-            };
-            for selector in widening.selectors {
-                if widening.step == ContextWideningStep::Recovery
-                    && widening.activity == "step_failure_recovery"
-                {
-                    repair.insert(selector, (widening.run_id.clone(), entry.at));
-                } else {
-                    repair.remove(&selector);
-                }
-            }
-        } else if entry.by == SYSTEM_ACTOR_LABEL && entry.event == RECONCILED {
-            let note: Value = serde_json::from_str(entry.note.as_deref().unwrap_or_default())
-                .map_err(observation_error)?;
-            for selector in note["selectors"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                repair.remove(selector);
-            }
-        }
-    }
+    let Some(mut repair) = outstanding_recovery_selectors(&history) else {
+        return Ok(None);
+    };
     repair.retain(|selector, _| metadata.context_files.contains(selector));
     if repair.is_empty() {
         return Ok(None);
@@ -374,8 +346,12 @@ fn reconcile_task(runtime: &Run, metadata: &Task) -> Result<Option<Task>, OrbitE
                         actor: SYSTEM_ACTOR_LABEL.into(),
                         context_files: Some(context_files),
                         append_history: vec![
-                            TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, RECONCILED)
-                                .with_note(Some(note.clone())),
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                SYSTEM_ACTOR_LABEL,
+                                RECOVERY_CONTEXT_RECONCILED_EVENT,
+                            )
+                            .with_note(Some(note.clone())),
                         ],
                         ..Default::default()
                     },

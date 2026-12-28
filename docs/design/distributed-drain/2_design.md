@@ -1192,7 +1192,7 @@ owner's `workflow.distributed_completion = "done"` [ORB-13637]. Admission pins i
 owner's own configuration, observed for that decision, still grants it, and dispatches landing.
 Landing rechecks it before merge intent and completion.
 
-- **Approve handoff** is owner-only, operator-authorized and idempotent. Input: workspace, current
+- **Approving a handoff** is owner-only, operator-authorized and idempotent. Input: workspace, current
   handoff/claim, exact candidate/base, mutation request ID. One transaction verifies `review`
   state and current evidence, persists an immutable candidate-scoped authorization (ID, scope,
   approver, time, revocation state), and creates one deduplicated landing-start request. A
@@ -1259,7 +1259,7 @@ resumes through the owner clock sweep after a fresh observation confirms the gat
 subject to fresh candidate and authority checks. The sweep allows at most three automatic retries
 (landing attempts 2–4) with minimum 60/120/240-second backoffs; explicit retries count toward that
 ceiling. Other stops and stops after the automatic retry budget is exhausted use the operator's
-**Retry landing** or `orbit task retry-handoff` procedure. Pre-write transient forge-observation
+**Try landing again** or `orbit task retry-handoff` procedure. Pre-write transient forge-observation
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
@@ -1470,7 +1470,7 @@ claim for it, and a replica says the owner holds that state.
   *unknown*.
 - Detailed claim rows include `current`, derived from the task's latest `pulled_by`
   claim identity, and `recover_targets` is empty for a non-current claim. The Delivery
-  tab offers **Recover claim** and its status picker only on the current unsettled
+  tab offers **End this attempt** (**Move the task** once it failed) only on the current unsettled
   or failed claim; a historical failed attempt retains its facts without recovery
   controls. These fields are advisory: recovery still rechecks authority atomically.
 - **Act:** `approve_task_handoff`, `revoke_task_handoff` and `ClaimMutation::Recover` remain
@@ -1480,13 +1480,14 @@ claim for it, and a replica says the owner holds that state.
   `orbit task revoke-handoff` / `orbit.task.recover` action `revoke_handoff`. Each dashboard action carries the
   identity shown plus a replay identity; approval rebuilds its observation from the owner's record.
   Stale identity, replica checkout and unresolved merge intent are distinct typed refusals.
-- **Attention:** the task detail's Delivery tab reads the claim once, and the same read drives a
-  callout above the tabs for a stopped landing, an unresolved merge intent or invalidated landing
-  authority, and a progress strip (Implemented, Handed off, Approved, Landing, Done). The callout
-  names the failed required check and test when the opaque landing evidence records them, and its
-  **Retry landing…** opens the Delivery tab at the panel's recovery reason field, beside its own
-  **Retry landing** control, rather than sending anything itself.
-  The raw evidence stays available behind a disclosure, pretty-printed when it is JSON.
+- **State:** the Delivery tab reads the claim once and says one state, with a five-step strip
+  (Built, Submitted, Approved, Landing, Done). The same read drives a warning above the other tabs
+  for a stopped, held or uncertain landing and a withdrawn approval; its buttons open the Delivery
+  tab's own dialog rather than sending anything. Two fields exist for that sentence:
+  `distributed_completion` (whether the workspace asks a person to approve every landing) and
+  `landing.automatic_retries_spent` (whether a stop on a waiting gate still resumes by itself, so
+  it reads as waiting and not as stopped). The section is described in the
+  [dashboard design](../user-interface/2_design.md#delivery-section).
 - `ClaimInvocation` and `HandoffObservation` are not constructible outside trusted runtime code,
   so the HTTP layer holds no lifecycle state. These are owner-local actions; the follower gate is
   unaffected.

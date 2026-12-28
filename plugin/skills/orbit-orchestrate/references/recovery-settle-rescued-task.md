@@ -211,9 +211,9 @@ it). Recovering a handed-off claim to `done` is also one write and keeps the
 ordinary completion gates: execution summary, any owed post-deploy measurement
 and applied mutation proposals; a refused target names the rule.
 
-The dashboard's Recovery panel offers one **Recover claim** action with a status
-picker of exactly those targets, a required reason and a confirmation; the owner
-console's authority line names both steps. The command names the reason when
+The dashboard's Delivery section offers **End this attempt**, whose dialog has a
+status picker of exactly those targets, a required reason and what will be lost;
+the section names both steps. The command names the reason when
 the task does not settle. Settlement starts no work, so another task's claim on
 the same files does not refuse it.
 
