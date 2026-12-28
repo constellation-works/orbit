@@ -6071,6 +6071,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         scripts = self.root / "scripts"
         make_script_groups(scripts)
         shutil.copy2(SCRIPTS_ROOT / "docs/check-removed-dashboard-labels.py", scripts / "docs")
+        shutil.copy2(SCRIPTS_ROOT / "docs/dashboard-js-strings.cjs", scripts / "docs")
         shutil.copy2(SCRIPTS_ROOT / "docs/removal_diff_base.py", scripts / "docs")
         (scripts / "docs/removed-dashboard-labels-allowlist.json").write_text("[]\n")
         self.panel = self.root / self.PANEL
@@ -6116,20 +6117,28 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_first_party_comment_context_is_consistent_by_file_type(self):
+    def guard_module(self):
         import importlib.util
-        spec = importlib.util.spec_from_file_location("dashboard_labels", self.root / "scripts/docs/check-removed-dashboard-labels.py")
+        spec = importlib.util.spec_from_file_location(
+            "dashboard_labels", self.root / "scripts/docs/check-removed-dashboard-labels.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        return module
+
+    def test_first_party_comment_context_is_consistent_by_file_type(self):
+        module = self.guard_module()
         for path, visible, hidden in (
             ("panel.js", 'const title = "Old Panel";', '/* hidden\n"Old Panel"\n*/'),
             ("panel.css", 'a::after { content: "Old Panel"; }', '/* hidden\ncontent: "Old Panel";\n*/'),
             ("panel.html", '<div aria-label="Old Panel"></div>', '<!-- hidden\n<div aria-label="Old Panel">\n-->'),
         ):
             with self.subTest(path=path):
-                self.assertIn("Old Panel", module.file_labels(visible, path))
-                self.assertNotIn("Old Panel", module.file_labels(hidden, path))
-                self.assertNotIn("Old Panel", module.file_labels('visible text ' + hidden, path))
+                before = "visible(); " if path.endswith(".js") else "visible text "
+                shown, commented, trailing = module.source_labels(
+                    [(path, visible), (path, hidden), (path, before + hidden)])
+                self.assertIn("Old Panel", shown)
+                self.assertNotIn("Old Panel", commented)
+                self.assertNotIn("Old Panel", trailing)
 
     def test_unreadable_surviving_source_or_doc_fails(self):
         self.panel.write_text("export const title = 'New Panel';\n")
@@ -6383,33 +6392,58 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
-    def test_id_continue_only_code_points_do_not_end_keyword(self):
-        import importlib.util
+    def test_strings_are_read_from_the_syntax_tree(self):
+        # Each source renders exactly the listed labels.
+        label = self.LABEL
+        after = f'node.textContent = "{label}"; /* "Commented Out Label" */\n'
+        cases = {
+            "regex after newline-terminated break":
+                (f'while (on) {{ break\n/"Regex Body Label"/.test(value); }}\n{after}', {label}),
+            "regex after newline-terminated labelled continue":
+                (f'outer: while (on) {{ continue outer\n/"Regex Body Label"/.test(value); }}\n{after}',
+                 {label}),
+            "nested double quotes in a continued string":
+                (f"log('note \\\n \"Nested Text Label\" end');\n{after}",
+                 {label, 'note "Nested Text Label" end'}),
+            "nested single quotes in a continued string":
+                (f'log("note \\\n \'Nested Text Label\' end");\n{after}',
+                 {label, "note 'Nested Text Label' end"}),
+            "escaped characters": ("show('Can\\'t open the task');\n", {"Can't open the task"}),
+            "string inside a substitution":
+                (f'show(`${{count}} ${{open ? "{label}" : ""}} rows`);\n', {label}),
+            "class lists": (
+                'el({ class: on\n  ? "one two"\n  : `three four` });\n'
+                'const rowClass = (on) => on ? "one two" : "three four";\n'
+                'node.className += " one two"; node.classList.add("one two");\n', set()),
+            "property names": ('use({ "lower case key": 1, "Shown Column Title": 2 });\n',
+                               {"Shown Column Title"}),
+            "classic script": (f'with (node) {{ title = "{label}"; }}\n', {label}),
+        }
+        for expression in ("a.do", "a?.if(b)", "a.\u2118in", "a\u30fbdo", "a\uff65do", "a\u0301do",
+                           "a\u200cdo", "\\u{03b1}in", "x\u037ain", "x\u309bin", "x\u309cin",
+                           "x\ufc5ein", "x\ufdfain", "x\ufe70in", "$do", "count++", "(a\n+ b)"):
+            cases[f"division after {expression!a}"] = (f"{expression} / 2; {after}", {label})
+        found = self.guard_module().source_labels(
+            [(f"{name}.js", source) for name, (source, _) in cases.items()])
+        for (name, (_, expected)), labels in zip(cases.items(), found, strict=True):
+            with self.subTest(name):
+                self.assertEqual(labels, expected)
 
-        spec = importlib.util.spec_from_file_location(
-            "dashboard_labels", SCRIPTS_ROOT / "docs/check-removed-dashboard-labels.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        id_continue_only = (
-            "\u037a",
-            "\u30fb", "\u309b", "\u309c",
-            "\ufc5e", "\ufc5f", "\ufc60", "\ufc61", "\ufc62", "\ufc63",
-            "\ufdfa", "\ufdfb",
-            "\ufe70", "\ufe72", "\ufe74", "\ufe76", "\ufe78", "\ufe7a",
-            "\ufe7c", "\ufe7e",
-            "\uff65",
-        )
-        for character in id_continue_only:
-            with self.subTest(code_point=f"U+{ord(character):04X}"):
-                self.assertIsNone(
-                    module.trailing_keyword(character + "in", module.REGEX_KEYWORDS))
-
-        for identifier_prefix in ("α", "℘", "$", "\u200c", "\u200d", r"\u{03b1}"):
-            with self.subTest(identifier_prefix=identifier_prefix):
-                self.assertIsNone(
-                    module.trailing_keyword(identifier_prefix + "in", module.REGEX_KEYWORDS))
-        self.assertEqual(module.trailing_keyword("in", module.REGEX_KEYWORDS), "in")
-        self.assertIsNone(module.trailing_keyword("controls.do", module.REGEX_KEYWORDS))
+    def test_unparseable_source_or_missing_node_fails(self):
+        self.doc.write_text("# Overview\n")
+        self.panel.write_text("export const title = ;\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"{self.PANEL}: cannot parse JavaScript", result.stderr)
+        self.panel.write_text("export const title = 'New Panel';\n")
+        self.assertEqual(self.run_check().returncode, 0)
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        (binaries / "git").symlink_to(shutil.which("git"))
+        self.env["PATH"] = str(binaries)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("node", result.stderr)
 
     def test_id_continue_division_keeps_documented_label_through_guard(self):
         # `in` after an ID_Continue-only code point is an identifier tail, so the
