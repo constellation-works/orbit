@@ -134,6 +134,7 @@ impl McpWorkspace {
             "home/.orbit/state/plugin-broker/0000000000000000/broker.sock",
         );
         let temp = tempfile::tempdir_in(root).expect("short tempdir");
+        orbit_common::test_env::harden_dir_chain(temp.path(), "home/.orbit/state");
         Self::init_in(temp, "mcp-roundtrip", &[], "TST")
     }
 

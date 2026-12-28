@@ -91,6 +91,7 @@ impl Leaf {
             .prefix("ocf")
             .tempdir_in("/tmp")
             .expect("short fixture root");
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         let global_root = root.path().join("global");
         let worktree = root.path().join("repo");
         std::fs::create_dir_all(&global_root).unwrap();

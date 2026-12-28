@@ -777,6 +777,7 @@ fn claimed_review_artifacts_cross_the_broker_from_a_confined_reviewer() {
         .prefix("ocr")
         .tempdir_in("/var/tmp")
         .expect("sandbox-visible fixture root");
+    orbit_common::test_env::harden_dir_chain(root.path(), "follower/home/.orbit/state");
     let base = root.path().canonicalize().expect("resolve fixture root");
     let follower_home = base.join("follower/home");
     let path = std::env::join_paths(

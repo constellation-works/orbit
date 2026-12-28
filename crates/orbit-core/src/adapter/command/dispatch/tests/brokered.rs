@@ -131,6 +131,7 @@ impl Fixture {
             .prefix("obk")
             .tempdir_in("/tmp")
             .expect("short broker test root");
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         let home = root.path().join("home");
         let global_root = root.path().join("global");
         let worktree = root.path().join("repo");

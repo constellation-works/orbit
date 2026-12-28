@@ -46,6 +46,7 @@ impl Fixture {
             .tempdir_in("/tmp")
             .unwrap();
         let global = root.path().join("home/.orbit");
+        orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
         let orbit = root.path().join("repo/.orbit");
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&orbit).unwrap();

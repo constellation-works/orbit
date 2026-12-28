@@ -58,6 +58,7 @@ impl Scratch {
             .prefix("obk")
             .tempdir_in("/var/tmp")
             .expect("scratch under /var/tmp");
+        orbit_common::test_env::harden_dir_chain(dir.path(), "state");
         let root = dir.path().canonicalize().expect("canonical scratch");
         fs::create_dir(root.join("results")).expect("results dir");
         Self {

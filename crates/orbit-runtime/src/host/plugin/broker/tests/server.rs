@@ -27,6 +27,7 @@ struct Running {
 /// A broker whose peers have `request_timeout` to send a whole request.
 fn start(request_timeout: Duration) -> Running {
     let root = super::broker::short_tempdir();
+    orbit_common::test_env::harden_dir_chain(root.path(), "state");
     let global = root.path().canonicalize().expect("canonical global root");
     let dispatch = EchoDispatch::shared();
     let mut limits = limits();
