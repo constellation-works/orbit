@@ -57,6 +57,40 @@ impl McpHost for RecordingHost {
     }
 }
 
+/// Live processes started after this test process. Killed and reaped on drop,
+/// including while unwinding a failed assertion.
+#[cfg(target_os = "macos")]
+struct NewerProcesses(Vec<std::process::Child>);
+
+#[cfg(target_os = "macos")]
+impl NewerProcesses {
+    fn spawn(count: usize) -> Self {
+        let mut children = Vec::with_capacity(count);
+        for _ in 0..count {
+            children.push(
+                std::process::Command::new("/bin/sleep")
+                    .arg("30")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .expect("spawn a newer process"),
+            );
+        }
+        Self(children)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for NewerProcesses {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 async fn listen(budget: Duration) -> (SocketAddr, tokio::task::JoinHandle<Result<(), OrbitError>>) {
     let listener = McpListener::bind(
         "127.0.0.1:0".parse().expect("loopback address"),
@@ -415,4 +449,34 @@ async fn the_client_row_is_admitted_when_the_server_row_differs() {
         "ping must succeed when only the client row matches: {reply}"
     );
     server.abort();
+}
+
+/// `proc_listallpids` answers with a count of pids, newest first. A client
+/// older than the newest few dozen processes must still be found: treating
+/// either answer as a byte count kept only the newest ~1/16 of the list, so
+/// a long-running client in this process was refused as `Missing`.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_client_older_than_many_newer_processes_is_admitted_on_macos() {
+    let _newer = NewerProcesses::spawn(128);
+    let (addr, accepting) = listen(Duration::from_secs(5)).await;
+
+    let mut client = BufReader::new(TcpStream::connect(addr).await.expect("connect"));
+    client
+        .get_mut()
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"ping\"}\n")
+        .await
+        .expect("send ping");
+    let mut reply = String::new();
+    tokio::time::timeout(Duration::from_secs(5), client.read_line(&mut reply))
+        .await
+        .expect("a client older than 128 newer processes must be admitted")
+        .expect("read ping");
+    let response: Value = serde_json::from_str(&reply).expect("JSON-RPC ping response");
+    assert_eq!(response["id"], 0);
+    assert!(
+        response.get("result").is_some(),
+        "ping must succeed for the older same-user client: {reply}"
+    );
+    accepting.abort();
 }
