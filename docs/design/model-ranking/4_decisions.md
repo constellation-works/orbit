@@ -2,15 +2,15 @@
 title: Model Ranking — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-12-22
-last_validated: 2026-11-11
+updated_date: 2026-12-28
+last_validated: 2026-12-28
 status: Accepted
 feature: model-ranking
 doc_role: decisions
 type: design
 summary: "Why the ranking pools crews by model, compares against expected size rather than actual lines, uses tie bands, keeps cost out of the score, leaves reviewers and pilots on their boards, and uses no judged quality or churn."
 tags: [model-ranking, agent-scorecards]
-paths: ["crates/orbit-core/src/application/agents/**"]
+paths: ["crates/orbit-core/src/app/agent/**"]
 related_features: [agent-scorecards]
 related_artifacts: [ORB-23297]
 ---

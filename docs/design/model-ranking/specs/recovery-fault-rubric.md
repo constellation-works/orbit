@@ -1,7 +1,7 @@
 ---
 title: Final-recovery fault rubric
 owner: codex
-last_validated: 2026-12-21
+last_validated: 2026-12-28
 status: Draft
 type: design
 summary: Shared fault ordering, definitions and boundary cases for final recovery and its blind audit, and the reassessment plan for the suspended measure.
@@ -31,7 +31,7 @@ faults `implementer`, `specification`, `review`, `infrastructure`, `orbit`,
 `external`, `unknown`, and the audit put `implementer` after `external`.
 Revision 2 takes the audit's order, as [ORB-25350] proposed, so that contract
 and environment causes are ruled out before an implementer is charged
-([decision](../4_decisions.md#rule-out-other-causes-before-charging-the-implementer)).
+([decision](../4_decisions.md#rule-out-other-causes-before-charging-the-implementer)). [ORB-40142] adopted revision 2.
 
 ## Shared rubric
 
@@ -155,7 +155,7 @@ the cap is a separate schema decision.
 
 1. **Freeze the existing record.** Retain the original audit artifacts, their
    seeds, decision IDs, independent labels, reasons and prior-artifact links.
-   The legacy series stood at 28/80 = 35.0% after ORB-40108. Season-0 remains
+   The legacy series stood at 28/80 = 35.0% after ORB-40108 ([ORB-24503] supplies the prior 1/10 counts). Season-0 remains
    suspended and excluded as a ranking input; a wording edit is not evidence to
    lift it. Do not edit historical task faults, recovery decisions, routing or
    ranks.
