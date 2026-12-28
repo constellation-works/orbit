@@ -311,8 +311,14 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
         let [step] = failed_steps.as_slice() else {
             return Err(unreadable("ambiguous root failure"));
         };
-        let signature = log_signature::error_signature(&log.text, text(step, "name", unreadable)?);
-        if signature.step_fallback || signature.text != root.signature {
+        let step = text(step, "name", unreadable)?;
+        let signature = log_signature::error_signature(&log.text, step);
+        // The root may have been recorded before temp names were collapsed.
+        if signature.step_fallback
+            || (signature.text != root.signature
+                && log_signature::legacy_temp_name_error_signature(&log.text, step).text
+                    != root.signature)
+        {
             return Err(unreadable("retry root diagnostic changed"));
         }
         root_ids.insert(root.job_id);

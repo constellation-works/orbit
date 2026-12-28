@@ -98,6 +98,7 @@ use crate::app::run::active_cancellation_request;
 use crate::app::run::finalize_job_run_with_reservation_cleanup;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::keep_rescue_candidate;
+use crate::app::run::pipeline::wait::LocalWorkerObserver;
 use crate::app::run::pipeline::wait::announce_worker_exit;
 #[cfg(feature = "test-support")]
 use crate::app::run::pipeline::wait::record_worker_exit;
@@ -314,9 +315,11 @@ impl PipelineWorkerSupervisor {
         let run_id_for_observer = run_id.to_string();
         let actor_for_observer = actor.map(ToOwned::to_owned);
         let worker_log_for_observer = worker_log.clone();
+        let observer = LocalWorkerObserver::register(self.workspace(), run_id);
         thread::Builder::new()
             .name(format!("pipeline-start-{run_id}"))
             .spawn(move || {
+                let _observer = observer;
                 let Ok(child) = receiver.recv() else {
                     return;
                 };

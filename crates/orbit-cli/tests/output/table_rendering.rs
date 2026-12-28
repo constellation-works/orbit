@@ -228,9 +228,15 @@ fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
 
 #[cfg(unix)]
 #[test]
-fn ci_failure_table_shortens_recorded_at_and_json_keeps_the_full_stamp() {
+fn ci_failure_table_keeps_recorded_at_and_json_keeps_the_full_stamp() {
     let workspace = workspace();
-    let recorded_at = Utc::now() - Duration::days(1);
+    let recorded_at = Utc::now() - Duration::days(400);
+    let task_id = "TASK-FIXTURE-TIMESTAMP";
+    let check = "CI / Test (shard 1)";
+    let signature = concat!(
+        "the integration test failed while collecting ",
+        "a long diagnostic record"
+    );
     let mut seed = workspace.task_seed("CI failure timestamp fixture");
     seed.history.push(TaskHistoryEntry {
         actor: None,
@@ -240,15 +246,38 @@ fn ci_failure_table_shortens_recorded_at_and_json_keeps_the_full_stamp() {
         note: Some(
             json!({
                 "schema_version": 1,
-                "task_id": "TASK-FIXTURE",
+                "task_id": task_id,
                 "head_sha": "a".repeat(40),
                 "pr_number": null,
                 "producing_run_id": null,
-                "check": "CI / Test",
-                "signature": "fixture failure",
-                "class": "flaky",
-                "landing_class": "flaky",
+                "check": check,
+                "signature": signature,
+                "class": "unknown",
+                "landing_class": "unknown",
                 "evidence": "the rerun passed"
+            })
+            .to_string(),
+        ),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    });
+    seed.history.push(TaskHistoryEntry {
+        actor: None,
+        at: recorded_at + Duration::minutes(1),
+        by: "fixture".into(),
+        event: "ci_failure_reclassified".into(),
+        note: Some(
+            json!({
+                "schema_version": 1,
+                "head_sha": "a".repeat(40),
+                "check": check,
+                "from": "unknown",
+                "to": "infrastructure",
+                "evidence": "the base branch failed the same check"
             })
             .to_string(),
         ),
@@ -261,17 +290,26 @@ fn ci_failure_table_shortens_recorded_at_and_json_keeps_the_full_stamp() {
     });
     workspace.seed_tasks(&[seed]);
 
-    let json = document(&workspace, "agents ci-failures --json");
+    let json = document(&workspace, "agents ci-failures --window 500d --json");
     let raw = recorded_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     assert_eq!(json["records"][0]["recorded_at"], raw);
+    assert_eq!(json["records"][0]["class"], "infrastructure");
 
-    let (table, _) = terminal(&workspace, "agents ci-failures --format table", "80");
+    let (table, _) = terminal(
+        &workspace,
+        "agents ci-failures --window 500d --format table",
+        "80",
+    );
     let row = table
         .lines()
-        .find(|line| line.contains("TASK-FIXTURE"))
+        .find(|line| line.contains(task_id))
         .expect("CI failure row");
     let short = short_utc_str(&raw);
     assert!(row.trim_start().starts_with(&short), "{row:?}");
+    assert!(
+        row.contains('…'),
+        "wide flexible columns were not squeezed: {row:?}"
+    );
     assert!(
         !row.contains(&raw),
         "raw timestamp leaked into table: {row:?}"

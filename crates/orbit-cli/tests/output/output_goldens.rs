@@ -89,6 +89,9 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.attention", Placement::Advertised),
     ("orbit.auto_task.delete", Placement::Unadvertised),
     ("orbit.auto_task.reset", Placement::Unadvertised),
+    // Checked by the handler: `orbit.auto_task` switching off a shipped review
+    // or waiving a batch.
+    ("orbit.auto_task.stop_review", Placement::Unadvertised),
     ("orbit.automation.clear_stall", Placement::Unadvertised),
     ("orbit.command.exec", Placement::Advertised),
     ("orbit.config.set", Placement::Advertised),

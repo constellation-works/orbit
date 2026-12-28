@@ -90,6 +90,7 @@ pub fn validate_plugin_dir_for_workspace(
                 ..Default::default()
             },
             program_grant_store: Default::default(),
+            file_guard: Default::default(),
             // Validation never calls the backend, so nothing is read.
             secrets: None,
         },

@@ -7,9 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use crate::confined_answer::defer_confined_answer;
 use crate::isolated_cli_fixture;
 
-/// `delete` and `reset` are governed `operator`; a fixture is non-interactive.
+/// `delete`, `reset` and a waiver are governed `operator`; a fixture is non-interactive.
 fn operator(fixture: &Fixture, args: &[&str]) -> assert_cmd::Command {
     let mut command = fixture.command(args);
     command.env("ORBIT_OPERATOR", "1");
@@ -1032,16 +1033,22 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
 
     // CLI: the waiver exits zero and carries the tool problem as a warning.
     fail_active_batch("fixture-failed-batch");
-    let cli = fixture.json(&[
-        "auto-task",
-        "update",
-        name,
-        "--waive-batch",
-        "fixture-failed-batch",
-        "--waiver-reason",
-        "Fixture waiver",
-        "--json",
-    ]);
+    if defer_confined_answer("auto_task_lifecycle_cli::auto_task_lifecycle_and_recovery (waiver)") {
+        return;
+    }
+    let cli = operator_json(
+        &fixture,
+        &[
+            "auto-task",
+            "update",
+            name,
+            "--waive-batch",
+            "fixture-failed-batch",
+            "--waiver-reason",
+            "Fixture waiver",
+            "--json",
+        ],
+    );
     assert_waived_with_warning(&cli, "fixture-failed-batch");
 
     // MCP adapter, reached through the same tool host: same behaviour.
@@ -1051,15 +1058,18 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
         "name": name,
         "waive_batch": {"batch_id": "fixture-failed-batch-mcp", "reason": "Fixture waiver"},
     });
-    let mcp = fixture.json(&[
-        "tool",
-        "run",
-        "orbit.auto_task",
-        "--input",
-        &input.to_string(),
-        "--format",
-        "json",
-    ]);
+    let mcp = operator_json(
+        &fixture,
+        &[
+            "tool",
+            "run",
+            "orbit.auto_task",
+            "--input",
+            &input.to_string(),
+            "--format",
+            "json",
+        ],
+    );
     assert_waived_with_warning(&mcp, "fixture-failed-batch-mcp");
 }
 

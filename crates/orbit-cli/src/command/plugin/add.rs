@@ -5,7 +5,8 @@ use orbit_core::app::plugin::{Command, Outcome, exec};
 
 use super::support;
 use super::support::{
-    append_enable_report_text, enable_report_json, plugin_record, show_build_plan,
+    append_code_change_text, append_enable_report_text, code_change_json, enable_report_json,
+    plugin_record, show_build_plan,
 };
 use crate::command::{CommandOut, ExecuteCore, Payload};
 
@@ -62,6 +63,7 @@ impl ExecuteCore for PluginAddArgs {
                 text.push_str(&format!("\n  {}", tool.name));
             }
         }
+        append_code_change_text(&mut text, result.code_change.as_ref(), &summary.name);
         if let Some(diagnostic) = &summary.diagnostic {
             text.push_str(&format!("\n\n{diagnostic}"));
         } else if summary.status == orbit_types::plugin::PluginStatus::Disabled {
@@ -79,6 +81,7 @@ impl ExecuteCore for PluginAddArgs {
         append_enable_report_text(&mut text, &result.seeded, &result.skills, &result.warnings);
 
         let mut doc = plugin_record(summary);
+        doc["code_change"] = code_change_json(result.code_change.as_ref());
         enable_report_json(&mut doc, &result.seeded, &result.skills, &result.warnings);
         Ok(Payload::detail(doc, text).into())
     }

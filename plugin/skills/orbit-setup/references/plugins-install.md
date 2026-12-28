@@ -107,6 +107,24 @@ the `plugin enable --grant …` re-consent command. An unchanged or narrower
 request keeps the state. `upgrade --grant …` is explicit re-consent and
 enables the new manifest.
 
+A grant covers every file in the installed plugin's folder:
+
+- `add` and `upgrade` grant the files they install when the request is
+  unchanged or narrower, and say that the code changed, with both digests.
+- Files changed any other way make the plugin inactive, naming both digests.
+  Find out who changed them first. Then run `orbit plugin enable <ns>` to
+  grant them as they are, or reinstall from a trusted source with
+  `orbit plugin add <source> --force`.
+- A changed program outside the folder, such as one in `~/.cargo/bin`, does
+  not stop the plugin. The `plugin-files` row of `orbit doctor` names it; run
+  `orbit plugin enable <ns>` to record the new one.
+- A plugin granted before Orbit recorded these digests keeps running, and
+  `plugin-files` asks for `orbit plugin enable <ns>`. Without `--grant` that
+  keeps the recorded permissions.
+
+A plugin that writes in its own folder switches itself off. Its durable files
+belong in `$ORBIT_PLUGIN_STATE`.
+
 When the pin file names plugins this machine lacks (for example, one copied
 from another checkout):
 

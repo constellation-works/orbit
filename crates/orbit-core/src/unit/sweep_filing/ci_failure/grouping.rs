@@ -11,7 +11,7 @@ use super::evidence::{CapturedFailure, selected_diagnostic, selected_diagnostic_
 use super::fields::text;
 use super::log_signature::{
     classify_log_lines, compiler_cause, error_signature, is_libtest_stdout_header,
-    legacy_signature, signature_payload,
+    legacy_signature, legacy_temp_name_error_signature, signature_payload,
 };
 use crate::unit::sweep_filing::digest;
 
@@ -41,6 +41,10 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
             .unwrap_or_else(|| text(row.log_excerpt.as_deref()));
         let log_excerpt = strip_ansi_sequences(raw_excerpt);
         let signature = error_signature(&log_excerpt, &step);
+        // Tasks filed before temp-directory names were collapsed keep the old
+        // text and the keys digested from it.
+        let prior_signature = Some(legacy_temp_name_error_signature(&log_excerpt, &step).text)
+            .filter(|prior| *prior != signature.text);
         let test_names = failure_test_names(failure);
         let test_identity = test_names.join("\u{1f}");
         let grouping_identity = if test_identity.is_empty() {
@@ -64,22 +68,29 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
         // Cross-job consolidation requires the complete compiler diagnostic
         // set, exact source locations and the same observed checkout. Generic
         // step wrappers and shared paths are never sufficient.
+        let test_keyed =
+            compiler_cause.is_none() && !test_identity.is_empty() && !signature.step_fallback;
+        let test_key = |text: &str| digest(&[&workflow, "test", &test_identity, text]);
+        let job_key = |text: &str| digest(&[&workflow, &job, &step, text]);
         let failure_key = match &compiler_cause {
             Some(cause) => digest(&["compiler", cause, &tested_commit]),
-            None if !test_identity.is_empty() && !signature.step_fallback => {
-                digest(&[&workflow, "test", &test_identity, &signature.text])
-            }
-            None => digest(&[&workflow, &job, &step, &signature.text]),
+            None if test_keyed => test_key(&signature.text),
+            None => job_key(&signature.text),
         };
-        let cluster_key = if compiler_cause.is_some()
-            || (!test_identity.is_empty() && !signature.step_fallback)
-        {
+        let cluster_key = if compiler_cause.is_some() || test_keyed {
             digest(&[&failure_key, &tested_commit])
         } else {
             digest(&[&workflow, &step, &grouping_identity, &tested_commit])
         };
 
-        let per_job_key = digest(&[&workflow, &job, &step, &signature.text]);
+        let per_job_key = job_key(&signature.text);
+        let mut prior_keys = Vec::new();
+        if let Some(prior) = &prior_signature {
+            prior_keys.push(job_key(prior));
+            if test_keyed {
+                prior_keys.push(test_key(prior));
+            }
+        }
         let cluster = grouped.entry(cluster_key.clone()).or_insert_with(|| {
             order.push(cluster_key.clone());
             FailureCluster {
@@ -91,6 +102,7 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
                 step,
                 tested_commit,
                 signature: signature.text,
+                prior_signatures: BTreeSet::new(),
                 compiler_cause,
                 legacy_keys: BTreeSet::new(),
                 signature_is_step_fallback: signature.step_fallback,
@@ -123,6 +135,8 @@ pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureClust
         if let Some(key) = legacy_key {
             cluster.legacy_keys.insert(key);
         }
+        cluster.legacy_keys.extend(prior_keys);
+        cluster.prior_signatures.extend(prior_signature);
         // Preserve shipped per-job ownership after the test-key migration.
         // These tags are exact identities, not broader material fingerprints.
         if per_job_key != cluster.failure_key {

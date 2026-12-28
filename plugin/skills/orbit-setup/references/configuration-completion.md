@@ -82,9 +82,27 @@ refuses, run:
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>
 ```
 
-The claim ID is in the task's `pulled_by` history entry. Recovery to `done` does
-not check that anything merged, so merge or land first. Retrying the landing
-holds again until the candidate or the rules change; do not resume the held run.
+The claim ID is in the task's `pulled_by` history entry. A new recovery to
+`done` requires a landing already on record: a landing record in the task's
+history, a linked pull request merged into its landing branch, or a commit on
+that branch, as last fetched, that names the task. Merge or land first when
+the task should close on that evidence. Recovery to `done` is refused when
+nothing landed or the branch or forge could not be read.
+
+A task that delivers no change is the exception and recovers to `done` without
+a landing: one tagged `no-diff-expected`, `orchestration`, `resident` or
+`act-request`, a human crew's decision or act request, a plugin request, or a
+workspace checkout that is not a git repository. To close a refused task that
+lands nothing, recover the claim to `review`, then run:
+
+```bash
+orbit task update <id> --status done --lands-nothing <reason>
+```
+
+`lands_nothing` is the same field on `orbit.task.update`. Task history keeps
+the reason, and the field is refused when a landing is found. Retrying the
+landing holds again until the candidate or the rules change; do not resume
+the held run.
 
 Unreadable changed files are held by any rule with `paths`. No-diff and
 already-landed completions have no diff, so only complexity, type and tag

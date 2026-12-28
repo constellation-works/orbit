@@ -516,7 +516,7 @@ impl CiQueries for HostCiQueries {
     }
 }
 
-// pub(super) widened for sibling-layout tests in ci/tests/query.rs
+/// Branch name to head SHA from `git ls-remote --heads` output.
 fn parse_remote_branch_heads(output: &str) -> BTreeMap<String, String> {
     output
         .lines()
