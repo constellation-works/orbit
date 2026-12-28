@@ -10,6 +10,9 @@ use super::{
     validate_store, write_outcome, write_store_conditional,
 };
 
+/// The setting that lets an agent session link a pull request to a task.
+const AGENT_LINK_KEY: &str = "machine.delivery.agent_link";
+
 /// How a write initializes a workspace `config.toml` that does not exist yet.
 ///
 /// The default is fail-closed for the same reason `orbit config set` is: the
@@ -76,9 +79,6 @@ pub struct ConfigUnsetRefusal {
     /// Human-readable reason explaining why the value was preserved.
     pub message: String,
 }
-
-/// The setting that lets an agent session link a pull request to a task.
-const AGENT_LINK_KEY: &str = "machine.delivery.agent_link";
 
 /// Result of a guarded config key removal that requires preserving the
 /// effective value.
