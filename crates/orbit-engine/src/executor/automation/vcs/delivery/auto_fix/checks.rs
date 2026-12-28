@@ -80,12 +80,20 @@ type RequiredFailures = (Vec<(Option<String>, String)>, RequiredChecks);
 /// A refusal of [`required_failures`], with the hold it deserves when the
 /// evidence is inconclusive rather than a verdict on the pull request.
 pub(super) struct RequiredFailuresStop {
-    reason: String,
+    pub(super) reason: String,
     hold: Option<DeliveryRefusal>,
     cause: Option<Box<OrbitError>>,
 }
 
 impl RequiredFailuresStop {
+    /// Whether the required-check policy itself went unread. No other
+    /// recovery path can answer that, so it ends the poll, held for a quota
+    /// or transport refusal and unheld for a permanent one. A verdict on a
+    /// policy that was read leaves the caller's own recovery to run.
+    pub(super) fn is_unread_policy(&self) -> bool {
+        self.cause.is_some()
+    }
+
     fn held(refusal: DeliveryRefusal, reason: String) -> Self {
         Self {
             reason,
@@ -116,6 +124,18 @@ impl RequiredFailuresStop {
             }
             Some(refusal) => verdict::hold_auto_fix_stop(error, refusal),
             None => error,
+        }
+    }
+}
+
+impl RequiredFailuresStop {
+    /// The stop as base evidence: an unread policy ends the poll, anything
+    /// else is evidence this comparison could not gather.
+    fn into_gap(self, pr_number: &str) -> RequiredCheckGap {
+        if self.is_unread_policy() {
+            RequiredCheckGap::Stop(self.into_error(pr_number))
+        } else {
+            RequiredCheckGap::Read(CheckReadGap::Unavailable(self.reason))
         }
     }
 }
@@ -236,7 +256,7 @@ fn evaluate_red_base<H: HostEnvironment + ?Sized>(
     // [ORB-16416] An optional failure that no job answers would otherwise
     // switch the hold off for a required inherited failure beside it.
     let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
-        .map_err(|stop| RequiredCheckGap::Stop(stop.into_error(pr_number)))?;
+        .map_err(|stop| stop.into_gap(pr_number))?;
     let base_name =
         input_string_field(input, "base").ok_or_else(|| "the input names no base".to_string())?;
     let workspace = Path::new(workspace_path);
@@ -298,7 +318,10 @@ pub(in crate::executor::automation::vcs::delivery) fn recover_ci_rerun<
     }
     let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
         Ok(value) => value,
-        Err(stop) => return Ok(CiRerunRecovery::RequiredStop(stop.into_error(pr_number))),
+        Err(stop) if stop.is_unread_policy() => {
+            return Ok(CiRerunRecovery::RequiredStop(stop.into_error(pr_number)));
+        }
+        Err(_) => return Ok(CiRerunRecovery::NotEligible),
     };
     let workspace = Path::new(workspace_path);
     let PrBase {
@@ -422,15 +445,20 @@ pub(in crate::executor::automation::vcs::delivery) fn failed_no_edit_rerun<
     ) else {
         return Ok(None);
     };
-    if !no_edit_repair_recorded(host, auto_fix, pr_number, head)? {
+    let recorded = no_edit_repair_recorded(host, auto_fix, pr_number, head)
+        .map_err(|error| verdict::stopped(pr_number, &error.to_string()))?;
+    if !recorded {
         return Ok(None);
     }
     let failed = checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(None);
     }
-    let (failed, _) = required_failures(host, workspace_path, pr_number, head, &failed)
-        .map_err(|stop| stop.into_error(pr_number))?;
+    let (failed, _) = match required_failures(host, workspace_path, pr_number, head, &failed) {
+        Ok(found) => found,
+        Err(stop) if stop.is_unread_policy() => return Err(stop.into_error(pr_number)),
+        Err(_) => return Ok(None),
+    };
     let workspace = Path::new(workspace_path);
     let Ok(PrBase {
         fork_point: base,
@@ -656,7 +684,7 @@ pub(in crate::executor::automation::vcs::delivery) fn base_tip_checks<
         return Ok(None);
     };
     let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
-        .map_err(|stop| RequiredCheckGap::Stop(stop.into_error(pr_number)))?;
+        .map_err(|stop| stop.into_gap(pr_number))?;
     let Some(base) = input_string_field(input, "base") else {
         return Ok(None);
     };

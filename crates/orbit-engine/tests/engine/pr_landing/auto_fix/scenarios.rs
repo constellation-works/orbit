@@ -6411,8 +6411,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
         |case, row| {
             let (fx, host) = failed_checks_without_prerequisite(row);
             // The reads up to and including the base-tip comparison settle.
-            // The next current-base recheck sees the changed answer and
-            // returns its typed stop without further policy reads.
+            // The current-base recheck, red-base evaluation and repair
+            // admission read after it and see the changed answer, which repeats.
             let settled = REQUIRED_READS_BEFORE_REPAIR_ADMISSION;
             let mut outcomes = vec!["success"; settled];
             outcomes.push(case);
@@ -6441,8 +6441,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
             assert_held_refusal(&error, refusal, case);
             assert_eq!(
                 fx.required_check_reads(),
-                settled + 1,
-                "{case}: the current-base recheck held before further reads"
+                settled + 3,
+                "{case}: the current-base recheck, red-base read and repair admission held"
             );
             assert!(repair_attempts(&host).is_empty(), "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
