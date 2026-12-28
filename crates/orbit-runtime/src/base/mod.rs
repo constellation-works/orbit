@@ -23,7 +23,7 @@ mod validation_warning;
 
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
 use orbit_policy::PolicyEngine;
-use orbit_types::tool::AgentSessionMetadata;
+use orbit_types::tool::{AgentSessionMetadata, McpCapability, ToolSessionContext};
 use orbit_types::workspace::WorkspacePaths;
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -159,6 +159,21 @@ impl Base {
             return value;
         }
         orbit_common::governance::authorization::process_is_confined()
+    }
+
+    /// Whether a task write made under `session` in this process is an
+    /// operator's: its caller is positively known to hold operator capability
+    /// and is not confined.
+    ///
+    /// The capability comes from the resolution governed operations use, so a
+    /// write that names nobody is nobody's. A call this process makes for
+    /// someone else, a sandboxed worker or a plugin backend, counts as
+    /// confined although this process is not.
+    pub fn is_operator_write(&self, session: &ToolSessionContext) -> bool {
+        !self.decision_process_confined()
+            && !orbit_tools::plugin::answering_host_routed_callback()
+            && policy::resolved_caller_capabilities(&self.env, session)
+                .contains(&McpCapability::Operator)
     }
 
     /// The repository this checkout delivers to, read with `read` the first

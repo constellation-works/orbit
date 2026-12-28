@@ -11,6 +11,7 @@ use std::path::Path;
 
 use super::crew::write_crews;
 use crate::output::common::payload::Block;
+use crate::output::common::render::detail_text;
 use crate::output::common::sink::OutputMode;
 use crate::output::common::wrap::{Overflow, display_width, split_at_width, wrap_hanging};
 
@@ -172,9 +173,9 @@ pub(crate) fn config_show_block(mut show: ConfigShow) -> Block {
     }
     Block::custom(move |sink| {
         if sink.mode() == OutputMode::Table {
-            println!("{}", config_show_text(&show, sink.width()));
+            println!("{}", detail_text(&config_show_text(&show, sink.width())));
         } else {
-            println!("{}", show.text);
+            println!("{}", detail_text(&show.text));
         }
     })
 }

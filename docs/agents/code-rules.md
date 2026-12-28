@@ -219,8 +219,19 @@ When a plan adds, removes or renames an `OrbitError` variant in `crates/orbit-co
 When a plan changes only the payload fields of an existing variant:
 
 - declare `definition.rs` and `security/redaction/error.rs`;
-- declare `orbit_error/method.rs` only when its `with_message_suffix` arm destructures the changed field;
-- declare `classification.rs` only when `wire_code`, `wire_details` or another classifier in it changes.
+- declare `orbit_error/method.rs` when its `with_message_suffix` arm
+  destructures the changed field, or when a newly added field belongs to a
+  variant that arm names field by field without `..`: the pattern then fails
+  to compile (E0027, the pattern does not mention the new field), and the
+  reconstruction from it fails too (E0063, the initializer omits it), even
+  though the arm does not yet destructure the new field;
+- declare `classification.rs` when `wire_code`, `wire_details` or another
+  classifier in it changes, or when it constructs or destructures the changed
+  variant's fields: its constructors (e.g. `host_registry`, `not_found`,
+  `host_configuration`) build struct variants field by field, so a newly added
+  field breaks them (E0063) even when no classifier changes, and a destructure
+  that names every field without `..` (e.g. `host_configuration_details` for
+  `HostConfiguration`) breaks likewise (E0027).
 
 Body-only edits to error helpers, `Display` text or `From` conversions that leave variant names and payloads unchanged declare none of these companions from this rule.
 

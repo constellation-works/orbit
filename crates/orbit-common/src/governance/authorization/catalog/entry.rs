@@ -405,6 +405,17 @@ pub const DASHBOARD_ACT_APPROVE: GovernedOperation = GovernedOperation {
     rationale: "approving an act request makes its option's calls with the operator's authority",
 };
 
+/// Answer a human decision request from the dashboard. A request whose answer
+/// has its own dashboard row (a script grant, a resident write, a plugin
+/// action, an act approval) is judged by that row instead.
+pub const DASHBOARD_DECISION_ANSWER: GovernedOperation = GovernedOperation {
+    id: "decision.answer",
+    surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
+    allowed: &[McpCapability::Operator],
+    rationale: "an answer is recorded and applied as the human operator's decision",
+};
+
 /// Grant a workspace script at the digest the operator reviewed, from the
 /// dashboard Scripts view (script steps §2, route 2).
 pub const DASHBOARD_SCRIPT_GRANT: GovernedOperation = GovernedOperation {

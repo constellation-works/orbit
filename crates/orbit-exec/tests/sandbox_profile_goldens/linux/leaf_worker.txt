@@ -9,6 +9,8 @@ wrapper: /usr/bin/bwrap
 --tmpfs /tmp
 --remount-ro /
 --ro-bind <ROOT> <ROOT>
+--ro-bind <HOME> <HOME>
+--ro-bind <HOME>/.orbit <HOME>/.orbit
 --ro-bind <ROOT>/repo <ROOT>/repo
 --ro-bind <ROOT>/repo/.orbit <ROOT>/repo/.orbit
 --ro-bind <ROOT>/repo/.orbit/state <ROOT>/repo/.orbit/state
@@ -20,6 +22,7 @@ wrapper: /usr/bin/bwrap
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp
 --ro-bind <ROOT>/repo/.orbit/auto_tasks <ROOT>/repo/.orbit/auto_tasks
+--ro-bind <HOME>/.orbit/cache/bin <HOME>/.orbit/cache/bin
 --dir /tmp/orbit-workspace
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --dir /tmp/orbit-build

@@ -156,8 +156,11 @@ A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant
    `orbit attention wait --since <cursor.next> --workspace <ws> --timeout 30m`.
 3. The wait polls the same derivation and prints the envelope, the next cursor and a `wait` record
    when the delta is non-empty (exit `0`), the `degraded` set differs from its first read (exit
-   `4`), or the timeout passes with no change (exit `3`). If the final read before the deadline
-   fails (exit `5`), it prints no envelope and the `wait` record carries the error. Exit `5` covers
+   `4`), or the timeout passes with no change (exit `3`). No additional poll starts once the wait
+   deadline passes, but a read started before it can finish afterward and return a delta (exit `0`),
+   a changed `degraded` set (exit `4`), or an error (exit `5`). Its ordinary workspace read timeout
+   is independent of the remaining wait budget. If the final read fails, it prints no envelope and
+   the `wait` record carries the error. Exit `5` covers
    both every read failing and only the last one failing after earlier reads succeeded, so it is
    not proof that every poll failed. A timeout still lists `degraded`; it is not all-clear while any
    entry remains.

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use super::steps::RunRead;
 use crate::command::{CommandOut, Payload};
+use crate::output::common::render::detail_text;
 use crate::output::common::sink::OutputMode;
 use crate::output::common::{pipe, sink};
 
@@ -274,9 +275,11 @@ fn emit_follow_record(
         })?;
         writeln!(writer)?;
     } else if stream == "stderr" {
-        sink::stderr().lock().write_all(text.as_bytes())?;
+        sink::stderr()
+            .lock()
+            .write_all(detail_text(text).as_bytes())?;
     } else {
-        writer.write_all(text.as_bytes())?;
+        writer.write_all(detail_text(text).as_bytes())?;
     }
     Ok(())
 }
@@ -307,7 +310,7 @@ fn run_logs_payload(
     // Subprocess stderr is diagnostic: keep it off the record stream so
     // `--format json` stdout stays parseable.
     for record in &records {
-        eprint!("{}", record.stderr);
+        eprint!("{}", detail_text(&record.stderr));
     }
     let text = records
         .iter()

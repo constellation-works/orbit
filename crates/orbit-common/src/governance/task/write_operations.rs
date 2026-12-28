@@ -12,7 +12,7 @@
 //! - CLI-only flags with no tool field: `add`'s `--parent`,
 //!   `--plan`, `--ref` and `--status`, and `update`'s `--approve`, `--force`,
 //!   `--discard-candidate` and `--artifact`. The CLI surface table carries
-//!   them in [`TASK_CLI_OPTIONS_PARAM`], which only a process-local caller
+//!   them in [`TASK_CLI_OPTIONS_PARAM`], which only the task command itself
 //!   may send. `add`'s `--source-task` keeps its CLI-only binding but shares
 //!   its semantics with the `source_task_id` tool field, which the CLI sends
 //!   through the same options object.
@@ -34,8 +34,8 @@ use crate::governance::operation::{
 use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// The hidden wire field that carries `orbit task add` and `orbit task update`
-/// options no tool field expresses. The task handlers honour it only for a
-/// process-local caller; an MCP session that sends it is refused.
+/// options no tool field expresses. The tool entry admits it only from those
+/// commands; every other caller that sends it is refused.
 pub const TASK_CLI_OPTIONS_PARAM: &str = "cli_options";
 
 /// The statuses `orbit task add --status` offers.
@@ -738,7 +738,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "discard_candidate",
                 ParamType::Switch,
                 CliArgKind::flag("discard-candidate"),
-                "Drop the last failed run's candidate; pair with `--status backlog`",
+                "Drop a failed candidate (operator only); with `--status backlog`",
             ),
             both(
                 "delivery_pr",
@@ -758,7 +758,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "force",
                 ParamType::Switch,
                 CliArgKind::flag("force"),
-                "Apply a `--status` the lifecycle refuses (recorded as `forced`)",
+                "Apply a refused `--status` (operator only; recorded as `forced`)",
             ),
             CLI_OPTIONS_PARAM,
         ],

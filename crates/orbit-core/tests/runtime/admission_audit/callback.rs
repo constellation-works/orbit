@@ -17,7 +17,7 @@ use super::store_support;
 
 const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
 
-fn record_callback_plugin(runtime: &Run, orbit_tools: &[&str]) {
+pub(crate) fn record_callback_plugin(runtime: &Run, orbit_tools: &[&str]) {
     let root = plugin_install_path(&runtime.base().global_root(), "callback", "1.0.0");
     record_callback_plugin_tree(&root, orbit_tools);
     store_support::plugins(runtime)
@@ -84,7 +84,7 @@ fn set_plugin_callback_env(plugin: &str, allowed_tools: Option<&str>) {
 /// A live session whose ceiling is everything the recorded install requests:
 /// the spawning caller was unrestricted, which is the shape every test that
 /// predates the ceiling assumes.
-fn bind_live_callback_session(runtime: &Run) -> PluginCallbackSession {
+pub(crate) fn bind_live_callback_session(runtime: &Run) -> PluginCallbackSession {
     let requested = recorded_orbit_tools_request(runtime);
     bind_live_callback_session_with_ceiling(runtime, &requested)
 }

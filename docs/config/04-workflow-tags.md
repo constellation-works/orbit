@@ -54,7 +54,7 @@ That is the default list. A tag applies only while every path the candidate chan
 
 ### Who can set the tags
 
-Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. Removing a tag is always allowed.
+Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. So is an update from a caller that Orbit cannot identify as the operator, such as a script without `ORBIT_OPERATOR=1` or a dashboard without an operator session. Removing a tag is always allowed.
 
 Orbit treats each of these as that agent, even when the server process has no agent environment:
 

@@ -113,7 +113,7 @@ impl GuardedModes for TaskVerb {
             )));
         }
         if matches!(self, TaskVerb::Add | TaskVerb::Update)
-            && ctx.session_context.origin_session_id.is_some()
+            && !ctx.from_task_command
             && input.get(TASK_CLI_OPTIONS_PARAM).is_some()
         {
             return Some(Err(OrbitError::InvalidInput(format!(

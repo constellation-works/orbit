@@ -221,7 +221,7 @@ A missed key restores the newest entry that shares its root-settings, toolchain 
 - **Test build** sets `ORBIT_COMPILER_CACHE=0`. The repository wrapper (`.cargo/config.toml`) then execs `rustc` directly, and no sccache is installed.
 - **Check / Clippy / Test** sets `ORBIT_COMPILER_CACHE=0` too: its production Clippy and documentation builds chain through `clippy-driver`, which sccache cannot cache.
 - **CI guardrails** installs the pinned sccache, because the guardrails' live enabled-cache namespace regression needs a real binary. That regression is `scripts/build/test-compiler-cache-namespaces.sh` with `ORBIT_COMPILER_CACHE_REQUIRE_NS=1`.
-- While it is installed, the wrapper is enabled for that job's compiles too, through a fresh `$HOME/.orbit/cache/compiler` that nothing restores or saves. `SCCACHE_IGNORE_SERVER_IO_ERROR=1` compiles locally if the sccache server fails.
+- That job's own compiles run outside a worker sandbox, so the wrapper keeps them on ordinary `rustc`. `SCCACHE_IGNORE_SERVER_IO_ERROR=1` compiles locally if the regression's sccache server fails.
 - If the installation fails, the job exports `ORBIT_COMPILER_CACHE=0` and the regression reports itself not applicable.
 
 ## The folded workspace test build

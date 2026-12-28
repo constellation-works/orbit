@@ -49,7 +49,8 @@ and why, instead of disappearing.
 
 ### Answer requests (operator only)
 
-An operator answers from the CLI or the dashboard:
+An operator answers from the CLI, or from a dashboard started with
+`orbit web serve --operator`:
 
 ```bash
 orbit decision answer <request-id> <answer-id> --note "<evidence>"
@@ -64,7 +65,7 @@ nothing.
 
 An agent session may read a request (reading never answers it) but may not
 answer one: `orbit.decision.answer` is registered inactive, so only the operator
-CLI and the dashboard answer.
+CLI and a dashboard with an operator session answer.
 
 The one exception is a resident cycle granted `answer_triage`: it may answer a
 final-recovery triage request with its recommended answer when the request and

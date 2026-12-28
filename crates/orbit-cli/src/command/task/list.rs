@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use super::operation::ListView;
 use super::output::{TaskTableFilters, task_table};
 use crate::command::{CommandOut, Payload};
+use crate::output::common::render::detail_text;
 
 /// The keys of a signal-tier (`--ops`) record, in output order.
 const SIGNAL_FIELDS: [&str; 7] = [
@@ -25,7 +26,7 @@ pub(super) fn render(input: &Map<String, Value>, value: Value, view: ListView) -
         .flatten()
         .filter_map(Value::as_str)
     {
-        eprintln!("warning: {warning}");
+        eprintln!("warning: {}", detail_text(warning));
     }
     if let Some(count) = value.get("unindexed_bundle_count").and_then(Value::as_u64) {
         return Err(OrbitError::Store(format!(

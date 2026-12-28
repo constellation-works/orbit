@@ -270,7 +270,7 @@ What each addition is for:
   (`Array`). `add --complexity` is enforced at the handler for ordinary
   creation, not by the usage line, because guarded creation over MCP may omit
   it and the wire schema must agree with the CLI's required flags. The operator command's options that
-  MCP must not see (`add --plan`, `--status`, `--parent`; `update --approve`,
+  other callers must not see (`add --plan`, `--status`, `--parent`; `update --approve`,
   `--force`, `--artifact`) travel in one `cli_options` object that is a
   hidden wire field, consumed by the core handler (§9, phase 3b).
 - **`CliArgKind::Actions`** is what `orbit task reconcile-review` (phase 3d)
@@ -531,8 +531,9 @@ whose input the spec's flat parameter list does not describe: guarded
 creation and guarded update (`add` and `update` carrying `request_id`,
 `expected_revision`, `verdict` or `complete`) keep their own field rules, and `update` refuses a managed
 implementation activity setting `blocked`, and an explicit `crew: null`,
-with their shipped messages. MCP sessions are also refused the hidden
-`cli_options` field here; the operator CLI retains it. Guarded writes use the
+with their shipped messages. The hidden `cli_options` field is also refused here
+unless the call says that it is the task command
+(`ToolContext::from_task_command`). Guarded writes use the
 spec's field-shape parser on their accepted fields, require string-list arrays
 without normalization, and retain their own envelope and unknown-field remedies.
 The authenticated preloaded artifact payload also keeps its own input contract
@@ -837,14 +838,42 @@ The operator command keeps options that MCP never had. The CLI `prepare`
 table moves them into one `cli_options` object: `add`'s `--parent`,
 `--plan`, `--ref`, `--status` and `--source-task`, and
 `update`'s `--approve`, `--force`, `--discard-candidate` and `--artifact`. The
-tool registry admits `cli_options` only from a caller without an MCP session,
-so an MCP call that sends it gets `unknown field 'cli_options'`. A request
+tool registry admits `cli_options` only from the task command itself, which
+says so on its call. Every other caller that sends it (`orbit tool run`, an MCP
+session, a run's broker, a plugin backend) gets `unknown field 'cli_options'`.
+A request
 carrying it is screened as the operator command was
 (`TaskWriteScreen::from_process`, bound to a reservation owner
 when there is one) and keeps the CLI's update semantics: `--approve` takes
 the approval step, and other updates are lifecycle or forced writes without
 the guarded start and approval transitions. A claimed worker's `add` refuses
 `cli_options`.
+
+What an update may do follows from who sent it, never from a field or from what
+a call leaves out:
+
+- Task writes, command rows and tool authorization resolve their caller through
+  one function, `caller_envelope` in
+  [base/policy.rs](../../../crates/orbit-runtime/src/base/policy.rs). A call the
+  host runs for a plugin backend is the backend's, so the host's terminal and
+  `ORBIT_OPERATOR` never decide it.
+- A write is an operator's (`Base::is_operator_write`) when that caller holds
+  operator capability, names no agent and is not confined. A brokered call and a
+  plugin backend's call count as confined although the host that runs them is
+  not. The dashboard passes its operator session instead, for an update, an
+  approval, an archive and a comment alike. A comment keeps its author's label,
+  which grants nothing.
+- Any other surface caller is held to an agent's rules, whether or not it names
+  one. The update itself refuses it a forced status, a discarded candidate, the
+  light-delivery tags, `readiness-waived`, `no-pilot` on an assessed task, the
+  removal of `security-state-review` and the close of a human crew's task. Its
+  comments and criteria edits resolve no hold and record no post-deploy result,
+  and its artifacts carry no operator stamp. Its comment is still stored, except
+  on a task under an execution claim, which admits an operator's comment only
+  ([distributed drain](../distributed-drain/2_design.md)).
+
+`crates/orbit-core/tests/runtime/task_write_caller.rs` holds the table of
+routes against these effects.
 
 `--host` routing for `update` is unchanged: the preflight sends the derived
 input to the owning host as `orbit.task.update`, refusing the flags with no

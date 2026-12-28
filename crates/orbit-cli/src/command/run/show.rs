@@ -26,6 +26,7 @@ use super::steps::{
 };
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use crate::output::common::color;
+use crate::output::common::render::detail_text;
 use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
@@ -70,7 +71,9 @@ pub(crate) fn run_show_payload(
 ) -> CommandOut {
     let detail = match exec(
         core,
-        Command::show(run_id, step_id, read, |message| eprintln!("{message}")),
+        Command::show(run_id, step_id, read, |message| {
+            eprintln!("{}", detail_text(&message))
+        }),
     )?
     .value
     {

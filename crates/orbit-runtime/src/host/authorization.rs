@@ -2,13 +2,16 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
-    CallerCapabilities, CallerEnvelope, OperationSurface, governed_plugin_tool, governed_tool,
+    CallerCapabilities, CallerEnvelope, CapabilityResolution, OperationSurface,
+    governed_plugin_tool, governed_tool,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 
 use super::exec::tool_exec::CapabilityEnforcement;
-use crate::base::policy::{DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATION_ID};
+use crate::base::policy::{
+    DECISION_DIGEST_OPERATION_ID, DECISION_SUBMIT_OPERATION_ID, caller_envelope,
+};
 use crate::host::Host;
 use crate::stored::Stored;
 
@@ -33,30 +36,20 @@ impl Stored {
         );
     }
 
-    /// The signals that decide a tool call made under `session`.
-    ///
-    /// A worker's session is the run dispatcher's and counts alone. A call
-    /// this host answers for a plugin backend's child is the child's: this
-    /// process's operator override, terminal and agent envelope are the
-    /// spawning caller's and never decide it, and the routed session
-    /// carries no grant, so plugin tool authorization alone names its
-    /// caller an agent.
+    /// The signals that decide a tool call made under `session`. An MCP
+    /// session's authority is what its server was started with, so the
+    /// process envelope never decides one.
     fn tool_caller_envelope(
         &self,
         session: &ToolSessionContext,
         enforcement: CapabilityEnforcement,
     ) -> CallerEnvelope {
-        if session.worker_invocation.is_some() {
-            return CallerEnvelope::mcp_session(session);
-        }
-        if orbit_tools::plugin::answering_host_routed_callback() {
-            return CallerEnvelope::routed_plugin_callback(session);
-        }
-        match enforcement {
-            CapabilityEnforcement::Enforce => {
-                CallerEnvelope::from_process_env(self.base().env(), session)
+        let envelope = caller_envelope(self.base().env(), session);
+        match (enforcement, envelope.resolution) {
+            (CapabilityEnforcement::McpSessionOnly, CapabilityResolution::ProcessEnvelope) => {
+                CallerEnvelope::mcp_session(session)
             }
-            CapabilityEnforcement::McpSessionOnly => CallerEnvelope::mcp_session(session),
+            _ => envelope,
         }
     }
 }

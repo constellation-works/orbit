@@ -134,6 +134,7 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
             comment: Some(text.clone()),
             agent: None,
             model: Some("codex".into()),
+            operator: false,
             crew_override: None,
             plan: Some(text.clone()),
             field_edits: TaskUpdateParams {
@@ -803,6 +804,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
             comment: None,
             agent: None,
             model: Some("claude".into()),
+            operator: false,
             crew_override: None,
             plan: Some("Refused plan.".into()),
             field_edits: TaskUpdateParams {
@@ -1427,7 +1429,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     assert_refusal(human_update_error, true, "human update_task_screened");
 
     let human_approve_error =
-        task::approve_task_screened(&runtime, &proposed.id, None, None, None, None)
+        task::approve_task_screened(&runtime, &proposed.id, None, None, Default::default())
             .expect_err("human approve_task_screened must be refused");
     assert_refusal(human_approve_error, true, "human approve_task_screened");
 

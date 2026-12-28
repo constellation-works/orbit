@@ -562,6 +562,44 @@ exec {shlex.quote(sys.executable)} "$@"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_self_tests(False)
 
+    def test_fast_selects_from_the_fork_point_when_the_base_moved(self):
+        """The delivery base can advance past the fork point while a pull request
+        is open. Commits that landed on it after the fork are not this change's
+        inputs: a change that touches no self-test input runs none, and a
+        self-test input the change touches itself still runs every one."""
+        self.prepare_ci()
+        self.init_ci_git()
+        candidate = self.git("rev-parse", "HEAD").stdout.strip()
+        # A self-test input lands on the base after the fork point.
+        self.git("checkout", "-q", self.base)
+        (self.scripts / "new-guard.sh").write_text("# landed on the base after the fork\n")
+        self.git("add", "scripts")
+        self.git("commit", "-qm", "landed on the base")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("checkout", "-q", candidate)
+        self.assertFalse((self.scripts / "new-guard.sh").exists())
+        for mode, overrides in (("--fast", {}), ("--guards", {"CI_SELF_TESTS": "changed"}),
+                                ("--guards-core", {"CI_SELF_TESTS": "changed"})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assert_self_tests(False, mode)
+        # The change's own self-test input is selected from the fork point.
+        (self.scripts / "own-guard.sh").write_text("# this change's own self-test input\n")
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+
+    def test_base_without_a_merge_base_runs_every_self_test(self):
+        self.prepare_ci()
+        self.init_ci_git()
+        empty_tree = self.git("hash-object", "-w", "-t", "tree", os.devnull).stdout.strip()
+        self.env["CI_TEST_BASE"] = self.git("commit-tree", empty_tree, "-m", "unrelated history").stdout.strip()
+        result = self.run_guard("ci-guardrails.sh", "--fast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True)
+        self.assertIn("cannot resolve changed inputs; running all self-tests", result.stderr)
+
     def test_fast_changed_inputs_run_every_self_test(self):
         paths = (
             "scripts/new-guard.sh", ".github/new.yml", "Makefile",
@@ -2145,6 +2183,90 @@ qa.main()
         )
         result = self.run_guard("check-test-child-runners.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_child_runner_keeps_reexec_across_conditional_reassignment(self):
+        shutil.copy2(SCRIPTS_ROOT / "test-guards/check-test-child-runners.py", self.scripts / "test-guards")
+        (self.scripts / "test-guards/test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        for expr in ("std::env::current_exe().unwrap()", 'env!("CARGO_BIN_EXE_orbit")'):
+            # (name, reexec initialiser, reexec value, ordinary value, wait)
+            bindings = (
+                ("command", f"std::process::Command::new({expr})", 'std::process::Command::new("git")',
+                 "command.output().unwrap();"),
+                ("exe", expr, 'std::path::PathBuf::from("git")',
+                 "std::process::Command::new(&exe).output().unwrap();"),
+            )
+            for name, reexec, ordinary, wait in bindings:
+                # Each body follows `let mut <name> = <initial>;` and precedes the wait.
+                rejected = {
+                    "if": (reexec, f"if flag {{ {name} = {ordinary}; }}"),
+                    "if_without_semicolon": (reexec, f"if flag {{ {name} = {ordinary} }}"),
+                    "nested_if": (reexec, f"if flag {{ if other {{ {name} = {ordinary}; }} }}"),
+                    "unsafe_condition": (reexec, f"if unsafe {{ check() }} {{ {name} = {ordinary}; }}"),
+                    "match_condition": (reexec, f"if let true = match flag {{ x => x }} {{ {name} = {ordinary}; }}"),
+                    "struct_pattern": (reexec, f"if let Flag {{ on }} = flag {{ {name} = {ordinary}; }}"),
+                    "shadowing_pattern": (reexec, f"if let {name} = {ordinary} {{}}"),
+                    "match_arm": (reexec, f"match flag {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "match_block_arm": (reexec, f"match flag {{ true => {{ {name} = {ordinary}; }} _ => {{}} }}"),
+                    "guarded_arm": (reexec, f"match flag {{ x if x => {name} = {ordinary}, _ => (), }}"),
+                    "early_return": (reexec, f"if flag {{ {name} = {ordinary}; return; }}"),
+                    "let_else": (reexec, f"let Some(_) = flag else {{ {name} = {ordinary}; return; }};"),
+                    "while": (reexec, f"while flag {{ {name} = {ordinary}; }}"),
+                    "for": (reexec, f"for _ in 0..count {{ {name} = {ordinary}; }}"),
+                    "loop": (reexec, f"loop {{ if flag {{ break; }} {name} = {ordinary}; }}"),
+                    "if_else_reexec_first": (ordinary, f"if flag {{ {name} = {reexec}; }} else {{ {name} = {ordinary}; }}"),
+                    "if_else_reexec_last": (ordinary, f"if flag {{ {name} = {ordinary}; }} else {{ {name} = {reexec}; }}"),
+                    "else_if": (ordinary, f"if a {{ {name} = {ordinary}; }} else if b {{ {name} = {reexec}; }} "
+                                          f"else {{ {name} = {ordinary}; }}"),
+                    "match_reexec_first": (ordinary, f"match flag {{ true => {name} = {reexec}, "
+                                                     f"false => {name} = {ordinary}, }}"),
+                    "one_branch_keeps_it": (reexec, f"if a {{ {name} = {ordinary}; }} else if b {{}} "
+                                                    f"else {{ {name} = {ordinary}; }}"),
+                }
+                accepted = {
+                    "unconditional": f"{name} = {ordinary};",
+                    "plain_block": f"{{ {name} = {ordinary}; }}",
+                    "after_branch": f"if flag {{}} {name} = {ordinary};",
+                    "every_if_branch": f"if flag {{ {name} = {ordinary}; }} else {{ {name} = {ordinary}; }}",
+                    "every_match_arm": f"match flag {{ true => {name} = {ordinary}, _ => {{ {name} = {ordinary}; }} }}",
+                }
+                for case, (initial, body) in rejected.items():
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            f"fn f() {{\n    let mut {name} = {initial};\n    {body}\n    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [4])
+                for case, body in accepted.items():
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            f"fn f() {{\n    let mut {name} = {reexec};\n    {body}\n    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                # A branch sees its own replacement, not a sibling branch's.
+                with self.subTest(case="inside_branches", name=name, expr=expr):
+                    fixture.write_text(
+                        f"fn f() {{\n    let mut {name} = {reexec};\n"
+                        f"    if flag {{\n        {name} = {ordinary};\n        {wait}\n        return;\n"
+                        f"    }} else {{\n        {wait}\n    }}\n}}\n"
+                    )
+                    result = self.run_guard("check-test-child-runners.py")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [8])
+                # Parameters and deferred initialisation have no tracked `let`.
+                for case, head in (("parameter", f"fn f(mut {name}: T) {{\n\n"),
+                                   ("deferred", f"fn f() {{\n    let {name};\n")):
+                    with self.subTest(case=case, name=name, expr=expr):
+                        fixture.write_text(
+                            head + f"    if flag {{ {name} = {reexec}; }} else {{ {name} = {ordinary}; }}\n"
+                            f"    {wait}\n}}\n"
+                        )
+                        result = self.run_guard("check-test-child-runners.py")
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn("fixture.rs:4:", result.stderr)
 
     def test_durability_guard_checks_pragma_set_and_set_and_check(self):
         fixture = self.root / "crates/example/src/lib.rs"

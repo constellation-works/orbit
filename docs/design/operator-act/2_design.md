@@ -355,14 +355,19 @@ but `off` fails the load.
 (`crates/orbit-common/src/governance/floor.rs`): without them
 approvers could approve each other into anything.
 
-1. **Calls that make authority stay the operator's.** An `orbit` act on the operator-only code
-   floor is `operator` under any table: granting rights, a setting under `resident.*` or a
-   credential key (plus retired `consensus.*` keys), answering a `resident_authority` request.
-   The floor also covers `acts.*`, script grants, the apply-tool allowlist, channel registration
-   and plugin install and enable.
-   So is an `orbit.task.update` that moves a proposal held by `no-drain`, `no-auto-approve` or a
-   tag in `workflow.approval_hold_tags` out of `proposed`, or takes that tag off. The task is read
-   at the raise and again when a council's ballots would approve the act.
+1. **A council releases only the `orbit` calls on a short list.** The list,
+   `COUNCIL_RELEASES`, holds `orbit.auto_task` `add` and `update`. An `orbit` act that resolves
+   to any other operation is `operator` under any table: another Orbit tool, a program or host
+   command, a setting, an external or plugin tool, and a name that resolves to none. A new tool
+   therefore starts with the operator, and an entry joins the list only once its call is traced
+   to its end. The operator-only code floor stands ahead of the list, so a listed call that
+   carries `granted_tools` or `expected_enabled` is the operator's too, and a card names the
+   exact reason where there is one: granting rights, `acts.*`, `resident.*` and credential
+   settings, a `resident_authority` answer, script grants, the apply-tool allowlist, channel
+   registration, and plugin install and enable.
+   The card also names the tag for an `orbit.task.update` that moves a proposal held by
+   `no-drain`, `no-auto-approve` or a tag in `workflow.approval_hold_tags` out of `proposed`, or
+   takes that tag off. The task is read at the raise and again when a council's ballots would approve the act.
 2. **A machine approval is never a person's.** Its writer is an automation actor. A guard that
    asks for a human resolution refuses it, so the act fails with that guard's own refusal.
 3. **Nobody approves their own act** (§6).
@@ -514,11 +519,10 @@ approval mechanism:
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
   the full panel, and a split or a timeout going to the operator.
-- **Resident act route:** residents reach eligible `config set` and `auto-task add`/`update`
-  changes by raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act
-  council approves. Store GC (`store_gc_pipeline`) takes the same raise, but currently only
-  the operator's approval runs it: a council-approved store GC act does not apply, because its
-  managed run has no child pipeline admission. A live cycle without `jobs` that calls
+- **Resident act route:** residents reach eligible `auto-task add`/`update` changes by
+  raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act council
+  approves. `config set` and store GC (`store_gc_pipeline`) take the same raise and only the
+  operator approves them. A live cycle without `jobs` that calls
   `store_gc_pipeline` directly never reaches the resident guard: the pre-broker pipeline
   capability check refuses it
   as `capability_denied` before dispatch forwards the call. On the forwarded branch, direct
@@ -812,10 +816,11 @@ host whose `[acts]` table cannot be read. The floor
 (`crates/orbit-common/src/governance/floor.rs`) gains `orbit.script.grant`,
 `script grant` and the dashboard's `script.grant`, `orbit.decision.apply_tool_allow` and
 `orbit.decision.apply_tool_revoke`, `orbit.decision.channel_register`, and the dashboard's
-`plugin.enable`; for acts, a setting under `resident.*` or a credential key is on it too, as are
+`plugin.enable`; for acts, every operation outside `COUNCIL_RELEASES` is on it too, as are
 `orbit.task.add`/`update` and `orbit.auto_task.add`/`update` calls carrying `granted_tools` and
 `orbit.auto_task.add`/`update` calls carrying `expected_enabled` (key presence, including empty
-lists, empty strings, `false` and `null`). These points stand short of the text above:
+lists, empty strings, `false` and `null`). A council-approved act is held against the floor once
+more where it is called. These points stand short of the text above:
 
 - **Plugin install has no operation to place on the floor.** `orbit plugin add` is an
   ungoverned command, not a registered tool, so no `orbit` act can name it.

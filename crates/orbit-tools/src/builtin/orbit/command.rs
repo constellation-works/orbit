@@ -69,6 +69,9 @@ impl Tool for OrbitCommandExecTool {
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
+        // Covers a call made inside a run. An approved act is called outside
+        // one, by its approver's session: this call is not on the council's
+        // list, so that approver is the operator.
         if ctx.is_managed_run() {
             return Err(OrbitError::CapabilityDenied(
                 "managed runs cannot execute remote commands; a leaf agent invoking the CLI \

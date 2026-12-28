@@ -462,15 +462,13 @@ pub(crate) use schedule::{record_schedule_override, schedule_hold};
 pub use screened::TaskUpdateAuthority;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use screened::{
-    ScreenedTaskWrite, TaskWriteScreen, add_task_screened, approve_task_screened,
-    update_task_screened,
-};
-pub(crate) use screened::{
-    TaskUpdateIdentity, approve_task_dashboard_screened, update_task_screened_with_note,
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_screened,
 };
 pub(crate) use screened::{
     add_task_screened_guarded, start_task_screened, update_task_screened_for_tool,
 };
+pub(crate) use screened::{approve_task_dashboard_screened, update_task_screened_with_note};
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use steering::{admit_steering_round, steer_task_prompt, steering_gate_reading};
 #[cfg(not(feature = "test-support"))]
@@ -500,8 +498,8 @@ pub(crate) use transition::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
-    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, archive_task_as_operator, delete_task_guarded,
-    reject_task, start_task_with_identity_and_crew,
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, delete_task_guarded, reject_task,
+    start_task_with_identity_and_crew,
 };
 pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
 pub(crate) use transition::{
@@ -510,14 +508,11 @@ pub(crate) use transition::{
 pub(crate) use update::{
     AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,
     may_publish_live_mandate, task_field_writer, update_task, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_with_owner,
-    validate_and_normalize_task_field_edits,
+    update_task_as_precedent, update_task_as_system, update_task_for_process,
+    update_task_with_owner, validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
-pub(crate) use update::{
-    force_update_task_with_identity, update_task_as_human, update_task_from_activity,
-    update_task_with_identity,
-};
+pub(crate) use update::{update_task_as_human, update_task_from_activity};
 pub(crate) use update_input::{
     AssembledTaskUpdate, TaskToolUpdateCaller, TaskUpdateCaller, assemble_task_update_params,
 };
@@ -572,6 +567,7 @@ pub use proposed::ProposedTaskInput;
 pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 pub use update_input::TaskUpdateInput;
+pub use web::dashboard_answer_operation;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -659,8 +655,8 @@ pub use requeue::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use screened::{
-    ScreenedTaskWrite, TaskWriteScreen, add_task_screened, approve_task_screened,
-    update_task_screened,
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_screened, update_task_screened,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

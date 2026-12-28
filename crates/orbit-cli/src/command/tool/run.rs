@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 use crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS;
 use crate::command::task::support;
 use crate::command::{CommandOut, Payload};
+use crate::output::common::render::detail_text;
 
 /// Runtime route for one `orbit tool run` invocation, chosen before bootstrap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,7 +219,7 @@ impl ToolRunArgs {
         if let Some(warning) = workspace_binding.forward_warning.as_deref()
             && orbit_core::app::workspace::workspace_forward_warning(core) != Some(warning)
         {
-            eprintln!("warning: {warning}");
+            eprintln!("warning: {}", detail_text(warning));
         }
         let (core, binding) = match workspace_binding.core.as_ref() {
             Some(bound_core) => (

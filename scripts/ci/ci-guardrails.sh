@@ -287,10 +287,16 @@ selected_self_tests=""
 if [[ "$static" == true ]]; then
   run_self_tests=false
 elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == changed) ]]; then
-  # Match ci-test-affected's delivery-base override and merge-base fallback.
+  # Compare from the fork point: the merge base of HEAD and the delivery base.
+  # Commits that landed on the base after the fork are not this change's inputs.
+  # An unresolvable base or no merge base leaves $base empty, which runs every
+  # self-test below.
   base=""
   if [[ -n "${CI_TEST_BASE:-}" ]]; then
-    base="$(git rev-parse --verify "${CI_TEST_BASE}^{commit}" 2>/dev/null || true)"
+    delivery_base="$(git rev-parse --verify "${CI_TEST_BASE}^{commit}" 2>/dev/null || true)"
+    if [[ -n "$delivery_base" ]]; then
+      base="$(git merge-base HEAD "$delivery_base" 2>/dev/null || true)"
+    fi
   else
     for branch in refs/remotes/origin/agent-main refs/heads/agent-main; do
       if git rev-parse --verify --quiet "$branch" >/dev/null; then

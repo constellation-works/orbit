@@ -664,11 +664,10 @@ jobs:
 
       # The live enabled-cache namespace regression in the guardrails
       # (ORBIT_COMPILER_CACHE_REQUIRE_NS) needs a real sccache, installed and
-      # verified by the existing pinned installer. With it installed, the
-      # wrapper is enabled for this job's compiles too, each through a fresh
-      # runner-local cache: nothing is restored or saved across runs. An
-      # install failure turns the wrapper off and the regression reports
-      # itself not applicable.
+      # verified by the existing pinned installer. This job's own compiles run
+      # outside a worker sandbox, so they stay on ordinary rustc. An install
+      # failure turns the wrapper off and the regression reports itself not
+      # applicable.
       - name: Install sccache for the compiler-cache namespace regression
         id: compiler-setup
         run: |
@@ -677,7 +676,7 @@ jobs:
           mkdir -p .orbit/tmp
           install_log=$(mktemp .orbit/tmp/compiler-install.XXXXXX)
           export TMPDIR="$PWD/.orbit/tmp"
-          cache_bin="$HOME/.orbit/cache/bin/sccache"
+          cache_bin="${CARGO_HOME:-$HOME/.cargo}/bin/sccache"
           ready=false
           if timeout 60s $(test -f scripts/build/compiler-cache.sh && echo scripts/build/compiler-cache.sh || echo scripts/compiler-cache.sh) setup --install >"$install_log" 2>&1 \
             && timeout 10s "$cache_bin" --version >>"$install_log" 2>&1; then

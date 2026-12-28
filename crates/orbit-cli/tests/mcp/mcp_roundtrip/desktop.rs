@@ -889,6 +889,7 @@ fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates(
     );
     orbit_ok(
         McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
             .args(["task", "update", id, "--status", "review", "--force"]),
     );
     let snap = client.call_tool_ok(

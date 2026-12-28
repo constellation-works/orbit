@@ -376,7 +376,7 @@ env_vars! {
         "Unset. The server starts a fresh stdio session.",
     );
     const ORBIT_OPERATOR: orbit_operator = (
-        "Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only.",
+        "Explicit, audited operator authority override for a local caller. Ignored inside an agent envelope (agent name or model set, a managed run, or `ORBIT_TASK_ACTOR_KIND=agent`): that caller keeps agent authority only. A plugin backend's calls ignore it too.",
         "Unset. Normal caller capability rules apply.",
     );
     const ORBIT_PLUGIN: orbit_plugin = (

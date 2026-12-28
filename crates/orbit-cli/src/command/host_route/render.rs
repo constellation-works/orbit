@@ -6,9 +6,7 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
 use crate::command::task::review_reset::REVIEW_RESET_TEXT;
-use crate::command::task::{
-    open_decisions_error_text, operation, reconcile_review, terminal_safe_text,
-};
+use crate::command::task::{open_decisions_error_text, operation, reconcile_review};
 use crate::command::tool::{self};
 use crate::command::{Block, CommandOut, Payload, decision, task};
 use crate::output::notice;
@@ -73,9 +71,6 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
                 }
                 _ => field_lines(&value, &fields),
             };
-            // Routed text carries no styling of its own, so every control
-            // sequence in it came from stored task text.
-            let text = terminal_safe_text(&text);
             let doc = if fields.is_empty() {
                 with_host(value, holder)
             } else {
@@ -227,5 +222,6 @@ fn artifact_output(value: Value, out: Option<PathBuf>, holder: &HostEntry) -> Co
             holder.name, holder.ssh
         )));
     };
-    Ok(Payload::detail(doc, content.to_string()).into())
+    // Stored bytes, not a view: a pipe or file gets them unchanged.
+    Ok(Payload::blocks(doc, vec![Block::content(content)]).into())
 }

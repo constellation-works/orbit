@@ -163,7 +163,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         // validation, so only filing or an operator may add it. An
         // attributed agent or tool writer is refused even when this
         // process has no agent envelope — the normal shape of a
-        // user-launched MCP server. Removing a tag stays allowed.
+        // user-launched MCP server — and so is a caller that names nobody
+        // and is not a proven operator. Removing a tag stays allowed.
         let mapped_review_skip = rt
             .base()
             .review_skip_settings()
@@ -180,8 +181,8 @@ pub(crate) fn validate_and_normalize_task_field_edits(
                 })
         {
             return Err(OrbitError::CapabilityDenied(format!(
-                "an agent cannot add `{added}` to an existing task; only filing the task \
-                     or an operator update sets it"
+                "only an operator can add `{added}` to an existing task; filing the task can \
+                 set it too"
             )));
         }
         if writer == TaskFieldWriter::Agent
@@ -189,7 +190,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
             && !requires_security_state_review(&tags)
         {
             return Err(OrbitError::CapabilityDenied(format!(
-                "an agent cannot remove `{SECURITY_STATE_REVIEW_TAG}`"
+                "only an operator can remove `{SECURITY_STATE_REVIEW_TAG}` from a task"
             )));
         }
         // [ORB-21238] `no-pilot` on an assessed or preparing task

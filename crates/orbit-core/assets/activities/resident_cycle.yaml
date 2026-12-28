@@ -151,8 +151,8 @@ spec:
       Jobs section says.
 
     Acts. For a config change, an auto-task definition or store GC, raise an
-    `orbit` act. The act council or operator approves config and
-    auto-task changes; the operator approves store GC. Call
+    `orbit` act. The act council or operator approves auto-task
+    changes; the operator approves config changes and store GC. Call
     `orbit.decision` action `raise` with the call (`orbit.config.set`,
     `orbit.auto_task` action `add` or `update`, or `orbit.pipeline.invoke`
     with `job_name` `store_gc_pipeline`) in the recommended option's `acts`,

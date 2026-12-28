@@ -53,7 +53,7 @@ fn archive_of_a_run_owned_task_requires_explicit_force() {
     assert_eq!(error["run_id"], run.run_id);
     assert_eq!(fixture.json(&["task", "show", id, "--json"]), before);
 
-    let archived = fixture.json(&["task", "archive", id, "--force", "--json"]);
+    let archived = fixture.json_as_operator(&["task", "archive", id, "--force", "--json"]);
     assert_eq!(archived["id"], id);
     assert_eq!(archived["status"], "archived");
     assert_eq!(
@@ -256,7 +256,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     );
     let before_review = fixture.json(&["task", "show", &id, "--json"]);
     assert_approve_refused(&fixture, &id, &run.run_id, &before_review);
-    let forced = fixture.json(&[
+    let forced = fixture.json_as_operator(&[
         "task", "update", &id, "--status", "someday", "--force", "--json",
     ]);
     assert_eq!(forced["status"], "someday");

@@ -2,6 +2,8 @@
 //! a registered test channel submits a human's answer through core with a per-request token, and
 //! every refusal in the §5 table applies nothing.
 
+mod dashboard_answer;
+
 use DecisionGate::{
     BlockTriage, ConsensusDecision as ConsensusGate, ProposedApproval, ReviewApproval,
 };
@@ -1498,7 +1500,7 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
             .unwrap(),
         "channel approve",
     );
-    task::approve_task_screened(&fx.runtime, &direct, None, None, None, None).unwrap();
+    task::approve_task_screened(&fx.runtime, &direct, None, None, Default::default()).unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     fx.is_status(&decided, Backlog, "channel approve");
     fx.sub_m(&request_for(&d.raised, &rejected), "reject")

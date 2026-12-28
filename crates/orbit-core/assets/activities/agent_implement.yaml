@@ -525,6 +525,11 @@ spec:
 
     Handoff
 
+    For a task tagged with a tag in `workflow.approval_hold_tags`, Orbit publishes
+    the execution summary in the pull request and may use it in the commit body.
+    Agent-filled pull request sections are published too. In that text, name the
+    change made; keep details of the gap and its evidence on the task.
+
     - Workflow admission set `in-progress` and the pipeline moves the task to
       `review`; set neither. Leave changes uncommitted. Do not dispatch work,
       and never delegate edits, validation, commits or dispatch to another

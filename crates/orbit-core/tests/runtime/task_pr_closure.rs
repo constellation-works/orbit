@@ -672,7 +672,7 @@ fn leaving_blocked_keeps_the_failure_handoff_pr_until_its_candidate_is_discarded
             ..Default::default()
         },
         None,
-        Some("codex".to_string()),
+        None,
     )
     .expect("requeue discarding the candidate");
     assert_eq!(

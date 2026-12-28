@@ -217,7 +217,7 @@ fn a_derived_summary_leaves_the_batch_owed() {
         before.active
     );
 
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {
@@ -287,7 +287,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         "Examined the frozen delivery and its changed paths; no defects found.",
         "--json",
     ]);
-    fixture.json(&[
+    fixture.json_as_operator(&[
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {

@@ -15,6 +15,7 @@ use serde_json::json;
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use crate::output::common::color;
 use crate::output::common::color::Role;
+use crate::output::common::render::detail_text;
 
 // ORB-10012: source provenance for the versioned migration surface.
 /// Inspect or apply pending `.orbit/` workspace upgrades.
@@ -129,7 +130,7 @@ impl MigrateCommand {
         // when every extra migration is additive it opens read-only
         // (ORB-12434), and reporting that is a successful inspection.
         if status.newer_than_binary() && !status.forward_compatible_only() {
-            eprintln!("{}", status_trailer(&status));
+            eprintln!("{}", detail_text(&status_trailer(&status)));
             return Err(OrbitError::Migration(format!(
                 "workspace '{}' was written by a newer orbit than this binary supports; \
                  upgrade orbit",
@@ -138,7 +139,7 @@ impl MigrateCommand {
         }
         let pending = status.pending_total();
         if pending > 0 {
-            eprintln!("{}", status_trailer(&status));
+            eprintln!("{}", detail_text(&status_trailer(&status)));
             return Err(OrbitError::Execution(format!(
                 "{pending} migration(s) pending; run `orbit migrate --confirm` to apply"
             )));
