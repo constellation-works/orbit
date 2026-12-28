@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::port::JobAutomation;
 use crate::app::port::JobPullSettlement;
+use crate::app::run::PULL_DRAIN_JOB;
 use crate::app::run::V2RunFinalizationOptions;
 use crate::app::run::WorkerLifetime;
 use crate::app::run::authorize_claimed_leaf;
@@ -21,6 +22,8 @@ use crate::app::run::show_job_run;
 use crate::app::run::{JobAutomationPort, JobPullSettlementPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::context::ActorIdentity;
+use crate::runtime::with_actor;
 use crate::unit::crew_pool;
 
 pub fn execute_pipeline_run_worker(rt: &Run, run_id: &str) -> Result<(), OrbitError> {
@@ -183,6 +186,12 @@ pub(super) fn execute_started_pipeline_run(
     started_at: chrono::DateTime<Utc>,
     announce_start: bool,
 ) -> Result<(), OrbitError> {
+    let program = if run.job_id == "workspace_auto_pipeline" || run.job_id == PULL_DRAIN_JOB {
+        "drain"
+    } else {
+        "run-worker"
+    };
+    let rt = &with_actor(rt.clone(), ActorIdentity::program(program));
     let mut target = ExecutionTarget::new(run);
     // Resource telemetry. Linux samples the worker scope and skips a worker
     // with none; macOS samples the process tree and skips a sample it

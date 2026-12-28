@@ -254,6 +254,10 @@ pub struct CommandOperation {
     /// Whether this runtime-free invocation writes its own audit row once it
     /// ends. No app `exec` runs to write one.
     pub audit_without_runtime: bool,
+    /// Whether this invocation writes to Orbit records without an explicit
+    /// CLI caller flag (`--model`/`--agent`) and should print the one-line
+    /// naming note when the process actor fell back to `unidentified`.
+    pub warn_unidentified_write: bool,
 }
 
 impl CommandOperation {
@@ -283,6 +287,7 @@ impl CommandOperation {
             plugin_callback_entry_point: false,
             beside_run_broker: BesideRunBroker::refused_without_tool(),
             audit_without_runtime: false,
+            warn_unidentified_write: false,
         }
     }
 
@@ -406,7 +411,7 @@ pub(super) fn registry_operation<V: OperationVerb>(
             BesideRunBroker::refused_for_tool(invocation.spec.tool_name),
         ),
     };
-    CommandOperation::new(
+    let mut operation = CommandOperation::new(
         runtime_need,
         Some(admin_meta(
             noun.cli_name,
@@ -417,7 +422,19 @@ pub(super) fn registry_operation<V: OperationVerb>(
         None,
         dispatch,
     )
-    .beside_run_broker(beside_run_broker)
+    .beside_run_broker(beside_run_broker);
+    operation.warn_unidentified_write = matches!(invocation.spec.effect, Effect::Write)
+        && !invocation_names_caller(&invocation.input);
+    operation
+}
+
+fn invocation_names_caller(input: &serde_json::Map<String, Value>) -> bool {
+    ["model", "agent"].into_iter().any(|key| {
+        input
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    })
 }
 
 /// The operation for a registry-derived task verb: [`registry_operation`],
@@ -438,9 +455,11 @@ pub(super) fn task_operation(
         TaskVerb::Lint if invocation.input.get("restore_pruned") != Some(&Value::Bool(true)) => {
             operation.runtime_need = RuntimeNeed::ReadOnly;
             operation.beside_run_broker = BesideRunBroker::Reads;
+            operation.warn_unidentified_write = false;
         }
         TaskVerb::LocksList | TaskVerb::LocksReserve => {
             if invocation.spec.verb == TaskVerb::LocksList {
+                operation.warn_unidentified_write = false;
                 // Listing releases expired reservations, so it writes.
                 operation.beside_run_broker = BesideRunBroker::Refused {
                     tool: orbit_core::app::tool::is_active_builtin_tool(invocation.spec.tool_name)

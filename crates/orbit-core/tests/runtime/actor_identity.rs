@@ -2,9 +2,12 @@
 //! Each case runs in a child so environment and mutable Orbit state stay isolated.
 
 use orbit_core::app::task;
-use orbit_core::app::task::TaskAddParams;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
+use orbit_types::identity::RecordActorKind;
+use orbit_types::task::is_human_attributed_task_actor;
+use orbit_types::telemetry::{ActorKind as AuditActorKind, canonical_actor_for_role_label};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -76,8 +79,13 @@ fn agent_envelopes_never_fall_back_to_human_attribution() {
             ],
             "unknown",
         ),
-        (&[], "human:fixture-user"),
+        (&[], "unidentified"),
         (&[("ORBIT_ACTOR", "named-human")], "named-human"),
+        (
+            &[("ORBIT_ACTOR", "program:weekly-drain")],
+            "program:weekly-drain",
+        ),
+        (&[("ORBIT_ACTOR", "program:")], "unknown"),
         (&[("ORBIT_OPERATOR", "1")], "operator"),
     ];
     let child = "actor_identity::process_actor_is_used_for_task_attribution";
@@ -125,12 +133,20 @@ fn process_actor_is_used_for_task_attribution() {
     let actor = ActorIdentity::from_env(&orbit_common::Env::capture());
     assert_eq!(actor.label, expected);
     let expected_kind = match expected.as_str() {
-        "unknown" => ActorKind::Unknown,
+        "unknown" | "unidentified" => ActorKind::Unknown,
         "claude" | "codex" | "muse" => ActorKind::Agent,
+        label if label.starts_with("program:") => ActorKind::Program,
         _ => ActorKind::Human,
     };
     assert_eq!(actor.kind, expected_kind);
-    assert_eq!(warnings.load(Ordering::SeqCst) > 0, expected == "unknown");
+    assert_eq!(
+        actor.os_user(),
+        (expected == "unidentified").then_some("fixture-user")
+    );
+    assert_eq!(
+        warnings.load(Ordering::SeqCst) > 0,
+        expected == "unknown" || expected == "unidentified"
+    );
 
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("global");
@@ -153,6 +169,194 @@ fn process_actor_is_used_for_task_attribution() {
             .created_by,
         task.created_by
     );
+    let created_history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    let created_entry = created_history
+        .iter()
+        .find(|entry| entry.event == "created")
+        .expect("created history entry");
+    assert_eq!(created_entry.by, expected);
+    if expected == "unidentified" {
+        let created_actor = created_entry
+            .actor
+            .as_deref()
+            .expect("unidentified create records structured actor");
+        assert_eq!(created_actor.actor_kind, RecordActorKind::Unknown);
+        assert_eq!(created_actor.label, "unidentified");
+        assert_eq!(created_actor.os_user.as_deref(), Some("fixture-user"));
+    } else if expected.starts_with("program:") {
+        let created_actor = created_entry
+            .actor
+            .as_deref()
+            .expect("program create records structured actor");
+        assert_eq!(created_actor.actor_kind, RecordActorKind::Routine);
+        assert_eq!(created_actor.label, expected);
+        assert_eq!(created_actor.os_user, None);
+    }
+
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("attribution check comment".into()),
+            priority: Some(orbit_types::task::TaskPriority::High),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let comments = task::get_task_comments(runtime.stored(), &task.id).unwrap();
+    let comment = comments.last().expect("recorded comment");
+    assert_eq!(comment.by, expected);
+    if expected == "unidentified" {
+        let comment_actor = comment
+            .actor
+            .as_deref()
+            .expect("unidentified comment records structured actor");
+        assert_eq!(comment_actor.actor_kind, RecordActorKind::Unknown);
+        assert_eq!(comment_actor.label, "unidentified");
+        assert_eq!(comment_actor.os_user.as_deref(), Some("fixture-user"));
+    } else if expected.starts_with("program:") {
+        let comment_actor = comment
+            .actor
+            .as_deref()
+            .expect("program comment records structured actor");
+        assert_eq!(comment_actor.actor_kind, RecordActorKind::Routine);
+        assert_eq!(comment_actor.label, expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn interactive_terminal_without_name_records_human_os_user() {
+    let child = "actor_identity::interactive_terminal_records_human_child";
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|key| {
+        command.env_remove(key);
+    });
+    command
+        .args(["--exact", child, "--ignored", "--nocapture"])
+        .env("USER", "fixture-user")
+        .env("USERNAME", "fixture-user")
+        .env("LOGNAME", "fixture-user");
+    let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let output = orbit_common::test_env::run_child_test(&mut command, child, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        child,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "isolated child entry point"]
+fn interactive_terminal_records_human_child() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    struct Restore([(OwnedFd, libc::c_int); 2]);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (saved, stream) in &self.0 {
+                // SAFETY: `saved` is this stream's own open duplicate.
+                unsafe { libc::dup2(saved.as_raw_fd(), *stream) };
+            }
+        }
+    }
+
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: both out-pointers are valid, and the optional ones may be null.
+    let opened = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: a successful openpty returned two descriptors nothing else owns.
+    let (_master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let _restore = Restore([libc::STDIN_FILENO, libc::STDERR_FILENO].map(|stream| {
+        // SAFETY: both streams are open in this isolated child process.
+        let saved = unsafe { OwnedFd::from_raw_fd(libc::dup(stream)) };
+        // SAFETY: `slave` is open.
+        assert_ne!(unsafe { libc::dup2(slave.as_raw_fd(), stream) }, -1);
+        (saved, stream)
+    }));
+
+    let actor = ActorIdentity::from_env(&orbit_common::Env::capture());
+    assert_eq!(actor.kind, ActorKind::Human);
+    assert_eq!(actor.label, "human:fixture-user");
+    assert_eq!(actor.os_user(), None);
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Interactive terminal attribution fixture".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(task.created_by.as_deref(), Some("human:fixture-user"));
+    let history = task::get_task_history(runtime.stored(), &task.id).unwrap();
+    let created = history.iter().find(|e| e.event == "created").unwrap();
+    assert_eq!(created.by, "human:fixture-user");
+    assert_eq!(
+        created.actor.as_deref().map(|a| a.actor_kind),
+        Some(RecordActorKind::Human)
+    );
+    assert_eq!(
+        created.actor.as_deref().and_then(|a| a.os_user.as_deref()),
+        None
+    );
+}
+
+#[test]
+fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_audit() {
+    for non_human in [
+        "unidentified",
+        "unknown",
+        "unverified",
+        "anonymous",
+        "program",
+        "program:",
+        "program:clock",
+        "program:drain",
+        "program:run-worker",
+        "program:weekly-drain",
+    ] {
+        assert!(
+            !is_human_attributed_task_actor(non_human),
+            "{non_human} must not count as human-attributed"
+        );
+    }
+    for human in ["human:daniel", "operator", "named-human"] {
+        assert!(
+            is_human_attributed_task_actor(human),
+            "{human} must remain human-attributed"
+        );
+    }
+
+    let unidentified = canonical_actor_for_role_label("unidentified");
+    assert_eq!(unidentified.kind, AuditActorKind::Unattributed);
+    assert_eq!(unidentified.id, "unidentified");
+
+    let program = canonical_actor_for_role_label("program:clock");
+    assert_eq!(program.kind, AuditActorKind::System);
+    assert_eq!(program.id, "program:clock");
+
+    let operator = canonical_actor_for_role_label("operator");
+    assert_eq!(operator.kind, AuditActorKind::Human);
+    assert_eq!(operator.id, "operator");
 }
 
 #[test]

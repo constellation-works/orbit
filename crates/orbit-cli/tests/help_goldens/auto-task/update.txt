@@ -65,3 +65,5 @@ Global options (see 'orbit --help' for descriptions):
 Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.
 
 Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.
+
+Without a terminal, name the caller with `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.

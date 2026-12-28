@@ -5,6 +5,14 @@ use crate::identity::MACHINE_ID_PREFIX;
 use crate::identity::agent_family::{self, AgentFamily};
 use crate::identity::agent_pair::{agent_family_from_cli, all_agent_families};
 
+/// Actor label recorded when a command line call has no interactive terminal
+/// and nothing names the caller.
+pub const UNIDENTIFIED_ACTOR_LABEL: &str = "unidentified";
+
+/// Prefix for an explicitly named program actor (Orbit's own processes and
+/// scripts setting `ORBIT_ACTOR=program:<name>`).
+pub const PROGRAM_ACTOR_PREFIX: &str = "program:";
+
 /// Typed identity for attribution across all Orbit artifacts.
 ///
 /// Orbit stores model-only agent attribution. The agent family is derived from
@@ -276,6 +284,31 @@ fn agent_label_round_trips(model: &str) -> bool {
     model != "system" && model != "human" && !model.contains(" / ")
 }
 
+/// Extract the non-empty program name from a `program:<name>` actor label.
+pub fn parse_program_actor_name(label: &str) -> Option<&str> {
+    label
+        .trim()
+        .strip_prefix(PROGRAM_ACTOR_PREFIX)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether `label` names a program actor (`program:<name>` with a non-empty name).
+pub fn is_program_actor(label: &str) -> bool {
+    parse_program_actor_name(label).is_some()
+}
+
+/// Whether `label` names an unattributed caller (`unidentified`, `unknown`,
+/// `unverified`, `anonymous`, or an empty `program:` prefix) rather than a
+/// person or Orbit automation.
+pub fn is_unattributed_actor(label: &str) -> bool {
+    let label = label.trim();
+    matches!(
+        label,
+        UNIDENTIFIED_ACTOR_LABEL | "unknown" | "unverified" | "anonymous" | "program"
+    ) || (label.starts_with(PROGRAM_ACTOR_PREFIX) && !is_program_actor(label))
+}
+
 /// Whether a persisted writer label belongs to Orbit automation rather than
 /// an operator. Other labels include `human:<user>`, `operator`, an
 /// `ORBIT_ACTOR` or dashboard author. Shared by recovery and pilot admission.
@@ -285,6 +318,7 @@ fn agent_label_round_trips(model: &str) -> bool {
 pub fn is_automation_actor(label: &str) -> bool {
     let label = label.trim();
     label == "system"
+        || is_program_actor(label)
         || label == crate::task::MODEL_ANSWER_ACTOR
         || label == crate::workflow::CONSENSUS_PEER_ACTOR
         || label == crate::task::ACT_COUNCIL_ACTOR
