@@ -225,7 +225,9 @@ impl WsCore {
     ///
     /// Each request derives its `Core` from the workspace's cached runtime
     /// and the session it arrived on: one clone of the runtime handle, and
-    /// nothing opened or read.
+    /// nothing opened or read. For an operator session on an `unidentified`
+    /// server with an OS user, the `human:<user>` actor is substituted lazily
+    /// when a layer is first accessed.
     pub(crate) fn over(runtime: &Arc<Core>, session: Session) -> Self {
         Self(Arc::new(RegisteredRuntimeFactory::core_for_request(
             runtime, session,
