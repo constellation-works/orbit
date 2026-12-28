@@ -156,8 +156,10 @@ const BOUNDED_VIEW_PARAM: ParamSpec = mcp_only(
 
 /// The route for a text filter `orbit.task.list` does not take: `query` and its
 /// `q` shorthand are the `orbit.search` names.
-const LIST_TEXT_SEARCH_HINT: &str =
-    "use `search` for key or title filtering, or `orbit.search` with `query` for full-text search";
+const LIST_TEXT_SEARCH_HINT: &str = concat!(
+    "use `view: \"bounded\"` with `workspace` and `search` for key or title filtering, ",
+    "or `orbit.search` with `query` for full-text search",
+);
 
 const LIST: TaskOperation = TaskOperation {
     verb: TaskVerb::List,
