@@ -305,7 +305,16 @@ function groupAttentionItems(items) {
   });
   const entries = [];
   for (const group of groups.values()) {
-    group.members.sort((a, b) => severityRank(a.item) - severityRank(b.item) || a.index - b.index);
+    const heldReadyWithStartPreventer = group.members.some(({ item }) => item.kind === "held_ready")
+      && group.members.some(({ item }) => attentionPreventsStart(item));
+    group.members.sort((a, b) => {
+      if (heldReadyWithStartPreventer) {
+        const aPreventsStart = attentionPreventsStart(a.item);
+        const bPreventsStart = attentionPreventsStart(b.item);
+        if (aPreventsStart !== bPreventsStart) return aPreventsStart ? -1 : 1;
+      }
+      return severityRank(a.item) - severityRank(b.item) || a.index - b.index;
+    });
     const [lead, ...others] = group.members;
     entries.push({
       key: group.key,

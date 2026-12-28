@@ -416,13 +416,15 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
 The dashboard rereads the host file when it changes, using the generation-swap rule of the
 registry snapshot ([2_design.md](../2_design.md) §6). A host added from the CLI appears on the
 next refresh without a restart. Each request compares the modification time and size of the
-host file, the legacy destinations file and the global `config.toml` with those of the last
-successful load and reloads only when one changed. A host file that fails to load shows an
+host file, the legacy destinations file and the global `config.toml` with the fingerprint
+sampled before the last successful load. While that fingerprint is unchanged, the fast path
+serves the last valid snapshot without reloading. A host file that fails to load shows an
 error banner on the view, and the last valid snapshot stays in use, as the registry snapshot
-does. After a failed load, every request retries until one succeeds, so the banner also
-clears when the files return to their last valid state (for example, when a retired file is
-removed). Mutations never use the snapshot: they load the file themselves and refuse a
-concurrent edit, as the CLI does.
+does. A failed load clears the fingerprint, so after a failed load every request retries
+until one succeeds — including when the files return to the identity of the last successful
+load, for example when removing a retired file restores that identity — and the successful
+retry clears the banner. Mutations never use the snapshot: they load the file themselves and
+refuse a concurrent edit, as the CLI does.
 
 A dashboard reached through `orbit web connect <host>` edits that host's host file, not the
 caller's.

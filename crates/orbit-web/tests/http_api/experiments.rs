@@ -244,8 +244,8 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             };
             use orbit_core::app::task::TaskAddParams;
             use orbit_core::test_support::fixture_store::contract::{
-                DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats,
-                ReviewableLines,
+                DiffClassCounts, ExperimentAssignment, ExperimentEventRow, ExperimentWrite,
+                ExperimentWriteOutcome, LandedDiffSource, LandedDiffStats, ReviewableLines,
             };
             use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
             use orbit_types::telemetry::{InvocationTrace, TokenUsage};
@@ -278,10 +278,26 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             .unwrap();
             experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor)
                 .unwrap();
+            let readout_path = route(&format!("/{}/readout", experiment.id));
+            let server = fixture.server(false);
+            let running = json_ok(server.get(&readout_path));
+            let running_until = chrono::DateTime::parse_from_rfc3339(
+                running["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("running cumulative window end"),
+            )
+            .unwrap();
+            assert!(
+                chrono::Utc::now() - running_until.with_timezone(&chrono::Utc)
+                    < chrono::Duration::seconds(30),
+                "running cumulative window should end at now: {running}"
+            );
 
             let mut seq = 0u64;
+            let history_start = chrono::Utc::now() - chrono::Duration::weeks(3);
             let mut measured = |arm: &str, cost: f64, lines: u64| {
                 seq += 1;
+                let assigned_at = history_start + chrono::Duration::hours((seq - 1) as i64 * 8);
                 let task = task::add_task(
                     runtime,
                     TaskAddParams {
@@ -317,7 +333,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                                     arm: Some(arm.into()),
                                     segment: Some(1),
                                     digest: Some(arm_row.overlay_digest.clone()),
-                                    assigned_at: chrono::Utc::now(),
+                                    assigned_at,
                                     forced: false,
                                     exclusion_reason: None,
                                 }])
@@ -397,7 +413,6 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             measured("treatment", 9.0, 30);
             measured("control", 99.0, 0);
 
-            let server = fixture.server(false);
             let body = json_ok(server.get(&route(&format!("/{}/readout", experiment.id))));
             let cumulative = &body["cumulative"];
             assert_eq!(cumulative["metric"], json!("cost_per_line"), "{body}");
@@ -416,6 +431,152 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 let value = last["value"].as_f64().expect("non-null cumulative value");
                 assert!((value - want).abs() < 1e-9, "{arm}: {value} != {want}");
             }
+
+            experiment::change_experiment(
+                runtime,
+                &experiment.id,
+                ExperimentChange::Pause,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            let paused = json_ok(server.get(&readout_path));
+            let paused_until = chrono::DateTime::parse_from_rfc3339(
+                paused["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("paused cumulative window end"),
+            )
+            .unwrap();
+            assert!(
+                chrono::Utc::now() - paused_until.with_timezone(&chrono::Utc)
+                    < chrono::Duration::seconds(30),
+                "paused cumulative window should end at now: {paused}"
+            );
+            experiment::change_experiment(
+                runtime,
+                &experiment.id,
+                ExperimentChange::Resume,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+
+            let conclusion_at = history_start + chrono::Duration::hours(48);
+            let store = fixture.runtime.stored().sqlite_store().unwrap();
+            let snapshot = store.read().unwrap();
+            let record = snapshot
+                .experiment()
+                .get("ws_http_fixture", &experiment.id)
+                .unwrap()
+                .expect("running experiment record");
+            let mut concluded = record.experiment.clone();
+            concluded.status = "concluded".into();
+            concluded.revision += 1;
+            concluded.updated_at = conclusion_at;
+            let write = ExperimentWrite {
+                experiment: concluded.clone(),
+                arms: None,
+                event: ExperimentEventRow {
+                    seq: concluded.revision,
+                    kind: "concluded".into(),
+                    from_status: Some(record.experiment.status.clone()),
+                    to_status: Some("concluded".into()),
+                    segment: concluded.segment,
+                    actor: "cumulative-window-test".into(),
+                    at: conclusion_at,
+                    reason: None,
+                    detail_json: "{}".into(),
+                },
+                expected_revision: Some(record.experiment.revision),
+                running_limit: None,
+            };
+            drop(snapshot);
+            assert_eq!(
+                store
+                    .write(|tx| experiment::write_experiment(tx, &write))
+                    .unwrap(),
+                ExperimentWriteOutcome::Written
+            );
+
+            let historical = json_ok(server.get(&readout_path));
+            let terminal_at = chrono::DateTime::parse_from_rfc3339(
+                historical["experiment"]["terminal_at"]
+                    .as_str()
+                    .expect("historical terminal timestamp"),
+            )
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+            assert!(
+                (terminal_at - conclusion_at).num_milliseconds().abs() <= 1,
+                "{historical}"
+            );
+            let until = chrono::DateTime::parse_from_rfc3339(
+                historical["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("historical cumulative window end"),
+            )
+            .unwrap();
+            assert_eq!(
+                until.with_timezone(&chrono::Utc),
+                terminal_at,
+                "{historical}"
+            );
+            for arm in historical["cumulative"]["arms"].as_array().unwrap() {
+                for point in arm["points"].as_array().unwrap() {
+                    let start = chrono::DateTime::parse_from_rfc3339(
+                        point["start"].as_str().expect("cumulative bucket start"),
+                    )
+                    .unwrap();
+                    assert!(
+                        start.with_timezone(&chrono::Utc) <= terminal_at,
+                        "post-conclusion bucket in {arm}: {historical}"
+                    );
+                }
+            }
+
+            let abandoned_experiment = experiment::create_experiment(
+                runtime.stored(),
+                "abandoned-cumulative",
+                ExperimentDefinitionInput::default(),
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            experiment::change_experiment(
+                runtime,
+                &abandoned_experiment.id,
+                ExperimentChange::Abandon,
+                ExperimentActor {
+                    actor: "cumulative-window-test".into(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            let abandoned =
+                json_ok(server.get(&route(&format!("/{}/readout", abandoned_experiment.id))));
+            assert_eq!(
+                abandoned["experiment"]["status"], "abandoned",
+                "{abandoned}"
+            );
+            let abandoned_terminal = chrono::DateTime::parse_from_rfc3339(
+                abandoned["experiment"]["terminal_at"]
+                    .as_str()
+                    .expect("abandoned terminal timestamp"),
+            )
+            .unwrap();
+            let abandoned_until = chrono::DateTime::parse_from_rfc3339(
+                abandoned["cumulative"]["window"]["until"]
+                    .as_str()
+                    .expect("abandoned cumulative window end"),
+            )
+            .unwrap();
+            assert_eq!(abandoned_until, abandoned_terminal, "{abandoned}");
         },
     );
 }

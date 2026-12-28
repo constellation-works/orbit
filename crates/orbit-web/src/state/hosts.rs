@@ -1,10 +1,14 @@
 //! The serving host's host file as a generation-swapped snapshot [ORB-14451].
 //!
-//! Observe › Fleet lists from the last valid load of `hosts.toml` under
-//! the same rule as the workspace registry snapshot: each request `stat`s the files the load reads, reloads only when
-//! one changed, and swaps in a new generation only when the load succeeds. A
-//! file that fails to load leaves the last valid snapshot in place and is
-//! reported beside it, so a bad hand edit becomes a banner, not an empty view.
+//! Observe › Fleet lists from the last valid load of `hosts.toml`: each
+//! request `stat`s the files the load reads. After a successful load an
+//! unchanged fingerprint serves the snapshot without reloading; a failed
+//! load clears the fingerprint, so every later request retries until a load
+//! succeeds — including when the files return to the identity of the last
+//! successful load — and a new generation is swapped in only when a load
+//! succeeds. A file that fails to load leaves the last valid snapshot in
+//! place and is reported beside it, so a bad hand edit becomes a banner, not
+//! an empty view.
 //! Mutations never read this snapshot: they call the CLI's operations, which
 //! load the file themselves and refuse a concurrent edit.
 
@@ -81,8 +85,11 @@ impl HostFileState {
         }
     }
 
-    /// Reload when a file the load reads has changed, then return the last
-    /// valid snapshot and any newer load error as one view.
+    /// Reload when the fingerprint no longer matches the last successful
+    /// load — a file changed, or a failed load cleared it, in which case
+    /// every request retries until one succeeds, even if the files return
+    /// to that load's identity — then return the last valid snapshot and
+    /// any newer load error as one view.
     pub(crate) fn pin(&self) -> PinnedHosts {
         if !self.is_current() {
             let _serialize = self
