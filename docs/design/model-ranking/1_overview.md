@@ -38,7 +38,7 @@ The implementer scorecard also leaves out evidence that operators already watch:
 - final recoveries that were the implementer's fault;
 - failed tool calls.
 
-Daniel asked for one holistic ranking inside Orbit itself.
+The owner asked for one holistic ranking inside Orbit itself.
 
 ## 2. Core Concepts
 

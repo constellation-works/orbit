@@ -19,7 +19,7 @@ related_artifacts: [ORB-20620]
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
-Every entry below is **proposed**. None is in force until Daniel accepts the design. No code
+Every entry below is **proposed**. None is in force until the owner accepts the design. No code
 exists yet, so every entry is a Door 2 rule that governs future decisions. Each entry names the
 existing decision it keeps, refines or would supersede. Those existing entries are left
 unchanged until an implementing change lands.

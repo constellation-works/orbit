@@ -557,7 +557,7 @@ A human crew holds work you do yourself, such as renewing a domain. You track
 it in Orbit beside agent work, and nothing dispatches it.
 
 ```toml
-[crews.dk]
+[crews.owner]
 kind = "human"
 description = "My own work"
 ```

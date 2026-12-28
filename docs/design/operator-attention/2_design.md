@@ -170,7 +170,7 @@ counts as a condition; those are code and spec, so two operators' lists mean the
 
 ## 6. Slices
 
-[ORB-21164] designed the feed and filed its slices. Each slice ships a usable feed. Daniel dropped the session hook; [ORB-21165] is archived and is not a dependency or deliverable. Dependencies run top to bottom. Task ids are in Task
+[ORB-21164] designed the feed and filed its slices. Each slice ships a usable feed. The owner dropped the session hook; [ORB-21165] is archived and is not a dependency or deliverable. Dependencies run top to bottom. Task ids are in Task
 References below; all four implementation tasks are done.
 
 1. **Done — tool, CLI, filters and cursor over the task-level kinds** ([ORB-21168]). Item types and schema;

@@ -15,7 +15,7 @@ tags: [visual-review, ui, mocks, review-gate, task-artifacts, finding-verificati
 
 # Scope: visual review of UI changes
 
-Retired in [ORB-22807] (2026-11-07): Daniel removed visual review while simplifying Orbit's
+Retired in [ORB-22807] (2026-11-07): the owner removed visual review while simplifying Orbit's
 configuration. No delivery validates, freezes, captures or compares mocks any more, the
 `verify-mock-ui` tag has no special handling, `mocks/` and `visual/` are ordinary artifact
 names, and `orbit visual` and the `orbit.visual.*` tools are gone. `visual_review.*` and
@@ -34,12 +34,12 @@ self-check, checks, image delivery, findings and measurement are separate mechan
 each need a specification.
 
 Revision 2026-10-29: the first version ([ORB-19397]) reviewed before/after captures of whatever views a
-diff touched, against reference views. Daniel redirected it to the way UI features are
+diff touched, against reference views. The owner redirected it to the way UI features are
 actually shipped: a mock is attached to the task, and the implementer builds to it. This
 version compares the implementation with the mock first, and gives the implementer the same
 comparison while it works. Before/after review of changes without mocks is a later phase
 (§ Phasing, phase 7; [2_design.md §13](./2_design.md#13-later-beforeafter-review-without-mocks)).
-The same day Daniel put [UX rules](../ux-rules/1_scope.md) first: scheduled, executable UI
+The same day the owner put [UX rules](../ux-rules/1_scope.md) first: scheduled, executable UI
 and CLI rules that replace most of the manual `ux-review-*` passes. UX rules introduce the
 view manifest and the capture driver's browser settings, and their UI rules are this
 design's deterministic checks, so this design builds on them.
@@ -49,7 +49,7 @@ artifacts. The `ui` tag instructions
 (`crates/orbit-core/assets/tag_instructions/ui/implement.md` and `review.md`) ask the
 implementer to capture every theme, a 375px width when the layout is responsive and a before
 shot "when practical", and ask the reviewer to fetch them with `orbit.task.artifact` action `get`.
-For a large UI change, Daniel attaches mocks to the task (images made with Claude), and the
+For a large UI change, the owner attaches mocks to the task (images made with Claude), and the
 implementer builds from them. Image artifacts are byte-checked and reach a multimodal MCP
 client as protocol image blocks, bounded at 1 MiB each
 ([task artifacts §5a](../../task-artifacts/2_design.md#5a-image-artifacts-presentation-and-retrieval),

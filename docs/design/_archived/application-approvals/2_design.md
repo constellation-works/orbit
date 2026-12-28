@@ -139,22 +139,22 @@ record the delivery sequence; admission no longer waits for those slices. Slice 
 
 ## Open questions
 
-None open. Daniel answered all three on 2026-11-01; his words are quoted verbatim.
+None open. The owner answered all three on 2026-11-01.
 
 1. **Is a 30-day expiry cap right for constrained consents?** A shorter cap limits a
    stolen credential. A longer one avoids monthly operator renewal on a one-user host.
-   **Resolved:** "30 can be default but configurable". The cap defaulted to 30
+   **Resolved:** 30 days is the default, and it is configurable. The cap defaulted to 30
    days via host-only `machine.application_consent_max_days`. [ORB-22808] fixed
    it at 30 days and ignores that key. Consent validation enforces 30 days.
 2. **Should a constrained scope carry a rate limit?** For example, at most N admissions
    per hour per scope. It would blunt bulk misuse of a stolen credential, but accept-all
    is legitimately bulk.
-   **Resolved:** "configurable, default off". A scope may carry an optional
+   **Resolved:** configurable, and off by default. A scope may carry an optional
    `rate_limit` (admissions per window), validated at consent time. A scope without one
    has no limit. Constrained admission (slice 2) enforces it.
 3. **Should Orbit bind the gateway draft digest?** Today only the gateway plugin checks
    it, because the draft lives in plugin state.
-   **Resolved:** "No, plugin checks it". Orbit does not bind it; the gateway plugin
+   **Resolved:** no, the plugin checks it. Orbit does not bind it; the gateway plugin
    keeps the check.
 
 ## 1. What admission does today
@@ -275,12 +275,11 @@ pending gateway drafts at their current digest.
 - reach another workspace or host;
 - act after revocation: every admission rereads the record and the witness.
 
-*Bounds:* constrained consents expire within 30 days. Daniel set that default on
-host-only `machine.application_consent_max_days` ("30 can be default but
-configurable"); [ORB-22808] fixed the cap at 30 days and ignores the key
+*Bounds:* constrained consents expire within 30 days. The owner set that default on
+host-only `machine.application_consent_max_days`, as a configurable value; [ORB-22808] fixed the cap at 30 days and ignores the key
 ([§4.1](#41-request)). Revocation is immediate for the next admission. Every admission is
 audited with its bound values, so misuse is visible after the fact. A scope may carry an
-optional rate limit (Daniel: "configurable, default off"): none is set unless the
+optional rate limit (configurable and off by default, as the owner decided): none is set unless the
 operator writes one ([§4.2](#42-scope-and-operation)). Both answers are recorded in
 [Open questions](#open-questions).
 

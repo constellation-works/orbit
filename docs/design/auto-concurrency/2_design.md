@@ -955,7 +955,7 @@ was written when the bias ran the other way.
 
 #### Operator decision (2026-10-25)
 
-Daniel approved this change to the CPU criterion in chat on 2026-10-25. It
+The owner approved this change to the CPU criterion in chat on 2026-10-25. It
 supersedes the +2 pp CPU under-rate guard in the 2026-10-18 text above.
 Nothing is implemented or scored under it yet.
 

@@ -229,7 +229,7 @@ in the plugin, not in Orbit core.
   unchanged for the repository suite.
 - **Not in Orbit core.** Everything ships as the `acceptance` plugin. Core keeps
   providing auto-tasks, triggers, artifacts and jobs, with no QA-specific behaviour.
-- **Not secret from the operator.** Daniel can read the store. Orchestrator sessions
+- **Not secret from the operator.** The owner can read the store. Orchestrator sessions
   can read status but do not copy scenario text into tasks.
 - **Not a security boundary.** Isolation targets incidental overfitting, not a
   determined adversary.

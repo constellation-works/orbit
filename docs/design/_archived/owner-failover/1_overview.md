@@ -20,8 +20,8 @@ related_artifacts: [ORB-20620, ORB-12488, ORB-11068, ORB-11077]
 
 Archived 2026-12-19: Orbit maintenance mode; not planned.
 
-> **Status: Proposed.** Written for Daniel's review. Nothing here is built or approved to
-> build. Daniel scoped this task to the design only, with no implementation follow-ups filed.
+> **Status: Proposed.** Written for the owner's review. Nothing here is built or approved to
+> build. The owner scoped this task to the design only, with no implementation follow-ups filed.
 
 Today one host owns each shared workspace, and drains stop when that host is down. Every
 follower reads and writes tasks through it, with no replica-local fallback
@@ -35,13 +35,12 @@ as a follower without losing or duplicating work. The design is in
 
 ## 1. Motivation
 
-Daniel, 2026-10-31: "this owner-follower design we currently have gets the job done. but a
-more practical design is distributed-file-system. that way, I don't need to have dk-server-2
-running, in order to run drain." He then chose to keep owner-follower and add sync: "we can
-use the git to perform sync. When each server starts up, they sync via the git repo". For the
-outage case he proposed "1. simple solution: add task_id buffer … And when the downed server
-comes back online, it will add the tasks in-between the buffer 2. better solution: servers are
-synced on board meta data on every pull or poke calls."
+On 2026-10-31 the owner said that the current owner-follower design gets the job done, but that
+a distributed file system would be more practical, because a drain could then run without
+dk-server-2 running. The owner then chose to keep owner-follower and add sync through git, with
+each server syncing from the git repo when it starts up. For the outage case the owner proposed a
+simple solution, a task ID buffer into which the downed server adds its tasks when it comes back
+online, and a better one, syncing board metadata between servers on every pull or poke call.
 
 A distributed filesystem is ruled out. The task store is SQLite, and its locking and WAL do not
 work over network filesystems. Shared-file replication would also bring back the multi-writer
@@ -106,7 +105,7 @@ All rows are proposed. The files named are the ones that would change. None of t
 | Mirror, takeover and rejoin import | [crates/orbit-store/src/migrate/task/restore.rs](../../../../crates/orbit-store/src/migrate/task/restore.rs) | [ORB-20620] |
 | Owner/replica role flip | [crates/orbit-cmd/src/registry/runtime/selection.rs](../../../../crates/orbit-cmd/src/registry/runtime/selection.rs) | [ORB-20620] |
 | Data-loss windows and ID sizing | [2_design.md §5–§6](./2_design.md#5-taking-over-ownership) | [ORB-20620] |
-| Open questions for Daniel | [2_design.md §10.1](./2_design.md#101-open-questions-for-daniel) | [ORB-20620] |
+| Open questions for the owner | [2_design.md §10.1](./2_design.md#101-open-questions-for-the-owner) | [ORB-20620] |
 
 The proposal extends the distributed-drain contract authored by [ORB-12488] and the publication protocol designed by [ORB-11068] and shipped by [ORB-11077]; [ORB-18378] added the disabled weekly routine.
 

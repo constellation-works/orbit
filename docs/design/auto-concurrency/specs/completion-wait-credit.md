@@ -15,7 +15,7 @@ created_date: 2026-11-19
 # Spec: Completion-wait credit
 
 **This is a proposal. Nothing here is built, and it changes what the operator's ceiling
-means (§6), so it waits for Daniel.** [2_design.md](../2_design.md) stays the description of
+means (§6), so it waits for the owner.** [2_design.md](../2_design.md) stays the description of
 what runs today.
 
 The contract it proposes: on an owner drain, `max_active_leaf_runs` limits the deliveries that
@@ -24,8 +24,8 @@ and the merge does not take a slot, up to a second, separate cap.
 
 ## Why This Exists
 
-Daniel (2026-11-19): "we are currently counting "review" + "in-progress" tasks for
-concurrency. but only in-progress should count towards concurrency."
+The owner (2026-11-19): concurrency currently counts both `review` and `in-progress` tasks,
+but only `in-progress` tasks should count towards it.
 
 The owner drain does not count task statuses. It counts live leaf runs
 ([2_design.md §1](../2_design.md#1-today)), and one `task_pr_pipeline` run carries a task from
@@ -143,7 +143,7 @@ New costs:
 
 ## 7. Alternatives
 
-- **Count only `in-progress` tasks.** This is the rule as Daniel stated it: a leaf stops
+- **Count only `in-progress` tasks.** This is the rule as the owner stated it: a leaf stops
   counting when its task reaches `review`, which adds the reviewer to the credit. It matches
   what pull drains do. With the review off it is the same rule as this proposal. With the
   review on it frees 36% of slot time against 12%, and the difference is the reviewer, which
@@ -167,7 +167,7 @@ those hours were not recovered, so the realised gain is not known.
 
 ## 9. Phasing
 
-Each slice is one task, filed only after Daniel accepts this proposal.
+Each slice is one task, filed only after the owner accepts this proposal.
 
 - **W1. Report.** The waiting state and the `waiting` count in occupancy and the surfaces
   (§1, §5). No admission change. A week of it shows live how often the ceiling binds with
@@ -185,7 +185,7 @@ Each slice is one task, filed only after Daniel accepts this proposal.
 - If conflicts or hosted CI are what limit throughput, more open PRs will make it worse, not
   better. W1 does not measure that; a landed-per-hour comparison after W2 would.
 
-**For Daniel**
+**For the owner**
 
 1. Credit only the CI wait, or everything after `in-progress` as pull drains do?
 2. Is the ceiling's own value the right default for the waiting cap?

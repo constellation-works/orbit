@@ -55,9 +55,9 @@ assignment task, but the loop that drives it is improvised in the chat:
 
 A closed laptop, a crash or a context compaction stops the loop, and the operator has to keep one
 chat open per mandate. Execution and orchestration are reliable at this scale; ownership is not.
-Daniel (2026-11-02): "I just need to talk to a single \"manager\" and manager delegates notices,
-gets update, etc to the resident orchestrator. I don't need to have orchestrator chat sessions
-opened."
+The owner (2026-11-02): the need is to talk to a single "manager" that delegates notices,
+gets updates and so on to the resident orchestrator, with no need to have orchestrator chat
+sessions opened.
 
 Two things push this into Orbit rather than into a constellation script. First, the parts already
 exist: the clock and routines ([routines](../routines/1_overview.md)), typed state triggers and

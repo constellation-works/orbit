@@ -189,7 +189,7 @@ completed design repairs, not index implementation.
 1. **Coverage on `agent-main`?** Dispatching the Coverage workflow on the integration branch
    would close the lag but doubles its runner cost. Is fresher coverage worth that before G3b
    has shown that coverage matters?
-2. **Per-test coverage counts?** Daniel asked how many tests cover each symbol. Aggregate LCOV
+2. **Per-test coverage counts?** The owner asked how many tests cover each symbol. Aggregate LCOV
    cannot answer that. Per-test profiles can, at a cost to measure first. Should the count wait
    until G3b shows coverage is predictive?
 3. **Indexer without a plugin?** A configured command needs a sandboxed, granted execution

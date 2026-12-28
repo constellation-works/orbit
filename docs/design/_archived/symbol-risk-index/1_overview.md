@@ -46,7 +46,7 @@ symbols and candidate tests. Routines run catalog jobs from the sweep clock
 
 ### The gap
 
-Daniel (2026-10-27): rate each symbol upfront, as a routine, and track how many tests cover
+The owner (2026-10-27): rate each symbol upfront, as a routine, and track how many tests cover
 it, so tests can be focused on high-risk symbols. Risk exists only per task, fitted from
 historical task sizes and regression outcomes at read time. Admission scoring and test
 planning have no shared,

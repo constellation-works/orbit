@@ -17,14 +17,14 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
 
 # Architecture Restructure — Vision
 
-§1 lists the options behind each decision in [2_design.md](2_design.md), and the questions left open when this proposal was approved. Daniel approved the recommended option of all eleven on 2026-11-25 ([4_decisions.md](4_decisions.md)). §2 lists the earlier work this builds on, and what would come after.
+§1 lists the options behind each decision in [2_design.md](2_design.md), and the questions left open when this proposal was approved. The owner approved the recommended option of all eleven on 2026-11-25 ([4_decisions.md](4_decisions.md)). §2 lists the earlier work this builds on, and what would come after.
 
 ## 1. Open Questions
 
-### Decided by Daniel: option A of each
+### Decided by the owner: option A of each
 
 1. **What does a surface hold?**
-   - A (recommended): an opaque `Core`, and it calls `app::<subject>::exec`. `orbit-core` exports nothing else. This is his direction ("runtime is used in orbit-core, not orbit-cli") made a compile error: the surfaces have no Cargo edge to `orbit-runtime`.
+   - A (recommended): an opaque `Core`, and it calls `app::<subject>::exec`. `orbit-core` exports nothing else. This is the owner's direction (the runtime is used in `orbit-core`, not `orbit-cli`) made a compile error: the surfaces have no Cargo edge to `orbit-runtime`.
    - B: surfaces keep `OrbitRuntime` but only its application methods stay public. This needs no handle type, but every method is still callable and "one operation per handler" stays a review rule.
 2. **Where do operations live?**
    - A (recommended): functions in `orbit-core/src/app/<subject>/`. Private modules then enforce the boundary between subjects, which inherent methods on one type cannot, and the `OrbitRuntime` wrapper with its `unsafe` cast has nothing left to carry.
@@ -112,7 +112,7 @@ Nothing in the target is new: it is the template's shape and STD-02's rules. Wha
 
 ## Task References
 
-- [ORB-28318] — carried this proposal to Daniel's approval.
+- [ORB-28318] — carried this proposal to the owner's approval.
 - [ORB-27886] — recorded the STD-02 deviations deferred until a restructure.
 - [ORB-15932] — set the noun-by-noun order.
 - [ORB-28393] — answered question 19.

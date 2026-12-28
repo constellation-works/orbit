@@ -38,9 +38,9 @@ unnoticed until someone opens the dashboard.
 
 On 2026-11-01 four proposed tasks ([ORB-21114], [ORB-21118], [ORB-21127], [ORB-20363]) carried
 pilot warnings that hold promotion, and ORB-20363 also carried a contract-mismatch
-finding. None surfaced until Daniel saw them in the UI. [ORB-21164] records his ask: "a
-holistic summary of issues that requires operator attention", available to orchestrators,
-initially injected through a hook, and filterable (for example by workspace). Daniel subsequently dropped the session hook; [ORB-21165] is archived and it is no dependency or deliverable. He chose the name
+finding. None surfaced until the owner saw them in the UI. [ORB-21164] records the ask: a
+holistic summary of issues that require operator attention, available to orchestrators,
+initially injected through a hook, and filterable (for example by workspace). The owner subsequently dropped the session hook; [ORB-21165] is archived and it is no dependency or deliverable. He chose the name
 `attention`. The existing channel work ([human-decision-channel](../human-decision-channel/1_overview.md))
 solves the last mile for decisions it can email; this feature covers everything else and
 gives the orchestrator one place to look.

@@ -15,7 +15,7 @@ tags: [crew-ladder, crew-pools, experiments, crew-performance, agent-scorecards,
 
 # Scope: crew ladder
 
-Retired in [ORB-22803] (2026-11-07): Daniel removed the crew ladder while simplifying Orbit's
+Retired in [ORB-22803] (2026-11-07): the owner removed the crew ladder while simplifying Orbit's
 configuration. Its keys load with a deprecation warning and are ignored; tiers route through
 `workflow.<tier>_complexity_crews`, and crews are compared with operator experiments.
 
@@ -23,11 +23,11 @@ Status: phase 1 shipped in [ORB-19999]: off/shadow ladder configuration, trials 
 Promotion/demotion and delivery-quality integration below remain proposed; the offline
 grader contract does not implement them. The whole feature is opt-in: nothing runs until
 an operator sets a mode and names the tiers, and the code-quality guardrail is a second,
-separate opt-in. Daniel, 2026-10-30: "crew complexity assignment is based
-on a feel. we have experiment feature, but that's manual. I think it should be auto-adjusted",
+separate opt-in. The owner, 2026-10-30: crew complexity assignment was based
+on feel and the experiment feature was manual, so assignment should be auto-adjusted,
 with a "randomness" rate at which a crew is tried above its level, its level moving up when
-it does well "and eventually settle to its optimal level. Or perhaps we should add this for
-'effort' level instead."
+it does well until it settles at its optimal level, or perhaps the same should be done for
+the 'effort' level instead.
 
 Bearing: which crews may run a tier is the operator's pool configuration
 (`workflow.<tier>_complexity_crews`, `workflow.type_complexity_crews.<type>.<tier>`,
@@ -160,8 +160,8 @@ held?) and the evidence (that tier's outcomes) belong to the tier.
 
 One trial per tier at a time, for the rung directly below the tier's floor:
 
-- **A trial is a standing system experiment.** Daniel, 2026-10-30: "standing experiment is
-  a good idea." It is created, started and concluded by
+- **A trial is a standing system experiment.** The owner agreed on 2026-10-30 that a
+  standing experiment is a good idea. It is created, started and concluded by
   `system:crew-ladder` through the experiment lifecycle, so assignment, claim capture,
   `surface_conflict` exclusion, outcomes, cost and the dashboard readout are reused
   unchanged. Arms: `control` with no overlay (the tier's effective pool) and `candidate` with

@@ -347,7 +347,7 @@ The forecast mode of a keeper drain stays `machine.auto_concurrency.mode`.
 
 ### Who may turn it on
 
-**Setting `enabled` and `approve_proposed` is the operator's (Daniel's) decision**, as creating a routine is. `enabled` lets the clock start drains with nobody present. `approve_proposed` lets those drains approve work.
+**Setting `enabled` and `approve_proposed` is the operator's (the owner's) decision**, as creating a routine is. `enabled` lets the clock start drains with nobody present. `approve_proposed` lets those drains approve work.
 
 No agent session sets them. No session sets `enabled = true` on a live host for a test. QA runs under a disposable home.
 

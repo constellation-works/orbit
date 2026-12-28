@@ -16,7 +16,7 @@ related_artifacts: [ORB-24839]
 
 # Eval Harness — Design
 
-This document designs the `eval` plugin described in [1_overview.md](./1_overview.md). Nothing in it is built: every "the plugin does" below is a proposal, and every statement about existing behaviour cites the code it was read from at commit `35df669d0`. It follows the eight points of [ORB-24839] and says where it departs from the orchestrator's starting view. It was corrected by [ORB-24885], [ORB-24886], [ORB-24896], [ORB-24887], [ORB-29600] and [ORB-29607]. The build order (§13) and the open questions for Daniel (§14) close the document; no implementation task has been filed.
+This document designs the `eval` plugin described in [1_overview.md](./1_overview.md). Nothing in it is built: every "the plugin does" below is a proposal, and every statement about existing behaviour cites the code it was read from at commit `35df669d0`. It follows the eight points of [ORB-24839] and says where it departs from the orchestrator's starting view. It was corrected by [ORB-24885], [ORB-24886], [ORB-24896], [ORB-24887], [ORB-29600] and [ORB-29607]. The build order (§13) and the open questions for the owner (§14) close the document; no implementation task has been filed.
 
 **Departures from the starting view, in one place:**
 
@@ -103,7 +103,7 @@ What that buys, with no core change:
 
 What it costs: a second clone with cold build caches; a `config.toml` that has to mirror the live workspace's validation commands, tag instructions and crews by hand (`config.toml` is read-only to a plugin: [plugins 2_design.md §4.3](../../plugins/2_design.md)); and no priority relation between the two workspaces' drains.
 
-The alternative, running replay candidates in the live workspace at `low` priority, gets priority below delivery for free but needs a lock exemption for candidates, an analytics exclusion on every surface, and leaves the original task one `orbit.search` away from the candidate. §14 Q1 asks Daniel to confirm the choice.
+The alternative, running replay candidates in the live workspace at `low` priority, gets priority below delivery for free but needs a lock exemption for candidates, an analytics exclusion on every surface, and leaves the original task one `orbit.search` away from the candidate. §14 Q1 asks the owner to confirm the choice.
 
 ---
 
@@ -396,7 +396,7 @@ They answer different questions and are meant to be used in sequence: replay scr
 
 Two earlier mechanisms covered nearby ground and were removed. This design should not grow back into either.
 
-- **The crew ladder** ran standing shadow trials of cheaper crews on a share of live tasks and was to promote them automatically. Daniel retired it on 2026-11-07 while simplifying configuration ([crew-ladder scope, archived](../crew-ladder/1_scope.md)); crews are compared with operator experiments instead. Replay keeps to that decision: it is started by an operator, changes no routing, and produces a readout a person acts on.
+- **The crew ladder** ran standing shadow trials of cheaper crews on a share of live tasks and was to promote them automatically. The owner retired it on 2026-11-07 while simplifying configuration ([crew-ladder scope, archived](../crew-ladder/1_scope.md)); crews are compared with operator experiments instead. Replay keeps to that decision: it is started by an operator, changes no routing, and produces a readout a person acts on.
 - **The delivery-quality grader** asked a model to grade landed code on six dimensions; it shipped default-off and was removed with decision assistance ([proposal, archived](../decision-assistance/specs/delivery-quality.md)). Its lesson is the reason held-out tests come first here and the blind review comes last and only after calibration against human picks: a model's opinion of code needs independent ground truth before anyone reads it as a score.
 
 ---
@@ -492,9 +492,9 @@ Filed: ORB-38124 is build-order task 1, the hand-run replay spike listed below. 
 
 ---
 
-## 14. Open questions for Daniel
+## 14. Open questions for the owner
 
-**Decided (Daniel, 2026-11-14): the recommendation on every question, Q1 to Q8, except Q2. Values settled 2026-12-17 [ORB-38124]:** Q2 is **(a) `dk-server-2`**, because `dk-server-1` is unreachable; and Q7's pilot cap is **$50 USD**. With replay on the box that also runs delivery drains, Q5's measurement of whether replay delays delivery is no longer optional. The questions and options stay below as the record of what was chosen.
+**Decided (the owner, 2026-11-14): the recommendation on every question, Q1 to Q8, except Q2. Values settled 2026-12-17 [ORB-38124]:** Q2 is **(a) `dk-server-2`**, because `dk-server-1` is unreachable; and Q7's pilot cap is **$50 USD**. With replay on the box that also runs delivery drains, Q5's measurement of whether replay delays delivery is no longer optional. The questions and options stay below as the record of what was chosen.
 
 **Q1. Where does replay run?**
 - (a) A separate evaluation workspace over a second clone (§2).
@@ -515,7 +515,7 @@ Filed: ORB-38124 is build-order task 1, the hand-run replay spike listed below. 
 
 **Q4. May a judge ever pick the bake-off winner?**
 - (a) Never; the judge only ranks.
-- (b) Yes, once its measured agreement with human picks passes a threshold over a minimum number of bake-offs, and only for tiers Daniel names.
+- (b) Yes, once its measured agreement with human picks passes a threshold over a minimum number of bake-offs, and only for tiers the owner names.
 - **Recommendation: (a) now, revisit with data.** There is no agreement data yet, and landing stays an operator action either way.
 
 **Q5. Is a window and a small concurrency enough to keep replay below delivery?**
@@ -529,7 +529,7 @@ Filed: ORB-38124 is build-order task 1, the hand-run replay spike listed below. 
 - **Recommendation: (a).** The original idea names "models or prompts", but a prompt arm needs the overlay capture to work at an old base commit, which is a separate piece of work, and crews alone answer the model question.
 
 **Q7. What spend is acceptable for the first full replay?**
-- (a) A one-repeat pilot over the set for two crews, capped at a figure Daniel names, then decide.
+- (a) A one-repeat pilot over the set for two crews, capped at a figure the owner names, then decide.
 - (b) The full 25 × 3 × n replay straight away.
 - **Recommendation: (a).** Nobody has measured the cost of a replay run yet; the pilot produces that number.
 

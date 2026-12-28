@@ -17,7 +17,7 @@ tags: [claude-code-mod, plugin, dashboard, host-registry]
 
 # Claude Code Mod — Overview
 
-Status: design approved by Daniel on 2026-11-26. Phases 1 to 4 have landed ([ORB-28913],
+Status: design approved by the owner on 2026-11-26. Phases 1 to 4 have landed ([ORB-28913],
 [ORB-28914], [ORB-28915], [ORB-28916], [ORB-28917]); phase 5 remains, so the stage is
 `building`.
 
@@ -28,9 +28,9 @@ built by [ORB-13862]) draws a band, a status line, toasts and a Board / Ship pan
 Code, adds a task card to prompts and a trailer to commits. The
 [host registry](../host-registry/1_overview.md) ([ORB-14448]) records each machine's
 `task_prefix`, and the dashboard (`orbit web serve`) shows a task at `#tasks/<id>`, a run at
-`#runs/<id>` and another host's with `?host=<name>`. Daniel asked for this on 2026-11-26: a
-personal mod that links task ids "improves quality of life", and the existing drawings are
-to go "as I don't find them useful". He then asked for run ids as well
+`#runs/<id>` and another host's with `?host=<name>`. The owner asked for this on 2026-11-26: a
+personal mod that links task ids improves quality of life, and the existing drawings are
+to go because the owner does not find them useful. The owner then asked for run ids as well
 (`jrun-20261126-0531-c3`).
 
 ### The gap

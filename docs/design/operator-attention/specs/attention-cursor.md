@@ -136,7 +136,7 @@ correct for a caller that has not been shown them.
 
 ## Caller polling protocol
 
-Daniel dropped the session hook. [ORB-21165] is archived and is not a dependency or deliverable. A caller may explicitly poll:
+The owner dropped the session hook. [ORB-21165] is archived and is not a dependency or deliverable. A caller may explicitly poll:
 
 1. Call `orbit attention <scope + filters> --json` and retain `cursor.next`.
 2. Pass that token as `--since` on a later explicit read. Replace it with the new `cursor.next`.

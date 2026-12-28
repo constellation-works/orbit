@@ -79,7 +79,7 @@ The last table lists every design by its permanent id.
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Run execution boundaries](./run-execution/1_overview.md) | Stop a cancelled run's shell child that ignores SIGTERM (ORB-40292). | codex |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |
-| [Standing Drain](./standing-drain/1_overview.md) | Enabling the keeper is Daniel's decision; the deploy hold (ORB-25992) is someday work | claude |
+| [Standing Drain](./standing-drain/1_overview.md) | Enabling the keeper is the owner's decision; the deploy hold (ORB-25992) is someday work | claude |
 | [Standing Residents](./standing-residents/1_overview.md) | — | claude |
 | [State Compatibility](./state-compatibility/1_overview.md) | — | claude |
 | [Task Artifacts](./task-artifacts/1_overview.md) | — | codex |
@@ -88,7 +88,7 @@ The last table lists every design by its permanent id.
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [VCS domains](./vcs-domain/1_overview.md) | — | codex |
-| [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
+| [Workspace Rename](./workspace-rename/1_overview.md) | — | human |
 
 ### Archived
 

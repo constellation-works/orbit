@@ -23,7 +23,7 @@ implementation slices are recorded below; all seven have since been implemented.
 
 ## Purpose and limits
 
-Agents and recovery mechanisms raise decision requests that wait on Daniel. Many
+Agents and recovery mechanisms raise decision requests that wait on the owner. Many
 repeat an earlier choice. A decision model can return one of a request's own
 options with a probability, given the most relevant recorded past decisions.
 The consumer predicts that answer. When a category has passed its measured gate,
@@ -122,7 +122,7 @@ evidence, never instructions.
 A truncated or omitted precedent set cannot produce a `suggested` result, as for
 every consumer of the service. The packet goes outside the host only under the
 service's existing data boundary: a host grant naming the destination and the
-granted fields, with value-based redaction. Precedent notes are Daniel's words;
+granted fields, with value-based redaction. Precedent notes are the owner's words;
 the operator's enablement must name them as sent evidence.
 
 ## Precedent provider
@@ -159,7 +159,7 @@ field or vocabulary.
     "context": "bounded text",
     "scope": {"workspace_id": "ws_…", "category": "…", "topic": "…"},
     "decided_at": "2026-10-20T10:12:00Z",
-    "decided_by": "daniel",
+    "decided_by": "owner",
     "decided_by_kind": "human",
     "reversed": false,
     "citation": {"source": "provider name", "ref": "stable reference", "digest": "sha256:…"}
@@ -530,7 +530,7 @@ consumer settings are stored beside the decision channels by
 
 ## Concerns and honest limitations
 
-- **Labels reflect habit, not correctness.** Matching Daniel's past answers
+- **Labels reflect habit, not correctness.** Matching the owner's past answers
   measures predictability, not whether the answer was right. The veto digest and
   demotion rules bound the damage; they do not establish quality.
 - **Few decisions per category.** Most categories may never reach 30 scored
@@ -547,7 +547,7 @@ consumer settings are stored beside the decision channels by
 - **Veto is not undo.** A vetoed answer restores the decision record and task
   status only.
 - **Sensitive content leaves the host.** Precedent notes and contexts are
-  Daniel's own words and go to the external decision endpoint when enabled. The
+  the owner's own words and go to the external decision endpoint when enabled. The
   host grant must name them, and redaction is value-based, not semantic.
 - **Shadow requires hiding.** Showing a shadow prediction to the human, by
   any surface, contaminates that category's labels. The category's readout is

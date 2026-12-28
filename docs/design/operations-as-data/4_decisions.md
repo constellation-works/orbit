@@ -609,12 +609,12 @@ condition audit.
 **Experiment delete ([ORB-20370]).** `orbit.experiment.delete` is governed
 `operator` and unadvertised (`mcp_scope: None`), and `GOVERNED_TOOL_PLACEMENT`
 records it: deleting an experiment removes its record and event log for good,
-and Daniel asked for no MCP tool, so it is reached only through
+and the owner asked for no MCP tool, so it is reached only through
 `orbit experiment delete` (and `orbit tool run`). It deletes only a draft,
 concluded or abandoned experiment with no live arm assignment and no
 concluded arm, so nothing a task or promotion task cites goes away.
 
-**Agent invocation and explorer removed ([ORB-20383]).** Daniel's
+**Agent invocation and explorer removed ([ORB-20383]).** The owner's
 2026-11-07 direction, recorded in the on-call brief on [ORB-22604], approved
 the breaking changes and asked to remove `agent_invoke` and the explorer,
 including skills, config and dashboard surfaces. Experiment `exp-2b6d910d`

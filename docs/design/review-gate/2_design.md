@@ -117,7 +117,7 @@ versions. A snapshot captured before the retirement still carries
 
 ### 1.1 Staged deprecation of before-PR review [ORB-20099] (shipped)
 
-**Shipped.** Daniel's 2026-10-29 direction is to deprecate the `before_pr`
+**Shipped.** The owner's 2026-10-29 direction is to deprecate the `before_pr`
 review mode first, before selective before-landing review ([ORB-20087]).
 [ORB-20099] delivers this prerequisite as a warning-and-migration stage, and
 [ORB-20087] consumes it. The old boolean `review.before_pr` was already
@@ -668,7 +668,7 @@ settlement blocks the task on the owner.
 > policy types stay in the admission schema, so the distributed protocol
 > fingerprint is unchanged. The text below is the history of what shipped.
 
-**Shipped (default off).** [ORB-20087] implements this section behind `review.selective_before_landing` (`off` by default); shipping enables no live policy — observe/enforce adoption is a later explicit operator decision. The text below is the shipped contract. Daniel's 2026-10-29 direction was to restore
+**Shipped (default off).** [ORB-20087] implements this section behind `review.selective_before_landing` (`off` by default); shipping enables no live policy — observe/enforce adoption is a later explicit operator decision. The text below is the shipped contract. The owner's 2026-10-29 direction was to restore
 before-landing review selectively using configurable regression-risk and path
 rules; [ORB-20087] shipped that contract. Symbol-history triggers are
 deferred. This extends this gate; it does not add another reviewer, merge

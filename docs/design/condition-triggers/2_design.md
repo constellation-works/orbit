@@ -451,7 +451,7 @@ expression. The crate is built without its `regex` and encoder features.
 | JMESPath | None | No | No | Crate exists | Rejected: a query language, weak typing, no timestamps |
 | Typed YAML predicate tree | None | No | Yes | Native | Rejected: grows into a worse CEL, with a new structure per operator |
 
-Daniel's sketch reads as CEL with two spellings changed: `board.eligible.isEmpty`
+The owner's sketch reads as CEL with two spellings changed: `board.eligible.isEmpty`
 becomes `board.eligible.empty`, and `system.path["<dir>"].length` becomes
 `system.path["<dir>"].files`. The schema offers `count` and `empty`, so the
 common checks need no `size()`.
@@ -579,7 +579,7 @@ definitions keep their operator-only catalog rows.
 **Why both.** The grant says "this automation may ask". The per-fire approval says
 "this time, yes". A grant alone would make a release unattended, which RELEASING.md
 and the constellation rules forbid. Per-fire approval alone would let an
-agent-written definition raise release questions under Daniel's name and train
+agent-written definition raise release questions under the owner's name and train
 reflexive approval.
 
 **Rejected alternatives.**
@@ -900,7 +900,7 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    A through A's minted task (§11), so a hand-made task tagged `release` doesn't
    qualify. Enabling baselines the old `done` release tasks, and the dry run shows
    zero would-fire.
-2. Daniel runs `orbit automation grant release-on-prep-done`, which records the
+2. The owner runs `orbit automation grant release-on-prep-done`, which records the
    digest of the definition, `release_pipeline` and its activities.
 3. A's task reaches `done` at history position 40. The edge freezes observation
    revision `40`, the captured task fields, and `subject_freshness = 40`.
@@ -914,12 +914,12 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    both entries are exempt under §7: current subject freshness is still 40, so
    `R` remains open. Reversing those two writes, or retrying their bookkeeping,
    gives the same result; neither recaptures revision 42 or changes `F`.
-5. With no other change, Daniel approves `R`. The fenced apply sees freshness 40
+5. With no other change, the owner approves `R`. The fenced apply sees freshness 40
    and the same current grant, definition and target. The answer's own history
    entry 43 is exempt too. It admits `release_pipeline` with the captured subject
-   under `condition:F:0`, attributed to Daniel. A retry or a second evaluator
+   under `condition:F:0`, attributed to the owner. A retry or a second evaluator
    resolves the same key.
-6. Alternatively, before answering, Daniel reopens the preparation task into
+6. Alternatively, before answering, the owner reopens the preparation task into
    `review` at entry 43. Subject freshness advances to 43; `R` is superseded and
    an approval attempt admits no job. Returning it to `done` at entry 44 advances
    freshness again, so `R` stays superseded. Its observation revision is still 40
@@ -928,7 +928,7 @@ target: job:release_pipeline     # workspace-defined; declares authority: operat
    the task remains `done` and `when` stays true, likewise advances freshness.
 7. An agent that edits the routine or the job makes the grant stale and supersedes
    the pending request, even without a task-history write. Revoking, expiring or
-   replacing the grant also supersedes it. Daniel must grant again for a future
+   replacing the grant also supersedes it. The owner must grant again for a future
    fire; no such change refreshes `R`.
 
 What is missing, and why B is phase 5:
@@ -936,7 +936,7 @@ What is missing, and why B is phase 5:
 - **No release job.** Orbit ships no `release_pipeline`. Version bumps, tags, the
   promotion to `main` and the release workflow are workspace steps from
   RELEASING.md, and they belong in a workspace-defined job, not Orbit core.
-- **Publishing stays manual.** The npm publish needs Daniel's OTP and is done by hand
+- **Publishing stays manual.** The npm publish needs the owner's OTP and is done by hand
   (RELEASING.md). At most, the job can prepare everything and stop before that step.
 - **New mechanisms.** The `authority` and `approval` job fields, the grant record and
   the `trigger_action` gate are all new.
@@ -1020,7 +1020,7 @@ trigger:
 target: job:media_ingest_pipeline    # workspace-defined
 ```
 
-- **Aggregate or per-file.** Daniel's `system.path["<dir>"].files == 1` is valid in a
+- **Aggregate or per-file.** The owner's `system.path["<dir>"].files == 1` is valid in a
   workspace or host condition, and it's useful for "the inbox has a backlog". It is
   lossy for "a file was added": two arrivals in one pass read as 2, and an add plus
   a remove read as no change. `scope: file` makes each file a subject, so
@@ -1265,14 +1265,14 @@ target: job:media_ingest_pipeline    # workspace-defined
 
 ### Resolved 2026-10-29
 
-Daniel's answers, folded into the sections named:
+The owner's answers, folded into the sections named:
 
 - **Task transitions:** pipeline-only, including under a grant; revisit only with a
   concrete use case (§6, Non-goals).
 - **Own tasks in aggregates:** yes, `board` leaves out the definition's own minted
-  tasks, with `board_includes_own` to opt back in. Daniel: likely useful mainly when
-  the board is empty and combined with other conditions, "e.g. when board is empty
-  and it has not triggered in the past n days", so the definition's `last_fired` and
+  tasks, with `board_includes_own` to opt back in. The owner: likely useful mainly when
+  the board is empty and combined with other conditions, for example when the board is empty
+  and the definition has not triggered in the past n days, so the definition's `last_fired` and
   `last_minted` are readable as `self` (§2, use case A).
 - **Host-level definitions:** they stay in the workspace's `.orbit/routines/` or
   `.orbit/auto_tasks/`, with a `hosts:` list; a listed follower evaluates only

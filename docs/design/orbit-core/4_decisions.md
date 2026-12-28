@@ -209,7 +209,7 @@ vocabulary of authority beside the one Orbit actually uses (an operator
 approving a handoff).
 
 ### Decision
-Remove it in four layers at Daniel's request on 2026-09-21: the dashboard
+Remove it in four layers at the owner's request on 2026-09-21: the dashboard
 panel and `/api/operation/*` [ORB-12769], the `orbit operation` CLI group and
 MCP tools [ORB-12770], the Core application module and Common governance
 module [ORB-12771], and finally the persisted surface — the preset-managed

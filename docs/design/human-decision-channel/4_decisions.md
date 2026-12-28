@@ -87,7 +87,7 @@ future mechanism that runs non-core code on a human's answer.
 
 ### Consequences
 
-- Audit reads in two steps, "daniel answered on the dashboard, then plugin `<ns>`
+- Audit reads in two steps, "the owner answered on the dashboard, then plugin `<ns>`
   applied under dr-…", and a human-writer guard can never be satisfied by plugin code.
 - The apply ceiling is a separate, explicit operator consent (the apply-tool allowlist),
   not something inherited from the answer or from a distribution preset.
