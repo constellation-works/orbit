@@ -84,6 +84,15 @@ pub struct BlockedRecheckSettlement {
 /// Settle every blocked task whose block cleared by itself, without an
 /// agent. Stands down off the coordination owner, like every task write.
 pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
+    Ok(recheck_blocked_tasks_with_rows(rt)?.0)
+}
+
+/// [`recheck_blocked_tasks`] returning the blocked rows it read when no task
+/// settled, so a caller that also inspects blocked episodes reuses them
+/// without reading again.
+pub(super) fn recheck_blocked_tasks_with_rows(
+    rt: &Run,
+) -> Result<(Vec<BlockedRecheckSettlement>, Option<Vec<TaskRow>>), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let mut settled = Vec::new();
     // Read once for every check below. Each settlement reads its task again
@@ -155,7 +164,8 @@ pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, 
             why,
         });
     }
-    Ok(settled)
+    let rows = settled.is_empty().then_some(blocked);
+    Ok((settled, rows))
 }
 
 fn settle_superseded_attempt(
