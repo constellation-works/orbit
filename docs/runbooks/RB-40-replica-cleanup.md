@@ -105,12 +105,20 @@ original branch tip instead of using those ordinary recovery sources. See
 
 Full sweeps reclaim declared in-tree build output from each kept terminal
 worktree, except a kept interrupted rebase, whose output stays with its
-checkout. For an interrupted rebase, `orbit gc worktrees --reclaim`
-(`--target-only`) previews eligible declared paths. Add `--confirm` to apply
-output-only reclamation while keeping the checkout and rebase state:
+checkout. For output-only reclamation from one interrupted rebase, preview
+eligible declared paths for its run with `--run <id>`:
 
 ```bash
-orbit gc worktrees --reclaim --confirm
+orbit gc worktrees --reclaim --run <id>
+```
+
+Without `--run`, the command considers all eligible terminal worktrees and
+eligible host validation targets in the workspace. Review the preview, then add
+`--confirm` to apply the output-only reclamation for the same run while keeping
+the checkout and rebase state (`--target-only` is an alias for `--reclaim`):
+
+```bash
+orbit gc worktrees --reclaim --run <id> --confirm
 ```
 
 See [RB-24](RB-24-worktree-reclaim.md#interrupted-rebases) for the full
