@@ -214,7 +214,9 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
       const text = sentence(error?.message || String(error));
       const stale = error?.code === "stale_claim" || error?.code === "handoff_not_current";
       remember(text, stale ? "stale" : "error", error?.remedy);
-      if (stale && await shown()?.refresh()) remember(`${text} The state is refreshed.`, "stale", error?.remedy);
+      // A re-read that fails tells the refusal with its own error.
+      if (stale && !await shown()?.refresh()) return;
+      if (stale) remember(`${text} The state is refreshed.`, "stale", error?.remedy);
       shown()?.showOutcome();
     } finally {
       shown()?.focusOutcome();
