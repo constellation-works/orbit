@@ -16,6 +16,8 @@ use super::answer::{CheckState, classify_check_fields, poll_token};
 /// One latest check run reported for a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) struct CommitCheckRun {
+    /// The provider's id for this run. A rerun gets a new one.
+    pub(in crate::executor::automation::vcs) id: Option<u64>,
     /// The check run's name, trimmed.
     pub(in crate::executor::automation::vcs) name: String,
     /// The commit SHA the provider reported for this check run, trimmed.
@@ -206,6 +208,7 @@ impl CommitCheckRuns {
                 other => other,
             };
             check_runs.push(CommitCheckRun {
+                id: entry.get("id").and_then(Value::as_u64),
                 name,
                 head_sha,
                 state,

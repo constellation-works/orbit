@@ -1,0 +1,227 @@
+//! What a completion reads, and how long it sleeps, while it waits on a red
+//! base or on pending checks.
+
+use super::*;
+
+const SHARED: &str = "error[E0433]: cannot find module `broken_base`\n";
+
+/// The CI reads each status read was followed by: `runs`, `jobs` and
+/// `check-runs`, by status read number.
+fn ci_reads(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
+    let mut reads = BTreeMap::<usize, Vec<String>>::new();
+    for line in fs::read_to_string(fx.forge.join("ci-reads"))
+        .unwrap_or_default()
+        .lines()
+    {
+        let (poll, path) = line.split_once(' ').unwrap();
+        let kind = path.rsplit('/').next().unwrap().to_string();
+        reads.entry(poll.parse().unwrap()).or_default().push(kind);
+    }
+    reads
+}
+
+fn full_read(reads: &BTreeMap<usize, Vec<String>>, poll: usize) -> bool {
+    reads
+        .get(&poll)
+        .is_some_and(|kinds| kinds.iter().any(|kind| kind == "runs" || kind == "jobs"))
+}
+
+/// A pull request whose required `test` fails exactly as it does on the fork
+/// point and on a newer base tip.
+fn held_on_red_base(row: &std::path::Path) -> (Rc<Fixture>, Rc<DeliveryHost>, String) {
+    let (fx, host) = opened_review(row);
+    fs::write(fx.forge.join("serve-base-checks"), "").unwrap();
+    plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
+    plant_commit_ci(&fx, &fx.local_tip(BASE), 21, "failure", SHARED);
+    let tip = land_on_base(&fx, "still red");
+    plant_commit_ci(&fx, &tip, 31, "failure", SHARED);
+    fx.script_checks(&["failure"]);
+    (Rc::new(fx), Rc::new(host), tip)
+}
+
+/// Complete with logical time. `on_wait` runs in each sleep, numbered from
+/// one; the sleeps are returned in seconds.
+fn complete_recording_waits(
+    host: &DeliveryHost,
+    input: &Value,
+    on_wait: impl Fn(usize) + 'static,
+) -> (Result<Value, String>, Vec<u64>) {
+    let waits = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&waits);
+    let clock = Rc::new(Cell::new(1_000_000_u64));
+    let result = complete_with_retry_probe(host, input, &clock, move |millis, _| {
+        recorded.borrow_mut().push(millis / 1000);
+        on_wait(recorded.borrow().len());
+    });
+    let waits = waits.borrow().clone();
+    (result.map_err(|error| error.to_string()), waits)
+}
+
+/// Reading the evidence of a red base costs a run and a job listing for the
+/// head, the tip and every commit behind it. While nothing moves, a poll
+/// makes one core read and sleeps longer each time. A full read still
+/// happens every ten minutes.
+#[test]
+fn an_unchanged_red_base_costs_one_core_read_per_poll() {
+    isolated(
+        "auto_fix::red_base_wait::an_unchanged_red_base_costs_one_core_read_per_poll",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host, tip) = held_on_red_base(row);
+                let input = waited_auto_fix_input(&fx, 900, Some(30));
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                let error = result.expect_err("a red base admits nothing");
+                assert!(error.contains("base_red"), "{error}");
+                assert_eq!(
+                    waits,
+                    [30, 30, 30, 60, 120, 120, 120, 120, 30, 30, 60, 120, 30],
+                    "the sleep doubles to 120 s and starts again after a full read"
+                );
+                let reads = ci_reads(&fx);
+                // The first poll proves the hold. The second looks at the
+                // base before it reads the evidence once more, and is what
+                // the later polls compare with. The ninth is the ten-minute
+                // read.
+                for poll in 1..=waits.len() {
+                    if matches!(poll, 1 | 2 | 9) {
+                        assert!(full_read(&reads, poll), "poll {poll}: {reads:?}");
+                    } else {
+                        assert_eq!(reads[&poll], ["check-runs"], "poll {poll}: {reads:?}");
+                    }
+                }
+                assert!(repair_attempts(&host).is_empty());
+                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unchanged");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                assert_eq!(fx.remote_tip(BASE), tip);
+            });
+        },
+    );
+}
+
+/// The poll after a change reads the whole evidence again, and a base refresh
+/// rests on what that same poll read. Each change happens during the fourth
+/// sleep, so the fifth poll is the first to see it.
+#[test]
+fn a_change_during_a_red_base_wait_is_read_in_full() {
+    auto_fix_table(
+        "auto_fix::red_base_wait::a_change_during_a_red_base_wait_is_read_in_full",
+        "new_green_tip rerun_passes_on_tip green_tip_jobs_unreadable_once new_red_tip head_moves",
+        |case, row| {
+            let (fx, host, tip) = held_on_red_base(row);
+            // The poll whose full read proves the base green.
+            let proven = if case == "green_tip_jobs_unreadable_once" {
+                6
+            } else {
+                5
+            };
+            if matches!(
+                case,
+                "new_green_tip" | "rerun_passes_on_tip" | "green_tip_jobs_unreadable_once"
+            ) {
+                let mut states = vec!["failure"; proven];
+                states.push("success");
+                fx.script_checks(&states);
+            }
+            match case {
+                "rerun_passes_on_tip" => {
+                    stage_commit_jobs(&fx, &tip, 5, Some(&[("test", "success")]));
+                }
+                "green_tip_jobs_unreadable_once" => {
+                    // GitHub shows the tip green while its jobs cannot be
+                    // listed. The hold must not settle on that sight.
+                    let dir = fx.forge.join("commit-ci").join(&tip);
+                    fs::write(
+                        dir.join("checks-from-5.json"),
+                        serde_json::to_vec(&jobs_listing(31, &[("test", "success")])).unwrap(),
+                    )
+                    .unwrap();
+                    stage_commit_jobs(&fx, &tip, 5, None);
+                    stage_commit_jobs(&fx, &tip, 6, Some(&[("test", "success")]));
+                }
+                _ => {}
+            }
+            let changing = Rc::clone(&fx);
+            let change = case.to_string();
+            let input = waited_auto_fix_input(&fx, 300, Some(30));
+            let (result, waits) = complete_recording_waits(&host, &input, move |wait| {
+                if wait != 4 {
+                    return;
+                }
+                match change.as_str() {
+                    "new_green_tip" => {
+                        let fixed = land_on_base(&changing, "fix the base");
+                        plant_commit_ci(&changing, &fixed, 41, "success", "");
+                    }
+                    "new_red_tip" => {
+                        let red = land_on_base(&changing, "red again");
+                        plant_commit_ci(&changing, &red, 41, "failure", SHARED);
+                    }
+                    "head_moves" => {
+                        let moved = changing.git(&[
+                            "commit-tree",
+                            &format!("{}^{{tree}}", changing.candidate),
+                            "-p",
+                            &changing.candidate,
+                            "-m",
+                            "another writer",
+                        ]);
+                        changing.git(&["push", "origin", &format!("{moved}:refs/heads/{BRANCH}")]);
+                    }
+                    _ => {}
+                }
+            });
+            assert_eq!(waits[..4], [30, 30, 30, 60], "{case}");
+            let reads = ci_reads(&fx);
+            for poll in [3, 4] {
+                assert_eq!(reads[&poll], ["check-runs"], "{case}: {reads:?}");
+            }
+            assert!(repair_attempts(&host).is_empty(), "{case}");
+            match case {
+                "head_moves" => {
+                    let error = result.expect_err("an unreviewed head is refused");
+                    assert!(!error.contains("base_red"), "{case}: {error}");
+                    assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+                }
+                "new_red_tip" => {
+                    let error = result.expect_err("the base is still red");
+                    assert!(error.contains("base_red"), "{case}: {error}");
+                    assert!(full_read(&reads, 5), "{case}: {reads:?}");
+                    assert_eq!(waits[4], 30, "{case}: a change restarts the sleep");
+                    assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+                    assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
+                }
+                _ => {
+                    let output = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+                    assert!(full_read(&reads, proven), "{case}: {reads:?}");
+                    let refreshed = fx.remote_tip(BRANCH);
+                    assert_ne!(refreshed, fx.candidate, "{case}: the head is refreshed");
+                    assert_eq!(output["merge"]["head_sha"], refreshed, "{case}");
+                }
+            }
+        },
+    );
+}
+
+/// Completion's pending wait sleeps longer while no check changes, as landing
+/// does, and merges on the first poll that sees them pass.
+#[test]
+fn unchanged_pending_checks_back_off_in_completion() {
+    isolated(
+        "auto_fix::red_base_wait::unchanged_pending_checks_back_off_in_completion",
+        |sandbox| {
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = opened_review(row);
+                fx.script_checks(&[
+                    "pending", "pending", "pending", "pending", "pending", "success",
+                ]);
+                let mut input = fx.complete_input();
+                input["max_wait_seconds"] = json!(900);
+                input["poll_interval_seconds"] = json!(30);
+                let (result, waits) = complete_recording_waits(&host, &input, |_| {});
+                result.unwrap();
+                assert_eq!(waits, [30, 30, 60, 120, 120]);
+                assert_eq!(host.status(TASK_ID), TaskStatus::Done);
+            });
+        },
+    );
+}
