@@ -1197,3 +1197,257 @@ fn builtin_tool_descriptions_cite_existing_skill_references_and_sections() {
         broken.join("\n")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::init(&work);
+    orbit_at_home(&work, &home)
+        .args(["workspace", "init", "--name", "single-field-array"])
+        .assert()
+        .success();
+
+    let executable = work.join("array-tool");
+    std::fs::write(
+        &executable,
+        "#!/bin/sh\nprintf '[{\"id\":1,\"name\":\"alpha\"},{\"id\":2,\"name\":\"beta\"}]\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let name = "qa.array_projection";
+    orbit_at_home(&work, &home)
+        .args([
+            "tool",
+            "add",
+            executable.to_str().unwrap(),
+            "--name",
+            name,
+            "--description",
+            "returns a JSON array of objects",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success();
+
+    let run_json = |args: &[&str]| -> Value {
+        let stdout = orbit_at_home(&work, &home)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        serde_json::from_slice(&stdout).unwrap()
+    };
+
+    assert_eq!(
+        run_json(&["tool", "run", name, "--input", "{}", "--fields", "id"]),
+        json!([{"id": 1}, {"id": 2}]),
+        "non-bare single-field --fields on a JSON array must project each object element"
+    );
+    assert_eq!(
+        run_json(&["tool", "run", name, "--input", "{}", "--fields", "id,name"]),
+        json!([{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]),
+    );
+
+    let created = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Array projection check",
+            "description": "Verify single-field bare wrapping stays intact",
+            "complexity": "low",
+            "acceptance_criteria": ["Keep array projection"],
+            "model": "codex",
+        })
+        .to_string(),
+    ]);
+    let task_id = created["id"].as_str().unwrap().to_string();
+    let expected_readiness = run_json(&["task", "show", &task_id, "--json"])["readiness"].clone();
+
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "title"}).to_string(),
+            "--fields",
+            "title",
+        ]),
+        json!({"title": "Array projection check"}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "acceptance_criteria"}).to_string(),
+            "--fields",
+            "acceptance_criteria",
+        ]),
+        json!({"acceptance_criteria": ["Keep array projection"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "readiness"}).to_string(),
+            "--fields",
+            "readiness",
+        ]),
+        json!({"readiness": expected_readiness}),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tool_doctor_emits_nonzero_issue_notice_through_output_sink() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::seal_lookup_boundary(&work);
+
+    let executable = work.join("disabled-doctor-tool");
+    std::fs::write(&executable, "#!/bin/sh\nprintf '{\"ok\":true}\\n'\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let name = "qa.doctor_notice";
+    orbit_at_home(&work, &home)
+        .args([
+            "tool",
+            "add",
+            executable.to_str().unwrap(),
+            "--name",
+            name,
+            "--description",
+            "disabled fixture for tool doctor",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success();
+    orbit_at_home(&work, &home)
+        .args(["tool", "disable", name, "--format", "json"])
+        .assert()
+        .success();
+
+    let plain = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "plain"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let plain_stdout = String::from_utf8_lossy(&plain.stdout);
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(plain_stdout.contains(name), "{plain_stdout}");
+    assert!(
+        !plain_stdout.contains("issue(s) found."),
+        "notice belongs on stderr: {plain_stdout}"
+    );
+    assert!(
+        plain_stderr.contains("1 issue(s) found."),
+        "expected issue notice on stderr: {plain_stderr}"
+    );
+
+    let json_out = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert!(parsed.is_array(), "{parsed}");
+    assert!(
+        String::from_utf8_lossy(&json_out.stderr).contains("1 issue(s) found."),
+        "{}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+
+    let ndjson_out = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "ndjson"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    for line in String::from_utf8_lossy(&ndjson_out.stdout).lines() {
+        serde_json::from_str::<Value>(line).unwrap();
+    }
+    assert!(
+        String::from_utf8_lossy(&ndjson_out.stderr).contains("1 issue(s) found."),
+        "{}",
+        String::from_utf8_lossy(&ndjson_out.stderr)
+    );
+
+    let table = orbit_at_home(&work, &home)
+        .env("TERM", "xterm")
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .args(["tool", "doctor", "--format", "table"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let table_stdout = String::from_utf8_lossy(&table.stdout);
+    let table_stderr = String::from_utf8_lossy(&table.stderr);
+    assert!(
+        table_stdout.contains(name) && !table_stdout.contains("issue(s) found."),
+        "{table_stdout}"
+    );
+    assert!(
+        table_stderr.contains("1 issue(s) found.") && !table_stderr.contains("\x1b["),
+        "redirected notice stays unstyled via Block::notice: {table_stderr:?}"
+    );
+}
+
+#[test]
+fn tool_call_state_help_matches_states_and_table_columns() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::seal_lookup_boundary(&work);
+
+    let out = orbit_at_home(&work, &home)
+        .args(["tool", "call-state", "--help"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8_lossy(&out);
+    for expected in [
+        "pending",
+        "completed",
+        "unsettled",
+        "unresolved",
+        "key",
+        "tool",
+        "state",
+        "claim time",
+        "execution",
+        "`--json`",
+        "`input_digest`",
+    ] {
+        assert!(
+            help.contains(expected),
+            "orbit tool call-state --help missing `{expected}`:\n{help}"
+        );
+    }
+}
