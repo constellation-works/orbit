@@ -123,7 +123,12 @@ impl ToolRunArgs {
     /// with the bootstrap error before `execute` can report the input error.
     pub(crate) fn bootstrap_route(&self, env: &Env) -> Result<ToolRunBootstrap, OrbitError> {
         let value = self.parsed_input()?;
-        if route_resident_workspace_write_to_broker(env, tool_operation_name(&self.name, &value)) {
+        if self.name == "orbit.attention"
+            || route_resident_workspace_write_to_broker(
+                env,
+                tool_operation_name(&self.name, &value),
+            )
+        {
             return Ok(ToolRunBootstrap::CwdWorkspace);
         }
         if let Some(selector) = trimmed_string_field(&value, "workspace") {
@@ -372,7 +377,7 @@ fn shape_tool_output(
 
 fn wrap_single_field_value(output: Value, fields: &[String], bare_field: bool) -> Value {
     match fields {
-        [field] if bare_field || !matches!(output, Value::Object(_)) => {
+        [field] if bare_field => {
             let mut map = Map::new();
             map.insert(field.clone(), output);
             Value::Object(map)
