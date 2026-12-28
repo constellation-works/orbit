@@ -1,5 +1,5 @@
 use chrono::Utc;
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::task::{Task, TaskComment, TaskStatus};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
@@ -347,13 +347,18 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             FailedHandoffPhase::StaleReviewGate => "the review no longer matches the candidate",
         }
     };
+    // An owner-local run also holds when the local GraphQL quota guard refused
+    // the pull request lookup.
     let held = matches!(
         error,
         OrbitError::DeliveryRefused {
             refusal: DeliveryRefusal::ForgeObservationUnavailable,
             ..
         }
-    );
+    ) || (host.worker_claim().is_none()
+        && error.private_vcs_failure().is_some_and(|failure| {
+            failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+        }));
     let message = if held {
         format!(
             "Pull request handoff is held because the pull request could not be read; inspect `orbit run show {} --json` for when reads resume.",
