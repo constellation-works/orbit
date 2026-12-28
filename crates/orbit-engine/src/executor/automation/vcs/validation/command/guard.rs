@@ -9,7 +9,8 @@
 //! that guard's own output. Stdout itself carries no guard markers. A failed
 //! guard's stdout is mirrored there before the timing line, so those lines
 //! are that guard's diagnostics. An `error:` or `failed` line that no failed
-//! guard owns stays unattributable.
+//! guard owns stays unattributable. The pool's live `ci-guardrails-progress:`
+//! lines are not guard output and are skipped wherever they arrive.
 
 use orbit_common::security::release::sha256_hex;
 use regex::Regex;
@@ -17,7 +18,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::diagnostic::normalized_lines;
+use super::diagnostic::{is_guard_progress, normalized_lines};
 
 /// The command whose named guards are compared.
 const COMMAND: &str = "make ci-guards";
@@ -88,9 +89,9 @@ impl GuardReport {
                 // An earlier closed guard with no FAILED line succeeded; its
                 // output is not evidence.
                 closed = Some((name.to_string(), std::mem::take(&mut pending)));
-            } else if is_make_wrapper(line) || is_phase_record(line) {
-                // The wrapper and the phase summary repeat the exit status
-                // and wall times only.
+            } else if is_make_wrapper(line) || is_phase_record(line) || is_guard_progress(line) {
+                // The wrapper, the phase summary and the pool's progress carry
+                // exit statuses, wall times and scheduling state only.
             } else {
                 pending.push(line.to_string());
             }

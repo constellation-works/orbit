@@ -1562,11 +1562,29 @@ fn compare_guard_streams(
     candidate_stdout: &str,
     candidate_stderr: &str,
 ) -> BaseFailureCheck {
+    compare_make_target_streams(
+        "ci-guards",
+        base_stdout,
+        base_stderr,
+        candidate_stdout,
+        candidate_stderr,
+    )
+}
+
+/// Run `make <target>` whose `check.sh` prints the supplied streams.
+#[cfg(unix)]
+fn compare_make_target_streams(
+    target: &str,
+    base_stdout: &str,
+    base_stderr: &str,
+    candidate_stdout: &str,
+    candidate_stderr: &str,
+) -> BaseFailureCheck {
     let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
     let repo = root.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
     git_ok(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    fs::write(repo.join("Makefile"), format!("{target}:\n\t@./check.sh\n")).unwrap();
     fs::write(repo.join("base.out"), base_stdout).unwrap();
     fs::write(repo.join("base.err"), base_stderr).unwrap();
     fs::write(repo.join("candidate.out"), candidate_stdout).unwrap();
@@ -1601,7 +1619,7 @@ exit 1
         &Host,
         &repo,
         base.trim(),
-        "make ci-guards",
+        &format!("make {target}"),
         &[],
         "jrun-guard-fixture",
         ReplayBudget::new(COMPARISON_WINDOW),
@@ -1693,5 +1711,159 @@ fn oversized_named_guard_failure_fingerprints_across_the_capture_budget() {
         !matches!(hidden_case.verdict, BaseFailureVerdict::Reproduced { .. }),
         "an unattributable stdout error is not base-red: {:?}",
         hidden_case.verdict
+    );
+}
+
+/// Prefix `stderr` with the live `ci-guardrails-progress:` lines that
+/// `scripts/ci/ci-guardrails.sh` writes ahead of the buffered guard output.
+#[cfg(unix)]
+fn with_guard_progress(progress: &[&str], stderr: &str) -> String {
+    let mut text = String::new();
+    for line in progress {
+        text.push_str(&format!("ci-guardrails-progress: {line}\n"));
+    }
+    text.push_str(stderr);
+    text
+}
+
+/// The failure message of `make ci-guards` whose `check.sh` prints `stderr`.
+#[cfg(unix)]
+fn guard_failure_message(stderr: &str) -> String {
+    let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    fs::write(repo.join("guard.err"), stderr).unwrap();
+    fs::write(
+        repo.join("check.sh"),
+        "#!/bin/sh\ncat guard.err >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let run = ValidationCommand::bind(&Host)
+        .run_required_command(&repo, "make ci-guards", None, VALIDATION_TIMEOUT_MS)
+        .unwrap();
+    assert!(!run.passed);
+    run.failure("candidate-sha", "base verdict", "logs")
+        .to_string()
+}
+
+// `ci-guardrails.sh` prints live progress to stderr before the buffered guard
+// output, and its ticks depend on scheduling. A progress line is no guard's
+// own output: it must not be attributed to the first guard, named in the
+// failure, or change that guard's fingerprint. A silent first guard still has
+// no fingerprint.
+#[test]
+#[cfg(unix)]
+fn guard_progress_lines_are_not_the_first_guards_diagnostics() {
+    let diagnostic = "STD-11 §R10: check-orphan-modules finding";
+    let guards = [
+        ("check-orphan-modules.sh", diagnostic, "31.2", true),
+        ("check-standards.sh", "", "2.1", false),
+    ];
+    let base_stderr = with_guard_progress(
+        &[
+            "still running: check-orphan-modules.sh check-standards.sh",
+            "check-standards.sh finished in 2 s",
+            "still running: check-orphan-modules.sh",
+            "check-orphan-modules.sh finished in 31 s",
+        ],
+        &guard_stderr(&guards),
+    );
+    let candidate_stderr = with_guard_progress(
+        &[
+            "still running: check-orphan-modules.sh",
+            "check-standards.sh finished in 2 s",
+            "check-orphan-modules.sh finished in 32 s",
+        ],
+        &guard_stderr(&guards),
+    );
+
+    let message = guard_failure_message(&base_stderr);
+    assert!(
+        message.contains(&format!("check-orphan-modules.sh (exit 1): {diagnostic}")),
+        "the first guard names its own diagnostic: {message}"
+    );
+    assert!(!message.contains("ci-guardrails-progress"), "{message}");
+
+    let matched = compare_guard_streams("", &base_stderr, "", &candidate_stderr);
+    let fingerprint = matched.candidate_log["diagnostic_fingerprint"]
+        .as_str()
+        .expect("progress ticks do not stop a complete guard failure from fingerprinting");
+    assert!(fingerprint.starts_with("diagnostic fingerprint sha256:"));
+    assert_eq!(
+        matched.candidate_log["diagnostic_fingerprint"], matched.base_log["diagnostic_fingerprint"],
+        "different progress ticks leave the guard fingerprint unchanged"
+    );
+    assert!(
+        matches!(matched.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "the same guard failure reproduces across progress ticks: {:?}",
+        matched.verdict
+    );
+
+    let silent_stderr = with_guard_progress(
+        &[
+            "still running: check-orphan-modules.sh check-standards.sh",
+            "check-orphan-modules.sh finished in 1 s",
+        ],
+        &guard_stderr(&[
+            ("check-orphan-modules.sh", "", "1.0", true),
+            ("check-standards.sh", diagnostic, "2.1", true),
+        ]),
+    );
+    let silent_message = guard_failure_message(&silent_stderr);
+    assert!(
+        silent_message.contains("check-orphan-modules.sh (exit 1): no diagnostic line"),
+        "a silent first guard reports no diagnostic line: {silent_message}"
+    );
+    assert!(
+        !silent_message.contains("ci-guardrails-progress"),
+        "{silent_message}"
+    );
+    let silent = compare_guard_streams("", &silent_stderr, "", &silent_stderr);
+    assert!(silent.candidate_log["diagnostic_fingerprint"].is_null());
+    assert!(silent.base_log["diagnostic_fingerprint"].is_null());
+    assert!(
+        !matches!(silent.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "a silent guard failure is not base-red: {:?}",
+        silent.verdict
+    );
+}
+
+// `make ci-fast` also runs `ci-guardrails.sh`, but its output takes the generic
+// whole-output fingerprint. Live progress must not change that fingerprint.
+#[test]
+#[cfg(unix)]
+fn generic_fingerprint_ignores_guard_progress_for_other_commands() {
+    let guards = [(
+        "check-standards.sh",
+        "STD-11 §R10: check-standards finding",
+        "2.1",
+        true,
+    )];
+    let base_stderr = with_guard_progress(
+        &["still running: check-standards.sh"],
+        &guard_stderr(&guards),
+    );
+    let candidate_stderr = with_guard_progress(
+        &[
+            "still running: check-standards.sh check-z.sh",
+            "check-z.sh finished in 30 s",
+        ],
+        &guard_stderr(&guards),
+    );
+    let matched = compare_make_target_streams("ci-fast", "", &base_stderr, "", &candidate_stderr);
+    let fingerprint = matched.candidate_log["diagnostic_fingerprint"]
+        .as_str()
+        .expect("the generic fingerprint covers the output");
+    assert!(fingerprint.starts_with("diagnostic fingerprint sha256:"));
+    assert_eq!(
+        matched.candidate_log["diagnostic_fingerprint"], matched.base_log["diagnostic_fingerprint"],
+        "different progress ticks leave the generic fingerprint unchanged"
+    );
+    assert!(
+        matches!(matched.verdict, BaseFailureVerdict::Reproduced { .. }),
+        "the same failure reproduces across progress ticks: {:?}",
+        matched.verdict
     );
 }
