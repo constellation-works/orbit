@@ -31,9 +31,12 @@ use orbit_types::workflow::{DeliveryRefusal, FailureActivityCheckpoint};
 use super::*;
 use crate::app::run::TaskPort;
 use crate::app::run::get_job_run_backend;
+use crate::app::run::observe_job_run_resumable;
 use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
+use crate::app::task::RunResumableCheck;
+use crate::app::task::job_resume_command;
 use crate::runtime::Host;
 use crate::runtime::Run;
 
@@ -117,13 +120,14 @@ impl TaskPort<'_> {
                         || c == DeliveryRefusal::ForgeObservationUnavailable.error_code()
             );
             let (act, route) = if in_lineage && resumable_hold {
+                let cmd = job_resume_command(run_id);
                 (
-                    "The run is held with its change. To start over, press \"Discard and \
-                     re-implement\" on this task. It can also be resumed with the change it has; \
-                     the details say how.",
+                    "The run is held with its change and can be resumed. To continue with that \
+                     change, press \"Run\" next to \"Resume\" on this task. Only if you want to \
+                     start over, press \"Discard and re-implement\" on this task.",
                     format!(
                         "Run `{run_id}` is held{local_repair} and a requeue cannot adopt it ({error}). \
-                     Resume it with `orbit job resume {run_id}`, or discard the candidate with \
+                     Resume it with `{cmd}`, or discard the candidate with \
                      `orbit task requeue {} --discard-candidate --reason \
                      '<why the candidate should be discarded>'`.",
                         task.id
@@ -156,7 +160,65 @@ impl TaskPort<'_> {
                     ),
                 )
             };
-            return Ok(Some(task::PublicationAct { act, route }));
+            return Ok(Some(task::PublicationAct {
+                act,
+                route,
+                clear_recommendation: false,
+            }));
+        }
+        if run.state == JobRunState::Failed && bound_id == run_id {
+            let Err(error) = escalated_publication_local_gate_with(rt, task, None, true) else {
+                return Ok(None);
+            };
+            let cmd = job_resume_command(run_id);
+            let (act, route, clear_recommendation) = match observe_job_run_resumable(rt, run_id) {
+                RunResumableCheck::Resumable => (
+                    "The run failed without a handoff receipt keeping its pull request, so a \
+                     requeue cannot adopt it, but the run can still be resumed with its change. \
+                     To continue with that change, press \"Run\" next to \"Resume\" on this task. \
+                     Only if you want to start over, press \"Discard and re-implement\" on this \
+                     task.",
+                    format!(
+                        "Run `{run_id}` failed and a requeue cannot adopt it ({error}), but it \
+                         can still be resumed from its checkpoints with `{cmd}` to continue with \
+                         its existing candidate. Only if you want to start over, discard the \
+                         candidate with `orbit task requeue {} --discard-candidate --reason \
+                         '<why the candidate should be discarded>'`.",
+                        task.id
+                    ),
+                    false,
+                ),
+                RunResumableCheck::Unavailable(why) => (
+                    "The run failed without a handoff receipt keeping its pull request, and \
+                     Orbit could not check without side effects whether it can be resumed. \
+                     Inspect the run before discarding its change.",
+                    format!(
+                        "Run `{run_id}` failed and a requeue cannot adopt it ({error}); Orbit \
+                         could not check without side effects whether `{cmd}` can resume it \
+                         ({why}). Inspect the run before discarding the candidate with \
+                         `orbit task requeue {} --discard-candidate --reason \
+                         '<why the candidate should be discarded>'`.",
+                        task.id
+                    ),
+                    true,
+                ),
+                RunResumableCheck::NotResumable(why) => (
+                    "The run failed with a change that a new run cannot take over. To start \
+                     over, press \"Discard and re-implement\" on this task.",
+                    format!(
+                        "Run `{run_id}` failed and cannot be requeued ({error}) or resumed \
+                         ({why}). Discard the candidate with `orbit task requeue {} \
+                         --discard-candidate --reason '<why the candidate should be discarded>'`.",
+                        task.id
+                    ),
+                    false,
+                ),
+            };
+            return Ok(Some(task::PublicationAct {
+                act,
+                route,
+                clear_recommendation,
+            }));
         }
         if run.state == JobRunState::Running && bound_id != run_id {
             let same_owner = run.retry_source_run_id.is_some()
@@ -180,6 +242,7 @@ impl TaskPort<'_> {
                      '<why the candidate should be discarded>'`.",
                         task.id
                     ),
+                    clear_recommendation: false,
                 }));
             }
         }

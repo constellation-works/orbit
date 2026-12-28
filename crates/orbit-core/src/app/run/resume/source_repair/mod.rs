@@ -81,7 +81,8 @@ pub(crate) use completion::{
     authenticate_published_completion, classify_published_completion, published_completion_policy,
 };
 pub(crate) use escalated_publication::{
-    escalated_publication_local_gate, escalated_publication_requeue_record_with,
+    escalated_publication_local_gate, escalated_publication_local_gate_with,
+    escalated_publication_requeue_record_with,
 };
 pub(crate) use inline_publication::source_repair_retained_patch;
 pub(crate) use proof::{desktop_native_publication_proof, stopped_native_settlement_proof};

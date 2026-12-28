@@ -190,6 +190,7 @@ use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
     completion_retry_cannot_requeue_under_a_different_publication_owner,
+    missing_receipt_resumable_run_names_resume_and_never_recommends_refused_or_discard,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
     requeue_reports_unreadable_source_definition,
@@ -1073,6 +1074,7 @@ crate::scenario_table!(
     cancelled_source_repair_scenarios_02,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
     requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    missing_receipt_resumable_run_names_resume_and_never_recommends_refused_or_discard,
     requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
     completion_retry_cannot_requeue_under_a_different_publication_owner,

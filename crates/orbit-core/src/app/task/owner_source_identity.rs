@@ -81,6 +81,23 @@ pub(crate) struct PublicationAct {
     pub(crate) act: &'static str,
     /// The same with the run, the refusal and the commands.
     pub(crate) route: String,
+    /// When true, Orbit could not verify resumability without side effects,
+    /// so the raised request should leave `recommended` unset instead of
+    /// guessing.
+    pub(crate) clear_recommendation: bool,
+}
+
+/// Side-effect-free verdict on whether `orbit job resume <run_id>` would be
+/// admitted right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RunResumableCheck {
+    /// Resume planning, lineage ownership and reused worktree checks pass.
+    Resumable,
+    /// Resume would be refused for this concrete reason.
+    NotResumable(String),
+    /// Resumability could not be checked without side effects (for example,
+    /// a pending coordination commit or an unreadable store/definition).
+    Unavailable(String),
 }
 
 /// How a task's bound run published through its own pipeline, for wait review.
