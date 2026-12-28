@@ -120,7 +120,7 @@ APIs should treat the Markdown file as the source of truth. They may offer parse
 `comments.jsonl` records task comments:
 
 ```json
-{"schema_version":1,"comment_id":"C-0001","at":"2026-05-11T00:00:00Z","by":"daniel","body":"Start over from the schema reset."}
+{"schema_version":1,"comment_id":"C-0001","at":"2026-05-11T00:00:00Z","by":"owner","body":"Start over from the schema reset."}
 ```
 
 JSONL appends use a single-line JSON record, append mode, flush, and file sync before success. Readers tolerate an unterminated final suffix, including split UTF-8, or a final UTF-8 row with invalid JSON syntax, even if newline-terminated. Valid preceding rows remain readable, and repair may truncate only that corrupt tail. Newline-terminated invalid UTF-8, blank rows, syntactically valid rows that fail typed parsing, and invalid JSON before the final row fail the read. Sidecar rewrites use write-temp-in-same-directory, file sync, atomic rename, and parent-directory sync.

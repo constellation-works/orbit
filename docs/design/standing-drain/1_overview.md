@@ -7,7 +7,7 @@ updated_date: 2026-12-23
 last_validated: 2026-11-20
 status: Draft
 stage: shipped
-next: "Enabling the keeper is Daniel's decision; the deploy hold (ORB-25992) is someday work"
+next: "Enabling the keeper is the owner's decision; the deploy hold (ORB-25992) is someday work"
 feature: standing-drain
 doc_role: overview
 type: design
@@ -42,8 +42,8 @@ pilot, approval, auto-concurrency, build budget and host labels, is in
 one thing missing: a drain that has *ended* is never started again without a person.
 
 Approval: the formation chief approved phases 1 and 2 to build on 2026-11-20 (ruling on
-[ORB-25951], 06:30:42Z). The chief acted under Daniel's delegation: "You have the full authority to make
-decisions on my behalf." (chief's chat, 2026-11-19). Daniel has not reviewed this doc,
+[ORB-25951], 06:30:42Z). The chief acted under the owner's delegation of full authority to make
+decisions on the owner's behalf (chief's chat, 2026-11-19). The owner has not reviewed this doc,
 and its status stays Draft. Enabling the keeper, its flags and its window remain his decisions. Phase 3
 is filed but not built this shift.
 
@@ -88,7 +88,7 @@ that one gap accounts for about 370 task-hours.
 | Mechanism | Exists? | Would cover | Why it was not in use |
 |---|---|---|---|
 | Standing drain service / `--forever` | No | — | Every drain is a bounded, submitted run. `--for` is capped at 24 h. Without `--for`, a drain makes a single pass. No unit for this exists on the box |
-| A routine that targets `job:workspace_auto_pipeline` | Possible in principle | Window end, crash | A routine can't pass caller parameters ([routines 2_design](../routines/2_design.md) §parameters), so it gets single passes without `--complete` or `--approve-proposed`. It also doesn't see an operator stop, which is stored on one run. None of the 9 ws_orbit routines on the box targets the drain, and routines are Daniel's to create |
+| A routine that targets `job:workspace_auto_pipeline` | Possible in principle | Window end, crash | A routine can't pass caller parameters ([routines 2_design](../routines/2_design.md) §parameters), so it gets single passes without `--complete` or `--approve-proposed`. It also doesn't see an operator stop, which is stored on one run. None of the 9 ws_orbit routines on the box targets the drain, and routines are the owner's to create |
 | Resident orchestrator with `dispatch` | Yes, opt-in | No restart: it can ship named tasks, but cannot submit a drain | A dispatch-granted resident can call `orbit.workflow` action `ship` with backlog task ids, which submits a `task_auto_pipeline` run and no drain, plus the `orbit.task.recover` actions `repilot` and `requeue`. It cannot call `orbit.workflow` action `auto`: that is operator-only and answers `capability_denied` even with `dispatch` (`crates/orbit-core/assets/skills/orbit/references/resident-cycle-act.md`). `resident-cycle-orbit` is disabled on the box, and each drain would still need an operator to submit it. Its design already names this pain (`drain-relaunch-after-binary-update`, [resident-orchestrator 2_design](../resident-orchestrator/2_design.md)) |
 | `orbit run extend` | Yes | Window expiry, if run before the end | It works only on a live drain. A closed or stopped window is refused. It can't be scheduled from a routine |
 | `drain-adopt-v1` and the clock's upgrade resume | Yes | Deploy | The deploy wrapper defeats it. `update-orbit.sh` (constellation, ORB-19698) runs `orbit run auto --stop` on every poll and "never restarts" what it stopped. The clock's upgrade resume skips drains whose admissions were stopped |
@@ -103,7 +103,7 @@ that **nothing re-submits a drain after it ends, and nothing records whether a s
 
 ### Intended outcome
 
-When Daniel opts in, ws_orbit on the owner keeps a drain open whenever a `backlog` or `proposed`
+When the owner opts in, ws_orbit on the owner host keeps a drain open whenever a `backlog` or `proposed`
 task is waiting and nobody has paused it. That is meant to include a window end, a crash and an RB-15
 deploy. Phases 1 and 2 (built) cover a window end and a crash. The deploy case needs the deploy hold
 in phase 3. A deliberate pause still works, and it stays in force until someone lifts it.
@@ -116,7 +116,7 @@ every default (the feature is off).
   owner approves and lands their work.
 - **Changing admission.** No new dispatch, priority or crew logic. A keeper-started drain behaves
   exactly like `orbit run auto` with the same flags.
-- **Enabling it anywhere.** Turning it on, choosing flags and choosing the window are Daniel's. This scope
+- **Enabling it anywhere.** Turning it on, choosing flags and choosing the window are the owner's. This scope
   enables nothing and creates no routine.
 - **Waking a powered-off host.**
 

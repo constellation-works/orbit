@@ -19,9 +19,9 @@ themselves, such as approving a contract or renewing a domain. They are tracked 
 agent work, but never dispatched.
 
 ```toml
-[crews.dk]
+[crews.owner]
 kind = "human"
-description = "Daniel's own work"
+description = "The owner's own work"
 ```
 
 `kind` defaults to `"agent"`. Any other value than `"agent"` or `"human"` fails load.

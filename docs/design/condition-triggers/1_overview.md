@@ -20,7 +20,7 @@ tags: [condition-triggers, automation-triggers, routines, auto-tasks, scheduling
 Status: draft. This doc is the design deliverable of [ORB-19288]. Phase 1 (the CEL
 schema, load-time checking and `orbit automation explain`) shipped in [ORB-19990]. Phase 2
 (firing for task and workspace scopes, `when:` guards, chains and `clear-stall`) shipped in
-[ORB-20156]; host and file scopes and high-authority actions are still refused. Revised 2026-10-29 with Daniel's answers to four open questions (transitions,
+[ORB-20156]; host and file scopes and high-authority actions are still refused. Revised 2026-10-29 with the owner's answers to four open questions (transitions,
 own-task exclusion with `self` reads, follower-host definitions, re-enable); see
 [Open questions › Resolved](./2_design.md#resolved-2026-10-29). It reverses one recorded non-goal of
 [automation triggers](../automation-triggers/1_overview.md#1-motivation), "user
@@ -90,7 +90,7 @@ about missing predicates or edge state describe the motivation, not current gaps
 
 ### The gap
 
-Daniel wants automation that waits for a situation instead of a clock tick or a
+The owner wants automation that waits for a situation instead of a clock tick or a
 hard-coded kind. Four situations he named (2026-10-27):
 
 - **A.** The board has drained, so start release preparation.
@@ -125,9 +125,9 @@ The current code shapes the fix in four ways:
   other routine, auto-task and recovery stays owner-only (`runs_in_replica`,
   `crates/orbit-core/src/app/routine/loader.rs`; `collect_host_routines`
   consumed at `crates/orbit-core/src/app/routine/sweep/tick/run.rs`).
-- **Any path to tag or publish must keep release authority with Daniel.** RELEASING.md
+- **Any path to tag or publish must keep release authority with the owner.** RELEASING.md
   and the constellation rules forbid an agent from tagging or publishing unasked.
-  npm publish needs Daniel's OTP.
+  npm publish needs the owner's OTP.
 
 ### Intended outcome
 

@@ -177,7 +177,7 @@ JSON input, or run the task command on that host over SSH.
 
 ## Agent Signature
 
-Specified by opus during on-call ORB-14441 at Daniel's direction (2026-10-07), for
+Specified by opus during on-call ORB-14441 at the owner's direction (2026-10-07), for
 implementation in [ORB-14449].
 
 ## Task References

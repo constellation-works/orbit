@@ -482,7 +482,7 @@ when `[machine]` already exists in `~/.orbit/config.toml`.
 
 ## Agent Signature
 
-Specified by opus during on-call ORB-14441 at Daniel's direction (2026-10-07), for
+Specified by opus during on-call ORB-14441 at the owner's direction (2026-10-07), for
 implementation in [ORB-14448] and [ORB-14451] (dashboard).
 
 ## Task References

@@ -1,6 +1,6 @@
 ---
 title: Host Job Identity — Design
-owner: daniel
+owner: human
 created_date: 2026-12-13
 updated_date: 2026-12-19
 status: Deprecated

@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+The owner approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 

@@ -154,7 +154,7 @@ On a narrow screen the sub-tab uses the Frictions inline accordion instead of th
 
 ### Context
 
-The live experiment exp-5342a4d6 (crew-memory-implementers-live) read out on 2026-11-21T17:41Z, over 419 tasks, with the verdict "no difference" ([ORB-26494]). First-pass acceptance went from 66.9% to 59.0%. Cost rose by $0.38 per task (interval −0.09 to +0.85) and implement tokens by 1.07M per task. Fewer recoveries and failed checks won back under 10% of that cost. Daniel decided to "conclude it with no winner and file the removal". The first decision above says a failed readout ends with the code removed, not left dormant. Daniel then narrowed the removal: "let's keep the machinery internally, and just cleanup anything external, e.g. config properties, memory knowledge in UI, tools, mcps, skill, website, etc. I want to keep it around to test other variations of it later on."
+The live experiment exp-5342a4d6 (crew-memory-implementers-live) read out on 2026-11-21T17:41Z, over 419 tasks, with the verdict "no difference" ([ORB-26494]). First-pass acceptance went from 66.9% to 59.0%. Cost rose by $0.38 per task (interval −0.09 to +0.85) and implement tokens by 1.07M per task. Fewer recoveries and failed checks won back under 10% of that cost. The owner decided to conclude it with no winner and file the removal. The first decision above says a failed readout ends with the code removed, not left dormant. The owner then narrowed the removal: keep the machinery internally and clean up only what is external (for example config properties, memory knowledge in the UI, tools, MCP, skills and the website), so that other variations of it can be tested later.
 
 ### Decision
 
@@ -174,7 +174,7 @@ Remove everything an operator or agent sees and keep the machinery dormant:
 
 ## Retire the crew-memory runtime
 
-**Recorded 2026-12-06.** Daniel approved retirement in Formation request 1f5471f5.
+**Recorded 2026-12-06.** The owner approved retirement in Formation request 1f5471f5.
 This supersedes the November decision to keep the machinery dormant. Request 6527f630
 amended step 2 of [Boson design §7](https://github.com/constellation-works/boson/blob/669fa26187413fa77eb311feb2b54e488452f075/docs/design/boson/2_design.md#7-where-it-lives).
 Delete admission capture and envelope delivery outright. The proposed plugin-context work was dropped.

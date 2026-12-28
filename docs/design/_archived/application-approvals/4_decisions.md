@@ -20,7 +20,7 @@ related_artifacts: [ORB-20852]
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
 All four entries are proposed with the design in [ORB-20852]. They become binding when
-Daniel accepts the design. The comparison of options (a), (b) and (c) itself is design
+the owner accepts the design. The comparison of options (a), (b) and (c) itself is design
 prose, in the retired design document (§2). The entries below are the
 standing rules that comparison produced.
 

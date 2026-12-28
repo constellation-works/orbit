@@ -530,7 +530,7 @@ demotion proposal when the evidence is missing.
 ### Disabled by default: host-health
 
 `host-health` ships disabled, like every other shipped default: its bundled
-body is `enabled: false` (Daniel's direction of 2026-11-14, reversing the
+body is `enabled: false` (the owner's direction of 2026-11-14, reversing the
 earlier ORB-21401 direction delivered by ORB-21596) [ORB-24934].
 `ENABLED_BY_DEFAULT_AUTO_TASKS` in `crates/orbit-core/src/app/auto_task/mod.rs`
 is empty, and workspace sync refuses a bundled body whose `enabled` disagrees
@@ -737,7 +737,7 @@ encode this repository's branches and gates. Re-init preserves them:
   re-search before a retried filing.
 - [ORB-20991] — ran the auto-task yield review whose 30-day
   `auto-task-yield.json` is host-health's yield evidence.
-- [ORB-21401] — recorded Daniel's direction to make host-health a default
+- [ORB-21401] — recorded the owner's direction to make host-health a default
   auto-task (on-call, 2026-11-02).
 - [ORB-21596] — shipped host-health enabled by default, through
   `ENABLED_BY_DEFAULT_AUTO_TASKS` (superseded by ORB-24934).

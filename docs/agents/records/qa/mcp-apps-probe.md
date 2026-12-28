@@ -14,7 +14,7 @@ global entrypoint and `orbit_ui` action `inspect` a thread entrypoint. Opening e
 only reads. Existing data tools have no automatic widget metadata.
 
 **Actual desktop validation is NOT RUN and is deferred.**
-Daniel archived ORB-13715; its evidence and handoff remain available without
+The owner archived ORB-13715; its evidence and handoff remain available without
 reactivating that task.
 The user authorized implementing the product while that host check is pending.
 A passing protocol or DOM test does not prove the installed desktop build can

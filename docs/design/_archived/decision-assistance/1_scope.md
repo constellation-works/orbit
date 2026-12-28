@@ -15,7 +15,7 @@ tags: [decision-assistance]
 
 # Scope: bounded decision assistance
 
-Retired in [ORB-22808] (2026-11-08): Daniel removed decision assistance while simplifying
+Retired in [ORB-22808] (2026-11-08): the owner removed decision assistance while simplifying
 Orbit's configuration. It was off by default and unset on every host, and its advisory
 rollout was parked after both preregistered evaluations. The generic service, the OpenAI
 Decisions adapter, the task-quality, delivery-quality and precedent-decision consumers,

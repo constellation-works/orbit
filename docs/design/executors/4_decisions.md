@@ -119,7 +119,7 @@ The Stage 3 v1 runtime-host phase-out design deletes the v1 executor stack once 
 
 ### Decision
 
-Daniel decided on 2026-07-25: the External Executor Protocol is not a supported surface and is retired. `ExternalExecutor` and the shared `direct_agent` transport are deleted with the rest of the v1 executor stack in Stage 3 ([ORB-10395]); nothing is rehomed. The protocol spec and example asset were retired or removed in the same change. This entry supersedes the original External Executor Protocol decision above.
+The owner decided on 2026-07-25: the External Executor Protocol is not a supported surface and is retired. `ExternalExecutor` and the shared `direct_agent` transport are deleted with the rest of the v1 executor stack in Stage 3 ([ORB-10395]); nothing is rehomed. The protocol spec and example asset were retired or removed in the same change. This entry supersedes the original External Executor Protocol decision above.
 
 ### Consequences
 

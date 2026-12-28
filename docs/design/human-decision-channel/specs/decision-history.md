@@ -292,7 +292,7 @@ Each is a ws_orbit task. Slices 1, 2 and 3 are built ([ORB-30028], [ORB-30029], 
   change the earlier row. The Same topic list is the only aid, and only 26 of the 244
   baseline requests carried a topic.
 - **Most rows cannot say who answered.** Of the 93 baseline answers, 57 were labelled
-  `human`, 33 `operator` and 3 `human:daniel`. The view shows the label it has.
+  `human`, 33 `operator` and 3 `human:<name>`. The view shows the label it has.
 - **The view and the corpus can disagree.** The view shows every human answer; the corpus
   shows what a reviewed batch published, which on ws_orbit is nothing so far. This spec
   does not repair that.

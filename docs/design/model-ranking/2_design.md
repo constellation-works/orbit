@@ -206,7 +206,7 @@ measured weight points and held band 1 alone). Rows are therefore compared as fo
   era bias in the escaped-regression expectation is not corrected here; the gate keeps
   such a score from deciding the top rank until the expectation is era-matched.
 
-The 95% threshold is **adopted** (Daniel, 2026-11-10 · [ORB-23839]); R2's 80% rule
+The 95% threshold is **adopted** (the owner, 2026-11-10 · [ORB-23839]); R2's 80% rule
 is superseded but kept legible here and in the decisions record. The [ORB-23304]
 readout found band-membership changes in 14 of 96 one-at-a-time ±50% weight
 perturbations at 80%, versus 6 of 96 at 95%, over eight retained-history rolling
@@ -231,7 +231,7 @@ For each tier with at least 3 ranked models of at least 10 tasks, the view plots
 model's tier-specific score against its cost per task on that tier, one tier at a time
 behind a tier switch. Models that no other model beats on both score and cost are marked
 as the **frontier**; a model whose tier cost covers too few of its tasks is drawn hollow
-and never joins it. This is the input for pool weights, which stay Daniel's. The chart is
+and never joins it. This is the input for pool weights, which stay the owner's. The chart is
 not part of the ranking.
 
 ## 5. New data
@@ -401,7 +401,7 @@ change starts a new season (§4.2).
   `not_scored` and `paired_probabilities`. A tier score is `100 + 10 × z`
   on that tier's tasks only, before the board's shrinkage; the page computes
   the frontier from those points. The weekly snapshot is later work.
-- **Band threshold.** 95%, adopted 2026-11-10 (Daniel · [ORB-23839]), following
+- **Band threshold.** 95%, adopted 2026-11-10 (the owner · [ORB-23839]), following
   the R3 shadow recommendation in §4.4; this supersedes R2's 80% rule.
 - **Still unmeasured at HEAD.** CI failures, final recoveries and tool-call errors are not
   scored. [ORB-23304] (R3) changed no ranking code. Tool-call errors stay unmeasured although
@@ -416,7 +416,7 @@ change starts a new season (§4.2).
 | R1 | Record CI failures by cause (§5.1) and recovery fault (§5.2); [ORB-23277] lands. Built: [ORB-23300], [ORB-23301], [ORB-23277] | Each new record type covers at least 80% of the events in a 14-day sample. Not yet shown |
 | R2 | Compute the ranking, CLI and API; calibrate season-0 scales. Built: [ORB-23302] (CLI and calibrate writer later removed in [ORB-38959]) | It reproduces the scorecard's expectations to within rounding on the shared terms |
 | R3 | Replay 8–12 settled weeks, adding one component at a time: model pooling, then each new measure, then noise scaling, then two-sided shrinkage. Built: [ORB-23304] (readout only) | A readout of what moves the result; weights stable under ±50% perturbation, or the readout widens the bands |
-| R4 | Run in shadow beside the scorecard and the MVP for 4 weeks, publishing both. No open task: [ORB-23305] (freeze code) was rejected 2026-11-09 and archived 2026-11-18 | Daniel adopts or amends |
+| R4 | Run in shadow beside the scorecard and the MVP for 4 weeks, publishing both. No open task: [ORB-23305] (freeze code) was rejected 2026-11-09 and archived 2026-11-18 | The owner adopts or amends |
 | R5 | The MVP note and the public site switch to the frozen ranking | — |
 
 ## 8. Out of scope

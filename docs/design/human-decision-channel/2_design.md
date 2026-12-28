@@ -54,7 +54,7 @@ and listing.
 
 ### Delegated-human channel (core)
 
-The operator registers a named channel once (`email → daniel`). A channel may answer
+The operator registers a named channel once (`email → owner`). A channel may answer
 an *open* request with one of its *allowed* answers and nothing else: no arbitrary
 task edits, no status changes outside what the answer itself means, no `--force`.
 The apply step runs in core and writes through the existing human path, so the
@@ -560,7 +560,7 @@ and only when — every check in §3.3 passes.
 The operator registers a channel once, on the host, from the interactive CLI:
 
 ```
-orbit decision channel register email --human daniel --plugin decision-mail
+orbit decision channel register email --human owner --plugin decision-mail
 orbit decision channel revoke email
 ```
 
@@ -1335,7 +1335,7 @@ The input is the pinned `apply.input` with one reserved key added:
     "request_id": "dr-…",
     "answer": "accept",
     "revision": "sha256:5b1e…",
-    "answered_by": "daniel",
+    "answered_by": "owner",
     "via": "dashboard",
     "note": "…"
   }

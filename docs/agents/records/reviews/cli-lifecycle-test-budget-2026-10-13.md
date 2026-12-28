@@ -14,7 +14,7 @@ The original macOS-only 60-second wall wait is eliminated without shortening a s
 
 ## Accepted delivery scope, 2026-10-14
 
-Daniel accepts the measured incremental improvements below: about 17% process
+The owner accepts the measured incremental improvements below: about 17% process
 and 11% workspace summed time, with the transferred core cost accounted. The
 original 50% goal is superseded for this delivery and belongs to the next round.
 Count caps remain 85 process and 75 workspace tests. Historical failed pairs

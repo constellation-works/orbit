@@ -16,7 +16,7 @@ related_artifacts: [ORB-24844, ORB-24851, ORB-24861, ORB-24864]
 
 # Context Index — Design
 
-This document specifies the context index introduced in [1_overview.md](./1_overview.md): what it indexes, how it scores, where it lives, who reads it, and how it is evaluated before anything is wired. Nothing here is built, and this document files no task. It was written for [ORB-24844], revised by [ORB-24851] and [ORB-24861], and corrected by [ORB-24864] and [ORB-24867] where it said the history index holds line lengths. Sections 1 to 8 are the design; §9 answers the eight recommendations of [ORB-24844] one by one; §10 and §11 are the two evaluations; §13 and §14 are the build order, the decisions Daniel has made and the questions still open; §15 holds one idea that is deferred and is not part of what is built.
+This document specifies the context index introduced in [1_overview.md](./1_overview.md): what it indexes, how it scores, where it lives, who reads it, and how it is evaluated before anything is wired. Nothing here is built, and this document files no task. It was written for [ORB-24844], revised by [ORB-24851] and [ORB-24861], and corrected by [ORB-24864] and [ORB-24867] where it said the history index holds line lengths. Sections 1 to 8 are the design; §9 answers the eight recommendations of [ORB-24844] one by one; §10 and §11 are the two evaluations; §13 and §14 are the build order, the decisions the owner has made and the questions still open; §15 holds one idea that is deferred and is not part of what is built.
 
 The revisions record two decisions and specify two options. The decisions: the index is built in the orbit-graph plugin (§1.1, §14), and its first version is built from words only (§14.1). The options, each built as an option of the plugin's `word_index` ranking variant:
 
@@ -27,7 +27,7 @@ The revisions record two decisions and specify two options. The decisions: the i
 
 The design does not pick a setting by argument. It states what each one does to the scoring of §5, and the offline evaluation chooses (§10.4, gate G4).
 
-**The first version uses no tags and no task type** (`feature`, `bug`, `refactor`, `chore`): not as index keys, not as fields stored in the history index, not as per-type weights and not as per-type results. Daniel's decision (2026-11-14): "I would say just forget about using tags or types for v1. we will see how a simple version turns out first". An earlier revision specified both as a third option; that material is kept in §15 as a deferred idea, and nothing in §1 to §14 depends on it.
+**The first version uses no tags and no task type** (`feature`, `bug`, `refactor`, `chore`): not as index keys, not as fields stored in the history index, not as per-type weights and not as per-type results. The owner's decision (2026-11-14): leave tags and types out of v1, and first see how a simple version turns out. An earlier revision specified both as a third option; that material is kept in §15 as a deferred idea, and nothing in §1 to §14 depends on it.
 
 Figures marked *measured* were read from the ws_orbit checkout and store on 2026-11-14. Figures marked *estimate* are not measurements and are named as such.
 
@@ -37,7 +37,7 @@ Figures marked *measured* were read from the ws_orbit checkout and store on 2026
 
 ### 1.1 Which plugin
 
-**Decided (Daniel, 2026-11-14): the index is built in the existing orbit-graph plugin** (namespace `graph`, its own repository beside this one), not in a new plugin. Its change-recommendation history design, a document in that repository, already provides the parts this index needs:
+**Decided (the owner, 2026-11-14): the index is built in the existing orbit-graph plugin** (namespace `graph`, its own repository beside this one), not in a new plugin. Its change-recommendation history design, a document in that repository, already provides the parts this index needs:
 
 | Need | What orbit-graph already has |
 |---|---|
@@ -94,7 +94,7 @@ A genuinely hot hand-written file, such as the former single-page reference `doc
 
 ### 2.4 Labels: symbols are the unit
 
-Daniel's direction (2026-11-14): since labels come from the actual diff, go to full symbol granularity, measure how much of each symbol the task changed, and let that measure serve as a scoring weight. So the symbol is the unit of the index, and a file is a roll-up of what is inside it.
+The owner's direction (2026-11-14): since labels come from the actual diff, go to full symbol granularity, measure how much of each symbol the task changed, and let that measure serve as a scoring weight. So the symbol is the unit of the index, and a file is a roll-up of what is inside it.
 
 **Leaves.** Every changed line belongs to exactly one *leaf* context: an added line is placed by its position in the file after the commit, a deleted line by its position before it.
 
@@ -141,7 +141,7 @@ Orbit has no reusable tokeniser or stopword list to share; the FTS5 tokeniser is
 
 ## 4. Format and storage
 
-### 4.1 Daniel's sketch and what changes
+### 4.1 The owner's sketch and what changes
 
 The sketch was `"lease": [{"doc": <context_id>, "field": "path", "tasks": 1}]`. The design keeps the three ideas in it (interned id, a path or symbol distinction, a per-posting task count) and moves one field:
 
@@ -240,14 +240,14 @@ assoc(w,c) = max(0, ln( (t(w,c) + κ) / (E(w,c) + κ) ))
 | Setting | `x(d,c)` | Reading |
 |---|---|---|
 | `presence` | 1 | The task touched the context. This is §5.1 unchanged |
-| `symbol_fraction` (Daniel's) | `changed(d,c) / (len_before + len_after)` | The share of the symbol's own lines the task changed: "10% of `function_b`". A symbol the task added, deleted or rewrote entirely scores 1 |
+| `symbol_fraction` (the owner's) | `changed(d,c) / (len_before + len_after)` | The share of the symbol's own lines the task changed: "10% of `function_b`". A symbol the task added, deleted or rewrote entirely scores 1 |
 | `diff_share` | `changed(d,c) / changed lines of the whole task` | The share of the task's diff that fell in this context. A task's leaves sum to 1 |
 
 A file's weight is the same expression over its rolled-up record: for `symbol_fraction` the file's changed lines over the file's two lengths, for `diff_share` the sum of its leaves' shares. Excluded paths (§2.3) are outside every total.
 
 Only `symbol_fraction` reads line lengths: symbol denominators use the per-side symbol spans, remainder denominators use the file line count minus `named_symbol_covered_lines` on each side, and file denominators use the two file line counts (§2.4). These values are stored in or computed from the history index; no second extraction is needed. `presence` and `diff_share` need none of them.
 
-**How `symbol_fraction` enters, and the concern raised against it.** A two-line fix in a 200-line function changes 1% of it (4 changed lines over 400), although that function is the whole task. A one-line tweak to a three-line helper changes 33% (2 over 6). Daniel's reply was that the formula's normalisation may offset this. It does so in part, and the part can be stated exactly:
+**How `symbol_fraction` enters, and the concern raised against it.** A two-line fix in a 200-line function changes 1% of it (4 changed lines over 400), although that function is the whole task. A one-line tweak to a three-line helper changes 33% (2 over 6). The owner's reply was that the formula's normalisation may offset this. It does so in part, and the part can be stated exactly:
 
 - *What the normalisation offsets.* `t(w,c)` and `E(w,c)` are both sums of the same context's weights. Multiply every weight of one context by a constant and both scale together, so their ratio does not move. A function that is always changed by about 1% is not ranked below a helper that is always changed by about 33%: the context's usual fraction cancels.
 - *What it does not offset.* `κ` is counted in tasks. Take the example of §5.1 (a word in 40 tasks, 18 of them touching a context that 25 tasks touched). Under `presence`, `assoc = 2.7`. If the context is the 200-line function at 1% each time, then `t = 0.18` and `E = 0.0025`, and `assoc = ln(1.18 / 1.0025) ≈ 0.16`. If it is the three-line helper at 33%, then `t = 6` and `E = 0.083`, and `assoc = ln(7 / 1.083) ≈ 1.87`. The evidence is the same 18 tasks; the smoothing treats the large function as if it had almost none.
@@ -257,12 +257,12 @@ So `symbol_fraction` and `diff_share` are each built with two settings of **`smo
 
 | `smoothing_unit` | Rule | Effect |
 |---|---|---|
-| `tasks` | The formula above as written, `κ` constant | Daniel's proposal as stated. Contexts whose weights are usually small are shrunk toward zero |
+| `tasks` | The formula above as written, `κ` constant | The owner's proposal as stated. Contexts whose weights are usually small are shrunk toward zero |
 | `relative` | Each context's weights are divided by its mean weight, `x̄(c) = T(c) / n(c)` with `n(c)` the tasks touching `c`, before the sums are taken | `T(c)` becomes the plain task count again, so `κ` means the same for every context and the cancellation above is complete. A task counts for more or less than one task according to whether it changed more or less of the context than is usual for that context |
 
 Under `relative` the function and the helper of the example both score 2.7. One consequence is disclosed here and measured in §10.4: a single unusually large change can outweigh many small ones. If 24 tasks each changed 1% of a function and one changed 50%, that one task counts as 17 tasks and each of the others as a third of one. Under `presence` the two settings are identical.
 
-The symbol's line count appears only as the denominator of `symbol_fraction`. It is not used as a document length in a BM25-style normalisation; that suggestion was dropped (Daniel, 2026-11-14) and nothing here depends on it.
+The symbol's line count appears only as the denominator of `symbol_fraction`. It is not used as a document length in a BM25-style normalisation; that suggestion was dropped (the owner, 2026-11-14) and nothing here depends on it.
 
 **How `diff_share` enters.** The two-line fix that is the whole task scores 1, which answers the concern above directly, and a task spread over forty symbols gives each a fortieth, which discounts sweeps beyond what `max_label_files` does. Its weakness is the opposite case: a feature task that adds a 300-line file and edits three lines of a registration function gives the registration function 1% of its weight, and that function is the plug-in point §2.5 is after. `added_weight` (§5.5) changes this, because it removes added lines from the total. `smoothing_unit` applies to `diff_share` as it does to `symbol_fraction`.
 
@@ -302,7 +302,7 @@ Added contexts never count as truth in the evaluation (§10.2), under any α: th
 1. *Sync labels.* Read the feed from the stored cursor and import each new landed task into the history index (text, files, symbols, lineage, and the per-side symbol spans, file line counts and `named_symbol_covered_lines` of §2.4). This is incremental and append-only, apart from the one-time backfill of §2.4. It is the only expensive step, and it runs once per task.
 2. *Rebuild the generation.* Take the newest n eligible tasks from the history index, tokenise, count, and publish a new generation (§4.2). No count is ever decremented: a task that fell out of the window is simply absent from the next build.
 
-Rebuilding costs a pass over n short texts and their labels; no Git or parsing work is repeated, since the symbol spans and file counts needed to derive all three leaf and file lengths are already in the layer. `named_symbol_covered_lines` includes every named symbol from extraction, not only symbols changed by the task, so the remainder is correct even when a changed file also has unchanged named symbols. It makes the sweep over n free (any n is one more build over the same layer), and it removes the failure Daniel's increment-and-decrement scheme invites: if the tokeniser, the stopwords, the exclusions or the extractor change between runs, subtracting with the new rules what was added with the old ones leaves counts that are wrong and look fine. A generation records the versions that built it, and a query refuses a generation whose tokeniser version it does not implement.
+Rebuilding costs a pass over n short texts and their labels; no Git or parsing work is repeated, since the symbol spans and file counts needed to derive all three leaf and file lengths are already in the layer. `named_symbol_covered_lines` includes every named symbol from extraction, not only symbols changed by the task, so the remainder is correct even when a changed file also has unchanged named symbols. It makes the sweep over n free (any n is one more build over the same layer), and it removes the failure the owner's increment-and-decrement scheme invites: if the tokeniser, the stopwords, the exclusions or the extractor change between runs, subtracting with the new rules what was added with the old ones leaves counts that are wrong and look fine. A generation records the versions that built it, and a query refuses a generation whose tokeniser version it does not implement.
 
 **Routine.** The plugin ships an activity (`type: deterministic`, `action: plugin.tool_call`, calling the plugin's `maintain` tool with a `context_index_build` operation), a one-step job with `max_active_runs: 1`, and a routine targeting that job, seeded `enabled: false` like every plugin routine:
 
@@ -386,7 +386,7 @@ Not proposed for building now. An implementer-side brief channel existed and was
 |---|---|---|---|
 | 1 | Labels from the merged diff, not stored `context_files` | **Adopt** | Stored selectors are the declared footprint, widened during delivery over the candidate's changed paths ([context_widening.rs](../../../../crates/orbit-core/src/app/task/context_widening.rs)). They still contain planned selectors the work never touched (pilot precision is 82–87%), widening adds only `file:` selectors, never symbols, and the candidate's paths are not always the landed ones. Learning from them would teach the index the pilot's guesses and then grade the pilot against itself. Symbols from diff hunks, §2.4. |
 | 2 | Leave plan and execution summary out | **Adopt, and make it a rule on the query side** | A new task has neither. On the index side their words would raise `df` and `N`-relative counts for terms no query contains. The execution summary also names the changed files outright, so letting it near a query would make every evaluation look excellent and mean nothing. One swept variant indexes summary words on the *index side only* to see whether they help (§10.4); query text is never anything but title, description and criteria. Comments are out for the same reasons. Type and tags are not text, and the first version does not use them (§15). |
-| 3 | Rebuild the window each week, don't add and subtract | **Adopt, with a cached layer beneath** | §6. Per-task labels are extracted once and kept; the counts are rebuilt from them. This keeps the cost Daniel's incremental scheme was after (no repeated Git or parsing work) without counts that drift when rules change. |
+| 3 | Rebuild the window each week, don't add and subtract | **Adopt, with a cached layer beneath** | §6. Per-task labels are extracted once and kept; the counts are rebuilt from them. This keeps the cost the owner's incremental scheme was after (no repeated Git or parsing work) without counts that drift when rules change. |
 | 4 | Don't rank by raw counts; IDF-like weights, divide by context frequency, stopwords, identifier-aware tokens | **Adopt, as one formula** | §5.1's association does the rarity weighting and the hot-file discount together and shrinks single-task evidence. Stopwords are a fixed list plus a per-window share rule (§3). Identifier-aware splitting keeps parts and whole (§3). A separate IDF factor is not added because it would double-count. |
 | 5 | Id table with `kind` on the row; symbol rolls up to file; rename as one-row update; reassignable ids | **Adopt the table and roll-up; the rename and append-only clauses become moot** | §4.1, with the symbol as the unit and the file as its roll-up (§2.4). Because generations are rebuilt (recommendation 3), ids are always reassigned and never need to be append-only. A rename is not a row update either: build-time lineage merges the old path's history into the new path (§2.3), and the query-time check covers renames since the build (§7.2). |
 | 6 | Check against HEAD at query time; exclude incidental files | **Adopt** | §7.2 for the check. Exclusion happens twice: at build time so lockfiles and generated outputs never dilute postings (§2.3), and again at query time so a config change needs no rebuild. |
@@ -504,7 +504,7 @@ What replay does not measure: the pilot (replay starts after it) and collisions 
 
 ## 12. Concerns & Honest Limitations
 
-- **It may not work.** A throwaway offline measurement, [ORB-24866], now shows task wording predicting files only weakly in this repository: the best word-index variant reached recall@10 0.217, against 0.415 for paths written in the task text, and [ORB-24898] recovered only part of the candidate-pool headroom with an LLM reranker. [ORB-24901] then ran a sixth round with Haiku answering recall-first lists, and Daniel stopped it early: merge conflicts sit below about 3% of tasks, so the extra recall was not worth more model spend. None of these measurements is the plugin evaluation of §10, so gates G1 to G4 are still unread. That is why tasks 2 to 5 of §13 build only what the evaluation needs.
+- **It may not work.** A throwaway offline measurement, [ORB-24866], now shows task wording predicting files only weakly in this repository: the best word-index variant reached recall@10 0.217, against 0.415 for paths written in the task text, and [ORB-24898] recovered only part of the candidate-pool headroom with an LLM reranker. [ORB-24901] then ran a sixth round with Haiku answering recall-first lists, and the owner stopped it early: merge conflicts sit below about 3% of tasks, so the extra recall was not worth more model spend. None of these measurements is the plugin evaluation of §10, so gates G1 to G4 are still unread. That is why tasks 2 to 5 of §13 build only what the evaluation needs.
 - **Symbol evidence is thin.** In one recorded orbit-graph evaluation case, 92 of 98 changed symbols were added by the delivery and did not exist beforehand. Symbols that exist and are edited repeatedly are the minority, so symbol granularity, the posting weights and the symbol boost may all show no effect. `presence` with `b = 1` is an acceptable outcome, and §10.1 measures the added share over the whole dataset before anything is concluded from one case.
 - **Line counts are a rough measure of change.** A reformatting, a moved block or a renamed variable changes many lines and little meaning, and both line-based weights read it as a large change. A symbol the commit renamed or moved to another file is recorded as one deleted symbol and one added one (§2.4), so at `added_weight` 0 its new name starts with no history. Neither is corrected; `presence` is immune to the first and is the comparison.
 - **The options multiply what is fitted.** Two options and their parameters are chosen on eight weeks of one workspace. G4 keeps a setting only on held-out evidence and returns to the baseline otherwise.
@@ -517,13 +517,13 @@ What replay does not measure: the pilot (replay starts after it) and collisions 
 - **Staleness.** A weekly build at ws_orbit's rate is a quarter-window behind by the end of the week. The evaluation measures the cost; the remedy is cadence, not incremental counts.
 - **Replay has little power and a narrow task mix.** About 25 bug-fix tasks detect only large differences in pass rate, and bug reports name their site more often than feature requests do. The exploration counts are continuous and paired, which helps, but a null result there is weak evidence.
 - **The plugin is not installed anywhere this was checked**, and its manifest still names an Orbit tool that has since been folded into `orbit.task.show`. Bringing the plugin up to date is the first build task (§13, task 1).
-- **Doc layout.** This folder has an overview, a design and a decisions doc ([4_decisions.md](./4_decisions.md)), which holds no entry yet. The build order, Daniel's decisions and the open questions follow this section (§13 and §14). §15 holds the one deferred idea until the folder gains `3_vision.md`, which is added when the feature has more for it than that.
+- **Doc layout.** This folder has an overview, a design and a decisions doc ([4_decisions.md](./4_decisions.md)), which holds no entry yet. The build order, the owner's decisions and the open questions follow this section (§13 and §14). §15 holds the one deferred idea until the folder gains `3_vision.md`, which is added when the feature has more for it than that.
 
 ## 13. Build order
 
 This document files nothing. The orbit-graph tasks are filed in `ws_orbit-graph`, the Orbit core tasks in `ws_orbit`, each with the `context-index` tag.
 
-Tasks 1 to 5 are the dataset and the offline evaluation, built inside orbit-graph's history sync, `recommend` and `evaluate` (decided, §14). They replace the two analysis tasks of the first version of this design, need no Orbit core change, and are what Daniel named for filing: the retired-tool fix, the `word_index` variant, the baselines and gates, and the options. Everything after them waits on gate G1.
+Tasks 1 to 5 are the dataset and the offline evaluation, built inside orbit-graph's history sync, `recommend` and `evaluate` (decided, §14). They replace the two analysis tasks of the first version of this design, need no Orbit core change, and are what the owner named for filing: the retired-tool fix, the `word_index` variant, the baselines and gates, and the options. Everything after them waits on gate G1.
 
 | # | Task | Where | Depends on | Outcome |
 |---|---|---|---|---|
@@ -532,7 +532,7 @@ Tasks 1 to 5 are the dataset and the offline evaluation, built inside orbit-grap
 | 3 | `word_index` variant | orbit-graph `recommend` | 2 | The tokeniser, the generation built from a `cutoff`, the scoring of §5.1 to §5.3 at the baseline configuration, evidence, the check against HEAD and empty reasons (§7) |
 | 4 | Baselines, protocol and gates | orbit-graph `evaluate` | 3 | The rolling-origin protocol, the five baselines and two combinations, the n × b and secondary sweeps, and the verdicts of G1 to G3; measured generation size and build time |
 | 5 | Options | orbit-graph `recommend`, `evaluate` | 3, 4 | `posting_weight` with `smoothing_unit`, and `added_weight`, as options of `word_index`; the option grid and the G4 verdict; G1 to G3 re-read on the configuration G4 keeps |
-| — | **Decision point for Daniel** | — | 4, 5 | Stop, continue with the word index in the configuration G4 kept, or continue with what beat it |
+| — | **Decision point for the owner** | — | 4, 5 | Stop, continue with the word index in the configuration G4 kept, or continue with what beat it |
 | 6 | Landed-delivery feed | Orbit core | G1 | A read-only cursor-paginated feed of landed tasks (§1.2, seam 1) |
 | 7 | Sync labels from the feed | orbit-graph | 6 | The history index fills from the feed with no per-task calls |
 | 8 | Published generation | orbit-graph | 3, G1 | `maintain` builds and atomically publishes a generation in the kept configuration; `recommend` reads it when no `cutoff` is given; `status` reports generation, window, options and lag |
@@ -551,14 +551,14 @@ No task in this table stores, indexes, weights or reports by tags or task type. 
 
 ## 14. Decisions and open questions
 
-### 14.1 Decided by Daniel (2026-11-14)
+### 14.1 Decided by the owner (2026-11-14)
 
 - **Home.** The index is built in the orbit-graph plugin, not a new plugin. This was open question 1 of the first version (§1.1).
 - **Where the build is filed.** Build tasks go to `ws_orbit-graph` under the `context-index` tag: the retired-tool fix, the `word_index` variant, the baselines and gates, and the options (§13, tasks 1 to 5).
 - **No throwaway analysis.** The dataset and the offline evaluation are built inside orbit-graph's `recommend` and `evaluate` (§10, §13).
 - **Symbol granularity.** Labels come from the actual diff at full symbol granularity, with the share of each symbol changed available as a scoring weight (§2.4, §5.4). Using the symbol's line count as a BM25 document length was considered and dropped.
 - **The options are settled by measurement.** Posting weight and added versus modified are each built as an option of `word_index`, and the offline evaluation chooses (§10.4, G4).
-- **No tags and no task type in the first version.** "I would say just forget about using tags or types for v1. we will see how a simple version turns out first". The first version is words only, with the options above. Tags and type are not index keys, not stored fields, not per-type weights and not per-type results. This withdraws the type-and-tag option the revision of [ORB-24851] specified; the idea, Daniel's objections to the type as a key and what a revisit waits on are in §15.
+- **No tags and no task type in the first version.** A simple version comes first, to see how it turns out. The first version is words only, with the options above. Tags and type are not index keys, not stored fields, not per-type weights and not per-type results. This withdraws the type-and-tag option the revision of [ORB-24851] specified; the idea, the owner's objections to the type as a key and what a revisit waits on are in §15.
 
 ### 14.2 Open
 
@@ -577,13 +577,9 @@ No task in this table stores, indexes, weights or reports by tags or task type. 
 
 ### 15.1 The decision
 
-The revision of [ORB-24851] made a task's type (`feature`, `bug`, `refactor`, `chore`) and its tags *keys* of the index, through a third option, `tag_mode`. Daniel first objected to the type as a key (2026-11-14):
+The revision of [ORB-24851] made a task's type (`feature`, `bug`, `refactor`, `chore`) and its tags *keys* of the index, through a third option, `tag_mode`. The owner first objected to the type as a key (2026-11-14), doubting that it was a good idea: the words specific to a new feature would all sit under `feature`, later bugs and refactors on that feature would be in other places, and selection bias would let, for example, bug-prone files overwhelm a feature's own strengths.
 
-> on using task "type" (feature, bug, refactor or chore) - not sure if this is a good idea. let's say that we implement new feature x, a "feature" type. All the key words specific to this feature now sits in "feature", and any bugs, refactor on this feature will be in disparate places. Plus, selection bias as well, e.g. bug prone files could overwhelm any feature-specific strengths.
-
-He then set both aside:
-
-> I would say just forget about using tags or types for v1. we will see how a simple version turns out first
+The owner then set both tags and types aside for v1, to see first how a simple version turns out.
 
 What that removes from the first version:
 
@@ -594,7 +590,7 @@ What that removes from the first version:
 | Per-type weights | An `added_weight` per task type where the types disagreed | One `added_weight` per generation, the same for every query (§5.5) |
 | Per-type results | Every metric and the G4 verdict reported for each task type | Results and verdicts over all test tasks only (§10.3, §10.5) |
 
-### 15.2 Daniel's two objections to the type as a key
+### 15.2 The owner's two objections to the type as a key
 
 1. **It scatters one feature's vocabulary.** Feature x is built by a `feature` task, so the words specific to x are filed under `feature`. The bugs and refactors that later touch x are filed under `bug` and `refactor`. A key helps when it holds one subject's history together; the type cuts across subjects, so the history of x ends up in several places and a later task about x finds only the part filed under its own type.
 2. **It pulls every answer towards bug-prone files.** This is a selection bias. What a type's tasks have in common is the kind of work, not the subject, so a type key learns which files that kind of task touches. For `bug` those are the files that break most often, and that pull is the same for every query of the type. It can outweigh what the query's words say about the feature the task is actually about.
@@ -603,7 +599,7 @@ The per-type `added_weight` and the per-type results read the same field. They w
 
 ### 15.3 The candidate to revisit: area tags
 
-Daniel's original proposal was not the type. His concern was that an index over words alone will be noisy for new features, and his proposal was tags that name the area a task belongs to, such as `feature_x`, in a "double index" of the form `"tag_1": {"word_1": [ … ]}`.
+The owner's original proposal was not the type. His concern was that an index over words alone will be noisy for new features, and his proposal was tags that name the area a task belongs to, such as `feature_x`, in a "double index" of the form `"tag_1": {"word_1": [ … ]}`.
 
 An area tag follows its area across task types: the task that builds feature x, the bugs filed against it and the refactors of it all carry `feature_x`. Neither objection of §15.2 applies to it. The area's vocabulary stays in one place, and the tag says what a task is about, not what kind of work it is, so it carries no pull towards files that break often. **Area tags are the candidate to revisit. The type as a key is not.**
 
@@ -623,7 +619,7 @@ score(c) = Σ over query words w of assoc(w,c)  +  tag_weight · Σ over query k
 
 A key can add its own evidence this way, but it cannot change what a word points at, so word postings from every other area still score in full.
 
-**Form 2, `nested`: a per-key index blended with the global one.** This is Daniel's double index. For each key `g`, the counts of §5.1 are kept a second time over only the window tasks that carry `g`: `N_g`, `df_g(w)`, `T_g(c)`, `t_g(w,c)`. A cell is not read on its own; it adjusts the global answer by as much as the cell has evidence:
+**Form 2, `nested`: a per-key index blended with the global one.** This is the owner's double index. For each key `g`, the counts of §5.1 are kept a second time over only the window tasks that carry `g`: `N_g`, `df_g(w)`, `T_g(c)`, `t_g(w,c)`. A cell is not read on its own; it adjusts the global answer by as much as the cell has evidence:
 
 ```
 E_g(w,c)     = df_g(w) · T_g(c) / N_g
@@ -643,7 +639,7 @@ A key has a cell only if at least `min_key_tasks` window tasks carry it. A query
 
 ### 15.5 What a revisit waits on
 
-The first version's evaluation (§10). Daniel's instruction is to see how the simple version turns out first, so no tag or type work is designed further, filed or built before the words-only index has been measured against its baselines and gates G1 to G4 have been read. If the first version is good enough, nothing here is needed. If it is not, and the weakness is the noise on new-feature tasks that §15.3 describes, area tags are the first thing to try, as a new design revision with its own evaluation and not as a setting switched on.
+The first version's evaluation (§10). The owner's instruction is to see how the simple version turns out first, so no tag or type work is designed further, filed or built before the words-only index has been measured against its baselines and gates G1 to G4 have been read. If the first version is good enough, nothing here is needed. If it is not, and the weakness is the noise on new-feature tasks that §15.3 describes, area tags are the first thing to try, as a new design revision with its own evaluation and not as a setting switched on.
 
 ## Task References
 
@@ -654,7 +650,7 @@ The first version's evaluation (§10). Daniel's instruction is to see how the si
 - [ORB-24867] — corrected the remainder length to derive from `named_symbol_covered_lines` in the extended history index (§1.1, §2.4, §5.4, §6, §13)
 - [ORB-24866] — measured the word index offline in throwaway scripts, finding it weak against paths written in the task text (§12)
 - [ORB-24898] — trialled an LLM reranker over the [ORB-24866] candidate pool (§12)
-- [ORB-24901] — ran a sixth measurement round with Haiku recall-first lists, which Daniel stopped early (§12)
+- [ORB-24901] — ran a sixth measurement round with Haiku recall-first lists, which the owner stopped early (§12)
 - [ORB-24948] — added the root `.gitignore` entry for the `.orbit-graph/` index directory (§4.2)
 - [ORB-24839] — designed the eval-harness plugin and its replay job, which §11 uses and extends with selector conditions
 

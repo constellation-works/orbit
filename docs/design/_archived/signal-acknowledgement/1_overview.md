@@ -34,7 +34,7 @@ a stable `check_name`; drain and ship warnings are named fields of `SubmissionNo
 
 ### The gap
 
-Agents keep raising the same expected signal, and Daniel answers it again each time. On
+Agents keep raising the same expected signal, and the owner answers it again each time. On
 2026-11-23 he named two: dk-server-1 being down and the Claude API key warning in drains. Each
 has a dedicated switch now. The rest do not. A drain warning, a doctor warning or an attention
 item that is known and accepted looks exactly like a new one. No surface says "the operator

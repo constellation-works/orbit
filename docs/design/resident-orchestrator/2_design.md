@@ -39,7 +39,7 @@ of [ORB-21229]. Slices 1–9 ([ORB-21242] to [ORB-21250]) have landed, slice 3 (
 
 | Role | What it is | Holds a loop? | Holds state? | Writes |
 |---|---|---|---|---|
-| Human | Daniel, the operator | — | — | Authority grants, decisions, approvals |
+| Human | The owner, the operator | — | — | Authority grants, decisions, approvals |
 | Manager | An interactive session of any registered crew; the human's only conversational surface | No | No: everything it knows it reads from Orbit | Mandates, relays, control actions, notices |
 | Resident | One per mandate; Orbit cycles, no process between them | No (the OS clock fires it) | Only in Orbit: mandate, checkpoints, task state | Checkpoints, dispatches and promotions within authority, escalations |
 | Leaf executor | The existing drain and leaf pipeline | — | — | Unchanged |
@@ -672,7 +672,7 @@ reads, decisions, notices and search, and `--role resident` adds task writes and
 bounded cycle. Both also serve the `resident` toolset, which [ORB-21242] introduced with
 `orbit.resident.grant`, `show` and `list`; [ORB-21245] added relay and control for the manager, and
 later slices the resident's own checkpoints for the cycle. Without a role a server serves
-the core profile (`core` plus `tasks-read`, `tasks-write`, and `search`); `--toolset` adds to it. Daniel (2026-11-02): "mcp surfaces are getting too large lately."
+the core profile (`core` plus `tasks-read`, `tasks-write`, and `search`); `--toolset` adds to it. The owner (2026-11-02): MCP surfaces had been getting too large.
 
 ## 7. Notices
 
@@ -915,7 +915,7 @@ The manager's own session is not orchestration: it holds no loop. Closing it los
 
 ## 11. The manager digest and probes
 
-Daniel (2026-11-02) worried that once orchestrator sessions are abstracted away, the pain a human
+The owner (2026-11-02) worried that once orchestrator sessions are abstracted away, the pain a human
 felt across sessions would no longer reach anyone. A first answer was an evolution loop: cost events
 in every checkpoint, an evolution ledger and a weekly pass that filed proposals. That loop was
 removed ([ORB-22844], then [ORB-33314]): the ledger tables, the orbit evolution command, its tools,

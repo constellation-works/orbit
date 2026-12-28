@@ -166,7 +166,7 @@ the cap is a separate schema decision.
    attribution-rule change also starts a new calibrated ranking season under
    design §4.2. Revision 2 does not bump `DEFINITION_VERSION` in `season.rs`:
    the recovery measure is uncomputed and no measure, weight or charge mapping
-   changes. Daniel decides that before the measure is restored. Decisions carry
+   changes. The owner decides that before the measure is restored. Decisions carry
    no season label today, so the audit's `season-0`, which every decision
    receives by default, is not the calibrated season 0 in `rank-seasons.json`.
 3. **Separate diagnosis from confirmation.** The five disagreements are useful
@@ -200,7 +200,7 @@ the cap is a separate schema decision.
    fresh judged decisions and a cumulative disagreement rate no greater than
    20% under the adopted common rubric. Unknown-vs-known stays a disagreement;
    a short sample is reported but cannot confirm eligibility. This is a minimum
-   confirmation rule, not a confidence guarantee. Daniel must explicitly adopt
+   confirmation rule, not a confidence guarantee. The owner must explicitly adopt
    any restored measure and its applicable cohort/season after reviewing the
    rubric repair and confirmation evidence. If confirmation fails or is short,
    keep it suspended and continue sampling without resetting counts. A new

@@ -103,7 +103,7 @@ The next keeper drain starts from the configured value, or from the job default 
 The flags are authority: `approve_proposed` lets the drain approve work, and `enabled` lets the
 keeper start drains with nobody present.
 
-- Setting `enabled` and `approve_proposed` is Daniel's, as creating a routine is. The
+- Setting `enabled` and `approve_proposed` is the owner's, as creating a routine is. The
   [configuration reference](../../config/22-workflow-concurrency.md#let-the-clock-start-drains) has no operator-only class of config key, so this is a rule, not something code enforces.
 - No session sets `enabled = true` on a live host, for a test or for any other reason. QA runs
   under a disposable home.
