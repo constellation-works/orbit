@@ -489,14 +489,18 @@ BCHfmiJz+zMwgBzvMH4=\n\
         );
 
         // 2) run_gh_request: successful 401 refresh leaves only remaining budget for retry.
-        //    The fixed clock advances 120 ms after identity, so the retry is
-        //    handed 880 ms of the 1,000 ms budget; the observer records the
-        //    exact `timeout_ms` values passed to `run_process`, so a reset to
-        //    the original 1,000 ms budget (or any overlong value) fails
-        //    deterministically. The stale and retry scripts also sleep 400 ms
-        //    and 300 ms before recording their tokens, leaving 600 ms and
-        //    580 ms of start-up margin before their 1,000 ms and 880 ms real
-        //    timeouts.
+        //    The fixed clock advances exactly 120 ms after identity, so the
+        //    initial child is handed the full 1,000 ms budget and the retry
+        //    exactly 880 ms; the observer records the exact `timeout_ms`
+        //    values passed to `run_process`, so a reset to the original
+        //    1,000 ms budget (or any overlong value) fails deterministically.
+        //    Those handed values are also the children's real timeouts: the
+        //    stale and retry scripts sleep 400 ms and 300 ms before recording
+        //    their tokens, leaving 600 ms and 580 ms of start-up margin.
+        //    Case 3's successful refresh differs: it uses the real clock
+        //    across a 200 ms identity delay, so `guarded_log_read` clamps
+        //    its retry to only the remaining time (asserted `<= 850 ms`),
+        //    not an exact remaining value like this case's 880 ms.
         let fixture = TempDir::new().unwrap();
         let calls = fixture.path().join("calls");
         write_script_gh(
