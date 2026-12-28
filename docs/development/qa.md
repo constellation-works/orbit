@@ -15,6 +15,7 @@ Run every manual check, `web serve` capture, and state-mutating test in a dispos
 - [Run manual QA from a managed lane](#run-manual-qa-from-a-managed-lane)
 - [Script dashboard screenshots safely](#script-dashboard-screenshots-safely)
 - [Write safe mutable fixtures in tests](#write-safe-mutable-fixtures-in-tests)
+- [Run the runtime test suite on Linux, not on a Mac](#run-the-runtime-test-suite-on-linux-not-on-a-mac)
 
 <a id="manual-qa-from-a-managed-lane"></a>
 
@@ -550,3 +551,13 @@ Capture all submitted IDs before asserting, including control-workspace runs, an
 `cargo test -p orbit-cli --test tool plugin_secrets::secret_sinks::seeded_secrets_stay_out` (matching `seeded_secrets_stay_out_of_persistence_logs_and_children` in [`secret_sinks.rs`](../../crates/orbit-cli/tests/support/secret_sinks.rs)) seeds fake provider, SCM, cloud, and database credentials before redactor initialization.
 
 It drives task writes and provider output through the CLI under `sandbox: off`, then checks each sink for leaks: task bundles, audit rows and blobs, run logs, attached diagnostics, dashboard log views, and the provider environment. Raw task attachments keep their byte-preserving contract.
+
+## Run the runtime test suite on Linux, not on a Mac
+
+Don't run Orbit's runtime test suite (`crates/orbit-core/tests/runtime`, `cargo test --test runtime`) on a Mac, neither whole nor in large parts. Its many short-lived temporary workspaces overload macOS's file-event service, `fseventsd`, which can use up the machine's memory.
+
+Let hosted CI run the suite, or run it on a Linux host. On a Mac, run a single test by its full name:
+
+```bash
+cargo test -p orbit-cli -p orbit-core --test runtime -- --exact <module>::<test>
+```
