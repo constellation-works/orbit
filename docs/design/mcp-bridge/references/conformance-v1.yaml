@@ -1,7 +1,7 @@
 schema_version: 2
 contract: orbit-mcp-v1
-last_updated: 2026-11-05
-last_validated: 2026-11-05
+last_updated: 2026-12-28
+last_validated: 2026-12-28
 
 source_of_truth:
   exposed_tool_list:
@@ -23,11 +23,11 @@ transport:
   local: stdio
   remote:
     mechanism: direct ssh stdio
-    argv_shape: "ssh -T -- <ssh-host> orbit mcp serve --remote-caller-machine-id <audit-label>"
+    argv_shape: "ssh -T -- <ssh-host> orbit mcp serve [--operator] --remote-caller-machine-id <audit-label> --remote-surface [--role <ROLE>] [--toolset <TOOLSETS>]"
     implementation: crates/orbit-mcp/src/remote/proxy.rs
   socket:
     mechanism: tcp listener, one independent session per accepted connection
-    argv_shape: "orbit mcp listen [ADDR] [--allow-non-loopback]"
+    argv_shape: "orbit mcp listen [ADDR] [--allow-non-loopback] [--role <ROLE>] [--toolset <TOOLSETS>]"
     implementation: crates/orbit-mcp/src/listener.rs
     default_bind: loopback; a non-loopback bind is refused unless requested explicitly
     policy: peer-uid admission (only a peer with the server uid is admitted, with differing, missing, ambiguous, or unreadable peer uids refused before any read [ORB-23052]) serving agent authority unchanged; no placement, owner-routing, or checkout layer
@@ -63,6 +63,9 @@ tool_definitions:
   metadata:
     - schema
     - scope
+    - rules
+    - input_schema
+    - annotations
   scopes:
     global:
       - orbit.workspace.list
@@ -104,8 +107,8 @@ validation:
   protocol_roundtrip: crates/orbit-mcp/tests/boundary/mcp_wire_roundtrip.rs
   production_roundtrip: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
   remote_proxy: crates/orbit-mcp/src/remote/tests/proxy.rs
-  listener_bind_policy: crates/orbit-mcp/src/tests/listener.rs
+  listener_bind_policy: crates/orbit-mcp/tests/boundary/listener.rs
   listener_roundtrip: crates/orbit-mcp/tests/boundary/mcp_wire_roundtrip.rs
-  server_identity: crates/orbit-mcp/src/remote/tests/identity.rs
+  server_identity: crates/orbit-mcp/tests/boundary/identity.rs
   discovery: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
   unknown_call_audit: crates/orbit-cli/tests/mcp/mcp_roundtrip.rs
