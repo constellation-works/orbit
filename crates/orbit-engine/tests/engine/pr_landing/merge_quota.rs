@@ -123,11 +123,31 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                             &job,
                             json!({"task_ids":[TASK_ID],"claimed":claimed}),
                             RUN_ID,
-                            writer,
+                            writer.clone(),
                             &host,
                             None,
                         )
                     });
+                let events = writer.events_snapshot().expect("persisted audit events");
+                let pr_open_finished: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match &event.kind {
+                        orbit_types::workflow::activity_job::V2AuditEventKind::StepFinished {
+                            step_id,
+                            outcome,
+                            error_code,
+                            error_message,
+                            ..
+                        } if step_id == "pr_open" => Some((
+                            outcome.as_str(),
+                            error_code.as_deref(),
+                            error_message.as_deref(),
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(pr_open_finished.len(), 1, "{pr_open_finished:?}");
+                let (step_outcome, step_error_code, step_error_message) = pr_open_finished[0];
                 assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
                 let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
                 let comments = host.comments(TASK_ID);
@@ -156,7 +176,22 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                                 .unwrap()
                                 .to_rfc3339();
                         assert!(message.contains(&reset), "{message}");
-                        assert!(message.contains(RUN_ID), "{message}");
+                        assert!(
+                            message.contains(&format!("orbit job resume {RUN_ID}")),
+                            "{message}"
+                        );
+                        assert_eq!(step_outcome, "held");
+                        assert_eq!(
+                            step_error_code,
+                            Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
+                        );
+                        let step_message = step_error_message.expect("held StepFinished message");
+                        assert_eq!(step_message, message);
+                        assert!(step_message.contains(&reset), "{step_message}");
+                        assert!(
+                            step_message.contains(&format!("orbit job resume {RUN_ID}")),
+                            "{step_message}"
+                        );
                         assert!(!ran("applied_final_recovery"));
                         assert!(!ran("test_final_decision"));
                         assert!(!ran("test_failure"));
@@ -170,14 +205,19 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         }
                     }
                     PrList::Claimed => {
-                        let Err(DispatchError::PrOpenGraphqlQuota {
-                            reset_epoch_seconds,
-                            ..
-                        }) = &result
+                        let Err(
+                            error @ DispatchError::PrOpenGraphqlQuota {
+                                reset_epoch_seconds,
+                                ..
+                            },
+                        ) = &result
                         else {
                             panic!("expected typed quota refusal: {result:?}");
                         };
                         assert_eq!(*reset_epoch_seconds, reset);
+                        assert_eq!(step_outcome, "error");
+                        assert_eq!(step_error_code, Some("pipeline_step_failed"));
+                        assert_eq!(step_error_message, Some(error.to_string().as_str()));
                         assert_eq!(
                             host.scripted_input("applied_final_recovery")["decision"],
                             "escalate",

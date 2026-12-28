@@ -78,6 +78,7 @@ pub(super) fn run_admitted_step(
         });
 
     ctx.audit.pop_parent_lossy();
+    let result = result.map_err(|error| execute::pr_open_quota_hold(ctx, error));
     let (outcome_str, error_message) = match &result {
         Ok(StepOutcome { success: true, .. }) => ("success", None),
         Ok(StepOutcome { message, .. }) => ("failed", message.clone()),

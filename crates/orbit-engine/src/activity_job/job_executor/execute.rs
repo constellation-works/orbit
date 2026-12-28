@@ -275,7 +275,6 @@ pub fn execute_job_with_resume(
             }
             Err(error) => {
                 let error = completion_quota_refusal(&ctx, step, error);
-                let error = pr_open_quota_hold(&ctx, error);
                 let failure_code = error.step_failure_code();
                 // The typed code rides on the job outcome: an `Err` would
                 // collapse at the `OrbitError` boundary and persist no code.
@@ -518,7 +517,7 @@ fn completion_quota_refusal(
 /// Hold an owner-local run whose `pr_open` pull request lookup the local
 /// GraphQL quota guard refused: the candidate was not judged and the reset is
 /// known. A claimed leaf keeps the failure, which its owner settles.
-fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
+pub(super) fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
     match error {
         DispatchError::PrOpenGraphqlQuota {
             reset_epoch_seconds,
