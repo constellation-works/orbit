@@ -99,8 +99,11 @@ the names came from `fields` or from the `field` alias:
   `{"items": [...]}` for an array; that envelope is the transport's, not
   the projection's.
 - A single derived `terminal` selection remains keyed as
-  `{"terminal": ...}` under both forms. It is read-only and reports
-  whether the task refuses implementer writes.
+  `{"terminal": ...}` under both forms on `orbit.task.show`. It is
+  read-only and reports whether the task refuses implementer writes. On a
+  write (`orbit.task.add`, `orbit.task.update` or `orbit.task.reject`), the
+  `field` alias instead answers bare, like any other single field:
+  `field: "terminal"` returns `false`, not `{"terminal": false}`.
 
 The tool-input `field` alias and the runner's `--fields` flag are separate
 selections, and combining them needs care. The alias projects inside the
@@ -146,9 +149,13 @@ task was read locally or from another host.
 Ordinary write responses (`orbit.task.add`, `orbit.task.update` without
 `request_id`, and `orbit.task.reject`) without a projection omit the
 append-heavy `comments` and `history`; request those fields explicitly when
-needed. Ordinary write projections use the task-record field catalogue and the
+needed.
+
+Ordinary write projections use the task-record field catalogue and the
 same shapes above: a `fields` array keys even one field by name, and the `field`
-alias returns its bare value.
+alias returns its bare value — including `terminal`, which stays keyed only on
+`orbit.task.show` (see above) and answers bare on `orbit.task.add`,
+`orbit.task.update` and `orbit.task.reject`.
 
 To get a projected ordinary write result in one invocation, run the write
 through `orbit tool run` and put the projection in its input. The write returns
