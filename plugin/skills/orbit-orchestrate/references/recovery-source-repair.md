@@ -163,4 +163,7 @@ stopped, the operator either:
   `orbit task settle-merged <task-id>` (settlement does not check the merged head
   against the held run's validation); or
 - runs `orbit task requeue <task-id> --discard-candidate --reason '<why>'`, which
-  closes the PR and implements fresh.
+  accepts this `in-progress` task, returns it to `backlog`, and attempts to close
+  the undelivered Orbit pull request. The next run implements fresh, without the
+  pushed repair. If the reply says `discard_closure: incomplete`, close the pull
+  request yourself.
