@@ -648,7 +648,9 @@ pub(crate) fn declined_quota_record_holds_the_run_without_a_record() {
             panic!("{guard}: {result:?}");
         };
         let reset = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0).unwrap();
-        assert!(message.contains(&reset.to_rfc3339()), "{guard}: {message}");
+        // GitHub's own refusal names the reset, in UTC with a `Z`.
+        let reset = reset.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert!(message.contains(&reset), "{guard}: {message}");
         let record = f
             .runtime
             .stored()
