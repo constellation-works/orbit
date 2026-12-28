@@ -87,6 +87,12 @@ pub(super) trait GuardedModes: OperationVerb {
         None
     }
 
+    /// The noun's command that makes this call, for a verb whose spec has no
+    /// CLI path because its input decides between commands.
+    fn cli_command(self, _input: &Value) -> Option<&'static str> {
+        None
+    }
+
     /// JSON Schema the flat parameter list cannot express, such as a guarded
     /// mode's conditionals, applied to the derived input schema. Only MCP
     /// reads it.
@@ -180,9 +186,13 @@ where
         self.0.verb.preview(input)
     }
 
-    fn cli_spelling(&self) -> Option<String> {
-        (!self.0.cli_path.is_empty())
-            .then(|| format!("orbit {} {}", V::noun().cli_name, self.0.cli_path.join(" ")))
+    fn cli_spelling(&self, input: &Value) -> Option<String> {
+        let command = if self.0.cli_path.is_empty() {
+            self.0.verb.cli_command(input)?.to_string()
+        } else {
+            self.0.cli_path.join(" ")
+        };
+        Some(format!("orbit {} {command}", V::noun().cli_name))
     }
 
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {

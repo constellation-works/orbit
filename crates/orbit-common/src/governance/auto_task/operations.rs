@@ -586,7 +586,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
 
 const TOGGLE: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::Toggle,
-    // `orbit auto-task enable` and `disable` fill in `state` in `orbit-cli`.
+    // Two commands make this call; see `toggle_command`.
     cli_path: &[],
     tool_name: "orbit.auto_task.toggle",
     tool_description: "Enable or disable an auto-task definition (the kill-switch; not a delete).",
@@ -842,6 +842,16 @@ operation_registry! {
         Recover => RECOVER,
         /// Reset a delivery consumer.
         Reset => RESET,
+    }
+}
+
+/// The `orbit auto-task` command that makes the toggle call `input`, named by
+/// its `state`. `None` when `state` is missing or neither `on` nor `off`.
+pub fn toggle_command(input: &serde_json::Value) -> Option<&'static str> {
+    match input.get("state")?.as_str()? {
+        "on" => Some("enable"),
+        "off" => Some("disable"),
+        _ => None,
     }
 }
 

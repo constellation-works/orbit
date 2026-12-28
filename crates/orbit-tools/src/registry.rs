@@ -112,10 +112,10 @@ impl ToolRegistry {
         self.tools.get(name)?.tool.preview(input)
     }
 
-    /// The command line that reaches the tool or family operation `name`,
-    /// without its arguments. `None` for a tool with no command.
-    pub fn cli_spelling(&self, name: &str) -> Option<String> {
-        self.tools.get(name)?.tool.cli_spelling()
+    /// The command line that makes the call of `name` with `input`, without
+    /// its arguments. `None` for a tool or an input with no command.
+    pub fn cli_spelling(&self, name: &str, input: &Value) -> Option<String> {
+        self.tools.get(name)?.tool.cli_spelling(input)
     }
 
     /// The behavior hints of the tool or family operation `name`, as MCP

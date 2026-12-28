@@ -839,6 +839,21 @@ fn folded_tools_are_gone_and_their_siblings_take_the_inputs() {
     ] {
         assert!(!advertised.contains(cli_only), "{cli_only} is CLI-only");
     }
+    // Two commands share the toggle tool; the call's `state` picks one.
+    for (state, command) in [
+        (json!({"state": "on"}), Some("orbit auto-task enable")),
+        (json!({"state": "off"}), Some("orbit auto-task disable")),
+        (json!({"state": "maybe"}), None),
+        (json!({}), None),
+    ] {
+        assert_eq!(
+            registry
+                .cli_spelling("orbit.auto_task.toggle", &state)
+                .as_deref(),
+            command,
+            "{state}"
+        );
+    }
 
     let params = |tool: &str| {
         registry

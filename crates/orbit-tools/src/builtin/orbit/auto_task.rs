@@ -8,7 +8,7 @@
 //! dispatching to the auto-task mint action.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::auto_task::AutoTaskVerb;
+use orbit_common::governance::auto_task::{AutoTaskVerb, toggle_command};
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_string};
 use serde_json::{Value, json};
@@ -17,6 +17,10 @@ use super::operation::{GuardedModes, operation_tool_schema};
 use crate::{OrbitBuiltinAction, ToolContext};
 
 impl GuardedModes for AutoTaskVerb {
+    fn cli_command(self, input: &Value) -> Option<&'static str> {
+        (self == AutoTaskVerb::Toggle).then(|| toggle_command(input))?
+    }
+
     fn guarded_mode(
         self,
         ctx: &ToolContext,

@@ -725,7 +725,7 @@ pub(crate) fn call_card(
     let preview = registry.preview(&operation, &call);
     json!({
         "tool": tool,
-        "command": registry.cli_spelling(&operation),
+        "command": registry.cli_spelling(&operation, &call),
         "input": input,
         "registry": {
             "writes": registry.execution_kind(&operation) != Some(ToolExecutionKind::ReadOnly),
