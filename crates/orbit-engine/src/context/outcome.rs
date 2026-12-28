@@ -36,8 +36,13 @@ fn workflow_run_outcome(
     error_code: Option<&str>,
     error_message: Option<&str>,
 ) -> (String, RunFailureBlock) {
-    let trimmed_error_code = error_code.map(str::trim).filter(|value| !value.is_empty());
-    let note_error_code = trimmed_error_code.unwrap_or("-");
+    // The typed block is persisted as built, so its text is redacted here.
+    let job_id = orbit_common::security::redaction::redact_all(job_id);
+    let error_code = error_code
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(orbit_common::security::redaction::redact_all);
+    let note_error_code = error_code.as_deref().unwrap_or("-");
     let error_message = error_message
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -50,10 +55,8 @@ fn workflow_run_outcome(
         "workflow run {outcome}: job={job_id}, run_id={run_id}, error_code={note_error_code}, error={elided_error}"
     );
     let failure = RunFailureBlock {
-        job_id: job_id.to_string(),
-        error_code: trimmed_error_code
-            .filter(|value| *value != "-")
-            .map(str::to_string),
+        job_id,
+        error_code: error_code.filter(|value| value != "-"),
         missing_launcher,
     };
     (note, failure)
