@@ -60,13 +60,13 @@ impl TaskRegistryStore {
     }
 
     /// The relation edges `envelopes` name whose target is a task id under a
-    /// locally known prefix that no registered bundle resolves — exactly the
-    /// edges `validate_replacement_relations` rejects when an index rebuild
-    /// publishes these envelopes (ORB-10305).
+    /// locally known prefix that no registered bundle resolves (ORB-10305).
+    /// Task writes, import and restore refuse such an edge; an index rebuild
+    /// indexes one that is already on disk as written.
     ///
     /// The envelopes are the authority, not the generated relation rows: an
-    /// edge whose row is missing or stale still blocks the rebuild, so it is
-    /// reported with `indexed: false` rather than hidden. Friction/ADR
+    /// edge whose row is missing or stale is reported with `indexed: false`
+    /// rather than hidden. Friction/ADR
     /// targets and foreign-prefix task references stay allowed to dangle and
     /// are never reported.
     pub fn unresolved_relation_targets(
@@ -107,15 +107,15 @@ impl TaskRegistryStore {
     /// Reject a known-prefix relation target that neither the registry nor
     /// `accepted_ids` resolves.
     ///
-    /// Import calls this after conflict selection and id remapping, before it
-    /// registers a workspace or writes a bundle. `accepted_ids` are the final
-    /// ids that will land, so a target in that set resolves even though it is
-    /// not registered yet. A prefix of one of those ids counts as known: once
-    /// the binding exists, the index rebuild treats a missing target under
-    /// that prefix as dangling. A prefix this registry has never issued and
-    /// that this import will not register stays foreign and may dangle. The
-    /// error matches the diagnostic an index rebuild raises for the same edge.
-    pub(crate) fn reject_unresolved_import_relations(
+    /// Import calls this after conflict selection and id remapping, and
+    /// publication restore after collision checks, each before it registers or
+    /// writes anything: the index rebuild that follows accepts a missing
+    /// target. `accepted_ids` are the final ids that will land, so a target in
+    /// that set resolves even though it is not registered yet. A prefix of one
+    /// of those ids counts as known, because it is once the binding exists. A
+    /// prefix this registry has never issued and that the operation will not
+    /// register stays foreign and may dangle.
+    pub(crate) fn reject_unresolved_landing_relations(
         &self,
         partition_id: &str,
         envelopes: &[TaskEnvelopeV2],
@@ -215,9 +215,13 @@ fn task_relation_edges(envelope: &TaskEnvelopeV2) -> Vec<TaskRelationEdge> {
         .collect()
 }
 
-/// Validate a replacement set as a unit: its members' currently indexed edges
-/// are ignored in favour of the edges it is about to write, so the set's own
-/// cross-references resolve regardless of the order rows land in.
+/// Refuse a replacement set that would close a relation cycle, checking it as a
+/// unit: its members' currently indexed edges are ignored in favour of the edges
+/// it is about to write, whatever order the rows land in.
+///
+/// A target that is not registered is accepted and indexed as written. Refusing
+/// it here would leave the whole workspace without an index; writes, import and
+/// restore refuse it before it reaches a bundle.
 pub(super) fn validate_replacement_relations(
     conn: &Connection,
     partition_id: &str,
@@ -242,8 +246,6 @@ pub(super) fn validate_replacement_relations(
         .map(|envelope| envelope.id.clone())
         .collect::<BTreeSet<_>>();
 
-    validate_replacement_relation_targets(conn, envelopes)?;
-
     let seeds = cycle_walk_seeds(&[], &replacement_edges);
     let mut validation_edges = reachable_cycle_family_edges(conn, &seeds)?
         .into_iter()
@@ -260,24 +262,7 @@ pub(super) fn validate_replacement_relations(
     Ok(())
 }
 
-fn validate_replacement_relation_targets(
-    conn: &Connection,
-    envelopes: &[TaskEnvelopeV2],
-) -> Result<(), OrbitError> {
-    let Some(edge) = unresolved_relation_edges(conn, envelopes)?
-        .into_iter()
-        .next()
-    else {
-        return Ok(());
-    };
-    Err(unknown_relation_target(
-        Some(edge.source.as_str()),
-        edge.relation_type,
-        edge.target.as_str(),
-    ))
-}
-
-/// Every edge in `envelopes` whose target a rebuild cannot resolve, in
+/// Every edge in `envelopes` whose task target is not registered, in
 /// envelope and relation order. One primary-key query resolves every
 /// target; the materialized prefix set is read only when that query left
 /// some unresolved. A self-reference is the source's own row, and a target

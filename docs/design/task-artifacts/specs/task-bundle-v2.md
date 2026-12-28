@@ -499,12 +499,13 @@ filesystem probes under the write lock. Completed task creation and update
 publish the generated row before returning, including history-only updates.
 A refused writable repair is recorded per process,
 registry and workspace against the envelope stamps of every registered task
-and the targets it found unresolved (ORB-14181). While that evidence holds,
-reads serve from the scan without retrying the rebuild, and at most one read
-attempts a repair at a time; a supported write, a created or deleted task, a
-restored target, or a retry interval re-admits one attempt. The relation
-validator stays strict, and the warning names each canonical edge that blocks
-publication. An update racing selected-row hydration causes one rescan with
+(ORB-14181). While that evidence holds, reads serve from the scan without
+retrying the rebuild, and at most one read attempts a repair at a time; a
+supported write, a created or deleted task, or a retry interval re-admits one
+attempt. A rebuild refuses a relation cycle. It accepts a relation to a missing
+task and indexes it as written [ORB-40854]; task writes, import and publication
+restore refuse such a relation, and `orbit doctor` lists the ones already on
+disk. An update racing selected-row hydration causes one rescan with
 filter-before-limit semantics. In-flight creation/deletion retains the
 existing list-read tolerance.
 
@@ -571,6 +572,7 @@ describes open, landed, unavailable and abandoned cover handling.
 - [ORB-11205] — Bound task-list hydration and eliminate repeated dashboard bundle reads.
 - [ORB-11349] — Coordinate full-bundle readers with concurrent lifecycle writers through the per-task lock.
 - [ORB-14181] — Report canonical dangling relations and bound failed task-index repair attempts.
+- [ORB-40854] — Index a relation to a missing task as written instead of refusing the rebuild.
 - [ORB-22425] — A freshness probe waits for a mismatching bundle's writer before it falls back to a workspace scan and rebuild.
 - [ORB-15856] — Validate child-of index freshness against canonical parent-target sets.
 - [ORB-26919] — Attributed operator task writes by surface and caller on event rows.

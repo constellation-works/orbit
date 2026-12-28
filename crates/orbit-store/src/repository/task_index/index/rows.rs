@@ -182,8 +182,9 @@ impl TaskRegistryStore {
     /// [`replace_workspace_task_indexes`](Self::replace_workspace_task_indexes):
     /// a repair pass that could only read some of a workspace's bundles has to
     /// reindex the healthy ones without dropping rows it cannot rebuild.
-    /// Relations are validated against the batch as a unit, so members may
-    /// reference each other in any order.
+    /// Relations are checked for cycles against the batch as a unit, so members
+    /// may reference each other in any order. A missing target is indexed as
+    /// written.
     pub fn replace_task_indexes(
         &self,
         partition_id: &str,

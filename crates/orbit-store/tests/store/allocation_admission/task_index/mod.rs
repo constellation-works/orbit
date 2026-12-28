@@ -1659,27 +1659,21 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         (value, count.load(Ordering::SeqCst))
     };
 
-    const RETIRED_PARTITION: &str = "orbit-retired-123456";
+    const PEER_PARTITION: &str = "orbit-peer-123456";
+    let child_of = |target: &str| TaskRelation {
+        relation_type: TaskRelationType::ChildOf,
+        target: target.to_string(),
+        regression: None,
+    };
     let root = TempDir::new().unwrap();
     let owner = Coordinated::open(root.path());
-    let retired = Coordinated::open_bound(root.path(), RETIRED_PARTITION, None);
+    let other = Coordinated::open_bound(root.path(), PEER_PARTITION, None);
 
-    let target = retired.create_task("Retired provenance").id;
     let healthy_before = owner
         .create_task_with_status("Healthy before", &["src/lib.rs"], TaskStatus::Backlog, None)
         .id;
     let source = owner
-        .task_store()
-        .create_task(TaskCreateParams {
-            relations: vec![TaskRelation {
-                relation_type: TaskRelationType::SpawnedFrom,
-                target: target.clone(),
-                regression: None,
-            }],
-            status: TaskStatus::Done,
-            ..task_params("Spawned", &["src/lib.rs"])
-        })
-        .unwrap()
+        .create_task_with_status("Cyclic", &["src/lib.rs"], TaskStatus::Done, None)
         .id;
     let healthy_after = owner
         .create_task_with_status("Healthy after", &["src/lib.rs"], TaskStatus::Backlog, None)
@@ -1688,18 +1682,30 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         .create_task_with_status("Active", &["src/lib.rs"], TaskStatus::InProgress, None)
         .id;
 
-    let target_dir = owner
+    // No write admits a relation cycle, so the source's closing edge goes into
+    // its envelope directly.
+    let peer = other
+        .task_store()
+        .create_task(TaskCreateParams {
+            relations: vec![child_of(&source)],
+            ..task_params("Cyclic peer", &["src/lib.rs"])
+        })
+        .unwrap()
+        .id;
+    let envelope_path = owner
         .registry
-        .find_task_binding(&target)
+        .find_task_binding(&source)
         .unwrap()
         .unwrap()
-        .canonical_path;
-    assert!(
-        owner
-            .registry
-            .unregister_task_bundle(&target, RETIRED_PARTITION)
-            .unwrap()
-    );
+        .canonical_path
+        .join(TASK_ENVELOPE_FILE_NAME);
+    let write_relations = |relations: Vec<TaskRelation>| {
+        let mut envelope: TaskEnvelopeV2 =
+            serde_yaml::from_slice(&std::fs::read(&envelope_path).unwrap()).unwrap();
+        envelope.relations = relations;
+        std::fs::write(&envelope_path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+    };
+    write_relations(vec![child_of(&peer)]);
 
     // Keep all rows in `task_bundle_index` so `validate_index_tolerating_stale`
     // routes all three stale rows through `usable.stale`, with `source`
@@ -1842,11 +1848,8 @@ fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
         assert_eq!(warnings, 0, "suppressed stale retries emit no warnings");
     }
 
-    // Restoring the missing target re-admits `source` and completes the repair.
-    owner
-        .registry
-        .register_task_bundle(&target, RETIRED_PARTITION, &target_dir)
-        .unwrap();
+    // An envelope without the edge re-admits `source` and completes the repair.
+    write_relations(Vec::new());
     let (page, reads) = bundle_reads(&|| {
         owner
             .task_store()

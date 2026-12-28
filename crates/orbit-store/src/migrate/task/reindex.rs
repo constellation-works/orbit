@@ -71,8 +71,8 @@ pub fn reindex_workspace(
     // Deletion recovery, the existence check, the first settled read and the
     // binding stay under the bundle locks: dropping or adding a binding must
     // not race a creator or deleter of the same id. Every readable binding
-    // lands before any index row, so a relation may name a task in a later
-    // batch. The envelopes read here are *not* what gets indexed — a
+    // lands before any index row, because indexing a task requires its
+    // binding. The envelopes read here are *not* what gets indexed — a
     // concurrent update or delete can land after these locks are dropped.
     for batch in candidates.chunks(REINDEX_LOCK_BATCH) {
         let readable = with_candidate_locks(batch, || {
@@ -121,7 +121,7 @@ pub fn reindex_workspace(
             {
                 return Ok(envelopes.len());
             }
-            // Relation validation also walks rows of tasks outside this batch,
+            // The cycle check also walks rows of tasks outside this batch,
             // which may be stale rows a later batch replaces.
             deferred.extend(readable.into_iter().map(|(task_id, dir, _)| (task_id, dir)));
             Ok(0)
@@ -159,8 +159,8 @@ pub fn reindex_workspace(
         }
         indexed += published;
         if published == 0 {
-            // A genuinely invalid relation cannot become valid by retrying
-            // the same rows. Repair any healthy members and retain errors.
+            // A genuine relation cycle cannot be resolved by retrying the
+            // same rows. Repair any healthy members and retain errors.
             for batch in remaining.chunks(REINDEX_LOCK_BATCH) {
                 indexed += with_candidate_locks(batch, || {
                     let envelopes = inspect_batch(
@@ -246,8 +246,8 @@ fn inspect_batch(
 
 /// Index a set in one commit, returning how many tasks landed.
 ///
-/// A batch that the registry refuses as a whole — a relation the set cannot
-/// satisfy together, say — is retried one envelope at a time, because repairing
+/// A batch that the registry refuses as a whole — a relation cycle,
+/// say — is retried one envelope at a time, because repairing
 /// every task it still can is the entire point of reindex. The set-wide
 /// rejection is recorded either way, so a run that needed the retry reports
 /// itself incomplete rather than quietly downgrading validation.

@@ -302,6 +302,94 @@ impl Coordinated {
     }
 }
 
+/// One published snapshot of a workspace and the identity a restore must name.
+struct PublicationFixture {
+    identity: PublicationInspectRequest,
+}
+
+impl PublicationFixture {
+    fn publish(
+        root: &Path,
+        registry: &TaskRegistryStore,
+        workspace: &str,
+        fingerprint: &str,
+        publication_id: &str,
+        authority: &str,
+    ) -> Self {
+        let bare = root.join(format!("{publication_id}.git"));
+        let remote = bare.to_str().unwrap();
+        let cache = root.join(format!("{publication_id}-cache"));
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut git = crate::git_test_support::command();
+        git.args(["init", "--bare", "--quiet", "-b", "main", remote]);
+        assert!(
+            git.status().unwrap().success(),
+            "{publication_id}: initialize publication"
+        );
+        publish_task_snapshot(
+            &orbit_common::Env::capture(),
+            registry,
+            PublicationPublishRequest {
+                workspace_id: workspace.into(),
+                task_workspace_id: workspace.into(),
+                source_repository_fingerprint: fingerprint.into(),
+                publication_id: publication_id.into(),
+                authority_machine_id: authority.into(),
+                local_machine_id: authority.into(),
+                caller_role: PublicationCallerRole::Owner,
+                publication_remote: remote.into(),
+                publication_branch: "main".into(),
+                cache_dir: cache.clone(),
+                published_at: Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap(),
+                last_success: None,
+            },
+            &AttachmentPolicy {
+                kind: AttachmentPolicyKind::Omit,
+                max_file_bytes: 1024,
+                max_total_bytes: 1024,
+                deny_patterns: Vec::new(),
+                scanner_failure_behavior: ScannerFailureBehavior::AllowUnchecked,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{publication_id}: publish: {error}"));
+        Self {
+            identity: PublicationInspectRequest {
+                workspace_id: workspace.into(),
+                source_repository_fingerprint: fingerprint.into(),
+                publication_id: publication_id.into(),
+                authority_machine_id: authority.into(),
+                publication_remote: remote.into(),
+                publication_branch: "main".into(),
+                cache_dir: cache,
+                commit: None,
+            },
+        }
+    }
+
+    fn restore(
+        &self,
+        target: &TaskRegistryStore,
+        target_root: &Path,
+        task_workspace_id: &str,
+        mode: PublicationRestoreMode,
+    ) -> Result<orbit_store::migrate::task::PublicationRestoreOutcome, OrbitError> {
+        let cache_dir = target_root.join("restore_cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        restore_publication(
+            &orbit_common::Env::capture(),
+            target,
+            PublicationRestoreRequest {
+                task_workspace_id: task_workspace_id.into(),
+                publication: PublicationInspectRequest {
+                    cache_dir,
+                    ..self.identity.clone()
+                },
+                mode,
+            },
+        )
+    }
+}
+
 /// One way a handoff's review evidence is spoiled before acceptance.
 type Tamper = fn(&mut Delivery);
 
@@ -853,42 +941,14 @@ allocation_test!(
                 &[("foreign only", 4, 4)][..],
             ),
         ] {
-            let bare = pub_root.join(format!("{publication_id}.git"));
-            let remote = bare.to_str().unwrap();
-            let cache = pub_root.join(format!("{publication_id}-cache"));
-            std::fs::create_dir_all(&cache).unwrap();
-            let mut git = crate::git_test_support::command();
-            git.args(["init", "--bare", "--quiet", "-b", "main", remote]);
-            assert!(
-                git.status().unwrap().success(),
-                "{publication_id}: initialize publication"
-            );
-            publish_task_snapshot(
-                &orbit_common::Env::capture(),
+            let publication = PublicationFixture::publish(
+                pub_root,
                 &publisher.registry,
-                PublicationPublishRequest {
-                    workspace_id: workspace.into(),
-                    task_workspace_id: workspace.into(),
-                    source_repository_fingerprint: FINGERPRINT.into(),
-                    publication_id: publication_id.into(),
-                    authority_machine_id: authority.into(),
-                    local_machine_id: authority.into(),
-                    caller_role: PublicationCallerRole::Owner,
-                    publication_remote: remote.into(),
-                    publication_branch: "main".into(),
-                    cache_dir: cache,
-                    published_at: Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap(),
-                    last_success: None,
-                },
-                &AttachmentPolicy {
-                    kind: AttachmentPolicyKind::Omit,
-                    max_file_bytes: 1024,
-                    max_total_bytes: 1024,
-                    deny_patterns: Vec::new(),
-                    scanner_failure_behavior: ScannerFailureBehavior::AllowUnchecked,
-                },
-            )
-            .unwrap_or_else(|error| panic!("{publication_id}: publish: {error}"));
+                workspace,
+                FINGERPRINT,
+                publication_id,
+                authority,
+            );
             for &(case, previous, expected) in rows {
                 let target_root = TempDir::new().unwrap();
                 let target = registry_at(target_root.path());
@@ -896,26 +956,13 @@ allocation_test!(
                 target.seed_allocator_start(previous).unwrap();
                 let got = target.allocator_next_number().unwrap();
                 assert_eq!(got, previous, "{case}: before restore");
-                let cache = target_root.path().join("restore_cache");
-                std::fs::create_dir_all(&cache).unwrap();
-                let outcome = restore_publication(
-                    &orbit_common::Env::capture(),
-                    &target,
-                    PublicationRestoreRequest {
-                        task_workspace_id: "ws_target".into(),
-                        publication: PublicationInspectRequest {
-                            workspace_id: workspace.into(),
-                            source_repository_fingerprint: FINGERPRINT.into(),
-                            publication_id: publication_id.into(),
-                            authority_machine_id: authority.into(),
-                            publication_remote: remote.into(),
-                            publication_branch: "main".into(),
-                            cache_dir: cache,
-                            commit: None,
-                        },
-                        mode: PublicationRestoreMode::EmptyDestination,
-                    },
-                )
+                let outcome = publication
+                    .restore(
+                        &target,
+                        target_root.path(),
+                        "ws_target",
+                        PublicationRestoreMode::EmptyDestination,
+                    )
                 .unwrap_or_else(|error| panic!("{case}: restore publication: {error}"));
                 let mut indexed_task_ids = target
                     .indexed_task_versions_for_workspace("ws_target")

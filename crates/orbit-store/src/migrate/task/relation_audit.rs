@@ -1,9 +1,8 @@
-//! Audit canonical task relations for targets an index rebuild cannot
-//! resolve.
+//! Audit canonical task relations for targets that are not registered.
 //!
-//! The bundles are read rather than the generated relation rows: a rebuild
-//! that fails on a dangling edge never publishes that edge's row, so an
-//! index-only audit goes blind exactly when the edge is blocking repair.
+//! The bundles are read rather than the generated relation rows: deleting a
+//! target drops the rows that named it, so an index-only audit misses the edge
+//! until the source is indexed again.
 
 use orbit_common::OrbitError;
 
@@ -13,8 +12,7 @@ use crate::repository::task_index::{DanglingRelationTarget, TaskRegistryStore};
 /// What a relation audit found and what it could not look at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RelationAudit {
-    /// Edges whose locally known task target has no registered bundle — the
-    /// edges that make an index rebuild fail its validator.
+    /// Edges whose locally known task target has no registered bundle.
     pub dangling: Vec<DanglingRelationTarget>,
     /// Registered tasks whose bundle a concurrent writer held in flight, so
     /// their edges were not audited. A clean `dangling` is conclusive only

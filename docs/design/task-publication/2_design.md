@@ -308,7 +308,9 @@ Restore is explicit and fail-closed:
 2. Validate publication and task schema compatibility, every included bundle,
    and every included attachment checksum.
 3. Require an empty destination or a deliberate operator-selected recovery
-   mode. Any non-identical live task-ID collision aborts the restore.
+   mode. Any non-identical live task-ID collision aborts the restore, and so
+   does a restored relation whose target is in neither the publication nor the
+   registry [ORB-40854]. Both are checked before a bundle moves.
 4. Restore canonical bundles, rebuild registry indexes, and advance the local
    allocator beyond the restored IDs.
 5. Report every omitted attachment; an incomplete publication cannot produce a

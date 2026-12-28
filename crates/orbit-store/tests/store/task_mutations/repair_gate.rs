@@ -1,5 +1,9 @@
+use orbit_store::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
 use orbit_store::migrate::task::reindex_workspace;
 use orbit_types::task::{TaskRelation, TaskRelationType};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing_subscriber::{Layer, Registry};
 
 use super::*;
 
@@ -14,6 +18,7 @@ const HEALTHY_TASKS: usize = 5;
 struct Fixture {
     _temp: TempDir,
     registry: TaskRegistryStore,
+    store: WorkspaceTaskBackends,
     source: String,
     target: String,
 }
@@ -24,6 +29,21 @@ impl Fixture {
             .unwrap()
             .execute_batch(statement)
             .unwrap();
+    }
+}
+
+/// Counts reads that fell back from the index to every bundle.
+struct BundleScans(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> Layer<S> for BundleScans {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        let metadata = event.metadata();
+        // Only the fallback event carries `repair_admitted`.
+        if metadata.target() == "orbit.store.task_query"
+            && metadata.fields().field("repair_admitted").is_some()
+        {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -131,6 +151,7 @@ fn degraded_fixture() -> Fixture {
     let fixture = Fixture {
         _temp: temp,
         registry,
+        store,
         source,
         target,
     };
@@ -142,58 +163,154 @@ fn degraded_fixture() -> Fixture {
     fixture
 }
 
-#[test]
-fn rebuild_refusal_names_the_canonical_source_edge() {
-    if !support::isolated("repair_gate::rebuild_refusal_names_the_canonical_source_edge") {
-        return;
-    }
-    let fixture = degraded_fixture();
-    let envelopes = fixture
+/// List every task through a store of its own, as a new pass does, and return
+/// how many tasks it saw and how many bundle scans that took.
+fn listing_pass(fixture: &Fixture) -> (usize, usize) {
+    let scans = Arc::new(AtomicUsize::new(0));
+    let subscriber = Registry::default().with(BundleScans(Arc::clone(&scans)));
+    let store = bound_store(&fixture.registry, &fixture._temp, WORKSPACE, "repo");
+    let page = tracing::subscriber::with_default(subscriber, || {
+        store
+            .task
+            .query_task_rows(
+                &TaskListFilter::default(),
+                50,
+                None,
+                TaskListHydration::Full,
+            )
+            .expect("list tasks")
+    });
+    (page.items.len(), scans.load(Ordering::SeqCst))
+}
+
+fn envelopes(fixture: &Fixture) -> Vec<TaskEnvelopeV2> {
+    fixture
         .registry
         .tasks_for_workspace(WORKSPACE)
         .unwrap()
         .iter()
-        .map(|binding| {
-            serde_yaml::from_slice::<TaskEnvelopeV2>(
-                &std::fs::read(binding.canonical_path.join(TASK_ENVELOPE_FILE_NAME)).unwrap(),
-            )
-            .unwrap()
-        })
-        .collect::<Vec<_>>();
+        .map(|binding| snapshot(&binding.task_id).envelope)
+        .collect()
+}
 
-    let error = fixture
+/// `(target, indexed)` for each missing target the audit reports.
+fn missing_targets(fixture: &Fixture) -> Vec<(String, bool)> {
+    fixture
         .registry
-        .replace_workspace_task_indexes(WORKSPACE, &envelopes)
-        .expect_err("validator stays strict");
-    assert!(
-        error.to_string().contains(&format!(
-            "{} spawned_from -> '{}'",
-            fixture.source, fixture.target
-        )),
-        "the refusal must name the source and relation: {error}"
+        .unresolved_relation_targets(WORKSPACE, &envelopes(fixture))
+        .expect("audit")
+        .into_iter()
+        .map(|edge| {
+            assert_eq!(edge.source_task_id, fixture.source);
+            assert_eq!(edge.relation_type, "spawned_from");
+            (edge.target_task_id, edge.indexed)
+        })
+        .collect()
+}
+
+fn indexed_versions(fixture: &Fixture) -> BTreeMap<String, String> {
+    fixture
+        .registry
+        .indexed_task_versions_for_workspace(WORKSPACE)
+        .unwrap()
+}
+
+/// One relation to a missing task used to refuse the rebuild for the whole
+/// workspace, so every process scanned every bundle on every read.
+#[test]
+fn missing_relation_target_is_indexed_once_and_later_passes_read_the_index() {
+    if !support::isolated(
+        "repair_gate::missing_relation_target_is_indexed_once_and_later_passes_read_the_index",
+    ) {
+        return;
+    }
+    let fixture = degraded_fixture();
+    let registered = envelopes(&fixture).len();
+    assert_eq!(
+        missing_targets(&fixture),
+        vec![(fixture.target.clone(), false)],
+        "only the locally known task edge is unresolved, and the index lacks it"
     );
 
-    let unresolved = fixture
-        .registry
-        .unresolved_relation_targets(WORKSPACE, &envelopes)
-        .expect("audit");
     assert_eq!(
-        unresolved
-            .iter()
-            .map(|edge| (
-                edge.source_task_id.as_str(),
-                edge.relation_type.as_str(),
-                edge.target_task_id.as_str(),
-                edge.indexed
-            ))
-            .collect::<Vec<_>>(),
-        vec![(
-            fixture.source.as_str(),
-            "spawned_from",
-            fixture.target.as_str(),
-            false
-        )],
-        "only the locally known task edge is unresolved, and the index lacks it"
+        listing_pass(&fixture),
+        (registered, 1),
+        "the first pass scans the bundles once to rebuild the incomplete index"
+    );
+    assert_eq!(
+        indexed_versions(&fixture).len(),
+        registered,
+        "the rebuilt index holds every task"
+    );
+    assert_eq!(
+        missing_targets(&fixture),
+        vec![(fixture.target.clone(), true)],
+        "the relation is indexed as written and still reported"
+    );
+
+    assert_eq!(
+        listing_pass(&fixture),
+        (registered, 0),
+        "a second pass reads the index and rebuilds nothing"
+    );
+
+    fixture
+        .registry
+        .replace_workspace_task_indexes(WORKSPACE, &envelopes(&fixture))
+        .expect("an explicit whole-workspace rebuild accepts the relation");
+    reindex_workspace(&fixture.registry, WORKSPACE).expect("reindex accepts the relation");
+}
+
+#[test]
+fn editing_another_field_with_a_missing_target_updates_the_index_row() {
+    if !support::isolated(
+        "repair_gate::editing_another_field_with_a_missing_target_updates_the_index_row",
+    ) {
+        return;
+    }
+    let fixture = degraded_fixture();
+    let edit = |params: TaskDocumentUpdateParams| {
+        fixture
+            .store
+            .document
+            .update_task_document(&fixture.source, params)
+    };
+
+    edit(TaskDocumentUpdateParams {
+        actor: "operator".into(),
+        title: Some("Renamed".into()),
+        ..Default::default()
+    })
+    .expect("an edit that leaves the relations alone");
+    let envelope = snapshot(&fixture.source).envelope;
+    assert_eq!(envelope.title, "Renamed");
+    assert_eq!(
+        indexed_versions(&fixture).get(&fixture.source),
+        Some(&envelope.updated_at.to_rfc3339()),
+        "the edit writes the index row"
+    );
+
+    // Writing the relation itself stays refused.
+    let error = edit(TaskDocumentUpdateParams {
+        actor: "operator".into(),
+        relations: Some(envelope.relations.clone()),
+        ..Default::default()
+    })
+    .expect_err("a write of a relation to a missing task");
+    assert!(
+        matches!(&error, OrbitError::NotFound { id, .. } if *id == fixture.target),
+        "{error}"
+    );
+    let mut params = create_params("New", TaskStatus::Backlog);
+    params.relations = envelope.relations;
+    let error = fixture
+        .store
+        .task
+        .create_task(params)
+        .expect_err("a new task with a relation to a missing task");
+    assert!(
+        matches!(&error, OrbitError::NotFound { id, .. } if *id == fixture.target),
+        "{error}"
     );
 }
 
