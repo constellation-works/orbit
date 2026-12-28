@@ -1792,7 +1792,8 @@ fn timed_out_fallback_job_log_is_typed_and_stops_after_first_candidate() {
         gh.calls(),
         vec![
             "run view 123 --repo acme/orbit --log-failed".to_string(),
-            "api --method GET repos/acme/orbit/actions/jobs/9/logs".to_string(),
+            "api --method GET --allow-escape-sequences repos/acme/orbit/actions/jobs/9/logs"
+                .to_string(),
         ],
         "timed-out first job log must stop the fallback loop"
     );

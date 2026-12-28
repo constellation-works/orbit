@@ -1327,7 +1327,7 @@ fn ci_job_log_preserves_timed_out_fallback_job_log() {
         .collect();
     assert_eq!(
         job_log_calls,
-        ["api --method GET repos/{owner}/{repo}/actions/jobs/9/logs"],
+        ["api --method GET --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/9/logs"],
         "a timed-out fallback must not spawn another job-log child"
     );
 }
