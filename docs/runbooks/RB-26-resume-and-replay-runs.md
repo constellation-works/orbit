@@ -297,7 +297,8 @@ The same hold ends a run in these cases:
 
 - its job has no final recovery;
 - a read happened after the completion budget expired;
-- a read that repair, reservation or source-repair provenance kept from the authenticated retry.
+- a read that repair, reservation or source-repair provenance kept from the authenticated retry;
+- the local `core` quota guard refused a completion read in an unrepaired publication or a source-repair run, with no merge or auto-merge request recorded, and Orbit declined the [authenticated quota record](../config/30-validation-holds.md#delivery_forge_observation_unavailable).
 
 ### Holds after a merge request or in auto-fix
 

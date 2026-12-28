@@ -2,11 +2,14 @@
 
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{
-    JobRunState, PipelineState, RunCompletion, SuccessfulCheckpoint, run_completion,
+    JobRunState, PipelineState, RunCompletion, SOURCE_REPAIR_KEY, SuccessfulCheckpoint,
+    is_claimed_run, pr_completion_has_merge_provenance, pr_completion_has_mutation_provenance,
+    run_completion,
 };
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::activity_job::cli_runner::task_ids_from_input;
 use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
 use crate::executor::automation::vcs;
 
@@ -495,7 +498,56 @@ fn completion_quota_refusal(
             "completion quota hold could not be authenticated",
         ),
     }
+    if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
+        // Without the authenticated record this is an ordinary observation
+        // hold: a resume reads the forge and applies every gate again.
+        let reset = i64::try_from(hold.reset_epoch_seconds)
+            .ok()
+            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .map_or_else(
+                || hold.reset_epoch_seconds.to_string(),
+                |time| time.to_rfc3339(),
+            );
+        return DispatchError::DeliveryRefused {
+            cause: None,
+            action: "pr_complete".into(),
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message: vcs::forge_observation_hold_message(&format!(
+                "{message}; `core` reads may resume at {reset}"
+            )),
+        };
+    }
     unadmitted_completion_quota(hold, message)
+}
+
+/// Whether a quota refusal the host declined to record may still hold the run.
+/// A claimed leaf, a recorded or possibly sent merge or auto-merge request and
+/// an unreadable history stay failures, as does a repaired publication unless
+/// this run is itself a source repair.
+fn declined_quota_can_hold(ctx: &ExecCtx<'_>) -> bool {
+    if is_claimed_run(&ctx.input) {
+        return false;
+    }
+    let source_repair = ctx.input.get(SOURCE_REPAIR_KEY).is_some();
+    let task_ids = task_ids_from_input(&ctx.input);
+    !task_ids.is_empty()
+        && task_ids
+            .iter()
+            .all(|task_id| match ctx.host.get_task_history(task_id) {
+                Ok(history) => {
+                    !pr_completion_has_merge_provenance(&history)
+                        && (source_repair || !pr_completion_has_mutation_provenance(&history))
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = ctx.run_id,
+                        task_id,
+                        %error,
+                        "task history unreadable; the quota refusal stays a failure",
+                    );
+                    false
+                }
+            })
 }
 
 fn unadmitted_completion_quota(

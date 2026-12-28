@@ -166,6 +166,8 @@ Read-only PR status, required-checks or merge-capability transport failures afte
 
 A source repair also holds this way when GitHub quota keeps its published PR unread for longer than `pr_open` may [wait for the reset](../runbooks/RB-51-source-repair-recovery-checks.md#waiting-for-github-quota). The pushed head is kept and the PR is not changed. A claimed run releases its task as `transient`.
 
+An unrepaired publication or a source-repair run also holds this way when the local GitHub `core` quota guard refuses a completion read, no merge or auto-merge request was recorded, and Orbit declines to record the authenticated quota hold (such as for a source-repair run or a credential it cannot bind). The reason names the reset. No quota record is stored, so a resident cannot resume it as a quota hold. A `completion quota record declined` warning in the log names the check that declined. A claimed run is not held this way.
+
 In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints, unless an explicit source repair admitted the run. A local run held at `pr_open` is recovered according to how it was admitted:
 
 - **Adopted owner publication: resumable.** A local run that adopted the branch and pull request an owner run published (its input carries no `__source_repair` admission) resumes with `orbit job resume`. This holds while its task is still `in-progress`, not only in `review`: `pr_promote` runs after `pr_open`, so the task was never promoted. The resume rereads the forge and continues from its checkpoints.
