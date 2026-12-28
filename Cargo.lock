@@ -742,7 +742,8 @@ dependencies = [
 [[package]]
 name = "cw-base"
 version = "0.1.1"
-source = "git+https://github.com/constellation-works/satellites?rev=96130692a85c068e32d3139c6e63d530f045ce24#96130692a85c068e32d3139c6e63d530f045ce24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05760589c2fd2573bff453c3a29dbd5c849b3279dd3d276ae8a8e836cc338796"
 dependencies = [
  "thiserror",
  "time",
@@ -751,7 +752,8 @@ dependencies = [
 [[package]]
 name = "cw-fs"
 version = "0.1.1"
-source = "git+https://github.com/constellation-works/satellites?rev=96130692a85c068e32d3139c6e63d530f045ce24#96130692a85c068e32d3139c6e63d530f045ce24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cb03c6f55b5612972ce28bee1bc946bf3ec88ac9db5497fe16882df4bd8bccd"
 dependencies = [
  "cw-base",
  "rustix",
@@ -762,7 +764,8 @@ dependencies = [
 [[package]]
 name = "cw-sandbox"
 version = "0.2.0"
-source = "git+https://github.com/constellation-works/satellites?rev=96130692a85c068e32d3139c6e63d530f045ce24#96130692a85c068e32d3139c6e63d530f045ce24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ce040e2f2430889d244dbfaaa2d863d8d9adfca385af8413728d8c81c15eb4f"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -776,7 +779,8 @@ dependencies = [
 [[package]]
 name = "cw-supervise"
 version = "0.1.1"
-source = "git+https://github.com/constellation-works/satellites?rev=96130692a85c068e32d3139c6e63d530f045ce24#96130692a85c068e32d3139c6e63d530f045ce24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5e0e02d090003f69f2b1955e3774940e04ce02b696185678af4bc762f7107ba"
 dependencies = [
  "libc",
  "rustix",
@@ -2204,7 +2208,10 @@ dependencies = [
 name = "orbit-exec"
 version = "0.63.0"
 dependencies = [
+ "cw-base",
+ "cw-fs",
  "cw-sandbox",
+ "cw-supervise",
  "libc",
  "orbit-common",
  "orbit-exec",
