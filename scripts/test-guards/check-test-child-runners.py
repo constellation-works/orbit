@@ -39,6 +39,12 @@ CLOSERS = {")", "]", "}"}
 CLOSER_OF = {"(": ")", "[": "]", "{": "}"}
 # A block followed by one of these is an operand of a condition, not its body.
 CONDITION_OPERATORS = {".", "==", "!=", "<", ">", "<=", ">=", "&&", "||"}
+# A block right after one of these is a condition or scrutinee operand, not its body.
+BLOCK_PREFIXES = {
+    "unsafe", "async", "const", "try", "move", "loop", "in", "=", ":",
+    "!", "-", "*", "&", "mut", "+", "/", "%", "^", "|", "&&", "||",
+    "==", "!=", "<", ">", "<=", ">=",
+}
 # Where paths meet, the higher rank wins; every other kind ranks zero.
 KIND_RANK = {"command": 2, "exe": 1}
 
@@ -708,6 +714,7 @@ def top_level(tokens, start, end, text):
 
 def block_after(tokens, keyword_index, end):
     """Return (open, after) for the block the keyword governs, or None without one."""
+    keyword = tokens[keyword_index].text
     cursor = keyword_index + 1
     in_pattern = False
     while cursor < end:
@@ -727,13 +734,16 @@ def block_after(tokens, keyword_index, end):
             after = skip_group(tokens, cursor, end)
             if after is None:
                 return None
-            if (
-                text == "{"
-                and not in_pattern
-                and tokens[cursor - 1].text != "unsafe"
-                and (after >= end or tokens[after].text not in CONDITION_OPERATORS)
-            ):
-                return cursor, after
+            if text == "{":
+                if cursor == keyword_index + 1:
+                    if keyword in ("loop", "else"):
+                        return cursor, after
+                elif (
+                    not in_pattern
+                    and tokens[cursor - 1].text not in BLOCK_PREFIXES
+                    and (after >= end or tokens[after].text not in CONDITION_OPERATORS)
+                ):
+                    return cursor, after
             cursor = after
             continue
         elif text in CLOSERS or text in (";", "=>"):

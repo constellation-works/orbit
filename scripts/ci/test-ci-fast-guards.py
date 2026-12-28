@@ -2223,6 +2223,17 @@ qa.main()
                                                      f"false => {name} = {ordinary}, }}"),
                     "one_branch_keeps_it": (reexec, f"if a {{ {name} = {ordinary}; }} else if b {{}} "
                                                     f"else {{ {name} = {ordinary}; }}"),
+                    "condition_block_body": (reexec, f"if {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "condition_block_shadow": (reexec, f"if {{ let {name} = {ordinary}; flag }} {{}}"),
+                    "if_let_block_scrutinee": (reexec, f"if let true = {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "match_block_scrutinee": (reexec, f"match {{ flag }} {{ true => {name} = {ordinary}, false => {{}} }}"),
+                    "nested_match_block_scrutinee": (reexec, f"if let true = match {{ flag }} {{ x => x }} "
+                                                             f"{{ {name} = {ordinary}; }}"),
+                    "labeled_condition_block_body": (reexec, f"if 'cond: {{ break 'cond flag }} "
+                                                             f"{{ {name} = {ordinary}; }}"),
+                    "negated_condition_block_body": (reexec, f"if !{{ flag }} {{ {name} = {ordinary}; }}"),
+                    "while_block_condition_body": (reexec, f"while {{ flag }} {{ {name} = {ordinary}; }}"),
+                    "for_block_iter_body": (reexec, f"for _ in {{ 0..count }} {{ {name} = {ordinary}; }}"),
                 }
                 accepted = {
                     "unconditional": f"{name} = {ordinary};",
@@ -2230,6 +2241,13 @@ qa.main()
                     "after_branch": f"if flag {{}} {name} = {ordinary};",
                     "every_if_branch": f"if flag {{ {name} = {ordinary}; }} else {{ {name} = {ordinary}; }}",
                     "every_match_arm": f"match flag {{ true => {name} = {ordinary}, _ => {{ {name} = {ordinary}; }} }}",
+                    "if_condition_block": f"if {{ {name} = {ordinary}; flag }} {{}}",
+                    "if_condition_block_with_body": f"if {{ {name} = {ordinary}; flag }} {{ let _ = 1; }}",
+                    "if_let_block_scrutinee": f"if let true = {{ {name} = {ordinary}; flag }} {{}}",
+                    "match_block_scrutinee": f"match {{ {name} = {ordinary}; flag }} {{ true => {{}}, false => {{}} }}",
+                    "while_condition_block": f"while {{ {name} = {ordinary}; flag }} {{}}",
+                    "for_iter_block": f"for _ in {{ {name} = {ordinary}; 0..count }} {{}}",
+                    "labeled_condition_block": f"if 'cond: {{ {name} = {ordinary}; break 'cond flag }} {{}}",
                 }
                 for case, (initial, body) in rejected.items():
                     with self.subTest(case=case, name=name, expr=expr):
