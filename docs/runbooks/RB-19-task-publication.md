@@ -293,7 +293,9 @@ The confirmation is mandatory. The default refuses any non-empty destination.
 
 For an interrupted or repeated recovery, `--allow-identical-retry` admits only byte-identical task-ID collisions. One non-identical collision aborts the whole restore without renumbering or partial replacement.
 
-Restore also refuses a snapshot in which a task has a relation to a task that is in neither the snapshot nor the task registry. It refuses before it moves or registers a bundle, and names the source task, the relation and the missing target. Drop the relation at the source and publish again, or restore the target task first.
+Restore preflights relations before it moves or registers a bundle, and names the source task, the relation and the missing target when it refuses. The preflight covers only the bundles this restore will add — the snapshot bundles that are not already in the destination. Tasks already in the destination are not rechecked, so a dangling edge they already have is not the restore's to refuse. On an identical retry that leaves nothing to add, there is no preflight at all; on a partial retry, only the still-missing bundles are preflighted, and their relations to already-present bundles resolve through the registry.
+
+A preflighted relation is refused only when its target resolves nowhere — not among the bundles being added and not in the task registry — and carries a known prefix: a prefix this registry has issued (its active prefix, or one carried by a registered bundle) or the prefix of a bundle being added. A target with a foreign prefix — one neither this registry nor the bundles being added has ever issued — may dangle; it is indexed as written and restore does not refuse it. For a refused known-prefix target, drop the relation at the source and publish again, or restore the target task first.
 
 Use ordinary `task export` and `task import` with renumbering for migration between unrelated authorities.
 
