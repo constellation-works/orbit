@@ -122,6 +122,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
     failure: StepFailure,
     attempt: u32,
     max_attempts: u32,
+    settles_quota: bool,
 ) -> Result<StepOutcome, DispatchError> {
     // An admitted `--auto-fix` check repair carries hosted job logs as its
     // evidence, which may quote any unrepairable marker; only its own
@@ -343,6 +344,7 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
             &original,
             recovered_conflict,
             rounds_left,
+            settles_quota,
         ) {
             PostRecovery::RecoverAgain(next) => {
                 failure = StepFailure::Error(next);
@@ -436,6 +438,7 @@ fn post_recovery_attempt(
     original: &str,
     recovered_conflict: Option<String>,
     rounds_left: bool,
+    settles_quota: bool,
 ) -> PostRecovery {
     let reattempt = run_step_body(step, ctx);
     let (outcome, error_message) = match &reattempt {
@@ -462,10 +465,11 @@ fn post_recovery_attempt(
         Err(error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }) => {
             ("held", Some(error.to_string()))
         }
-        // An owner-local quota refusal holds the run, as its settlement arm
-        // below and the terminal `StepFinished` record it. A claimed leaf
-        // keeps the ordinary error outcome its owner settles.
-        Err(error @ DispatchError::PrOpenGraphqlQuota { .. }) if !is_claimed_run(&ctx.input) => {
+        // Only an owner-local top-level step settles this refusal as a hold.
+        // Nested steps can be masked by their join and are audited as errors.
+        Err(error @ DispatchError::PrOpenGraphqlQuota { .. })
+            if settles_quota && !is_claimed_run(&ctx.input) =>
+        {
             ("held", Some(error.to_string()))
         }
         Err(error @ DispatchError::ChildRunCancelled { .. }) => {

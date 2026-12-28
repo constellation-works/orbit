@@ -492,6 +492,163 @@ fn optional_pr_open_quota_refusal_holds_the_run_only_when_the_join_stops_it() {
 }
 
 #[test]
+fn nested_recovery_quota_error_can_be_masked_by_any_join() {
+    nested_recovery_quota(
+        "merge_quota::nested_recovery_quota_error_can_be_masked_by_any_join",
+        true,
+    );
+}
+
+#[test]
+fn nested_recovery_quota_error_holds_when_any_join_propagates_it() {
+    nested_recovery_quota(
+        "merge_quota::nested_recovery_quota_error_holds_when_any_join_propagates_it",
+        false,
+    );
+}
+
+fn nested_recovery_quota(test: &str, sibling_succeeds: bool) {
+    isolated(test, |sandbox| {
+        let env = orbit_common::Env::capture();
+        github_quota::enable_host_guard(&env);
+        let store = GithubQuotaStore::in_data_root(&env).expect("data root");
+        let now = u64::try_from(Utc::now().timestamp()).unwrap();
+        let reset = now + 300;
+        let reset_text = chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+            .unwrap()
+            .to_rfc3339();
+        let (fx, host) = fx_host(sandbox);
+        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+        let list_failure = fx.forge.join("pr-list-failure");
+        *locked(&host.before_scripted) = Some((
+            "test_recovery",
+            Box::new(move || {
+                std::fs::remove_file(list_failure).unwrap();
+                store.record_throttle(
+                    &GithubQuotaPolicy::default(),
+                    &github_quota::inherited_account_key(&env),
+                    github_quota::RESOURCE_GRAPHQL,
+                    &orbit_common::ProviderReadThrottle {
+                        reset_epoch_seconds: Some(reset),
+                        ..Default::default()
+                    },
+                    now,
+                );
+            }),
+        ));
+        host.script("test_recovery", json!({"recovered": true}));
+        if sibling_succeeds {
+            host.script("sibling", json!({}));
+        } else {
+            host.fail("sibling", "sibling failed");
+        }
+        let asset = json!({
+        "schemaVersion":2,"kind":"Job","metadata":{"name":"nested_recovery_quota"},
+        "spec":{"state":"enabled","kind":"workflow","steps":[
+            {"id":"handoff", "parallel":{"join":{"mode":"any"},"branches":[
+                {"id":"pr_open", "recovery_activity":"test_recovery",
+                 "default_input":fx.open_input(&fx.candidate, &fx.base_sha),
+                 "spec":{"type":"deterministic","action":"pr_open","config":{}}},
+                {"id":"sibling", "spec":{"type":"deterministic","action":"sibling","config":{}}}
+            ]}}
+        ]}});
+        let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+        let JobV2StepBody::Parallel { parallel } = &mut job.steps[0].body else {
+            panic!("parallel fixture")
+        };
+        parallel.branches[0].resolved_recovery_activity = Some(
+            load_activity_asset(
+                &json!({
+                    "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_recovery"},
+                    "spec":{"type":"deterministic","description":"fixture",
+                        "action":"test_recovery","config":{}}
+                })
+                .to_string(),
+            )
+            .unwrap()
+            .spec,
+        );
+        let audit = tempfile::tempdir().unwrap();
+        let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+        let result = execute_job_with_resume(
+            &job,
+            json!({"task_ids":[TASK_ID]}),
+            RUN_ID,
+            writer.clone(),
+            &host,
+            None,
+        );
+        let events = writer.events_snapshot().expect("persisted audit events");
+        let post = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                V2AuditEventKind::StepPostRecoveryAttempt {
+                    step_id,
+                    outcome,
+                    error_message,
+                    ..
+                } if step_id == "pr_open" => Some((outcome, error_message)),
+                _ => None,
+            })
+            .expect("post-recovery attempt");
+        assert_eq!(post.0, "error");
+        let diagnostic = post.1.as_deref().expect("quota diagnostic");
+        assert!(
+            diagnostic.contains("pr_open") && diagnostic.contains("quota"),
+            "{diagnostic}"
+        );
+        let branch = events
+            .iter()
+            .find_map(|event| match &event.kind {
+                V2AuditEventKind::StepFinished {
+                    step_id,
+                    outcome,
+                    error_message,
+                    ..
+                } if step_id == "pr_open" => Some((outcome, error_message)),
+                _ => None,
+            })
+            .expect("branch finished");
+        assert_eq!(branch.0, "error");
+        let message = branch.1.as_deref().expect("branch diagnostic");
+        assert!(
+            message.contains("post-recovery attempt error") && message.contains("quota"),
+            "{message}"
+        );
+        if sibling_succeeds {
+            assert!(
+                result.as_ref().is_ok_and(|outcome| outcome.success),
+                "{result:?}"
+            );
+            assert!(!message.contains("attempt held"), "{message}");
+        } else {
+            let Err(
+                error @ DispatchError::DeliveryRefused {
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    ..
+                },
+            ) = result
+            else {
+                panic!("expected held run: {result:?}")
+            };
+            let held = error.to_string();
+            assert!(
+                held.contains(&reset_text) && held.contains(&format!("orbit job resume {RUN_ID}")),
+                "{held}"
+            );
+            assert!(
+                events.iter().any(|event| matches!(
+                    &event.kind,
+                    V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                        if step_id == "handoff" && outcome == "held"
+                )),
+                "{events:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn local_merge_quota_holds_and_reobserves_before_resending() {
     isolated(
         "merge_quota::local_merge_quota_holds_and_reobserves_before_resending",
