@@ -44,6 +44,10 @@ env:
   # [ORB-11390] The protected SSH process-metadata regression may self-skip in
   # restricted local/agent sandboxes, but ubuntu-latest must exercise it.
   ORBIT_REQUIRE_PROTECTED_SSH_REGRESSION: "1"
+  # [ORB-42747] The SQLite permissive-umask test checks POSIX default ACLs on
+  # its temporary filesystem. Here a filesystem without them fails the check
+  # instead of skipping it (STD-04 §R8).
+  ORBIT_REQUIRE_POSIX_ACL: "1"
   NEXTEST_VERSION: 0.9.136
   # Parallel nextest jobs: the partition guard, each shard's partition and the
   # Check job's wait read this value; the literal "Test shard k/N" jobs must
