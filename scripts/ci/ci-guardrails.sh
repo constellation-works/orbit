@@ -101,9 +101,47 @@ exclusive_lane_pid=""
 exclusive_started=0
 exclusive_finished=""
 check_chain_pid=""
+progress_pid=""
 # Keep all runtime output within the checkout, including on macOS.
 mkdir -p "$repo_root/.orbit/tmp"
 guard_logs="$(mktemp -d "$repo_root/.orbit/tmp/ci-guardrails.XXXXXX")"
+
+# Live progress. Each lane buffers its guards' output and prints it in launch
+# order, so a slow early guard would leave the run silent. Progress lines go
+# past those buffers to fd 4, the script's own stderr: each guard reports when
+# it finishes, and this monitor names the guards still running every
+# ORBIT_GUARD_PROGRESS_SECONDS. A guard is running while its output slot has a
+# .started file and no .done file.
+start_progress_monitor() {
+  mkfifo "$guard_logs/progress.stop"
+  exec 4>&2 5<>"$guard_logs/progress.stop"
+  (
+    trap - EXIT
+    stop_signal=""
+    # The timed read is the timer, so no `sleep` child can outlive the monitor.
+    # A parent killed before it could stop the monitor ends the loop too.
+    while ! read -r -t "$progress_seconds" stop_signal <&5 && kill -0 $$ 2>/dev/null; do
+      running=""
+      for slot_started in "$guard_logs"/*.started; do
+        [[ -e "${slot_started%.started}.done" ]] || running="$running $(<"$slot_started")"
+      done
+      if [[ -n "$running" ]]; then
+        echo "ci-guardrails-progress: still running:$running" >&4
+      fi
+    done
+  ) >/dev/null &
+  progress_pid=$!
+}
+
+# Stops the monitor once no lane is left to join, before the last lane's
+# buffered output prints.
+stop_progress_monitor() {
+  if [[ -z "$progress_pid" || -n "$guard_pool_pid$exclusive_lane_pid" ]]; then return 0; fi
+  printf 'stop\n' >&5
+  wait "$progress_pid" || true
+  progress_pid=""
+  exec 4>&- 5>&-
+}
 
 # Joins the background guard pool: prints its output in launch order and folds
 # its status into the first failure. The exit trap joins too, so a failing cargo
@@ -113,6 +151,7 @@ join_guard_pool() {
   if [[ -z "$guard_pool_pid" ]]; then return 0; fi
   wait "$guard_pool_pid" || status=$?
   guard_pool_pid=""
+  stop_progress_monitor
   cat "$guard_logs/pool.out"
   cat "$guard_logs/pool.err" >&2
   if [[ -f "$guard_logs/pool.phase" ]]; then
@@ -131,6 +170,7 @@ join_exclusive_lane() {
   if [[ -z "$exclusive_lane_pid" ]]; then return 0; fi
   wait "$exclusive_lane_pid" || status=$?
   exclusive_lane_pid=""
+  stop_progress_monitor
   cat "$guard_logs/exclusive.out"
   cat "$guard_logs/exclusive.err" >&2
   if [[ -f "$guard_logs/exclusive.end" ]]; then
@@ -174,6 +214,7 @@ report_phases() {
   local status=$? record
   join_guard_pool
   join_exclusive_lane
+  stop_progress_monitor
   join_check_chain
   record_repository_guards
   if ((${#phase_records[@]})); then
@@ -452,6 +493,13 @@ if [[ ! "$done_wait_seconds" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
+# Seconds between the monitor's lines naming the guards still running.
+progress_seconds="${ORBIT_GUARD_PROGRESS_SECONDS:-30}"
+if [[ ! "$progress_seconds" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ci-guardrails: ORBIT_GUARD_PROGRESS_SECONDS must be a positive integer: $progress_seconds" >&2
+  exit 1
+fi
+
 # Records one finished pool member. Arguments: launch index, status.
 record_finished_guard() {
   statuses[$1]=$2
@@ -530,6 +578,8 @@ reap_unsignaled_guard() {
     if [[ "$status" -eq 0 ]]; then status=1; fi
     printf 'ci-guardrails: %s exited without signaling completion (exit %s)\n' \
       "${names[$index]}" "$status" >>"$guard_logs/${slots[$index]}.err"
+    : >"$guard_logs/${slots[$index]}.done"
+    echo "ci-guardrails-progress: ${names[$index]} exited without signaling completion" >&4
     record_finished_guard "$index" "$status"
     return 0
   done
@@ -606,14 +656,16 @@ drain_pool() {
 start_guard() {
   local slot="$1" index="$2" notify="$3" name="${4##*/}"
   shift 3
+  printf '%s\n' "$name" >"$guard_logs/$slot.started"
   (
+    started=$SECONDS
     # bash 3.2 drops TIMEFORMAT when errexit aborts a failing timed command,
     # so a guard that exits non-zero would publish no duration line. Suspend
     # errexit only around `time` and return the command status unchanged.
-    # The command does not inherit the completion fifo.
+    # The command does not inherit the completion fifo or the progress fds.
     set +e
     (
-      exec 3>&-
+      exec 3>&- 4>&- 5>&-
       TIMEFORMAT="ci-guardrails: $name %3R s"
       if [[ "$slot_prefix" == exclusive- ]]; then
         time { "$@"; }
@@ -622,6 +674,8 @@ start_guard() {
       fi
     )
     status=$?
+    : >"$guard_logs/$slot.done"
+    echo "ci-guardrails-progress: $name finished in $((SECONDS - started)) s" >&4
     if [[ "$notify" == true ]]; then
       printf '%s\n' "$index" >&3
     fi
@@ -817,6 +871,7 @@ guard_phase_started=$SECONDS
 # in the checkout. TMPDIR may point there; both lanes get the shared root instead.
 if [[ "$checks" == false ]]; then
   guard_tmpdir="$(python3 "$repo_root/scripts/ci/guard_scratch.py")"
+  start_progress_monitor
 fi
 if [[ "$static" == false && "$checks" == false ]]; then
   exclusive_started=$SECONDS
