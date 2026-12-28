@@ -2205,7 +2205,16 @@ fn hold_resume_before_a_commit(f: &Fixture, holder: &str) -> (String, String) {
         f,
         json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
     );
-    let resumed = f.action("candidate_resume", json!({"job_run_id":run.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"],"prior_job_run_id":setup["prior_job_run_id"]}));
+    let resumed = f.action(
+        "candidate_resume",
+        json!({
+            "job_run_id": run.run_id,
+            "task_ids": [f.task],
+            "workspace_path": setup["workspace_path"],
+            "base_sha": setup["base_sha"],
+            "prior_job_run_id": setup["prior_job_run_id"],
+        }),
+    );
     assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     assert_eq!(resumed["reused_branch"], f.branch);
@@ -2313,7 +2322,13 @@ pub(super) fn footprint_held_resume_before_a_commit_keeps_the_pull_request() {
         &f,
         json!({"task_ids":[f.task],"footprint_deferred":true,"footprint_wait_seconds":0}),
     );
-    let input = json!({"job_run_id":run.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"],"prior_job_run_id":setup["prior_job_run_id"]});
+    let input = json!({
+        "job_run_id": run.run_id,
+        "task_ids": [f.task],
+        "workspace_path": setup["workspace_path"],
+        "base_sha": setup["base_sha"],
+        "prior_job_run_id": setup["prior_job_run_id"],
+    });
     let held_tip = git(&f.repo, &["rev-parse", &local_ref]);
     let stray = git(
         &f.repo,
@@ -2381,14 +2396,43 @@ pub(super) fn footprint_held_resume_before_a_commit_keeps_the_pull_request() {
         "conflicting base change\ncomplete published candidate 17\n",
     )
     .unwrap();
-    let commit = f.action("git_commit", json!({"job_run_id":run.run_id,"scope":"all","workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
+    let commit = f.action(
+        "git_commit",
+        json!({
+            "job_run_id": run.run_id,
+            "scope": "all",
+            "workspace_path": checkout,
+            "base_sha": setup["base_sha"],
+            "base_ref": setup["base_ref"],
+        }),
+    );
     assert_eq!(commit["committed"], true);
-    let pushed = f.action("git_push", json!({"job_run_id":run.run_id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]}));
+    let pushed = f.action(
+        "git_push",
+        json!({
+            "job_run_id": run.run_id,
+            "workspace_path": checkout,
+            "branch": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"],
+        }),
+    );
     assert_eq!(pushed["remote_sha_before"], f.head);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(git(&checkout, &["rev-parse", "HEAD"]));
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    let opened = f.action("pr_open", json!({"job_run_id":run.run_id,"workspace_path":checkout,"completed_task_ids":[f.task],"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":setup["base_sha"]}));
+    let opened = f.action(
+        "pr_open",
+        json!({
+            "job_run_id": run.run_id,
+            "workspace_path": checkout,
+            "completed_task_ids": [f.task],
+            "head": f.branch,
+            "base": "main",
+            "base_ref": setup["base_ref"],
+            "base_sha": setup["base_sha"],
+        }),
+    );
     assert_eq!(opened["pr_reused"], true);
     assert_eq!(opened["pr_number"], "17");
 }
