@@ -103,6 +103,10 @@ impl_test_host! {
                 });
             }
             if let Some(output) = locked(&self.scripted).get(action).cloned() {
+                let hook = locked(&self.before_scripted).take_if(|(name, _)| *name == action);
+                if let Some((_, hook)) = hook {
+                    hook();
+                }
                 locked(&self.scripted_inputs).insert(action.to_string(), input.clone());
                 return Ok(output);
             }

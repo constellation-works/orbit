@@ -13,10 +13,10 @@ export { el };
 const ARM_COLORS = 7;
 const GUARDRAIL_LABELS = { ok: "ok", breached: "breached", straddles: "straddles", unknown: "unknown" };
 const GUARDRAIL_STATUS_HINTS = {
-  ok: "The estimate and its interval are within the guardrail limit.",
-  breached: "The arm's point estimate is beyond the guardrail limit.",
-  straddles: "The estimate is within the limit, but its interval crosses it or is unavailable, so a breach cannot be ruled out.",
-  unknown: "There is no usable arm-to-control difference, so this guardrail cannot be classified.",
+  ok: "The point estimate of the difference from control and its interval are within the guardrail limit.",
+  breached: "The point estimate of the difference from control is beyond the guardrail limit.",
+  straddles: "The point estimate of the difference from control is within the limit, but its interval crosses it or is unavailable, so a breach cannot be ruled out.",
+  unknown: "There is no usable difference from control, so this guardrail cannot be classified.",
 };
 // ---- formatting -------------------------------------------------------------
 

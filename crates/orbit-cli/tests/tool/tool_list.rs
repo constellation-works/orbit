@@ -1197,3 +1197,668 @@ fn builtin_tool_descriptions_cite_existing_skill_references_and_sections() {
         broken.join("\n")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::init(&work);
+    orbit_at_home(&work, &home)
+        .args(["workspace", "init", "--name", "single-field-array"])
+        .assert()
+        .success();
+
+    let executable = work.join("array-tool");
+    std::fs::write(
+        &executable,
+        "#!/bin/sh\nprintf '[{\"id\":1,\"name\":\"alpha\"},{\"id\":2,\"name\":\"beta\"}]\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let name = "qa.array_projection";
+    orbit_at_home(&work, &home)
+        .args([
+            "tool",
+            "add",
+            executable.to_str().unwrap(),
+            "--name",
+            name,
+            "--description",
+            "returns a JSON array of objects",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success();
+
+    let run_json = |args: &[&str]| -> Value {
+        let stdout = orbit_at_home(&work, &home)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        serde_json::from_slice(&stdout).unwrap()
+    };
+
+    assert_eq!(
+        run_json(&["tool", "run", name, "--input", "{}", "--fields", "id"]),
+        json!([{"id": 1}, {"id": 2}]),
+        "non-bare single-field --fields on a JSON array must project each object element"
+    );
+    assert_eq!(
+        run_json(&["tool", "run", name, "--input", "{}", "--fields", "id,name"]),
+        json!([{"id": 1, "name": "alpha"}, {"id": 2, "name": "beta"}]),
+    );
+
+    let created = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Array projection check",
+            "description": "Verify single-field bare wrapping stays intact",
+            "complexity": "low",
+            "acceptance_criteria": ["Keep array projection"],
+            "model": "codex",
+        })
+        .to_string(),
+    ]);
+    let task_id = created["id"].as_str().unwrap().to_string();
+    let expected_readiness = run_json(&["task", "show", &task_id, "--json"])["readiness"].clone();
+
+    for field in [
+        "id",
+        "acceptance_criteria",
+        "relations",
+        "readiness",
+        "terminal",
+    ] {
+        let title = format!("Write projection {field}");
+        let added = run_json(&[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": title,
+                "description": "Projection regression",
+                "complexity": "low",
+                "acceptance_criteria": ["Keep values"],
+                "relations": [{"type": "spawned_from", "target": task_id}],
+                "field": field
+            })
+            .to_string(),
+            "--fields",
+            field,
+        ]);
+        assert!(added.get(field).is_some(), "add {field}: {added}");
+        if field == "relations" {
+            assert_eq!(added[field][0]["target"], task_id);
+        }
+        let updated = run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": task_id, "plan": "Keep projections", "field": field}).to_string(),
+            "--fields",
+            field,
+        ]);
+        let expected = run_json(&["task", "show", &task_id, "--json"]);
+        if field == "readiness" {
+            assert_eq!(updated[field]["ready"], expected[field]["ready"]);
+            assert_eq!(updated[field]["gaps"], expected[field]["gaps"]);
+        } else if field == "terminal" {
+            assert_eq!(updated[field], false);
+        } else {
+            assert_eq!(updated[field], expected[field], "update {field}: {updated}");
+        }
+    }
+
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "title"}).to_string(),
+            "--fields",
+            "title",
+        ]),
+        json!({"title": "Array projection check"}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "acceptance_criteria"}).to_string(),
+            "--fields",
+            "acceptance_criteria",
+        ]),
+        json!({"acceptance_criteria": ["Keep array projection"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "readiness"}).to_string(),
+            "--fields",
+            "readiness",
+        ]),
+        json!({"readiness": expected_readiness}),
+    );
+
+    // A bare value is keyed under the input `field` name before CLI
+    // `--fields` filtering: a mismatched single selection drops it to {}
+    // instead of mislabeling it, and a multi-field selection that names
+    // the projected field keeps it whole.
+    let with_relations = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Bare relations parent check",
+            "description": "Carries a relation for bare projection checks",
+            "complexity": "low",
+            "acceptance_criteria": ["Keep relations"],
+            "relations": [{"type": "spawned_from", "target": task_id}],
+            "model": "codex",
+        })
+        .to_string(),
+    ]);
+    let relation_task_id = with_relations["id"].as_str().unwrap().to_string();
+    let relation_expected = run_json(&["task", "show", &relation_task_id, "--json"]);
+    assert_eq!(relation_expected["relations"][0]["target"], task_id);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+
+    for (tool, input) in [
+        ("orbit.task.show", json!({"id": task_id, "field": "status"})),
+        (
+            "orbit.task.show",
+            json!({"id": task_id, "field": "readiness"}),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": task_id, "plan": "Keep projections", "field": "status"}),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": task_id, "plan": "Keep projections", "field": "readiness"}),
+        ),
+    ] {
+        let fields = if input["field"] == "status" {
+            "id"
+        } else {
+            "title"
+        };
+        assert_eq!(
+            run_json(&[
+                "tool",
+                "run",
+                tool,
+                "--input",
+                &input.to_string(),
+                "--fields",
+                fields,
+            ]),
+            json!({}),
+            "mismatched single --fields must drop the bare value: {tool} {input}"
+        );
+    }
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": "Mismatched bare add check",
+                "description": "Verify mismatched bare wrapping on add",
+                "complexity": "low",
+                "acceptance_criteria": ["Drop mismatched bare value"],
+                "model": "codex",
+                "field": "status"
+            })
+            .to_string(),
+            "--fields",
+            "id",
+        ]),
+        json!({}),
+        "mismatched single --fields on add must drop the bare value"
+    );
+
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": relation_task_id, "field": "relations"}).to_string(),
+            "--fields",
+            "relations,id",
+        ]),
+        json!({"relations": relation_expected["relations"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "readiness"}).to_string(),
+            "--fields",
+            "readiness,id",
+        ]),
+        json!({"readiness": expected["readiness"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "field": "status"}).to_string(),
+            "--fields",
+            "status,id",
+        ]),
+        json!({"status": expected["status"]}),
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": relation_task_id, "plan": "Keep projections", "field": "relations"})
+                .to_string(),
+            "--fields",
+            "relations,id",
+        ]),
+        json!({"relations": relation_expected["relations"]}),
+    );
+    let multi_readiness = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep projections", "field": "readiness"}).to_string(),
+        "--fields",
+        "readiness,id",
+    ]);
+    assert_eq!(
+        multi_readiness["readiness"]["ready"], expected["readiness"]["ready"],
+        "{multi_readiness}"
+    );
+    assert_eq!(
+        multi_readiness["readiness"]["gaps"], expected["readiness"]["gaps"],
+        "{multi_readiness}"
+    );
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": task_id, "plan": "Keep projections", "field": "status"}).to_string(),
+            "--fields",
+            "status,id",
+        ]),
+        json!({"status": expected["status"]}),
+    );
+}
+
+#[test]
+fn tool_run_treats_null_projection_keys_as_absent_and_leaves_malformed_guarded_fields_to_the_tool()
+{
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::init(&work);
+    orbit_at_home(&work, &home)
+        .args(["workspace", "init", "--name", "null-projection-keys"])
+        .assert()
+        .success();
+
+    let run_json = |args: &[&str]| -> Value {
+        let stdout = orbit_at_home(&work, &home)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        serde_json::from_slice(&stdout).unwrap()
+    };
+
+    let parent_id = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Null projection parent",
+            "description": "Relation target for the null projection check",
+            "complexity": "low",
+            "acceptance_criteria": ["Exist as a relation target"],
+            "model": "codex",
+        })
+        .to_string(),
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A JSON null `field` is an absent key for every task write, as the MCP path already treats it.
+    let created = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Null projection keys",
+            "description": "JSON null projection keys are absent",
+            "complexity": "low",
+            "acceptance_criteria": ["Accept null projection keys"],
+            "model": "codex",
+            "relations": [{"type": "spawned_from", "target": parent_id}],
+            "field": null,
+        })
+        .to_string(),
+        "--fields",
+        "id",
+    ]);
+    let task_id = created["id"].as_str().unwrap().to_string();
+
+    run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Accept null field", "field": null}).to_string(),
+    ]);
+    let with_comments = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Accept null field", "field": null}).to_string(),
+        "--fields",
+        "comments",
+    ]);
+    assert!(with_comments.get("comments").is_some(), "{with_comments}");
+
+    // A JSON null `fields` is absent too, so the bare `field` answer keeps its wrapping.
+    let readiness = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep readiness", "fields": null, "field": "readiness"})
+            .to_string(),
+        "--fields",
+        "readiness",
+    ]);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+    assert_eq!(
+        readiness["readiness"]["ready"], expected["readiness"]["ready"],
+        "{readiness}"
+    );
+    assert_eq!(
+        readiness["readiness"]["gaps"], expected["readiness"]["gaps"],
+        "{readiness}"
+    );
+
+    let relations = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep relations", "fields": null, "field": "relations"})
+            .to_string(),
+        "--fields",
+        "relations",
+    ]);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+    assert_eq!(relations["relations"], expected["relations"], "{relations}");
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "fields": null, "field": "relations"}).to_string(),
+            "--fields",
+            "relations",
+        ]),
+        json!({"relations": expected["relations"]}),
+    );
+
+    // A null or malformed `field` on a guarded create reaches the tool, which
+    // names it as an unknown field in guarded mode.
+    for (index, field) in [json!(null), json!(123), json!("")].into_iter().enumerate() {
+        orbit_at_home(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.task.add",
+                "--input",
+                &json!({
+                    "workspace": work.to_str().unwrap(),
+                    "request_id": format!("null-projection-{index}"),
+                    "title": "Guarded malformed field",
+                    "description": "Guarded writes refuse an unknown field",
+                    "acceptance_criteria": ["Refuse the field"],
+                    "model": "codex",
+                    "field": field,
+                })
+                .to_string(),
+            ])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("unknown field 'field'"));
+    }
+    let snapshot = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.show",
+        "--input",
+        &json!({"workspace": work.to_str().unwrap(), "id": task_id, "snapshot": true}).to_string(),
+    ]);
+    let revision = snapshot["revision"].clone();
+    // An ignored `limit` makes a bare snapshot projection answer `value` and
+    // `note`, which `--fields` selects as they are.
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({
+                "workspace": work.to_str().unwrap(),
+                "id": task_id,
+                "snapshot": true,
+                "field": "revision",
+                "limit": 1,
+            })
+            .to_string(),
+            "--fields",
+            "value,note",
+        ]),
+        json!({"value": revision, "note": "limit was ignored for snapshot: true"}),
+    );
+    for (index, field) in [json!(null), json!(123), json!("")].into_iter().enumerate() {
+        orbit_at_home(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.task.update",
+                "--input",
+                &json!({
+                    "workspace": work.to_str().unwrap(),
+                    "request_id": format!("null-projection-edit-{index}"),
+                    "id": task_id,
+                    "expected_revision": revision,
+                    "title": "Guarded edit refuses the malformed field",
+                    "field": field,
+                })
+                .to_string(),
+            ])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("unknown field 'field'"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tool_doctor_emits_nonzero_issue_notice_through_output_sink() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::seal_lookup_boundary(&work);
+
+    let executable = work.join("disabled-doctor-tool");
+    std::fs::write(&executable, "#!/bin/sh\nprintf '{\"ok\":true}\\n'\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let name = "qa.doctor_notice";
+    orbit_at_home(&work, &home)
+        .args([
+            "tool",
+            "add",
+            executable.to_str().unwrap(),
+            "--name",
+            name,
+            "--description",
+            "disabled fixture for tool doctor",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success();
+    orbit_at_home(&work, &home)
+        .args(["tool", "disable", name, "--format", "json"])
+        .assert()
+        .success();
+
+    let plain = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "plain"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let plain_stdout = String::from_utf8_lossy(&plain.stdout);
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(plain_stdout.contains(name), "{plain_stdout}");
+    assert!(
+        !plain_stdout.contains("issue(s) found."),
+        "notice belongs on stderr: {plain_stdout}"
+    );
+    assert!(
+        plain_stderr.contains("1 issue(s) found."),
+        "expected issue notice on stderr: {plain_stderr}"
+    );
+
+    let json_out = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert!(parsed.is_array(), "{parsed}");
+    assert!(
+        String::from_utf8_lossy(&json_out.stderr).contains("1 issue(s) found."),
+        "{}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+
+    let ndjson_out = orbit_at_home(&work, &home)
+        .args(["tool", "doctor", "--format", "ndjson"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    for line in String::from_utf8_lossy(&ndjson_out.stdout).lines() {
+        serde_json::from_str::<Value>(line).unwrap();
+    }
+    assert!(
+        String::from_utf8_lossy(&ndjson_out.stderr).contains("1 issue(s) found."),
+        "{}",
+        String::from_utf8_lossy(&ndjson_out.stderr)
+    );
+
+    let table = orbit_at_home(&work, &home)
+        .env("TERM", "xterm")
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .args(["tool", "doctor", "--format", "table"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let table_stdout = String::from_utf8_lossy(&table.stdout);
+    let table_stderr = String::from_utf8_lossy(&table.stderr);
+    assert!(
+        table_stdout.contains(name) && !table_stdout.contains("issue(s) found."),
+        "{table_stdout}"
+    );
+    assert!(
+        table_stderr.contains("1 issue(s) found.") && !table_stderr.contains("\x1b["),
+        "redirected notice stays unstyled via Block::notice: {table_stderr:?}"
+    );
+}
+
+#[test]
+fn tool_call_state_help_matches_states_and_table_columns() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::seal_lookup_boundary(&work);
+
+    let out = orbit_at_home(&work, &home)
+        .args(["tool", "call-state", "--help"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8_lossy(&out);
+    for expected in [
+        "pending",
+        "completed",
+        "unsettled",
+        "unresolved",
+        "key",
+        "tool",
+        "state",
+        "claim time",
+        "execution",
+        "`--json`",
+        "`input_digest`",
+    ] {
+        assert!(
+            help.contains(expected),
+            "orbit tool call-state --help missing `{expected}`:\n{help}"
+        );
+    }
+}

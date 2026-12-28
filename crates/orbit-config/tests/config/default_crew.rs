@@ -195,7 +195,7 @@ fn default_crew_refuses_a_lone_claude_crew_without_a_fallback() {
     };
     assert!(
         message.contains(
-            "[workflow].default_crew must be set when defining [crews.*]; choose one of: claude"
+            "[workflow].default_crew must be set when defining [crews.*]; choose one of: \"claude\""
         ),
         "wrong refusal: {message}"
     );

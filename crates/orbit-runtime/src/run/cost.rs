@@ -174,6 +174,9 @@ pub struct InvocationSpend {
     /// Run identity scoped to the runtime's workspace.
     #[serde(default)]
     pub job_run_id: String,
+    /// Whether this spend was reported by a follower rather than recorded locally.
+    #[serde(default)]
+    pub follower_reported: bool,
     /// Activity that produced this spend, when recorded.
     #[serde(default)]
     pub activity_id: Option<String>,

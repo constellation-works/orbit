@@ -58,10 +58,10 @@ pub(super) fn adopt_published_branch(
     )
 }
 
-/// [`adopt_published_branch`], also recognizing local branch tips left at the
-/// immutable worktree base of an authenticated `blocked_adoption_conflict`
-/// successor on the same branch (moving that held branch aside so its conflict
-/// worktree stays untouched).
+/// [`adopt_published_branch`], also recognizing local branch tips the host
+/// proved were left at a run's immutable worktree base: by an authenticated
+/// `blocked_adoption_conflict` successor, or by a resume held on its deferred
+/// footprint. A held checkout's branch is moved aside, so it stays untouched.
 pub(super) fn adopt_published_branch_with_conflict_tips(
     process_env: &dyn VcsEnvironment,
     workspace_path: &Path,

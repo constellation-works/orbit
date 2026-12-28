@@ -54,7 +54,7 @@ That is the default list. A tag applies only while every path the candidate chan
 
 ### Who can set the tags
 
-Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. So is an update from a caller that Orbit cannot identify as the operator, such as a script without `ORBIT_OPERATOR=1` or a dashboard without an operator session. Removing a tag is always allowed.
+Only filing a task, or an operator update, can add either tag. An agent's update is refused when it adds one, including the implementer's own update during its run. So is an update from a caller that Orbit cannot identify as the operator, such as a script without `ORBIT_OPERATOR=1` or a dashboard without an operator session. These tags do not by themselves restrict removal. If either is also listed in `workflow.approval_hold_tags`, that setting still prevents a non-operator from removing it while the task is proposed; see [Hold proposals for a person](#hold-proposals-for-a-person).
 
 Orbit treats each of these as that agent, even when the server process has no agent environment:
 
@@ -144,7 +144,7 @@ Mapped tags match trimmed and ignoring case. A workspace mapping overrides the g
 
 ### Who can set a mapped tag
 
-The same rule as `skip-review` holds. Only filing a task, including an auto-task definition, or an operator update may add one. An agent's update that adds one is refused. Removal is always allowed.
+The same rule as `skip-review` holds. Only filing a task, including an auto-task definition, or an operator update may add one. An agent's update that adds one is refused, even if the tag is also listed in `workflow.approval_hold_tags`. The review-skip rule by itself does not restrict removal. If the tag is also an approval hold, a non-operator cannot remove it from a proposed task; see [Hold proposals for a person](#hold-proposals-for-a-person).
 
 The built-in `skip-review` and `skip-validation` tags keep their behaviour and cannot be remapped.
 
@@ -445,9 +445,13 @@ Approve it. The tag can stay: a task in the backlog is not affected, and a drain
 
 Any approval that does not come from a drain, a CI sweep, a resident or an act council works as before.
 
+### Add a listed tag
+
+The approval-hold setting itself does not restrict adding a listed tag. If that tag is also a built-in light-delivery tag or a mapped review-skip tag, the separate review-skip rule refuses an agent update that adds it. Filing a task and operator updates can add it.
+
 ### Remove a listed tag
 
-Only an operator can remove a listed tag from a `proposed` task, with `orbit task update` or on the dashboard. Every other write is refused, including one from a pilot, `orbit tool run` or an MCP session, whether it removes the tag, replaces the tag list without it or comes with a start. Anyone can add a listed tag. Tasks in other statuses are not affected.
+Only an operator can remove a listed tag from a `proposed` task, with an operator task update or on the dashboard. Every non-operator write is refused if it removes the tag, replaces the tag list without it or combines removal with a start. This still applies when the tag is also a built-in or mapped review-skip tag: those rules do not weaken the proposal hold. In other task statuses, the approval-hold removal guard does not apply.
 
 ### What the hold does
 

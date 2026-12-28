@@ -101,6 +101,8 @@ pub enum PrivateVcsFailureClass {
     LocalMergeQuotaRefused,
     /// The local GitHub quota guard refused a delivery PR list before dispatch.
     LocalGraphqlPrListQuotaRefused,
+    /// The local GitHub quota guard refused a delivery PR view before dispatch.
+    LocalGraphqlPrViewQuotaRefused,
     /// The host holds no usable GitHub credential: no login or token, or the
     /// provider rejected the one sent.
     Credential,
@@ -122,6 +124,7 @@ impl PrivateVcsFailureClass {
                 | Self::Permission
                 | Self::LocalMergeQuotaRefused
                 | Self::LocalGraphqlPrListQuotaRefused
+                | Self::LocalGraphqlPrViewQuotaRefused
         )
     }
 }

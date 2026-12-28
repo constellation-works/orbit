@@ -7,6 +7,7 @@ use super::board::ModelRow;
 use super::compute::Scales;
 use super::execution::{ExecutionCounts, execution_json};
 use super::measures::{MEASURE_COUNT, MEASURES, REVIEW_OUTCOME, review_supported, weighted_terms};
+use crate::app::agent::fact::fact_run_key;
 use crate::app::agent::score::REVIEW_MIN_SUPPORT;
 use crate::app::agent::{AgentFacts, Owner, WindowBounds};
 
@@ -173,7 +174,7 @@ pub(super) fn effort_split(
                 )
         })
         .map(
-            |fact| match (&fact.execution, labelled.get(&fact.job_run_id)) {
+            |fact| match (&fact.execution, labelled.get(&fact_run_key(fact))) {
                 (None, Some(identity)) => {
                     std::borrow::Cow::Owned(orbit_store::contract::InvocationAccountingFact {
                         execution: Some(identity.clone()),

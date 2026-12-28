@@ -16,7 +16,9 @@ use chrono::{DateTime, Duration, Utc};
 use std::sync::Arc;
 
 use super::build::{add_running, series};
-use super::{HostCapacity, HostLoad, HostLoadForecast, MemoryTerms, RunningDelivery};
+use super::{
+    HostCapacity, HostLoad, HostLoadForecast, MemoryScenarios, MemoryTerms, RunningDelivery,
+};
 use crate::host::resource::profile::{ProfileMatch, ProfileSet};
 
 /// The class a simulated delivery without a profile is recorded under.
@@ -129,7 +131,7 @@ pub fn simulated_forecast(
             host.baseline_memory_bytes,
             memory.iter().map(MemoryTerms::bytes).collect(),
         ),
-        memory_terms: memory,
+        memory_terms: memory.into_iter().map(MemoryScenarios::new).collect(),
         profiles,
     }
 }

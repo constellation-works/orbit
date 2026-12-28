@@ -6,6 +6,8 @@
 //! open pull request, or a cycle without the right.
 
 use orbit_core::app::task::{TaskAddOptions, add_task_with_options};
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::with_actor;
 use orbit_types::task::{TaskHoldText, TaskOrigin};
 
 use super::landing::{LandingForge, action_rows, live_cycle, status};
@@ -272,6 +274,28 @@ fn archiving_is_refused_for_operator_work_tags_holds_and_open_pull_requests() {
     assert_refused(
         archive(&fx, &run, &human, evidence.clone()),
         &format!("it was created by `{creator}`, a human"),
+    );
+    // Before program names were automation, one was a name a person gave, so
+    // such a creator may still be the operator [ORB-42808].
+    let named = task::add_task(
+        &with_actor(fx.runtime.clone(), ActorIdentity::program("nightly")),
+        TaskAddParams {
+            title: "A repair filed under a program name".into(),
+            plan: "Fix it.".into(),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let creator = task::get_task(fx.runtime.stored(), &named)
+        .unwrap()
+        .created_by;
+    assert_eq!(creator.as_deref(), Some("program:nightly"));
+    assert_refused(
+        archive(&fx, &run, &named, evidence.clone()),
+        "it was created by `program:nightly`",
     );
     let requested = agent_task(
         &fx,

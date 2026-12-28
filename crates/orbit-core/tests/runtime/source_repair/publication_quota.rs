@@ -2,15 +2,20 @@
 
 use chrono::Utc;
 use orbit_common::{Env, OrbitError, ProviderReadThrottle};
-use orbit_core::app::task;
+use orbit_core::app::task::{self, OperatorRequeueDisposition};
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
-use orbit_types::workflow::{ClaimFailureClass, DeliveryRefusal};
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{ClaimFailureClass, DeliveryRefusal, JobRunState};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
+use super::fixture::complete_terminal_timing;
 use super::publication::Publication;
+use crate::external_merge_fixture::{BOT, FakeForge};
 
 /// GitHub's answer to an authenticated read once the quota is used up.
 const THROTTLED: &str = "gh: API rate limit exceeded for user ID 42. (HTTP 403)\n";
@@ -273,8 +278,120 @@ fn unreadable_answer_without_a_rate_limit_does_not_wait() {
     p.unchanged(&p.state);
 }
 
+/// Publication of an explicit repair held on quota at `pr_open`, after its
+/// push, with the run finalized and its task still `in-progress`.
+fn held_at_pr_open() -> Publication {
+    let p = pushed();
+    refuse_read(&p, 1, &throttled_until(now() + 3 * 3600));
+    open(&p, || {}).0.unwrap_err();
+    let stored = p.f.runtime.stored();
+    let mut run = orbit_core::app::run::show_job_run_observed(stored, &p.id).unwrap();
+    run.state = JobRunState::Held;
+    run.pid = None;
+    run.finished_at = Some(Utc::now());
+    complete_terminal_timing(&mut run);
+    let workspace = p.f.runtime.base().workspace_id().unwrap();
+    stored
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| tx.job_run().put(&workspace, &run, None))
+        .unwrap();
+    // The fixture drives actions directly and records only `push`; inspection
+    // reads the setup checkpoint before it looks for `pr_open`.
+    let mut state = orbit_core::app::run::read_run_state(stored, &p.id)
+        .unwrap()
+        .unwrap();
+    let setup = json!({"job_run_id": p.id});
+    state.record_step(0, JobRunState::Success, Some(setup.clone()), None);
+    state.record_pipeline_output("worktree", setup);
+    orbit_core::app::run::write_run_state(stored, &p.id, &state).unwrap();
+    assert_eq!(status(&p), TaskStatus::InProgress);
+    p
+}
+
+fn status(p: &Publication) -> TaskStatus {
+    task::get_task(p.f.runtime.stored(), &p.f.task)
+        .unwrap()
+        .status
+}
+
+#[track_caller]
+fn assert_inspection_refused(p: &Publication, run_id: &str, reason: &str) {
+    let error = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &p.f.runtime,
+        "orbit.workflow.run.resume",
+        json!({"id": run_id, "source_repair": {"action": "inspect", "task_id": p.f.task}}),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains(reason), "{error}");
+}
+
+fn held_repair_has_no_resume_or_inspection_route() {
+    let p = held_at_pr_open();
+    assert_inspection_refused(&p, &p.id, "task status does not allow source repair");
+    assert_inspection_refused(
+        &p,
+        &p.f.source.run_id,
+        "newer execution has candidate/publication evidence",
+    );
+    let resume =
+        orbit_core::app::run::submit_resume_run(&p.f.runtime, &p.id, Some("operator"), None)
+            .unwrap_err()
+            .to_string();
+    assert!(resume.contains("covers one attempt only"), "{resume}");
+    for moved in [TaskStatus::Blocked, TaskStatus::Review] {
+        orbit_core::test_support::EngineHost::new(&p.f.runtime)
+            .apply_task_automation_update(
+                &p.f.task,
+                TaskAutomationUpdate {
+                    status: Some(moved),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_inspection_refused(&p, &p.id, "source lacks pr_open evidence");
+    }
+}
+
+fn operator_can_discard_a_held_repair_while_in_progress() {
+    let p = held_at_pr_open();
+    let reply = task::requeue_task_as_operator(
+        &p.f.runtime,
+        &p.f.task,
+        "start over",
+        OperatorRequeueDisposition::DiscardCandidate,
+        Some("human:operator"),
+    )
+    .unwrap();
+    assert_eq!(reply["candidate_discarded"], true);
+    assert_eq!(status(&p), TaskStatus::Backlog);
+}
+
+fn operator_can_settle_a_hand_merged_held_repair() {
+    let p = held_at_pr_open();
+    let mut merge = FakeForge::merged(
+        4818,
+        format!("orbit/{}-8a736694", p.f.task),
+        format!("Delivers {}", p.f.task),
+        BOT,
+        "main",
+    );
+    merge.url = "https://github.com/owner/repository/pull/4818".into();
+    merge.head_sha = p.current["headRefOid"].as_str().unwrap().into();
+    let forge = FakeForge::default();
+    forge.0.lock().unwrap().recent.push(merge);
+    let runtime = orbit_core::runtime::with_task_pr_forge(p.f.runtime.clone(), Arc::new(forge));
+    let settled = task::settle_externally_merged_task(&runtime, &p.f.task).unwrap();
+    assert_eq!(settled.previous_status, TaskStatus::InProgress);
+    assert_eq!(status(&p), TaskStatus::Done);
+}
+
 crate::scenario_table!(
     publication_quota_scenarios,
+    held_repair_has_no_resume_or_inspection_route,
+    operator_can_discard_a_held_repair_while_in_progress,
+    operator_can_settle_a_hand_merged_held_repair,
     local_guard_refusal_waits_for_the_reset_and_publishes,
     throttled_answer_waits_and_rechecks_before_publishing,
     identity_changed_during_the_hold_is_refused,

@@ -317,9 +317,6 @@ pub(crate) fn pilot_hold_resolution(
             Some(PilotAdmissionHold::StableTierBreaking(hold))
                 if stated.is_some_and(|(verdict, _)| verdict.overrides_findings()) =>
             {
-                if !is_human_attributed_task_actor(actor) {
-                    return Ok(None);
-                }
                 (
                     STABLE_TIER_BREAKING_RESOLVED,
                     Some(json!(hold)),
@@ -401,6 +398,7 @@ pub(crate) fn pilot_hold_resolution(
         .as_deref()
         .and_then(|message| message.lines().next())
         .map(str::trim);
+    task::require_person_writer(actor)?;
     Ok(Some(
         TaskHistoryEntry::new(chrono::Utc::now(), actor, event)
             // For people, and for a binary that predates the typed decision.

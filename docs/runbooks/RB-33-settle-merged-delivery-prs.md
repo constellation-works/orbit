@@ -79,7 +79,7 @@ A delivery pull request has an `orbit/<task-id>-…` head branch and a body nami
 - Its author is a delivery identity (`pr.delivery_authors`, else the forge login). Other accepted authors are a follower handoff the owner accepted, or a pull request kept with a released or failed claim's candidate (including a before-landing evidence hold).
 - A claim's pull request must merge into its recorded landing branch. That is the accepted handoff's branch, or the original admission receipt's branch for a released or failed claim. A missing or expired admission receipt cannot prove that branch.
 - Other delivery pull requests must merge into the base branch of the task's delivery run, else the workspace base branch.
-- A local delivery held after it published its pull request is pinned to that publication's number, branch and head.
+- A local delivery with `done` completion that stopped after it published its pull request is pinned to that publication's number, branch and head.
 - For a task outside backlog, the pull request may also have merged at the authenticated final candidate of an accepted, complete review. When that candidate is not the published head, it is a replacement under [Recover a changed publication](#recover-a-changed-publication).
 - It may also merge after either that candidate or the published head was brought up to its base (such as with `gh pr update-branch`). Every added commit must be a clean merge of commits already on the target branch before this merge. The landing note then names the verified starting head and the merged head.
 - A merged head carrying any other commit does not settle the task, unless it is an authenticated replacement under [Recover a changed publication](#recover-a-changed-publication).

@@ -380,6 +380,53 @@ fn completion_deadline_holds_are_expected_but_other_evidence_stays_unexpected() 
             "a deadline sentence quoted inside another failure stays unexpected: {quoted}"
         );
     }
+
+    // Legacy `handoff_land` `failed:` wrapper emitted when `stop_on` converted
+    // `CompletionBudgetExpired` into `OrbitError::Execution` before settling.
+    let wrapped_tail = "execution failed: handoff_land: execution failed: \
+                        workflow prerequisite evidence is unavailable \
+                        (completion deadline expired)";
+    for action in ["handoff_land", "`handoff_land`"] {
+        for prefix in [
+            "",
+            "execution failed: ",
+            "v2 job dispatch: ",
+            "execution failed: v2 job dispatch: ",
+        ] {
+            let message = format!("{prefix}deterministic action {action} failed: {wrapped_tail}");
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(&message),
+                ),
+                FailureClass::Expected,
+                "an anchored handoff_land wrapped completion-deadline failure is expected: {message}"
+            );
+        }
+    }
+
+    let backtick_wrapped = format!("deterministic action `handoff_land` failed: {wrapped_tail}");
+    let bare_wrapped = format!("deterministic action handoff_land failed: {wrapped_tail}");
+    for rejected in [
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {backtick_wrapped}"),
+        format!("execution failed: plugin tool 'pilot.refresh' exited with 1: {bare_wrapped}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{backtick_wrapped}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{bare_wrapped}"),
+        format!("deterministic action `other_action` failed: {wrapped_tail}"),
+        format!("deterministic action `candidate_land` failed: {backtick_wrapped}"),
+        format!("{backtick_wrapped}; unrelated detail"),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&rejected),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, stderr-tail, mismatched, or suffixed handoff_land wrapped deadline stays unexpected: {rejected}"
+        );
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@ title: Auto-tasks — Overview
 id: DS-15
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-24
+updated_date: 2026-12-28
 last_validated: 2026-11-15
 status: Accepted
 stage: shipped
@@ -140,7 +140,9 @@ re-init does not overwrite a workspace-authored definition of the same name.
 - `friction-curation` — disabled-by-default daily evidence-first pass that deduplicates open
   friction records, re-verifies survivors against current behavior, resolves
   records that no longer reproduce, and files non-duplicate fix tasks for
-  verified-real issues (ORB-10440, embedded by ORB-10549).
+  verified-real issues (ORB-10440, embedded by ORB-10549). Records Canon's Orbit adapter keeps,
+  including ones whose `canoninbox` block is damaged, are left unchanged and reported for owner
+  action unless the owner authorized a Canon transition for the run.
 - `security-review` — disabled-by-default weekly evidence-backed review pinned
   to one clean commit (`source_revision`), evaluating five calibrated trust
   boundaries (`role-and-room-authorization`,

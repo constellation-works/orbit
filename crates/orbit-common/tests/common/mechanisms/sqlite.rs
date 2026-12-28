@@ -787,9 +787,10 @@ fn sqlite_permission_repair_is_safe_or_explicitly_refused() {
     }
 }
 
-/// A SQLite busy result keeps its lock-busy class through the translators, and
-/// reads, codes and serializes exactly as the `Store` or `Migration` error it
-/// would otherwise have been; quoting SQLite's words is not the class.
+/// A SQLite busy result keeps its lock-busy class through the translators,
+/// reports `lock_busy` on the wire, and reads and serializes as the `Store`
+/// or `Migration` error it would otherwise have been; quoting SQLite's words
+/// is not the class.
 #[test]
 fn busy_sqlite_error_classifies_as_lock_busy_and_reads_as_its_layer() {
     use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};

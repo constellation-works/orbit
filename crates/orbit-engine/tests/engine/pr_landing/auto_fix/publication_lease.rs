@@ -42,6 +42,7 @@ fn bind_adopted_head(fx: &Fixture, host: &DeliveryHost, adopted: &str) {
         candidate_ref: None,
         retained_patch: None,
         base_only_merge: None,
+        held_resume_tip: None,
     });
 }
 

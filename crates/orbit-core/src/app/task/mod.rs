@@ -266,7 +266,7 @@ pub(crate) use handoff_claim::{
 };
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
-    authoritative_recovery_outcome, effective_actor_label,
+    authoritative_recovery_outcome, effective_actor_label, require_person_writer,
 };
 pub(crate) use helpers::{
     authored_role_value, build_task_comments, crew_assigned_history, describe_optional_field_value,

@@ -301,10 +301,13 @@ fn rows(
             let run_id = task
                 .attempt_at(review.at)
                 .and_then(|index| task.attempts[index].runner.run_id.clone());
+            let accounting_run_id = task
+                .attempt_at(review.at)
+                .and_then(|index| task.attempts[index].runner.accounting_run_id.as_deref());
             let (effort, source) = main_effort_with_source(
                 facts,
                 MainInvocationUnit {
-                    run_id: run_id.as_deref(),
+                    run_id: accounting_run_id.or(run_id.as_deref()),
                     activity: MainActivity::Review,
                     task_id: Some(&task.id),
                     model: runner.model.as_deref(),
@@ -404,7 +407,10 @@ fn rows(
         let (effort, source) = main_effort_with_source(
             facts,
             MainInvocationUnit {
-                run_id: runner.run_id.as_deref(),
+                run_id: runner
+                    .accounting_run_id
+                    .as_deref()
+                    .or(runner.run_id.as_deref()),
                 activity: MainActivity::ReviewJob,
                 task_id: Some(filer),
                 model: runner.model.as_deref(),
@@ -507,7 +513,10 @@ fn rows(
         let effort = main_invocation_effort(
             facts,
             MainInvocationUnit {
-                run_id: charge.run_id.as_deref(),
+                run_id: charge
+                    .accounting_run_id
+                    .as_deref()
+                    .or(charge.run_id.as_deref()),
                 activity,
                 task_id: Some(&charge.task_id),
                 model: charge.model.as_deref(),
