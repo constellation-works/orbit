@@ -275,6 +275,7 @@ pub fn execute_job_with_resume(
             }
             Err(error) => {
                 let error = completion_quota_refusal(&ctx, step, error);
+                let error = pr_open_quota_hold(&ctx, error);
                 let failure_code = error.step_failure_code();
                 // The typed code rides on the job outcome: an `Err` would
                 // collapse at the `OrbitError` boundary and persist no code.
@@ -501,13 +502,7 @@ fn completion_quota_refusal(
     if hold.fallback.is_none() && declined_quota_can_hold(ctx) {
         // Without the authenticated record this is an ordinary observation
         // hold: a resume reads the forge and applies every gate again.
-        let reset = i64::try_from(hold.reset_epoch_seconds)
-            .ok()
-            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-            .map_or_else(
-                || hold.reset_epoch_seconds.to_string(),
-                |time| time.to_rfc3339(),
-            );
+        let reset = quota_reset_text(hold.reset_epoch_seconds);
         return DispatchError::DeliveryRefused {
             cause: None,
             action: "pr_complete".into(),
@@ -518,6 +513,40 @@ fn completion_quota_refusal(
         };
     }
     unadmitted_completion_quota(hold, message)
+}
+
+/// Hold an owner-local run whose `pr_open` pull request lookup the local
+/// GraphQL quota guard refused: the candidate was not judged and the reset is
+/// known. A claimed leaf keeps the failure, which its owner settles.
+fn pr_open_quota_hold(ctx: &ExecCtx<'_>, error: DispatchError) -> DispatchError {
+    match error {
+        DispatchError::PrOpenGraphqlQuota {
+            reset_epoch_seconds,
+            message,
+        } if !is_claimed_run(&ctx.input) => DispatchError::DeliveryRefused {
+            cause: None,
+            action: "pr_open".into(),
+            refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+            message: format!(
+                "{}: pr_open could not list pull requests ({message}); `graphql` reads may \
+                 resume at {reset}; the run is held and the task stays in progress; after the \
+                 reset, `orbit job resume {}` looks for an open pull request again before \
+                 creating one",
+                orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code(),
+                ctx.run_id,
+                reset = quota_reset_text(reset_epoch_seconds),
+            ),
+        },
+        other => other,
+    }
+}
+
+/// A quota reset as RFC 3339, or the raw epoch seconds when out of range.
+fn quota_reset_text(reset_epoch_seconds: u64) -> String {
+    i64::try_from(reset_epoch_seconds)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map_or_else(|| reset_epoch_seconds.to_string(), |time| time.to_rfc3339())
 }
 
 /// Whether a quota refusal the host declined to record may still hold the run.

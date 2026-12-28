@@ -129,7 +129,6 @@ fn conclude_infrastructure(attempt: &Attempt<'_, '_>) -> Option<types::FinalReco
 /// leaf's task is its owner's, as above.
 fn conclude_rate_limit(attempt: &Attempt<'_, '_>) -> Option<types::FinalRecoveryVerdict> {
     let rate_limited = match attempt.error {
-        DispatchError::PrOpenGraphqlQuota { .. } => true,
         DispatchError::DeterministicActionFailed { action, message } => {
             orbit_types::workflow::is_github_rate_limit_failure(action, message)
         }

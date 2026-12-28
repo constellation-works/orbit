@@ -1,7 +1,9 @@
 //! Recovery admission and the post-recovery retry loop.
 
 use orbit_types::workflow::AgentBlocker;
-use orbit_types::workflow::{PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY};
+use orbit_types::workflow::{
+    PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY, is_claimed_run,
+};
 
 use super::commit::commit_recovery_repair_for_retry;
 use super::decision::{PendingRecoveryAttempt, RecoveryAdmission, attempt_recovery_activity};
@@ -553,6 +555,19 @@ fn post_recovery_attempt(
         Err(DispatchError::CompletionCoreQuota { hold, message }) => {
             PostRecovery::Settled(Err(DispatchError::CompletionCoreQuota {
                 hold,
+                message: format!(
+                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
+                ),
+            }))
+        }
+        // Keep the typed lookup refusal so `execute` holds the run until the
+        // quota resets. A claimed leaf keeps the ordinary failure below.
+        Err(DispatchError::PrOpenGraphqlQuota {
+            reset_epoch_seconds,
+            message,
+        }) if !is_claimed_run(&ctx.input) => {
+            PostRecovery::Settled(Err(DispatchError::PrOpenGraphqlQuota {
+                reset_epoch_seconds,
                 message: format!(
                     "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
                 ),

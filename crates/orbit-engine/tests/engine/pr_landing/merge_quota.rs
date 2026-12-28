@@ -3,9 +3,10 @@
 use orbit_common::PrivateVcsFailureClass;
 use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
-    PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT, UNMET_CRITERIA_MET_BY_PIPELINE_EVENT,
-    UNMET_CRITERIA_REPORTED_EVENT, pr_completion_has_mutation_provenance,
+    DeliveryRefusal, HeldFailure, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, UNMET_CRITERIA_HELD_EVENT,
+    UNMET_CRITERIA_MET_BY_PIPELINE_EVENT, UNMET_CRITERIA_REPORTED_EVENT,
+    pr_completion_has_mutation_provenance,
 };
 
 use super::owed_evidence::{bubblewrap_coverage, notes, seed_bubblewrap_report};
@@ -14,28 +15,66 @@ use super::*;
 /// Core calls left when the merge is requested: exactly the delivery reserve.
 const RESERVE_AFTER_POLL: u64 = 100;
 
+#[derive(Clone, Copy)]
+enum PrList {
+    Owner,
+    OwnerAfterRecovery,
+    Claimed,
+    OtherFailure,
+}
+
 #[test]
-fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
+fn local_graphql_pr_list_refusal_holds_the_owner_run() {
     isolated(
-        "merge_quota::local_graphql_pr_list_refusal_reaches_owner_recovery",
+        "merge_quota::local_graphql_pr_list_refusal_holds_the_owner_run",
         |sandbox| {
-            for claimed in [false, true] {
+            for case in [
+                PrList::Owner,
+                PrList::OwnerAfterRecovery,
+                PrList::Claimed,
+                PrList::OtherFailure,
+            ] {
                 let (fx, host) = fx_host(sandbox);
                 let now = u64::try_from(Utc::now().timestamp()).unwrap();
                 let reset = now + 300;
                 let store = GithubQuotaStore::new(fx.forge.join("graphql-quota"));
-                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
-                store.record_throttle(
-                    &GithubQuotaPolicy::default(),
-                    &account,
-                    github_quota::RESOURCE_GRAPHQL,
-                    &orbit_common::ProviderReadThrottle {
-                        reset_epoch_seconds: Some(reset),
-                        ..Default::default()
-                    },
-                    now,
-                );
+                let exhaust = {
+                    let store = store.clone();
+                    move || {
+                        store.record_throttle(
+                            &GithubQuotaPolicy::default(),
+                            &github_quota::inherited_account_key(&orbit_common::Env::capture()),
+                            github_quota::RESOURCE_GRAPHQL,
+                            &orbit_common::ProviderReadThrottle {
+                                reset_epoch_seconds: Some(reset),
+                                ..Default::default()
+                            },
+                            now,
+                        );
+                    }
+                };
+                let list_failure = fx.forge.join("pr-list-failure");
+                match case {
+                    PrList::Owner | PrList::Claimed => exhaust(),
+                    PrList::OtherFailure => {
+                        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+                    }
+                    // The first lookup fails for another reason; the quota
+                    // runs out while step recovery works.
+                    PrList::OwnerAfterRecovery => {
+                        fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
+                        *locked(&host.before_scripted) = Some((
+                            "test_recovery",
+                            Box::new(move || {
+                                std::fs::remove_file(list_failure).unwrap();
+                                exhaust();
+                            }),
+                        ));
+                    }
+                }
                 host.script("setup", json!({"workspace_path": fx.repo}));
+                host.script("test_recovery", json!({"recovered": true}));
+                host.script("test_failure", json!({}));
                 host.script(
                     "test_final_decision",
                     json!({
@@ -44,22 +83,40 @@ fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
                     }),
                 );
                 let input = fx.open_input(&fx.candidate, &fx.base_sha);
-                let asset = json!({
+                let recovery = matches!(case, PrList::OwnerAfterRecovery);
+                let mut asset = json!({
                 "schemaVersion":2,"kind":"Job","metadata":{"name":"quota_fixture"},
                 "spec":{"state":"enabled","kind":"workflow","steps":[
                     {"id":"setup","spec":{"type":"deterministic","action":"setup","config":{}}},
                     {"id":"pr_open", "default_input":input,
                      "spec":{"type":"deterministic","action":"pr_open","config":{}}}
                 ]}});
+                if recovery {
+                    asset["spec"]["steps"][1]["recovery_activity"] = json!("test_recovery");
+                }
                 let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+                let activity = |action: &str| {
+                    load_activity_asset(
+                        &json!({
+                            "schemaVersion":2,"kind":"Activity","metadata":{"name":action},
+                            "spec":{"type":"deterministic","description":"fixture",
+                                "action":action,"config":{}}
+                        })
+                        .to_string(),
+                    )
+                    .unwrap()
+                    .spec
+                };
                 job.final_recovery_activity = Some("test_final_decision".into());
-                job.resolved_final_recovery_activity = Some(load_activity_asset(&json!({
-                    "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_final_decision"},
-                    "spec":{"type":"deterministic","description":"fixture",
-                        "action":"test_final_decision","config":{}}
-                }).to_string()).unwrap().spec);
+                job.resolved_final_recovery_activity = Some(activity("test_final_decision"));
+                job.failure_activity = Some("test_failure".into());
+                job.resolved_failure_activity = Some(activity("test_failure"));
+                if recovery {
+                    job.steps[1].resolved_recovery_activity = Some(activity("test_recovery"));
+                }
                 let audit = tempfile::tempdir().unwrap();
                 let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let claimed = matches!(case, PrList::Claimed);
                 let result =
                     github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
                         execute_job_with_resume(
@@ -71,30 +128,82 @@ fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
                             None,
                         )
                     });
-                assert!(result.is_err() || result.as_ref().is_ok_and(|outcome| !outcome.success));
-                let Err(DispatchError::PrOpenGraphqlQuota {
-                    reset_epoch_seconds,
-                    ..
-                }) = &result
-                else {
-                    panic!("expected typed quota refusal: {result:?}");
-                };
-                assert_eq!(*reset_epoch_seconds, reset);
-                assert!(
-                    !fx.forge_calls()
-                        .iter()
-                        .any(|call| call == "pr list" || call == "pr create")
-                );
-                let applied = host.scripted_input("applied_final_recovery");
-                if claimed {
-                    assert_eq!(
-                        applied["decision"], "escalate",
-                        "claimed leaf is judged by its owner"
-                    );
-                    assert!(host.scripted_input("test_final_decision").is_object());
-                } else {
-                    assert_eq!(applied["decision"], "requeue", "{applied}");
-                    assert!(!locked(&host.scripted_inputs).contains_key("test_final_decision"));
+                assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
+                let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
+                let comments = host.comments(TASK_ID);
+                match case {
+                    PrList::Owner | PrList::OwnerAfterRecovery => {
+                        let Err(
+                            error @ DispatchError::DeliveryRefused {
+                                action, refusal, ..
+                            },
+                        ) = &result
+                        else {
+                            panic!("expected a held run: {result:?}");
+                        };
+                        assert_eq!(action, "pr_open");
+                        let message = error.to_string();
+                        // What finalization reads to end the run `held`.
+                        assert_eq!(
+                            HeldFailure::of_local(Some(refusal.error_code()), Some(&message)),
+                            Some(HeldFailure::DeliveryRefused(
+                                DeliveryRefusal::ForgeObservationUnavailable
+                            )),
+                            "{message}"
+                        );
+                        let reset =
+                            chrono::DateTime::from_timestamp(i64::try_from(reset).unwrap(), 0)
+                                .unwrap()
+                                .to_rfc3339();
+                        assert!(message.contains(&reset), "{message}");
+                        assert!(message.contains(RUN_ID), "{message}");
+                        assert!(!ran("applied_final_recovery"));
+                        assert!(!ran("test_final_decision"));
+                        assert!(!ran("test_failure"));
+                        assert_eq!(ran("test_recovery"), recovery);
+                        assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
+                        if !recovery {
+                            assert!(
+                                comments.iter().any(|c| c.message.contains("is held")),
+                                "{comments:?}"
+                            );
+                        }
+                    }
+                    PrList::Claimed => {
+                        let Err(DispatchError::PrOpenGraphqlQuota {
+                            reset_epoch_seconds,
+                            ..
+                        }) = &result
+                        else {
+                            panic!("expected typed quota refusal: {result:?}");
+                        };
+                        assert_eq!(*reset_epoch_seconds, reset);
+                        assert_eq!(
+                            host.scripted_input("applied_final_recovery")["decision"],
+                            "escalate",
+                            "claimed leaf is judged by its owner"
+                        );
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                    }
+                    PrList::OtherFailure => {
+                        assert!(
+                            matches!(
+                                &result,
+                                Err(DispatchError::DeterministicActionFailed { action, .. })
+                                    if action == "pr_open"
+                            ),
+                            "{result:?}"
+                        );
+                        assert!(ran("test_final_decision"));
+                        assert!(ran("test_failure"));
+                        assert!(
+                            comments
+                                .iter()
+                                .any(|c| c.message.contains("handoff failed")),
+                            "{comments:?}"
+                        );
+                    }
                 }
             }
         },
