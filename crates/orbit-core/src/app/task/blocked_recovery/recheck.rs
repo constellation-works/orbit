@@ -22,6 +22,7 @@
 //! it cannot settle is left for final recovery.
 
 use orbit_common::OrbitError;
+use orbit_store::contract::TaskRow;
 use orbit_types::task::{TaskComment, TaskHistoryEntry, TaskStatus};
 use serde::Serialize;
 
@@ -85,20 +86,15 @@ pub struct BlockedRecheckSettlement {
 pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let mut settled = Vec::new();
-    let blocked = task::list_tasks_filtered(
-        rt.stored(),
-        Some(TaskStatus::Blocked),
-        None,
-        None,
-        None,
-        None,
-        None,
-    )?;
-    for task in blocked {
+    // Read once for every check below. Each settlement reads its task again
+    // under the write lock before it writes.
+    let mut blocked = rt.stored().task().blocked_rows()?;
+    for row in &blocked {
+        let task = &row.task;
         if task.tags.iter().any(|tag| tag.starts_with("auto-task:")) {
             let reason = TaskAutomation(rt).superseded_delivery_attempt(&task.id);
             let result = reason.and_then(|reason| match reason {
-                Some(why) => settle_superseded_attempt(rt.stored(), &task, why),
+                Some(why) => settle_superseded_attempt(rt.stored(), task, why),
                 None => Ok(None),
             });
             match result {
@@ -121,16 +117,17 @@ pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, 
             Ok(None) => {}
             Err(error) => warn_left_blocked(&task.id, "external merge", &error),
         }
-        match settle_green_checks_of(rt.host(), &task.id) {
+        match settle_green_checks_of(rt.host(), row) {
             Ok(Some(settlement)) => settled.push(settlement),
             Ok(None) => {}
             Err(error) => warn_left_blocked(&task.id, "checks green", &error),
         }
     }
+    blocked.retain(|row| settled.iter().all(|done| done.task_id != row.task.id));
     // Infrastructure blocks: the requeues write their own cleared note;
     // the recheck adds its uniform entry.
     let mut cleared = Vec::new();
-    match task::requeue_cleared_infra_blocked_tasks(rt.stored()) {
+    match task::requeue_cleared_infra_blocks_among(rt.stored(), &blocked) {
         Ok(tasks) => cleared.extend(tasks.into_iter().map(|task| {
             let why = format!(
                 "the provider launcher `{}` for `{}` resolves again",
@@ -140,7 +137,7 @@ pub fn recheck_blocked_tasks(rt: &Run) -> Result<Vec<BlockedRecheckSettlement>, 
         })),
         Err(error) => warn_left_blocked("*", "infrastructure", &error),
     }
-    match task::requeue_cleared_transient_infra_blocks(rt) {
+    match task::requeue_cleared_transient_infra_blocks_among(rt, &blocked) {
         Ok(tasks) => cleared.extend(tasks.into_iter().map(|task| {
             let why = format!(
                 "transient infrastructure ({}) cleared: its probe passes",
@@ -224,9 +221,10 @@ fn settle_external_merge_of(
 
 fn settle_green_checks_of(
     rt: &Host,
-    task_id: &str,
+    row: &TaskRow,
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
-    let task = task::get_task(rt.stored(), task_id)?;
+    let task = &row.task;
+    let task_id = task.id.as_str();
     let Some(number) = task
         .github_pr_number()
         .and_then(|number| number.parse::<u64>().ok())
@@ -235,14 +233,13 @@ fn settle_green_checks_of(
     };
     // Cheap gate before any forge read: a run failure that recorded a
     // base-red failure must have blocked this episode.
-    let history = task::get_task_history(rt.stored(), task_id)?;
-    let Some(episode) = base_red_block_episode(&history) else {
+    let Some(episode) = base_red_block_episode(&row.history) else {
         return Ok(None);
     };
-    if operator_only_requeue(rt.stored(), &task).is_some() {
+    if operator_only_requeue(rt.stored(), task).is_some() {
         return Ok(None);
     }
-    if mechanical_bound(rt.stored(), &task, "recheck").is_err() {
+    if mechanical_bound(rt.stored(), task, "recheck").is_err() {
         return Ok(None);
     }
     let forge = rt.task_pr_forge();

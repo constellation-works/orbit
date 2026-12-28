@@ -42,6 +42,9 @@ pub(crate) struct Host<'a> {
     /// runs, shared by page observation, reconciliation and admission.
     head: RefCell<Option<(String, SourceRevision)>>,
     inspection_cache: Option<&'a SourceCache>,
+    /// The scheduler pass's cache: its state routines share one fetched head
+    /// per branch.
+    pass_cache: Option<&'a SourceCache>,
     /// One provider-hold scan per evaluation clock, shared by observation and
     /// admission. Observation replaces it when its clock differs.
     pilot_hold: RefCell<Option<PilotHoldCache>>,

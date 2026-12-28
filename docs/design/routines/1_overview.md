@@ -3,11 +3,11 @@ title: Routines — Overview
 id: DS-12
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-11-25
 status: Accepted
 stage: building
-next: "Scheduler pass slices 2 to 4 [ORB-40365]: measure passes on a release with slice 1, then build the forecast run and the index change."
+next: "Measure scheduled passes on a release with scheduler pass slice 7 [ORB-42507]."
 feature: routines
 doc_role: overview
 type: design
@@ -36,7 +36,7 @@ its [evaluation section](./2_design.md#31-delivery-and-state-evaluation) explain
 initialization and persisted debt. [3_vision.md](./3_vision.md) holds deferred work.
 
 > **Status.** v1 shipped in [ORB-10021]; the At a Glance table lists the actual home of
-> each concern. The [scheduler pass](./specs/scheduler-pass.md) is approved in part: slice 1, one timing line per pass, is built [ORB-40838], and so are slice 3 [ORB-40855] and slice 4 [ORB-40854]; slice 2 is approved and not built yet [ORB-40365]. Targets are `job:<name>` in v1 — see [Routine targets are catalog references only — no inline command payloads](./4_decisions.md#routine-targets-are-catalog-references-only--no-inline-command-payloads) for why `activity:` is
+> each concern. The [scheduler pass](./specs/scheduler-pass.md) is approved in part: slice 1, one timing line per pass, is built [ORB-40838], and so are slice 3 [ORB-40855], slice 4 [ORB-40854] and slice 7 [ORB-42507]; slice 2 is measured, and slices 5 and 6 are not approved [ORB-40365]. Targets are `job:<name>` in v1 — see [Routine targets are catalog references only — no inline command payloads](./4_decisions.md#routine-targets-are-catalog-references-only--no-inline-command-payloads) for why `activity:` is
 > reserved. `orbit-cmd::registry_routines` composes local host identity and the workspace
 > catalog from `orbit-registry` with registered runtimes; `orbit-automation` owns
 > the scheduler kernels, with Core supplying task facts, dispatch and status assembly.
@@ -186,8 +186,9 @@ fragmentation this feature exists to end.
 - [ORB-22688] split the clock into its own `orbit-clock` crate to cut serial `orbit-core` compile work.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, which mints nothing unless a memory experiment runs.
 - [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
-- [ORB-40365] approved slices 1 to 4 of the scheduler pass build split; slice 2 is not built yet.
+- [ORB-40365] approved slices 1 to 4 and 7 of the scheduler pass build split and holds the measurements of slice 2.
 - [ORB-40838] built slice 1 of that split: one timing line per scheduler pass, and `timing` in `clock tick --json`.
 - [ORB-40854] built slice 4: an index rebuild accepts a relation to a missing task.
+- [ORB-42507] built slice 7: routine evaluation and blocked recovery no longer read finished tasks and runs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -187,7 +187,12 @@ fn maybe_trip(
         .and_then(|breaker| breaker.floor_at.as_deref())
         .map(parse_stored_timestamp)
         .transpose()?;
-    let fires = observed_fires(store, routine, dispatch)?;
+    // The newest few fires settle nearly every pass. The full page is read
+    // only when skipped fires leave the streak undecided.
+    let mut fires = observed_fires(store, routine, dispatch, BREAKER_TRIP_THRESHOLD)?;
+    if !streak_is_decided(&fires, floor) {
+        fires = observed_fires(store, routine, dispatch, OBSERVED_FIRE_LIMIT)?;
+    }
     let failures: Vec<&ObservedFire> = fires
         .iter()
         .filter(|fire| floor.is_none_or(|floor| fire.created_at > floor))
@@ -245,6 +250,29 @@ fn maybe_trip(
     )))
 }
 
+/// Whether the newest [`BREAKER_TRIP_THRESHOLD`] of `fires`, newest first and
+/// read [`BREAKER_TRIP_THRESHOLD`] per source, already say if the failure
+/// streak trips. A shorter list is every fire there is. A fire at or before
+/// `floor`, or one that neither failed nor was skipped, ends the streak. Only
+/// a skipped fire makes the answer depend on older ones.
+fn streak_is_decided(fires: &[ObservedFire], floor: Option<DateTime<Utc>>) -> bool {
+    if fires.len() < BREAKER_TRIP_THRESHOLD {
+        return true;
+    }
+    let mut skipped = false;
+    for fire in &fires[..BREAKER_TRIP_THRESHOLD] {
+        if floor.is_some_and(|floor| fire.created_at <= floor) {
+            return true;
+        }
+        match fire.outcome {
+            ObservedOutcome::Failed(_) => {}
+            ObservedOutcome::Ignored => skipped = true,
+            ObservedOutcome::InFlight | ObservedOutcome::Succeeded => return true,
+        }
+    }
+    !skipped
+}
+
 fn open_gate(
     store: &orbit_store::Store,
     breaker: &RoutineBreakerRecord,
@@ -255,7 +283,7 @@ fn open_gate(
 ) -> Result<GateAttempt, OrbitError> {
     if let Some(trial_started_at) = breaker.trial_started_at.as_deref() {
         let trial_started_at = parse_stored_timestamp(trial_started_at)?;
-        let fires = observed_fires(store, routine, dispatch)?;
+        let fires = observed_fires(store, routine, dispatch, OBSERVED_FIRE_LIMIT)?;
         let Some(trial) = select_trial_fire(&fires, trial_started_at) else {
             // Nothing has fired yet: the trial stays admitted, and a bypass
             // trial keeps asking for its immediate fire.
@@ -517,20 +545,22 @@ pub fn breaker_trial_status(
     }
 }
 
-/// The routine's newest fires, newest first: its cron fire rows and, for a
+/// The routine's newest fires, newest first, at most `limit` from each source:
+/// its cron fire rows and, for a
 /// state-, delivery- or condition-triggered routine, the runs its automation
 /// admitted. A run present in both is counted once.
 fn observed_fires(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
+    limit: usize,
 ) -> Result<Vec<ObservedFire>, OrbitError> {
     let cron_fires = store
         .read()?
         .routine()
-        .recent_fires(&routine.definition.name, OBSERVED_FIRE_LIMIT)?;
+        .recent_fires(&routine.definition.name, limit)?;
     let automation_runs = if is_event_driven(routine) {
-        dispatch.routine_runs(routine, OBSERVED_FIRE_LIMIT)?
+        dispatch.routine_runs(routine, limit)?
     } else {
         Vec::new()
     };

@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-23
+updated_date: 2026-12-28
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -974,11 +974,12 @@ compatibility alias remains a spelling of it, so an installed unit still invokin
 `orbit clock tick`. The retired `ship_sweep` routine and `orbit run ship-sweep` command are
 unrelated to it.
 
-**Approved in part; slices 1, 3 and 4 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
+**Approved in part; slices 1, 3, 4 and 7 built.** [Scheduler pass](./specs/scheduler-pass.md) defines how a pass is
 timed, puts cron routines first and defers other work one workspace at a time [ORB-40365]. Its
 slice 1, the timing line on every pass, is built [ORB-40838], as are slice 3, the forecast in
-its own run [ORB-40855], and slice 4, an index rebuild that accepts a relation to a missing
-task [ORB-40854]; slice 2 is not built yet.
+its own run [ORB-40855], slice 4, an index rebuild that accepts a relation to a missing
+task [ORB-40854], and slice 7, routine evaluation and blocked recovery that read no finished
+tasks or runs [ORB-42507]. Slices 5 and 6, the new order, are not approved.
 
 The shipped clock, delivery/state evaluation and replica-local exceptions are
 complete: [ORB-12237] consolidated the clock, [ORB-11330] and [ORB-11331]
@@ -1008,7 +1009,7 @@ diagnostics without persisting state or dispatching work.
 - **State:** initialization inventories current eligible members in bounded pages,
   persisting scan continuation, material fingerprints, first-seen/change times
   and withheld reasons. Preparation best-effort fetches the configured branch on
-  a live tick and retains a local-ahead head or local fallback on fetch failure;
+  a live tick, once per pass for all state routines of a checkout, and retains a local-ahead head or local fallback on fetch failure;
   status and dry-run use existing refs without fetching. A member is due after
   settling for `debounce_minutes` or reaching `max_wait_minutes`. Admission rechecks
   eligibility and freezes member fingerprints/source, retry budget and deadline.
@@ -1094,7 +1095,8 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   its run state (`failed`, `timeout`, `interrupted`); a cron fire that never
   produced a run counts as `dispatch_failed`, `timed_out` or `fire_error`. The
   message never counts. Cron fires come from `routine_fires`; state, delivery
-  and condition routines from the job runs they triggered.
+  and condition routines from the job runs they triggered, among the 200 newest runs of
+  their job.
 - **Trip.** When the newest three fires since the last reset all failed with the
   same class, the sweep opens the breaker and skips the routine with reason
   `breaker_open`. One `routine_tripped` attention item per open breaker points
@@ -1302,5 +1304,6 @@ owner. Delivery and state admission still require the consumer's owner machine.
 - [ORB-40365] proposes a timed, reordered scheduler pass that serves deferred workspaces first.
 - [ORB-40838] built slice 1 of that split: one timing line per scheduler pass.
 - [ORB-40854] built slice 4 of that split: an index rebuild accepts a relation to a missing task.
+- [ORB-42507] built slice 7 of that split: routine evaluation and blocked recovery no longer read finished tasks and runs.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

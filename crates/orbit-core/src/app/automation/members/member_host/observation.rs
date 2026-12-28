@@ -42,6 +42,25 @@ impl Host<'_> {
         if self.trigger.kind == StateTriggerKind::DecisionRequested {
             return self.observe_decision_page(after, now);
         }
+        // While `acts.machine_approval` is off the act trigger is inert.
+        let inert = match self.trigger.kind {
+            StateTriggerKind::BlockEscalated
+            | StateTriggerKind::FindingUnverified
+            | StateTriggerKind::PilotWarningsHeld => true,
+            StateTriggerKind::ActRequested => !task::act_councils_sit(self.runtime.base()),
+            StateTriggerKind::PreparationEligible
+            | StateTriggerKind::ExecutionFailed
+            | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::NoticeStanding
+            | StateTriggerKind::ResidentDue => false,
+        };
+        if inert {
+            return Ok(MemberPage {
+                candidates: Vec::new(),
+                withheld: BTreeMap::new(),
+                next: None,
+            });
+        }
         let scan_before = after
             .map(serde_json::from_str)
             .transpose()
@@ -71,7 +90,7 @@ impl Host<'_> {
                 })?;
                 filter.select_ordered_snapshot(&snapshot, 50)
             }
-            _ => task::task_candidates(self.runtime.stored(), &filter, 50)?,
+            _ => task::open_task_candidates(self.runtime.stored(), &filter, 50)?,
         };
 
         let next = if tasks.total > tasks.items.len() {
@@ -120,15 +139,7 @@ impl Host<'_> {
             BTreeSet::new()
         };
 
-        // Read once for the page: while `acts.machine_approval` is off the
-        // act trigger is inert and reads no task.
-        let councils_sit = self.trigger.kind == StateTriggerKind::ActRequested
-            && task::act_councils_sit(self.runtime.base());
-
         for envelope in tasks.items {
-            if self.trigger.kind == StateTriggerKind::ActRequested && !councils_sit {
-                break;
-            }
             let task = match self.inspection_cache {
                 Some(cache) if self.dry_run => cache.task(&workspace_key, &envelope.id, || {
                     task::get_task(self.runtime.stored(), &envelope.id)
@@ -183,7 +194,7 @@ impl Host<'_> {
                         crew: bundle_crew(task.crew.as_deref()),
                     });
                 }
-                // Retired triggers: observe nothing.
+                // Retired triggers: answered above, before any read.
                 StateTriggerKind::BlockEscalated
                 | StateTriggerKind::FindingUnverified
                 | StateTriggerKind::PilotWarningsHeld => continue,

@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::members::{MemberAdmission, MemberHost, MemberOutcome, MemberPage};
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_store::contract::TaskListFilter;
 use orbit_types::task::Task;
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::automation::members::{
@@ -38,7 +39,17 @@ impl Host<'_> {
         let statuses = self.observed_statuses();
         let mut candidates = Vec::new();
         let mut withheld = BTreeMap::new();
-        for task in task::list_task_metadata(self.runtime.stored())? {
+        let mandates = TaskListFilter {
+            statuses: Some(statuses.clone()),
+            any_tags: vec![RESIDENT_TAG.to_string()],
+            ..TaskListFilter::default()
+        };
+        for task in self
+            .runtime
+            .stored()
+            .task()
+            .open_metadata_covering(&mandates)?
+        {
             if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) || !statuses.contains(&task.status)
             {
                 continue;

@@ -38,7 +38,19 @@ impl TaskRegistryStore {
         &self,
         partition_id: &str,
     ) -> Result<BTreeMap<String, IndexedTaskRow>, OrbitError> {
+        self.indexed_task_rows(partition_id, &[])
+    }
+
+    /// The index rows of a workspace whose status is one of `statuses`, or
+    /// every row when it is empty. The status index selects them, so a
+    /// narrowed read never walks the rows it leaves out.
+    pub(crate) fn indexed_task_rows(
+        &self,
+        partition_id: &str,
+        statuses: &[TaskStatus],
+    ) -> Result<BTreeMap<String, IndexedTaskRow>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
+        let (status_predicate, values) = indexed_status_sql(&partition_id, statuses);
         let conn = self.read()?;
         let task_type = self.task_type_projection(&conn, "i")?;
         // The unary `+` keeps the planner off `(workspace_id, tag, task_id)`
@@ -51,11 +63,11 @@ impl TaskRegistryStore {
                  FROM task_bundle_index i
                  LEFT JOIN task_bundle_tags t ON t.task_id = i.task_id AND +t.workspace_id = i.workspace_id
                  LEFT JOIN task_bundle_relations r ON r.source_task_id = i.task_id AND r.relation_type = 'child_of'
-                 WHERE i.workspace_id = ?1"
+                 WHERE i.workspace_id = ?{status_predicate}"
             ))
             .map_err(sqlite_store_error)?;
         let rows = stmt
-            .query_map([&partition_id], |row| {
+            .query_map(params_from_iter(values.iter()), |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     IndexedTaskRow {
@@ -324,6 +336,27 @@ impl TaskRegistryStore {
     }
 }
 
+/// `AND i.status IN (...)` for `statuses`, empty for none, with the values a
+/// statement binds: the workspace first, then the statuses.
+pub(super) fn indexed_status_sql(
+    partition_id: &str,
+    statuses: &[TaskStatus],
+) -> (String, Vec<Value>) {
+    let mut sql = String::new();
+    let mut values = vec![Value::Text(partition_id.to_owned())];
+    if !statuses.is_empty() {
+        sql.push_str(" AND i.status IN (");
+        push_placeholders(&mut sql, statuses.len());
+        sql.push(')');
+        values.extend(
+            statuses
+                .iter()
+                .map(|status| Value::Text(status.to_string())),
+        );
+    }
+    (sql, values)
+}
+
 /// `WHERE` predicate and its bound values for `filter` within one workspace.
 fn index_filter_sql(partition_id: &str, filter: &TaskIndexFilter) -> (String, Vec<Value>) {
     let mut sql = String::from("workspace_id = ?");
@@ -393,7 +426,7 @@ fn index_filter_sql(partition_id: &str, filter: &TaskIndexFilter) -> (String, Ve
     (sql, values)
 }
 
-fn push_placeholders(sql: &mut String, count: usize) {
+pub(super) fn push_placeholders(sql: &mut String, count: usize) {
     for index in 0..count {
         if index > 0 {
             sql.push_str(", ");

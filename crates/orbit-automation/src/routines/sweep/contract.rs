@@ -104,7 +104,8 @@ pub trait RoutineDispatch {
 
     /// Newest runs a state-, delivery- or condition-triggered routine's
     /// automation admitted, newest first, as the circuit breaker observes
-    /// them. Hosts that cannot list them report none.
+    /// them. A host may look only among the newest runs of the routine's job.
+    /// Hosts that cannot list them report none.
     fn routine_runs(
         &self,
         _routine: &LoadedRoutine,

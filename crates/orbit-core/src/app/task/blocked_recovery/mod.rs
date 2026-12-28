@@ -161,7 +161,12 @@ pub(crate) fn recovery_checkout_path(
             "recovery run id '{run_id}' cannot name a checkout"
         )));
     }
-    Ok(state_dir.join("recovery-checkouts").join(run_id))
+    Ok(recovery_checkouts_dir(state_dir).join(run_id))
+}
+
+/// Where every recovery run's checkout lives.
+pub(super) fn recovery_checkouts_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("recovery-checkouts")
 }
 
 #[cfg(test)]

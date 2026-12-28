@@ -22,6 +22,23 @@ impl TaskRegistryStore {
             .map_err(sqlite_store_error)
     }
 
+    /// The key [`Self::task_action_id`] resolves to `task_id`, through the
+    /// table's unique index on the task.
+    pub(crate) fn task_action_key(
+        &self,
+        workspace: &str,
+        task_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.read()?
+            .query_row(
+                "SELECT action_key FROM task_action_keys WHERE task_id=?1 AND +workspace_id=?2",
+                params![task_id, workspace],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_store_error)
+    }
+
     pub(crate) fn reserve_task_action(
         &self,
         workspace: &str,

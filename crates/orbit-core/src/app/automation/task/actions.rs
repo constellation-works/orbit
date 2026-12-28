@@ -562,9 +562,19 @@ pub(crate) fn superseded_delivery_attempt(
     let Some(machine) = runtime.automation_machine_identity() else {
         return Ok(None);
     };
+    // The task's own key names the one batch and attempt that can be replaced.
+    let Some((batch, prev)) = runtime
+        .stores()
+        .tasks()
+        .task_action_key(task_id)?
+        .as_deref()
+        .and_then(parse_attempt_action_key)
+        .map(|(batch, attempt)| (batch.to_string(), attempt))
+    else {
+        return Ok(None);
+    };
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let tasks = runtime.stores().tasks();
     let result = for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
@@ -580,61 +590,50 @@ pub(crate) fn superseded_delivery_attempt(
                 if active.action_id.as_deref() == Some(task_id) {
                     return Ok(ControlFlow::Continue(()));
                 }
-                for prev in 1..active.attempt {
-                    if tasks
-                        .automation_task_for_key(&attempt_action_key(&active.batch.id, prev))?
-                        .is_some_and(|task| task.id == task_id)
-                    {
-                        return Ok(ControlFlow::Break(format!(
-                            "consumer {} batch {} attempt {prev} was superseded by attempt {}",
-                            state.consumer, active.batch.id, active.attempt
-                        )));
-                    }
+                if active.batch.id == batch && prev < active.attempt {
+                    return Ok(ControlFlow::Break(format!(
+                        "consumer {} batch {batch} attempt {prev} was superseded by attempt {}",
+                        state.consumer, active.attempt
+                    )));
                 }
             }
-            let mut cursor: Option<(String, String)> = None;
-            loop {
-                let receipts = store.read().and_then(|snapshot| {
-                    snapshot.automation().receipts_page(
-                        &state.consumer,
-                        cursor
-                            .as_ref()
-                            .map(|(at, batch)| (at.as_str(), batch.as_str())),
-                        RECEIPT_LIMIT,
-                    )
-                })?;
-                if receipts.is_empty() {
-                    break;
-                }
-                for receipt in receipts {
-                    cursor = Some((receipt.accepted_at.to_rfc3339(), receipt.batch_id.clone()));
-                    if receipt.action_id == task_id {
-                        continue;
-                    }
-                    for prev in 1.. {
-                        let Some(task) = tasks.automation_task_for_key(&attempt_action_key(
-                            &receipt.batch_id,
-                            prev,
-                        ))?
-                        else {
-                            break;
-                        };
-                        if task.id == receipt.action_id {
-                            break;
-                        }
-                        if task.id == task_id {
-                            return Ok(ControlFlow::Break(format!(
-                                "consumer {} batch {} attempt {prev} was superseded by settled receipt for {}",
-                                state.consumer, receipt.batch_id, receipt.action_id
-                            )));
-                        }
-                    }
-                }
+            let receipt = store
+                .read()
+                .and_then(|snapshot| snapshot.automation().receipt(&state.consumer, &batch))?;
+            if let Some(receipt) = receipt
+                && receipt.action_id != task_id
+                && precedes_action(runtime, &batch, prev, &receipt.action_id)?
+            {
+                return Ok(ControlFlow::Break(format!(
+                    "consumer {} batch {batch} attempt {prev} was superseded by settled receipt for {}",
+                    state.consumer, receipt.action_id
+                )));
             }
             Ok(ControlFlow::Continue(()))
         },
     )?;
     Ok(result.break_value())
+}
+
+/// Whether no attempt of `batch` before `prev` is the task `action_id`: an
+/// attempt made after the one a receipt settled for was not replaced by it.
+fn precedes_action(
+    runtime: &Stored,
+    batch: &str,
+    prev: u32,
+    action_id: &str,
+) -> Result<bool, OrbitError> {
+    for attempt in 1..prev {
+        match runtime
+            .stores()
+            .tasks()
+            .automation_task_for_key(&attempt_action_key(batch, attempt))?
+        {
+            Some(task) if task.id != action_id => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`

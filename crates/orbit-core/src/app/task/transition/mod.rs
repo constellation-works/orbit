@@ -55,6 +55,7 @@ pub(crate) use requeue::INFRA_BLOCK_CLEARED_EVENT;
 pub use requeue::InfraBlockedTask;
 pub(crate) use requeue::{
     infra_blocked_in_rows, infra_blocked_tasks, requeue_cleared_infra_blocked_tasks,
+    requeue_cleared_infra_blocks_among,
 };
 pub use start::TaskStartRequest;
 pub use start::start_task_with_identity_and_crew;
