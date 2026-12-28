@@ -58,6 +58,11 @@ pub struct DrainProbeReport {
     /// drain starts and warns on a difference. Response-only, so it leaves
     /// the pull fingerprint unchanged.
     pub validation_gates: orbit_types::workflow::ValidationGates,
+    /// The owner's `pr.required_fields`. Unlike `validation_gates`, admission
+    /// does not capture this list; a follower compares it with its own copy
+    /// when its drain starts and warns on a difference. Response-only, so it
+    /// leaves the pull fingerprint unchanged.
+    pub pr_required_fields: Vec<String>,
     /// `true` when the caller would pass the admission ladder now.
     /// Undeclared optional caller fields are unknown and skip only the legs
     /// that compare those fields; owner-resolved ship mode and the owner's
@@ -228,6 +233,10 @@ pub fn drain_probe(
     let session = probe_session(rt.base().env(), session);
     let review = review_switches(rt, Utc::now())?;
     let validation_gates = super::contract::owner_validation_gates(rt.base());
+    let pr_required_fields = crate::runtime::pr_config(rt.base())
+        .conventions
+        .required_fields
+        .clone();
 
     Ok(DrainProbeReport {
         schema_version: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
@@ -240,6 +249,7 @@ pub fn drain_probe(
         ship,
         review,
         validation_gates,
+        pr_required_fields,
         admits: refusal.is_none(),
         refusal: refusal.map(|refusal| refusal.as_str().to_string()),
         diagnostics,
