@@ -456,9 +456,6 @@ pub(in crate::app::plugin) fn summary_for_installed(
     base: &Base,
 ) -> PluginSummary {
     let global_root = &base.global_root();
-    let workspace_root = &base.paths().repo_root;
-    let shared_root = &base.shared_root();
-    let env = base.environment().script_sandbox_environment();
     let (panels, links) = plugin
         .filter(|_| status == PluginStatus::Active)
         .map(|plugin| web_summaries(plugin, installed.first_party, &BTreeMap::new()))
@@ -512,18 +509,7 @@ pub(in crate::app::plugin) fn summary_for_installed(
         }),
         programs: plugin
             .map(|plugin| {
-                let grants = grants::recorded_program_grants(global_root, &installed.name);
-                let config = if grants.followed_programs.is_empty() {
-                    BTreeMap::new()
-                } else {
-                    base.environment()
-                        .config()
-                        .resolve_layers(&orbit_config::ConfigRoots::new(global_root, shared_root))
-                        .map(|config| config.plugins)
-                        .unwrap_or_default()
-                };
-                let backend = plugin_backend(global_root, installed, plugin, &config);
-                let mut programs = backend.spec().inspect_programs(env, Some(workspace_root));
+                let mut programs = inspect_plugin_programs(base, installed, plugin);
                 // Inspection reads the operator's PATH; the call path never does.
                 mark_resolution_drift(&mut programs, base.environment().search_path.as_deref());
                 programs
@@ -544,6 +530,35 @@ pub(in crate::app::plugin) fn summary_for_installed(
         disabled_by: (status == PluginStatus::Disabled && !installed.enabled)
             .then_some(PluginDisabledLayer::Host),
     }
+}
+
+/// What each program of `plugin` would run now, and why the sandbox refuses
+/// it when it does. Reads the grant witness and changes nothing.
+pub(super) fn inspect_plugin_programs(
+    base: &Base,
+    installed: &InstalledPlugin,
+    plugin: &LoadedPlugin,
+) -> Vec<PluginProgramStatus> {
+    let global_root = &base.global_root();
+    let grants = grants::recorded_program_grants(global_root, &installed.name);
+    let config = if grants.followed_programs.is_empty() {
+        BTreeMap::new()
+    } else {
+        base.environment()
+            .config()
+            .resolve_layers(&orbit_config::ConfigRoots::new(
+                global_root,
+                base.shared_root(),
+            ))
+            .map(|config| config.plugins)
+            .unwrap_or_default()
+    };
+    plugin_backend(global_root, installed, plugin, &config)
+        .spec()
+        .inspect_programs(
+            base.environment().script_sandbox_environment(),
+            Some(&base.paths().repo_root),
+        )
 }
 
 /// Each page with its state. A page is active only while its plugin is and
