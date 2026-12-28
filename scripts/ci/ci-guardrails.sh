@@ -668,10 +668,9 @@ skipped() {
         # in --fast/full mode, outside the static lane.
         return 0
         ;;
-      test-pilot-fixtures.py | test-gitignore-bytecode.py)
-        # Offline and under a second. Run them on every handoff so a fixture
-        # that contradicts the pilot activity or a dropped .gitignore rule
-        # fails here, not only in CI.
+      test-pilot-fixtures.py | test-gitignore-bytecode.py | test-check-source-style-diff.py)
+        # Run the offline fixture checks on every handoff. Source style gets
+        # only its parser regressions here, without calling rustc or rustfmt.
         return 1
         ;;
       test-*)
@@ -853,8 +852,7 @@ guard_pool_started=$SECONDS
   trap 'printf "%s %s %s\n" "${pool_finished:-$SECONDS}" "${pool_status:-$?}" "$SECONDS" >"$guard_logs/pool.phase"' EXIT
   export TMPDIR="$guard_tmpdir"
   open_done_fifo
-  # The pilot-fixture and .gitignore checks run below. Every other self-test
-  # stays in make ci-fast and full CI; one line says so, instead of one line each.
+  # The pilot-fixture, .gitignore and Rust parser checks run below.
   if [[ "$static" == true ]]; then
     echo "ci-guardrails: other self-tests were not run; they run in make ci-fast and full CI"
   fi
@@ -969,7 +967,17 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/test-guards/test-unit-test-inventory.py"
   run_guard "$repo_root/scripts/architecture/test-check-too-many-arguments.py"
   run_guard "$repo_root/scripts/architecture/test-report-runtime-layers.py"
-  run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  if [[ "$static" == true ]]; then
+    run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py" \
+      InlineCratePathRules \
+      SourceStyleRules.test_lexer_keeps_bang_doc_comments_in_the_module_header \
+      SourceStyleRules.test_doc_lines_after_a_foreign_block_stay_attached \
+      SourceStyleRules.test_fix_does_not_merge_a_moved_test_mod_into_a_run_with_a_trailing_doc \
+      SourceStyleDiffGate.test_method_chain_after_a_multiline_const_initializer_is_not_an_item \
+      SourceStyleDiffGate.test_operator_after_a_const_block_is_part_of_the_initializer
+  else
+    run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
+  fi
   run_guard "$repo_root/scripts/rust-style/test-fix-super-super.py"
   run_guard "$repo_root/scripts/rust-style/test-fix-impl-order.py"
   run_guard "$repo_root/scripts/codeql/test-codeql-extension-schema.py"
