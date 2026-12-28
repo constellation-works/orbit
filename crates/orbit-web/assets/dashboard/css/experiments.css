@@ -98,8 +98,8 @@
 .ex-arm-diff { color: var(--mx-c); font: var(--text-sm) var(--font-mono); font-variant-numeric: tabular-nums; }
 .ex-arm-title { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
 .ex-rails { display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-4) 0 0; padding: 0; list-style: none; font: var(--text-sm) var(--font-sans); }
-.ex-rail { display: flex; justify-content: space-between; gap: var(--space-8); color: var(--fg-dim); }
-.ex-rail-status { font-family: var(--font-mono); }
+.ex-rail { display: flex; align-items: center; min-height: 44px; justify-content: space-between; gap: var(--space-8); color: var(--fg-dim); }
+.ex-rail-status { display: inline-flex; align-items: center; font-family: var(--font-mono); white-space: nowrap; }
 .ex-rail-breached .ex-rail-status { color: var(--state-failed); }
 .ex-rail-straddles .ex-rail-status { color: var(--warn-fg); }
 .ex-rail-ok .ex-rail-status { color: var(--state-success); }
