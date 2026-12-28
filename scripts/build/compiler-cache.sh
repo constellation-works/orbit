@@ -154,6 +154,8 @@ cmd_status() {
       printf '  effective:          enabled (wrapper will exec sccache)\n'
     else
       printf '  effective:          sccache present but cache not usable; wrapper falls back to rustc\n'
+      report_old_program
+      return 0
     fi
     printf '  daemon stats: Max cache size is the running daemon limit; a changed configured limit requires restarting that daemon.\n'
     (
