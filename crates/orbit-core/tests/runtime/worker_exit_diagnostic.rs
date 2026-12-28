@@ -174,6 +174,106 @@ fn kill(pid: u32) {
     assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
 }
 
+/// A wait owned by the submitter must not return while its cancelled worker's
+/// observer is still recording the exit, even after cancellation completes.
+#[test]
+fn cancelled_wait_keeps_the_submitter_alive_until_exit_is_recorded() {
+    if !isolated(
+        "worker_exit_diagnostic::cancelled_wait_keeps_the_submitter_alive_until_exit_is_recorded",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    install_substitute_pipeline_worker([
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        format!(
+            "echo $$ > '{}'; exec sleep 60",
+            fixture
+                .pid_file(orbit_core::test_support::RUN_ID_PLACEHOLDER)
+                .display()
+        ),
+    ]);
+    let (reaped, at_reap) = mpsc::sync_channel(1);
+    let (resume, proceed) = mpsc::sync_channel(1);
+    install_worker_reap_hook(WorkerReapPhase::AfterExitRecorded, move |_| {
+        reaped.send(()).unwrap();
+        let _ = proceed.recv_timeout(DEADLINE);
+    });
+    let run_id =
+        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+            .unwrap()
+            .run_id;
+    let pid: u32 = wait_for("worker pid", || {
+        std::fs::read_to_string(fixture.pid_file(&run_id))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    });
+    fixture
+        .jobs
+        .mark_job_run_running(&run_id, Utc::now(), pid)
+        .unwrap();
+    let cancelled = orbit_core::app::run::cancel_job_run(&fixture.runtime, &run_id).unwrap();
+    assert_eq!(cancelled.final_state, "cancelled");
+    at_reap.recv_timeout(DEADLINE).unwrap();
+    let (finished, result) = mpsc::sync_channel(1);
+    let runtime = fixture.runtime.clone();
+    let awaited = run_id.clone();
+    let waiter = std::thread::spawn(move || {
+        let wait = orbit_core::app::run::wait_pipeline_runs(&runtime, &[awaited], 20, 1, None);
+        finished.send(wait).unwrap();
+    });
+    let premature = result.recv_timeout(Duration::from_secs(2));
+    resume.send(()).unwrap();
+    let waited = match premature {
+        Ok(waited) => {
+            waiter.join().unwrap();
+            panic!("wait returned before observer settlement: {waited:?}");
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => result.recv_timeout(DEADLINE).unwrap().unwrap(),
+        Err(error) => panic!("waiter disconnected: {error}"),
+    };
+    waiter.join().unwrap();
+    assert_eq!(waited.results[0].status.as_str(), "cancelled");
+    let rows = orbit_core::app::audit::list_audit_events(
+        fixture.runtime.stored(),
+        None,
+        None,
+        None,
+        None,
+        200,
+    )
+    .unwrap();
+    let rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row.target_id.as_deref() == Some(&run_id))
+        .collect();
+    let args = |raw: &str| -> serde_json::Value { serde_json::from_str(raw).unwrap() };
+    let request = rows
+        .iter()
+        .find(|row| row.tool_name.as_deref() == Some("pipeline.run.cancel.requested"))
+        .unwrap();
+    let exits: Vec<_> = rows
+        .iter()
+        .filter(|row| row.tool_name.as_deref() == Some("pipeline.run.cancel.worker_exit"))
+        .collect();
+    assert_eq!(exits.len(), 1);
+    let exit = args(exits[0].arguments_json.as_deref().unwrap());
+    assert_eq!(
+        exit["request_id"],
+        args(request.arguments_json.as_deref().unwrap())["request_id"]
+    );
+    assert_eq!(exit["owner_pid"], pid);
+    assert_eq!(exit["signal"], libc::SIGTERM);
+    assert!(
+        exit["exit_status"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    );
+}
+
 /// Submit a run whose substitute worker claims it, kill the worker with
 /// SIGKILL, and let reconciliation interrupt the run while the supervisor is
 /// held at `phase` just after reaping. Returns the run's final diagnostic.
@@ -226,6 +326,20 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     });
     let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
+    let cancellations = orbit_core::app::audit::list_audit_events(
+        fixture.runtime.stored(),
+        None,
+        Some("pipeline.run.cancel.worker_exit".into()),
+        None,
+        None,
+        20,
+    )
+    .unwrap();
+    assert!(
+        cancellations
+            .iter()
+            .all(|row| row.target_id.as_deref() != Some(run_id.as_str()))
+    );
     let diagnostic = fixture.diagnostic(&run);
     assert!(
         diagnostic.contains("reason=process_not_found"),
