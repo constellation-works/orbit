@@ -84,8 +84,9 @@ pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option
 }
 
 /// Independent gates for interrupted completion, publications a requeue
-/// preserved, changed publications, linked deliveries and stopped handoffs. `accept` is how an operator accepts the
-/// task without the evidence, as a refusal names it.
+/// preserved, changed publications, linked deliveries and stopped handoffs.
+/// `accept` is how an operator accepts the task without the evidence, as a
+/// refusal names it.
 pub(super) fn merged_landing_evidence(
     rt: &Run,
     task: &Task,

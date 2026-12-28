@@ -48,9 +48,12 @@ use completion_wait::{
     the_owner_recovers_a_dead_completion_only_from_verified_landing_evidence,
 };
 
+/// Turns a merge whose required checks passed into another case.
+type CheckChange = fn(&mut PullRequestBlockers);
+
 struct MergeObserver {
     merge: Option<MergedPullRequest>,
-    checks: fn(&mut PullRequestBlockers),
+    checks: CheckChange,
     before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -108,11 +111,7 @@ fn runtime_with_merge(
 }
 
 /// The merge is there, but its required checks are as `checks` leaves them.
-fn runtime_with_checks(
-    f: &Fixture,
-    merge: MergedPullRequest,
-    checks: fn(&mut PullRequestBlockers),
-) -> Run {
+fn runtime_with_checks(f: &Fixture, merge: MergedPullRequest, checks: CheckChange) -> Run {
     orbit_core::runtime::with_task_pr_forge(
         f.runtime.clone(),
         Arc::new(MergeObserver {
@@ -220,40 +219,83 @@ fn republish_with_a_changed_head(f: &mut Fixture) -> PathBuf {
     );
     let id = run.run_id.clone();
     let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    // Runs one host action of this run, with the fields all of them take.
+    let act = |action: &str, fields: Value| {
+        let mut input = json!({"job_run_id": id, "workspace_path": checkout});
+        for (key, value) in fields.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        f.action(action, input)
+    };
     let step = |index, name, output: Value| {
         published_owner::checkpoint(f, &id, index, name, output.clone());
         output
     };
-    let resumed = step(8, "resume_candidate", f.action("candidate_resume", json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"prior_job_run_id":setup["prior_job_run_id"]})));
+    let (tasks, base_sha) = (json!([f.task]), &setup["base_sha"]);
+    let base_ref = &setup["base_ref"];
+    let resumed = act(
+        "candidate_resume",
+        json!({
+            "task_ids": tasks,
+            "base_sha": base_sha,
+            "prior_job_run_id": setup["prior_job_run_id"],
+        }),
+    );
+    let resumed = step(8, "resume_candidate", resumed);
     assert_eq!(resumed["outcome"], "resumed_carried", "{resumed}");
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     std::fs::write(checkout.join("source.txt"), "repaired after review\n").unwrap();
-    step(1, "commit", f.action("git_commit", json!({"job_run_id":id,"scope":"all","workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]})));
-    let prepared = step(2, "prepare_branch", f.action("pr_prepare", json!({"job_run_id":id,"workspace_path":checkout,"completed_task_ids":[f.task],"base":"main","base_sync":"remote","authenticate_preparation":true})));
-    let mut sync = prepared.clone();
-    sync["job_run_id"] = json!(id);
-    sync["step_id"] = json!("sync_base");
-    sync["workspace_path"] = json!(checkout);
-    sync["completed_task_ids"] = json!([f.task]);
-    sync["preparation"] = prepared;
-    step(3, "sync_base", f.action("git_rebase", sync));
-    let validated = step(4, "validate", f.action("candidate_validate", json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":f.base})));
-    assert_eq!(validated["decision"], "passed");
-    step(
-        5,
-        "review_gate_settle",
-        f.action("review_gate_settle", json!({"admission":{"applies":false}})),
+    let commit = act(
+        "git_commit",
+        json!({"scope": "all", "base_sha": base_sha, "base_ref": base_ref}),
     );
-    let pushed = step(6, "push", f.action("git_push", json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]})));
+    step(1, "commit", commit);
+    let prepared = act(
+        "pr_prepare",
+        json!({
+            "completed_task_ids": tasks,
+            "base": "main",
+            "base_sync": "remote",
+            "authenticate_preparation": true,
+        }),
+    );
+    let prepared = step(2, "prepare_branch", prepared);
+    let mut sync = prepared.clone();
+    sync["step_id"] = json!("sync_base");
+    sync["completed_task_ids"] = tasks.clone();
+    sync["preparation"] = prepared;
+    step(3, "sync_base", act("git_rebase", sync));
+    let validated = act(
+        "candidate_validate",
+        json!({"completed_task_ids": tasks, "base_sha": f.base}),
+    );
+    let validated = step(4, "validate", validated);
+    assert_eq!(validated["decision"], "passed");
+    let settled = f.action("review_gate_settle", json!({"admission":{"applies":false}}));
+    step(5, "review_gate_settle", settled);
+    let pushed = act(
+        "git_push",
+        json!({"branch": f.branch, "base": "main", "base_ref": base_ref}),
+    );
+    let pushed = step(6, "push", pushed);
     assert_eq!(pushed["remote_sha_before"], f.head);
     let head = git(&checkout, &["rev-parse", "HEAD"]);
     assert_ne!(head, f.head);
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    let opened = step(7, "pr_open", f.action("pr_open", json!({"job_run_id":id,"workspace_path":checkout,"completed_task_ids":[f.task],"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":f.base})));
+    let mut publication = json!({
+        "completed_task_ids": tasks,
+        "head": f.branch,
+        "base": "main",
+        "base_ref": base_ref,
+        "base_sha": f.base,
+    });
+    let opened = step(7, "pr_open", act("pr_open", publication.clone()));
     assert_eq!(opened["pr_reused"], true, "{opened}");
-    step(9, "promote", f.action("pr_promote", json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":f.base,"pr_number":"17","pr_url":opened["pr_url"]})));
+    publication["pr_number"] = json!("17");
+    publication["pr_url"] = opened["pr_url"].clone();
+    step(9, "promote", act("pr_promote", publication));
     f.head = head;
     f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
     checkout
@@ -420,7 +462,7 @@ fn a_requeued_publication_settles_after_its_context_is_released_or_held() {
 fn a_requeued_publication_needs_its_required_checks_to_settle() {
     let f = requeued_publisher();
     let merge = external_merge(&f);
-    let cases: [(&str, fn(&mut PullRequestBlockers)); 4] = [
+    let cases: [(&str, CheckChange); 4] = [
         ("failed", |checks| {
             checks.failed_required_checks = std::mem::take(&mut checks.passed_required_checks);
         }),
@@ -899,8 +941,8 @@ fn settlement_refuses_a_task_in_another_workspace() {
         )
         .unwrap(),
         Arc::new(MergeObserver {
-            checks: |_| {},
             merge: Some(merge),
+            checks: |_| {},
             before_read: Mutex::new(None),
         }),
     );
