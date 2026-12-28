@@ -311,6 +311,19 @@ landing polls also switch to a single `GET commits/{sha}/check-runs?filter=lates
 read (paginating only when `total_count` exceeds the page) instead of repeating full PR status
 or `actions/runs` and `/jobs` listings. Every check run must carry the expected `head_sha`; a stale answer is rejected, and once checks conclude, any required check fails, any check run fails when the polled names are a snapshot of the checks pending at the start, or a stale head is observed, Orbit ends the cheap poll and reads the full PR status on that iteration. Required-checks and jobs reads are conditional on what that fresh status shows: they are collected only when the resulting merge or failure-classification path needs that policy or job evidence. A refreshed rollup that still reports only pending checks refines to `Pending` before any required-check read and recovers without jobs reads, so the poll waits again.
 
+**A red base.** While a required failure is the base's own, completion proves it once from
+the workflow runs, jobs and logs of the head and the base. A later poll reads the pull
+request, the base tip through Git, and the tip's check runs, which is one `core` read. It
+only waits while the head and its checks, the merge state, the review decision, the base
+tip and the tip's runs of the failed checks are all unchanged. It reads all the evidence
+again on any change, when one of those cannot be read, when the tip passes every failed
+check, and every ten minutes. A merge, a base refresh and a repair always rest on evidence
+that the same poll read.
+
+**Sleeping longer.** Completion, landing and the review watch start at their poll interval
+and double it, up to 120 seconds, while consecutive polls see no change. A change starts
+again at the interval. A longer configured interval is kept.
+
 ### A changed review obligation
 
 A changed review obligation refuses completion reuse and records `policy-changed`. A

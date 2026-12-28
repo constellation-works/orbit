@@ -343,13 +343,29 @@ fn execute_admitted(
             core,
             auto_task::Command::Operation(
                 verb,
-                auto_task::Input::from_tool_entry(input, tool_call::Caller::default()),
+                auto_task::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        agent,
+                        model,
+                        ..tool_call::Caller::default()
+                    },
+                ),
             ),
         )
         .map(auto_task::Outcome::into_value),
-        OrbitBuiltinAction::DesktopAutomation => {
-            super::desktop::automation::control(runtime, input, submission_trigger(session_context))
-        }
+        OrbitBuiltinAction::DesktopAutomation => super::desktop::automation::control(
+            runtime,
+            input,
+            submission_trigger(session_context),
+            &tool_call::Caller {
+                session: session_context.clone(),
+                agent,
+                model,
+                ..tool_call::Caller::default()
+            },
+        ),
         OrbitBuiltinAction::DesktopRead => {
             super::desktop::task::read(runtime, session_context, input)
         }

@@ -1,6 +1,6 @@
 use clap::ValueEnum;
 use orbit_core::app::plugin::{
-    PluginSeedOutcome, PluginSkillLink, PluginSummary, PluginSummaryJsonProfile,
+    PluginCodeChange, PluginSeedOutcome, PluginSkillLink, PluginSummary, PluginSummaryJsonProfile,
     plugin_summary_json,
 };
 use orbit_types::plugin::{PluginDisabledLayer, PluginGrant, PluginStatus};
@@ -26,6 +26,41 @@ pub(super) fn show_build_plan(plan: &str) {
     let mut stderr = sink::stderr();
     let _ = writeln!(stderr, "{}", detail_text(plan));
     let _ = stderr.flush();
+}
+
+/// Say that an install replaced the plugin's code. A permission diff cannot
+/// show this: new code can ask for exactly what the old code asked for.
+pub(super) fn append_code_change_text(
+    text: &mut String,
+    change: Option<&PluginCodeChange>,
+    name: &str,
+) {
+    let Some(change) = change else {
+        return;
+    };
+    text.push_str(&format!(
+        "\nThe plugin's code changed:\n  {} -> {}\n",
+        change.previous, change.current
+    ));
+    if change.granted {
+        text.push_str("This command granted the new files.");
+    } else {
+        text.push_str(&format!(
+            "The new files are not granted until you run `orbit plugin enable {name}`."
+        ));
+    }
+}
+
+/// The `code_change` member of `add` and `upgrade` output, null when the
+/// files are the ones that were installed before.
+pub(super) fn code_change_json(change: Option<&PluginCodeChange>) -> Value {
+    change.map_or(Value::Null, |change| {
+        json!({
+            "previous": change.previous,
+            "current": change.current,
+            "granted": change.granted,
+        })
+    })
 }
 
 /// Why a plugin is not active in the selected workspace, in the words

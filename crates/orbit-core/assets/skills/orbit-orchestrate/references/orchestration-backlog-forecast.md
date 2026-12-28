@@ -81,9 +81,12 @@ own address; switching tabs never refetches and changes nothing.
 - **Data gaps** (`#analytics/forecast/data-gaps`): a short statement of where
   the figures stand and why, then only nonzero coverage checks, in one
   **Open gaps** card. Its **This backlog** and **History** groups flow across
-  two columns where the width allows, each check with a count and a definition
-  behind its info icon. The tab label carries the open-check count; the header
-  says how many other checks are clear.
+  two columns where the width allows, and in one column when the card is narrow.
+  Each check has a count and a definition behind its info icon. The tab label
+  carries the open-check count; the header says how many other checks are clear.
+  - A group that continues into the second column repeats its heading there, so
+    the rows share lines and each column names the group. A group that fills
+    its own column keeps a single heading.
 
   - A collapsed **Details** section holds any schedulable-subset figures and
     their limits, the proposed-work reason when its totals are withheld, the

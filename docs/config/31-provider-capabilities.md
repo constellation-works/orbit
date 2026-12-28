@@ -238,3 +238,15 @@ Process audit maps `ORBIT_AGENT_NAME` and `ORBIT_AGENT_MODEL` to an agent family
 - An agent envelope with no identity records `unknown` with a warning.
 - An **agent envelope** is any one of a non-empty `ORBIT_AGENT_NAME`, a non-empty `ORBIT_AGENT_MODEL`, a truthy `ORBIT_MANAGED_RUN_CONTEXT` or `ORBIT_TASK_ACTOR_KIND=agent`.
 - An agent envelope takes precedence over `ORBIT_ACTOR`, the operator override and the OS username.
+
+Outside an agent envelope, process attribution records:
+
+| Caller | Recorded label | Notes |
+|---|---|---|
+| Explicit `--model <model>` on a writing command or `orbit tool run` | canonical agent family (`claude`, `codex`, …) | Overrides process fallback for that write |
+| `ORBIT_ACTOR=program:<name>` | `program:<name>` | Recorded as a program/routine, not a person |
+| `ORBIT_ACTOR=<name>` (any other non-empty value) | `<name>` | Recorded as a named person |
+| `ORBIT_OPERATOR=1` | `operator` | Recorded as a person (`human:<user>` in structured actor metadata when an OS user is set) |
+| Interactive terminal (`stdin` and `stderr` are both terminals) | `human:<user>` | Recorded as a person |
+| No terminal and no name | `unidentified` | Never recorded as a person; keeps the operating system user as `os_user` detail and prints one line on stderr showing how to name the caller |
+| Orbit's own processes (clock tick, drain, pipeline worker) | `program:clock`, `program:drain`, `program:run-worker` | Set automatically by Orbit at process start |

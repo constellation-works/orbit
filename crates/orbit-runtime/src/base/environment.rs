@@ -300,6 +300,7 @@ impl Base {
     pub(crate) fn set_test_environment(&mut self, env: &Env) {
         self.env = env.clone();
         self.environment = std::sync::Arc::new(BaseEnvironment::resolve(env));
+        self.set_actor(super::actor::ActorIdentity::from_env(env));
         self.store_host = super::StoreHost::of(env, &self.paths.global_dir);
     }
 

@@ -29,6 +29,7 @@ type Preparations = std::collections::BTreeMap<String, std::collections::BTreeSe
 pub(crate) struct SourceCache {
     heads: RefCell<BTreeMap<HeadKey, Cached<SourceRevision>>>,
     lookups: RefCell<BTreeMap<LookupKey, Cached<String>>>,
+    preparation_heads: RefCell<BTreeMap<(PathBuf, String), (String, SourceRevision)>>,
     inspections: RefCell<BTreeMap<InspectionKey, Cached<InspectionHead>>>,
     // Request-scoped task snapshot shared by the state routines inspected in
     // one status request: the same workspace population and hydrated tasks
@@ -72,6 +73,17 @@ impl SourceCache {
             (git_dir, repository.into(), branch.into()),
             fetch,
         )
+    }
+
+    /// The head the state routines of one pass prepare from, fetched once per
+    /// checkout and branch.
+    pub(crate) fn preparation_head(
+        &self,
+        root: PathBuf,
+        branch: &str,
+        fetch: impl FnOnce() -> Result<(String, SourceRevision), AutomationError>,
+    ) -> Result<(String, SourceRevision), AutomationError> {
+        memoize_success(&self.preparation_heads, (root, branch.into()), fetch)
     }
 
     /// Task envelopes of one workspace in the observed statuses, fetched once

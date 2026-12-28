@@ -386,10 +386,11 @@ pub(crate) fn apply_script_grant_answer(
             ));
         }
     }
-    if is_automation_actor(actor_label) {
+    if is_automation_actor(actor_label) || orbit_types::identity::is_unattributed_actor(actor_label)
+    {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
-            format!("a script grant is the human's; `{actor_label}` is automation"),
+            format!("a script grant is the human's; `{actor_label}` is not a human actor"),
         ));
     }
     let not_applicable = |why: String| {
@@ -474,10 +475,10 @@ pub(super) fn write_requested_grant(
     grantor: &str,
     via: &str,
 ) -> Result<(), OrbitError> {
-    if is_automation_actor(grantor) {
+    if is_automation_actor(grantor) || orbit_types::identity::is_unattributed_actor(grantor) {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
-            format!("a script grant is the human's; `{grantor}` is automation"),
+            format!("a script grant is the human's; `{grantor}` is not a human actor"),
         ));
     }
     rt.grant_script(

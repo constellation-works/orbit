@@ -128,7 +128,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_ACTIVITY_TOOLS` | Comma-separated callable tools stamped by the managed dispatcher. | Unset when no list is stamped. | — |
 | `ORBIT_ACTIVITY_TOOLS_DENY` | Comma-separated disallowed tools used with managed deny-mode tool policy. | Unset. The dispatcher allowlist supplies the fallback policy. | — |
 | `ORBIT_ACTIVITY_TOOL_POLICY` | Managed tool policy marker. `deny` selects the deny policy when its list is present. | The managed dispatcher allowlist. | — |
-| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. | Derived from the caller identity. | — |
+| `ORBIT_ACTOR` | Identity label used for attribution when supplied by the process. Values prefixed with `program:` (such as `program:weekly-drain`) record a program actor; other non-empty values record a named human actor. | At an interactive terminal, `human:<user>`; without a terminal and without another name, `unidentified` with the operating system user kept as a detail. | — |
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
 | `ORBIT_AGENT_CREW` | Resolved activity crew stamped by Orbit for managed record attribution. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
@@ -218,7 +218,7 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `PATHEXT` | Windows executable extensions tried when searching for programs. | `.COM;.EXE;.BAT;.CMD`. | — |
 | `PLAYWRIGHT_BROWSERS_PATH` | Directory of the headless browser kit's browsers, which Playwright reads. | Unset. Orbit sets it for a worker whose host has a verified kit. Host setup also sets it for the Chromium download, and the kit's `env.sh`, which smoke verification sources, exports it whether or not the kit is verified. | — |
 | `PLAYWRIGHT_MODULE` | The headless browser kit's Playwright ES module, which a check imports `chromium` from. | Unset. Orbit sets it for a worker whose host has a verified kit. The kit's `env.sh`, which host setup writes and smoke verification sources, exports it whether or not the kit is verified. | — |
-| `PYTHONDONTWRITEBYTECODE` | Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it. | Orbit sets `1` for validation commands. | — |
+| `PYTHONDONTWRITEBYTECODE` | Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it, and always for a plugin backend. | Orbit sets `1` for validation commands and plugin backends. | — |
 | `RUSTUP_HOME` | Rustup installation and toolchain cache root forwarded to plugin builds. | Unset. | — |
 | `RUSTUP_TOOLCHAIN` | Rust toolchain selection forwarded to plugin builds. | Unset. | — |
 | `RUST_LOG` | Tracing directives for Orbit logging. | `warn` for CLI stderr, except `orbit.core.actor`, `orbit.friction.reported` and `orbit.common.sqlite.observation`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters. | — |

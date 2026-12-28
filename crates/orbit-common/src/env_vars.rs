@@ -263,8 +263,8 @@ env_vars! {
         "The managed dispatcher allowlist.",
     );
     const ORBIT_ACTOR: orbit_actor = (
-        "Identity label used for attribution when supplied by the process.",
-        "Derived from the caller identity.",
+        "Identity label used for attribution when supplied by the process. Values prefixed with `program:` (such as `program:weekly-drain`) record a program actor; other non-empty values record a named human actor.",
+        "At an interactive terminal, `human:<user>`; without a terminal and without another name, `unidentified` with the operating system user kept as a detail.",
     );
     const ORBIT_ADOPT_PIPELINE_RUN: orbit_adopt_pipeline_run = (
         "Identifies the pipeline run a replacement worker adopts during handover.",
@@ -651,8 +651,8 @@ env_vars! {
         "Unset. Orbit sets it for a worker whose host has a verified kit. The kit's `env.sh`, which host setup writes and smoke verification sources, exports it whether or not the kit is verified.",
     );
     const PYTHONDONTWRITEBYTECODE: pythondontwritebytecode = (
-        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it.",
-        "Orbit sets `1` for validation commands.",
+        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it, and always for a plugin backend.",
+        "Orbit sets `1` for validation commands and plugin backends.",
     );
     const RUSTUP_HOME: rustup_home = (
         "Rustup installation and toolchain cache root forwarded to plugin builds.",

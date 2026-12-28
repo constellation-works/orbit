@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::contract::{TaskListFilter, TaskListHydration, TaskPage, TaskResidualFilter, TaskRow};
+use crate::repository::task_bundle::IndexScope;
 
 impl TaskV2Store {
     /// Read one prerequisite's canonical bundle without coordination or
@@ -127,7 +128,7 @@ impl TaskV2Store {
         if pages.is_empty() {
             return Ok(Vec::new());
         }
-        let usable = self.observe_index_tolerating_stale()?;
+        let usable = self.observe_index_tolerating_stale(IndexScope::Registered)?;
         let overrides = usable
             .as_ref()
             .map(|usable| self.resolve_usable_overrides(usable, false))

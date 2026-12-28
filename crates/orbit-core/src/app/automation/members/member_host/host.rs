@@ -35,7 +35,14 @@ impl MemberHost for Host<'_> {
             self.trigger.kind,
             StateTriggerKind::ExecutionFailed | StateTriggerKind::ResidentDue
         ) {
-            self.source().preparation_head(branch)?
+            match self.pass_cache {
+                Some(cache) if !self.dry_run => cache.preparation_head(
+                    self.runtime.base().paths().repo_root.clone(),
+                    branch,
+                    || self.source().preparation_head(branch),
+                )?,
+                _ => self.source().preparation_head(branch)?,
+            }
         } else {
             self.source().local_head(branch)?
         };

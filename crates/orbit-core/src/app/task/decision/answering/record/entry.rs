@@ -149,11 +149,15 @@ pub(crate) fn answer_decision_request_as_human_admitted(
             error
         });
     }
-    if is_automation_actor(&actor_label) || actor_label.trim() == orbit_types::task::PRECEDENT_ACTOR
+    if is_automation_actor(&actor_label)
+        || orbit_types::identity::is_unattributed_actor(&actor_label)
+        || actor_label.trim() == orbit_types::task::PRECEDENT_ACTOR
     {
         let who = actor_label.trim();
         let why = if who == orbit_types::task::PRECEDENT_ACTOR {
             "precedent answers are recorded only from an operator-approved corpus rule"
+        } else if orbit_types::identity::is_unattributed_actor(who) {
+            "is unidentified"
         } else {
             "is automation"
         };

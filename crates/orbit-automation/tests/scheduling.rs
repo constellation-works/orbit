@@ -2,6 +2,8 @@
 
 //! Scheduling and coverage guarantees through the public automation boundary.
 
+#[path = "scheduling/breaker_read.rs"]
+mod breaker_read;
 #[path = "scheduling/condition_guards.rs"]
 mod condition_guards;
 #[path = "scheduling/definition_symlinks.rs"]

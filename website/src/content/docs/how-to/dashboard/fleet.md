@@ -191,15 +191,25 @@ full. After the run ends, the receipt reads as the last run and keeps the
 icon. A start that returned neither has no icon, and its receipt shows only the
 run and its link.
 
-A replica whose `workflow.required_validation_commands` or
-`review.baseline_commands` differ from the owner's gets a validation-gate
-`Warning:` that names each list that differs. Its remedy is in that same icon:
-copy the owner's values into this replica's `.orbit/config.toml`, then start a
-new pull; `orbit config get` on the owner prints them.
+A replica whose `workflow.required_validation_commands`,
+`review.baseline_commands` or `pr.required_fields` differ from the owner's gets
+a validation-gate `Warning:` that names each setting that differs. The two
+command lists are captured in each claim, but claimed leaves read
+`pr.required_fields` from the replica's `.orbit/config.toml`. Copy the owner's
+values into that file and start a new pull. Read the values on the owner with:
 
-`orbit doctor` on the replica reports the same comparison for the latest
-drain. An owner on an older build reports no gates, and its warning says to
-upgrade the owner or make the same copy. The
+```bash
+orbit config get workflow.required_validation_commands
+orbit config get review.baseline_commands
+orbit config get pr.required_fields
+```
+
+`orbit doctor` on the replica reports the same comparison for the latest drain
+in its `pull-gates` check. Older records report less: if the owner reports no
+validation gates, the warning says to upgrade the owner or make the same copy,
+and no setting is compared. If a drain recorded no owner `pr.required_fields`
+(from an older owner or follower build), it compares only the two command
+lists; no warning does not show that `pr.required_fields` matches. The
 [distributed drain guide](/how-to/distributed-drain/#how-it-fits-together)
 describes why a replica runs the owner's checks.
 

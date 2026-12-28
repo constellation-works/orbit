@@ -525,6 +525,12 @@ fn build_readout(
             min_delivered_rate,
             started_at: started_at.map(|at| at.to_rfc3339()),
             horizon_at: horizon_at.map(|at| at.to_rfc3339()),
+            terminal_at: record
+                .events
+                .iter()
+                .rev()
+                .find(|event| matches!(event.kind.as_str(), "concluded" | "abandoned"))
+                .map(|event| event.at.to_rfc3339()),
         },
         as_of: now.to_rfc3339(),
         enrollment,

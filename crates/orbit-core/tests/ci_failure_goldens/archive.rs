@@ -389,3 +389,62 @@ fn unrelated_archive_with_damaged_history_still_fails_strictly() {
         "damaged history must still fail strictly: {err}"
     );
 }
+
+#[test]
+fn owners_recorded_with_random_temp_names_still_match_their_failure() {
+    if !isolated("archive::owners_recorded_with_random_temp_names_still_match_their_failure") {
+        return;
+    }
+    const LOG: &str = "error: no such file /tmp/.tmpabc1x9/out";
+    const RERUN: &str = "error: no such file /tmp/.tmpq7rzk2/out";
+    // Shipped before temp names were collapsed: the digest of workflow, job,
+    // step and LOG exactly as written.
+    const SHIPPED_KEY: &str = "23333e2d95f44d0b";
+
+    let (_root, runtime, commits) = operator_fixture("");
+    let open = add_sweep_task(&runtime, "Persisted sweep finding", "", SHIPPED_KEY);
+    let repeat = file_one(&runtime, LOG, 0, &commits[0]);
+    assert_filed(&repeat, 0, "open owner with the shipped key");
+    assert_skipped(&repeat, &open.id, "open owner with the shipped key");
+
+    for status in [TaskStatus::Archived, TaskStatus::Rejected] {
+        let (_root, runtime, commits) = operator_fixture("");
+        let recorded = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Persisted sweep finding".into(),
+                tags: vec![
+                    "ci-failure-sweep".into(),
+                    format!("{CI_FAILURE_KEY_TAG_PREFIX}{SHIPPED_KEY}"),
+                ],
+                creation_decision: Some(
+                    serde_json::from_value(json!({
+                        "kind": "ci_failure_identity",
+                        "failure_key": SHIPPED_KEY,
+                        "compiler_cause_digest": null,
+                        "open_compiler_set": null,
+                        "signature": LOG,
+                        "tested_commit": commits[0],
+                        "sources": [],
+                    }))
+                    .unwrap(),
+                ),
+                system_created: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        archive_owner(&runtime, &recorded.id, status, None);
+        let held = file_one(&runtime, LOG, 1, &commits[1]);
+        assert_filed(&held, 0, "closed owner with the shipped signature");
+        assert_str(&held["withheld"][0], "reason", "operator_archived");
+        assert_str(&held["withheld"][0], "owner", &recorded.id);
+    }
+
+    // New filings share one owner whatever name the run drew.
+    let (_root, runtime, commits) = operator_fixture("");
+    let first = file_one(&runtime, LOG, 0, &commits[0]);
+    let rerun = file_one(&runtime, RERUN, 1, &commits[1]);
+    assert_filed(&rerun, 0, "rerun with another temp name");
+    assert_skipped(&rerun, filed_id(&first, 0), "rerun with another temp name");
+}

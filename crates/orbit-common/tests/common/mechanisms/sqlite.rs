@@ -891,11 +891,29 @@ fn new_database_is_owner_only_under_permissive_umask() {
     );
 }
 
+/// A directly selected ignored entry must leave the libtest process mask alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn direct_permission_child_selection_preserves_umask() {
+    fn current_mask() -> String {
+        std::fs::read_to_string("/proc/self/status")
+            .expect("process status")
+            .lines()
+            .find(|line| line.starts_with("Umask:"))
+            .expect("process umask")
+            .to_owned()
+    }
+
+    let before = current_mask();
+    new_database_is_owner_only_under_permissive_umask_child();
+    assert_eq!(current_mask(), before);
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "permission assertions for the isolated permissive-umask child"]
 fn new_database_is_owner_only_under_permissive_umask_child() {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     // SAFETY: getppid reads the parent PID without modifying process state.
@@ -916,45 +934,117 @@ fn new_database_is_owner_only_under_permissive_umask_child() {
             & 0o7777
     }
 
+    // This entry only runs its assertions in the isolated child. Restore the
+    // observed value immediately, including when the launcher got it wrong.
+    // SAFETY: this process runs only this fixture; the mask is restored below.
+    let inherited_mask = unsafe { libc::umask(0) };
+    // SAFETY: restore the mask returned by the preceding call.
+    unsafe { libc::umask(inherited_mask) };
+    assert_eq!(inherited_mask, 0, "child must inherit umask 000");
+
     let root = tempfile::tempdir().expect("tempdir");
-    let probe = root.path().join("umask-probe");
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o777)
-        .open(&probe)
-        .expect("create umask probe");
-    assert_eq!(mode_of(&probe), 0o777, "child must inherit umask 000");
+    let plain = root.path().join("plain");
+    std::fs::create_dir(&plain).expect("plain root");
 
-    let state_dir = root.path().join("private").join("state");
-    let path = state_dir.join("orbit.db");
-    let opened = open_private(&path).expect("open a new database");
-    opened
-        .connection
-        .execute_batch(
-            "CREATE TABLE permission_fixture(value TEXT NOT NULL);
-             INSERT INTO permission_fixture VALUES ('secret');",
-        )
-        .expect("write a row so the WAL and SHM exist");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
 
-    // Checked while the connection is open: SQLite removes the sidecars when
-    // the last connection closes.
-    for directory in [state_dir.parent().expect("private parent"), &state_dir] {
+        fn acl_path(path: &Path) -> std::ffi::CString {
+            std::ffi::CString::new(path.as_os_str().as_bytes()).expect("path without NUL")
+        }
+
+        let plain_path = acl_path(&plain);
+        // SAFETY: both pointers are valid NUL-terminated strings.
+        let removed =
+            unsafe { libc::removexattr(plain_path.as_ptr(), c"system.posix_acl_default".as_ptr()) };
+        if removed != 0 {
+            let error = std::io::Error::last_os_error();
+            assert_eq!(
+                error.raw_os_error(),
+                Some(libc::ENODATA),
+                "remove inherited ACL: {error}"
+            );
+        }
+
+        let restricted = root.path().join("restricted");
+        std::fs::create_dir(&restricted).expect("ACL root");
+        // Linux POSIX ACL xattr: version 2, then user, group, and other
+        // entries. The default ACL limits a mode-0777 file to 0700.
+        let mut acl = 2_u32.to_le_bytes().to_vec();
+        for (tag, permissions) in [(1_u16, 7_u16), (4, 0), (32, 0)] {
+            acl.extend_from_slice(&tag.to_le_bytes());
+            acl.extend_from_slice(&permissions.to_le_bytes());
+            acl.extend_from_slice(&u32::MAX.to_le_bytes());
+        }
+        let restricted_path = acl_path(&restricted);
+        // SAFETY: the path and attribute name are valid strings and acl is a
+        // live buffer of the specified length.
+        let result = unsafe {
+            libc::setxattr(
+                restricted_path.as_ptr(),
+                c"system.posix_acl_default".as_ptr(),
+                acl.as_ptr().cast(),
+                acl.len(),
+                0,
+            )
+        };
         assert_eq!(
-            mode_of(directory),
-            0o700,
-            "private directory {}",
-            directory.display()
+            result,
+            0,
+            "set default ACL: {}",
+            std::io::Error::last_os_error()
         );
+        for (directory, expected) in [(&plain, 0o777), (&restricted, 0o700)] {
+            let probe = directory.join("acl-probe");
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o777)
+                .open(&probe)
+                .expect("create ACL probe");
+            assert_eq!(
+                mode_of(&probe),
+                expected,
+                "default ACL on {}",
+                directory.display()
+            );
+        }
+        assert_private_sqlite_permissions(&restricted);
     }
-    for suffix in ["", "-wal", "-shm"] {
-        let file = PathBuf::from(format!("{}{suffix}", path.display()));
-        assert!(file.exists(), "{} must exist while open", file.display());
-        assert_eq!(
-            mode_of(&file),
-            0o600,
-            "private SQLite file {}",
-            file.display()
-        );
+    assert_private_sqlite_permissions(&plain);
+
+    fn assert_private_sqlite_permissions(root: &Path) {
+        let state_dir = root.join("private").join("state");
+        let path = state_dir.join("orbit.db");
+        let opened = open_private(&path).expect("open a new database");
+        opened
+            .connection
+            .execute_batch(
+                "CREATE TABLE permission_fixture(value TEXT NOT NULL);
+                 INSERT INTO permission_fixture VALUES ('secret');",
+            )
+            .expect("write a row so the WAL and SHM exist");
+
+        // SQLite removes the sidecars when the last connection closes.
+        for directory in [state_dir.parent().expect("private parent"), &state_dir] {
+            assert_eq!(
+                mode_of(directory),
+                0o700,
+                "private directory {}",
+                directory.display()
+            );
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let file = PathBuf::from(format!("{}{suffix}", path.display()));
+            assert!(file.exists(), "{} must exist while open", file.display());
+            assert_eq!(
+                mode_of(&file),
+                0o600,
+                "private SQLite file {}",
+                file.display()
+            );
+        }
     }
 }

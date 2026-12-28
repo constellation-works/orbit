@@ -7,6 +7,7 @@ use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 use crate::app::task::CreationCrewAssignment;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::app::task::is_automation_actor;
+use crate::app::task::what_landed::TaskLanding;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateIdentity, TaskUpdateParams};
 use crate::runtime::Run;
 
@@ -62,6 +63,8 @@ pub(super) struct TaskUpdateContext {
     /// Set by the entry points a person or an agent closes a task through;
     /// Orbit's own completions and answered decisions carry their evidence.
     pub(super) asks_landing: bool,
+    /// Landing observed before an enclosing resident audit lock, including an absent observation.
+    pub(super) observed_landing: Option<Option<TaskLanding>>,
 }
 
 /// What an applied update established for its caller.
@@ -228,6 +231,17 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    update_task_with_identity_and_note_observed(rt, id, params, identity, status_note, None)
+}
+
+pub(in crate::app::task) fn update_task_with_identity_and_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator = identity.is_operator();
     super::locked::update_task_applied(
@@ -243,6 +257,7 @@ pub(in crate::app::task) fn update_task_with_identity_and_note_applied(
             unproven_caller: !operator,
             guard_work_start: true,
             asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )
@@ -370,6 +385,17 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    force_update_task_with_identity_and_note_observed(rt, id, params, identity, status_note, None)
+}
+
+pub(in crate::app::task) fn force_update_task_with_identity_and_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let operator = identity.is_operator();
     super::locked::update_task_applied(
@@ -384,6 +410,7 @@ pub(in crate::app::task) fn force_update_task_with_identity_and_note_applied(
             operator_decision_authority: operator,
             unproven_caller: !operator,
             asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )
@@ -422,6 +449,18 @@ pub(crate) fn update_task_with_owner(
     owner: Option<String>,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
+    update_task_with_owner_observed(rt, id, params, identity, status_note, owner, None)
+}
+
+pub(crate) fn update_task_with_owner_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    identity: TaskUpdateIdentity,
+    status_note: Option<String>,
+    owner: Option<String>,
+    observed_landing: Option<Option<TaskLanding>>,
+) -> Result<AppliedTaskUpdate, OrbitError> {
     let unproven_caller = !identity.is_operator();
     super::locked::update_task_applied(
         rt,
@@ -436,6 +475,7 @@ pub(crate) fn update_task_with_owner(
             unproven_caller,
             tool_surface: true,
             asks_landing: true,
+            observed_landing,
             ..Default::default()
         },
     )

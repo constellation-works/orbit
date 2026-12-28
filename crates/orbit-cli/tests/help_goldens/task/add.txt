@@ -55,3 +55,5 @@ Global options (see 'orbit --help' for descriptions):
   --header
 
 Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.
+
+Without a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.

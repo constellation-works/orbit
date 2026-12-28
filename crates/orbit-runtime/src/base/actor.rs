@@ -1,5 +1,8 @@
 use orbit_common::OrbitError;
-use orbit_types::identity::require_canonical_agent_family;
+use orbit_types::identity::{
+    PROGRAM_ACTOR_PREFIX, UNIDENTIFIED_ACTOR_LABEL, parse_program_actor_name,
+    require_canonical_agent_family,
+};
 
 /// Actor label recorded when [`OPERATOR_OVERRIDE_ENV`](orbit_common::governance::authorization::OPERATOR_OVERRIDE_ENV)
 /// is the only signal identifying the caller.
@@ -14,12 +17,16 @@ pub enum ActorKind {
     Unknown,
     Human,
     Agent,
+    Program,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorIdentity {
     pub kind: ActorKind,
     pub label: String,
+    /// Operating system user kept as a separate detail when a non-terminal
+    /// caller provides no identity (`unidentified`).
+    pub os_user: Option<String>,
 }
 
 impl ActorIdentity {
@@ -27,6 +34,18 @@ impl ActorIdentity {
         Self {
             kind: ActorKind::Unknown,
             label: UNKNOWN_ACTOR_LABEL.to_string(),
+            os_user: None,
+        }
+    }
+
+    pub fn unidentified(os_user: Option<String>) -> Self {
+        let os_user = os_user
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        Self {
+            kind: ActorKind::Unknown,
+            label: UNIDENTIFIED_ACTOR_LABEL.to_string(),
+            os_user,
         }
     }
 
@@ -34,6 +53,7 @@ impl ActorIdentity {
         Self {
             kind: ActorKind::Human,
             label: normalize_actor_label(label.into(), "human"),
+            os_user: None,
         }
     }
 
@@ -41,6 +61,24 @@ impl ActorIdentity {
         Self {
             kind: ActorKind::Agent,
             label: normalize_actor_label(label.into(), "agent"),
+            os_user: None,
+        }
+    }
+
+    pub fn program(name: impl AsRef<str>) -> Self {
+        let raw = name.as_ref().trim();
+        let clean = raw
+            .strip_prefix(PROGRAM_ACTOR_PREFIX)
+            .map(str::trim)
+            .unwrap_or(raw);
+        if clean.is_empty() {
+            Self::unknown()
+        } else {
+            Self {
+                kind: ActorKind::Program,
+                label: format!("{PROGRAM_ACTOR_PREFIX}{clean}"),
+                os_user: None,
+            }
         }
     }
 
@@ -51,13 +89,23 @@ impl ActorIdentity {
     /// therefore reduced to the same canonical family used by tool dispatch.
     /// An agent envelope without a canonical identity records `unknown` with
     /// a warning, before considering any human identity signals.
-    /// Absent an agent envelope, an explicit `ORBIT_ACTOR` or operator
-    /// override is recorded as a named human actor rather than `unknown` —
-    /// those overrides are themselves a deliberate, audited act. Bare CLI
-    /// otherwise records the OS user (`human:<username>`). A caller with
-    /// no remaining signal is also recorded as `unknown`, and then only with a
-    /// warning: write paths must not construct that literal themselves.
+    /// Absent an agent envelope, an explicit `ORBIT_ACTOR` (`program:<name>`
+    /// as a program, any other non-empty value as a named human) or operator
+    /// override is recorded as named rather than `unidentified`.
+    /// Bare CLI at an interactive terminal records the OS user
+    /// (`human:<username>`). Without a terminal and without a name, the caller
+    /// is recorded as `unidentified` with the OS user kept as a separate
+    /// detail.
     pub fn from_env(env: &orbit_common::Env) -> Self {
+        Self::from_env_with_terminal(
+            env,
+            orbit_common::governance::authorization::interactive_terminal(),
+        )
+    }
+
+    /// [`Self::from_env`] with an explicit terminal check, for callers and
+    /// tests that supply terminal state directly.
+    pub fn from_env_with_terminal(env: &orbit_common::Env, interactive_terminal: bool) -> Self {
         let agent = env
             .orbit_agent_name()
             .and_then(std::ffi::OsStr::to_str)
@@ -96,6 +144,18 @@ impl ActorIdentity {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
         {
+            if let Some(program) = parse_program_actor_name(&label) {
+                return Self::program(program);
+            }
+            if label == "program" || label.starts_with(PROGRAM_ACTOR_PREFIX) {
+                tracing::warn!(
+                    target: "orbit.core.actor",
+                    actor = UNKNOWN_ACTOR_LABEL,
+                    raw = label.as_str(),
+                    "ORBIT_ACTOR program label has no program name; recording unknown"
+                );
+                return Self::unknown();
+            }
             return Self::human(label);
         }
 
@@ -103,16 +163,33 @@ impl ActorIdentity {
             return Self::human(OPERATOR_ACTOR_LABEL);
         }
 
-        if let Some(user) = os_user_name(env) {
-            return Self::human(format!("human:{user}"));
+        let os_user = os_user_name(env);
+        if interactive_terminal {
+            if let Some(user) = os_user {
+                return Self::human(format!("human:{user}"));
+            }
+
+            tracing::warn!(
+                target: "orbit.core.actor",
+                actor = UNKNOWN_ACTOR_LABEL,
+                "no actor identity resolved; recording last-resort unknown"
+            );
+            return Self::unknown();
         }
 
-        tracing::warn!(
-            target: "orbit.core.actor",
-            actor = UNKNOWN_ACTOR_LABEL,
-            "no actor identity resolved; recording last-resort unknown"
-        );
-        Self::unknown()
+        // No warn here: actor resolution runs in quiet reads and confined
+        // plugin children, and a log event would create the JSONL feed those
+        // processes must leave untouched. The unidentified label itself is
+        // the record; writes also print the naming note at the CLI surface.
+        if os_user.is_none() {
+            tracing::warn!(
+                target: "orbit.core.actor",
+                actor = UNKNOWN_ACTOR_LABEL,
+                "no actor identity resolved; recording last-resort unknown"
+            );
+            return Self::unknown();
+        }
+        Self::unidentified(os_user)
     }
 
     /// Name the person behind a generic operator label when the process has
@@ -132,16 +209,28 @@ impl ActorIdentity {
 
     /// Audit `role` for this process actor.
     ///
-    /// Bare CLI records `human` (or `operator` when the operator override is
-    /// the identity). Agent envelopes keep the canonical family. The
-    /// last-resort unattributed label stays `unknown`.
+    /// Bare CLI at a terminal records `human` (or `operator` when the operator
+    /// override is the identity). Agent envelopes keep the canonical family,
+    /// programs keep `program:<name>`, and unattributed labels stay `unknown`
+    /// or `unidentified`.
     pub fn audit_role(&self) -> &str {
         match self.kind {
-            ActorKind::Agent => self.label.as_str(),
+            ActorKind::Agent | ActorKind::Program => self.label.as_str(),
             ActorKind::Human if self.label == OPERATOR_ACTOR_LABEL => OPERATOR_ACTOR_LABEL,
             ActorKind::Human => HUMAN_AUDIT_ROLE,
-            ActorKind::Unknown => UNKNOWN_ACTOR_LABEL,
+            ActorKind::Unknown => self.label.as_str(),
         }
+    }
+
+    /// Whether this identity fell back to `unidentified` (no terminal and no
+    /// caller name).
+    pub fn is_unidentified(&self) -> bool {
+        self.kind == ActorKind::Unknown && self.label == UNIDENTIFIED_ACTOR_LABEL
+    }
+
+    /// Operating system user recorded as a detail on an `unidentified` actor.
+    pub fn os_user(&self) -> Option<&str> {
+        self.os_user.as_deref()
     }
 
     /// Resolve the actor label recorded on a write.

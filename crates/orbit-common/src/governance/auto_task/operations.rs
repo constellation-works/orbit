@@ -79,7 +79,7 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
+            "Minted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.\n\nWithout a terminal, name the caller with `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[],
         constraints: &[],
@@ -372,7 +372,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.\n\nMinted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.",
+            "Editing a shipped default outside its settings fields forks it from Orbit releases; the response names the fields, effect and restore command.\n\nMinted-task status meanings and lifecycle rules: installed Orbit skill `references/task-fields-projections.md`.\n\nWithout a terminal, name the caller with `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[],
         constraints: &[],
@@ -382,7 +382,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "waive_batch",
             ParamType::Object,
-            "Settled-batch waiver {batch_id, reason}; no other edits.",
+            "Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
             Redaction::None,
         ),
         NAME_PARAM,
@@ -534,7 +534,7 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "enabled",
             ParamType::Boolean,
-            "Enable (`true`) or disable (`false`).",
+            "Enable (`true`) or disable (`false`; operator only on a shipped review).",
             Redaction::None,
         ),
         mcp_only(

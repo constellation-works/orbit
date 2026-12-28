@@ -10,6 +10,7 @@ mod freshness;
 mod identity;
 pub(super) mod light_delivery;
 mod publication;
+mod publication_hold;
 mod repair_ref;
 mod replay;
 mod resume;
@@ -37,6 +38,7 @@ pub use publication::push_batch_changes;
 pub(super) use publication::{
     delete_merged_branch, push_batch_changes_inner, record_published_pr_head,
 };
+pub(super) use publication_hold::ReadHold;
 pub use repair_ref::interrupted_review_ref;
 pub(super) use repair_ref::{pin_interrupted_review, plain_interrupted_review_ref};
 pub(super) use replay::kept as kept_deferral;

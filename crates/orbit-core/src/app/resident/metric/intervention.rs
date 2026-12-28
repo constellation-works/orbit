@@ -219,7 +219,9 @@ impl<'a> Candidate<'a> {
                         )
                     })
                     && control.is_some_and(|control| {
-                        control.human_actor && control.by == entry.by && control.by != "unknown"
+                        control.human_actor
+                            && control.by == entry.by
+                            && !orbit_types::identity::is_unattributed_actor(&control.by)
                     }) =>
             {
                 Attribution::Human
@@ -293,6 +295,7 @@ fn attribution(actor: Option<&RecordActor>, surface: Option<TaskWriteSurface>) -
     match (actor.map(|actor| actor.actor_kind), surface) {
         (Some(RecordActorKind::AgentSession | RecordActorKind::JobRun), _) => Attribution::Agent,
         (Some(RecordActorKind::Routine), _) => Attribution::Automation,
+        (Some(RecordActorKind::Unknown), _) => Attribution::Uncertain,
         (Some(RecordActorKind::Human), Some(TaskWriteSurface::Web)) => Attribution::Human,
         (_, Some(TaskWriteSurface::Cli)) => Attribution::OwnerCli,
         _ => Attribution::Uncertain,

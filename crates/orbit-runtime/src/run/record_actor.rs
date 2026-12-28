@@ -160,6 +160,12 @@ impl Host {
             {
                 return RecordActor::new(RecordActorKind::Human, label);
             }
+            if trusted_label.is_none() && self.base().actor().is_unidentified() {
+                let mut actor =
+                    RecordActor::new(RecordActorKind::Unknown, self.base().actor_label());
+                actor.os_user = self.base().actor().os_user().map(ToOwned::to_owned);
+                return actor;
+            }
             return actor_for_label(trusted_label.unwrap_or_else(|| self.base().actor_label()));
         };
         let mut actor = RecordActor::new(actor_kind, label);

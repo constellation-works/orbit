@@ -2,10 +2,9 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::TaskRow;
-use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
     ArtifactManifestFileV2, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskOsRequirement,
-    TaskStatus,
+    TaskStatus, is_human_attributed_task_actor,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -604,8 +603,7 @@ fn decode_native_os_hold(hold: &Value) -> Result<NativeOsHold, PilotAuditReadErr
 /// receipt `operation_id`, releasing its duplicate and already-landed findings.
 fn operator_overrode(history: &[TaskHistoryEntry], operation_id: &str) -> bool {
     history.iter().any(|entry| {
-        !entry.by.trim().is_empty()
-            && !is_automation_actor(&entry.by)
+        is_human_attributed_task_actor(&entry.by)
             && matches!(
                 &entry.decision,
                 Some(TaskDecision::PilotAdmission { operation_id: answered, verdict, .. })

@@ -246,7 +246,9 @@ impl PostDeployRecord {
         let mut recorded: Vec<Option<RecordedPostDeploy>> =
             owed.criteria.iter().map(|_| None).collect();
         for entry in &history[start + 1..] {
-            if entry.event != POST_DEPLOY_RECORDED_EVENT || is_automation_actor(&entry.by) {
+            if entry.event != POST_DEPLOY_RECORDED_EVENT
+                || !crate::task::is_human_attributed_task_actor(&entry.by)
+            {
                 continue;
             }
             let Some(result) = PostDeployResult::from_entry(entry) else {

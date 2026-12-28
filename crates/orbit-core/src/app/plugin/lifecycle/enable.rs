@@ -6,7 +6,8 @@ use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{load_activity_catalog_asset, validate_catalog_activity_tools};
 use orbit_tools::plugin::{
-    LoadedPlugin, PluginProgramGrants, load_plugin_dir, resolve_program_with_link,
+    LoadedPlugin, PluginProgramGrants, load_plugin_dir, plugin_tree_digest,
+    resolve_program_with_link,
 };
 use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
 use std::collections::BTreeSet;
@@ -21,9 +22,10 @@ use crate::app::plugin::shipped_job_names;
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
 use crate::runtime::Host;
 use crate::runtime::plugin::backend::plugin_backend;
+use crate::runtime::plugin::content::PluginContentConsent;
 use crate::runtime::plugin::definitions::load_plugin_definitions;
 use crate::runtime::plugin::grants::{
-    PageActionConsent, recorded_program_grants, witnessed_program_grants,
+    PageActionConsent, recorded_content, recorded_program_grants, witnessed_program_grants,
 };
 
 /// What `orbit plugin enable` was asked to do beyond recording grants.
@@ -97,6 +99,21 @@ fn enable_plugin_checked(
     // row buys nothing until the path it names is this host's install.
     let installed = installed_plugin(runtime.stored(), name)?;
     let install_path = verified_install_path(runtime.base(), &installed)?;
+    // Taken before anything is read from the folder: files that change while
+    // this command runs then disagree with the digest, and stay refused.
+    let files = plugin_tree_digest(&install_path)?;
+    let recorded = recorded_content(&runtime.base().global_root(), name).unwrap_or_default();
+    let changed_since = recorded
+        .files
+        .as_ref()
+        .filter(|recorded| recorded.digest != files)
+        .map(|recorded| recorded.digest.clone());
+    if preserve_consent && let Some(previous) = &changed_since {
+        return Err(OrbitError::PolicyDenied(format!(
+            "plugin '{name}' has files that changed since they were granted: their digest was \
+             {previous} and is now {files}; review them and run `orbit plugin enable {name}`"
+        )));
+    }
     // `requested` needs the manifest, so it is resolved before the writes
     // below rather than deferred to `set_enabled`; an invalid `--grant` then
     // fails closed with nothing yet touched, as it always has.
@@ -176,9 +193,26 @@ fn enable_plugin_checked(
     // Only CLI enable can bind page-action consent to this load. A dashboard
     // re-enable carries forward the last recorded binding verbatim.
     let page_actions = (!preserve_consent).then(|| PageActionConsent::from_plugin(&plugin));
+    // The dashboard grants the files it just compared, and otherwise carries
+    // the CLI's record: it never records a digest for the first time.
+    let content = if preserve_consent {
+        let mut content = recorded;
+        if let Some(files) = &mut content.files {
+            files.granted = true;
+        }
+        content
+    } else {
+        PluginContentConsent::granting(files.clone(), &plugin, &programs)
+    };
     let contributions = apply_enabled_contributions(runtime, &install_path, options.force)?;
     let warn_against: &[String] = record_grants.as_deref().unwrap_or_default();
     let mut warnings = unrequested_grant_warnings(&plugin, warn_against);
+    if let Some(previous) = changed_since {
+        warnings.push(format!(
+            "plugin '{name}' has files that changed since they were last installed or granted; \
+             this enable grants them as they are now (digest {files}, previously {previous})"
+        ));
+    }
     warnings.extend(contributions.warnings);
     // Every enable is consent, with or without `--grant`, so each one
     // resolves the declared programs afresh; re-running it is how an
@@ -195,6 +229,7 @@ fn enable_plugin_checked(
         record_grants.as_deref(),
         Some(&programs),
         page_actions.as_ref(),
+        Some(&content),
     )?;
 
     Ok(PluginEnableResult {

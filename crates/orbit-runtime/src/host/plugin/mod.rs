@@ -7,6 +7,7 @@ pub mod broker;
 pub mod build_witness;
 pub mod cache;
 pub mod config;
+pub mod content;
 pub mod definitions;
 pub mod discovery;
 pub mod grants;

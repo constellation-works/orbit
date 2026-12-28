@@ -238,6 +238,38 @@ pub fn task_candidates(
     rt.task().candidates(filter, limit)
 }
 
+/// [`task_candidates`] for a pass that repeats: when `filter` names
+/// non-terminal statuses only, the read costs nothing per finished task. A
+/// task whose reopening failed to reach the index is missing until an
+/// ordinary listing repairs its row.
+pub(crate) fn open_task_candidates(
+    rt: &Stored,
+    filter: &TaskListFilter,
+    limit: usize,
+) -> Result<TaskCandidates, OrbitError> {
+    rt.task().open_candidates(filter, limit)
+}
+
+/// The backlog tasks, bodyless, under the observational terms of
+/// [`observe_task_candidates`] and the cost of [`open_task_candidates`].
+pub(crate) fn observe_backlog_metadata(rt: &Stored) -> Result<Vec<Task>, OrbitError> {
+    if !rt.task().reads_visible() {
+        return Ok(Vec::new());
+    }
+    let backlog = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    Ok(rt
+        .stores()
+        .tasks()
+        .observe_open_task_candidates(&backlog, usize::MAX)?
+        .items
+        .into_iter()
+        .map(metadata_task)
+        .collect())
+}
+
 /// [`task_candidates`] as an informational snapshot: no
 /// commit-boundary section, recovery, index repair or persisted
 /// freshness proofs, so an observational poll never queues behind a
