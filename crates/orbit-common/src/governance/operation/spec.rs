@@ -144,6 +144,9 @@ impl<V: 'static> OperationSpec<V> {
         tool_input::suggest_tool_field(field, &declared)
     }
 
+    /// The names a `did you mean` hint may suggest: the operation's accepted
+    /// parameters and identity keys. Retired fields are excluded, since each is
+    /// refused by name and a hint pointing at one sends the caller to a dead end.
     fn declared_suggestion_fields(&self) -> (Vec<&'static str>, usize) {
         let mut declared = self
             .mcp_params()
@@ -159,7 +162,6 @@ impl<V: 'static> OperationSpec<V> {
             }
         }
         declared.extend(TOOL_INPUT_IDENTITY_KEYS);
-        declared.extend(self.retired_fields.iter().map(|retired| retired.name));
         (declared, schema_field_count)
     }
 

@@ -152,6 +152,7 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         RetiredField::unknown_field("dest_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("dest", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("destination", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("destination_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("save_path", ARTIFACT_FILE_ROUTE),
         RetiredField::unknown_field("target_path", ARTIFACT_FILE_ROUTE),
     ],
