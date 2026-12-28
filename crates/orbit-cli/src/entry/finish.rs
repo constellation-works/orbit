@@ -179,6 +179,44 @@ pub(super) fn report_error(
             }
             eprintln!("List valid keys with `orbit config keys`.");
         }
+        orbit_common::OrbitError::InvalidInputDiagnostic {
+            message,
+            did_you_mean,
+            ..
+        } if message.starts_with("crew '")
+            && message.ends_with("' is not defined in [crews.*]") =>
+        {
+            eprintln!("error: {error}");
+            let name = &message[6..message.len() - "' is not defined in [crews.*]".len()];
+            let closest = did_you_mean
+                .iter()
+                .map(|candidate| {
+                    (
+                        candidate,
+                        orbit_common::text::unicode_edit_distance(name, candidate),
+                    )
+                })
+                .min_by_key(|(_, distance)| *distance);
+            if let Some((candidate, distance)) = closest
+                && distance
+                    <= name
+                        .chars()
+                        .count()
+                        .max(candidate.chars().count())
+                        .div_ceil(3)
+                        .max(1)
+            {
+                eprintln!("Did you mean '{candidate}'?");
+            }
+            eprintln!("List defined crews with `orbit config show`.");
+        }
+        orbit_common::OrbitError::InvalidInput(message)
+            if message.starts_with("crew '")
+                && message.ends_with("' is not defined in [crews.*]") =>
+        {
+            eprintln!("error: {error}");
+            eprintln!("List defined crews with `orbit config show`.");
+        }
         orbit_common::OrbitError::DecisionRefused { code, message }
             if code.as_str() == "request_not_found" =>
         {
