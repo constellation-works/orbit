@@ -36,9 +36,13 @@ pub struct McpToolRules {
 
 impl McpToolRules {
     /// The toolset serving `action` of a family, else the tool's toolset.
+    /// `action` is trimmed first, matching family dispatch
+    /// (`tool_operation_name`), so a padded action cannot fall back to the
+    /// family's first toolset.
     pub fn toolset_for_action(&self, action: Option<&str>) -> super::McpToolset {
         action
             .and_then(|action| {
+                let action = action.trim();
                 self.action_toolsets
                     .iter()
                     .find(|(name, _)| name == action)

@@ -250,6 +250,100 @@ fn a_role_serves_only_its_toolsets_in_every_mode() {
     assert_eq!(sorted(tool_names(&listed)), READER_TOOLS.to_vec());
 }
 
+/// Family dispatch trims `action` before resolving it, so the toolset
+/// filter must trim too: a reader may not be bypassed into `put`/`resume`
+/// with a padded action, and an enabled padded action is not refused.
+#[test]
+fn padded_family_actions_match_the_trimmed_toolset_filter() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap().to_string();
+    let source = workspace.work.join(".orbit/tmp/padded-action-source.txt");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "padded action evidence\n").unwrap();
+    let source_path = source.display().to_string();
+    // Seed a task and artifact through a default (unrestricted) server.
+    let id = {
+        let mut client = workspace.serve();
+        let task = client.call_tool_ok(
+            "orbit_task_add",
+            json!({
+                "title": "Padded action proof",
+                "description": "Disposable evidence",
+                "complexity": "low",
+                "model": "codex"
+            }),
+        );
+        let id = task["id"].as_str().unwrap().to_string();
+        client.call_tool_ok(
+            "orbit_task_artifact",
+            json!({
+                "action": "put",
+                "workspace": selector,
+                "id": id,
+                "source_path": source_path,
+                "path": "evidence/padded.txt",
+                "model": "codex"
+            }),
+        );
+        id
+    };
+
+    let mut reader = workspace.serve_with_args(&["--operator", "--role", "reader"]);
+    // An enabled padded action reaches dispatch and reads the artifact.
+    let read = reader.call_tool_ok(
+        "orbit_task_artifact",
+        json!({"action": " get ", "workspace": selector, "id": id, "path": "evidence/padded.txt"}),
+    );
+    assert_eq!(read["content"], "padded action evidence\n");
+    // Disabled padded actions are refused naming their own toolset.
+    let refused = reader.assert_tool_error(
+        "orbit_task_artifact",
+        json!({
+            "action": " put ",
+            "workspace": selector,
+            "id": id,
+            "source_path": source_path,
+            "path": "evidence/padded.txt",
+            "model": "codex"
+        }),
+        "toolset_not_enabled",
+    );
+    assert_eq!(refused["action"], "put", "{refused}");
+    assert_eq!(refused["toolset"], "tasks-write", "{refused}");
+    let refused = reader.assert_tool_error(
+        "orbit_run",
+        json!({"action": " resume "}),
+        "toolset_not_enabled",
+    );
+    assert_eq!(refused["action"], "resume", "{refused}");
+    assert_eq!(refused["toolset"], "dispatch", "{refused}");
+    drop(reader);
+
+    // An explicit `family:action` grant admits the padded action.
+    let mut granted =
+        workspace.serve_with_args(&["--operator", "--toolset", "tool:orbit.task.artifact:put"]);
+    granted.call_tool_ok(
+        "orbit_task_artifact",
+        json!({
+            "action": " put ",
+            "workspace": selector,
+            "id": id,
+            "source_path": source_path,
+            "path": "evidence/padded-granted.txt",
+            "model": "codex"
+        }),
+    );
+    drop(granted);
+
+    // A toolset enabling only the action's own toolset admits the padded
+    // action (it then fails downstream for want of a run, never at the
+    // toolset filter).
+    let mut dispatch = workspace.serve_with_args(&["--operator", "--toolset", "dispatch"]);
+    let err = dispatch.call_tool_err("orbit_run", json!({"action": " resume "}));
+    assert_ne!(err["code"], "toolset_not_enabled", "{err}");
+    assert_ne!(err["code"], "tool_not_found", "{err}");
+}
+
 /// `--mode remote` asks the destination for the same role and extra
 /// toolsets, and the destination applies them.
 #[cfg(unix)]
