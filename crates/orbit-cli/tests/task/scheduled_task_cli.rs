@@ -448,6 +448,12 @@ fn task_update_shares_complexity_hold_force_and_tool_only_rules() {
         "{force_only}"
     );
 
+    if crate::confined_answer::defer_confined_answer(
+        "scheduled_task_cli::task_update_shares_complexity_hold_force_and_tool_only_rules",
+    ) {
+        return;
+    }
+
     // `--force` with `--status` applies a forced transition; `--type` and
     // tool-only `source_task_id` work.
     let forced = fixture.json_as_operator(&[

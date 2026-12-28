@@ -66,7 +66,10 @@ enum GraphqlRollup {
     /// The answer was not a GraphQL envelope. The view's missing rollup stands.
     Unreadable,
     /// `reason` is a static label for the log. The REST read replaces it.
-    Replace(&'static str),
+    Replace {
+        reason: &'static str,
+        head_moved: bool,
+    },
 }
 
 struct RollupPage {
@@ -94,24 +97,36 @@ impl From<OrbitError> for RollupPageError {
 /// alone. A head that is not a commit id cannot be read safely, so the field
 /// stays absent. A stand-in that answers the rollup query with the view
 /// document again is not a GraphQL envelope; the field stays absent rather
-/// than failing the status read.
+/// than failing the status read. When `allow_rest` is false and GraphQL
+/// cannot answer without falling back to REST, the field stays absent and the
+/// returned label says why (`"head_moved"` when the rollup commit disagreed
+/// with `headRefOid`).
 pub(super) fn attach_status_check_rollup(
     process_env: &dyn VcsEnvironment,
     input: &Value,
     workspace: &Path,
     pr_number: &str,
     pull_request: &mut Value,
-) -> Result<(), OrbitError> {
+    allow_rest: bool,
+) -> Result<Option<&'static str>, OrbitError> {
     if !pull_request.is_object() || pull_request.get("statusCheckRollup").is_some() {
-        return Ok(());
+        return Ok(None);
     }
     let Some(head) = commit_sha(pull_request.get("headRefOid")) else {
-        return Ok(());
+        return Ok(None);
     };
     let rollup = match graphql_rollup(process_env, input, workspace, pr_number, head)? {
         GraphqlRollup::Ready(rollup) => rollup,
-        GraphqlRollup::Unreadable => return Ok(()),
-        GraphqlRollup::Replace(reason) => {
+        GraphqlRollup::Unreadable => return Ok(None),
+        GraphqlRollup::Replace { reason, head_moved } => {
+            if !allow_rest {
+                tracing::debug!(
+                    target: "orbit_engine::executor::automation::vcs::operations",
+                    reason,
+                    "deferred PR status rollup REST fallback"
+                );
+                return Ok(Some(if head_moved { "head_moved" } else { reason }));
+            }
             tracing::warn!(
                 target: "orbit_engine::executor::automation::vcs::operations",
                 reason,
@@ -121,7 +136,7 @@ pub(super) fn attach_status_check_rollup(
         }
     };
     pull_request["statusCheckRollup"] = rollup;
-    Ok(())
+    Ok(None)
 }
 
 fn graphql_rollup(
@@ -139,7 +154,10 @@ fn graphql_rollup(
         let body = match executed {
             Ok(result) => parse_json(process_env, &result.stdout)?,
             Err(error) if graphql_executor_fault(&error) => {
-                return Ok(GraphqlRollup::Replace("graphql executor fault"));
+                return Ok(GraphqlRollup::Replace {
+                    reason: "graphql executor fault",
+                    head_moved: false,
+                });
             }
             Err(error) => return Err(error),
         };
@@ -147,12 +165,18 @@ fn graphql_rollup(
             return Ok(GraphqlRollup::Unreadable);
         }
         if graphql_body_fault(&body) {
-            return Ok(GraphqlRollup::Replace("graphql executor fault"));
+            return Ok(GraphqlRollup::Replace {
+                reason: "graphql executor fault",
+                head_moved: false,
+            });
         }
         let page = match parse_rollup_page(&body, head) {
             Ok(page) => page,
             Err(RollupPageError::HeadMoved) => {
-                return Ok(GraphqlRollup::Replace("rollup head moved"));
+                return Ok(GraphqlRollup::Replace {
+                    reason: "rollup head moved",
+                    head_moved: true,
+                });
             }
             Err(RollupPageError::Other(error)) => return Err(error),
         };
@@ -167,11 +191,17 @@ fn graphql_rollup(
             return Ok(GraphqlRollup::Ready(Value::Array(contexts)));
         }
         let Some(next) = page.cursor.filter(|value| usable_cursor(value)) else {
-            return Ok(GraphqlRollup::Replace("truncated rollup"));
+            return Ok(GraphqlRollup::Replace {
+                reason: "truncated rollup",
+                head_moved: false,
+            });
         };
         cursor = Some(next);
     }
-    Ok(GraphqlRollup::Replace("truncated rollup"))
+    Ok(GraphqlRollup::Replace {
+        reason: "truncated rollup",
+        head_moved: false,
+    })
 }
 
 fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, RollupPageError> {

@@ -93,9 +93,9 @@ fn grouped_help_headings_and_names_are_styled_like_the_rest_of_the_page() {
 
     for (args, title, name) in [
         (&[][..], "Setup", "init"),
-        (&["run"][..], "Workflows", "auto"),
-        (&["task"][..], "Tasks", "add"),
-        (&["plugin"][..], "Install", "add"),
+        (&["run"][..], "Read", "show"),
+        (&["task"][..], "Read", "list"),
+        (&["plugin"][..], "Read", "list"),
     ] {
         let page = help(args, false);
         let (header, header_end) = page
@@ -643,130 +643,117 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
         (
             "run",
             &[
-                ("Workflows", &["auto", "ship", "task-pilot", "job"]),
                 (
-                    "Audits",
+                    "Read",
                     &[
-                        "history",
                         "show",
+                        "history",
                         "logs",
                         "events",
                         "trace",
                         "settlements",
-                        "settlements-hydrate",
+                        "readiness",
+                        "profiles",
                     ],
                 ),
+                ("Create", &["auto", "ship", "task-pilot", "job"]),
                 (
-                    "Maintenance",
-                    &["cancel", "concurrency", "extend", "readiness", "profiles"],
+                    "Change",
+                    &["concurrency", "extend", "settlements-hydrate", "cancel"],
                 ),
             ],
         ),
         (
             "task",
             &[
+                ("Read", &["list", "show", "eligible", "lint"]),
                 (
-                    "Tasks",
-                    &["add", "update", "repilot", "artifact", "archive"],
-                ),
-                ("Inspect", &["list", "eligible", "show"]),
-                (
-                    "Health",
-                    &["lint", "locks", "review-reset", "reconcile-review"],
+                    "Create",
+                    &["add", "artifact", "export", "import", "publication"],
                 ),
                 (
-                    "Recovery",
+                    "Change",
                     &[
+                        "update",
+                        "repilot",
+                        "locks",
+                        "review-reset",
+                        "reconcile-review",
                         "retry-handoff",
                         "recover-claim",
-                        "revoke-handoff",
                         "requeue",
                         "recheck-blocked",
-                        "settle-merged",
+                        "reindex",
                     ],
                 ),
-                ("Bundles", &["export", "import", "publication", "reindex"]),
+                ("Finish", &["revoke-handoff", "settle-merged", "archive"]),
             ],
         ),
         (
             "plugin",
             &[
-                ("Install", &["add", "sync", "upgrade", "remove"]),
-                ("Control", &["enable", "disable", "secret"]),
-                ("Inspect", &["list", "show", "doctor"]),
-                ("Author", &["scaffold", "validate", "test", "migrate"]),
+                ("Read", &["list", "show", "doctor", "validate"]),
+                ("Create", &["add", "scaffold", "migrate"]),
+                (
+                    "Change",
+                    &[
+                        "test", "sync", "upgrade", "enable", "disable", "secret", "remove",
+                    ],
+                ),
             ],
         ),
         (
             "experiment",
             &[
-                ("Define", &["add", "update", "clone"]),
-                ("Run", &["start", "pause", "resume", "reweight", "assign"]),
-                ("Inspect", &["list", "show", "readout"]),
-                ("Close", &["conclude", "abandon", "remove"]),
+                ("Read", &["list", "show", "readout"]),
+                ("Create", &["add", "clone"]),
+                (
+                    "Change",
+                    &["update", "start", "pause", "resume", "reweight", "assign"],
+                ),
+                ("Finish", &["conclude", "abandon", "remove"]),
             ],
         ),
         (
             "workspace",
             &[
+                ("Read", &["list", "show", "readiness"]),
                 (
-                    "Manage",
-                    &["init", "sync", "rebind", "rename", "remove", "teardown"],
+                    "Change",
+                    &[
+                        "init",
+                        "sync",
+                        "rebind",
+                        "rename",
+                        "source-remote",
+                        "ship-mode",
+                        "role",
+                        "publication",
+                    ],
                 ),
-                ("Inspect", &["list", "show", "readiness"]),
-                (
-                    "Configure",
-                    &["source-remote", "ship-mode", "role", "publication"],
-                ),
+                ("Finish", &["remove", "teardown"]),
             ],
         ),
         (
             "decision",
             &[
-                ("Requests", &["list", "show", "raise", "answer", "reverse"]),
-                ("Channels", &["channel", "digest", "submit"]),
-                ("Policy", &["rule-auto", "council-report", "apply-tool"]),
+                ("Read", &["list", "show", "council-report"]),
+                ("Create", &["raise", "digest"]),
+                ("Change", &["reverse", "channel", "rule-auto", "apply-tool"]),
+                ("Finish", &["answer", "submit"]),
             ],
         ),
         (
             "auto-task",
             &[
+                ("Read", &["list", "show"]),
+                ("Create", &["add", "mint"]),
                 (
-                    "Definitions",
-                    &["add", "update", "enable", "disable", "remove", "restore"],
+                    "Change",
+                    &[
+                        "update", "enable", "disable", "restore", "recover", "reset", "remove",
+                    ],
                 ),
-                ("Inspect", &["list", "show"]),
-                ("Operate", &["mint", "recover", "reset"]),
-            ],
-        ),
-        (
-            "tool",
-            &[
-                ("Use", &["list", "show", "run"]),
-                ("Manage", &["add", "enable", "disable", "remove"]),
-                ("Health", &["doctor", "call-state"]),
-            ],
-        ),
-        (
-            "friction",
-            &[
-                ("Records", &["add", "update", "resolve", "rehome"]),
-                ("Inspect", &["list", "show", "stats", "tags"]),
-            ],
-        ),
-        (
-            "routine",
-            &[
-                ("Inspect", &["list", "show"]),
-                ("Definitions", &["enable", "disable"]),
-                ("Host", &["pause", "resume", "breaker"]),
-            ],
-        ),
-        (
-            "resident",
-            &[
-                ("Operate", &["grant", "relay", "control", "checkpoint"]),
-                ("Inspect", &["list", "show", "digest", "metrics"]),
             ],
         ),
     ];
@@ -779,10 +766,10 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
     }
 }
 
-/// End-to-end fixture-plugin test for STD-01 R41: a plugin namespace page with
-/// more than seven verbs groups them with at most seven per heading, and more
-/// than seven enabled plugins split the root `Plugins` section so no heading
-/// holds more than seven.
+/// End-to-end fixture-plugin test for STD-01 v9: a plugin namespace page with
+/// more than ten verbs groups them with two to ten per heading using only stage
+/// names, a ten-verb page stays flat, and more than ten enabled plugins split
+/// the root `Plugins` section so no heading holds more than ten.
 #[cfg(unix)]
 #[test]
 fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
@@ -857,7 +844,7 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
             .success();
     };
 
-    // First plugin: 8 read-only verbs + 2 mutating verbs (10 total -> Read 1, Read 2, Write).
+    // First plugin: 8 read-only verbs + 3 mutating verbs (11 total -> Read, Change).
     let mut big_tools = String::new();
     for index in 1..=8 {
         big_tools.push_str(&format!(
@@ -866,7 +853,7 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
              type: object\n"
         ));
     }
-    for index in 1..=2 {
+    for index in 1..=3 {
         big_tools.push_str(&format!(
             "    - name: write-{index}\n      description: Write verb {index}.\n      \
              execution_kind: mutating\n      mcp_scope: workspace\n      input_schema:\n        \
@@ -875,15 +862,26 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
     }
     install_plugin("plug-a", &big_tools);
 
-    // Seven more single-verb plugins -> 8 active plugins total at root.
+    // Second plugin: exactly 10 read-only verbs -> stays flat under Commands:.
+    let mut ten_tools = String::new();
+    for index in 1..=10 {
+        ten_tools.push_str(&format!(
+            "    - name: read-{index}\n      description: Read verb {index}.\n      \
+             execution_kind: read_only\n      mcp_scope: workspace\n      input_schema:\n        \
+             type: object\n"
+        ));
+    }
+    install_plugin("plug-b", &ten_tools);
+
+    // Nine more single-verb plugins -> 11 active plugins total at root.
     let single_tool = "    - name: status\n      description: Report status.\n      \
                        execution_kind: read_only\n      mcp_scope: workspace\n      \
                        input_schema:\n        type: object\n";
-    for suffix in ["b", "c", "d", "e", "f", "g", "h"] {
+    for suffix in ["c", "d", "e", "f", "g", "h", "i", "j", "k"] {
         install_plugin(&format!("plug-{suffix}"), single_tool);
     }
 
-    // Root help must split the 8 plugins into `Plugins 1:` (7) and `Plugins 2:` (1).
+    // Root help must split the 11 plugins into `Plugins 1:` (10) and `Plugins 2:` (1).
     for flag in ["--help", "-h"] {
         let root_output = fixture_command().arg(flag).output().expect("root help");
         assert!(root_output.status.success());
@@ -897,13 +895,14 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
                     "Plugins 1",
                     &[
                         "plug-a", "plug-b", "plug-c", "plug-d", "plug-e", "plug-f", "plug-g",
+                        "plug-h", "plug-i", "plug-j",
                     ],
                 ),
-                ("Plugins 2", &["plug-h"]),
+                ("Plugins 2", &["plug-k"]),
             ],
         );
 
-        // Long plugin namespace page must group its 10 verbs with <= 7 per heading.
+        // 11-verb plugin namespace page must group its verbs with 2..=10 per heading.
         let big_output = fixture_command()
             .args(["plug-a", flag])
             .output()
@@ -912,7 +911,7 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
         let big_help = String::from_utf8(big_output.stdout).expect("UTF-8 plug-a help");
         assert!(
             !big_help.contains("\nCommands:\n"),
-            "10-verb plugin page must not stay flat:\n{big_help}"
+            "11-verb plugin page must not stay flat:\n{big_help}"
         );
         check_grouped_sections_aligned(
             "plug-a",
@@ -920,23 +919,35 @@ fn fixture_plugins_group_long_verb_pages_and_split_root_plugins_section() {
             &big_help,
             &[
                 (
-                    "Read 1",
+                    "Read",
                     &[
                         "read-1", "read-2", "read-3", "read-4", "read-5", "read-6", "read-7",
+                        "read-8",
                     ],
                 ),
-                ("Read 2", &["read-8"]),
-                ("Write", &["write-1", "write-2"]),
+                ("Change", &["write-1", "write-2", "write-3"]),
             ],
+        );
+
+        // 10-verb plugin namespace page stays flat under `Commands:`.
+        let ten_output = fixture_command()
+            .args(["plug-b", flag])
+            .output()
+            .expect("plug-b help");
+        assert!(ten_output.status.success());
+        let ten_help = String::from_utf8(ten_output.stdout).expect("UTF-8 plug-b help");
+        assert!(
+            ten_help.contains("\nCommands:\n"),
+            "10-verb plugin page should stay flat:\n{ten_help}"
         );
 
         // Short plugin namespace page stays flat under `Commands:`.
         let small_output = fixture_command()
-            .args(["plug-b", flag])
+            .args(["plug-c", flag])
             .output()
-            .expect("plug-b help");
+            .expect("plug-c help");
         assert!(small_output.status.success());
-        let small_help = String::from_utf8(small_output.stdout).expect("UTF-8 plug-b help");
+        let small_help = String::from_utf8(small_output.stdout).expect("UTF-8 plug-c help");
         assert!(
             small_help.contains("\nCommands:\n"),
             "1-verb plugin page should stay flat:\n{small_help}"
@@ -1199,8 +1210,7 @@ fn grouped_help_fits_narrow_tty() {
         for width in [8usize, 16, 20] {
             let output = read_help_on_pty(args, "--help", width);
             let start_heading = match args.first().copied() {
-                Some("run") => "Workflows:",
-                Some("task") => "Tasks:",
+                Some("run" | "task") => "Read:",
                 _ => "Setup:",
             };
             let grouped = output
@@ -1573,8 +1583,9 @@ fn public_commands_appear_in_grouped_help() {
     fs::create_dir_all(&work).expect("fixture work");
     for flag in ["-h", "--help"] {
         for (args, group, names) in [
-            (&[][..], "Observe", &["attention", "ps"][..]),
-            (&["run"][..], "Audits", &["settlements-hydrate"][..]),
+            (&[][..], "Work", &["attention"][..]),
+            (&[][..], "Upkeep", &["ps"][..]),
+            (&["run"][..], "Change", &["settlements-hydrate"][..]),
         ] {
             let mut command = cargo_bin_cmd!("orbit");
             test_env::clear_inherited_authority(|name| {
