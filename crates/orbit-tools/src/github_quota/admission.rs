@@ -413,6 +413,12 @@ pub fn run_bound_retry_by_deadline(
 
 /// Record the `timeout_ms` passed to each `run_process` call made by
 /// `run_bound` on this thread during `body`, in call order. Test fixtures only.
+///
+/// Scopes do not aggregate: a nested scope replaces the active recording,
+/// so a call made while an inner scope is active is recorded only by
+/// that inner scope. The outer scope resumes with the calls it recorded
+/// before the inner scope began, and calls it makes after the inner
+/// scope returns record in the outer scope again.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn with_observed_process_timeouts<T>(body: impl FnOnce() -> T) -> (T, Vec<Option<u64>>) {
     observed_timeout::with(body)
