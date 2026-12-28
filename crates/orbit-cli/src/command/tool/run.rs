@@ -368,7 +368,7 @@ fn shape_tool_output(
         // A bare single-field tool projection returns the raw value (a
         // `field`-alias `comments` → the comments array). CLI `--fields` is
         // an object-key filter, so re-wrap that value before selecting.
-        let output = wrap_single_field_value(output, fields, fields_policy.answers_bare_field());
+        let output = wrap_single_field_value(output, fields_policy.bare_field_name());
         let shaped = filter_top_level_fields(output, fields);
         fields_policy.ensure_selected_fields(fields, &shaped)?;
         return Ok(shaped);
@@ -379,14 +379,14 @@ fn shape_tool_output(
     ))
 }
 
-fn wrap_single_field_value(output: Value, fields: &[String], bare_field: bool) -> Value {
-    match fields {
-        [field] if bare_field => {
+fn wrap_single_field_value(output: Value, bare_field: Option<&str>) -> Value {
+    match bare_field {
+        Some(field) => {
             let mut map = Map::new();
-            map.insert(field.clone(), output);
+            map.insert(field.to_string(), output);
             Value::Object(map)
         }
-        _ => output,
+        None => output,
     }
 }
 

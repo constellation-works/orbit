@@ -28,7 +28,7 @@ const WRITE_SIDECAR_FIELDS: &[&str] = &["comments", "history"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskFieldsResultPolicy {
     write: bool,
-    bare_field: bool,
+    bare_field: Option<String>,
     guarded_write: bool,
 }
 
@@ -38,7 +38,9 @@ impl TaskFieldsResultPolicy {
     /// the refusal keeps its audited diagnostics.
     pub fn for_call(tool_name: &str, input: &Value) -> Self {
         let write = TASK_WRITE_TOOLS.contains(&tool_name);
-        let bare_field = (write || tool_name == TASK_SHOW_TOOL) && answers_bare_field(input, write);
+        let bare_field = (write || tool_name == TASK_SHOW_TOOL)
+            .then(|| bare_field_name(input, write))
+            .flatten();
         Self {
             write,
             bare_field,
@@ -89,7 +91,15 @@ impl TaskFieldsResultPolicy {
     /// field value. An object answer is then that field's value, not a record
     /// to select fields from.
     pub fn answers_bare_field(&self) -> bool {
-        self.bare_field
+        self.bare_field.is_some()
+    }
+
+    /// The `field` name the call projects bare, when it does. A transport
+    /// that filters by its own selection keys the bare value under this
+    /// name before filtering, so a mismatched selection drops it instead
+    /// of mislabeling it.
+    pub fn bare_field_name(&self) -> Option<&str> {
+        self.bare_field.as_deref()
     }
 
     /// Guarded writes return complete outcome receipts on conflict, refusal or
@@ -127,14 +137,17 @@ impl TaskFieldsResultPolicy {
 
 /// Writes return `terminal` bare too, unlike task show. A malformed `field` is
 /// not bare here; the tool's input validation refuses it.
-fn answers_bare_field(input: &Value, write: bool) -> bool {
+fn bare_field_name(input: &Value, write: bool) -> Option<String> {
     if has_projection_key(input, "fields") {
-        return false;
+        return None;
     }
-    matches!(
-        projection_list(input, &["field"]).ok().flatten().as_deref(),
-        Some([field]) if write || field != "terminal"
-    )
+    match projection_list(input, &["field"]).ok().flatten() {
+        Some(fields) if fields.len() == 1 => {
+            let field = fields.into_iter().next()?;
+            (write || field != "terminal").then_some(field)
+        }
+        _ => None,
+    }
 }
 
 /// The list under the first of `keys` that the input carries with a value.
