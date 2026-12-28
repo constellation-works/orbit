@@ -1275,6 +1275,55 @@ fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping()
     let task_id = created["id"].as_str().unwrap().to_string();
     let expected_readiness = run_json(&["task", "show", &task_id, "--json"])["readiness"].clone();
 
+    for field in [
+        "id",
+        "acceptance_criteria",
+        "relations",
+        "readiness",
+        "terminal",
+    ] {
+        let title = format!("Write projection {field}");
+        let added = run_json(&[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            &json!({
+                "title": title,
+                "description": "Projection regression",
+                "complexity": "low",
+                "acceptance_criteria": ["Keep values"],
+                "relations": [{"type": "spawned_from", "target": task_id}],
+                "field": field
+            })
+            .to_string(),
+            "--fields",
+            field,
+        ]);
+        assert!(added.get(field).is_some(), "add {field}: {added}");
+        if field == "relations" {
+            assert_eq!(added[field][0]["target"], task_id);
+        }
+        let updated = run_json(&[
+            "tool",
+            "run",
+            "orbit.task.update",
+            "--input",
+            &json!({"id": task_id, "plan": "Keep projections", "field": field}).to_string(),
+            "--fields",
+            field,
+        ]);
+        let expected = run_json(&["task", "show", &task_id, "--json"]);
+        if field == "readiness" {
+            assert_eq!(updated[field]["ready"], expected[field]["ready"]);
+            assert_eq!(updated[field]["gaps"], expected[field]["gaps"]);
+        } else if field == "terminal" {
+            assert_eq!(updated[field], false);
+        } else {
+            assert_eq!(updated[field], expected[field], "update {field}: {updated}");
+        }
+    }
+
     assert_eq!(
         run_json(&[
             "tool",

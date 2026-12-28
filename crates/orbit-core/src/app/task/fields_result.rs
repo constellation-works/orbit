@@ -26,18 +26,23 @@ const WRITE_SIDECAR_FIELDS: &[&str] = &["comments", "history"];
 /// input before the call so the input can move into it. A call to any other
 /// tool is left alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskFieldsResultPolicy(FieldsShape);
+pub struct TaskFieldsResultPolicy {
+    write: bool,
+    bare_field: bool,
+    guarded_write: bool,
+}
 
 impl TaskFieldsResultPolicy {
     /// The policy for calling `tool_name` with `input`.
     pub fn for_call(tool_name: &str, input: &Value) -> Result<Self, OrbitError> {
-        Ok(Self(if TASK_WRITE_TOOLS.contains(&tool_name) {
-            FieldsShape::Write
-        } else if tool_name == TASK_SHOW_TOOL && show_answers_bare_field(input)? {
-            FieldsShape::BareField
-        } else {
-            FieldsShape::Unowned
-        }))
+        let write = TASK_WRITE_TOOLS.contains(&tool_name);
+        let bare_field =
+            (write || tool_name == TASK_SHOW_TOOL) && answers_bare_field(input, write)?;
+        Ok(Self {
+            write,
+            bare_field,
+            guarded_write: write && input.get("request_id").is_some(),
+        })
     }
 
     /// Make a task write return the omitted fields named in `selected`, the
@@ -80,7 +85,16 @@ impl TaskFieldsResultPolicy {
     /// field value. An object answer is then that field's value, not a record
     /// to select fields from.
     pub fn answers_bare_field(&self) -> bool {
-        self.0 == FieldsShape::BareField
+        self.bare_field
+    }
+
+    /// Guarded writes return complete outcome receipts on conflict, refusal or
+    /// accepted writes whose response could not be refreshed.
+    pub fn is_guarded_outcome(&self, output: &Value) -> bool {
+        self.guarded_write
+            && (output.get("conflict").is_some()
+                || output.get("mutation_applied") == Some(&Value::Bool(false))
+                || output.get("accepted") == Some(&Value::Bool(true)))
     }
 
     /// Refuse a task write's `output` that lacks an omitted field `selected`
@@ -90,7 +104,7 @@ impl TaskFieldsResultPolicy {
         selected: &[String],
         output: &Value,
     ) -> Result<(), OrbitError> {
-        if self.0 != FieldsShape::Write {
+        if !self.write {
             return Ok(());
         }
         let Value::Object(map) = output else {
@@ -107,27 +121,14 @@ impl TaskFieldsResultPolicy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum FieldsShape {
-    /// This policy has no rule for the call's answer.
-    Unowned,
-    /// A task write, which omits [`WRITE_SIDECAR_FIELDS`] by default.
-    Write,
-    /// An `orbit.task.show` call answering one field's bare value.
-    BareField,
-}
-
-/// `orbit.task.show` answers bare only for the `field` alias, for every field
-/// except `terminal`, which keeps its `{"terminal": …}` key. A `fields` array
-/// takes precedence over `field` and always answers keyed by field name, even
-/// for one field.
-fn show_answers_bare_field(input: &Value) -> Result<bool, OrbitError> {
+/// Writes return `terminal` bare too, unlike task show.
+fn answers_bare_field(input: &Value, write: bool) -> Result<bool, OrbitError> {
     if input.get("fields").is_some() {
         return Ok(false);
     }
     Ok(matches!(
         optional_csv_or_string_list_alias(input, &["field"])?.as_deref(),
-        Some([field]) if field != "terminal"
+        Some([field]) if write || field != "terminal"
     ))
 }
 
