@@ -309,8 +309,9 @@ pub struct GuardrailArm {
     pub limit: Option<f64>,
     pub estimate: Option<f64>,
     pub interval: Option<Interval>,
-    /// `ok`, `breached` (point estimate past the threshold), `straddles`
-    /// (interval spans it) or `unknown` (no difference to read).
+    /// `ok`, `breached` (difference-from-control point estimate past the
+    /// threshold), `straddles` (its interval spans the threshold or is
+    /// unavailable) or `unknown` (no difference from control to read).
     pub status: &'static str,
 }
 
