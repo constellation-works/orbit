@@ -1742,14 +1742,19 @@ pub(super) fn executable_stub_dir() -> tempfile::TempDir {
 /// Uses the process temp dir when it fits, otherwise `/dev/shm` or
 /// `/var/tmp` when available. If no short root exists, ordinary fixtures
 /// still use the process temp directory.
+///
+/// The parents are canonical, so the server and the test spell fixture paths
+/// alike: macOS reaches its temp directories through the `/var` symlink.
 #[cfg(unix)]
 pub(super) fn short_fixture_dir() -> tempfile::TempDir {
+    let canonical = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    let temp = canonical(std::env::temp_dir());
     let parents = [
-        std::env::temp_dir(),
-        PathBuf::from("/dev/shm"),
-        PathBuf::from("/var/tmp"),
+        temp.clone(),
+        canonical(PathBuf::from("/dev/shm")),
+        canonical(PathBuf::from("/var/tmp")),
     ];
-    short_fixture_dir_in(&parents, &std::env::temp_dir())
+    short_fixture_dir_in(&parents, &temp)
 }
 
 #[cfg(unix)]
