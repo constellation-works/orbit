@@ -97,6 +97,7 @@ scripts/release/release-breaking-changes.py --range v<prev>..HEAD
 
 - `scripts/release/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the `### Breaking` lines. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
+- Compare the public surface with that tag, by hand. The script reads the CLI help goldens and the MCP `tools/list` snapshot, but it does not see removed config keys or JSON output fields. List the flags, config keys, JSON fields and MCP tools that exist at `v<prev>` and are gone at `HEAD`. Check each one that is gone against [STD-01 R35](docs/standards/STD-01-cli-surface/STD-01.md): R35 keeps a removed flag, config key, JSON field or MCP tool accepted, with a warning that names it, for at least one release before it is rejected. A gone item therefore must still be accepted with a warning at `HEAD`, or have been accepted with one at `v<prev>`. Fix any other before the release commit in step 8, not after the tag. Add every gone item to the step 3 candidates, since a removal is breaking under [Versioning](#versioning).
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
 - Don't start the bump until in-flight delivery has landed or the human says the queue is settled.
@@ -323,6 +324,22 @@ Record the following on the release task before proceeding to step 10.
 | Decision | Pass or hold, operator, UTC time, outstanding issues and recovery state |
 
 Passing this check does not authorize publication.
+
+### 9b. Confirm the test jobs ran on the release commit
+
+A push run on `agent-main` can be green without running its tests. When the same tree already passed full CI on its pull request, the change scope skips the build and test jobs, and GitHub counts a skipped job as passing. A green push run therefore does not show that the tests ran on this commit. Check the push run for the merged commit from step 9:
+
+```sh
+sha=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$sha" &&
+run=$(gh run list --workflow ci.yml --branch agent-main --event push --commit "$sha" --limit 100 --json databaseId --jq '.[0].databaseId // empty') &&
+test -n "$run" &&
+gh run view "$run" --json jobs --jq '.jobs[] | select(.name | startswith("Test")) | "\(.conclusion)\t\(.name)"'
+```
+
+Every job whose name starts with `Test` (`Test build`, the three `Test shard` jobs, `Test extra partition` and the `Test partition` jobs) must read `success`. If any reads `skipped`, or the push run is missing or `cancelled`, the tests did not run on this commit. Start CI by hand on the commit and wait for it, as [Get a completed result for a chosen agent-main SHA](docs/development/hosted-ci.md#get-a-completed-result-for-a-chosen-agent-main-sha) describes for `ci.yml`. A dispatch always takes the full scope. Watch it with `gh run watch <run-id> --exit-status`, then check that its `headSha` is the release commit and that its `Test` jobs all read `success`. If `agent-main` has moved past the release commit, that section pins the commit with a `deploy-candidate/*` ref.
+
+Record the run link and the `Test` results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job is skipped.
 
 ### 10. Tag and publish
 
