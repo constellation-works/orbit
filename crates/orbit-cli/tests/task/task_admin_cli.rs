@@ -375,7 +375,7 @@ fn task_artifact_put_with_non_canonical_mandate_path_matches_control_and_refuses
     assert_eq!(after["status"], "backlog", "{after}");
 }
 
-fn task_updates_and_approval_redact_prose_before_persistence() {
+fn task_updates_and_approval_redact_prose_before_persistence() -> bool {
     let fixture = Fixture::new();
     let token = format!("ghp_{}", "a".repeat(36));
     let text = format!("diagnostic GITHUB_TOKEN={token}");
@@ -438,6 +438,12 @@ fn task_updates_and_approval_redact_prose_before_persistence() {
             .iter()
             .any(|event| { event["event"] == "proposal_approved" && event["note"] == safe })
     );
+    if crate::confined_answer::defer_confined_answer(
+        "task_admin_cli::task_admin_persistence_and_conflicts (task_updates_and_approval_redact_prose_before_persistence)",
+    ) {
+        return false;
+    }
+
     fixture.json_as_operator(&[
         "task",
         "update",
@@ -521,6 +527,7 @@ fn task_updates_and_approval_redact_prose_before_persistence() {
         !audit.to_string().contains(&token),
         "task secret leaked into command audit"
     );
+    true
 }
 
 /// Record a decision request that is open on `id`'s current revision.
@@ -571,7 +578,7 @@ fn open_decision(fixture: &Fixture, id: &str) {
 /// recorded as one, with the caller's note, and returns the pilot's blockers.
 /// Forced and human-crew moves keep their own record, as do moves from any
 /// other status.
-fn status_write_to_backlog_records_the_proposal_approval() {
+fn status_write_to_backlog_records_the_proposal_approval() -> bool {
     let fixture = Fixture::new();
     let config = fixture.root.join("config.toml");
     let mut settings = fs::read_to_string(&config).unwrap();
@@ -639,6 +646,12 @@ fn status_write_to_backlog_records_the_proposal_approval() {
     };
     let last_event = |task: &Value| status_events(task).pop().unwrap();
 
+    if crate::confined_answer::defer_confined_answer(
+        "task_admin_cli::task_admin_persistence_and_conflicts (status_write_to_backlog_records_the_proposal_approval)",
+    ) {
+        return false;
+    }
+
     // The approval takes the caller's note and field edits.
     let id = add("proposed", true);
     let approved = update(
@@ -702,6 +715,7 @@ fn status_write_to_backlog_records_the_proposal_approval() {
     update(&started, &["--status", "backlog"]);
     let moved = update(&started, &["--status", "in-progress", "--plan", "Do it."]);
     assert_eq!(last_event(&moved)["event"], "status_changed", "{moved}");
+    true
 }
 
 fn reservation_cli_conflicts_and_confirmation_preserve_claims() {
@@ -1136,27 +1150,37 @@ fn task_admin_persistence_and_conflicts() {
     for (name, check) in [
         (
             "task_updates_and_approval_redact_prose_before_persistence",
-            task_updates_and_approval_redact_prose_before_persistence as fn(),
+            task_updates_and_approval_redact_prose_before_persistence as fn() -> bool,
         ),
         (
             "status_write_to_backlog_records_the_proposal_approval",
-            status_write_to_backlog_records_the_proposal_approval as fn(),
+            status_write_to_backlog_records_the_proposal_approval as fn() -> bool,
         ),
         (
             "reservation_cli_conflicts_and_confirmation_preserve_claims",
-            reservation_cli_conflicts_and_confirmation_preserve_claims as fn(),
+            (|| {
+                reservation_cli_conflicts_and_confirmation_preserve_claims();
+                true
+            }) as fn() -> bool,
         ),
         (
             "portable_archive_cli_round_trip_and_corrupt_input_preserve_tasks",
-            portable_archive_cli_round_trip_and_corrupt_input_preserve_tasks as fn(),
+            (|| {
+                portable_archive_cli_round_trip_and_corrupt_input_preserve_tasks();
+                true
+            }) as fn() -> bool,
         ),
         (
             "lock_contention_cli_reports_shared_backlog_surface_without_reserving",
-            lock_contention_cli_reports_shared_backlog_surface_without_reserving as fn(),
+            (|| {
+                lock_contention_cli_reports_shared_backlog_surface_without_reserving();
+                true
+            }) as fn() -> bool,
         ),
     ] {
         tracing::info!(case = name, "CLI contract row");
-        check();
-        orbit_common::test_env::record_scenario_pass(name);
+        if check() {
+            orbit_common::test_env::record_scenario_pass(name);
+        }
     }
 }
