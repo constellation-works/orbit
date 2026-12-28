@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
 use crate::app::task;
+use crate::app::task::HandoffReceipt;
 use crate::app::task::ensure_post_deploy_criteria_met;
 use crate::app::task::execution_claim_phase_label;
 use crate::app::task::external_merge::base_ci_scope::criteria_missing_scope;
@@ -169,6 +170,8 @@ pub(in crate::app::task::external_merge) struct DeliveryLanding {
     pub(in crate::app::task::external_merge) merged: MergedPullRequest,
     pub(in crate::app::task::external_merge) owner_revision: Option<OwnerPublicationRevision>,
     pub(in crate::app::task::external_merge) replacement: Option<Replacement>,
+    /// The record of the failed run that handed this pull request over.
+    pub(in crate::app::task::external_merge) handoff: Option<HandoffReceipt>,
     /// The verified starting head (the published head, or the authenticated
     /// final candidate of an accepted complete review) when the pull request
     /// merged at a clean base refresh of that head rather than at the head.
@@ -184,6 +187,7 @@ impl DeliveryLanding {
             merged,
             owner_revision: None,
             replacement: None,
+            handoff: None,
             refreshed_from: None,
             manual_link: None,
         }
