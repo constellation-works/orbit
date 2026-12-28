@@ -122,18 +122,24 @@ The owner pass can merge a pull request after its delivery run has ended. It
 considers `review` tasks whose newest single-task delivery run carried
 `completion: done` and ended successfully, or ended held on a delivery hold a
 fresh forge read can clear. The task must have no live run or claim, no open
-decision request, and no `completion.hold` rule. The pull request must be the
-only open delivery PR, have all required checks passed, and be covered by the
-required pre-landing review. A failed run or a held run with a stop the forge
-cannot clear is not eligible.
+decision request on the delivery task, and no `completion.hold` rule. The pull
+request must be the only open delivery PR, have all required checks passed on
+its current head, and be covered by the required pre-landing review. A held
+run also needs at least one required check with a passing result on that head;
+an empty required-check report is not evidence, so the owner pass waits and
+reads again. A failed run or a held run with a stop the forge cannot clear is
+not eligible.
 
 Put a task hold on a pull request that is deliberately waiting for operator
 review or its landing turn, and write every release condition in `until`. The
 ordinary task hold records the wait but does not veto owner auto-landing: the
 owner pass does not check that field. If an unresolved decision must keep a
-green pull request from merging, leave its decision request open as well; owner
-landing skips tasks with an open request. A task hold alone does not guarantee
-that a ready pull request waits.
+green pull request from merging, leave its decision request open on the
+delivery task; owner landing skips tasks with an open request there. The
+separate `landing-stop-decision` holder described in [RB-33](./RB-33-settle-merged-delivery-prs.md#answer-a-landing-stop-decision-request)
+does not block the delivery task, so the owner pass can merge its pull request
+once it turns green. A task hold alone does not guarantee that a ready pull
+request waits.
 
 ## How failed hosted checks are classified
 
