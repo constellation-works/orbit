@@ -11,7 +11,8 @@ use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_store::contract::{
-    AdmissionRequest, ClaimAttribution, ClaimMutation, PROVIDER_DEFAULT_REPORTED_EFFORT,
+    AdmissionRequest, ClaimAttribution, ClaimMutation, LateLeafReport, LeafInvocationReport,
+    PROVIDER_DEFAULT_REPORTED_EFFORT,
 };
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
@@ -187,6 +188,7 @@ fn claim_settle(
         branch: optional_string(input, "branch"),
         worktree_path: optional_string(input, "worktree_path"),
         reasoning_effort: reported_effort(input),
+        invocations: optional_invocations(input)?,
     };
     let result = serve_claim_settle(
         runtime,
@@ -217,8 +219,19 @@ fn claim_effort(
         .get("crew_model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let result =
-        serve_claim_effort_with_crew(runtime, session, &claim_id, &run_id, effort, crew, model)?;
+    let invocations = optional_invocations(input)?;
+    let result = serve_claim_effort_with_crew(
+        runtime,
+        session,
+        &claim_id,
+        &run_id,
+        LateLeafReport {
+            effort,
+            crew,
+            model,
+            invocations,
+        },
+    )?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -276,6 +289,14 @@ fn claims(runtime: &Stored, input: &OperationInput) -> Result<Value, OrbitError>
     Ok(Value::Array(inspect_distributed_claims(
         runtime, &selection,
     )?))
+}
+
+fn optional_invocations(input: &Value) -> Result<Vec<LeafInvocationReport>, OrbitError> {
+    match input.get("invocations") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|error| OrbitError::InvalidInput(format!("`invocations`: {error}"))),
+    }
 }
 
 fn optional_string(input: &Value, key: &str) -> Option<String> {

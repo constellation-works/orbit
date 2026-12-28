@@ -11,7 +11,9 @@
 //! them, so the scorecards count them like a reported settlement.
 
 use orbit_common::OrbitError;
-use orbit_store::contract::{LateLeafEffortWrite, LateLeafModelWrite};
+use orbit_store::contract::{
+    LateLeafEffortWrite, LateLeafInvocationsWrite, LateLeafModelWrite, LateLeafReport,
+};
 use orbit_types::tool::ToolSessionContext;
 use serde::Serialize;
 
@@ -33,6 +35,9 @@ pub struct LateEffortReportResult {
     /// reads its absence as an owner that predates the model report.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_outcome: Option<&'static str>,
+    /// The same for invocation telemetry, when the report carried it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invocations_outcome: Option<&'static str>,
 }
 
 /// Record `effort` (`None` for the provider default) as the effort the
@@ -51,25 +56,40 @@ pub fn serve_claim_effort(
     effort: Option<String>,
     model: Option<String>,
 ) -> Result<LateEffortReportResult, OrbitError> {
-    serve_claim_effort_with_crew(rt, session, claim_id, run_id, effort, None, model)
+    serve_claim_effort_with_crew(
+        rt,
+        session,
+        claim_id,
+        run_id,
+        LateLeafReport {
+            effort,
+            crew: None,
+            model,
+            invocations: Vec::new(),
+        },
+    )
 }
 
 /// [`serve_claim_effort`] with the `crew` the leaf run used
-/// [ORB-24206], reported with the same effort and model by the session's
-/// machine. Refused unless that machine ran the claim and bound `run_id` to
-/// it, and refused as `effort_conflict` or `model_conflict` when the claim
-/// already holds a different value, which stands; a refusal records
-/// neither. Attribution only: no claim, task, run or settlement outcome
-/// changes.
+/// [ORB-24206] and any completed `invocations`, reported with the same effort
+/// and model by the session's machine. Refused unless that machine ran the
+/// claim and bound `run_id` to it, and refused as `effort_conflict`,
+/// `model_conflict` or `invocations_conflict` when the claim already holds a
+/// different value, which stands; a refusal records none. Attribution only:
+/// no claim, task, run or settlement outcome changes.
 pub fn serve_claim_effort_with_crew(
     rt: &Stored,
     session: &ToolSessionContext,
     claim_id: &str,
     run_id: &str,
-    effort: Option<String>,
-    crew: Option<String>,
-    model: Option<String>,
+    report: LateLeafReport,
 ) -> Result<LateEffortReportResult, OrbitError> {
+    let LateLeafReport {
+        effort,
+        crew,
+        model,
+        invocations,
+    } = report;
     ensure_distributed_mutation_available("orbit.drain.claim.effort")?;
     ensure_distributed_owner_workspace(rt)?;
     let machine = super::identity::session_caller_machine(rt.base(), session)?;
@@ -104,9 +124,12 @@ pub fn serve_claim_effort_with_crew(
         &claim.claim_id,
         &machine,
         run_id.trim(),
-        effort.clone(),
-        crew,
-        model.clone(),
+        LateLeafReport {
+            effort: effort.clone(),
+            crew,
+            model: model.clone(),
+            invocations,
+        },
     )?;
     let outcome = match write.effort {
         LateLeafEffortWrite::Recorded => "recorded",
@@ -140,13 +163,28 @@ pub fn serve_claim_effort_with_crew(
             model.as_deref().unwrap_or_default()
         )));
     }
+    if matches!(write.invocations, Some(LateLeafInvocationsWrite::Conflict)) {
+        tracing::warn!(
+            claim_id = %claim.claim_id,
+            "late invocations report refused: the claim already holds different invocation telemetry"
+        );
+        return Err(refusal::refused(
+            "invocations_conflict: the claim already holds different invocation telemetry; the \
+             report is refused and the held telemetry stands",
+        ));
+    }
     let model_outcome = write.model.map(|write| match write {
         LateLeafModelWrite::Recorded => "recorded",
+        _ => "replayed",
+    });
+    let invocations_outcome = write.invocations.map(|write| match write {
+        LateLeafInvocationsWrite::Recorded => "recorded",
         _ => "replayed",
     });
     Ok(LateEffortReportResult {
         claim_id: claim.claim_id,
         outcome,
         model_outcome,
+        invocations_outcome,
     })
 }

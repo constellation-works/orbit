@@ -263,6 +263,7 @@ fn invocation(
         derived_cost_usd: None,
         activity_id: Some(activity_id.into()),
         duration_ms,
+        follower_reported: false,
     }
 }
 

@@ -1,10 +1,14 @@
 //! Claim/bind replay and settlement delivery: lost replies, owner refusals and backoff, outages and the clock sweep.
 
+use orbit_core::app::agent::RankQuery;
 use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_core::unit::crew_pool;
-use orbit_engine::HostEnvironment;
+use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate};
+use orbit_store::contract::InvocationInsertParams;
+use orbit_types::identity::ReasoningEffort;
+use orbit_types::telemetry::{AgentExecutionIdentity, InvocationTrace, TokenUsage};
 
 use super::*;
 
@@ -1494,6 +1498,446 @@ fn a_follower_reports_its_leafs_recorded_effort_on_settlement() {
     assert_eq!(efforts, [&json!("high")], "{card:#}");
 }
 
+fn scorecard_stat<'a>(row: &'a Value, key: &str) -> &'a Value {
+    &row["stats"]
+        .as_array()
+        .expect("row stats")
+        .iter()
+        .find(|stat| stat["key"] == key)
+        .unwrap_or_else(|| panic!("missing stat {key} in {row:#}"))["value"]
+}
+
+fn record_follower_invocation(
+    pair: &Pair,
+    (leaf, task_id): (&str, &str),
+    (activity_id, model, effort): (&str, &str, ReasoningEffort),
+    usage: TokenUsage,
+    provider_cost_usd: Option<f64>,
+) {
+    let workspace = pair.follower.base().workspace_id().unwrap();
+    let store = pair.follower.stored().sqlite_store().unwrap();
+    let execution_id = store
+        .write(|tx| {
+            tx.invocation().insert_agent_execution(
+                &workspace,
+                leaf,
+                activity_id,
+                "claude",
+                Some(model),
+                &AgentExecutionIdentity {
+                    crew: Some("sol".into()),
+                    reasoning_effort: Some(effort),
+                },
+            )
+        })
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.invocation().insert(
+                &workspace,
+                &InvocationInsertParams {
+                    agent_execution_id: Some(execution_id),
+                    job_run_id: leaf.to_string(),
+                    activity_id: activity_id.to_string(),
+                    agent: "claude".into(),
+                    provider: Some("claude".into()),
+                    account: None,
+                    model: Some(model.to_string()),
+                    task_ids: vec![task_id.to_string()],
+                    trace: InvocationTrace {
+                        duration_ms: 12_345,
+                        usage,
+                        tool_calls: Vec::new(),
+                        tool_calls_incomplete: false,
+                        provider_cost_usd,
+                        provider_model: None,
+                        long_prompt_requests: None,
+                    },
+                },
+            )
+        })
+        .unwrap();
+}
+
+/// Complete landing of a follower-handed-off leaf on the owner so it counts
+/// as a landed delivery on scorecards and Rank.
+fn land_handed_off_leaf(pair: &Pair, delivered: TaskHandoff) {
+    let owner = &pair.wire.owner;
+    let claim = &orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0];
+    let handoff_id = claim["handoff"]["handoff_id"].as_str().unwrap().to_string();
+    let context = ClaimInvocation::trusted_operator(
+        delivered.task_id.clone(),
+        delivered.claim_id.clone(),
+        "owner-landing".into(),
+    )
+    .with_handoff_observation(HandoffObservation {
+        candidate: delivered.candidate.clone(),
+        footprint_widening: vec![],
+        required_commands: vec![],
+        owner_completion_authority: None,
+        review: None,
+        known_red: vec![],
+        light_delivery: Vec::new(),
+    });
+    task::mutate_execution_claim(
+        owner.host(),
+        Some(&context),
+        "approve-landing",
+        &ClaimMutation::ApproveHandoff {
+            handoff_id: handoff_id.clone(),
+            candidate: delivered.candidate.clone(),
+        },
+    )
+    .unwrap();
+    task::mutate_execution_claim(
+        owner.host(),
+        Some(&context),
+        "dispatch-landing",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .unwrap();
+    ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &HandoffLandingUpdate {
+            handoff_id,
+            step: HandoffLandingStep::Complete,
+            observed: Some(delivered.candidate),
+            evidence: json!({
+                "delivery": {"merge_commit": "e".repeat(40), "pr_number": "42"},
+                "pull_request": 42,
+            })
+            .to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(pair.owner_status(&delivered.task_id), "done");
+}
+
+/// A follower-settled delivery reports its leaf run's invocation token and
+/// cost telemetry idempotently on settlement, populating implementer
+/// `cost_per_weighted_landed`, Rank cost coverage, `task_token_totals`, and
+/// `orchestrator_invocation_metrics` on the owner without double-counting on
+/// replay or mixing review spend into implementer cost.
+fn a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage() {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task_id = pair.claimed_task(&leaf);
+    let model = "claude-sonnet-5-6";
+
+    // Stamp the leaf's resolved crew model to match the recorded invocation.
+    let mut run = pair.follower_jobs.get_job_run(&leaf).unwrap().unwrap();
+    run.crew_model = Some(model.into());
+    let follower_ws = pair.follower.base().workspace_id().unwrap();
+    pair.follower
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| tx.job_run().put(&follower_ws, &run, None))
+        .unwrap();
+
+    record_follower_invocation(
+        &pair,
+        (&leaf, &task_id),
+        ("implement_one", model, ReasoningEffort::High),
+        TokenUsage {
+            input: 10_000,
+            cache_read: 5_000,
+            cache_create: 2_000,
+            cache_create_1h: 0,
+            output: 1_500,
+        },
+        Some(1.75),
+    );
+    // Review invocation must appear in task_tokens / Cost, but never inflate
+    // implementer `cost_per_weighted_landed` or Rank cost per task.
+    record_follower_invocation(
+        &pair,
+        (&leaf, &task_id),
+        ("review", model, ReasoningEffort::High),
+        TokenUsage {
+            input: 4_000,
+            cache_read: 1_000,
+            cache_create: 0,
+            cache_create_1h: 0,
+            output: 500,
+        },
+        Some(0.50),
+    );
+
+    let delivered = handoff(&pair.admission(&leaf));
+    pair.leaf_hands_off(&leaf);
+    let settled = pair.pass(&drain);
+    assert!(settled["error"].is_null(), "{settled}");
+
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let reported = settles[0]["invocations"]
+        .as_array()
+        .expect("settlement must carry invocations");
+    assert_eq!(reported.len(), 2, "{:#}", settles[0]);
+    assert_eq!(reported[0]["activity_id"], "implement_one");
+    assert_eq!(reported[0]["provider_cost_usd"], 1.75);
+    assert_eq!(reported[1]["activity_id"], "review");
+    assert_eq!(reported[1]["provider_cost_usd"], 0.50);
+
+    // Replaying the settlement must be idempotent and never duplicate cost or tokens.
+    let replay = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", settles[0].clone())
+        .expect("replayed settlement succeeds");
+    assert_eq!(replay["phase"], "handed_off", "{replay}");
+
+    land_handed_off_leaf(&pair, delivered);
+
+    // Implementers scorecard: cost_per_weighted_landed populated, zero missing
+    // telemetry, and truthful follower_report effort provenance preserved.
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner implementers scorecard");
+    let row = card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["model"] == model && row["reasoning_effort"] == "high")
+        .unwrap_or_else(|| panic!("expected row for {model} @ high in {card:#}"));
+    assert_eq!(
+        scorecard_stat(row, "cost_missing_run_attempts"),
+        &json!(0),
+        "{row:#}"
+    );
+    assert_eq!(
+        scorecard_stat(row, "cost_measured_attempts"),
+        &json!(1),
+        "{row:#}"
+    );
+    assert_eq!(
+        scorecard_stat(row, "cost_per_weighted_landed"),
+        &json!(1.75),
+        "{row:#}"
+    );
+    assert_eq!(row["effort_sources"], json!({"follower_report": 1}));
+
+    // Agents Rank: full cost coverage and cost_unknown = false.
+    let rank_query = RankQuery::parse(Some("30d"), None, None, None, true).unwrap();
+    let rank = orbit_core::app::agent::rank(&pair.wire.owner, &rank_query).expect("owner rank");
+    let rank_row = rank["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["model"] == model)
+        .unwrap_or_else(|| panic!("expected Rank row for {model} in {rank:#}"));
+    assert_eq!(rank_row["cost"]["coverage"], json!(1.0), "{rank_row:#}");
+    assert_eq!(
+        rank_row["cost"]["cost_unknown"],
+        json!(false),
+        "{rank_row:#}"
+    );
+    assert_eq!(rank_row["cost"]["per_task"], json!(1.75), "{rank_row:#}");
+
+    // task_tokens & Cost accounting include both follower invocations once.
+    let tokens = pair
+        .wire
+        .owner
+        .stored()
+        .task_token_totals(None)
+        .expect("task_token_totals");
+    let task_totals = tokens
+        .get(&task_id)
+        .unwrap_or_else(|| panic!("missing task_token_totals for {task_id}: {tokens:#?}"));
+    assert_eq!(task_totals.implement.invocation_count, 1);
+    assert_eq!(task_totals.implement.normalized_token_total, 18_500);
+    assert_eq!(task_totals.all.invocation_count, 2);
+    assert_eq!(task_totals.all.normalized_token_total, 24_000);
+
+    let metrics = pair
+        .wire
+        .owner
+        .stored()
+        .orchestrator_invocation_metrics(None, None)
+        .expect("orchestrator_invocation_metrics");
+    let total_invocations: u64 = metrics.buckets.iter().map(|b| b.invocation_count).sum();
+    let total_provider_cost: f64 = metrics.buckets.iter().map(|b| b.provider_cost_usd).sum();
+    assert_eq!(total_invocations, 2, "{metrics:#?}");
+    assert!((total_provider_cost - 2.25).abs() < 1e-9, "{metrics:#?}");
+}
+
+/// An older follower that omits `invocations` on settlement still settles
+/// cleanly; the attempt remains counted as missing telemetry rather than
+/// failing the settlement.
+fn an_older_follower_omitting_invocations_still_settles_cleanly() {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task_id = pair.claimed_task(&leaf);
+    let record = pair.admission(&leaf);
+    let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
+    let input = json!({
+        "claim_id": claim.claim_id,
+        "run_id": leaf,
+        "settlement": ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("legacy follower failed".into()),
+            ..Default::default()
+        }),
+        "crew": "sol",
+        "crew_model": "claude-sonnet-5-6",
+        "reasoning_effort": "high",
+    });
+    let settled = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", input)
+        .expect("older follower settlement without invocations must succeed");
+    assert_eq!(settled["phase"], "failed", "{settled}");
+    assert_eq!(pair.owner_status(&task_id), "blocked");
+
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
+    let row = card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["model"] == "claude-sonnet-5-6")
+        .unwrap_or_else(|| panic!("expected row in {card:#}"));
+    assert_eq!(scorecard_stat(row, "cost_missing_run_attempts"), &json!(1));
+    assert_eq!(
+        scorecard_stat(row, "cost_per_weighted_landed"),
+        &Value::Null
+    );
+}
+
+/// A follower's late report (`orbit.drain.claim.effort` via
+/// `backfill_claimed_leaf_effort`) backfills invocation telemetry for a
+/// settled claim idempotently, derives USD cost from token buckets when
+/// `provider_cost_usd` is absent, and refuses conflicting telemetry.
+fn a_followers_late_report_backfills_invocations_with_derived_cost_idempotently() {
+    let pair = Pair::with_crews(&[Some("sol")]);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task_id = pair.claimed_task(&leaf);
+    let claim_id = pair
+        .admission(&leaf)
+        .receipt
+        .unwrap()
+        .claim
+        .unwrap()
+        .claim_id;
+    let model = "claude-sonnet-5-6";
+
+    let mut run = pair.follower_jobs.get_job_run(&leaf).unwrap().unwrap();
+    run.pid = None;
+    run.pid_start_time = None;
+    run.crew_model = Some(model.into());
+    let follower_ws = pair.follower.base().workspace_id().unwrap();
+    pair.follower
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| tx.job_run().put(&follower_ws, &run, None))
+        .unwrap();
+
+    // Settle before the invocation is recorded (simulating a claim settled by
+    // an older follower before invocation telemetry existed).
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "cli",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel claimed leaf");
+
+    // Record an invocation with token buckets and NO provider_cost_usd so the
+    // owner must derive cost from the price table (`claude-sonnet-5-6`).
+    record_follower_invocation(
+        &pair,
+        (&leaf, &task_id),
+        ("implement_one", model, ReasoningEffort::High),
+        TokenUsage {
+            input: 1_000_000,
+            cache_read: 0,
+            cache_create: 0,
+            cache_create_1h: 0,
+            output: 100_000,
+        },
+        None,
+    );
+
+    let first = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower)
+        .expect("first late backfill");
+    assert_eq!((first.recorded, first.replayed), (1, 0), "{first:#?}");
+
+    // Second run is a clean idempotent replay.
+    let second = orbit_core::app::agent::backfill_claimed_leaf_effort(&pair.follower)
+        .expect("second late backfill");
+    assert_eq!((second.recorded, second.replayed), (0, 1), "{second:#?}");
+
+    let card = orbit_core::adapter::tool_execution::run_tool(
+        &pair.wire.owner,
+        "orbit.agents.scorecard",
+        json!({"role": "implementers"}),
+    )
+    .expect("owner scorecard");
+    let row = card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["model"] == model && row["reasoning_effort"] == "high")
+        .unwrap_or_else(|| panic!("expected row for {model} @ high in {card:#}"));
+    assert_eq!(
+        scorecard_stat(row, "cost_missing_run_attempts"),
+        &json!(0),
+        "{row:#}"
+    );
+    assert_eq!(
+        scorecard_stat(row, "cost_measured_attempts"),
+        &json!(1),
+        "{row:#}"
+    );
+
+    // Conflicting invocations for the same claim are refused and leave held
+    // telemetry untouched.
+    let conflict = pair
+        .wire
+        .call(
+            "",
+            "orbit.drain.claim.effort",
+            json!({
+                "claim_id": claim_id,
+                "run_id": leaf,
+                "reasoning_effort": "high",
+                "crew": "sol",
+                "crew_model": model,
+                "invocations": [{
+                    "ts": Utc::now().to_rfc3339(),
+                    "activity_id": "implement_one",
+                    "provider": "claude",
+                    "model": model,
+                    "duration_ms": 999,
+                    "input_tokens": 1,
+                    "output_tokens": 1,
+                    "provider_cost_usd": 99.0,
+                }],
+            }),
+        )
+        .expect_err("conflicting invocations must be refused");
+    assert!(
+        conflict.to_string().contains("invocations_conflict"),
+        "{conflict}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     another_session_machine_cannot_bind_or_settle_a_followers_claim_scenarios,
@@ -1517,7 +1961,10 @@ crate::scenario_table!(
     a_pulled_attempt_counts_under_the_effort_its_follower_reported,
     a_pulled_attempt_reported_at_the_provider_default_counts_under_a_null_effort,
     a_pulled_attempt_whose_follower_reports_no_effort_stays_unknown,
-    a_follower_reports_its_leafs_recorded_effort_on_settlement
+    a_follower_reports_its_leafs_recorded_effort_on_settlement,
+    a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage,
+    an_older_follower_omitting_invocations_still_settles_cleanly,
+    a_followers_late_report_backfills_invocations_with_derived_cost_idempotently
 );
 
 #[cfg(unix)]

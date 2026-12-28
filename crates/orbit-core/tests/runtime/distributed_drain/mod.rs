@@ -970,7 +970,15 @@ impl Wire {
     /// records it once the provider confirmed the named candidate. The
     /// owner captures its own required commands; when it has any, the leaf
     /// first published a passing log of each for its exact candidate.
-    fn accept(&self, mut handoff: TaskHandoff) -> Result<(), OrbitError> {
+    fn accept(&self, handoff: TaskHandoff) -> Result<(), OrbitError> {
+        self.accept_with_attribution(handoff, orbit_store::contract::ClaimAttribution::default())
+    }
+
+    fn accept_with_attribution(
+        &self,
+        mut handoff: TaskHandoff,
+        attribution: orbit_store::contract::ClaimAttribution,
+    ) -> Result<(), OrbitError> {
         let required_commands = self
             .owner
             .base()
@@ -984,7 +992,8 @@ impl Wire {
                 machine_id: handoff.machine_id.clone(),
                 run_id: handoff.run_id.clone(),
             }),
-        );
+        )
+        .with_attribution(attribution);
         if !required_commands.is_empty() {
             let artifacts: Vec<TaskArtifact> = required_commands
                 .iter()
@@ -1176,7 +1185,34 @@ impl DrainOwnerTransport for Wire {
                         && state.claim.phase.is_unsettled()
                 })
         {
-            self.accept(serde_json::from_value(handoff.clone()).unwrap())?;
+            let optional_str = |key: &str| {
+                input
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(ToOwned::to_owned)
+            };
+            let reasoning_effort = optional_str("reasoning_effort").map(|name| {
+                (name != orbit_store::contract::PROVIDER_DEFAULT_REPORTED_EFFORT).then_some(name)
+            });
+            let invocations = input
+                .get("invocations")
+                .filter(|value| !value.is_null())
+                .map(|value| serde_json::from_value(value.clone()).unwrap())
+                .unwrap_or_default();
+            let attribution = orbit_store::contract::ClaimAttribution {
+                crew: optional_str("crew"),
+                crew_model: optional_str("crew_model"),
+                branch: optional_str("branch"),
+                worktree_path: optional_str("worktree_path"),
+                reasoning_effort,
+                invocations,
+            };
+            self.accept_with_attribution(
+                serde_json::from_value(handoff.clone()).unwrap(),
+                attribution,
+            )?;
             return Ok(json!({"phase": "handed_off"}));
         }
         let session = ToolSessionContext {

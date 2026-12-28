@@ -10,7 +10,7 @@ use orbit_types::workflow::handoff::TaskHandoff;
 use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
 use crate::claim::landing::ExternalMerge;
-use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
+use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_INVOCATIONS, LEAF_RUN_EVIDENCE};
 use crate::claim::lifecycle::{decode_state, invalid, row};
 use crate::contract::*;
 use crate::repository::task_bundle::{self, TaskBundleV2};
@@ -280,6 +280,11 @@ impl TaskCoordination {
                 Utc::now().to_rfc3339(),
             ),
         )?);
+        params.rows.extend(leaf_invocations_row(
+            claim,
+            state,
+            &auth.attribution.invocations,
+        )?);
         state.claim.phase = ExecutionClaimPhase::HandedOff;
         params.status = Some(TaskStatus::Review);
         *release = true;
@@ -359,6 +364,11 @@ impl TaskCoordination {
             claim,
             state,
             value.leaf_run.as_ref(),
+        )?);
+        params.rows.extend(leaf_invocations_row(
+            claim,
+            state,
+            &auth.attribution.invocations,
         )?);
         state.preserved_candidate = self.preserve_candidate(&claim.task_id, value)?;
         params.append_history.extend(Self::kept_candidate_entry(
@@ -776,6 +786,51 @@ pub(super) fn leaf_run_evidence_row(
             machine_id: claim.executed_on.machine_id.clone(),
             drain_run_id: claim.run_context.run_id.clone(),
             report,
+        },
+    )?))
+}
+
+/// The immutable invocation-telemetry row a settlement publishes with its
+/// commit, when the follower reported completed invocations for the claim's
+/// bound leaf run. Attribution only: an unbound claim or empty/invalid list
+/// drops the row without affecting the settlement.
+pub(super) fn leaf_invocations_row(
+    claim: &ExecutionClaim,
+    state: &ClaimInspection,
+    reports: &[LeafInvocationReport],
+) -> Result<Option<TaskCoordinationRow>, OrbitError> {
+    if reports.is_empty() {
+        return Ok(None);
+    }
+    let Some(bound) = state.bound_run.as_ref() else {
+        orbit_common::tracing::warn!(
+            target: "orbit.store.claim_evidence",
+            claim_id = %claim.claim_id,
+            "a settlement reported leaf invocations without a bound leaf run; dropping telemetry",
+        );
+        return Ok(None);
+    };
+    if bound.machine_id != claim.executed_on.machine_id || bound.run_id.trim().is_empty() {
+        orbit_common::tracing::warn!(
+            target: "orbit.store.claim_evidence",
+            claim_id = %claim.claim_id,
+            "a settlement's bound leaf run does not match the claim's executing machine; dropping telemetry",
+        );
+        return Ok(None);
+    }
+    let invocations = sanitize_leaf_invocations(reports.iter().cloned());
+    if invocations.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(row(
+        LEAF_INVOCATIONS,
+        &claim.claim_id,
+        &LeafInvocations {
+            machine_id: claim.executed_on.machine_id.clone(),
+            run_id: bound.run_id.clone(),
+            task_id: claim.task_id.clone(),
+            invocations,
+            recorded_at: Utc::now().to_rfc3339(),
         },
     )?))
 }

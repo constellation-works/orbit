@@ -242,7 +242,9 @@ pub(super) fn assigned_runner(
     Runner {
         crew,
         model,
-        run_id: field("/run_context/run_id"),
+        run_id: settled
+            .and_then(|runner| runner.run_id.clone())
+            .or_else(|| field("/run_context/run_id")),
         reported_effort: settled.and_then(|runner| runner.reported_effort.clone()),
     }
 }

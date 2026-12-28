@@ -1,7 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::{InvocationQuery, InvocationRecord};
+use orbit_common::model::pricing::derive_provider_cost_usd;
+use orbit_store::contract::{InvocationQuery, InvocationRecord, LeafInvocations};
 use orbit_types::task::TaskRelationType;
+use orbit_types::telemetry::TokenUsage;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::attempts::{PulledClaimRunners, implementation_runs};
@@ -52,11 +54,18 @@ fn horizon_telemetry(
     computed_at: DateTime<Utc>,
 ) -> HorizonTelemetry {
     let runs = implementation_runs(runtime, horizon);
-    let (run_costs, pilot_run_costs) = run_costs(runtime, horizon, computed_at);
+    let (mut run_costs, mut pilot_run_costs) = run_costs(runtime, horizon, computed_at);
     let (leaves, late_claims) = scorecard_claims(runtime).unwrap_or_else(|error| {
         tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
         (Vec::new(), Vec::new())
     });
+    merge_follower_run_costs(
+        &mut run_costs,
+        &mut pilot_run_costs,
+        &leaves,
+        &late_claims,
+        horizon,
+    );
     HorizonTelemetry {
         runs,
         run_costs,
@@ -119,7 +128,7 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
             let runner = Runner {
                 crew: leaf.crew.clone(),
                 model: leaf.crew_model.clone(),
-                run_id: None,
+                run_id: leaf.leaf_run_id.clone(),
                 reported_effort: leaf.reasoning_effort.clone(),
             };
             (leaf.task_id.as_str(), leaf.claim_id.as_str(), runner)
@@ -128,7 +137,7 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
             let runner = Runner {
                 crew: late.crew.clone(),
                 model: late.crew_model.clone(),
-                run_id: None,
+                run_id: late.leaf_run_id.clone(),
                 reported_effort: late.reasoning_effort.clone(),
             };
             (late.task_id.as_str(), late.claim_id.as_str(), runner)
@@ -327,4 +336,92 @@ fn aggregate_costs(records: Vec<InvocationRecord>) -> (ImplementationCosts, Pilo
         }
     }
     (costs, pilot_costs)
+}
+
+/// Merge follower-reported leaf invocation costs into `run_costs` and
+/// `pilot_run_costs` for leaf runs absent from the owner's local `invocations`
+/// table, using the same provider/derived pricing and unpriced-invocation
+/// propagation rules as [`aggregate_costs`].
+fn merge_follower_run_costs(
+    run_costs: &mut ImplementationCosts,
+    pilot_run_costs: &mut PilotRunCosts,
+    leaves: &[LeafSettlement],
+    late_claims: &[LateClaimAttribution],
+    horizon: DateTime<Utc>,
+) {
+    let reports = leaves
+        .iter()
+        .filter_map(|leaf| leaf.leaf_invocations.as_ref())
+        .chain(
+            late_claims
+                .iter()
+                .filter_map(|late| late.leaf_invocations.as_ref()),
+        );
+    for leaf in reports {
+        merge_one_follower_leaf_cost(run_costs, pilot_run_costs, leaf, horizon);
+    }
+}
+
+fn merge_one_follower_leaf_cost(
+    run_costs: &mut ImplementationCosts,
+    pilot_run_costs: &mut PilotRunCosts,
+    leaf: &LeafInvocations,
+    horizon: DateTime<Utc>,
+) {
+    if leaf.invocations.is_empty() || leaf.run_id.trim().is_empty() {
+        return;
+    }
+    let merge_impl = !run_costs.contains_key(&leaf.run_id);
+    let merge_pilot = !pilot_run_costs.contains_key(&leaf.run_id);
+    if !merge_impl && !merge_pilot {
+        return;
+    }
+    let mut impl_total: Option<Option<f64>> = None;
+    let mut pilot_total: Option<Option<f64>> = None;
+    for inv in &leaf.invocations {
+        if inv.ts < horizon {
+            continue;
+        }
+        let usage = TokenUsage {
+            input: inv.input_tokens,
+            cache_read: inv.cache_read_tokens,
+            cache_create: inv.cache_create_tokens,
+            cache_create_1h: inv.cache_create_1h_tokens,
+            output: inv.output_tokens,
+        };
+        let derived = if usage.is_unmeasured() {
+            None
+        } else {
+            inv.model.as_deref().and_then(|model| {
+                derive_provider_cost_usd(inv.provider.as_deref(), model, inv.ts, &usage, None)
+            })
+        }
+        .or_else(|| {
+            inv.derived_cost_usd
+                .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        });
+        let cost = inv
+            .provider_cost_usd
+            .or(derived)
+            .filter(|cost| cost.is_finite() && *cost >= 0.0);
+        if merge_pilot {
+            let slot = pilot_total.get_or_insert(Some(0.0));
+            *slot = slot.zip(cost).map(|(sum, cost)| sum + cost);
+        }
+        if merge_impl
+            && matches!(
+                inv.activity_id.as_str(),
+                "implement_one" | "agent_implement"
+            )
+        {
+            let slot = impl_total.get_or_insert(Some(0.0));
+            *slot = slot.zip(cost).map(|(sum, cost)| sum + cost);
+        }
+    }
+    if let Some(total) = impl_total {
+        run_costs.insert(leaf.run_id.clone(), total);
+    }
+    if let Some(total) = pilot_total {
+        pilot_run_costs.insert(leaf.run_id.clone(), total);
+    }
 }

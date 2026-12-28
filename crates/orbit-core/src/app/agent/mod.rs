@@ -58,7 +58,7 @@ pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
 // Crate-internal re-exports for sibling apps, units and adapters.
-pub(crate) use effort::leaf_reported_effort;
+pub(crate) use effort::{leaf_reported_effort, leaf_reported_invocations};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use effort_backfill::backfill_claimed_leaf_effort;
 pub(crate) use effort_backfill::backfill_dispatch_effort;

@@ -3,16 +3,18 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
+use orbit_types::telemetry::TokenUsage;
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
+use std::collections::HashMap;
 
 use super::hydrate::{
-    hydrate_invocation_records, load_invocation_task_ids, map_invocation_accounting_fact,
-    map_invocation_record,
+    derived_cost, hydrate_invocation_records, load_invocation_task_ids,
+    map_invocation_accounting_fact, map_invocation_record,
 };
 use crate::contract::{
     InvocationAccountingFact, InvocationAccountingQuery, InvocationQuery, InvocationRecord,
-    ProviderLedgerEntry,
+    LEAF_INVOCATIONS_ROW_KIND, LeafInvocations, ProviderLedgerEntry,
 };
 
 #[derive(Default)]
@@ -178,15 +180,154 @@ pub(in crate::repository::invocation) fn list_accounting_facts(
         .map_err(sqlite_store_error)?;
     drop(stmt);
 
-    if facts.is_empty() {
-        return Ok(facts);
+    if !facts.is_empty() {
+        let invocation_ids = facts.iter().map(|fact| fact.id).collect::<Vec<_>>();
+        let mut task_ids = load_invocation_task_ids(conn, &invocation_ids)?;
+        for fact in &mut facts {
+            fact.task_ids = task_ids.remove(&fact.id).unwrap_or_default();
+        }
     }
-    let invocation_ids = facts.iter().map(|fact| fact.id).collect::<Vec<_>>();
-    let mut task_ids = load_invocation_task_ids(conn, &invocation_ids)?;
-    for fact in &mut facts {
-        fact.task_ids = task_ids.remove(&fact.id).unwrap_or_default();
+    let appended = append_follower_accounting_facts(conn, query, &mut facts)?;
+    if appended {
+        facts.sort_by(|left, right| left.ts.cmp(&right.ts).then(left.id.cmp(&right.id)));
     }
     Ok(facts)
+}
+
+/// Project follower-reported leaf invocations from `task_coordination_rows`
+/// into `facts` for the queried workspace and half-open window. Any leaf run
+/// already present in this host's local `invocations` table (such as an
+/// owner-local drain) is skipped so it is never double-counted.
+fn append_follower_accounting_facts(
+    conn: &Connection,
+    query: &InvocationAccountingQuery,
+    facts: &mut Vec<InvocationAccountingFact>,
+) -> Result<bool, OrbitError> {
+    let rows: Vec<(String, String, String)> = match query.workspace_id.as_deref() {
+        Some(workspace_id) => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT workspace_id, row_id, payload_json \
+                     FROM task_coordination_rows \
+                     WHERE workspace_id = ?1 AND kind = ?2 \
+                     ORDER BY row_id ASC",
+                )
+                .map_err(sqlite_store_error)?;
+            let mapped = stmt
+                .query_map(
+                    rusqlite::params![workspace_id, LEAF_INVOCATIONS_ROW_KIND],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .map_err(sqlite_store_error)?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(sqlite_store_error)?
+        }
+        None => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT workspace_id, row_id, payload_json \
+                     FROM task_coordination_rows \
+                     WHERE kind = ?1 \
+                     ORDER BY workspace_id ASC, row_id ASC",
+                )
+                .map_err(sqlite_store_error)?;
+            let mapped = stmt
+                .query_map(rusqlite::params![LEAF_INVOCATIONS_ROW_KIND], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .map_err(sqlite_store_error)?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(sqlite_store_error)?
+        }
+    };
+    if rows.is_empty() {
+        return Ok(false);
+    }
+
+    let mut local_run_probe = conn
+        .prepare("SELECT 1 FROM invocations WHERE workspace_id = ?1 AND job_run_id = ?2 LIMIT 1")
+        .map_err(sqlite_store_error)?;
+    let mut local_run_cache: HashMap<(String, String), bool> = HashMap::new();
+    let mut next_synthetic_id: i64 = -1;
+    let mut appended = false;
+
+    for (workspace_id, claim_id, payload_json) in rows {
+        let record: LeafInvocations = match serde_json::from_str(&payload_json) {
+            Ok(record) => record,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    target: "orbit.store.invocation",
+                    %workspace_id,
+                    %claim_id,
+                    %error,
+                    "ignoring unreadable follower leaf invocations row",
+                );
+                continue;
+            }
+        };
+        let key = (workspace_id.clone(), record.run_id.clone());
+        let has_local = match local_run_cache.get(&key) {
+            Some(&present) => present,
+            None => {
+                let present = local_run_probe
+                    .exists(rusqlite::params![&workspace_id, &record.run_id])
+                    .map_err(sqlite_store_error)?;
+                local_run_cache.insert(key, present);
+                present
+            }
+        };
+        if has_local {
+            continue;
+        }
+        for inv in record.invocations {
+            if query.since.is_some_and(|since| inv.ts < since) || inv.ts >= query.until {
+                continue;
+            }
+            let usage = TokenUsage {
+                input: inv.input_tokens,
+                cache_read: inv.cache_read_tokens,
+                cache_create: inv.cache_create_tokens,
+                cache_create_1h: inv.cache_create_1h_tokens,
+                output: inv.output_tokens,
+            };
+            let derived_cost_usd = derived_cost(
+                inv.provider.as_deref(),
+                inv.model.as_deref(),
+                inv.ts,
+                &usage,
+                None,
+            )
+            .or_else(|| {
+                inv.derived_cost_usd
+                    .filter(|cost| cost.is_finite() && *cost >= 0.0)
+            });
+            let id = next_synthetic_id;
+            next_synthetic_id -= 1;
+            facts.push(InvocationAccountingFact {
+                execution: inv.execution,
+                id,
+                job_run_id: record.run_id.clone(),
+                ts: inv.ts,
+                model: inv.model,
+                provider: inv.provider,
+                input_tokens: inv.input_tokens,
+                cache_read_tokens: inv.cache_read_tokens,
+                cache_create_tokens: inv.cache_create_tokens,
+                cache_create_1h_tokens: inv.cache_create_1h_tokens,
+                output_tokens: inv.output_tokens,
+                task_ids: vec![record.task_id.clone()],
+                provider_cost_usd: inv.provider_cost_usd,
+                derived_cost_usd,
+                activity_id: Some(inv.activity_id),
+                duration_ms: inv.duration_ms,
+                follower_reported: true,
+            });
+            appended = true;
+        }
+    }
+    Ok(appended)
 }
 
 // Visibility widened to pub(super) for sibling unit tests (records/tests/query.rs).

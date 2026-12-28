@@ -54,6 +54,11 @@ from the provider and resolves its candidate and base in the owner's own
 checkout, and only with digest-pinned validation evidence for each command the
 owner requires;
 
+alongside the settlement, a follower also reports attribution-only metadata for
+the bound leaf run (`crew`, `crew_model`, `branch`, `worktree_path`,
+`reasoning_effort`, and completed `invocations` with tokens, cost, duration and
+dispatch identity); older followers may omit any of these fields.
+
 when the owner's required command list is empty, no validation evidence is
 needed, and the handoff is accepted with no validation logs.
 
@@ -105,10 +110,10 @@ refused as invalid input, never read as `all`.
 Age, an expired reservation, and an absent local run are diagnostics, not proof
 that a worker died — nothing here reclaims, rebinds, or repairs a claim.
 
-`orbit.drain.claim.effort` reports, after the fact, the reasoning effort and
-implementing model a claimed leaf ran at when its settlement carried none, so
-the owner's agent scorecards stop counting the attempt as effort unknown or
-model unknown.
+`orbit.drain.claim.effort` reports, after the fact, the reasoning effort,
+implementing model, crew and completed `invocations` a claimed leaf ran with
+when its settlement carried none, so the owner's agent scorecards, ranking,
+cost and token metrics cover the settled attempt.
 
 - It is accepted only from the machine that ran the claim, for the leaf run
   bound to it, once the claim is settled. A claim that settled before the owner
@@ -116,8 +121,8 @@ model unknown.
   pulled.
 - It is attribution only: it changes no claim, task, run or settlement outcome.
 - A value the claim already holds is never overwritten: the same value replays,
-  and a different one is refused as `effort_conflict` or `model_conflict`,
-  recording neither.
+  and a different one is refused as `effort_conflict`, `model_conflict` or
+  `invocations_conflict`, recording none.
 
 `orbit.drain.claim.observe` reports that a claimed leaf is still running on this
 machine and, with `memory_stalled_since`, that it is stalled on its own memory

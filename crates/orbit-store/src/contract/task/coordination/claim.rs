@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     AdmissionRunContext, ClaimFinalRecovery, ExecutionLocation, HandoffObservation,
-    ProviderUnavailable,
+    LeafInvocationReport, ProviderUnavailable,
 };
 
 /// The `reasoning_effort` a follower's settle call sends for a leaf that ran
@@ -222,6 +222,11 @@ pub struct ClaimAttribution {
         deserialize_with = "reported_effort"
     )]
     pub reasoning_effort: Option<Option<String>>,
+    /// Completed invocations of the leaf run, reported by the follower on
+    /// settlement so owner cost, token and ranking analytics cover follower
+    /// deliveries. Attribution only: older followers omit this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invocations: Vec<LeafInvocationReport>,
 }
 
 impl ClaimAttribution {
@@ -233,6 +238,7 @@ impl ClaimAttribution {
             && self.branch.is_none()
             && self.worktree_path.is_none()
             && self.reasoning_effort.is_none()
+            && self.invocations.is_empty()
     }
 }
 
