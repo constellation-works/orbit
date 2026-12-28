@@ -780,13 +780,13 @@
       },
       {
         "name": "waive_batch",
-        "description": "update: Settled-batch waiver {batch_id, reason}; no other edits.",
+        "description": "update: Settled-batch waiver {batch_id, reason} (operator only; no other edits).",
         "param_type": "object",
         "required": false
       },
       {
         "name": "enabled",
-        "description": "update: Enable (`true`) or disable (`false`).",
+        "description": "update: Enable (`true`) or disable (`false`; operator only on a shipped review).",
         "param_type": "boolean",
         "required": false
       },
@@ -3793,7 +3793,7 @@
       },
       {
         "name": "fields",
-        "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit = task, `history` capped. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
+        "description": "`delivery` alone (`field: \"delivery\"`). Ordinary: task fields; omit caps `history`. `snapshot: true`: snapshot fields (`revision`, `task`); omit = envelope. Rejects `view`, claimed pagination.",
         "param_type": "string_list",
         "required": false
       },

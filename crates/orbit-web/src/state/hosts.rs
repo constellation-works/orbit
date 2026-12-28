@@ -55,8 +55,9 @@ struct PublishedHosts {
 pub(crate) struct HostFileState {
     global_root: PathBuf,
     published: Mutex<PublishedHosts>,
-    /// Sampled before the last successful load; a failed load leaves it
-    /// untouched so the next request retries.
+    /// Sampled before the last successful load. A failed load clears it, so
+    /// every later request retries until a load succeeds, including when the
+    /// files return to that load's identity.
     last_fingerprint: Mutex<Option<HostFileFingerprint>>,
     /// Serializes reloads so a swap and its error state change together.
     refresh_lock: Mutex<()>,
@@ -151,6 +152,9 @@ impl HostFileState {
                     %error,
                     "host file failed to load; the dashboard keeps its last valid snapshot"
                 );
+                // Cleared before the error is published, so no request can
+                // see the error and still treat the files as current.
+                *lock(&self.last_fingerprint) = None;
                 lock(&self.published).load_error = Some(HostLoadError {
                     code: HostApiErrorCode::from_orbit_error(&error),
                     message: crate::file_limit::plain(error.to_string()),

@@ -295,8 +295,10 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         })?;
 
     if currency == ObservationCurrency::MainFileOnly {
+        // Its own target so the CLI keeps it off stderr by default: a healthy
+        // inspection prints only its report, while the JSONL feed still records it.
         tracing::warn!(
-            target: "orbit.common.sqlite",
+            target: "orbit.common.sqlite.observation",
             path = %path.display(),
             "no wal-index is published alongside the database; reading its main file alone, which \
              will not show commits made from writable storage after this open"

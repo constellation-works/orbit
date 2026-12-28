@@ -55,12 +55,15 @@ echo $$ > "$MARKS/leader"
 (trap '' TERM; echo up >&3; exec /bin/cat "$MARKS/hold")
 echo not reached"#;
 
-/// A child that writes `cleaned` when SIGTERM ends it.
+/// A child that writes `cleaned` when SIGTERM ends it. It keeps reading `hold`
+/// after `cat` exits so a signal sent to `cat` first cannot let it finish
+/// before its own SIGTERM arrives.
 const POLITE: &str = r#"trap 'echo done > "$MARKS/cleaned"; exit 0' TERM
 exec 3>"$MARKS/alive"
 echo up >&3
 /bin/cat "$MARKS/hold" &
-wait"#;
+wait
+read _ < "$MARKS/hold""#;
 
 /// What a step's child shares with the test.
 struct Marks {

@@ -2,7 +2,7 @@
 title: Plugin Pages — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-09
+updated_date: 2026-12-28
 last_validated: 2026-12-09
 status: Accepted
 feature: plugin-pages
@@ -60,7 +60,8 @@ spec:
   enable` list each page's actions. The host-owned grant witness records a digest for each
   approved page and verb covering the manifest, the page's file bundle, and the tool's
   resolved schemas. An action needs a matching digest as well as a declaration on its page
-  (STD-05 §R21). A plain forced reinstall that changes this content leaves its actions
+  (STD-05 §R21). A plain forced reinstall grants the plugin's new files
+  ([files digest](../plugins/2_design.md#41-placement-never-permission)), but one that changes this content leaves its actions
   inactive until CLI consent. The dashboard's host re-enable preserves the previous
   consent, and older witnesses that record only page IDs and verbs require fresh CLI
   consent. The plugin and its read-only page calls stay available while otherwise valid.
@@ -74,14 +75,17 @@ spec:
   `index.html` and the listed files as read, at most 2,048 listed files across `scripts` and
   `styles`, and at most 512 KiB (524,288 bytes) across their listed names; the refusal states
   the exceeded bound.
-- **Only listed files count.** A file in `root` the manifest does not list is never loaded,
-  hashed or served, so it changes neither the digest nor the page's state.
+- **Only listed files count.** A file in `root` the manifest does not list is never loaded
+  or served, so it changes neither the page digest nor the page's own state. It is still one
+  of the plugin's files, which the grant covers as a whole.
 - **The bundle is covered by consent.** Install records a digest of each page's files beside
   the manifest digest: SHA-256 over `index.html`, then each script and style in manifest
   order, each framed by its kind, name and length. A load whose files do not match registers
   that page inactive with a diagnostic naming both digests, as a changed manifest does today
-  (STD-05 §R21); so does a page whose files now fail a check above. The rest of the plugin
-  keeps loading, and the recovery is the forced reinstall a changed manifest needs.
+  (STD-05 §R21); so does a page whose files now fail a check above. The recovery is the forced
+  reinstall a changed manifest needs. The rest of the plugin keeps loading only under a grant
+  that records no digest of the plugin's files; otherwise any changed file, a page's included,
+  makes the whole plugin inactive.
 - **The operator sees pages before consenting.** The preview is `orbit plugin add <source>`
   without `--enable`, then `orbit plugin show <name>` (or `GET /api/plugins`). `add` installs
   the plugin disabled and names each page, the tools it may call and its actions; it records
@@ -364,8 +368,8 @@ whose manifest has pages lists them in the report of the consent it records; the
   through `call`, or another plugin's tool, the call is refused and nothing runs.
 - Given a page script that fetches `/api/tasks`, reads the parent document, opens a window or
   adds a script element, each attempt fails in the browser.
-- Given a bundle file changed on disk after install, the page is inactive with a diagnostic
-  naming both digests, and the rest of the plugin still works.
+- Given a bundle file changed on disk after install, the plugin and all its pages are inactive
+  with a diagnostic naming both digests, until the files are granted again or reinstalled.
 - Given a manifest whose page names a mutating tool under `tools`, has no `index.html`, holds a
   `script` element in its markup, lists a script containing `</script`, or exceeds the size
   bound, `orbit plugin validate` refuses it by name. A same-plugin mutating tool under

@@ -489,7 +489,7 @@ The restore step prints one JSON object:
 
 Because `check-ci-macos.sh --workspace-build` consumes Cargo's JSON stream, Cargo's own progress is hidden and the step prints `check-ci-macos: workspace units rebuilt=N fresh=M rebuilt_packages=…` instead.
 
-Editing a library's `src/` rebuilds that library and every selected workspace dependent, while a test-only edit rebuilds its test target. `orbit-cli`'s `build.rs` also watches `crates/`, `scripts/`, `Cargo.toml`, `Cargo.lock`, `.cargo`, and Git HEAD/index refs, so `orbit-cli` units appear in nearly every PR's rebuilt set. Read both the restore JSON and the rebuilt-units line before attributing build time to runner CPUs.
+Editing a library's `src/` rebuilds that library and every selected workspace dependent, while a test-only edit rebuilds its test target. `orbit-cli`'s `build.rs` also watches non-ignored top-level workspace entries (skipping `.git`, `target`, and any directory containing `OUT_DIR`) and Git HEAD/index refs, so `orbit-cli` units appear in nearly every PR's rebuilt set. Read both the restore JSON and the rebuilt-units line before attributing build time to runner CPUs.
 
 ### Background: the 2026-11-17 cache-key investigation
 

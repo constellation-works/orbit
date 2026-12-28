@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute PR-state and CI cache workflow controls offline."""
 
+import atexit
 import copy
 import http.server
 import json
@@ -35,6 +36,33 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 RESPONSES = json.loads((ROOT / "scripts/fixtures/pr-state-responses.json").read_text())["responses"]
+
+# util-linux `flock` in the two forms the workflow steps use: `flock FD` and
+# `flock FILE COMMAND...`. It takes the same flock(2) lock.
+FLOCK_STAND_IN = """\
+import fcntl, os, subprocess, sys
+target, command = sys.argv[1], sys.argv[2:]
+descriptor = os.open(target, os.O_RDONLY | os.O_CREAT, 0o666) if command else int(target)
+fcntl.flock(descriptor, fcntl.LOCK_EX)
+if command:
+    sys.exit(subprocess.run(command).returncode)
+"""
+
+
+def provide_flock():
+    """The steps run on Linux runners; macOS does not ship `flock`."""
+    if shutil.which("flock"):
+        return
+    directory = tempfile.mkdtemp(prefix="flock-stand-in-")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    stand_in = Path(directory, "flock")
+    stand_in.write_text(f"#!{sys.executable}\n{FLOCK_STAND_IN}")
+    stand_in.chmod(0o755)
+    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
+
+
+# Before the classes: their skip conditions look for `flock` too.
+provide_flock()
 
 
 def evaluate(expression, event, state="", *, cancelled=False, dependency_skipped=False,

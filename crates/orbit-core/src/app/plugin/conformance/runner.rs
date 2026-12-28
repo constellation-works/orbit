@@ -149,6 +149,7 @@ pub fn test_plugin_dir(
                 ..Default::default()
             },
             program_grant_store: Default::default(),
+            file_guard: Default::default(),
             // The goldens' fixtures, swapped in per case; never the host store.
             secrets: Some(Arc::clone(&fixture_secrets) as Arc<dyn PluginSecretSource>),
         },

@@ -42,10 +42,10 @@ fn only_page(shown: &Value) -> &Value {
 }
 
 #[test]
-fn a_page_installs_lists_and_goes_inactive_alone_when_its_files_change() {
+fn a_page_installs_lists_and_stops_the_plugin_when_its_files_change() {
     if !orbit_exec::macos_sandbox_test_guard(
         &orbit_common::Env::capture(),
-        "a_page_installs_lists_and_goes_inactive_alone_when_its_files_change",
+        "a_page_installs_lists_and_stops_the_plugin_when_its_files_change",
     ) {
         return;
     }
@@ -56,10 +56,7 @@ fn a_page_installs_lists_and_goes_inactive_alone_when_its_files_change() {
 
     let validated = fixture.json(["plugin", "validate", source.to_str().expect("utf8")]);
     assert_eq!(validated["pages"][0]["id"], "overview", "{validated}");
-    let recorded = validated["pages"][0]["digest"]
-        .as_str()
-        .expect("digest")
-        .to_string();
+    assert!(validated["pages"][0]["digest"].is_string(), "{validated}");
 
     let added = fixture
         .command(["plugin", "add"])
@@ -90,30 +87,14 @@ fn a_page_installs_lists_and_goes_inactive_alone_when_its_files_change() {
     )
     .expect("edit the installed style");
 
+    // A page is part of the code the grant covers, so the change stops the
+    // plugin and its tools, not only the page.
     let shown = fixture.json(["plugin", "show", "pages"]);
-    assert_eq!(shown["status"], "active", "the plugin still loads: {shown}");
-    let page = only_page(&shown);
-    assert_eq!(page["state"], "inactive", "{shown}");
-    let diagnostic = page["diagnostic"].as_str().expect("diagnostic");
-    assert!(
-        diagnostic.contains(&recorded),
-        "names the recorded digest: {diagnostic}"
-    );
-    let found = diagnostic
-        .split("hash to ")
-        .nth(1)
-        .and_then(|rest| rest.split(',').next())
-        .expect("names the found digest");
-    assert_eq!(found.len(), 64, "{diagnostic}");
-    assert_ne!(found, recorded);
-    assert_eq!(shown["tools"][0]["active"], true, "{shown}");
-    assert_eq!(shown["panels"][0]["id"], "status", "{shown}");
-
-    // The plugin's tool still runs.
+    assert_eq!(shown["status"], "inactive", "{shown}");
     fixture
         .command(["tool", "run", "pages.status", "--input", "{}"])
         .assert()
-        .success();
+        .failure();
 
     // The same forced reinstall a changed manifest needs re-records it.
     fixture

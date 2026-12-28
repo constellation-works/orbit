@@ -9,8 +9,8 @@
 //! the failure lists. An error that names no run (a repository, listing or
 //! origin read) never degrades: losing that read means the sweep did not look.
 //!
-//! A landing-branch failure is also counted by identity — branch, workflow
-//! and job name — because a red integration branch gets a new run on every
+//! A landing-branch failure is also counted by identity — branch and
+//! workflow — because a red integration branch gets a new run on every
 //! push, and a gap keyed by run would start over each time. Collection uses
 //! that streak to escalate a landing failure that stays unfileable instead of
 //! deferring it forever.

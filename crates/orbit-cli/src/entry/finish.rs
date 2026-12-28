@@ -208,14 +208,18 @@ pub(super) fn report_error(
             {
                 eprintln!("Did you mean '{candidate}'?");
             }
-            eprintln!("List defined crews with `orbit config show`.");
+            if did_you_mean.is_empty() {
+                eprintln!("Inspect [crews.*] in your global and workspace config.toml files.");
+            } else {
+                eprintln!("Defined crews: {}", did_you_mean.join(", "));
+            }
         }
         orbit_common::OrbitError::InvalidInput(message)
             if message.starts_with("crew '")
                 && message.ends_with("' is not defined in [crews.*]") =>
         {
             eprintln!("error: {error}");
-            eprintln!("List defined crews with `orbit config show`.");
+            eprintln!("Inspect [crews.*] in your global and workspace config.toml files.");
         }
         orbit_common::OrbitError::DecisionRefused { code, message }
             if code.as_str() == "request_not_found" =>

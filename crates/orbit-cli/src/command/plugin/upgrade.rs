@@ -3,7 +3,7 @@ use orbit_core::Core;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 use orbit_core::app::plugin::{PluginPermissionChange, PluginUpgradeOptions, PluginUpgradeResult};
 
-use super::support::{plugin_record, show_build_plan};
+use super::support::{append_code_change_text, code_change_json, plugin_record, show_build_plan};
 use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
@@ -57,6 +57,7 @@ impl ExecuteCore for PluginUpgradeArgs {
                 })
                 .collect(),
         );
+        doc["code_change"] = code_change_json(result.code_change.as_ref());
         doc["grants_reset"] = serde_json::json!(result.grants_reset);
         Ok(Payload::detail(doc, text).into())
     }
@@ -75,6 +76,7 @@ pub(super) fn upgrade_text(result: &PluginUpgradeResult) -> String {
             text.push_str(&format_permission_change(change));
         }
     }
+    append_code_change_text(&mut text, result.code_change.as_ref(), &summary.name);
     if let Some(diagnostic) = &summary.diagnostic {
         text.push_str(&format!("\n\n{diagnostic}"));
     }

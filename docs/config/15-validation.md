@@ -25,7 +25,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 
 | Message | Fix |
 |---|---|
-| `crew '<x>' is not defined in [crews.*]` | Name a crew that exists |
+| `crew '<x>' is not defined in [crews.*]` | Choose a crew from the diagnostic's defined crews, or inspect `[crews.*]` in the global and workspace config files |
 | `[workflow].default_crew must be set when defining [crews.*]` | Set `default_crew`, or define an `opus` crew |
 | `[crews.<name>].<field> must not be empty` | Give the crew a `model` and `provider` |
 | ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |

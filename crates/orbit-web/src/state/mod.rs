@@ -34,9 +34,12 @@
 //! snapshot is sampled before its registry read, so a rewrite during startup
 //! or refresh makes the next `pin` reload instead of treating old data as current.
 //! Each registry-built runtime also carries a stat-based stamp of the global and
-//! workspace `config.toml` layers it was built from, sampled before its build;
-//! a mismatch evicts only that exact entry, so the next request for the
-//! workspace rebuilds from the new config without a server restart.
+//! workspace `config.toml` layers it was built from, sampled before its build.
+//! On a mismatch the strict resolver will not serve that entry, so the next
+//! request for the workspace rebuilds from the new config without a server
+//! restart. The entry is retained until a successful rebuild replaces it: if
+//! the rebuild fails on invalid config, only the config-file view falls back
+//! to it, and only for the same binding, so the file stays reachable.
 //! Caller-supplied single-mode runtimes carry no stamp and remain authoritative
 //! for the server's lifetime, including after config and plugin changes. The
 //! synthetic `default` selector is never used to reconstruct their storage.

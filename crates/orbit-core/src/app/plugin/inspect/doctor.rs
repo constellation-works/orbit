@@ -165,6 +165,7 @@ pub fn plugin_doctor(runtime: &Host) -> Result<Vec<PluginDoctorResult>, OrbitErr
     rows.extend(scoped_out);
     rows.extend(ungranted_programs);
     rows.extend(drifted_programs);
+    rows.extend(super::file_doctor::plugin_file_doctor(runtime)?);
     rows.extend(host_api_deprecated);
     rows.extend(unset_secrets);
     if let Some(finding) = invalid_pin_file {

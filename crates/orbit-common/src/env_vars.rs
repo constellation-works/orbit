@@ -651,8 +651,8 @@ env_vars! {
         "Unset. Orbit sets it for a worker whose host has a verified kit. The kit's `env.sh`, which host setup writes and smoke verification sources, exports it whether or not the kit is verified.",
     );
     const PYTHONDONTWRITEBYTECODE: pythondontwritebytecode = (
-        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it.",
-        "Orbit sets `1` for validation commands.",
+        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it, and always for a plugin backend.",
+        "Orbit sets `1` for validation commands and plugin backends.",
     );
     const RUSTUP_HOME: rustup_home = (
         "Rustup installation and toolchain cache root forwarded to plugin builds.",
@@ -664,7 +664,7 @@ env_vars! {
     );
     const RUST_LOG: rust_log = (
         "Tracing directives for Orbit logging.",
-        "`warn` for CLI stderr, except `orbit.core.actor` and `orbit.friction.reported`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters.",
+        "`warn` for CLI stderr, except `orbit.core.actor`, `orbit.friction.reported` and `orbit.common.sqlite.observation`, which stay off there but still reach the CLI JSONL log at `warn`. That log also keeps provider supervision and MCP configuration at `info`. An explicit valid value overrides both the stderr and JSONL filters.",
     );
     const SHELL: shell = (
         "Login shell location forwarded to host-side Git and GitHub CLI children.",

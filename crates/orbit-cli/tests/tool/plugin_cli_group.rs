@@ -272,10 +272,15 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
         "a safe explicit upgrade preserves enabled state"
     );
     assert_eq!(upgraded.2, tampered_record.2, "safe grants carry over");
-    assert_eq!(
-        std::fs::read(&witness).expect("read carried grant witness"),
-        authorized
-    );
+    // The upgrade re-grants the plugin's files and nothing else: the grant set
+    // it carries over is still the one the operator authorized.
+    let parse = |raw: &[u8]| -> Value { serde_json::from_slice(raw).expect("witness JSON") };
+    let mut carried = parse(&std::fs::read(&witness).expect("read carried grant witness"));
+    let mut expected = parse(&authorized);
+    let files = carried["files"].take();
+    assert_ne!(files["digest"], expected["files"].take()["digest"]);
+    assert_eq!(files["granted"], true);
+    assert_eq!(carried, expected);
 }
 
 #[cfg(unix)]
