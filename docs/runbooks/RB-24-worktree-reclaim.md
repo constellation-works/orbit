@@ -228,9 +228,14 @@ A detached worktree in a rebase is eligible only when Git's rebase metadata
 names a local branch and the same settlement and worker gates pass. A detached
 checkout without that metadata stays `skipped:branch_unknown`. On a full
 sweep, a kept interrupted rebase retains its ignored output, including while
-its task remains unsettled. Explicit output-only
-`orbit gc worktrees --reclaim` (`--target-only`) still reclaims eligible
-declared paths while keeping the checkout and rebase state.
+its task remains unsettled. For output-only reclamation,
+`orbit gc worktrees --reclaim` (`--target-only`) previews eligible declared
+paths from that worktree while keeping the checkout and rebase state. Add
+`--confirm` to apply the output-only reclamation:
+
+```bash
+orbit gc worktrees --reclaim --confirm
+```
 
 With dirty rescue enabled, a full sweep that removes the worktree saves a
 separate `rebase_ref` under `refs/orbit/rebase-recovery/`, instead of using the
