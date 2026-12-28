@@ -66,7 +66,8 @@ impl Host<'_> {
             });
         }
 
-        let listing = task::list_decision_requests_with_warnings(self.runtime, None, None, false)?;
+        // Only a request on an open task is observable.
+        let listing = task::list_open_task_decision_requests(self.runtime)?;
         for warning in &listing.warnings {
             tracing::warn!(
                 routine = self.routine,

@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::governance::authorization::governed_tool;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::{TaskListFilter, TaskRow};
-use orbit_types::identity::{RecordActorKind, is_automation_actor};
+use orbit_types::identity::RecordActorKind;
 use orbit_types::task::{
     DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     PILOT_ADMISSION_DECIDED_EVENT, PilotAdmissionOperatorRecord, PilotAdmissionVerdict,
@@ -603,7 +603,7 @@ pub(super) fn operator_resolution(
     entry: &TaskHistoryEntry,
     event: &str,
 ) -> Option<(String, Value, bool)> {
-    if entry.event != event || entry.by.trim().is_empty() || is_automation_actor(&entry.by) {
+    if entry.event != event || !is_human_attributed_task_actor(&entry.by) {
         return None;
     }
     match &entry.decision {

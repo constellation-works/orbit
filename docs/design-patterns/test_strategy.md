@@ -2402,7 +2402,7 @@ Admitted unit tests:
 
 - `crates/orbit-core/src/app/run/tests/pipeline/admission.rs::a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew` (criterion 3, fail-closed task write). A keyed automation resubmission of a delivery is refused as a changed key, because admission stamps fresh timestamps into the stored input. The test proves the refused draw writes nothing to its task. A redrawn keyed submission has no public boundary: `submit_automation_pipeline_run` is reached only from automation claims, whose setup dwarfs the invariant. It fails on the base, where the crew write-back landed before the refusal (ORB-19485).
 
-- `crates/orbit-core/src/app/agent/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
+- `crates/orbit-core/src/app/agent/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. `rank_interval_carries_the_uncertainty_of_a_sparse_peer_pool` (criterion 1, ranking arithmetic) is the regression for escaped-regression expectations held fixed across draws: identical tasks give a zero-width interval and a solo band unless the peer rows are redrawn. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
 
 - `crates/orbit-core/src/unit/pull_drain/tests/drain.rs::claimed_leaf_settlement_carries_its_review_ledger` and `claimed_review_import_keeps_an_operator_decision` (criterion 3, durable review-state safety). The first exercises the production settlement path and proves an exhausted follower ledger reaches the owner under the claim lineage; the public escalation-and-requeue scenario starts from a prepared settlement and cannot prove that producer path. The second replays exhausted claim evidence after an operator reset and proves it cannot erase the reset decision; the public command scenario covers the escalation's requeue, not a later stale receipt.
 
@@ -3132,3 +3132,18 @@ coverage. After merge, the operator must report the `CI guardrails` and
 `Check / Clippy / Test` elapsed times of a workflow-comment or `plugin/`
 Markdown PR against that baseline. Local replay does not establish hosted
 budget compliance.
+
+### Apple-target type-check on its own runner (2026-12-28)
+
+Over 35 executed PR runs (`ORB-41728`), the Check job's own serial checks took a
+median 270 s (p90 311 s). `apple-target-check` was the longest phase, at a median
+128 s (p90 146 s), after production Clippy (93 s) and documentation (30 s). It
+shares no Cargo unit with either, so it now runs as `Apple target check`
+(`ci-guardrails.sh --checks-apple`) on a separate runner with its own dependency
+cache. The command and its blocking effect are unchanged: Check awaits the job.
+Subtracting that phase estimates Check's own chain at a median 142 s (p90 165 s).
+The cost is one more standard runner per full or affected run, plus one cache
+entry. The first runs after merge are cold until a push to `agent-main` saves
+that entry. After merge, the operator must run
+`python3 scripts/ci/ci-p90.py --limit 20 --budget-seconds 400` on the rolling
+hosted PR cohort. The estimate does not establish hosted budget compliance.

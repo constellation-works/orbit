@@ -376,6 +376,14 @@ function alignSplitGapColumns(container) {
     const rows = [...section.querySelectorAll(":scope > .fc-gaps > .fc-gap")];
     return title && rows.length ? [{ section, title, rows }] : [];
   });
+  // Capture the multicol placement before changing any grid styles. A group
+  // that did not cross the break stays whole in its original column.
+  const firstColumn = Math.min(...groups.flatMap((group) => group.rows.map((row) => row.getBoundingClientRect().left)));
+  for (const group of groups) {
+    const positions = group.rows.map((row) => row.getBoundingClientRect().left);
+    group.split = Math.max(...positions) - Math.min(...positions) > 8;
+    group.column = positions[0] - firstColumn > 8 ? 2 : 1;
+  }
   let gridRow = 1;
   groups.forEach((group, index) => {
     if (index > 0) {
@@ -385,6 +393,12 @@ function alignSplitGapColumns(container) {
       band.style.gridRow = String(gridRow);
       container.append(band);
       gridRow += 1;
+    }
+    if (!group.split) {
+      placeGapCell(group.title, group.column, gridRow);
+      group.rows.forEach((row, i) => placeGapCell(row, group.column, gridRow + 1 + i));
+      gridRow += 1 + group.rows.length;
+      return;
     }
     // Column-major within the group: the first half down the left column,
     // the rest down the right. An odd last cell stays empty so the next

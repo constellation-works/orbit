@@ -39,6 +39,11 @@ pub(super) const LATE_LEAF_MODEL: &str = "distributed-late-leaf-model-v1";
 /// this family.
 pub(super) const LEAF_OBSERVATION: &str = "distributed-leaf-observation-v1";
 
+/// A follower's reported completed invocations for a settled claimed leaf, one
+/// immutable row per claim keyed by claim id. Older readers never touch this
+/// family.
+pub(super) const LEAF_INVOCATIONS: &str = crate::contract::LEAF_INVOCATIONS_ROW_KIND;
+
 pub(in crate::claim) const RECEIPT: &str = "distributed-claim-mutation-v1";
 
 /// A friction mutation's recorded friction, keyed by its receipt id.

@@ -366,6 +366,51 @@ impl<'a> TaskAccess<'a> {
         self.stored.stores.tasks().task_candidates(filter, limit)
     }
 
+    /// [`Self::candidates`] for a pass that repeats: when `filter` names
+    /// non-terminal statuses only, the read costs nothing per finished task.
+    pub fn open_candidates(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+    ) -> Result<TaskCandidates, OrbitError> {
+        if !self.reads_visible() {
+            return Ok(TaskCandidates::default());
+        }
+        self.stored
+            .stores
+            .tasks()
+            .open_task_candidates(filter, limit)
+    }
+
+    /// [`Self::metadata_covering`] at the terms of [`Self::open_candidates`].
+    pub fn open_metadata_covering(&self, filter: &TaskListFilter) -> Result<Vec<Task>, OrbitError> {
+        match self.visible_read() {
+            None => Ok(Vec::new()),
+            Some(Chosen::Owner(owner)) => metadata::collect_owner_metadata(&owner, None),
+            Some(Chosen::Local(stores)) => Ok(stores
+                .tasks()
+                .open_task_candidates(filter, usize::MAX)?
+                .items
+                .into_iter()
+                .map(metadata_task)
+                .collect()),
+        }
+    }
+
+    /// Every blocked task with its history, comments and artifact manifest,
+    /// for a pass that acts on what it reads. Local: one coordinated read, at
+    /// no cost per finished task. Owner: as [`Self::observe_blocked_rows`].
+    pub fn blocked_rows(&self) -> Result<Vec<TaskRow>, OrbitError> {
+        match self.visible_read() {
+            None => Ok(Vec::new()),
+            Some(Chosen::Owner(_)) => self.observe_blocked_rows(),
+            Some(Chosen::Local(stores)) => stores.tasks().open_task_rows(&TaskListFilter {
+                statuses: Some(vec![TaskStatus::Blocked]),
+                ..TaskListFilter::default()
+            }),
+        }
+    }
+
     /// Which machine's bindings the task list of run `run_id` keeps. Local:
     /// the machine the run's own stored record names. Owner: nothing is read,
     /// since the owner scopes the `filtered` projection to the worker's

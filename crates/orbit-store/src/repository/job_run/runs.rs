@@ -189,6 +189,11 @@ impl<Access> JobRunRepository<'_, Access> {
                 run.steps = steps_by_run.remove(&run.run_id).unwrap_or_default();
             }
         }
+        orbit_common::tracing::debug!(
+            target: "orbit.store.job_query",
+            listed_runs = runs.len(),
+            "job runs listed",
+        );
         Ok(runs)
     }
 

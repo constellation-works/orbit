@@ -279,11 +279,14 @@ function storedHands(task) {
   const hand = (field, crew, extra) => ({ name: crew ? String(crew) : "", key: crew ? String(crew) : String(task[field] || ""), ...extra });
   if (present(task.created_by)) {
     const crew = crews.orchestrator || crews.created_by;
+    const creatorLabel = !crew && task.actor?.os_user
+      ? `${task.created_by} (os user ${task.actor.os_user})`
+      : task.created_by;
     hands.push(merged
       ? hand("created_by", crew, { verbs: [TASK_HAND_VERBS.created_by, TASK_HAND_VERBS.orchestrator], model: task.created_by_model, family: task.created_by, at: created,
           title: `Created and orchestrated by ${handSubject(crew, task.created_by_model, task.orchestrator)}` })
       : hand("created_by", crews.created_by, { verbs: [TASK_HAND_VERBS.created_by], model: task.created_by_model, family: task.created_by, at: created,
-          title: `${people.created_by} ${handSubject(crews.created_by, task.created_by_model, task.created_by)}` }));
+          title: `${people.created_by} ${handSubject(crews.created_by, task.created_by_model, creatorLabel)}` }));
   }
   if (present(task.planned_by)) {
     hands.push(hand("planned_by", crews.planned_by, { verbs: [TASK_HAND_VERBS.planned_by], family: task.planned_by, at: created,

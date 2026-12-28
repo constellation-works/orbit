@@ -20,19 +20,10 @@ use crate::command::{CommandOut, Payload};
 #[derive(Args)]
 #[command(
     about = "Install the latest published Orbit release, or an explicitly requested version",
-    long_about = "Install the latest published Orbit release, or an explicitly requested version.\n\n\
-        With no arguments, orbit resolves the newest published release and installs it. Pass \
-        --version to install one exact release instead. The download is checked against the \
-        signed release checksum manifest before anything is replaced.\n\n\
-        After the executable is replaced, the new binary applies pending .orbit layout and store \
-        migrations, reconciles managed workspace assets, then repoints the host scheduler clock \
-        unit at the installed binary, in that order. Re-running `orbit update` is idempotent and \
-        is the supported way to finish a run that did not.\n\n\
-        Only installations made by Orbit's own installer can be replaced in place. Where a \
-        package manager owns the binary, orbit reports the command that upgrades it instead.\n\n\
-        --local-candidate installs an operator-attested build instead of a signed release. Use \
-                  a candidate manifest and an explicit install target. Details: installed orbit \
-                  skill reference `cli-command-help-details.md`."
+    long_about = concat!(
+        "Install the latest published Orbit release. ",
+        "Details: the installed orbit skill reference `cli-command-help-details.md`."
+    )
 )]
 pub struct UpdateCommand {
     /// Install this exact release after 0.62.0 instead of the newest published

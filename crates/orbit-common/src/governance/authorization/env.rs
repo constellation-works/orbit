@@ -78,7 +78,7 @@ pub(super) fn agent_declared_in_env(env: &crate::Env) -> bool {
     clippy::disallowed_methods,
     reason = "authorization checks both terminal handles to identify a human caller"
 )]
-pub(super) fn interactive_terminal() -> bool {
+pub fn interactive_terminal() -> bool {
     use std::io::IsTerminal;
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }

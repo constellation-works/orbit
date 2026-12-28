@@ -194,12 +194,13 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                  or a conflict list. Exactly one of `task_ids` or `files` must be provided.",
     cli_about: "Claim a file surface for a bounded window before starting work on it",
     cli_help: CliHelp {
-        long_about: Some(
-            "Claim a file surface for a bounded window before starting work on it.\n\nReserving is how work outside the task pipeline takes the same locks the pipeline takes: an editor session, a manual migration, a long refactor. The claim is atomic and either grants the whole surface or grants nothing and reports who holds the overlap.\n\n`--task` reserves that task's declared context surface, pruned and expanded exactly as conflict admission expands it. `--file` reserves selectors directly. Exactly one of the two — they are mutually exclusive forms.\n\nReservations expire on their own, so the TTL is the safety net for a session that dies holding one. Release early with `orbit task locks release <id> --confirm`; a denied reservation exits 3.\n\nReserving requires the `operator` or `runner` capability, same as releasing: a caller that can lock a surface out from under everyone else must be the same caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
-        ),
-        after_help: Some(
-            "The claim is atomic; a denied reservation exits 3. Requires operator or runner capability. Release early with `orbit task locks release <id> --confirm`.\n\nExamples:\n  orbit task locks reserve --task <TASK_ID>\n  orbit task locks reserve --file dir:crates/orbit-cli --ttl 2h\n  orbit task locks reserve --file file:README.md --json",
-        ),
+        long_about: Some(concat!(
+            "Atomically reserve one task's context surface or direct selectors for a bounded window. ",
+            "Use exactly one of `--task` and `--file`. ",
+            "Requires operator or runner capability; a denied reservation exits 3. ",
+            "Details: the installed orbit skill reference `cli-command-details.md`."
+        )),
+        after_help: None,
         flag_order: &[],
         constraints: &[
             CliConstraint::ConflictsWith("task_ids", "files"),

@@ -257,18 +257,17 @@ impl TaskV2Store {
             .record_hydrated_leaf_evidence(claim_id, report)
     }
 
-    /// Record a follower's late report of a settled claim's leaf effort.
+    /// Record a follower's late report of a settled claim's leaf effort,
+    /// model, crew and completed invocations.
     pub fn record_late_leaf_report(
         &self,
         claim_id: &str,
         machine_id: &str,
         run_id: &str,
-        effort: Option<String>,
-        crew: Option<String>,
-        model: Option<String>,
+        report: crate::contract::LateLeafReport,
     ) -> Result<crate::contract::LateLeafReportWrite, OrbitError> {
         self.coordination
-            .record_late_leaf_report(claim_id, machine_id, run_id, effort, crew, model)
+            .record_late_leaf_report(claim_id, machine_id, run_id, report)
     }
 
     /// Keep the executing machine's newest report of a live claimed leaf.
@@ -368,6 +367,38 @@ impl TaskV2Store {
         limit: usize,
     ) -> Result<crate::contract::TaskCandidates, OrbitError> {
         self.in_boundary(|| self.task_candidates_bare(filter, limit))
+    }
+
+    /// [`Self::task_candidates`] for a caller that reads often and wants open
+    /// tasks only. When `filter` names non-terminal statuses alone, the
+    /// freshness scan covers the tasks the index holds as open, so the read
+    /// costs nothing per finished task; any other filter, or an index with no
+    /// rows, takes the ordinary route.
+    ///
+    /// A task whose reopening failed to reach the index is missing here until
+    /// a scan of every registration, which an ordinary listing makes, repairs
+    /// its row.
+    pub fn open_task_candidates(
+        &self,
+        filter: &crate::contract::TaskListFilter,
+        limit: usize,
+    ) -> Result<crate::contract::TaskCandidates, OrbitError> {
+        self.in_boundary(|| self.open_task_candidates_bare(filter, limit))
+    }
+
+    /// Every row `filter` selects with its body documents, history, comments
+    /// and artifact manifest, at the terms of [`Self::open_task_candidates`].
+    pub fn open_task_rows(
+        &self,
+        filter: &crate::contract::TaskListFilter,
+    ) -> Result<Vec<crate::contract::TaskRow>, OrbitError> {
+        self.in_boundary(|| self.open_task_rows_bare(filter))
+    }
+
+    /// The action key `task_id` was created under, if an automation or a
+    /// desktop request created it.
+    pub fn task_action_key(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
+        self.registry.task_action_key(&self.workspace_id, task_id)
     }
 
     /// Select a fully indexed page from the generated index alone, reading no

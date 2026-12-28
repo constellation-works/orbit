@@ -904,3 +904,84 @@ fn rank_omits_cost_when_implementation_telemetry_is_missing_or_unpriced() {
         assert_eq!(cost["coverage"], 0.0);
     }
 }
+
+/// A model alone on the hard tier expects the escapes of two small peer rows
+/// that disagree completely. Every eligible model's tasks are identical within
+/// each tier, so with fixed expectations every draw would repeat the point
+/// score: a zero-width interval, and a solo band for the slightly higher
+/// model. Redrawing whole peer rows widens it into its neighbour's band.
+#[test]
+fn rank_interval_carries_the_uncertainty_of_a_sparse_peer_pool() {
+    let cohort = |model: &'static str, tasks: usize, regressed: usize| Work {
+        model: Some(model),
+        crews: &["cohort"],
+        tasks,
+        verdict: accept,
+        regressed,
+        cost: 1.0,
+        days_ago: 20,
+        reviewed: false,
+    };
+    let mut work = vec![
+        cohort("sparse", 40, 0),
+        cohort("steady", 40, 0),
+        cohort("floor", 40, 40),
+        cohort("hard-clean", 15, 0),
+        cohort("hard-escaped", 15, 15),
+    ];
+    // Ineligible rows that give the low and medium tiers a deep peer pool.
+    for model in [
+        "base-0", "base-1", "base-2", "base-3", "base-4", "base-5", "base-6", "base-7",
+    ] {
+        work.push(cohort(model, 20, 7));
+    }
+    let mut facts = facts(&work);
+    for task in &mut facts.tasks {
+        if ["T0-", "T3-", "T4-"]
+            .iter()
+            .any(|hard| task.id.starts_with(hard))
+        {
+            task.complexity = Some(TaskComplexity::Hard);
+        }
+    }
+    let rank = || agent_rank(&facts, &settled(), &RankSeasons::default(), Duration::ZERO);
+    let payload = rank();
+    assert_eq!(payload["qualified"], true);
+    assert_eq!(payload["eligible_models"], 3);
+
+    let width = |model: &str| {
+        let interval = &row(&payload, model)["interval"];
+        f(&interval["p90"]) - f(&interval["p10"])
+    };
+    assert!(
+        width("sparse") > 1.0,
+        "peer-rate uncertainty is missing: {}",
+        row(&payload, "sparse")["interval"]
+    );
+    assert!(
+        width("sparse") > width("steady"),
+        "the sparse pool is the less certain one"
+    );
+
+    let (sparse, steady) = (row(&payload, "sparse"), row(&payload, "steady"));
+    assert!(f(&sparse["score"]) > f(&steady["score"]));
+    let ahead = f(&payload["paired_probabilities"]["sparse"]["steady"]);
+    assert!(ahead < f(&payload["rules"]["band_probability"]), "{ahead}");
+    assert_eq!(
+        sparse["rank"], steady["rank"],
+        "no false solo band: {ahead}"
+    );
+
+    let again = rank();
+    assert_eq!(
+        again["paired_probabilities"],
+        payload["paired_probabilities"]
+    );
+    for model in ["sparse", "steady", "floor"] {
+        assert_eq!(
+            row(&again, model)["interval"],
+            row(&payload, model)["interval"]
+        );
+        assert_eq!(row(&again, model)["rank"], row(&payload, model)["rank"]);
+    }
+}

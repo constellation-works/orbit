@@ -801,6 +801,12 @@ td .rel-rate { font-size: var(--text-sm); }
   display: inline-flex; align-items: center; gap: var(--space-6); min-width: 0;
   color: var(--fg-mute); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+@media (max-width: 600px) {
+  .mx-slow-meta {
+    display: block; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+  }
+  .mx-slow-meta > .mx-dot { vertical-align: middle; }
+}
 .mx-cx-tabs { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-20); border-bottom: 1px solid var(--border); }
 .mx-cx-tab {
   appearance: none; border: 0; background: transparent; cursor: pointer;

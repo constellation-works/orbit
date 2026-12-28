@@ -1087,6 +1087,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                 late_leaf_effort: None,
                 late_leaf_model: None,
                 leaf_observation: None,
+                leaf_invocations: None,
             };
 
             let server = fixture.server(true);

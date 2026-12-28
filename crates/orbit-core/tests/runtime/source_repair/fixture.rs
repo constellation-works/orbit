@@ -290,6 +290,7 @@ impl Fixture {
         let root = TempDir::new_in(bulk_root()).unwrap();
         let repo = root.path().join("repo");
         let global = root.path().join("global");
+        orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         let review = match timing {
             "before-landing" => "before_landing = true",

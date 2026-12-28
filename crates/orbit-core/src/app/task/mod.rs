@@ -183,7 +183,8 @@ pub(crate) use decision::{
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
     find_decision_request, has_open_plugin_decision, insert_projected_open_decisions,
-    list_decision_requests_with_warnings, listed_open_decisions_json, local_task_decision_requests,
+    list_decision_requests_with_warnings, list_open_task_decision_requests,
+    listed_open_decisions_json, local_task_decision_requests,
     observe_local_task_decision_requests_in, open_decision_summaries_json,
     open_decisions_compact_json, search_decision_history, show_task_decision_requests_in,
     task_decision_requests_in,
@@ -449,7 +450,8 @@ pub(crate) use row::task_bundle_scan_result;
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
 pub(crate) use row::{TaskEligibilityQuery, metadata_task};
 pub(crate) use row::{
-    get_listed_task_row, observe_open_task_metadata, observe_task_candidate_key_pages,
+    get_listed_task_row, observe_backlog_metadata, observe_open_task_metadata,
+    observe_task_candidate_key_pages, open_task_candidates,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{
@@ -478,6 +480,7 @@ pub(crate) use terminal_dates::TerminalTaskDates;
 pub(crate) use terminal_dates::latest_status_entry_at;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use terminal_dates::task_terminal_dates;
+pub(crate) use transient_infra::requeue_cleared_transient_infra_blocks_among;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
@@ -506,6 +509,7 @@ pub(crate) use transition::{
 pub(crate) use transition::{ensure_task_not_closing, task_close_in_progress};
 pub(crate) use transition::{
     infra_blocked_in_rows, infra_blocked_tasks, requeue_cleared_infra_blocked_tasks,
+    requeue_cleared_infra_blocks_among,
 };
 pub(crate) use update::{
     AppliedTaskUpdate, TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted,

@@ -1,13 +1,13 @@
 //! Broker wire protocol (design §4.3): one length-prefixed JSON request and
 //! one length-prefixed JSON response per connection.
 //!
-//! A frame is a 4-byte big-endian body length followed by that many bytes of
-//! UTF-8 JSON. The length is checked against the cap before any body byte is
-//! read, so an oversized request is refused without being buffered.
+//! `cw_sandbox::broker` frames the bodies: a 4-byte big-endian length followed
+//! by that many bytes. It checks the length against the cap before any body
+//! byte is read, so an oversized request is refused without being buffered.
+//! The JSON in a body, its version and its codes are defined here.
 
 use orbit_common::{NotFoundKind, OrbitError};
 use serde_json::{Value, json};
-use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 pub use orbit_tools::INVOCATION_REPORT_TOOL;
@@ -45,15 +45,6 @@ const INVALID_INPUT: &str = "plugin_broker_invalid_input";
 /// The call was authorized but could not complete: the backend failed,
 /// timed out, or answered with something other than its envelope.
 const CALL_FAILED: &str = "plugin_broker_call_failed";
-
-/// Why a request frame could not be read.
-#[derive(Debug)]
-pub(crate) enum FrameError {
-    /// The declared body length exceeds the cap. No body byte was read.
-    TooLarge { declared: u32 },
-    /// The peer closed, timed out, or sent a short frame.
-    Io(io::Error),
-}
 
 /// Where the nested `orbit` received the call. A hint for the audit row;
 /// it grants nothing.
@@ -178,28 +169,6 @@ impl InvocationReport {
 /// dispatched call answer with one, which keeps this an origin signal.
 pub(crate) fn is_listener_code(code: &str) -> bool {
     matches!(code, BUSY | INVALID_REQUEST | REQUEST_TOO_LARGE)
-}
-
-/// Read one frame whose body is at most `limit` bytes.
-pub(crate) fn read_frame(reader: &mut impl Read, limit: u32) -> Result<Vec<u8>, FrameError> {
-    let mut header = [0u8; 4];
-    reader.read_exact(&mut header).map_err(FrameError::Io)?;
-    let declared = u32::from_be_bytes(header);
-    if declared > limit {
-        return Err(FrameError::TooLarge { declared });
-    }
-    let mut body = vec![0u8; declared as usize];
-    reader.read_exact(&mut body).map_err(FrameError::Io)?;
-    Ok(body)
-}
-
-/// Write one frame.
-pub(crate) fn write_frame(writer: &mut impl Write, body: &[u8]) -> io::Result<()> {
-    let declared = u32::try_from(body.len())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "frame body too large"))?;
-    writer.write_all(&declared.to_be_bytes())?;
-    writer.write_all(body)?;
-    writer.flush()
 }
 
 /// A structured broker refusal, rendered as the §4.3 error response.

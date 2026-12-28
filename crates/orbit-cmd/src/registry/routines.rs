@@ -195,10 +195,18 @@ fn discover_registered_workspaces_until(
             discovered.skipped_workspaces.push(workspace.name.clone());
             continue;
         }
+        let with_clock_actor = |opening: orbit_core::app::workspace::Opening| {
+            if read_only {
+                opening
+            } else {
+                opening.with_actor(orbit_core::app::audit::ActorIdentity::program("clock"))
+            }
+        };
         if checkout.role == Some(WorkspaceCheckoutRole::Replica) {
             // A replica that cannot be opened only defers its settlement
             // delivery and local GC, so it never reads as a broken workspace.
-            match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run())
+            match open(env, global_root, workspace, checkout)
+                .and_then(|opening| with_clock_actor(opening).into_run())
             {
                 Ok(opened) => discovered.push_replica(workspace.clone(), opened),
                 Err(error) => {
@@ -213,7 +221,9 @@ fn discover_registered_workspaces_until(
             }
             continue;
         }
-        match open(env, global_root, workspace, checkout).and_then(|opening| opening.into_run()) {
+        match open(env, global_root, workspace, checkout)
+            .and_then(|opening| with_clock_actor(opening).into_run())
+        {
             Ok(opened) => discovered.push_entry(workspace.clone(), opened),
             Err(error) => discovered.errors.push(RoutineLoadError {
                 source_workspace: workspace.name.clone(),

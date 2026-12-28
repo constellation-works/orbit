@@ -15,18 +15,10 @@ use crate::output::inventory::payload;
 #[derive(Args)]
 #[command(
     about = "List the live Orbit processes",
-    long_about = "List the live Orbit processes on this machine, and mark the ones running another \
-        executable image than this one.\n\n\
-        Reads the same authorities `orbit update` locks: the one this invocation uses, the \
-        host-global one and the one of the current directory's workspace. A process is live while \
-        it holds its registration. Nothing is removed, changed or stopped.\n\n\
-        By default only the processes that stay up are listed: `mcp serve`, `mcp listen`, \
-        `dashboard` and `drain`. --all adds one-shot commands and scheduler ticks. IMAGE is `same` \
-        when a process runs this executable, `other` when it runs another one, such as before an \
-        update takes effect.\n\n\
-        Processes that cannot register are absent. When the list may be incomplete, the result \
-                  explains why. Details: installed orbit skill reference \
-                  `cli-command-help-details.md`."
+    long_about = concat!(
+        "List live Orbit processes and mark which ones run this executable. ",
+        "Details: the installed orbit skill reference `cli-command-help-details.md`."
+    )
 )]
 pub struct PsCommand {
     /// Also list one-shot commands and clock ticks

@@ -24,6 +24,7 @@ impl RunHost {
             .prefix("obr")
             .tempdir_in("/tmp")
             .expect("tempdir");
+        orbit_common::test_env::harden_dir_chain(root.path(), "home/.orbit/state");
         let home = root.path().join("home");
         let work = root.path().join("work");
         std::fs::create_dir_all(&home).expect("create home");

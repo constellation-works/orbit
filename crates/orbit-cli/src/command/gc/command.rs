@@ -114,7 +114,7 @@ impl ExecuteCore for AuditGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize audit GC report: {error}"))
         })?;
-        let blocks = audit_blocks(&report);
+        let blocks = audit_blocks(&report, self.older_than_days);
         Ok(Payload::blocks(doc, blocks).into())
     }
 }
@@ -131,7 +131,7 @@ impl ExecuteCore for RunGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize run GC report: {error}"))
         })?;
-        let blocks = run_blocks(&report);
+        let blocks = run_blocks(&report, self.older_than_days);
         Ok(Payload::blocks(doc, blocks).into())
     }
 }
@@ -148,7 +148,7 @@ impl ExecuteCore for JournalGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize journal GC report: {error}"))
         })?;
-        let blocks = journal_blocks(&report);
+        let blocks = journal_blocks(&report, self.older_than_days);
         Ok(Payload::blocks(doc, blocks).into())
     }
 }

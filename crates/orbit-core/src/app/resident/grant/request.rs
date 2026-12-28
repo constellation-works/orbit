@@ -160,10 +160,11 @@ pub(in crate::app::resident) fn apply_resident_grant_answer(
             ));
         }
     }
-    if is_automation_actor(actor_label) {
+    if is_automation_actor(actor_label) || orbit_types::identity::is_unattributed_actor(actor_label)
+    {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
-            format!("a resident grant is the human's; `{actor_label}` is automation"),
+            format!("a resident grant is the human's; `{actor_label}` is not a human actor"),
         ));
     }
     let grant = request.resident_grant.as_ref().ok_or_else(|| {

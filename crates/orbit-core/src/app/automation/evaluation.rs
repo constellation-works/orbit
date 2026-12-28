@@ -289,7 +289,7 @@ pub(crate) fn evaluate_routine_with_cache(
     cache: Option<&SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     if definition.trigger.state.is_some() {
-        return members::evaluate(runtime, definition, dry_run, now);
+        return members::evaluate(runtime, definition, dry_run, now, cache);
     }
 
     let (ownership, effective_trigger, epoch) =

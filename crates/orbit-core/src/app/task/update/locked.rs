@@ -125,7 +125,9 @@ pub(super) fn update_task_applied(
                 && context.agent.is_none()
                 && context.model.is_none()
                 && !context.system_writer
-                && actor.actor_kind == RecordActorKind::Human)
+                && (actor.actor_kind == RecordActorKind::Human
+                    || actor.actor_kind == RecordActorKind::Routine
+                    || actor.os_user.is_some()))
         {
             provenance.actor = Some(Box::new(actor));
         }

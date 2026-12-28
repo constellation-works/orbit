@@ -154,6 +154,12 @@
 .settings-kv dt { max-width: 22ch; color: var(--fg-dim); overflow-wrap: anywhere; }
 .settings-kv dd { margin: 0; color: var(--fg-strong); overflow-wrap: anywhere; }
 .settings-kv > [hidden] { display: none; }
+.settings-kv.stacked { grid-template-columns: minmax(0, 1fr); }
+.settings-kv.stacked dt { max-width: none; }
+.settings-kv.stacked dd { padding-left: var(--space-14); }
+/* One item per line; a wrapped item's next lines indent past where items start. */
+.settings-items { margin: 0; padding: 0; list-style: none; }
+.settings-items > li { padding-left: calc(2 * var(--space-14)); text-indent: calc(-1 * var(--space-14)); }
 .settings-more {
   flex: 0 0 auto; padding: 0; border: 0; background: none; color: var(--accent);
   font: var(--text-sm)/1.45 var(--font-sans); white-space: nowrap; cursor: pointer;
@@ -382,6 +388,8 @@
   .settings-row > .settings-val:not(.settings-wide) { display: contents; }
   .settings-row > .settings-val:not(.settings-wide) > * { grid-column: 1 / -1; min-width: 0; }
   .settings-row > .settings-val:not(.settings-wide) > :first-child { grid-column: 1; grid-row: 2; align-self: first baseline; }
+  /* A "N more" toggle stays with the start of its list, as the ones inside it do. */
+  .settings-row > .settings-val:not(.settings-wide) > .settings-more { justify-self: start; }
   .settings-row > .settings-val:not(.settings-wide) ~ .settings-src { grid-column: 2; grid-row: 2; align-self: first baseline; }
 }
 

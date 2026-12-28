@@ -1,9 +1,10 @@
 //! Decision request reads and surface projections.
 
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
-use orbit_store::contract::TaskDecisionSnapshot;
+use orbit_store::contract::{TaskDecisionSnapshot, TaskListFilter};
 use orbit_types::task::{
-    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
+    ActCouncilState, DecisionGate, DecisionHistoryProjection, DecisionRequest,
+    DecisionRequestState, TaskStatus,
 };
 use serde_json::{Value, json};
 
@@ -175,6 +176,15 @@ pub(crate) enum TaskDecisionRecheck {
     Unreadable(String),
 }
 
+/// The tasks a workspace scan reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanPopulation {
+    /// Every registered task, so a corrupt finished bundle still warns.
+    Registered,
+    /// Tasks in a non-terminal status only, at no cost per finished task.
+    Open,
+}
+
 /// Which requests a workspace scan reads, and how.
 #[derive(Clone, Copy)]
 struct DecisionScan {
@@ -182,6 +192,8 @@ struct DecisionScan {
     /// Leave out and report a task with a corrupt bundle or unreadable
     /// pilot evidence instead of failing the scan.
     tolerate_unreadable: bool,
+    /// Which tasks a scan without a `task_id` reads.
+    population: ScanPopulation,
     /// Derive evidence-dependent answers. A scan without them reads local
     /// records only, and records no snapshot: cached snapshots hold the
     /// derived projection.
@@ -198,6 +210,19 @@ struct ScannedDecision {
 struct ScannedDecisions {
     requests: Vec<ScannedDecision>,
     warnings: Vec<String>,
+}
+
+impl ScannedDecisions {
+    fn into_listing(self) -> DecisionRequestListing {
+        DecisionRequestListing {
+            requests: self
+                .requests
+                .into_iter()
+                .map(|scanned| scanned.request)
+                .collect(),
+            warnings: self.warnings,
+        }
+    }
 }
 
 /// Read one task's requests from local records under the isolation a
@@ -250,6 +275,21 @@ pub fn list_decision_requests_with_warnings(
     scan_decision_requests(rt, gate, task_id, include_closed, task_id.is_none())
 }
 
+/// [`list_decision_requests_with_warnings`] for the open requests of open
+/// tasks, which is all a scheduler pass acts on. A finished task is neither
+/// read nor warned about.
+pub(crate) fn list_open_task_decision_requests(
+    rt: &Run,
+) -> Result<DecisionRequestListing, OrbitError> {
+    let scan = DecisionScan {
+        include_closed: false,
+        tolerate_unreadable: true,
+        population: ScanPopulation::Open,
+        derive: true,
+    };
+    Ok(scan_decision_projections(rt, &[], None, scan)?.into_listing())
+}
+
 /// The shared `decision.list` operation every surface serves.
 ///
 /// Owns parameter validation, the warning-tolerant listing, the
@@ -281,6 +321,7 @@ pub fn list_decision_requests_projected(
     let scan = DecisionScan {
         include_closed,
         tolerate_unreadable,
+        population: ScanPopulation::Registered,
         derive: plan.projection != DecisionListProjection::Board,
     };
     let mut scanned = scan_decision_projections(rt, &plan.gates, query.task_id.as_deref(), scan)?;
@@ -372,6 +413,7 @@ pub(crate) fn search_decision_history(
         DecisionScan {
             include_closed,
             tolerate_unreadable: true,
+            population: ScanPopulation::Registered,
             derive: true,
         },
     )?;
@@ -433,6 +475,7 @@ pub fn decision_request_shown(
                         let scan = DecisionScan {
                             include_closed: true,
                             tolerate_unreadable: true,
+                            population: ScanPopulation::Registered,
                             derive: false,
                         };
                         scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)
@@ -544,17 +587,11 @@ fn scan_decision_requests(
         DecisionScan {
             include_closed,
             tolerate_unreadable,
+            population: ScanPopulation::Registered,
             derive: true,
         },
     )?;
-    Ok(DecisionRequestListing {
-        requests: scanned
-            .requests
-            .into_iter()
-            .map(|scanned| scanned.request)
-            .collect(),
-        warnings: scanned.warnings,
-    })
+    Ok(scanned.into_listing())
 }
 
 /// Requests in the scope with their history projections, oldest first.
@@ -568,11 +605,12 @@ fn scan_decision_projections(
     let DecisionScan {
         include_closed,
         tolerate_unreadable,
+        population,
         derive,
     } = scan;
     let ids: Vec<String> = match task_id {
         Some(task_id) => vec![task_id.to_string()],
-        None => decision_scan_task_ids(rt.stored())?,
+        None => decision_scan_task_ids(rt.stored(), population)?,
     };
     // Proofs are per partition and cover the whole bundle, including
     // terminal tasks. Only clean, closed projections can skip a read.
@@ -583,14 +621,15 @@ fn scan_decision_projections(
         Default::default()
     };
     let mut snapshots = if use_cache {
-        rt.stored()
-            .stores()
-            .tasks()
-            .task_decision_snapshots()
-            .unwrap_or_else(|error| {
-                tracing::debug!(%error, "decision snapshots unavailable");
-                Default::default()
-            })
+        let tasks = rt.stored().stores().tasks();
+        match population {
+            ScanPopulation::Registered => tasks.task_decision_snapshots(),
+            ScanPopulation::Open => tasks.task_decision_snapshots_for(&ids),
+        }
+        .unwrap_or_else(|error| {
+            tracing::debug!(%error, "decision snapshots unavailable");
+            Default::default()
+        })
     } else {
         Default::default()
     };
@@ -690,7 +729,29 @@ fn scan_decision_projections(
 /// scan's whole-bundle proofs and reads supply freshness and validation,
 /// without a second envelope-index freshness pass. Other backends fall
 /// back to metadata, as do workers whose reads must route through the owner.
-fn decision_scan_task_ids(rt: &Stored) -> Result<Vec<String>, OrbitError> {
+///
+/// [`ScanPopulation::Open`] narrows the ids to the open tasks instead.
+fn decision_scan_task_ids(
+    rt: &Stored,
+    population: ScanPopulation,
+) -> Result<Vec<String>, OrbitError> {
+    if population == ScanPopulation::Open {
+        let open = TaskListFilter {
+            statuses: Some(
+                TaskStatus::ALL
+                    .into_iter()
+                    .filter(|status| !status.is_terminal())
+                    .collect(),
+            ),
+            ..TaskListFilter::default()
+        };
+        return Ok(rt
+            .task()
+            .open_metadata_covering(&open)?
+            .into_iter()
+            .map(|task| task.id)
+            .collect());
+    }
     if !rt.task().held_by_owner() {
         if !rt.task().reads_visible() {
             return Ok(Vec::new());
@@ -771,6 +832,7 @@ pub(crate) fn find_decision_request(
     let scan = DecisionScan {
         include_closed: true,
         tolerate_unreadable: false,
+        population: ScanPopulation::Registered,
         derive: false,
     };
     let Some(scanned) = scan_decision_projections(rt, &[], None, scan)?

@@ -101,6 +101,16 @@ fn the_recovery_prompt_lists_only_the_steps_admitted_for_this_failure() {
     // The dynamic instruction ends in a JSON list. Parse that payload so
     // this checks the allowed targets, without pinning prompt prose.
     let instruction = envelope["instruction"].as_str().unwrap();
+    let normalized = instruction.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(normalized.contains(concat!(
+        "For a task tagged with a tag in `workflow.approval_hold_tags`, Orbit publishes ",
+        "the execution summary in the pull request and may use it in the commit body."
+    )));
+    assert!(normalized.contains(concat!(
+        "Agent-filled pull request sections are published too. In that text, name the ",
+        "change made; keep details of the gap and its evidence on the task."
+    )));
+    assert!(!instruction.contains("agent_implement.yaml"));
     let (_, rendered_ids) = instruction.lines().last().unwrap().split_once(':').unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(rendered_ids.trim()).unwrap(),

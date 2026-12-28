@@ -157,3 +157,15 @@ pub enum Outcome {
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<ToolApp>(core, command)
 }
+
+/// Whether calling `name` with `input` is a mutating tool invocation.
+pub fn is_mutating_tool_call(core: &Core, name: &str, input: &Value) -> bool {
+    let Ok(host) = core.host() else {
+        return false;
+    };
+    let op_name = orbit_types::tool::tool_operation_name(name, input);
+    host.tool_registry()
+        .execution_kind(op_name)
+        .or_else(|| host.tool_registry().execution_kind(name))
+        .is_some_and(|kind| kind == orbit_tools::ToolExecutionKind::Mutating)
+}

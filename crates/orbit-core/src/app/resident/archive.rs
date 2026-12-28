@@ -154,6 +154,11 @@ pub(super) fn resident_task_archive_audit(
                 "its creator is not recorded, so it may be the operator's".to_string(),
             ));
         }
+        Some(creator) if orbit_types::identity::is_unattributed_actor(creator) => {
+            return Err(refuse(format!(
+                "it was created by `{creator}`, a human may have created it; its creator is not recorded as a person, so it may be the operator's"
+            )));
+        }
         Some(creator) if is_human_attributed_task_actor(creator) => {
             return Err(refuse(format!(
                 "it was created by `{creator}`, a human; the operator archives it"

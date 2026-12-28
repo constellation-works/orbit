@@ -394,7 +394,7 @@ The gate checks that the release is on `agent-main`, and that merging `main` int
 
 Then run `gh pr create --base main --head promote/v<X.Y.Z>`, and have a release operator merge the PR with **Create a merge commit**, as described below. [10c](#10c-confirm-main-and-agent-main-agree) checks the result.
 
-Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails` and `CI QA guardrails`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
+Before merging, expect the `CI` workflow to pass on the pull request, including `Check / Clippy / Test`, the test jobs, `CI guardrails`, `CI QA guardrails` and `Apple target check`. `Docs guards` is skipped. Read these results yourself, whatever the ruleset requires, and treat a red one as a real failure.
 
 `CI guardrails` runs all its usual guards, with a different base for two of them. The source-style diff and removed-code-identifier guards compare against the tagged commit itself, not `main`. Against `main` they would judge the whole release as one new change, although its commits passed them on `agent-main`. Source-style rules that cover the whole tree still apply. The job log says which base they used, in a line that starts `ci-guardrails: this pull request into main promotes v<X.Y.Z>`. Without that line, the head is not a release tag's commit on `agent-main`: check what you pushed.
 

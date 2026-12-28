@@ -19,6 +19,15 @@ impl TaskV2Store {
         self.registry.task_decision_snapshots(&self.workspace_id)
     }
 
+    /// [`Self::task_decision_snapshots`] of the listed tasks alone.
+    pub fn task_decision_snapshots_for(
+        &self,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, crate::contract::TaskDecisionSnapshot>, OrbitError> {
+        self.registry
+            .task_decision_snapshots_for(&self.workspace_id, ids)
+    }
+
     pub fn record_task_decision_snapshots(
         &self,
         records: &[crate::contract::TaskDecisionSnapshot],

@@ -146,8 +146,10 @@ descriptive.
 
 On a qualified board, a model starts a new band when any model already
 in the current band beats it in at least 95% of 1000 paired bootstrap draws
-(`paired_probabilities` in JSON), resampled within each model's tiers
-with expectations and scales fixed. Bands take dense ranks — `1`, `2`,
+(`paired_probabilities` in JSON). Each draw resamples each model's tasks
+within its tiers and the other scorecard rows, whole, behind its
+escaped-regression expectations; other expectations and scales stay fixed.
+Bands take dense ranks — `1`, `2`,
 `3` however many share one — and a shared band reads `=`, such as
 `2=`.
 

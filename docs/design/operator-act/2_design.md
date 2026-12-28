@@ -578,7 +578,8 @@ approval mechanism:
 
 **What keeps the raiser from approving its own act.** A ballot is admitted only from the broker
 of a live council run started for that request. The broker checks kernel peer credentials
-against the sandbox the host started (`crates/orbit-runtime/src/host/plugin/broker/peer.rs`), so
+against the sandbox the host started (`cw_sandbox::broker`, anchored in
+`crates/orbit-runtime/src/host/plugin/broker/mod.rs`), so
 a caller cannot claim to be a member by setting a value. The raiser's run is not a council run.
 An interactive session has no broker at all. A member on the raiser's crew sits out.
 

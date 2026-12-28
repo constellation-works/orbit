@@ -311,6 +311,7 @@ fn ensure_operator_precedent_actor(
     let actor = actor_label.trim();
     if actor.is_empty()
         || is_automation_actor(actor)
+        || orbit_types::identity::is_unattributed_actor(actor)
         || actor == PRECEDENT_ACTOR
         || actor == MODEL_ANSWER_ACTOR
     {

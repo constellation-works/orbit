@@ -263,8 +263,8 @@ env_vars! {
         "The managed dispatcher allowlist.",
     );
     const ORBIT_ACTOR: orbit_actor = (
-        "Identity label used for attribution when supplied by the process.",
-        "Derived from the caller identity.",
+        "Identity label used for attribution when supplied by the process. Values prefixed with `program:` (such as `program:weekly-drain`) record a program actor; other non-empty values record a named human actor.",
+        "At an interactive terminal, `human:<user>`; without a terminal and without another name, `unidentified` with the operating system user kept as a detail.",
     );
     const ORBIT_ADOPT_PIPELINE_RUN: orbit_adopt_pipeline_run = (
         "Identifies the pipeline run a replacement worker adopts during handover.",

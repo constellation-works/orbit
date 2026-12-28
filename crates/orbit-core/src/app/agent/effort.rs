@@ -51,7 +51,9 @@
 //! run's crew-label effort when this key resolved that run's attempt from the
 //! label, so the split and the scorecard rows agree.
 
-use orbit_store::contract::InvocationAccountingFact;
+use orbit_store::contract::{
+    InvocationAccountingFact, InvocationQuery, LeafInvocationReport, sanitize_leaf_invocations,
+};
 use orbit_types::identity::{CREW_EFFORT_SEPARATOR, ReasoningEffort};
 
 use super::fact::{AgentInvocationFacts, AgentLaunchFacts};
@@ -165,6 +167,51 @@ pub(crate) fn leaf_reported_effort(
     run: &orbit_types::workflow::JobRun,
 ) -> Option<RecordedEffort> {
     leaf_reported_identity(rt, run).map(|(effort, _)| effort)
+}
+
+/// Completed invocations of a claimed leaf run on this follower, ready to send
+/// beside the claim settlement or late report. Attribution only: an unreadable
+/// store returns an empty list rather than failing the delivery.
+pub(crate) fn leaf_reported_invocations(
+    rt: &crate::runtime::Stored,
+    run_id: &str,
+) -> Vec<LeafInvocationReport> {
+    const LIMIT: usize = 256;
+    let mut records = match rt.workspace_invocation_records(InvocationQuery {
+        job_run_id: Some(run_id.to_string()),
+        skip_tool_calls: true,
+        limit: LIMIT,
+        ..Default::default()
+    }) {
+        Ok(records) => records,
+        Err(error) => {
+            tracing::warn!(%error, %run_id, "leaf invocations: invocation records unreadable");
+            return Vec::new();
+        }
+    };
+    // `workspace_invocation_records` orders newest-first; report oldest-first.
+    records.reverse();
+    sanitize_leaf_invocations(records.into_iter().map(|record| {
+        LeafInvocationReport {
+            ts: record.ts,
+            activity_id: record.activity_id,
+            provider: record.provider,
+            model: record.model,
+            duration_ms: record.duration_ms,
+            input_tokens: record.input_tokens,
+            cache_read_tokens: record.cache_read_tokens,
+            cache_create_tokens: record.cache_create_tokens,
+            cache_create_1h_tokens: record.cache_create_1h_tokens,
+            output_tokens: record.output_tokens,
+            provider_cost_usd: record
+                .provider_cost_usd
+                .filter(|cost| cost.is_finite() && *cost >= 0.0),
+            derived_cost_usd: record
+                .derived_cost_usd
+                .filter(|cost| cost.is_finite() && *cost >= 0.0),
+            execution: record.execution,
+        }
+    }))
 }
 
 /// [`leaf_reported_effort`] with the model of the same record (the
@@ -386,7 +433,15 @@ fn recorded_main_identity(
     }) {
         return match effort_of_invocation(main) {
             effort if effort.as_deref() == Some(EFFORT_UNKNOWN) => unrecorded(),
-            effort => (effort, main.model.clone(), EffortSource::Invocation),
+            effort => (
+                effort,
+                main.model.clone(),
+                if main.follower_reported {
+                    EffortSource::FollowerReport
+                } else {
+                    EffortSource::Invocation
+                },
+            ),
         };
     }
     // No completed invocation of this unit's run matched: the agent may

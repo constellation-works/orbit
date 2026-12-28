@@ -160,7 +160,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.",
+            "Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.\n\nWithout a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[
             "parent_id",
@@ -463,7 +463,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).",
+            "Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).\n\nWithout a terminal, name the caller with `--model <model>`, `ORBIT_AGENT_MODEL=<model>`, `ORBIT_ACTOR=program:<name>`, or `ORBIT_ACTOR=<name>`.",
         ),
         flag_order: &[
             "host",

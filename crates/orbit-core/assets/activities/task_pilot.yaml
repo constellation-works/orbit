@@ -1020,9 +1020,9 @@ spec:
       to untagged tasks only when the description explicitly declares a
       stable-tier breaking change in prose. For untagged tasks, treat a clear
       statement that the change is additive as an exclusion, skip experimental or internal crates,
-      and do not hold on the word "stable" alone. Check comments for an
-      explicit operator/human sign-off (`operator`, `human`, `human:<name>`;
-      never agent, system or task-pilot). Without one, return a
+      and do not hold on "stable" alone. Check comments for operator sign-off
+      (`operator`, `human`, `human:<name>`; never agent, system, task-pilot,
+      `program:<name>` or `unidentified`). Without one, return a
       `utility_warnings` object with `holds_promotion: true` naming the guide's
       stable-tier sign-off rule and file, citing the description, and asking an
       operator to record owner sign-off before promotion. Do not claim an agent

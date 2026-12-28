@@ -97,7 +97,8 @@ pub use catalog::{
 };
 pub use decision::{AuthorizationDenial, authorize};
 pub use env::{
-    OPERATOR_OVERRIDE_ENV, agent_context_declared, operator_override_active, process_is_confined,
+    OPERATOR_OVERRIDE_ENV, agent_context_declared, interactive_terminal, operator_override_active,
+    process_is_confined,
 };
 pub use grants::{
     GrantedToolEffect, ToolGrantClassification, ToolGrantability, classify_agent_tool_grant,

@@ -1,11 +1,13 @@
-//! Resampling: within-tier draws, and the noise
-//! scale calibration (§4.2). Seeds are fixed so the same facts always give
-//! the same scales, intervals and bands.
+//! Resampling: within-tier draws, whole-row draws of the peers behind each
+//! escaped-regression expectation, and the noise scale calibration (§4.2).
+//! Seeds are fixed so the same facts always give the same scales, intervals
+//! and bands.
 
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
-use super::measures::{MEASURE_COUNT, MEASURES, Observations, totals};
+use super::measures::{ESCAPED_REGRESSIONS, MEASURE_COUNT, MEASURES, Observations, totals};
+use crate::app::agent::score::{PeerDraw, PeerResample};
 use crate::unit::statistics::{SplitMix64, percentile};
 
 /// Draws per resample, for scales and for intervals alike.
@@ -18,11 +20,90 @@ const CALIBRATION_SEED: u64 = 0x6f72_6269_745f_7261;
 
 pub(super) const BOOTSTRAP_SEED: u64 = 0x6e6b_5f62_6f6f_7473;
 
+/// Seeds the peer draws apart from the task draws.
+pub(super) const PEER_SEED: u64 = 0x6e6b_5f70_6565_7273;
+
 /// One implemented task as the ranking resamples it.
 pub(super) struct Record {
     pub(super) tier: &'static str,
     pub(super) start: DateTime<Utc>,
     pub(super) observed: Observations,
+    pub(super) escape: EscapeCell,
+}
+
+/// Where a task's escaped-regression expectation comes from.
+#[derive(Clone, Copy)]
+pub(super) struct EscapeCell {
+    /// Its scorecard row, as a position among the model's [`EscapeRow`]s.
+    pub(super) row: usize,
+    /// Its bucket in that row's [`PeerResample`].
+    pub(super) bucket: usize,
+}
+
+/// One scorecard row a model pools, with the peers behind its expectations.
+pub(super) struct EscapeRow {
+    /// The row's position among all the window's scorecard rows.
+    pub(super) position: usize,
+    pub(super) peers: Option<PeerResample>,
+}
+
+/// A model's escaped-regression expectations, redrawn over resampled peers.
+pub(super) struct EscapeResample<'a> {
+    rows: Vec<(&'a EscapeRow, Option<PeerDraw>)>,
+}
+
+impl<'a> EscapeResample<'a> {
+    pub(super) fn new(rows: &'a [EscapeRow]) -> Self {
+        let rows = rows
+            .iter()
+            .map(|row| {
+                let draw = row
+                    .peers
+                    .as_ref()
+                    .filter(|peers| !peers.peers.is_empty())
+                    .map(PeerDraw::new);
+                (row, draw)
+            })
+            .collect();
+        Self { rows }
+    }
+
+    /// The expected escapes of `sample` under one draw of whole peer rows.
+    /// Each row draws as many peers as it has from the one stream `seed`
+    /// starts, skipping itself, so rows that share peers move together and a
+    /// paired probability compares two models over one resampled fleet. A
+    /// row without peers keeps its tasks' fixed expectations.
+    pub(super) fn expected(&mut self, seed: u64, sample: &[&Record]) -> f64 {
+        for (row, draw) in &mut self.rows {
+            if let (Some(peers), Some(draw)) = (&row.peers, draw) {
+                let mut rng = SplitMix64::seeded(seed);
+                let rows = peers.peers.len() + 1;
+                draw.draw(peers, || {
+                    loop {
+                        let index = rng.index(rows);
+                        if index != row.position {
+                            break index - usize::from(index > row.position);
+                        }
+                    }
+                });
+            }
+        }
+        sample
+            .iter()
+            .map(|record| {
+                let (row, draw) = &self.rows[record.escape.row];
+                match (&row.peers, draw) {
+                    (Some(peers), Some(draw)) => draw.rate(peers, record.escape.bucket),
+                    _ => MEASURES
+                        .iter()
+                        .zip(&record.observed)
+                        .filter(|(measure, _)| measure.key == ESCAPED_REGRESSIONS)
+                        .filter_map(|(_, observed)| observed.map(|(_, expected)| expected))
+                        .sum(),
+                }
+            })
+            .sum()
+    }
 }
 
 /// One measure's calibrated scale and how it was reached.
@@ -75,14 +156,14 @@ pub(super) fn draw<'a>(
     rng: &mut SplitMix64,
     strata: &BTreeMap<&'static str, Vec<&'a Record>>,
     per_tier: &[(&'static str, usize)],
-) -> Vec<&'a Observations> {
+) -> Vec<&'a Record> {
     let mut sample = Vec::new();
     for &(tier, n) in per_tier {
         let Some(records) = strata.get(tier).filter(|records| !records.is_empty()) else {
             continue;
         };
         for _ in 0..n {
-            sample.push(&records[rng.index(records.len())].observed);
+            sample.push(records[rng.index(records.len())]);
         }
     }
     sample
@@ -100,7 +181,8 @@ fn reference_deviation(
     let mut residuals: [Vec<f64>; MEASURE_COUNT] = Default::default();
     for _ in 0..DRAWS {
         let sample = draw(rng, pool, &per_tier);
-        for (index, total) in totals(sample).into_iter().enumerate() {
+        let observed = sample.into_iter().map(|record| &record.observed);
+        for (index, total) in totals(observed).into_iter().enumerate() {
             if let Some(residual) = total.residual(&MEASURES[index]) {
                 residuals[index].push(residual);
             }

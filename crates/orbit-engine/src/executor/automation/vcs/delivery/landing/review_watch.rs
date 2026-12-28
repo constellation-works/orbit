@@ -34,7 +34,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::poll_cadence::{PendingPollCadence, PendingPollObservation};
 use super::run::transport_failure;
 use crate::context::retry_wait::fixed_wait;
 use crate::context::{
@@ -47,6 +46,9 @@ use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
 use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
+use crate::executor::automation::vcs::delivery::poll_cadence::{
+    PendingPollCadence, PendingPollObservation,
+};
 use crate::executor::automation::vcs::delivery::recover_review_ci;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::answer::{
