@@ -46,6 +46,19 @@ run in the Runs list. With no selection at all, the script captures every
 image from the live workspace, which is useful for checking a release but
 not for publishing.
 
+For a published run-detail image, use the built-in sample instead of opening a
+dashboard server. It serves this checkout's dashboard files locally and
+intercepts every API read with made-up answers:
+
+```bash
+node website/scripts/dashboard-shots/capture.mjs \
+  fixture://dashboard website/src/assets/dashboard --fixture-run-detail
+```
+
+This sample follows the dashboard files in the checkout, so it captures the
+current run-detail view without reading a workspace, task, host registry or
+run record.
+
 The capture uses your installed Google Chrome (`channel: "chrome"`). On a
 prepared Linux host, use the shared Playwright and Chromium kit instead:
 
@@ -123,7 +136,7 @@ pixels even when the capture script sanitizes text.
 |---|---|---|---|
 | `dashboard-tasks.png` | 2880 × 1732 | The Tasks view with status filters, task cards, the Tasks dock's Drain, Notices, Residents and Log tabs, and host readings and clock in the rail foot | Quickstart, Use the Dashboard |
 | `dashboard-approve-ship.png` | 1744 × 988 | Task cards with **Approve**, **View run**, and **Ship** actions | First Task |
-| `dashboard-run-detail.png` | 2396 × 1892 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and 21-step timeline | First Task |
+| `dashboard-run-detail.png` | 2396 × 1636 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and step timeline | First Task |
 | `dashboard-drain-card.png` | 720 × 1750 | The Tasks dock's Drain, Notices, Residents and Log tabs, throttle status, and Start a window steppers | Delivery Workflows, Use the Dashboard |
 | `dashboard-automation.png` | 2880 × 2084 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
 | `dashboard-hosts.png` | 2382 × 974 | Fleet tabs and compact Hosts rows, with six unreachable remotes before the local host | Use the Dashboard |
@@ -144,12 +157,12 @@ rather than "Backlog forecast unavailable". The Automation fixture has two
 enabled routines and one paused routine.
 
 The Drain card and Hosts images were regenerated on 2026-11-29 with
-`--fixture-core`. The Approve and Ship and run-detail images were last
-regenerated on 2026-11-07.
+`--fixture-core`. The Approve and Ship image was last regenerated on
+2026-11-07; the run-detail image was regenerated on 2026-12-28 with
+`--fixture-run-detail`.
 
-The run-detail image is a
-synthetic successful `task_pr_pipeline` sample with demo task and host labels;
-its dates and timing are illustrative. For live run-detail captures, the
-script replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
-the rendered pixels for task titles, user names, host names and paths before
-publishing a live capture.
+The run-detail image is a synthetic successful `task_pr_pipeline` sample with
+made-up task and host labels; its dates and timing are illustrative. Live
+run-detail captures replace identifier-shaped task, friction and run labels
+in the capture DOM, but may still contain task titles, user names, host names
+or paths. Inspect the rendered pixels before publishing a live capture.

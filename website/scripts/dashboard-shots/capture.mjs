@@ -1,14 +1,16 @@
 // Capture the dashboard screenshots the docs use from a running dashboard.
 //
-//   node capture.mjs <dashboard-url> <out-dir> [--hosts-only|--fixture-core|--run-detail [run-id]]
+//   node capture.mjs <dashboard-url> <out-dir> [--hosts-only|--fixture-core|--fixture-run-detail|--run-detail [run-id]]
 //
 // <dashboard-url> selects one workspace, e.g.
 // http://localhost:7878/?workspace=ws_orbit. The script only reads: it opens
 // tabs and a run's detail, and never presses an action button.
 // Needs Playwright and a browser; see README.md for the prepared-host kit.
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer } from "node:http";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium } = process.env.PLAYWRIGHT_MODULE
@@ -16,9 +18,9 @@ const { chromium } = process.env.PLAYWRIGHT_MODULE
   : require("playwright");
 
 const [base, outDir, selection, runId] = process.argv.slice(2);
-const SELECTIONS = ["--hosts-only", "--fixture-core", "--run-detail"];
+const SELECTIONS = ["--hosts-only", "--fixture-core", "--fixture-run-detail", "--run-detail"];
 if (!base || !outDir || (selection && !SELECTIONS.includes(selection)) || (runId && selection !== "--run-detail")) {
-  console.error("usage: node capture.mjs <dashboard-url> <out-dir> [--hosts-only|--fixture-core|--run-detail [run-id]]");
+  console.error("usage: node capture.mjs <dashboard-url> <out-dir> [--hosts-only|--fixture-core|--fixture-run-detail|--run-detail [run-id]]");
   process.exit(2);
 }
 await mkdir(outDir, { recursive: true });
@@ -26,6 +28,53 @@ await mkdir(outDir, { recursive: true });
 const WIDTH = 1440;
 const HEIGHT = 900;
 const browser = await chromium.launch(process.env.PLAYWRIGHT_MODULE ? {} : { channel: "chrome" });
+let fixtureServer = null;
+let pageBase = base;
+if (selection === "--fixture-run-detail") {
+  const dashboardRoot = path.resolve(fileURLToPath(new URL("../../../crates/orbit-web/assets/dashboard/", import.meta.url)));
+  const cssFiles = [
+    "base.css", "shell.css", "components.css", "tasks.css", "task-detail.css", "markdown.css", "runs.css",
+    "run-detail.css", "dock.css", "log-tail.css", "audit.css", "health.css", "for-you.css", "forecast.css",
+    "experiments.css", "scoreboard.css", "agents.css", "knowledge.css", "automation.css", "drain.css",
+    "settings.css", "fleet.css", "plugins.css", "notices.css", "touch.css",
+  ];
+  fixtureServer = createServer(async (request, response) => {
+    const requestPath = new URL(request.url || "/", "http://fixture").pathname;
+    const staticPath = requestPath.startsWith("/static/") ? requestPath.slice("/static/".length) : requestPath.replace(/^\/+/, "");
+    const relativePath = decodeURIComponent(staticPath) || "index.html";
+    if (relativePath === "dashboard.css") {
+      const body = (await Promise.all(cssFiles.map((name) => readFile(path.join(dashboardRoot, "css", name), "utf8")))).join("");
+      response.writeHead(200, { "Content-Type": "text/css; charset=utf-8" }).end(body);
+      return;
+    }
+    const file = path.resolve(dashboardRoot, relativePath);
+    if (file !== dashboardRoot && !file.startsWith(`${dashboardRoot}${path.sep}`)) {
+      response.writeHead(403).end();
+      return;
+    }
+    try {
+      const body = await readFile(file);
+      const contentType = {
+        ".css": "text/css; charset=utf-8",
+        ".html": "text/html; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".woff2": "font/woff2",
+      }[path.extname(file)] || "application/octet-stream";
+      response.writeHead(200, { "Content-Type": contentType }).end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    fixtureServer.once("error", reject);
+    fixtureServer.listen(0, "127.0.0.1", resolve);
+  }).catch(async (error) => {
+    await browser.close();
+    throw error;
+  });
+  pageBase = `http://127.0.0.1:${fixtureServer.address().port}/?workspace=ws_demo`;
+}
 const page = await browser.newPage({
   viewport: { width: WIDTH, height: HEIGHT },
   deviceScaleFactor: 2,
@@ -33,22 +82,69 @@ const page = await browser.newPage({
   locale: "en-GB",
   timezoneId: "America/Los_Angeles",
 });
+if (selection === "--fixture-run-detail") {
+  page.on("pageerror", (error) => console.error(`browser error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") console.error(`browser console: ${message.text()}`);
+  });
+  page.on("requestfailed", (request) => console.error(`request failed: ${request.url()} ${request.failure()?.errorText || ""}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400) console.error(`response ${response.status()}: ${response.url()}`);
+  });
+}
 const settle = (ms = 1200) => page.waitForTimeout(ms);
 // The fixture holds admissions on a CPU throttle only for the Drain shot, so
 // the other captures keep their unthrottled host.
 let drainThrottled = false;
 
+const RUN_DETAIL_FIXTURE_ID = "jrun-20261008-0726-c1";
+const RUN_DETAIL_FIXTURE = {
+  workspace_id: "ws_demo",
+  run: {
+    run_id: RUN_DETAIL_FIXTURE_ID,
+    job_id: "task_pr_pipeline",
+    attempt: 1,
+    state: "success",
+    started_at: "2026-10-08T07:03:00-07:00",
+    finished_at: "2026-10-08T07:26:47-07:00",
+    duration_ms: 1_427_000,
+    tasks: [{ id: "DEMO-006", title: "Refresh a sample guide" }],
+    executed_on: { machine_id: "hm_demo_local", machine_name: "local-demo" },
+    child_dispatches: [],
+  },
+  steps: [
+    "worktree", "review_preflight", "resume_candidate", "implement_bundle", "implement_one",
+    "commit", "prepare_branch", "sync_base", "validate", "review_gate_admit", "push",
+    "pr_open", "promote_tasks", "landing_review_gate_admit", "landing_review_gate_settle",
+    "complete_pr", "re_review_gate_admit", "re_review_gate_settle", "finalize", "record_result", "finish",
+  ].map((target_id, step_index) => {
+    const start = Date.parse("2026-10-08T07:03:00-07:00") + step_index * 68_000;
+    const duration_ms = step_index === 4 ? 6 * 60_000 : (step_index % 5 + 1) * 12_000;
+    return {
+      step_index,
+      target_type: "activity",
+      target_id,
+      state: "success",
+      started_at: new Date(start).toISOString(),
+      finished_at: new Date(start + duration_ms).toISOString(),
+      duration_ms,
+      exit_code: 0,
+      agent_executions: [],
+    };
+  }),
+};
+
 // A live dashboard keeps log streams open, so the network never goes idle:
 // load the page, then wait for the element each shot needs.
 async function open(hash, ready) {
-  const url = new URL(base);
+  const url = new URL(pageBase);
   url.hash = hash;
   await page.goto(url.href, { waitUntil: "domcontentloaded" });
   await page.locator(ready).first().waitFor();
   await settle();
 }
 
-if (selection === "--fixture-core") {
+if (selection === "--fixture-core" || selection === "--fixture-run-detail") {
   // Safe, synthetic content for the screenshots published in the docs. All
   // API reads are intercepted so the capture cannot include data from the
   // live workspace or host file of the dashboard server. The page clock is
@@ -96,6 +192,14 @@ if (selection === "--fixture-core") {
     binary_version: null, protocol_fingerprint: null, skew: false, skew_fields: [], workspaces: [],
   }));
   await page.route("**/api/**", async (route) => {
+    if (route.request().headers().accept?.includes("text/event-stream")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: ": synthetic fixture" + String.fromCharCode(10, 10),
+      });
+      return;
+    }
     const { pathname } = new URL(route.request().url());
     let payload = [];
     switch (pathname) {
@@ -249,7 +353,15 @@ if (selection === "--fixture-core") {
         payload = { items: [], total: 0, limit: 100, truncated: false };
         break;
       default:
-        if (pathname.endsWith("/host/resources")) {
+        if (pathname === `/api/runs/${RUN_DETAIL_FIXTURE_ID}`) {
+          payload = RUN_DETAIL_FIXTURE;
+        } else if (pathname === `/api/runs/${RUN_DETAIL_FIXTURE_ID}/events`) {
+          payload = new URL(route.request().url()).searchParams.has("kind")
+            ? []
+            : { events: [], total: 0, offset: 0 };
+        } else if (pathname === `/api/runs/${RUN_DETAIL_FIXTURE_ID}/logs`) {
+          payload = [];
+        } else if (pathname.endsWith("/host/resources")) {
           payload = resources;
         } else if (pathname.endsWith("/workflows/auto/readiness")) {
           payload = {
@@ -404,12 +516,13 @@ async function runDetailShot(id) {
   });
 }
 
-if (selection === "--hosts-only" || selection === "--run-detail") {
+if (selection === "--hosts-only" || selection === "--run-detail" || selection === "--fixture-run-detail") {
   try {
     if (selection === "--hosts-only") await hostsShot();
-    else await runDetailShot(runId);
+    else await runDetailShot(selection === "--fixture-run-detail" ? RUN_DETAIL_FIXTURE_ID : runId);
   } finally {
     await browser.close();
+    if (fixtureServer) await new Promise((resolve, reject) => fixtureServer.close((error) => error ? reject(error) : resolve()));
   }
   process.exit(0);
 }
