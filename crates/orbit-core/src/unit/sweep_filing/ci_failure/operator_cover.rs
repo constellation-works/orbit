@@ -153,10 +153,9 @@ impl<'a> OperatorCovers<'a> {
                     if cluster.compiler_cause.is_none()
                         && !cluster.signature_is_step_fallback
                         && identities.for_task(&task)?.is_some_and(|record| {
-                            record
-                                .archive_signature
-                                .as_ref()
-                                .is_some_and(|signature| signature != &cluster.signature)
+                            record.archive_signature.as_deref().is_some_and(|recorded| {
+                                !cluster.matches_recorded_signature(recorded)
+                            })
                         })
                     {
                         continue;
@@ -218,7 +217,10 @@ impl<'a> OperatorCovers<'a> {
             let cause_known = cluster.compiler_cause.is_some()
                 || (!cluster.signature_is_step_fallback
                     && identities.for_task(owner)?.is_some_and(|record| {
-                        record.archive_signature.as_ref() == Some(&cluster.signature)
+                        record
+                            .archive_signature
+                            .as_deref()
+                            .is_some_and(|recorded| cluster.matches_recorded_signature(recorded))
                     }));
             let covers = owner
                 .relations

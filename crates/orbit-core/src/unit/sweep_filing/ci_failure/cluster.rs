@@ -52,6 +52,9 @@ pub(super) struct FailureCluster {
     pub(super) step: String,
     pub(super) tested_commit: String,
     pub(super) signature: String,
+    /// The same diagnostics as normalized before temp-directory names were
+    /// collapsed, where that differs: what an older task recorded.
+    pub(super) prior_signatures: BTreeSet<String>,
     pub(super) compiler_cause: Option<String>,
     pub(super) legacy_keys: BTreeSet<String>,
     /// True when `signature` is the failing step name because no error line
@@ -72,6 +75,12 @@ pub(super) struct FailureCluster {
 }
 
 impl FailureCluster {
+    /// Whether a signature stored on a task names this cluster's diagnostic.
+    pub(super) fn matches_recorded_signature(&self, recorded: &str) -> bool {
+        self.signatures()
+            .any(|signature| signature == recorded || display(signature) == recorded)
+    }
+
     pub(super) fn find_covering_task<L: DuplicateTaskLookup + ?Sized>(
         &self,
         lookup: &L,
@@ -161,6 +170,11 @@ impl FailureCluster {
         Ok(None)
     }
 
+    /// The current signature, then each older spelling of it.
+    fn signatures(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.signature).chain(&self.prior_signatures)
+    }
+
     fn duplicate_candidate(&self) -> DuplicateCandidate {
         let exact_tag = format!("{CI_FAILURE_KEY_TAG_PREFIX}{}", self.failure_key);
         if let Some(cause) = &self.compiler_cause {
@@ -197,15 +211,19 @@ impl FailureCluster {
                 vec![CoverageAnchor::new("exact_failure_key", &exact_tag)],
             )]
         } else {
-            vec![CoverageFingerprint::new(
-                "ci_failure_root_cause",
-                vec![
-                    CoverageAnchor::new("workflow", format!("workflow {}", self.workflow)),
-                    CoverageAnchor::new("job", format!("failing job {}", self.job)),
-                    CoverageAnchor::new("step", format!("failing step {}", self.step)),
-                    CoverageAnchor::new("normalized_error_signature", &self.signature),
-                ],
-            )]
+            self.signatures()
+                .map(|signature| {
+                    CoverageFingerprint::new(
+                        "ci_failure_root_cause",
+                        vec![
+                            CoverageAnchor::new("workflow", format!("workflow {}", self.workflow)),
+                            CoverageAnchor::new("job", format!("failing job {}", self.job)),
+                            CoverageAnchor::new("step", format!("failing step {}", self.step)),
+                            CoverageAnchor::new("normalized_error_signature", signature),
+                        ],
+                    )
+                })
+                .collect()
         };
         if !self.signature_is_step_fallback
             && let Some(command) = specific_command_from_log(&self.log_excerpt)
@@ -247,10 +265,12 @@ impl FailureCluster {
     ) -> Vec<CoverageFingerprint> {
         let mut fingerprints = Vec::new();
         let mut seen = BTreeSet::new();
-        let (cause_field, cause) = if let Some(cause) = &self.compiler_cause {
-            ("compiler_cause", digest(&[cause]))
+        let causes: Vec<(&str, String)> = if let Some(cause) = &self.compiler_cause {
+            vec![("compiler_cause", digest(&[cause]))]
         } else {
-            ("normalized_error_signature", self.signature.clone())
+            self.signatures()
+                .map(|signature| ("normalized_error_signature", signature.clone()))
+                .collect()
         };
         for run in &self.runs {
             let row = &run.row;
@@ -262,14 +282,16 @@ impl FailureCluster {
                 && !job_id.is_empty()
                 && seen.insert(("run_id", format!("{run_id}:{job_id}")))
             {
-                fingerprints.push(CoverageFingerprint::new(
-                    "ci_failure_run_id",
-                    vec![
-                        CoverageAnchor::new("run_id", run_id),
-                        CoverageAnchor::new("job_id", job_id),
-                        CoverageAnchor::new(cause_field, cause.clone()),
-                    ],
-                ));
+                fingerprints.extend(causes.iter().map(|(field, cause)| {
+                    CoverageFingerprint::new(
+                        "ci_failure_run_id",
+                        vec![
+                            CoverageAnchor::new("run_id", &run_id),
+                            CoverageAnchor::new("job_id", &job_id),
+                            CoverageAnchor::new(field, cause),
+                        ],
+                    )
+                }));
             }
             // A bare SHA identifies a commit, not a failure: any open task
             // that quotes the current branch head (a code-scanning sweep, a
@@ -283,15 +305,20 @@ impl FailureCluster {
                 &tested_commit(row),
             ] {
                 if !sha.is_empty() && seen.insert(("head_sha", sha.to_owned())) {
-                    fingerprints.push(CoverageFingerprint::new(
-                        "ci_failure_head_sha",
-                        vec![
-                            CoverageAnchor::new("head_sha", sha),
-                            CoverageAnchor::new("workflow", format!("workflow {}", self.workflow)),
-                            CoverageAnchor::new("job", format!("failing job {}", self.job)),
-                            CoverageAnchor::new(cause_field, cause.clone()),
-                        ],
-                    ));
+                    fingerprints.extend(causes.iter().map(|(field, cause)| {
+                        CoverageFingerprint::new(
+                            "ci_failure_head_sha",
+                            vec![
+                                CoverageAnchor::new("head_sha", sha),
+                                CoverageAnchor::new(
+                                    "workflow",
+                                    format!("workflow {}", self.workflow),
+                                ),
+                                CoverageAnchor::new("job", format!("failing job {}", self.job)),
+                                CoverageAnchor::new(field, cause),
+                            ],
+                        )
+                    }));
                 }
             }
             if include_test_names {
