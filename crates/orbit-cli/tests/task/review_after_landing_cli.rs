@@ -667,7 +667,7 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
         &fixture,
         &[
             "auto-task",
-            "delete",
+            "remove",
             CONSUMER,
             "--reason",
             "Disposable opt-out",

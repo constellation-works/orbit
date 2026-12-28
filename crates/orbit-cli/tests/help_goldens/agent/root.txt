@@ -1,6 +1,6 @@
 Score agents by model and recorded effort
 
-Usage: orbit agents [OPTIONS] <COMMAND>
+Usage: orbit agent [OPTIONS] <COMMAND>
 
 Commands:
   scorecard    Show one role's scorecard rows by model and recorded effort

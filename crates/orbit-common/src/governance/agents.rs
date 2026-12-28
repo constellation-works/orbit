@@ -1,4 +1,4 @@
-//! The read-only agent scorecard operations behind `orbit agents` and the
+//! The read-only agent scorecard operations behind `orbit agent` and the
 //! `orbit.agents.*` tools: one role's ranking by crew and model, one row's
 //! terms with the tasks behind each count, and the required-check failures
 //! recorded by cause that the model ranking reads.
@@ -12,7 +12,7 @@ use crate::governance::operation::{
 
 /// The agents noun's shared declaration.
 pub const AGENTS: NounSpec<AgentsVerb> = NounSpec {
-    cli_name: "agents",
+    cli_name: "agent",
     tool_prefix: "orbit.agents",
     tool_only_registration: ToolOnlyRegistration::Inactive,
     cli_about: "Score agents by model and recorded effort",
@@ -133,7 +133,7 @@ const SCORECARD: OperationSpec<AgentsVerb> = OperationSpec {
             "Details: the installed orbit skill reference `cli-command-details.md`."
         )),
         after_help: Some(
-            "Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
+            "Follow a row with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.",
         ),
         flag_order: &[],
         constraints: &[],

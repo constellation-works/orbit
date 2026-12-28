@@ -1128,7 +1128,7 @@ fn agents_show_missing_row_names_scorecard_and_window_recovery() {
         ],
     );
     // The MCP refusal excludes other surfaces and configuration diagnoses.
-    let excluded = "unconfigured|not configured|unknown crew|--window|orbit agents|orbit.agents.";
+    let excluded = "unconfigured|not configured|unknown crew|--window|orbit agent |orbit.agents.";
     let mut excluded: Vec<&str> = excluded.split('|').collect();
     excluded.push("dashboard");
     assert_message_lacks(&refused, &excluded);

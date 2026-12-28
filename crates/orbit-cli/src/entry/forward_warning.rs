@@ -1,4 +1,4 @@
-//! The retired-workspace-name warning of one invocation.
+//! The renamed-workspace and renamed-command warnings of one invocation.
 
 use crate::output::common::sink::OutputMode;
 

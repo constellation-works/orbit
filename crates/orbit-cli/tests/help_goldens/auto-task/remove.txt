@@ -1,0 +1,18 @@
+Remove a definition with its scheduler cursor and delivery consumer state; a removed shipped default stays out of later reseeds
+
+Usage: orbit auto-task remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Definition name
+
+Options:
+      --reason <REASON>  Why the definition is removed, kept in the audit record
+      --force            Remove even with a minted task open or an action executing; open tasks stay
+  -h, --help             Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

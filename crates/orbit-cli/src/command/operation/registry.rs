@@ -435,11 +435,11 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Codebase))
             }
             // The agent scorecards are registry-driven like codebase.
-            Commands::Agents(command) => {
+            Commands::Agent(command) => {
                 use crate::command::agents::AgentsSubcommand;
                 match &command.command {
                     AgentsSubcommand::Operation(invocation) => {
-                        registry_operation(invocation, core_dispatch!(Agents))
+                        registry_operation(invocation, core_dispatch!(Agent))
                     }
                 }
             }
@@ -510,7 +510,12 @@ impl Commands {
                 })
             }
             Commands::AutoTask(command) => {
-                registry_operation(&command.command, core_dispatch!(AutoTask))
+                let mut operation =
+                    registry_operation(command.command.invocation(), core_dispatch!(AutoTask));
+                if let Some(meta) = &mut operation.audit_meta {
+                    meta.subcommand = Some(command.command.audit_subcommand());
+                }
+                operation
             }
             // Condition explain is registry-driven like crew.
             Commands::Automation(command) => {

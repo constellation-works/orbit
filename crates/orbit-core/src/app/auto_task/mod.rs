@@ -320,7 +320,17 @@ impl App for AutoTaskApp {
         match command {
             // The generic tool entry decides the tool row.
             Command::Operation(verb, input) => {
-                Operation::of(*verb, &input.fields).without_tool_row()
+                let operation = Operation::of(*verb, &input.fields).without_tool_row();
+                match verb {
+                    AutoTaskVerb::Toggle => {
+                        operation.subcommand(match input.fields["state"].as_str() {
+                            Some("on") => "enable",
+                            Some("off") => "disable",
+                            _ => "toggle",
+                        })
+                    }
+                    _ => operation,
+                }
             }
             Command::AcknowledgedMint {
                 name,

@@ -221,7 +221,7 @@ const ROOT_OBSERVE: &[GroupedRow] = &[
 ];
 
 const ROOT_ANALYTICS: &[GroupedRow] = &[
-    ("agents", "Score agents by model and recorded effort"),
+    ("agent", "Score agents by model and recorded effort"),
     (
         "codebase",
         "Rank the repository paths that are risky for agents to change",
@@ -320,7 +320,7 @@ const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
         &[
             (
                 "Definitions",
-                &["add", "update", "toggle", "delete", "restore"],
+                &["add", "update", "enable", "disable", "remove", "restore"],
             ),
             ("Inspect", &["list", "show"]),
             ("Operate", &["mint", "recover", "reset"]),

@@ -798,8 +798,8 @@ fn replica_auto_task_definition_mutations_refuse_without_changing_local_state() 
             "Must stay unchanged",
             "--json",
         ],
-        vec!["auto-task", "toggle", "qa-sweep", "on", "--json"],
-        vec!["auto-task", "delete", "doc-duties", "--json"],
+        vec!["auto-task", "enable", "qa-sweep", "--json"],
+        vec!["auto-task", "remove", "doc-duties", "--json"],
         vec!["auto-task", "restore", "friction-curation", "--json"],
         vec!["auto-task", "mint", "qa-sweep", "--json"],
         // Enabled above, yet owner-pinned: a replica never mints it.

@@ -283,7 +283,7 @@ fn bundled_auto_task_settings_stay_outside_the_body_and_survive_a_body_refresh()
     let dir = path.parent().unwrap().to_path_buf();
     let bundled = fs::read(&path).unwrap();
 
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
     fixture.json(&[
         "auto-task",
         "update",
@@ -956,7 +956,7 @@ fn stale_run_failure_contract_holds_job_step_and_automation_mints() {
     assert_eq!(tasks_for(&fixture, "unrelated-scan").len(), 2);
 
     set_deliveries(&fixture, "unrelated-scan", UNRELATED_TRIGGER);
-    fixture.json(&["auto-task", "toggle", "unrelated-scan", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "unrelated-scan", "--json"]);
     git(&fixture, &["checkout", "-b", "unrelated-delivery"]);
     commit_file(&fixture, "unrelated-baseline.txt", "baseline\n");
     crate::auto_task_lifecycle_cli::publish_origin_if_configured(&fixture);
@@ -1635,7 +1635,7 @@ fn security_review_previous_body_upgrades_and_local_overrides_stay_preserved() {
 
     // 1. Managed previous copy + settings-table overrides refreshes and keeps
     //    every operator setting on the upgraded body and next minted task.
-    fixture.json(&["auto-task", "toggle", "security-review", "on", "--json"]);
+    fixture.json(&["auto-task", "enable", "security-review", "--json"]);
     fixture.json(&[
         "auto-task",
         "update",

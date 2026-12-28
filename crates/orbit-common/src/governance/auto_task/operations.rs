@@ -53,10 +53,7 @@ pub const DEDUPE_VALUES: &[EnumValue] = &[
     ),
 ];
 
-const TOGGLE_STATE_VALUES: &[EnumValue] = &[
-    EnumValue::helped("on", "Enable the definition"),
-    EnumValue::helped("off", "Disable the definition (preserved, not deleted)"),
-];
+const TOGGLE_STATE_VALUES: &[EnumValue] = &[EnumValue::plain("on"), EnumValue::plain("off")];
 
 const DELIVERIES_LANDED_HELP: &str = "Delivery trigger as JSON, e.g. branch and threshold";
 
@@ -589,28 +586,25 @@ const UPDATE: AutoTaskOperation = AutoTaskOperation {
 
 const TOGGLE: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::Toggle,
-    cli_path: &["toggle"],
+    // `orbit auto-task enable` and `disable` fill in `state` in `orbit-cli`.
+    cli_path: &[],
     tool_name: "orbit.auto_task.toggle",
     tool_description: "Enable or disable an auto-task definition (the kill-switch; not a delete).",
-    cli_about: "Enable or disable a definition (the kill-switch; not a delete)",
+    cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[&[
         NAME_PARAM,
-        required(both(
+        required(mcp_only(
             "state",
             ParamType::Enum(TOGGLE_STATE_VALUES),
             "`on` enables the definition; `off` disables it (preserved, not deleted). Required.",
-            CliArgKind::Positional,
-            "New state of the definition",
             Redaction::None,
         )),
-        both(
+        mcp_only(
             "dry_run",
             ParamType::Switch,
             "With `on` for a condition definition: list the subjects enabling would baseline or fire, and whether `max_matches` refuses it, without enabling anything.",
-            CliArgKind::flag("dry-run"),
-            "With `on` for a condition definition: preview the effect without enabling it",
             Redaction::None,
         ),
     ]],
@@ -625,13 +619,13 @@ const TOGGLE: AutoTaskOperation = AutoTaskOperation {
 
 const DELETE: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::Delete,
-    cli_path: &["delete"],
+    cli_path: &["remove"],
     tool_name: "orbit.auto_task.delete",
     tool_description: "Delete an auto-task definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds. Refused while a minted task is open unless `force` is true.",
-    cli_about: "Delete a definition with its scheduler cursor and delivery consumer state",
+    cli_about: "Remove a definition with its scheduler cursor and delivery consumer state",
     cli_help: CliHelp {
         long_about: Some(
-            "Delete a definition with its scheduler cursor and delivery consumer state; a deleted shipped default stays out of later reseeds",
+            "Remove a definition with its scheduler cursor and delivery consumer state; a removed shipped default stays out of later reseeds",
         ),
         ..CliHelp::NONE
     },
@@ -643,7 +637,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
             ParamType::String,
             "Why the definition is deleted, kept in the audit record.",
             CliArgKind::flag("reason"),
-            "Why the definition is deleted, kept in the audit record",
+            "Why the definition is removed, kept in the audit record",
             Redaction::None,
         ),
         both(
@@ -651,7 +645,7 @@ const DELETE: AutoTaskOperation = AutoTaskOperation {
             ParamType::Switch,
             "Delete even while a minted task is open or a delivery action is executing. The open tasks stay as they are.",
             CliArgKind::flag("force"),
-            "Delete even with a minted task open or an action executing; open tasks stay",
+            "Remove even with a minted task open or an action executing; open tasks stay",
             Redaction::None,
         ),
     ]],
@@ -669,7 +663,7 @@ const RESTORE: AutoTaskOperation = AutoTaskOperation {
     cli_path: &["restore"],
     tool_name: "orbit.auto_task.restore",
     tool_description: "Reinstate a deleted shipped auto-task default with its shipped content, disabled as shipped.",
-    cli_about: "Reinstate a deleted shipped default with its shipped content",
+    cli_about: "Reinstate a removed shipped default with its shipped content",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[&[required(both(

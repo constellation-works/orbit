@@ -33,7 +33,7 @@ Observe:
   ps           List the live Orbit processes
 
 Analytics:
-  agents       Score agents by model and recorded effort
+  agent        Score agents by model and recorded effort
   codebase     Rank the repository paths that are risky for agents to change
 
 Scheduler:

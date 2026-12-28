@@ -1047,7 +1047,7 @@ fn record_landing(root: &Path, id: &str, commit: &str) {
     append_row(path, &row);
 }
 
-/// `orbit agents scorecard --role pilots` grades a task-pilot crew's
+/// `orbit agent scorecard --role pilots` grades a task-pilot crew's
 /// selectors against the landed diff, in its JSON and in its text table, and
 /// `orbit codebase analytics` no longer carries a task-pilot ranking.
 #[test]
@@ -1200,7 +1200,7 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
     assert!(codebase.get("task_pilot").is_none(), "{codebase}");
 
     let selection = [
-        "agents",
+        "agent",
         "scorecard",
         "--role",
         "pilots",

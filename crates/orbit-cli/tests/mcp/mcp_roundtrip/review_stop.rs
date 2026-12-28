@@ -69,7 +69,7 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
     );
 
     for name in SHIPPED_REVIEWS {
-        ok_as(&workspace, AGENT, &["auto-task", "toggle", name, "on"]);
+        ok_as(&workspace, AGENT, &["auto-task", "enable", name]);
         let before = shown(&workspace, name);
         assert_eq!(before["enabled"], true, "{before}");
         let off = format!("orbit auto-task disable {name}");
@@ -83,9 +83,23 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
             "workspace": workspace.work,
         });
         for env in [AGENT, NOBODY] {
-            let toggled = run_as(&workspace, env, &["auto-task", "toggle", name, "off"]);
-            assert!(!toggled.status.success(), "{name} {env:?}");
-            assert_refused("toggle", &stderr(&toggled), &off);
+            for switch_off in [
+                &["auto-task", "disable", name][..],
+                &["auto-task", "toggle", name, "off"],
+            ] {
+                let output = run_as(&workspace, env, switch_off);
+                assert!(!output.status.success(), "{switch_off:?} {env:?}");
+                assert_refused(switch_off[1], &stderr(&output), &off);
+            }
+            for verb in ["remove", "delete"] {
+                let output = run_as(&workspace, env, &["auto-task", verb, name]);
+                assert!(!output.status.success(), "{verb} {name} {env:?}");
+                assert!(
+                    stderr(&output).contains("orbit.auto_task.delete"),
+                    "{verb} {name} {env:?}: {}",
+                    stderr(&output)
+                );
+            }
             for input in [&disable, &mixed] {
                 let updated = run_as(
                     &workspace,
@@ -170,7 +184,7 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
         90
     );
     for name in ["house-code-review", "path-risk-review", "qa-sweep"] {
-        ok_as(&workspace, AGENT, &["auto-task", "toggle", name, "on"]);
+        ok_as(&workspace, AGENT, &["auto-task", "enable", name]);
         agent.call_tool_ok(
             "orbit_auto_task",
             json!({"action": "update", "name": name, "enabled": false}),
@@ -190,7 +204,7 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
     ok_as(
         &workspace,
         OPERATOR,
-        &["auto-task", "toggle", "code-review", "off"],
+        &["auto-task", "disable", "code-review"],
     );
     operator.call_tool_ok(
         "orbit_auto_task",
@@ -203,7 +217,12 @@ fn only_an_operator_switches_off_a_shipped_review_or_waives_a_batch() {
             "expected_enabled": true, "workspace": workspace.work,
         }),
     );
-    for name in ["code-review", "full-code-review", "security-review"] {
+    ok_as(
+        &workspace,
+        OPERATOR,
+        &["auto-task", "toggle", "delivery-code-review", "off"],
+    );
+    for name in SHIPPED_REVIEWS {
         assert_eq!(shown(&workspace, name)["enabled"], false, "{name}");
     }
     let unmatched = run_as(
