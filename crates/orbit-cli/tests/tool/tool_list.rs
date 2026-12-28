@@ -1362,6 +1362,188 @@ fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping()
     );
 }
 
+#[test]
+fn tool_run_treats_null_projection_keys_as_absent_and_leaves_malformed_guarded_fields_to_the_tool()
+{
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    git_repo::init(&work);
+    orbit_at_home(&work, &home)
+        .args(["workspace", "init", "--name", "null-projection-keys"])
+        .assert()
+        .success();
+
+    let run_json = |args: &[&str]| -> Value {
+        let stdout = orbit_at_home(&work, &home)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        serde_json::from_slice(&stdout).unwrap()
+    };
+
+    let parent_id = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Null projection parent",
+            "description": "Relation target for the null projection check",
+            "complexity": "low",
+            "acceptance_criteria": ["Exist as a relation target"],
+            "model": "codex",
+        })
+        .to_string(),
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A JSON null `field` is an absent key for every task write, as the MCP path already treats it.
+    let created = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.add",
+        "--input",
+        &json!({
+            "title": "Null projection keys",
+            "description": "JSON null projection keys are absent",
+            "complexity": "low",
+            "acceptance_criteria": ["Accept null projection keys"],
+            "model": "codex",
+            "relations": [{"type": "spawned_from", "target": parent_id}],
+            "field": null,
+        })
+        .to_string(),
+        "--fields",
+        "id",
+    ]);
+    let task_id = created["id"].as_str().unwrap().to_string();
+
+    run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Accept null field", "field": null}).to_string(),
+    ]);
+    let with_comments = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Accept null field", "field": null}).to_string(),
+        "--fields",
+        "comments",
+    ]);
+    assert!(with_comments.get("comments").is_some(), "{with_comments}");
+
+    // A JSON null `fields` is absent too, so the bare `field` answer keeps its wrapping.
+    let readiness = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep readiness", "fields": null, "field": "readiness"})
+            .to_string(),
+        "--fields",
+        "readiness",
+    ]);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+    assert_eq!(
+        readiness["readiness"]["ready"], expected["readiness"]["ready"],
+        "{readiness}"
+    );
+    assert_eq!(
+        readiness["readiness"]["gaps"], expected["readiness"]["gaps"],
+        "{readiness}"
+    );
+
+    let relations = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.update",
+        "--input",
+        &json!({"id": task_id, "plan": "Keep relations", "fields": null, "field": "relations"})
+            .to_string(),
+        "--fields",
+        "relations",
+    ]);
+    let expected = run_json(&["task", "show", &task_id, "--json"]);
+    assert_eq!(relations["relations"], expected["relations"], "{relations}");
+    assert_eq!(
+        run_json(&[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &json!({"id": task_id, "fields": null, "field": "relations"}).to_string(),
+            "--fields",
+            "relations",
+        ]),
+        json!({"relations": expected["relations"]}),
+    );
+
+    // A null or malformed `field` on a guarded create reaches the tool, which
+    // names it as an unknown field in guarded mode.
+    for (index, field) in [json!(null), json!(123), json!("")].into_iter().enumerate() {
+        orbit_at_home(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.task.add",
+                "--input",
+                &json!({
+                    "workspace": work.to_str().unwrap(),
+                    "request_id": format!("null-projection-{index}"),
+                    "title": "Guarded malformed field",
+                    "description": "Guarded writes refuse an unknown field",
+                    "acceptance_criteria": ["Refuse the field"],
+                    "model": "codex",
+                    "field": field,
+                })
+                .to_string(),
+            ])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("unknown field 'field'"));
+    }
+    let snapshot = run_json(&[
+        "tool",
+        "run",
+        "orbit.task.show",
+        "--input",
+        &json!({"workspace": work.to_str().unwrap(), "id": task_id, "snapshot": true}).to_string(),
+    ]);
+    let revision = snapshot["revision"].clone();
+    for (index, field) in [json!(null), json!(123), json!("")].into_iter().enumerate() {
+        orbit_at_home(&work, &home)
+            .args([
+                "tool",
+                "run",
+                "orbit.task.update",
+                "--input",
+                &json!({
+                    "workspace": work.to_str().unwrap(),
+                    "request_id": format!("null-projection-edit-{index}"),
+                    "id": task_id,
+                    "expected_revision": revision,
+                    "title": "Guarded edit refuses the malformed field",
+                    "field": field,
+                })
+                .to_string(),
+            ])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("unknown field 'field'"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn tool_doctor_emits_nonzero_issue_notice_through_output_sink() {
