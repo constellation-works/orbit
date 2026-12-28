@@ -211,7 +211,15 @@ pub(super) fn report_error(
             if did_you_mean.is_empty() {
                 eprintln!("Inspect [crews.*] in your global and workspace config.toml files.");
             } else {
-                eprintln!("Defined crews: {}", did_you_mean.join(", "));
+                // Quote each name: a crew name may itself contain a comma
+                // (`[crews."alpha, beta"]`), which a bare comma join would
+                // split into two apparent crews.
+                let defined = did_you_mean
+                    .iter()
+                    .map(|candidate| format!("{candidate:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                eprintln!("Defined crews: {defined}");
             }
         }
         orbit_common::OrbitError::InvalidInput(message)

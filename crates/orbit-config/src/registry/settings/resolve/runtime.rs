@@ -180,9 +180,16 @@ pub(in crate::registry::settings) fn resolve_default_crew(
     if crews.is_empty() || !require_selection {
         return Ok(None);
     }
+    // Quote each name: a crew name may itself contain a comma
+    // (`[crews."alpha, beta"]`), which a bare comma join would split into
+    // two apparent crews.
+    let choices = crews
+        .keys()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     Err(OrbitError::InvalidInput(format!(
-        "[workflow].default_crew must be set when defining [crews.*]; choose one of: {}",
-        crews.keys().cloned().collect::<Vec<_>>().join(", ")
+        "[workflow].default_crew must be set when defining [crews.*]; choose one of: {choices}"
     )))
 }
 
