@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -126,10 +127,16 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     (work / name).mkdir()
                 (work / "fixture.json").write_text(json.dumps({"counts": {}}))
                 record = work / "pids.json"
+                release = work / "release"
                 backend = work / "idle-backend"
+                # The backend publishes its PID record by renaming a finished
+                # temporary file into place, then waits for the release file
+                # before its mode action. A reader therefore never sees a
+                # partial record, and the soak cannot stop the backend before
+                # its record and SIGTERM handler are in place.
                 backend.write_text(
                     f"#!{sys.executable}\n"
-                    "import json, os, signal\n"
+                    "import json, os, signal, time\n"
                     "from pathlib import Path\n"
                     "child = os.fork()\n"
                     "if child == 0:\n"
@@ -142,7 +149,15 @@ class WebMemorySoakCliTests(unittest.TestCase):
                     "signal.signal(signal.SIGTERM, stop)\n"
                     "def start_time(pid):\n"
                     "    return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19])\n"
-                    f"Path({str(record)!r}).write_text(json.dumps({{'pids': [os.getpid(), child], 'start_times': [start_time(os.getpid()), start_time(child)]}}))\n"
+                    f"record_path = Path({str(record)!r})\n"
+                    f"release_path = Path({str(release)!r})\n"
+                    "payload = json.dumps({'pids': [os.getpid(), child], 'start_times': [start_time(os.getpid()), start_time(child)]})\n"
+                    "tmp_path = record_path.with_name(record_path.name + '.tmp')\n"
+                    "tmp_path.write_text(payload)\n"
+                    "os.replace(tmp_path, record_path)\n"
+                    "wait_deadline = time.monotonic() + 30\n"
+                    "while not release_path.exists() and time.monotonic() < wait_deadline:\n"
+                    "    time.sleep(0.01)\n"
                     + ("os.write(1, b'http://127.0.0.1:')\n" if mode == "partial" else "")
                     + ("os.write(1, b'not an announcement\\n')\n" if mode == "invalid" else "")
                     + ("stop()\n" if mode == "exited" else "signal.pause()\n")
@@ -150,13 +165,22 @@ class WebMemorySoakCliTests(unittest.TestCase):
                 backend.chmod(0o755)
                 process = subprocess.Popen(
                     [sys.executable, "-B", str(SOAK), "--bin", str(backend),
-                     "--work-dir", str(work), "--startup-timeout", "0.3"],
+                     "--work-dir", str(work), "--startup-timeout", "10"],
                     cwd=work, env={**os.environ, "HOME": str(work / "home")},
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                     start_new_session=True,
                 )
                 try:
-                    stdout, stderr = process.communicate(timeout=10)
+                    # Release the backend only once its complete record is in
+                    # place (exists() implies complete after the rename), so
+                    # a loaded host's startup speed no longer decides whether
+                    # the backend is stopped before or while it publishes.
+                    deadline = time.monotonic() + 30
+                    while not record.exists() and process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if record.exists():
+                        release.write_text("")
+                    stdout, stderr = process.communicate(timeout=30)
                     self.assertTrue(record.exists(), stdout + stderr)
                     pids = json.loads(record.read_text())["pids"]
                     self.assertEqual(process.returncode, 1, stdout + stderr)
