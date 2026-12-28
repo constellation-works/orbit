@@ -836,6 +836,10 @@ if [ -f "$forge/gates" ]; then
 fi
 case "$1 ${2:-}" in
     "pr list")
+        if [ -f "$forge/pr-list-failure" ]; then
+            cat "$forge/pr-list-failure" >&2
+            exit 1
+        fi
         # An unfiltered listing (the one that asks for `body`) can be planted
         # so a delivery's earlier pull requests are visible. Head lookups stay
         # on the single pull request this substitute creates.

@@ -139,6 +139,14 @@ impl GuardedModes for TaskVerb {
                 return Some(Err(mode_field_error(error, "view: bounded")));
             }
         }
+        if self == TaskVerb::List
+            && input.get("search").is_some()
+            && input.get("view").and_then(Value::as_str) != Some("bounded")
+        {
+            return Some(Err(OrbitError::InvalidInput(
+                "`search` requires `view: bounded` and an explicit `workspace`".into(),
+            )));
+        }
         match self {
             TaskVerb::ArtifactPut => super::artifact_put::preempt(ctx, input),
             TaskVerb::Add => {

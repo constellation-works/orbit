@@ -1,3 +1,39 @@
+#[cfg(any(test, feature = "test-support"))]
+mod observed_timeout {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static RECORDED: RefCell<Option<Vec<Option<u64>>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record(timeout_ms: Option<u64>) {
+        RECORDED.with(|slot| {
+            if let Some(recorded) = slot.borrow_mut().as_mut() {
+                recorded.push(timeout_ms);
+            }
+        });
+    }
+
+    pub(super) fn with<T>(body: impl FnOnce() -> T) -> (T, Vec<Option<u64>>) {
+        struct Reset(Option<Vec<Option<u64>>>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RECORDED.with(|slot| {
+                    *slot.borrow_mut() = self.0.take();
+                });
+            }
+        }
+        let previous = RECORDED.with(|slot| slot.borrow_mut().replace(Vec::new()));
+        let reset = Reset(previous);
+        let value = body();
+        let recorded = RECORDED
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_default();
+        drop(reset);
+        (value, recorded)
+    }
+}
+
 use orbit_common::{
     GithubCoreQuotaHold, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass,
     ProviderReadThrottle,
@@ -375,6 +411,19 @@ pub fn run_bound_retry_by_deadline(
     Ok(result)
 }
 
+/// Record the `timeout_ms` passed to each `run_process` call made by
+/// `run_bound` on this thread during `body`, in call order. Test fixtures only.
+///
+/// Scopes do not aggregate: a nested scope replaces the active recording,
+/// so a call made while an inner scope is active is recorded only by
+/// that inner scope. The outer scope resumes with the calls it recorded
+/// before the inner scope began, and calls it makes after the inner
+/// scope returns record in the outer scope again.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn with_observed_process_timeouts<T>(body: impl FnOnce() -> T) -> (T, Vec<Option<u64>>) {
+    observed_timeout::with(body)
+}
+
 fn run_bound(
     env: &orbit_common::Env,
     caller: GithubCaller,
@@ -393,6 +442,8 @@ fn run_bound(
         return Ok(timed_out_before_start(elapsed_millis(started)));
     };
     admitted.map_err(|decided| decided.deliver(request))?;
+    #[cfg(any(test, feature = "test-support"))]
+    observed_timeout::record(bounded_request.timeout_ms);
     let result = run_process(env, &bounded_request, &NoSandbox)?;
     if !result.success {
         observe_gh_failure_by_deadline(env, &bounded_request, &result.stderr, deadline);
@@ -468,7 +519,6 @@ fn refusal_error(
         .collect::<Vec<_>>()
         .join(" ");
     let operation = format!("gh {operation}");
-    let now = now_epoch_seconds();
     OrbitError::PrivateVcs(Box::new(PrivateVcsFailure {
         message: format!(
             "{operation} refused locally without calling GitHub: {why}. Reads of `{}` may \
@@ -482,14 +532,20 @@ fn refusal_error(
             && refusal.reason == QuotaRefusalReason::Exhausted
             && refusal.resource == RESOURCE_GRAPHQL
             && request.args.first().is_some_and(|arg| arg == "pr")
-            && request.args.get(1).is_some_and(|arg| arg == "list")
         {
-            PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+            match request.args.get(1).map(String::as_str) {
+                Some("list") => PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused,
+                Some("view") => PrivateVcsFailureClass::LocalGraphqlPrViewQuotaRefused,
+                _ => PrivateVcsFailureClass::Other,
+            }
         } else {
             PrivateVcsFailureClass::Other
         },
         read_throttle: Some(ProviderReadThrottle {
-            retry_after_seconds: Some(refusal.resume_epoch_seconds.saturating_sub(now)),
+            // The local guard knows the exact reset instant; deriving a relative
+            // `Retry-After` from truncated seconds drifts forward whenever a
+            // caller evaluates `now_ms + retry_after_seconds * 1000` later.
+            retry_after_seconds: None,
             reset_epoch_seconds: Some(refusal.resume_epoch_seconds),
             resource: Some(refusal.resource.clone()),
             principal: None,

@@ -133,6 +133,7 @@ use completion::prerequisite::{
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
 use completion::quota::{
+    declined_quota_record_holds_the_run_without_a_record,
     drain_recovery_stops_when_the_head_or_base_changes,
     drain_resumes_an_unsent_merge_after_its_reset_and_lands,
     resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
@@ -166,7 +167,7 @@ use failed_successors::{
     failed_pre_adoption_chain_rebinds_the_original_publication,
     failed_successor_chain_keeps_every_neighboring_refusal,
 };
-use fixture::{Fixture, git};
+use fixture::{Fixture, git, with_steady_source_clock};
 use generations::cancelled_published_repair_accepts_fresh_generation;
 use published_owner::{
     auto_fix_advanced_publication_is_adopted_at_its_recorded_head,
@@ -1224,6 +1225,7 @@ crate::scenario_table!(
     resident_completion_quota_scenarios,
     resident_resumes_expired_core_hold_once,
     resident_quota_recovery_respects_operator_decisions,
+    declined_quota_record_holds_the_run_without_a_record,
 );
 
 crate::scenario_table!(

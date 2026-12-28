@@ -13,6 +13,21 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     assert!(id.starts_with("TST-"), "public task ID: {created}");
     assert_eq!(created["workspace"], selector);
     assert_eq!(created["snapshot"]["task"]["status"], "proposed");
+    let other = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "workspace": selector,
+            "model": "codex",
+            "request_id": "desktop-other-task",
+            "title": "Maple other",
+            "description": "Search control row",
+            "acceptance_criteria": ["It remains outside the matching search"]
+        }),
+    );
+    let other_id = other["snapshot"]["task"]["id"]
+        .as_str()
+        .expect("other task ID");
+    assert_ne!(other_id, id);
     drop(client);
     let mut client = workspace.serve_with_args(&["--toolset", "runs"]);
     let replay = client.call_tool_ok("orbit_task_add", create.clone());
@@ -228,6 +243,29 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     let list = client.call_tool_ok("orbit_task_list", json!({"workspace":selector,"view":"bounded","search":"Desktop","status":"proposed","limit":1}));
     assert_eq!(list["total"], 1);
     assert_eq!(list["items"][0]["id"], id);
+
+    let key_search = client.call_tool_ok(
+        "orbit_task_list",
+        json!({"workspace":selector,"view":"bounded","search":id,"status":"proposed","limit":10}),
+    );
+    assert_eq!(key_search["total"], 1, "{key_search}");
+    assert_eq!(key_search["items"][0]["id"], id, "{key_search}");
+
+    let ordinary_search = client.call_tool_err(
+        "orbit_task_list",
+        json!({"workspace":selector,"search":"Desktop"}),
+    );
+    assert_eq!(
+        ordinary_search["code"], "invalid_input",
+        "{ordinary_search}"
+    );
+    let ordinary_message = ordinary_search["message"].as_str().unwrap_or_default();
+    assert!(
+        ordinary_message.contains("search")
+            && ordinary_message.contains("view: bounded")
+            && ordinary_message.contains("workspace"),
+        "ordinary search refusal must direct callers to the bounded view and workspace: {ordinary_search}"
+    );
 
     let default_list = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
     assert!(

@@ -24,16 +24,17 @@ use orbit_engine::{
     execute_job_with_resume,
 };
 use orbit_store::Store;
+use orbit_types::task::TaskHistoryEntry;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::workflow::activity_job::{
     ActivityV2, ActivityV2Spec, AgentLoopSpec, DeterministicSpec, JobV2, JobV2StepBody, Provider,
     V2AuditEvent, V2AuditEventKind,
 };
 use orbit_types::workflow::{
-    BaselineRedHold, ClaimFailureClass, failed_provider, is_baseline_red_failure,
-    is_owner_route_unavailable, is_provider_capacity_exhausted, is_provider_failure,
-    is_provider_limit, is_provider_refusal, is_provider_unavailable,
-    is_validation_route_unavailable,
+    BaselineRedHold, ClaimFailureClass, PR_COMPLETION_MUTATION_STARTED_EVENT, SOURCE_REPAIR_KEY,
+    SOURCE_REPAIR_RESERVED, failed_provider, is_baseline_red_failure, is_owner_route_unavailable,
+    is_provider_capacity_exhausted, is_provider_failure, is_provider_limit, is_provider_refusal,
+    is_provider_unavailable, is_validation_route_unavailable,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -120,6 +121,8 @@ pub(super) struct CapacityHost {
     /// exists, so the count does not depend on the child reaching its first line.
     provider_dispatches: Mutex<usize>,
     completion_quota_holds: Mutex<Vec<orbit_common::GithubCoreQuotaHold>>,
+    /// When set, the host declines the quota record and reports this history.
+    declined_quota_history: Option<Vec<TaskHistoryEntry>>,
 }
 
 impl CapacityHost {
@@ -133,6 +136,7 @@ impl CapacityHost {
             agent_env: Vec::new(),
             provider_dispatches: Mutex::new(0),
             completion_quota_holds: Mutex::new(Vec::new()),
+            declined_quota_history: None,
         }
     }
 
@@ -225,6 +229,16 @@ impl_test_host! {
                 return Err(DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
                     message: "tests failed".to_string(),
+                });
+            }
+            if action == "test_stub_unrecorded_completion_core_quota" {
+                return Err(DispatchError::CompletionCoreQuota {
+                    hold: orbit_common::GithubCoreQuotaHold {
+                        account: "test-account".to_string(),
+                        reset_epoch_seconds: 1_800_000_000,
+                        fallback: None,
+                    },
+                    message: "the local GitHub core quota is exhausted".to_string(),
                 });
             }
             if action == "test_stub_post_recovery_completion_core_quota" {
@@ -326,7 +340,13 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for CapacityHost {} }
 
-impl_test_host! { impl RunLifecycle for CapacityHost {} }
+impl_test_host! {
+    impl RunLifecycle for CapacityHost {
+        fn get_task_history(&self, _task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(self.declined_quota_history.clone().unwrap_or_default())
+        }
+    }
+}
 
 impl_test_host! {
     impl Recovery for CapacityHost {
@@ -363,7 +383,7 @@ impl_test_host! {
                 .lock()
                 .unwrap()
                 .push(hold.clone());
-            Ok(true)
+            Ok(self.declined_quota_history.is_none())
         }
     }
 }
@@ -997,6 +1017,76 @@ fn post_recovery_completion_core_quota_holds() {
         holds[0].fallback,
         Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent)
     );
+}
+
+/// A quota refusal the host declines to record holds the run only when no
+/// merge may have been sent and the publication is unrepaired or this run's own
+/// source repair.
+fn unrecorded_completion_core_quota_holds_only_unsent_publications() {
+    let attempt = |operation: &str| {
+        TaskHistoryEntry::new(
+            chrono::Utc::now(),
+            "system",
+            PR_COMPLETION_MUTATION_STARTED_EVENT,
+        )
+        .with_note(Some(json!({ "operation": operation }).to_string()))
+    };
+    let reserved = TaskHistoryEntry::new(chrono::Utc::now(), "system", SOURCE_REPAIR_RESERVED);
+    let ordinary = json!({ "completion": "done", "task_ids": ["T-1"] });
+    let mut repair = ordinary.clone();
+    repair[SOURCE_REPAIR_KEY] = json!({});
+    let mut claimed = ordinary.clone();
+    claimed["claimed"] = json!(true);
+    for (label, input, history, holds) in [
+        ("unrepaired", &ordinary, vec![], true),
+        ("source repair", &repair, vec![reserved.clone()], true),
+        ("merge requested", &ordinary, vec![attempt("merge")], false),
+        (
+            "auto-merge requested during source repair",
+            &repair,
+            vec![reserved, attempt("auto_merge")],
+            false,
+        ),
+        ("rebased", &ordinary, vec![attempt("rebase")], false),
+        ("claimed leaf", &claimed, vec![], false),
+    ] {
+        let worktree = tempfile::tempdir().unwrap();
+        let fake = FakeProvider::new("claude", "", "", 0, "");
+        let mut host = CapacityHost::new(&fake.path, worktree.path());
+        host.declined_quota_history = Some(history);
+        let job = post_recovery_completion_job("test_stub_unrecorded_completion_core_quota");
+        let run = run_job_with_input(&job, &host, "unrecorded-completion-quota", input.clone());
+
+        if holds {
+            let Err(DispatchError::DeliveryRefused {
+                refusal, message, ..
+            }) = &run.outcome
+            else {
+                panic!("{label} must hold: {:?}", run.outcome);
+            };
+            assert_eq!(
+                *refusal,
+                orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                "{label}"
+            );
+            assert!(
+                message.contains("2027-01-15T08:00:00+00:00"),
+                "{label}: {message}"
+            );
+            assert!(host.calls("handoff").is_empty(), "{label}");
+        } else {
+            assert!(
+                !matches!(run.outcome, Err(DispatchError::DeliveryRefused { .. })),
+                "{label} must stay a failure: {:?}",
+                run.outcome
+            );
+            assert!(
+                failure_message(&run.outcome).contains("core quota is exhausted"),
+                "{label}: {:?}",
+                run.outcome
+            );
+        }
+    }
 }
 
 /// A genuine post-recovery error remains a failed job step.
@@ -1761,6 +1851,10 @@ fn provider_failure_contracts_2() {
             (
                 "post_recovery_completion_core_quota_holds",
                 post_recovery_completion_core_quota_holds,
+            ),
+            (
+                "unrecorded_completion_core_quota_holds_only_unsent_publications",
+                unrecorded_completion_core_quota_holds_only_unsent_publications,
             ),
             (
                 "post_recovery_non_quota_errors_still_fail",

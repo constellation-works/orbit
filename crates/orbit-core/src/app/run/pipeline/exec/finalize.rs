@@ -3,7 +3,7 @@ use orbit_engine::JobOutcome;
 use orbit_store::contract::{JobRunFinalization, JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::{
-    HeldFailure, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
+    HeldFailure, HeldStepCause, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
     ReviewGateRefusal, RunStateUpdate,
 };
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::app::run::record::{
     LiveRunSteps, RunStateCreation, finalize_job_run_transition, update_or_create_run_state,
 };
 use crate::app::run::record_held_deferral;
+use crate::app::run::record_pr_open_quota_hold;
 use crate::app::run::stamp_run_starter;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -168,6 +169,8 @@ pub(crate) fn finalize_v2_pipeline_run(
     let live_steps = LiveRunSteps(rt.stored().stores().jobs());
     // Listed by Incidents only once this worker's outcome is the run's.
     let mut deferral = None;
+    // Commented on the run's tasks only once this worker's hold is the run's.
+    let mut pr_open_quota_reset = None;
     let final_state = match outcome {
         Ok(result) if result.evidence_hold.is_some() => {
             // Final summaries are best-effort for every outcome: a store
@@ -344,6 +347,16 @@ pub(crate) fn finalize_v2_pipeline_run(
                     .or_else(|| typed_code.as_ref().map(|code| code.as_str())),
             };
             let held_cause = match error {
+                OrbitError::DeliveryRefused {
+                    cause:
+                        Some(HeldStepCause::PrOpenGraphqlQuota {
+                            reset_epoch_seconds,
+                        }),
+                    ..
+                } if held.is_some() => {
+                    pr_open_quota_reset = Some(*reset_epoch_seconds);
+                    None
+                }
                 OrbitError::DeliveryRefused { cause, .. } if held.is_some() => *cause,
                 _ => None,
             };
@@ -383,6 +396,9 @@ pub(crate) fn finalize_v2_pipeline_run(
     }
     if let Some((held, message)) = deferral {
         record_held_deferral(rt.stored(), run, held, &message);
+    }
+    if let Some(reset_epoch_seconds) = pr_open_quota_reset {
+        record_pr_open_quota_hold(rt, &run.run_id, input, reset_epoch_seconds);
     }
     if final_state == JobRunState::Success {
         record_delivered_worktree_cleanup(rt, &run.run_id);

@@ -805,7 +805,7 @@ td .rel-rate { font-size: var(--text-sm); }
   .mx-slow-meta {
     display: block; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
   }
-  .mx-slow-meta > .mx-dot { vertical-align: middle; }
+  .mx-slow-meta > .mx-dot { margin-inline-end: var(--space-6); vertical-align: middle; }
 }
 .mx-cx-tabs { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-20); border-bottom: 1px solid var(--border); }
 .mx-cx-tab {
