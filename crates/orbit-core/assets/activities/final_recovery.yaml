@@ -629,7 +629,10 @@ spec:
       including `review-`, `validation/` or `no-diff-handoff/`. The handoff
       accepts no task ID, lifecycle change, scope edit or comment. An invalid
       handoff refuses the decision before any evidence is written.
-    Apply the held-task publication reminder in `agent_implement.yaml`.
+    For a task tagged with a tag in `workflow.approval_hold_tags`, Orbit publishes
+    the execution summary in the pull request and may use it in the commit body.
+    Agent-filled pull request sections are published too. In that text, name the
+    change made; keep details of the gap and its evidence on the task.
 
     Decisions:
     A `decide`, `escalate` or `friction_reported` becomes a card, read without
