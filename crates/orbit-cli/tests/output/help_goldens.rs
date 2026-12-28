@@ -700,10 +700,10 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
         (
             "experiment",
             &[
-                ("Define", &["create", "update", "clone"]),
+                ("Define", &["add", "update", "clone"]),
                 ("Run", &["start", "pause", "resume", "reweight", "assign"]),
                 ("Inspect", &["list", "show", "readout"]),
-                ("Close", &["conclude", "abandon", "delete"]),
+                ("Close", &["conclude", "abandon", "remove"]),
             ],
         ),
         (
@@ -733,7 +733,7 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
             &[
                 (
                     "Definitions",
-                    &["add", "update", "toggle", "delete", "restore"],
+                    &["add", "update", "enable", "disable", "remove", "restore"],
                 ),
                 ("Inspect", &["list", "show"]),
                 ("Operate", &["mint", "recover", "reset"]),
@@ -759,7 +759,7 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
             &[
                 ("Inspect", &["list", "show"]),
                 ("Definitions", &["enable", "disable"]),
-                ("Host", &["pause", "resume", "breaker", "init"]),
+                ("Host", &["pause", "resume", "breaker"]),
             ],
         ),
         (

@@ -119,7 +119,7 @@ fn append(path: &Path, bytes: &[u8]) {
         .unwrap();
 }
 
-/// `orbit log tail --path <path>` in an isolated home, with no streaming flags.
+/// `orbit log --path <path>` in an isolated home, with no streaming flags.
 fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin!("orbit"));
     test_env::clear_inherited_authority(|name| {
@@ -132,7 +132,7 @@ fn tail_command(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Command
         .env_remove("ORBIT_FORMAT")
         .env_remove("ORBIT_LOG_PATH")
         .env("NO_COLOR", "1")
-        .args(["log", "tail"])
+        .args(["log"])
         .arg("--path")
         .arg(path);
     command
@@ -214,7 +214,7 @@ fn one_shot_tail(fixture: &crate::git_repo::WorkCheckout, path: &Path) -> Output
     tail_command(fixture, path)
         .arg("--json")
         .output()
-        .expect("log tail output")
+        .expect("log output")
 }
 
 fn padded_event(message: &str, bytes: usize) -> String {
@@ -254,7 +254,7 @@ fn history_skips_oversized_records_and_bounds_delimiter_free_zero_history() {
             ]);
             let started = std::time::Instant::now();
             let output = command.output().unwrap();
-            test_env::assert_step_finished("log tail", started.elapsed(), &output.status);
+            test_env::assert_step_finished("log", started.elapsed(), &output.status);
             assert!(output.status.success(), "stderr: {:?}", output.stderr);
             let records: Vec<Value> = String::from_utf8(output.stdout)
                 .unwrap()
@@ -462,7 +462,7 @@ fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
     });
     fs::write(&path, format!("{record}\n")).unwrap();
     let mut command = tail_command(&fixture, &path);
-    let output = command.output().expect("log tail output");
+    let output = command.output().expect("log output");
     assert!(
         output.status.success(),
         "stderr: {}",
@@ -488,9 +488,7 @@ fn one_shot_tail_labels_a_double_colon_target_by_its_last_segment() {
         "orbit_engine::activity_job::step_runner",
     );
     fs::write(&path, format!("{record}\n")).unwrap();
-    let output = tail_command(&fixture, &path)
-        .output()
-        .expect("log tail output");
+    let output = tail_command(&fixture, &path).output().expect("log output");
     assert!(
         output.status.success(),
         "stderr: {}",

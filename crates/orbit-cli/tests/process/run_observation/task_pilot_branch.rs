@@ -292,46 +292,37 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
     let bare_id = format!("task_ids={}", task.id);
 
     for target in ["task_pilot_pipeline", direct_pilot_arg.as_str()] {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            for input_arg in [
-                unquoted_bracket.as_str(),
-                json_string_array.as_str(),
-                bare_id.as_str(),
-                malformed_bracket.as_str(),
-                "task_ids=",
-                "task_ids=[]",
-            ] {
-                let output = cli(&[
-                    subcommand[0],
-                    subcommand[1],
-                    target,
-                    "--input",
-                    input_arg,
-                    "--json",
-                ]);
-                assert_eq!(
-                    output.status.code(),
-                    Some(1),
-                    "{subcommand:?} {target} {input_arg} must fail before submit: {output:?}"
-                );
-                assert!(
-                    output.stdout.is_empty(),
-                    "failed JSON invocation must leave stdout empty: {output:?}"
-                );
-                let error: Value = serde_json::from_slice(&output.stderr)
-                    .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
-                assert_eq!(error["code"], "invalid_input", "{error}");
-                let message = error["error"].as_str().unwrap_or("");
-                assert!(
-                    message.contains("orbit run task-pilot"),
-                    "error must direct users to the dedicated command: {message}"
-                );
-                assert_eq!(
-                    fixture.snapshot(),
-                    before_runs,
-                    "{subcommand:?} {target} {input_arg} must not create a durable job run"
-                );
-            }
+        for input_arg in [
+            unquoted_bracket.as_str(),
+            json_string_array.as_str(),
+            bare_id.as_str(),
+            malformed_bracket.as_str(),
+            "task_ids=",
+            "task_ids=[]",
+        ] {
+            let output = cli(&["run", "job", target, "--input", input_arg, "--json"]);
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{target} {input_arg} must fail before submit: {output:?}"
+            );
+            assert!(
+                output.stdout.is_empty(),
+                "failed JSON invocation must leave stdout empty: {output:?}"
+            );
+            let error: Value = serde_json::from_slice(&output.stderr)
+                .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
+            assert_eq!(error["code"], "invalid_input", "{error}");
+            let message = error["error"].as_str().unwrap_or("");
+            assert!(
+                message.contains("orbit run task-pilot"),
+                "error must direct users to the dedicated command: {message}"
+            );
+            assert_eq!(
+                fixture.snapshot(),
+                before_runs,
+                "{target} {input_arg} must not create a durable job run"
+            );
         }
     }
 
@@ -717,32 +708,30 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         output
     };
 
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        for target in ["task_pilot_pipeline", "./task_pilot_pipeline"] {
-            let output = cli(&[
-                subcommand[0],
-                subcommand[1],
-                target,
-                "--input",
-                "task_ids=plain-string-value",
-                "--wait",
-                "--timeout-seconds",
-                "60",
-                "--json",
-            ]);
-            assert!(
-                output.status.success(),
-                "{subcommand:?} {target} must select direct non-pilot file: {output:?}"
-            );
-            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert_eq!(doc["job_id"], "string_input_probe", "{doc}");
-            let run = orbit_core::app::run::show_job_run(&runtime, doc["run_id"].as_str().unwrap())
-                .unwrap();
-            assert_eq!(
-                run.input.as_ref().unwrap()["task_ids"],
-                json!("plain-string-value")
-            );
-        }
+    for target in ["task_pilot_pipeline", "./task_pilot_pipeline"] {
+        let output = cli(&[
+            "run",
+            "job",
+            target,
+            "--input",
+            "task_ids=plain-string-value",
+            "--wait",
+            "--timeout-seconds",
+            "60",
+            "--json",
+        ]);
+        assert!(
+            output.status.success(),
+            "{target} must select direct non-pilot file: {output:?}"
+        );
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(doc["job_id"], "string_input_probe", "{doc}");
+        let run =
+            orbit_core::app::run::show_job_run(&runtime, doc["run_id"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            run.input.as_ref().unwrap()["task_ids"],
+            json!("plain-string-value")
+        );
     }
 
     let meta_probe_output = cli(&[
@@ -770,35 +759,33 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
     // shipped catalog pilot again and refuses string `task_ids`.
     fs::remove_file(&shadowed_file).unwrap();
 
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_literal_array",
-            "--input",
-            "task_ids=plain-string-value",
-            "--wait",
-            "--timeout-seconds",
-            "60",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_literal_array must allow top-level string task_ids: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-        assert_eq!(
-            run.input.as_ref().unwrap()["task_ids"],
-            json!("plain-string-value")
-        );
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(state.pipeline["prepare"]["mode"], json!("automatic"));
-        assert_eq!(state.pipeline["prepare"]["task_ids"], json!([]));
-    }
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_literal_array",
+        "--input",
+        "task_ids=plain-string-value",
+        "--wait",
+        "--timeout-seconds",
+        "60",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_literal_array must allow top-level string task_ids: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+    assert_eq!(
+        run.input.as_ref().unwrap()["task_ids"],
+        json!("plain-string-value")
+    );
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.pipeline["prepare"]["mode"], json!("automatic"));
+    assert_eq!(state.pipeline["prepare"]["task_ids"], json!([]));
 
     let task = task::add_task(
         &runtime,
@@ -811,69 +798,65 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
     )
     .unwrap();
     let task_id_input = format!("task_ids={}", task.id);
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_array_template",
-            "--input",
-            &task_id_input,
-            "--wait",
-            "--timeout-seconds",
-            "60",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_array_template must accept string task_ids rendered into a string array: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-        assert_eq!(
-            run.input.as_ref().unwrap()["task_ids"],
-            json!(task.id),
-            "stored outer input must remain a string"
-        );
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
-        assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
-    }
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_array_template",
+        "--input",
+        &task_id_input,
+        "--wait",
+        "--timeout-seconds",
+        "60",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_array_template must accept string task_ids rendered into a string array: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+    assert_eq!(
+        run.input.as_ref().unwrap()["task_ids"],
+        json!(task.id),
+        "stored outer input must remain a string"
+    );
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
+    assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
 
     let quoted_task_id = format!("\"{}\"", task.id);
     let quoted_task_id_input = format!("task_ids={quoted_task_id}");
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_json_object_array_template",
-            "--input",
-            &quoted_task_id_input,
-            "--wait",
-            "--timeout-seconds",
-            "60",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_json_object_array_template must accept quoted JSON task_ids fragment: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-        assert_eq!(
-            run.input.as_ref().unwrap()["task_ids"],
-            json!(quoted_task_id),
-            "stored outer input must preserve the caller quotes"
-        );
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
-        assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
-    }
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_json_object_array_template",
+        "--input",
+        &quoted_task_id_input,
+        "--wait",
+        "--timeout-seconds",
+        "60",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_json_object_array_template must accept quoted JSON task_ids fragment: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+    assert_eq!(
+        run.input.as_ref().unwrap()["task_ids"],
+        json!(quoted_task_id),
+        "stored outer input must preserve the caller quotes"
+    );
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
+    assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
 
     let before_refusals = fixture.snapshot();
     let json_array_string = format!("task_ids=[\"{}\"]", task.id);
@@ -898,35 +881,26 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             "task_ids=plain-string-value",
         ),
     ] {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            let output = cli(&[
-                subcommand[0],
-                subcommand[1],
-                target,
-                "--input",
-                input_arg,
-                "--json",
-            ]);
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{subcommand:?} {target} {input_arg} must fail before submit: {output:?}"
-            );
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let error: Value = serde_json::from_slice(&output.stderr)
-                .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
-            assert_eq!(error["code"], "invalid_input", "{error}");
-            let message = error["error"].as_str().unwrap_or("");
-            assert!(
-                message.contains("orbit run task-pilot"),
-                "error must retain actionable remedy: {message}"
-            );
-            assert_eq!(
-                fixture.snapshot(),
-                before_refusals,
-                "{subcommand:?} {target} {input_arg} must not persist a durable run"
-            );
-        }
+        let output = cli(&["run", "job", target, "--input", input_arg, "--json"]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{target} {input_arg} must fail before submit: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        let message = error["error"].as_str().unwrap_or("");
+        assert!(
+            message.contains("orbit run task-pilot"),
+            "error must retain actionable remedy: {message}"
+        );
+        assert_eq!(
+            fixture.snapshot(),
+            before_refusals,
+            "{target} {input_arg} must not persist a durable run"
+        );
     }
 
     // Guarded `activity:custom_prepare` steps (and guarded enclosing blocks)
@@ -992,82 +966,78 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
     );
 
     for target in ["custom_pilot_guarded_prepare", "custom_pilot_guarded_block"] {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            let output = cli(&[
-                subcommand[0],
-                subcommand[1],
-                target,
-                "--input",
-                "mode=probe",
-                "--input",
-                "task_ids=plain-string-value",
-                "--wait",
-                "--timeout-seconds",
-                "60",
-                "--json",
-            ]);
-            assert!(
-                output.status.success(),
-                "{subcommand:?} {target} with false preparation guard must run probe: {output:?}"
-            );
-            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-            let run_id = doc["run_id"].as_str().unwrap();
-            let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-            assert_eq!(
-                run.input.as_ref().unwrap()["task_ids"],
-                json!("plain-string-value")
-            );
-            let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-                .unwrap()
-                .unwrap();
-            assert!(
-                state.pipeline.get("prepare").is_none(),
-                "{subcommand:?} {target} must record no preparation output: {state:?}"
-            );
-            assert!(
-                state.pipeline.get("guarded_prepare").is_none(),
-                "{subcommand:?} {target} must record no skipped block output: {state:?}"
-            );
-            assert!(
-                state.pipeline["probe"]["slept_seconds"].is_number(),
-                "{subcommand:?} {target} probe step must run: {state:?}"
-            );
-        }
+        let output = cli(&[
+            "run",
+            "job",
+            target,
+            "--input",
+            "mode=probe",
+            "--input",
+            "task_ids=plain-string-value",
+            "--wait",
+            "--timeout-seconds",
+            "60",
+            "--json",
+        ]);
+        assert!(
+            output.status.success(),
+            "{target} with false preparation guard must run probe: {output:?}"
+        );
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let run_id = doc["run_id"].as_str().unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+        assert_eq!(
+            run.input.as_ref().unwrap()["task_ids"],
+            json!("plain-string-value")
+        );
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+            .unwrap()
+            .unwrap();
+        assert!(
+            state.pipeline.get("prepare").is_none(),
+            "{target} must record no preparation output: {state:?}"
+        );
+        assert!(
+            state.pipeline.get("guarded_prepare").is_none(),
+            "{target} must record no skipped block output: {state:?}"
+        );
+        assert!(
+            state.pipeline["probe"]["slept_seconds"].is_number(),
+            "{target} probe step must run: {state:?}"
+        );
     }
 
     let before_guarded_refusals = fixture.snapshot();
     for target in ["custom_pilot_guarded_prepare", "custom_pilot_guarded_block"] {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            let output = cli(&[
-                subcommand[0],
-                subcommand[1],
-                target,
-                "--input",
-                "mode=pilot",
-                "--input",
-                "task_ids=plain-string-value",
-                "--json",
-            ]);
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{subcommand:?} {target} with true preparation guard must fail before submit: {output:?}"
-            );
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let error: Value = serde_json::from_slice(&output.stderr)
-                .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
-            assert_eq!(error["code"], "invalid_input", "{error}");
-            let message = error["error"].as_str().unwrap_or("");
-            assert!(
-                message.contains("orbit run task-pilot"),
-                "error must direct users to the dedicated command: {message}"
-            );
-            assert_eq!(
-                fixture.snapshot(),
-                before_guarded_refusals,
-                "{subcommand:?} {target} must not persist a durable run when guard is true"
-            );
-        }
+        let output = cli(&[
+            "run",
+            "job",
+            target,
+            "--input",
+            "mode=pilot",
+            "--input",
+            "task_ids=plain-string-value",
+            "--json",
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{target} with true preparation guard must fail before submit: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        let message = error["error"].as_str().unwrap_or("");
+        assert!(
+            message.contains("orbit run task-pilot"),
+            "error must direct users to the dedicated command: {message}"
+        );
+        assert_eq!(
+            fixture.snapshot(),
+            before_guarded_refusals,
+            "{target} must not persist a durable run when guard is true"
+        );
     }
 
     // A runtime-only sibling field in a whole JSON-object string template must
@@ -1207,136 +1177,120 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             json_array_string.as_str(),
         ),
     ] {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            let output = cli(&[
-                subcommand[0],
-                subcommand[1],
-                target,
-                "--input",
-                input_arg,
-                "--json",
-            ]);
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{subcommand:?} {target} {input_arg} must fail before submit despite runtime-only sibling: {output:?}"
-            );
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let error: Value = serde_json::from_slice(&output.stderr)
-                .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
-            assert_eq!(error["code"], "invalid_input", "{error}");
-            let message = error["error"].as_str().unwrap_or("");
-            assert!(
-                message.contains("orbit run task-pilot"),
-                "error must direct users to the dedicated command: {message}"
-            );
-            assert_eq!(
-                fixture.snapshot(),
-                before_runtime_sibling_refusals,
-                "{subcommand:?} {target} {input_arg} must not persist a durable run"
-            );
-        }
-    }
-
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_json_object_runtime_sibling_array",
-            "--input",
-            &task_id_input,
-            "--wait",
-            "--timeout-seconds",
-            "60",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_json_object_runtime_sibling_array must accept valid array template with runtime sibling: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
-        assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
-    }
-
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_json_object_runtime_task_ids_override",
-            "--input",
-            "task_ids=plain-string",
-            "--wait",
-            "--timeout-seconds",
-            "60",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_json_object_runtime_task_ids_override must defer when final task_ids depends on prior step: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
-        assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
-    }
-
-    for subcommand in [["run", "job"], ["job", "run"]] {
-        let output = cli(&[
-            subcommand[0],
-            subcommand[1],
-            "custom_pilot_json_object_runtime_task_ids_mixed",
-            "--input",
-            "task_ids=plain-string",
-            "--json",
-        ]);
-        assert!(
-            output.status.success(),
-            "{subcommand:?} custom_pilot_json_object_runtime_task_ids_mixed must defer admission when task_ids itself depends on a prior step: {output:?}"
-        );
-        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let run_id = doc["run_id"].as_str().unwrap();
-        test_env::wait_until("deferred mixed run settles", || {
-            matches!(
-                orbit_core::app::run::show_job_run(&runtime, run_id)
-                    .unwrap()
-                    .state,
-                orbit_types::workflow::JobRunState::Failed
-                    | orbit_types::workflow::JobRunState::Success
-                    | orbit_types::workflow::JobRunState::Cancelled
-            )
-        });
-        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-        test_env::wait_until("deferred mixed worker exit", || {
-            run.pid.is_none_or(|pid| {
-                probe_process_liveness(pid, run.pid_start_time.as_deref())
-                    == ProcessLiveness::Exited
-            })
-        });
+        let output = cli(&["run", "job", target, "--input", input_arg, "--json"]);
         assert_eq!(
-            run.state,
-            orbit_types::workflow::JobRunState::Failed,
-            "{subcommand:?} deferred mixed run must fail at runtime prepare: {run:?}"
+            output.status.code(),
+            Some(1),
+            "{target} {input_arg} must fail before submit despite runtime-only sibling: {output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr)
+            .unwrap_or_else(|err| panic!("expected JSON error ({err}): {output:?}"));
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        let message = error["error"].as_str().unwrap_or("");
+        assert!(
+            message.contains("orbit run task-pilot"),
+            "error must direct users to the dedicated command: {message}"
         );
         assert_eq!(
-            run.input.as_ref().unwrap()["task_ids"],
-            json!("plain-string")
-        );
-        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-            .unwrap()
-            .unwrap();
-        assert!(
-            state.pipeline.get("locate").is_some(),
-            "{subcommand:?} deferred run must reach runtime execution of locate step: {state:?}"
+            fixture.snapshot(),
+            before_runtime_sibling_refusals,
+            "{target} {input_arg} must not persist a durable run"
         );
     }
+
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_json_object_runtime_sibling_array",
+        "--input",
+        &task_id_input,
+        "--wait",
+        "--timeout-seconds",
+        "60",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_json_object_runtime_sibling_array must accept valid array template with runtime sibling: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
+    assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
+
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_json_object_runtime_task_ids_override",
+        "--input",
+        "task_ids=plain-string",
+        "--wait",
+        "--timeout-seconds",
+        "60",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_json_object_runtime_task_ids_override must defer when final task_ids depends on prior step: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
+    assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
+
+    let output = cli(&[
+        "run",
+        "job",
+        "custom_pilot_json_object_runtime_task_ids_mixed",
+        "--input",
+        "task_ids=plain-string",
+        "--json",
+    ]);
+    assert!(
+        output.status.success(),
+        "custom_pilot_json_object_runtime_task_ids_mixed must defer admission when task_ids itself depends on a prior step: {output:?}"
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run_id = doc["run_id"].as_str().unwrap();
+    test_env::wait_until("deferred mixed run settles", || {
+        matches!(
+            orbit_core::app::run::show_job_run(&runtime, run_id)
+                .unwrap()
+                .state,
+            orbit_types::workflow::JobRunState::Failed
+                | orbit_types::workflow::JobRunState::Success
+                | orbit_types::workflow::JobRunState::Cancelled
+        )
+    });
+    let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+    test_env::wait_until("deferred mixed worker exit", || {
+        run.pid.is_none_or(|pid| {
+            probe_process_liveness(pid, run.pid_start_time.as_deref()) == ProcessLiveness::Exited
+        })
+    });
+    assert_eq!(
+        run.state,
+        orbit_types::workflow::JobRunState::Failed,
+        "deferred mixed run must fail at runtime prepare: {run:?}"
+    );
+    assert_eq!(
+        run.input.as_ref().unwrap()["task_ids"],
+        json!("plain-string")
+    );
+    let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        state.pipeline.get("locate").is_some(),
+        "deferred run must reach runtime execution of locate step: {state:?}"
+    );
 }
 
 /// A runtime `when` that is false once step, item, or iteration state exists
@@ -1510,52 +1464,50 @@ fn runtime_when_guard_lets_string_task_ids_reach_an_unguarded_probe() {
         ("custom_pilot_runtime_enclosing", &[]),
     ];
     for (target, extras) in cases {
-        for subcommand in [["run", "job"], ["job", "run"]] {
-            let mut args = vec![subcommand[0], subcommand[1], target];
-            for extra in *extras {
-                args.push("--input");
-                args.push(extra);
-            }
-            args.extend([
-                "--input",
-                "task_ids=plain-string-value",
-                "--wait",
-                "--timeout-seconds",
-                "60",
-                "--json",
-            ]);
-            let output = cli(&args);
-            assert!(
-                output.status.success(),
-                "{subcommand:?} {target} with a runtime-false pilot guard must run probe: {output:?}"
-            );
-            let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
-            let run_id = doc["run_id"].as_str().unwrap();
-            let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
-            assert_eq!(
-                run.state,
-                orbit_types::workflow::JobRunState::Success,
-                "{subcommand:?} {target} must finish after skipping prepare: {run:?}"
-            );
-            assert_eq!(
-                run.input.as_ref().unwrap()["task_ids"],
-                json!("plain-string-value")
-            );
-            let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
-                .unwrap()
-                .unwrap();
-            assert!(
-                state.pipeline.get("prepare").is_none(),
-                "{subcommand:?} {target} must record no preparation output: {state:?}"
-            );
-            assert!(
-                state.pipeline.get("guarded_prepare").is_none(),
-                "{subcommand:?} {target} must record no skipped block output: {state:?}"
-            );
-            assert!(
-                state.pipeline["probe"]["slept_seconds"].is_number(),
-                "{subcommand:?} {target} probe step must run: {state:?}"
-            );
+        let mut args = vec!["run", "job", target];
+        for extra in *extras {
+            args.push("--input");
+            args.push(extra);
         }
+        args.extend([
+            "--input",
+            "task_ids=plain-string-value",
+            "--wait",
+            "--timeout-seconds",
+            "60",
+            "--json",
+        ]);
+        let output = cli(&args);
+        assert!(
+            output.status.success(),
+            "{target} with a runtime-false pilot guard must run probe: {output:?}"
+        );
+        let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let run_id = doc["run_id"].as_str().unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
+        assert_eq!(
+            run.state,
+            orbit_types::workflow::JobRunState::Success,
+            "{target} must finish after skipping prepare: {run:?}"
+        );
+        assert_eq!(
+            run.input.as_ref().unwrap()["task_ids"],
+            json!("plain-string-value")
+        );
+        let state = orbit_core::app::run::read_run_state(runtime.stored(), run_id)
+            .unwrap()
+            .unwrap();
+        assert!(
+            state.pipeline.get("prepare").is_none(),
+            "{target} must record no preparation output: {state:?}"
+        );
+        assert!(
+            state.pipeline.get("guarded_prepare").is_none(),
+            "{target} must record no skipped block output: {state:?}"
+        );
+        assert!(
+            state.pipeline["probe"]["slept_seconds"].is_number(),
+            "{target} probe step must run: {state:?}"
+        );
     }
 }

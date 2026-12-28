@@ -77,6 +77,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         requested_format,
         legacy_json,
         header,
+        old_name_warning,
     } = parse_cli(&env);
     if run_broker::present(&env)
         && let command::Commands::Run(run) = &mut cli.command
@@ -92,6 +93,10 @@ pub(crate) fn run(env: orbit_common::Env) {
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
     sink.apply_color_policy();
+    let mut forward_warning = ForwardWarning::new(sink.mode());
+    if let Some(warning) = &old_name_warning {
+        forward_warning.raise(warning);
+    }
     // Human modes and long-lived server/worker processes emit diagnostics live
     // on stderr; machine modes hold stderr logs until the command succeeds (or
     // a stream opens) so a refusal stays one JSON object (STD-01 R19).
@@ -155,7 +160,6 @@ pub(crate) fn run(env: orbit_common::Env) {
     // or `--host` naming one: deliver there and open nothing here. `--host`
     // naming this machine rewrites the selector and runs on [ORB-14449].
     let mut command_changed = false;
-    let mut forward_warning = ForwardWarning::new(sink.mode());
     match command::host_route::preflight(
         &mut cli,
         &env,

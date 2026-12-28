@@ -1,6 +1,6 @@
-Delete a finished experiment that never applied a treatment
+Remove a finished experiment that never applied a treatment
 
-Usage: orbit experiment delete [OPTIONS] --reason <REASON> <ID>
+Usage: orbit experiment remove [OPTIONS] --reason <REASON> <ID>
 
 Arguments:
   <ID>  The experiment's id or name

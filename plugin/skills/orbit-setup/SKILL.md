@@ -97,7 +97,7 @@ Open a file only when its condition holds; each stands alone.
 | GitHub run-log cache: fixed behavior, retention, access boundary, inspection; no settings | [maintenance-storage](references/maintenance-storage.md#github-run-log-cache) |
 | Operator procedure for mid-run steering | [mid-run steering](../orbit-orchestrate/references/mid-run-steering.md) |
 | Single-owner distributed drain setup or claimed-attempt recovery | [distributed drain setup](../orbit/references/setup/distributed-drain-setup.md) |
-| Compare implementer models or crews: dashboard Rank view or `orbit agents scorecard` | [model ranking](../orbit-orchestrate/references/model-ranking.md) |
+| Compare implementer models or crews: dashboard Rank view or `orbit agent scorecard` | [model ranking](../orbit-orchestrate/references/model-ranking.md) |
 
 Task tracking alone needs no provider, PR credentials, scheduler or remote
 hosts; add them only for the requested workflow. Agent execution needs an

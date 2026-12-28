@@ -41,7 +41,7 @@ This example compares the shipped instructions (control) with a treatment that
 gives implementers a different instruction file:
 
 ```bash
-orbit experiment create brief-v2 \
+orbit experiment add brief-v2 \
   --hypothesis "A shorter implement brief cuts tokens without lowering first-pass acceptance." \
   --arms '[
     {"name": "control", "control": true, "weight": 1, "overlay": {}},
@@ -369,7 +369,7 @@ Concluding changes no configuration and no repository file:
 ## Delete a finished experiment
 
 ```bash
-orbit experiment delete hard-tier-by-model --reason "old shadow trial"
+orbit experiment remove hard-tier-by-model --reason "old shadow trial"
 ```
 
 `delete` removes a draft, concluded or abandoned experiment with its arms,

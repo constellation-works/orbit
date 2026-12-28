@@ -3,9 +3,9 @@ use orbit_common::text::unicode_lower;
 use orbit_store::contract::FrictionListFilter;
 use orbit_types::record::FrictionStatus;
 
-use super::GlobalSearchHit;
 use super::candidate::BranchContext;
-use super::filter::{ExcludeTags, friction_hidden_statuses};
+use super::filter::ExcludeTags;
+use super::{GlobalSearchHit, GlobalSearchParams};
 use crate::runtime::Stored;
 use crate::runtime::stored::friction::store_for;
 use crate::unit::friction::ReadScope;
@@ -22,28 +22,6 @@ pub(super) fn friction_branch(
     rt: &Stored,
     ctx: BranchContext<'_>,
     scope: Option<(&ReadScope, usize)>,
-) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
-    friction_branch_for_statuses(rt, ctx, scope, None)
-}
-
-/// Whether at least one friction record outside the default `open` status
-/// matches the query, tags, exclusions and scope of `ctx`.
-pub(super) fn friction_has_hidden_match(
-    rt: &Stored,
-    ctx: BranchContext<'_>,
-    scope: Option<(&ReadScope, usize)>,
-) -> Result<bool, OrbitError> {
-    let probe = BranchContext { limit: 1, ..ctx };
-    let (hits, _) =
-        friction_branch_for_statuses(rt, probe, scope, Some(friction_hidden_statuses()))?;
-    Ok(!hits.is_empty())
-}
-
-fn friction_branch_for_statuses(
-    rt: &Stored,
-    ctx: BranchContext<'_>,
-    scope: Option<(&ReadScope, usize)>,
-    status_override: Option<&[FrictionStatus]>,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
     let BranchContext {
         params,
@@ -63,15 +41,12 @@ fn friction_branch_for_statuses(
         .map(str::to_string)
         .collect();
     let folded: Vec<String> = tags.iter().map(|tag| unicode_lower(tag)).collect();
-    let listing = status_override.is_none() && params.is_friction_listing();
-    let statuses = match status_override {
-        Some(statuses) => statuses.to_vec(),
-        None => status_filters
-            .friction
-            .or((!params.all && !listing).then_some(FrictionStatus::Open))
-            .into_iter()
-            .collect(),
-    };
+    let listing = params.is_friction_listing();
+    let statuses = status_filters
+        .friction
+        .or((!params.all && !listing).then_some(FrictionStatus::Open))
+        .into_iter()
+        .collect();
     let mut filter = FrictionListFilter {
         statuses,
         q: query.map(str::to_string),
@@ -147,6 +122,27 @@ fn friction_branch_for_statuses(
         }
         filter.offset += page_len;
     }
+}
+
+/// Whether the page `ctx` asks for holds a record once `all` widens it past
+/// the default `open` status. The page offset counts records of every status,
+/// so probing only the hidden ones would skip past them.
+pub(super) fn friction_widened_page_has_match(
+    rt: &Stored,
+    ctx: BranchContext<'_>,
+    scope: Option<(&ReadScope, usize)>,
+) -> Result<bool, OrbitError> {
+    let widened = GlobalSearchParams {
+        all: true,
+        ..ctx.params.clone()
+    };
+    let probe = BranchContext {
+        params: &widened,
+        limit: 1,
+        ..ctx
+    };
+    let (hits, _) = friction_branch(rt, probe, scope)?;
+    Ok(!hits.is_empty())
 }
 
 fn shared_hits(

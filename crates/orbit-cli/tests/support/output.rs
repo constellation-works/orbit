@@ -33,7 +33,7 @@ pub mod common {
     pub use super::{color, json, payload, pipe, render, sink, table, timestamp, wrap};
 }
 
-/// Production `agents scorecard` table renderer at the output boundary.
+/// Production `agent scorecard` table renderer at the output boundary.
 #[path = "../../src/command/agents"]
 pub mod agent {
     pub mod scorecard;

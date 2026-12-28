@@ -402,8 +402,8 @@ SIBLING_NESTED_MACRO_RULES = (
     "    first!() + second!() + crate::a::b::ITEM\n"
     "}\n"
 )
-# A single nested definition whose name is a contextual keyword rustc accepts
-# as a macro name; `@NAME@` is replaced with `union` or `default` by the test.
+# A single nested definition whose name rustc accepts as a macro name but the grammar
+# tokenizes apart from `identifier`; `@NAME@` is replaced by each such name in the test.
 CONTEXTUAL_NESTED_MACRO_RULES = (
     "mod a {\n"
     "    pub mod b {\n"
@@ -1929,8 +1929,10 @@ class SourceStyleDiffGate(unittest.TestCase):
         ]
         self.assertEqual(reported, ["src/nested.rs:21"], result.stderr)
 
-    def test_contextual_keyword_nested_macro_rules_exemption_works_in_gate(self):
-        for name in ("union", "default"):
+    def test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate(self):
+        # The grammar gives the contextual keywords and the primitive type names their own
+        # token types, not `identifier`; rustc accepts each of them as a macro name.
+        for name in ("union", "default", "u32", "str", "bool"):
             with self.subTest(macro_name=name):
                 root, base = make_repo(self)
                 source = CONTEXTUAL_NESTED_MACRO_RULES.replace("@NAME@", name)

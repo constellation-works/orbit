@@ -996,7 +996,7 @@ guard_pool_started=$SECONDS
       SourceStyleDiffGate.test_operator_after_a_const_block_is_part_of_the_initializer \
       SourceStyleDiffGate.test_nested_macro_rules_exemption_works_in_gate \
       SourceStyleDiffGate.test_sibling_nested_macro_rules_exemption_works_in_gate \
-      SourceStyleDiffGate.test_contextual_keyword_nested_macro_rules_exemption_works_in_gate
+      SourceStyleDiffGate.test_contextual_and_primitive_nested_macro_rules_exemption_works_in_gate
   else
     run_guard "$repo_root/scripts/rust-style/test-check-source-style-diff.py"
   fi

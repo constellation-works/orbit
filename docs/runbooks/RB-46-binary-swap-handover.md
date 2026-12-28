@@ -312,7 +312,7 @@ A refusal gives the PID, role, start time and remedy for each listed holder:
 | Role on the refusal | What to do |
 | --- | --- |
 | One-shot command | Let it finish. |
-| Clock tick | Let it finish or run `orbit clock pause`. |
+| Clock tick | Let it finish or run `orbit clock disable`. |
 | MCP stdio server that cannot hand over or refresh | Close its MCP client. |
 | `mcp listen` or dashboard | Stop it and restart it after the update. |
 | Drain or pipeline worker | Let the run finish or cancel it. |

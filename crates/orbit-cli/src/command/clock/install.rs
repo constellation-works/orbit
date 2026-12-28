@@ -8,30 +8,28 @@ use crate::command::{CommandOut, Payload};
 
 #[derive(Args)]
 #[command(
-    after_help = "With --install-clock, installs the per-user OS clock unit. It never creates \
-                  or rewrites machine identity; run `orbit init` for that.\n\n\
+    after_help = "Never creates or rewrites machine identity; run `orbit init` for that.\n\n\
                   Examples:\n  \
-                  orbit routine init\n  \
-                  orbit routine init --install-clock",
+                  orbit clock install\n  \
+                  orbit clock install --dry-run",
     after_long_help = "Reads the machine identity from the selected Orbit root (created by \
-                       `orbit init`) and, with --install-clock, installs the per-user OS clock \
-                       unit that invokes `orbit clock tick`. It never creates or rewrites \
-                       machine identity; run `orbit init` for that. `orbit clock` controls the \
-                       installed unit.\n\n\
+                       `orbit init`) and installs the per-user OS clock unit that invokes \
+                       `orbit clock tick`. It never creates or rewrites machine identity; run \
+                       `orbit init` for that.\n\n\
                        The default cadence and which unit each platform installs: installed \
                        orbit-setup skill `references/automation-scheduler.md`.\n\n\
                        Examples:\n  \
-                       orbit routine init\n  \
-                       orbit routine init --install-clock"
+                       orbit clock install\n  \
+                       orbit clock install --dry-run"
 )]
-pub struct RoutineInitArgs {
-    /// Also install and activate the OS clock unit driving `orbit clock tick`.
+pub struct ClockInstallArgs {
+    /// Print this machine's name and ID and install nothing
     #[arg(long)]
-    pub install_clock: bool,
+    pub dry_run: bool,
 }
 
-impl RoutineInitArgs {
-    pub fn execute_without_runtime(self, global_root: &Path) -> CommandOut {
+impl ClockInstallArgs {
+    pub(super) fn execute(self, global_root: &Path) -> CommandOut {
         // Read-only: machine identity is owned by `orbit init`. Fail closed
         // with an actionable error when it is absent.
         let identity = load_machine_identity(global_root)?;
@@ -40,9 +38,9 @@ impl RoutineInitArgs {
             identity.name, identity.id
         );
 
-        if !self.install_clock {
+        if self.dry_run {
             text.push_str(
-                "\nclock unit not installed (pass --install-clock to set up `orbit clock tick`)",
+                "\nclock unit not installed (run `orbit clock install` to set up `orbit clock tick`)",
             );
             return Ok(Payload::detail(
                 json!({

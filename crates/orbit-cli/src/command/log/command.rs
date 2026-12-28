@@ -1,32 +1,20 @@
-use clap::{Args, Subcommand};
+use clap::Args;
 use orbit_core::Core;
 
 use super::tail;
 use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
-#[command(about = "Inspect the unified Orbit log feed")]
+#[command(
+    about = "Print and follow the unified Orbit log feed (`~/.orbit/state/logs/orbit.jsonl`)"
+)]
 pub struct LogCommand {
-    #[command(subcommand)]
-    pub command: LogSubcommand,
+    #[command(flatten)]
+    pub tail: tail::TailArgs,
 }
 
 impl ExecuteCore for LogCommand {
     fn execute(self, core: &Core) -> CommandOut {
-        self.command.execute(core)
-    }
-}
-
-#[derive(Subcommand)]
-pub enum LogSubcommand {
-    /// Tail the unified Orbit log feed (`~/.orbit/state/logs/orbit.jsonl`)
-    Tail(tail::TailArgs),
-}
-
-impl ExecuteCore for LogSubcommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        match self {
-            LogSubcommand::Tail(args) => args.execute(core),
-        }
+        self.tail.execute(core)
     }
 }

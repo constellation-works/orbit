@@ -83,10 +83,12 @@ function nestedMacroDefinition(node) {
         const nameIndex = next(bangIndex);
         const bodyIndex = next(nameIndex);
         // The grammar gives the contextual keywords `union` and `default`
-        // their own token types; rustc accepts both as macro names.
+        // and the primitive type names (`u32`, `str`, ...) their own token
+        // types; rustc accepts each of them as a macro name.
         const nameType = children[nameIndex]?.type;
         if (children[bangIndex]?.type === "!" &&
-            (nameType === "identifier" || nameType === "union" || nameType === "default") &&
+            (nameType === "identifier" || nameType === "union" || nameType === "default" ||
+                nameType === "primitive_type") &&
             children[bodyIndex]?.type === "token_tree") {
             found.push([keyword.startIndex, children[bodyIndex].endIndex]);
             index = bodyIndex;

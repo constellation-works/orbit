@@ -1,4 +1,4 @@
-Reinstate a deleted shipped default with its shipped content
+Reinstate a removed shipped default with its shipped content
 
 Usage: orbit auto-task restore [OPTIONS] <NAME>
 

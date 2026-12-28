@@ -196,7 +196,7 @@ const ROOT_WORK: &[GroupedRow] = &[
 
 const ROOT_OPERATE: &[GroupedRow] = &[
     ("run", "Run workflows, drain the backlog, and inspect runs"),
-    ("job", "Define, list, and manage job workflows"),
+    ("job", "List, show, replay and resume job workflows"),
     (
         "script",
         "Grant and inspect workspace scripts a job step may run",
@@ -212,7 +212,7 @@ const ROOT_OPERATE: &[GroupedRow] = &[
 const ROOT_OBSERVE: &[GroupedRow] = &[
     ("attention", "List what waits on an operator"),
     ("audit", "Query the audit event log"),
-    ("log", "Tail the unified Orbit log feed"),
+    ("log", "Print and follow the unified Orbit log feed"),
     (
         "doctor",
         "Diagnose workspace health, provider CLIs, and filesystem access",
@@ -221,7 +221,7 @@ const ROOT_OBSERVE: &[GroupedRow] = &[
 ];
 
 const ROOT_ANALYTICS: &[GroupedRow] = &[
-    ("agents", "Score agents by model and recorded effort"),
+    ("agent", "Score agents by model and recorded effort"),
     (
         "codebase",
         "Rank the repository paths that are risky for agents to change",
@@ -287,10 +287,10 @@ const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
     (
         "orbit experiment",
         &[
-            ("Define", &["create", "update", "clone"]),
+            ("Define", &["add", "update", "clone"]),
             ("Run", &["start", "pause", "resume", "reweight", "assign"]),
             ("Inspect", &["list", "show", "readout"]),
-            ("Close", &["conclude", "abandon", "delete"]),
+            ("Close", &["conclude", "abandon", "remove"]),
         ],
     ),
     (
@@ -320,7 +320,7 @@ const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
         &[
             (
                 "Definitions",
-                &["add", "update", "toggle", "delete", "restore"],
+                &["add", "update", "enable", "disable", "remove", "restore"],
             ),
             ("Inspect", &["list", "show"]),
             ("Operate", &["mint", "recover", "reset"]),
@@ -346,7 +346,7 @@ const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
         &[
             ("Inspect", &["list", "show"]),
             ("Definitions", &["enable", "disable"]),
-            ("Host", &["pause", "resume", "breaker", "init"]),
+            ("Host", &["pause", "resume", "breaker"]),
         ],
     ),
     (

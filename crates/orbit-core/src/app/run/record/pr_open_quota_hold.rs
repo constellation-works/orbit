@@ -11,20 +11,19 @@ use orbit_common::OrbitError;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::github_quota_reset_text;
-use serde_json::Value;
 
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
-use crate::runtime::run_input::carried_task_ids;
 
-/// Tell each task in `input` that `run_id` is held until `reset_epoch_seconds`
-/// and how to resume it. Once per run and task, and best effort: the run's
-/// step records the same guidance, and its outcome stands either way.
+/// Tell each task of the held delivery that `run_id` is held until
+/// `reset_epoch_seconds` and how to resume it. Once per run and task, and best
+/// effort: the run's step records the same guidance, and its outcome stands
+/// either way.
 pub(crate) fn record_pr_open_quota_hold(
     rt: &Run,
     run_id: &str,
-    input: &Value,
+    delivery_task_ids: &[String],
     reset_epoch_seconds: u64,
 ) {
     let message = format!(
@@ -32,8 +31,8 @@ pub(crate) fn record_pr_open_quota_hold(
          `graphql` reads may resume at {}; after the reset, run `orbit job resume {run_id}`.",
         github_quota_reset_text(reset_epoch_seconds)
     );
-    for task_id in carried_task_ids(input) {
-        if let Err(error) = append_comment(rt, run_id, &task_id, &message) {
+    for task_id in delivery_task_ids {
+        if let Err(error) = append_comment(rt, run_id, task_id, &message) {
             tracing::warn!(
                 target: "orbit.core.job_run",
                 run_id,

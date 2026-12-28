@@ -3,7 +3,7 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
 
 /// v79: an experiment's events stay append-only while the experiment exists.
-/// `orbit experiment delete` removes the experiment row first and then its
+/// `orbit experiment remove` removes the experiment row first and then its
 /// events in the same transaction; any other delete of an event is still
 /// refused, and updates always are.
 pub(super) fn apply_experiment_delete(conn: &Connection) -> Result<(), OrbitError> {

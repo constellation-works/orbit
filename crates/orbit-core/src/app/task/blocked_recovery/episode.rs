@@ -7,7 +7,7 @@ use orbit_types::task::{
     ArtifactManifestFileV2, DECISION_REQUESTED_EVENT, DECISION_WITHDRAWN_EVENT, RunFailureBlock,
     Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus, missing_launcher_in,
 };
-use orbit_types::workflow::RecoveryFault;
+use orbit_types::workflow::{DeliveryRefusal, RecoveryFault};
 
 use super::backstop::note_field;
 use super::{ATTRIBUTION_SLACK_MS, MAX_EPISODE_AGE_HOURS};
@@ -120,10 +120,19 @@ impl BlockEpisode {
                 .and_then(|failure| failure.error_code.as_deref()),
             Some(&note),
         );
+        // [ORB-43161] A run held on a refused source repair blocks the same
+        // way: only the operator can choose explicit repair or discard.
+        let source_repair = block
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.error_code.as_deref())
+            .and_then(DeliveryRefusal::from_error_code)
+            == Some(DeliveryRefusal::SourceRepairDecision);
         if orbit_types::workflow::is_validation_environment_failure(None, Some(&note))
             || operator_prerequisite
             || agent_blocker
             || owner_signoff
+            || source_repair
         {
             return None;
         }

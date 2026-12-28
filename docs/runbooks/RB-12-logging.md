@@ -14,10 +14,10 @@ created_date: 2026-07-16
 
 # Inspect and Retain Logs
 
-Run `orbit log tail` to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention. Orbit writes structured JSONL to `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl` beside it, rotates them by fixed size and age caps, and merges both feeds in the tail.
+Run `orbit log` to read or filter logs, diagnose missing events, or verify process and routine-sweep log retention. Orbit writes structured JSONL to `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl` beside it, rotates them by fixed size and age caps, and merges both feeds in the tail.
 
 ```sh
-orbit log tail -n 100                        # four-column view of recent events
+orbit log -n 100                        # four-column view of recent events
 ```
 
 **On this page**
@@ -32,13 +32,13 @@ orbit log tail -n 100                        # four-column view of recent events
 
 ## Read and filter logs
 
-Use `orbit log tail` to read both active JSONL (JSON Lines) feeds together, or filter the sink directly with `jq`:
+Use `orbit log` to read both active JSONL (JSON Lines) feeds together, or filter the sink directly with `jq`:
 
 ```sh
-orbit log tail -n 100                        # four-column view of recent events
-orbit log tail -f --level warn               # follow, warnings and up
-orbit log tail --target orbit.policy --since 1h
-orbit log tail --json                        # raw JSONL lines
+orbit log -n 100                        # four-column view of recent events
+orbit log -f --level warn               # follow, warnings and up
+orbit log --target orbit.policy --since 1h
+orbit log --json                        # raw JSONL lines
 
 # jq directly on the sink:
 jq -r 'select(.level=="ERROR")
@@ -55,13 +55,13 @@ Before diagnosing a missing or unexpected log, confirm five things:
 - the selected root (`--root` or `ORBIT_ROOT`); and
 - the config file used by the process.
 
-### How `orbit log tail` reads, follows and caps lines
+### How `orbit log` reads, follows and caps lines
 
-`orbit log tail` merges both active feeds by default. Passing `--path` or `$ORBIT_LOG_PATH` reads another sink; any filename other than `orbit.jsonl` reads a single file.
+`orbit log` merges both active feeds by default. Passing `--path` or `$ORBIT_LOG_PATH` reads another sink; any filename other than `orbit.jsonl` reads a single file.
 
-When neither global feed exists, a one-shot `orbit log tail` exits non-zero with `orbit log file not found`. With `-f`, it waits for either feed to appear.
+When neither global feed exists, a one-shot `orbit log` exits non-zero with `orbit log file not found`. With `-f`, it waits for either feed to appear.
 
-In follow mode (`-f`), `orbit log tail` handles file replacement and truncation automatically:
+In follow mode (`-f`), `orbit log` handles file replacement and truncation automatically:
 
 - It drains the open file after a rename, waits if the active path is temporarily absent, and follows the replacement from its beginning.
 - If the open file shrinks below the read offset, it restarts from the beginning.
@@ -69,7 +69,7 @@ In follow mode (`-f`), `orbit log tail` handles file replacement and truncation 
 - Incomplete records wait for a newline; unfinished bytes from an archive or truncated file are discarded when switching to new contents.
 - Writes to an archive after switching to the replacement are not followed.
 
-`orbit log tail` admits at most 1 MiB per JSONL record, excluding the newline, in history and follow mode (including `--lines 0`). Larger records are silently skipped through their next newline, like malformed JSON.
+`orbit log` admits at most 1 MiB per JSONL record, excluding the newline, in history and follow mode (including `--lines 0`). Larger records are silently skipped through their next newline, like malformed JSON.
 
 An oversized incomplete record stays in discard mode across EOF polls without retaining more bytes. Rotation or truncation resets that state, and later ordinary records still pass through the selected filters and output mode.
 
@@ -186,7 +186,7 @@ Clients needing rotation-safe resume must use the opaque snapshot cursor, URL-en
 
 ## Check routine sweep logs on macOS and Linux
 
-On macOS, the `com.orbit.sweep` launchd agent installed by `orbit routine init --install-clock` redirects `orbit clock tick` stdout and stderr to a separate file, not the JSONL sink:
+On macOS, the `com.orbit.sweep` launchd agent installed by `orbit clock install` redirects `orbit clock tick` stdout and stderr to a separate file, not the JSONL sink:
 
 ```text
 ~/.orbit/logs/sweep.log

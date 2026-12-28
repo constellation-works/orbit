@@ -30,7 +30,7 @@ definitions land disabled and become active only through an operator act. Orbit 
 26 into each workspace. The routines `worktree_gc` and `task_pilot` are seeded
 enabled. Other shipped routines are seeded disabled. Among auto-tasks, none is seeded enabled; `host-health` is seeded disabled
 ([ORB-24934], reversing [ORB-21596]); enable it with
-`orbit auto-task toggle host-health on`. The routine
+`orbit auto-task enable host-health`. The routine
 `crew_performance_refresh` ([ORB-17816]), once seeded enabled,
 was retired in [ORB-22804]. Seeded definitions carry managed
 provenance and digest-based retirement ([ORB-10800]). A distribution can narrow the Orbit defaults its workspace carries and choose

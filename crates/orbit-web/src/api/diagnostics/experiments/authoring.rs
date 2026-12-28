@@ -156,7 +156,7 @@ pub(in crate::api) async fn diagnostics_experiment_create(
     // Core validates the name, so a missing one is its refusal, not ours.
     let name = body.name.take().unwrap_or_default();
     let (input, by) = body.into_input(None);
-    experiment_write(core, "experiment create", move |core| {
+    experiment_write(core, "experiment add", move |core| {
         experiment::exec(core, Command::create_experiment(&name, input, by, origin))
             .map(Outcome::into_value)
     })
