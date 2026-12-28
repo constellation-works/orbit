@@ -33,6 +33,11 @@ function spans(tree, source) {
             uses.push([start, end]);
         } else if (type === "macro_definition" || splitMacroDefinition(node)) {
             macros.push([start, end]);
+        } else if (type === "token_tree") {
+            const nested = nestedMacroDefinition(node);
+            if (nested) {
+                macros.push(nested);
+            }
         }
         if (start < end && (parentType === "source_file" || parentType === "declaration_list") &&
             type !== "attribute_item" && type !== "inner_attribute_item" && !node.hasError) {
@@ -54,6 +59,36 @@ function splitMacroDefinition(node) {
     return node.type === "macro_invocation" && node.hasError &&
         node.childForFieldName("macro")?.text === "macro_rules" &&
         node.namedChildren.some((child) => child.isError && child.namedChild(0)?.type === "identifier");
+}
+
+function nestedMacroDefinition(node) {
+    // Macro invocation bodies are token trees, so a macro_rules! nested in one
+    // has no macro_definition node. Recognize its direct token sequence while
+    // the outer visit still walks nested token trees recursively.
+    const children = node.children;
+    const next = (index) => {
+        let cursor = index + 1;
+        while (cursor < children.length &&
+            (children[cursor].type === "line_comment" || children[cursor].type === "block_comment")) {
+            cursor++;
+        }
+        return cursor;
+    };
+    for (let index = 0; index < children.length; index++) {
+        const keyword = children[index];
+        if (keyword.type !== "identifier" || keyword.text !== "macro_rules") {
+            continue;
+        }
+        const bangIndex = next(index);
+        const nameIndex = next(bangIndex);
+        const bodyIndex = next(nameIndex);
+        if (children[bangIndex]?.type === "!" &&
+            children[nameIndex]?.type === "identifier" &&
+            children[bodyIndex]?.type === "token_tree") {
+            return [keyword.startIndex, children[bodyIndex].endIndex];
+        }
+    }
+    return null;
 }
 
 async function main() {
