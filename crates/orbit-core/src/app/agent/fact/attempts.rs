@@ -140,6 +140,7 @@ fn delivery_leaf_runs(
                         crew: run.resolved_crew.clone(),
                         model: run.crew_model.clone(),
                         run_id: Some(run.run_id.to_string()),
+                        accounting_run_id: None,
                         reported_effort: None,
                     },
                 },
@@ -245,6 +246,7 @@ pub(super) fn assigned_runner(
         run_id: settled
             .and_then(|runner| runner.run_id.clone())
             .or_else(|| field("/run_context/run_id")),
+        accounting_run_id: settled.and_then(|runner| runner.accounting_run_id.clone()),
         reported_effort: settled.and_then(|runner| runner.reported_effort.clone()),
     }
 }

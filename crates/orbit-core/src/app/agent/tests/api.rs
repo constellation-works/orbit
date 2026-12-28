@@ -264,6 +264,8 @@ fn invocation(
         activity_id: Some(activity_id.into()),
         duration_ms,
         follower_reported: false,
+        follower_machine_id: None,
+        local_machine_id: None,
     }
 }
 

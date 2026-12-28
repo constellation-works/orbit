@@ -1514,8 +1514,24 @@ fn record_follower_invocation(
     usage: TokenUsage,
     provider_cost_usd: Option<f64>,
 ) {
-    let workspace = pair.follower.base().workspace_id().unwrap();
-    let store = pair.follower.stored().sqlite_store().unwrap();
+    record_invocation(
+        &pair.follower,
+        (leaf, task_id),
+        (activity_id, model, effort),
+        usage,
+        provider_cost_usd,
+    );
+}
+
+fn record_invocation(
+    runtime: &orbit_core::runtime::Run,
+    (leaf, task_id): (&str, &str),
+    (activity_id, model, effort): (&str, &str, ReasoningEffort),
+    usage: TokenUsage,
+    provider_cost_usd: Option<f64>,
+) {
+    let workspace = runtime.base().workspace_id().unwrap();
+    let store = runtime.stored().sqlite_store().unwrap();
     let execution_id = store
         .write(|tx| {
             tx.invocation().insert_agent_execution(
@@ -1668,6 +1684,19 @@ fn a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage() {
         Some(0.50),
     );
 
+    // A different local task can have the same host-local run ID.
+    record_invocation(
+        &pair.wire.owner,
+        (&leaf, "unrelated-owner-task"),
+        ("implement_one", model, ReasoningEffort::Low),
+        TokenUsage {
+            input: 100,
+            output: 50,
+            ..Default::default()
+        },
+        Some(100.0),
+    );
+
     let delivered = handoff(&pair.admission(&leaf));
     pair.leaf_hands_off(&leaf);
     let settled = pair.pass(&drain);
@@ -1764,8 +1793,14 @@ fn a_follower_settled_delivery_populates_implementer_cost_and_rank_coverage() {
         .expect("orchestrator_invocation_metrics");
     let total_invocations: u64 = metrics.buckets.iter().map(|b| b.invocation_count).sum();
     let total_provider_cost: f64 = metrics.buckets.iter().map(|b| b.provider_cost_usd).sum();
-    assert_eq!(total_invocations, 2, "{metrics:#?}");
-    assert!((total_provider_cost - 2.25).abs() < 1e-9, "{metrics:#?}");
+    assert_eq!(total_invocations, 3, "{metrics:#?}");
+    assert!((total_provider_cost - 102.25).abs() < 1e-9, "{metrics:#?}");
+    assert_eq!(
+        tokens["unrelated-owner-task"]
+            .implement
+            .normalized_token_total,
+        150
+    );
 }
 
 /// An older follower that omits `invocations` on settlement still settles
@@ -1776,6 +1811,16 @@ fn an_older_follower_omitting_invocations_still_settles_cleanly() {
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let task_id = pair.claimed_task(&leaf);
+    record_invocation(
+        &pair.wire.owner,
+        (&leaf, "unrelated-owner-task"),
+        ("implement_one", "claude-sonnet-5-6", ReasoningEffort::Low),
+        TokenUsage {
+            input: 100,
+            ..Default::default()
+        },
+        Some(100.0),
+    );
     let record = pair.admission(&leaf);
     let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
     let input = json!({
@@ -1808,6 +1853,8 @@ fn an_older_follower_omitting_invocations_still_settles_cleanly() {
         .iter()
         .find(|row| row["model"] == "claude-sonnet-5-6")
         .unwrap_or_else(|| panic!("expected row in {card:#}"));
+    assert_eq!(row["reasoning_effort"], "high");
+    assert_eq!(row["effort_sources"], json!({"follower_report": 1}));
     assert_eq!(scorecard_stat(row, "cost_missing_run_attempts"), &json!(1));
     assert_eq!(
         scorecard_stat(row, "cost_per_weighted_landed"),

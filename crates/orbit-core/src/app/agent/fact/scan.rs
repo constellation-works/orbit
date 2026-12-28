@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::attempts::{PulledClaimRunners, implementation_runs};
 use super::implementer::mark_implementer_less_attempts;
-use super::invocations::AgentInvocationFacts;
+use super::invocations::{AgentInvocationFacts, follower_run_key};
 use super::launches::AgentLaunchFacts;
 use super::model::{AgentFacts, RegressionLink, Runner, SCAN_DAYS};
 use super::review::judge_rejects;
@@ -129,6 +129,10 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
                 crew: leaf.crew.clone(),
                 model: leaf.crew_model.clone(),
                 run_id: leaf.leaf_run_id.clone(),
+                accounting_run_id: Some(follower_run_key(
+                    &leaf.machine_id,
+                    leaf.leaf_run_id.as_deref().unwrap_or(&leaf.claim_id),
+                )),
                 reported_effort: leaf.reasoning_effort.clone(),
             };
             (leaf.task_id.as_str(), leaf.claim_id.as_str(), runner)
@@ -138,6 +142,10 @@ pub(in crate::app::agent) fn scan(runtime: &Run) -> Result<AgentFacts, OrbitErro
                 crew: late.crew.clone(),
                 model: late.crew_model.clone(),
                 run_id: late.leaf_run_id.clone(),
+                accounting_run_id: Some(follower_run_key(
+                    &late.machine_id,
+                    late.leaf_run_id.as_deref().unwrap_or(&late.claim_id),
+                )),
                 reported_effort: late.reasoning_effort.clone(),
             };
             (late.task_id.as_str(), late.claim_id.as_str(), runner)
@@ -339,9 +347,8 @@ fn aggregate_costs(records: Vec<InvocationRecord>) -> (ImplementationCosts, Pilo
 }
 
 /// Merge follower-reported leaf invocation costs into `run_costs` and
-/// `pilot_run_costs` for leaf runs absent from the owner's local `invocations`
-/// table, using the same provider/derived pricing and unpriced-invocation
-/// propagation rules as [`aggregate_costs`].
+/// `pilot_run_costs` under machine-qualified leaf identities, using the same
+/// pricing and unpriced-invocation propagation rules as [`aggregate_costs`].
 fn merge_follower_run_costs(
     run_costs: &mut ImplementationCosts,
     pilot_run_costs: &mut PilotRunCosts,
@@ -371,8 +378,9 @@ fn merge_one_follower_leaf_cost(
     if leaf.invocations.is_empty() || leaf.run_id.trim().is_empty() {
         return;
     }
-    let merge_impl = !run_costs.contains_key(&leaf.run_id);
-    let merge_pilot = !pilot_run_costs.contains_key(&leaf.run_id);
+    let key = follower_run_key(&leaf.machine_id, &leaf.run_id);
+    let merge_impl = !run_costs.contains_key(&key);
+    let merge_pilot = !pilot_run_costs.contains_key(&key);
     if !merge_impl && !merge_pilot {
         return;
     }
@@ -419,9 +427,9 @@ fn merge_one_follower_leaf_cost(
         }
     }
     if let Some(total) = impl_total {
-        run_costs.insert(leaf.run_id.clone(), total);
+        run_costs.insert(key.clone(), total);
     }
     if let Some(total) = pilot_total {
-        pilot_run_costs.insert(leaf.run_id.clone(), total);
+        pilot_run_costs.insert(key.clone(), total);
     }
 }
