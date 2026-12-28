@@ -103,12 +103,14 @@ def tokenize(source):
         if char in "bc" and i + 1 < n and source[i + 1] == "'":
             nxt = char_literal(source, i + 1)
             if nxt is not None:
+                tokens.append(Token("char", "", line))
                 line += source.count("\n", i, nxt)
                 i = nxt
                 continue
         if char == "'":
             nxt = char_literal(source, i)
             if nxt is not None:
+                tokens.append(Token("char", "", line))
                 line += source.count("\n", i, nxt)
                 i = nxt
                 continue
@@ -126,6 +128,7 @@ def tokenize(source):
             i = nxt
             continue
         if char.isdigit():
+            tokens.append(Token("number", "", line))
             i = number(source, i)
             continue
         if char.isalpha() or char == "_":
@@ -136,7 +139,7 @@ def tokenize(source):
             i = j
             continue
         three = source[i:i + 3]
-        if three in ("<<=", ">>="):
+        if three in ("<<=", ">>=", "..="):
             tokens.append(Token("punct", three, line))
             i += 3
             continue
@@ -717,6 +720,7 @@ def block_after(tokens, keyword_index, end):
     keyword = tokens[keyword_index].text
     cursor = keyword_index + 1
     in_pattern = False
+    generic_end = None
     while cursor < end:
         text = tokens[cursor].text
         if text == "let":
@@ -730,6 +734,14 @@ def block_after(tokens, keyword_index, end):
             continue
         elif text == "=":
             in_pattern = False
+        elif text == "::" and cursor + 1 < end and tokens[cursor + 1].text == "<":
+            # A turbofish `>` closes generic arguments rather than comparing operands.
+            after = skip_angle(tokens, cursor + 1, end)
+            if after is None:
+                return None
+            cursor = after
+            generic_end = after
+            continue
         elif text in OPENERS:
             after = skip_group(tokens, cursor, end)
             if after is None:
@@ -740,7 +752,7 @@ def block_after(tokens, keyword_index, end):
                         return cursor, after
                 elif (
                     not in_pattern
-                    and tokens[cursor - 1].text not in BLOCK_PREFIXES
+                    and (cursor == generic_end or tokens[cursor - 1].text not in BLOCK_PREFIXES)
                     and (after >= end or tokens[after].text not in CONDITION_OPERATORS)
                 ):
                     return cursor, after
