@@ -10,7 +10,7 @@
 //!
 //! The linear sum above is the CPU forecast only. For memory the forecast is
 //! a normal-model estimate of the profiled deliveries' summed memory,
-//! clamped between the maximum and sum of their survival-weighted profile
+//! floored at the maximum of their survival-weighted profile
 //! p90s, with flat memory added afterward (`memory.rs`).
 //!
 //! - **Running deliveries** are every workspace's live delivery runs, grouped
@@ -65,7 +65,7 @@ use super::profile::{ProfileKey, ProfileLookup, ProfilePeak, ProfileSet, Profile
 pub(crate) use build::build_forecast;
 pub use fit::{ForecastGap, GapMiss, GapResource, IdleHostAdmission};
 pub(crate) use host_load::HostLoadProbe;
-pub(crate) use memory::MemoryTerms;
+pub(crate) use memory::{MemoryScenarios, MemoryTerms};
 pub use record::{ACCURACY_OFFSETS, ForecastPoints};
 pub use simulated::{SimulatedDelivery, SimulatedHost, simulated_forecast};
 
@@ -177,7 +177,7 @@ pub struct HostLoadForecast {
     pub memory: ForecastSeries,
     /// What `memory` sums at each minute, for adding candidates to it.
     #[serde(skip)]
-    pub(crate) memory_terms: Vec<MemoryTerms>,
+    pub(crate) memory_terms: Vec<MemoryScenarios>,
     /// The profiles the forecast used, for the caller's candidate lookups.
     #[serde(skip)]
     pub profiles: Arc<ProfileSet>,

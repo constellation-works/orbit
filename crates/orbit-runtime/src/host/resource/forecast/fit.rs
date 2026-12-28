@@ -1,6 +1,6 @@
 //! Gap fit: whether a candidate's profile fits under the forecast.
 
-use super::{HostLoadForecast, MemoryTerms};
+use super::{HostLoadForecast, MemoryScenarios, MemoryTerms};
 use crate::host::resource::profile::ResourceProfile;
 
 /// The resource a candidate would push past its threshold.
@@ -47,7 +47,7 @@ impl GapMiss {
 #[derive(Debug, Clone)]
 pub struct ForecastGap {
     cpu: Vec<f64>,
-    memory: Vec<MemoryTerms>,
+    memory: Vec<MemoryScenarios>,
     cpu_total: f64,
     memory_total: f64,
     cpu_limit: f64,
@@ -104,14 +104,15 @@ impl ForecastGap {
                     percent: cpu / self.cpu_total * 100.0,
                 });
             }
-            let forecast = if over_forecast {
-                self.memory[t]
+            let mut forecast = if over_forecast {
+                self.memory[t].clone()
             } else {
-                MemoryTerms::default()
+                MemoryScenarios::new(MemoryTerms::default())
             };
-            let memory = own
-                .map_or(forecast, |own| forecast.with_profiled(own, own.alive))
-                .bytes();
+            if let Some(own) = own {
+                forecast.add_profiled(own, own.alive);
+            }
+            let memory = forecast.bytes();
             if memory > self.memory_limit {
                 return Some(GapMiss {
                     resource: GapResource::Memory,

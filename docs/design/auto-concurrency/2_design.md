@@ -758,8 +758,8 @@ F_mem(t) = B + held flat + max(Σ μ_i + 2.6 · sqrt(Σ v_i), max p_i)
 in whole bytes. The p90 sum is recorded for replay but does not cap the
 estimate: survival weighting can make that sum smaller than the tail.
 The baseline and deliveries held at their measured use are flat bytes added
-after the maximum. A pending pull counts the alternative with the most `p_i`
-as one delivery (§5.2). The multiplier is empirical, not a normal p95 or a
+after the maximum. A pending pull counts the combination of one alternative per request that maximizes
+the whole estimate (§5.2). The multiplier is empirical, not a normal p95 or a
 guarantee. A replay on dk-server-2 of 2,898 recorded pairs through 2026-12-28
 06:59 UTC gave under-rates 1.6%, 3.0%, 3.7%, 4.8% at +5, +10, +20, +30
 minutes. Mean over-forecast was 11.50, 10.14, 6.72, 4.12 GiB respectively.
@@ -1109,8 +1109,8 @@ over `Tx::admission_load()`:
   deleted when the next lock is taken. A pending pull holds the alternatives
   in its final admissible set under one `pending:<request_id>` key. Its CPU
   contribution is the maximum at each minute across those alternatives, and
-  its memory the alternative with the most 90th-percentile memory at that
-  minute, counted as one delivery in §4.1's bounded estimate, not their sum:
+  its memory the worst combination of one alternative per pending request in
+  §4.1's estimate, recalculated when fitting a candidate:
   exactly one task can be granted. This covers different CPU and memory
   peaks without assuming one profile dominates both.
 - **One reservation per task.** Writing a decision's reservations replaces
