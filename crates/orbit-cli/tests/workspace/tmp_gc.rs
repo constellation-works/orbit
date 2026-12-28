@@ -134,12 +134,29 @@ fn previews_and_confirmation_report_bytes_and_preserve_the_directory() {
         .args(["gc", "tmp"])
         .assert()
         .success()
+        .stdout(predicates::str::contains("Nothing was removed."))
         .stdout(predicates::str::contains(
-            "operator.log action=would_remove bytes_reclaimable=4 bytes_reclaimed=0",
+            "2 entries (10 B) would be removed.",
         ))
-        .stdout(predicates::str::contains(
-            "step-recovery action=would_remove bytes_reclaimable=6 bytes_reclaimed=0",
-        ));
+        .stdout(predicates::str::contains("would remove, 4 B"))
+        .stdout(predicates::str::contains("operator.log"))
+        .stdout(predicates::str::contains("would remove, 6 B"))
+        .stdout(predicates::str::contains("step-recovery"))
+        .stdout(predicates::str::contains("orbit gc tmp --confirm"));
+    let tmp_pty = crate::store_gc::assert_gc_pty(
+        &fixture.work,
+        &fixture.home,
+        &["gc", "tmp"],
+        false,
+        true,
+        true,
+    );
+    assert!(
+        tmp_pty.contains("Nothing was removed.")
+            && tmp_pty.contains("2 entries (10 B) would be removed.")
+            && tmp_pty.contains("orbit gc tmp --confirm"),
+        "{tmp_pty}"
+    );
     fixture
         .orbit()
         .args(["gc", "tmp", "--confirm", "--dry-run"])
@@ -163,16 +180,22 @@ fn previews_and_confirmation_report_bytes_and_preserve_the_directory() {
     assert!(fixture.tmp().is_dir());
     assert_eq!(fs::read_dir(fixture.tmp()).unwrap().count(), 0);
     assert_eq!(fs::read(&state_sentinel).unwrap(), b"outside scratch");
-    fixture.populate();
-    fixture
-        .orbit()
-        .env("ORBIT_OPERATOR", "1")
-        .args(["gc", "tmp", "--confirm"])
-        .assert()
-        .success()
-        .stdout(predicates::str::contains(
-            "entries_removed=2 total_bytes_reclaimable=10 total_bytes_reclaimed=10",
-        ));
+    for columns in [60u16, 80, 120] {
+        fixture.populate();
+        let applied_pty = crate::store_gc::assert_gc_pty_at_width(
+            &fixture.work,
+            &fixture.home,
+            &["gc", "tmp", "--confirm"],
+            true,
+            false,
+            true,
+            columns,
+        );
+        assert!(
+            applied_pty.contains("Removed 2 entries (10 B)."),
+            "{applied_pty}"
+        );
+    }
     assert_eq!(fs::read_dir(fixture.tmp()).unwrap().count(), 0);
     assert_eq!(
         fixture.json(&["gc", "tmp", "--confirm", "--json"])["entries_removed"],

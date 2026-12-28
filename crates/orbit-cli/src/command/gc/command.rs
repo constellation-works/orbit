@@ -7,7 +7,7 @@ use super::audit::AuditGcArgs;
 use super::deployments::DeploymentGcArgs;
 use super::journal::JournalGcArgs;
 use super::runs::RunGcArgs;
-use super::support::summary_line;
+use super::support::{audit_blocks, deployment_blocks, journal_blocks, run_blocks, tmp_blocks};
 use super::tmp::TmpGcArgs;
 use super::worktrees::WorktreeGcArgs;
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
@@ -80,28 +80,8 @@ impl ExecuteCore for TmpGcArgs {
         let doc = serde_json::to_value(&result).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize tmp GC report: {error}"))
         })?;
-        let mut lines: Vec<_> = result
-            .reports
-            .iter()
-            .map(|report| {
-                format!(
-                    "path={} action={} bytes_reclaimable={} bytes_reclaimed={}",
-                    report.path.display(),
-                    if result.dry_run {
-                        "would_remove"
-                    } else {
-                        "removed"
-                    },
-                    report.bytes_reclaimable,
-                    report.bytes_reclaimed,
-                )
-            })
-            .collect();
-        lines.push(format!(
-            "entries_removed={} total_bytes_reclaimable={} total_bytes_reclaimed={}",
-            result.entries_removed, result.bytes_reclaimable, result.bytes_reclaimed,
-        ));
-        Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
+        let blocks = tmp_blocks(&result);
+        Ok(Payload::blocks(doc, blocks).into())
     }
 }
 
@@ -117,32 +97,8 @@ impl ExecuteCore for DeploymentGcArgs {
         let doc = serde_json::to_value(&result).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize deployment GC report: {error}"))
         })?;
-        let mut lines: Vec<_> = result
-            .entries
-            .iter()
-            .map(|entry| {
-                format!(
-                    "class={} path={} action={} reason={} bytes={} modified_at={}",
-                    entry.class.as_str(),
-                    entry.path.display(),
-                    entry.action,
-                    entry.reason,
-                    entry.bytes,
-                    entry.modified_at.as_deref().unwrap_or("-"),
-                )
-            })
-            .collect();
-        lines.push(format!(
-            "mode={} keep={} entries_removed={} total_bytes_reclaimable={} \
-             total_bytes_reclaimed={} total_bytes_kept={}",
-            if result.dry_run { "plan" } else { "confirm" },
-            result.keep,
-            result.entries_removed,
-            result.bytes_reclaimable,
-            result.bytes_reclaimed,
-            result.bytes_kept,
-        ));
-        Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
+        let blocks = deployment_blocks(&result);
+        Ok(Payload::blocks(doc, blocks).into())
     }
 }
 
@@ -158,32 +114,8 @@ impl ExecuteCore for AuditGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize audit GC report: {error}"))
         })?;
-        let mut lines = vec![format!(
-            "audit_reservations cleared={} marked_unresolved={}",
-            report.reservations.cleared, report.reservations.marked_unresolved
-        )];
-        lines.extend(report.tables.iter().map(|table| {
-            format!(
-                "table={} scope={} rows={} bytes={} rows_removed={}",
-                table.table, table.scope, table.rows, table.bytes, table.rows_removed
-            )
-        }));
-        let blobs = &report.blobs;
-        lines.push(format!(
-            "blobs={} blob_bytes={} unreferenced={} unreferenced_bytes={} pending={} recent={} \
-             stale_markers={} removed={} removed_bytes={}",
-            blobs.blobs,
-            blobs.bytes,
-            blobs.unreferenced,
-            blobs.unreferenced_bytes,
-            blobs.pending,
-            blobs.recent,
-            blobs.stale_markers,
-            blobs.removed,
-            blobs.removed_bytes,
-        ));
-        lines.push(summary_line(&doc));
-        Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
+        let blocks = audit_blocks(&report);
+        Ok(Payload::blocks(doc, blocks).into())
     }
 }
 
@@ -199,28 +131,8 @@ impl ExecuteCore for RunGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize run GC report: {error}"))
         })?;
-        let mut lines = vec![format!(
-            "table=job_run_states scope=workspace runs={} bytes={} runs_archived={}",
-            report.runs, report.state_bytes, report.runs_archived
-        )];
-        lines.extend(report.resource_minutes.iter().map(|table| {
-            format!(
-                "table={} scope=host retention_days={} rows={} rows_removed={}",
-                table.table, table.retention_days, table.rows, table.rows_removed
-            )
-        }));
-        let forecasts = &report.backlog_forecasts;
-        lines.push(format!(
-            "table={} scope=workspace retention_days={} kept_newest={} rows={} bytes={} rows_removed={}",
-            forecasts.table,
-            forecasts.retention_days,
-            forecasts.kept_newest,
-            forecasts.rows,
-            forecasts.bytes,
-            forecasts.rows_removed
-        ));
-        lines.push(summary_line(&doc));
-        Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
+        let blocks = run_blocks(&report);
+        Ok(Payload::blocks(doc, blocks).into())
     }
 }
 
@@ -236,15 +148,8 @@ impl ExecuteCore for JournalGcArgs {
         let doc = serde_json::to_value(&report).map_err(|error| {
             OrbitError::Execution(format!("failed to serialize journal GC report: {error}"))
         })?;
-        let lines = [
-            format!(
-                "table=task_commit_journal scope=workspace rows={} bytes={} rows_removed={} \
-                 selection_ms={}",
-                report.rows, report.bytes, report.rows_removed, report.selection_ms
-            ),
-            summary_line(&doc),
-        ];
-        Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
+        let blocks = journal_blocks(&report);
+        Ok(Payload::blocks(doc, blocks).into())
     }
 }
 
