@@ -179,7 +179,7 @@ pub(super) fn toggle(fixture: &Fixture, state: &str) {
         return;
     }
     fixture
-        .command(&["auto-task", "toggle", CONSUMER, state])
+        .command(&["auto-task", "enable", CONSUMER])
         .assert()
         .success();
 }
