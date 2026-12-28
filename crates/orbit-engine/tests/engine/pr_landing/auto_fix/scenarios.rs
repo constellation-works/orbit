@@ -2,6 +2,8 @@
 
 #[path = "publication_lease.rs"]
 mod publication_lease;
+#[path = "red_base_wait.rs"]
+mod red_base_wait;
 
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
