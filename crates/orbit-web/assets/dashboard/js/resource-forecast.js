@@ -374,11 +374,13 @@ function share(value) {
 
 // Under-rate warning thresholds. CPU is forecast at the mean, so about half the
 // minutes land under it and only a rate over 60% is the model's own error.
-// Memory is a calibrated tail estimate: profiled mean plus an empirical
-// multiplier of 2.6 standard deviations, floored by the largest
-// survival-weighted profile p90, with flat memory added afterward and no
-// p90-sum ceiling. The covered-cohort under-rate target is 5%, and a rate
-// over twice that is marked.
+// The current admission estimator for memory is a calibrated tail estimate:
+// profiled mean plus an empirical multiplier of 2.6 standard deviations,
+// floored by the largest survival-weighted profile p90, with flat memory
+// added afterward and no p90-sum ceiling. The covered-cohort under-rate
+// target is 5%, and a rate over twice that is marked. The Accuracy tables
+// summarize saved forecast values, which may predate that estimator (see the
+// footnote in accuracyPanel).
 const CPU_UNDER_WARN = 0.6;
 const MEM_UNDER_WARN = 0.1;
 
@@ -473,7 +475,7 @@ function accuracyPanel(accuracy) {
       missLine("Whole-host memory miss", worstMiss(offsets, "memory"), memFormat),
     ].filter(Boolean)),
     covered ? null : el("p", { class: "fc-line rf-foot", text: "This host's report has no covered-cohort figures, so those cells show —." }),
-    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. ↑ marks covered-cohort CPU under-rates above 60% and memory under-rates above 10%, before rounding. CPU is forecast at its mean. Memory is a calibrated tail estimate: the profiled mean plus an empirical multiplier of 2.6 standard deviations, floored by the largest survival-weighted profile p90, with flat memory added afterward and no sum of those p90s as a ceiling; its covered-cohort under-rate target is 5%. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
+    el("p", { class: "fc-line rf-foot", text: "Under is the share of paired minutes whose measured load was above the forecast. ↑ marks covered-cohort CPU under-rates above 60% and memory under-rates above 10%, before rounding. These tables summarize the forecast values saved when each forecast was recorded, paired with measured load; they are not recomputed with the current estimator. CPU is forecast at its mean. The current admission estimator for memory is a calibrated tail estimate: the profiled mean plus an empirical multiplier of 2.6 standard deviations, floored by the largest survival-weighted profile p90, with flat memory added afterward and no sum of those p90s as a ceiling; its covered-cohort under-rate target is 5%. Saved rows from before that calibration used an earlier clamped estimate (a normal p95 bounded by the largest and sum of survival-weighted profile p90s), and this selection is the newest 5,000 forecasts of any age, so it can mix the two or contain only pre-calibration forecasts. CPU in cores. Whole-host columns match orbit run profiles --accuracy; covered-cohort columns match its --wide ATTR_ columns." }),
   ].filter(Boolean);
 }
 
