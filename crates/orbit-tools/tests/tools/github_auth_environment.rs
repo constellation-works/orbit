@@ -488,79 +488,90 @@ BCHfmiJz+zMwgBzvMH4=\n\
             "exhausted 401 refresh must not spawn a retry child"
         );
 
-        // 2) run_gh_request: successful 401 refresh leaves only remaining budget for retry.
-        //    The fixed clock advances exactly 120 ms after identity, so the
-        //    initial child is handed the full 1,000 ms budget and the retry
-        //    exactly 880 ms; the observer records the exact `timeout_ms`
-        //    values passed to `run_process`, so a reset to the original
-        //    1,000 ms budget (or any overlong value) fails deterministically.
-        //    Those handed values are also the children's real timeouts: the
-        //    stale and retry scripts sleep 400 ms and 300 ms before recording
-        //    their tokens, leaving 600 ms and 580 ms of start-up margin.
-        //    Case 3's successful refresh differs: it uses the real clock
-        //    across a 200 ms identity delay, so `guarded_log_read` clamps
-        //    its retry to only the remaining time (asserted `<= 850 ms`),
-        //    not an exact remaining value like this case's 880 ms.
-        let fixture = TempDir::new().unwrap();
-        let calls = fixture.path().join("calls");
-        write_script_gh(
-            fixture.path(),
-            &format!(
-                "if [ \"$GH_TOKEN\" = stale-token ]; then\n\
-                   sleep 0.4\n\
-                   printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
-                   echo 'gh: Bad credentials (HTTP 401)' >&2\n\
-                   exit 1\n\
-                 fi\n\
-                 sleep 0.3\n\
-                 printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
-                 exec sleep 30",
-                calls.display(),
-                calls.display()
-            ),
-        );
-        let (env, app) = write_app_env(&fixture);
-        seed_installation_cache(&app, "stale-token").unwrap();
-        let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
-        let req = orbit_tools::github_cli::gh_exec_request(
-            vec!["api".into(), "repos/acme/orbit".into()],
-            None,
-            1_000,
-        );
-        let started = Instant::now();
-        let (res, observed_timeouts) = github_quota::with_observed_process_timeouts(|| {
-            github_quota::with_fixed_clock(|| {
-                with_clock_advance_after_identity(Duration::from_millis(120), || {
-                    with_api_base(api.url(), || {
-                        github_quota::run_gh_request(&env, Delivery, &req)
+        // 2) run_gh_request: a successful 401 refresh leaves only the remaining
+        //    budget for retry. The fixed clock advances exactly 120 ms after
+        //    identity, so the initial child receives 1,000 ms and the retry
+        //    receives exactly 880 ms. The main path delays the retry by 720 ms
+        //    before logging its token, preserving the startup margin that a
+        //    normal run had before this fixture added unconditional sleeps.
+        //    A separate controlled run below keeps the 400 ms stale-child and
+        //    300 ms retry-child delays without spending that margin in the
+        //    main path. Case 3's successful refresh differs: it uses the real
+        //    clock across a 200 ms identity delay, so `guarded_log_read`
+        //    clamps its retry to only the remaining time (asserted `<= 850
+        //    ms`), not an exact remaining value like this case's 880 ms.
+        let run_retry_case = |stale_delay: &str, retry_delay: &str| {
+            let fixture = TempDir::new().unwrap();
+            let calls = fixture.path().join("calls");
+            write_script_gh(
+                fixture.path(),
+                &format!(
+                    "if [ \"$GH_TOKEN\" = stale-token ]; then\n\
+                       sleep {stale_delay}\n\
+                       printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                       echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+                       exit 1\n\
+                     fi\n\
+                     sleep {retry_delay}\n\
+                     printf '%s\\n' \"$GH_TOKEN\" >> '{}'\n\
+                     exec sleep 30",
+                    calls.display(),
+                    calls.display()
+                ),
+            );
+            let (env, app) = write_app_env(&fixture);
+            seed_installation_cache(&app, "stale-token").unwrap();
+            let api = FakeAppApi::start(RouteBehavior::Ok, RouteBehavior::Ok, "fresh-token");
+            let req = orbit_tools::github_cli::gh_exec_request(
+                vec!["api".into(), "repos/acme/orbit".into()],
+                None,
+                1_000,
+            );
+            let started = Instant::now();
+            let (res, observed_timeouts) = github_quota::with_observed_process_timeouts(|| {
+                github_quota::with_fixed_clock(|| {
+                    with_clock_advance_after_identity(Duration::from_millis(120), || {
+                        with_api_base(api.url(), || {
+                            github_quota::run_gh_request(&env, Delivery, &req)
+                        })
                     })
                 })
-            })
-        });
-        let res = res.unwrap();
-        assert_eq!(
-            observed_timeouts,
-            vec![Some(1_000), Some(880)],
-            "retry child must receive only the remaining 880 ms budget, not the original 1,000 ms budget"
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "retry child must be killed at remaining budget, took {:?}",
-            started.elapsed()
-        );
-        assert!(res.timed_out && !res.success, "{res:?}");
-        assert_eq!(
-            std::fs::read_to_string(&calls).unwrap(),
-            "stale-token\nfresh-token\n"
-        );
-        assert_eq!(
-            api.requests(),
-            vec![
-                "GET /app".to_string(),
-                "POST /app/installations/99/access_tokens".to_string(),
-            ],
-            "the successful refresh must complete both mint requests"
-        );
+            });
+            (
+                res.unwrap(),
+                observed_timeouts,
+                started.elapsed(),
+                std::fs::read_to_string(&calls).unwrap(),
+                api.requests(),
+            )
+        };
+
+        let assert_retry_case = |label: &str, stale_delay: &str, retry_delay: &str| {
+            let (res, observed_timeouts, elapsed, calls, requests) =
+                run_retry_case(stale_delay, retry_delay);
+            assert_eq!(
+                observed_timeouts,
+                vec![Some(1_000), Some(880)],
+                "{label}: retry child must receive only the remaining 880 ms budget, not the original 1,000 ms budget"
+            );
+            assert!(
+                elapsed < Duration::from_secs(4),
+                "{label}: retry child must be killed at remaining budget, took {elapsed:?}"
+            );
+            assert!(res.timed_out && !res.success, "{label}: {res:?}");
+            assert_eq!(calls, "stale-token\nfresh-token\n", "{label}");
+            assert_eq!(
+                requests,
+                vec![
+                    "GET /app".to_string(),
+                    "POST /app/installations/99/access_tokens".to_string(),
+                ],
+                "{label}: the successful refresh must complete both mint requests"
+            );
+        };
+
+        assert_retry_case("720 ms retry startup margin", "0", "0.72");
+        assert_retry_case("controlled child startup delays", "0.4", "0.3");
 
         // 3) guarded_log_read: exhausted 401 refresh returns ProcessTimeout without retry child;
         //    successful 401 refresh passes only the remaining budget to the retry guard & child.
