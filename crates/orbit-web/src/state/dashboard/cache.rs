@@ -363,8 +363,9 @@ impl StateInner {
         if !config_current {
             // A config-layer edit: keep the stale entry so a rebuild that
             // fails on the broken layer can fall back to it in
-            // `resolve_runtime` (the file view stays repairable). A
-            // successful rebuild replaces it via `publish_runtime`.
+            // `resolve_runtime_for_config_file` (the file view stays
+            // repairable). A successful rebuild replaces it via
+            // `publish_runtime`.
             return Ok(None);
         }
         // The stamp equality above covers the workspace plugin toggles,

@@ -472,6 +472,20 @@
   margin-top: var(--orbit-space-5);
 }
 
+/* Advisory Markdown renders a plain <pre><code> with no Expressive Code frame.
+   A long command scrolls inside its own box; the page keeps the viewport width
+   (DESIGN.md §3.4). */
+.orbit-advisory-body pre {
+  background: var(--orbit-surface);
+  border-radius: var(--orbit-radius);
+  font-family: var(--sl-font-mono);
+  font-size: var(--orbit-text-ui);
+  line-height: 1.5;
+  margin: var(--orbit-space-4) 0;
+  overflow-x: auto;
+  padding: var(--orbit-space-3) var(--orbit-space-4);
+}
+
 @media (max-width: 40rem) {
   .sl-markdown-content table.orbit-advisory-facts th {
     padding-inline: var(--orbit-space-3);

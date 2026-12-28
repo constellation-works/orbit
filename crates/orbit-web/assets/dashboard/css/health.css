@@ -44,8 +44,10 @@ td .rel-rate { font-size: var(--text-sm); }
   flex: 1 1 auto; min-width: 4px; height: 100%;
   display: flex; align-items: flex-end;
 }
+/* The height is a share of the shared 0-to-max scale, so a small nonzero rate can
+   fall under 1px; the floor keeps it at least as tall as the 2px zero-failure bar. */
 .rel-bar {
-  width: 100%; background: var(--state-failed); border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
+  width: 100%; min-height: 2px; background: var(--state-failed); border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
 }
 
 /* A bucket whose settled count is below the confidence threshold is drawn

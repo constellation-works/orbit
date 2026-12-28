@@ -164,6 +164,8 @@ Completion's primary read-only forge observation (PR status, required checks, me
 
 Read-only PR status, required-checks or merge-capability transport failures after a completion rebase or local base-refresh merge without a merge request also hold this way. The same hold follows when final recovery successfully applies a current-policy requeue of the unchanged publication, or the host parks the requeue for a human instead. When final recovery requeued the task, it returned to `backlog`; when parked, it is `blocked` for a human; otherwise, completion has not sent a merge request and the task stays in `review`.
 
+A source repair also holds this way when GitHub quota keeps its published PR unread for longer than `pr_open` may [wait for the reset](../runbooks/RB-51-source-repair-recovery-checks.md#waiting-for-github-quota). The pushed head is kept and the PR is not changed. A claimed run releases its task as `transient`.
+
 In `review`, `orbit job resume` reads the forge again and continues completion from its checkpoints. For a requeued task in `backlog`, do not resume this held run; the next delivery attempt runs it (or completion repair readmits it).
 
 For a parked task in `blocked`, a requeue is refused while the run is held. Its block decision names **Run** next to **Resume** as the task action. The exact shell command, `orbit job resume <run>`, appears in the decision request's operator detail and the recovery comment's `route:` line; it reads the forge again and readmits the task on the same candidate. Discarding stays an explicit `--discard-candidate` choice.

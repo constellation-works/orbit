@@ -429,6 +429,8 @@ impl ClaimFailureClass {
             || typed(STALLED_ERROR_CODE, STALLED_MARKER)
             || typed(TRANSIENT_FAILURE_ERROR_CODE, TRANSIENT_FAILURE_MARKER)
             || run::is_forge_unavailable(error_code, message)
+            || error_code.and_then(DeliveryRefusal::from_error_code)
+                == Some(DeliveryRefusal::ForgeObservationUnavailable)
             || run::is_upgrade_pending(error_code, message)
         {
             Some(Self::Transient)

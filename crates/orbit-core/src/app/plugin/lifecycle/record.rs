@@ -14,9 +14,10 @@ use crate::app::plugin::inspect::{PluginSummary, show_plugin, summary_for_instal
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
+use crate::runtime::plugin::content::PluginContentConsent;
 use crate::runtime::plugin::grants::{
-    PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
-    verify_install_path,
+    PageActionConsent, record_authorization, recorded_content, recorded_page_actions,
+    recorded_program_grants, verify_install_path,
 };
 use crate::runtime::plugin::host::projected_status;
 use crate::runtime::plugin::paths::read_pin_file;
@@ -52,9 +53,10 @@ pub(in crate::app::plugin) fn installed_plugin(
         .ok_or_else(|| missing_install(runtime.base(), name))
 }
 
-/// `programs` is the resolution an enabling command just made and
-/// `page_actions` the page actions it consented to; `None` keeps the one last
-/// recorded, so a disabled plugin still shows what it was consented to run.
+/// `programs` is the resolution an enabling command just made, `page_actions`
+/// the page actions it consented to and `content` the code it granted; `None`
+/// keeps the one last recorded, so a disabled plugin still shows what it was
+/// consented to run, and a disable never grants files that changed.
 pub(super) fn set_enabled(
     runtime: &Host,
     name: &str,
@@ -62,6 +64,7 @@ pub(super) fn set_enabled(
     grants: Option<&[String]>,
     programs: Option<&PluginProgramGrants>,
     page_actions: Option<&PageActionConsent>,
+    content: Option<&PluginContentConsent>,
 ) -> Result<PluginSummary, OrbitError> {
     let mut existing = runtime
         .stored()
@@ -123,6 +126,9 @@ pub(super) fn set_enabled(
     let page_actions = page_actions
         .cloned()
         .unwrap_or_else(|| recorded_page_actions(&runtime.base().global_root(), name));
+    let content = content.cloned().unwrap_or_else(|| {
+        recorded_content(&runtime.base().global_root(), name).unwrap_or_default()
+    });
     record_authorization(
         &runtime.base().global_root(),
         name,
@@ -130,6 +136,7 @@ pub(super) fn set_enabled(
         &grants,
         &programs,
         &page_actions,
+        &content,
     )?;
     if let Some((projection, plugin)) = projection {
         let mut summary =

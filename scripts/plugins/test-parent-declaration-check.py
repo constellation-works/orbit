@@ -3,11 +3,15 @@
 
 A column-zero text match once read a commented-out or redirected `mod` line as
 live wiring, so a new child file was filed without its parent and left unwired.
-Expected paths here are the files rustc loads for the same source.
+Expected paths here are the files rustc loads for the same source. A failed Git
+lookup once exited like an unwired parent, so the command runs against a real
+repository.
 """
 
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,7 +33,11 @@ LIVE = """\
 pub(crate) mod ledger;
 """
 
-WIRED, UNWIRED, UNRESOLVED = 0, 1, 3
+WIRED, UNWIRED, FAILED, UNRESOLVED, ABSENT = 0, 1, 2, 3, 4
+
+# No host configuration, and no repository inherited from a calling Git hook.
+GIT_ENV = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+GIT_ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
 
 def child(*attributes):
@@ -38,27 +46,56 @@ def child(*attributes):
 
 
 def documented_check():
-    """Return the published `git show ... | awk` command, unindented."""
+    """Return the published parent-declaration command, unindented."""
     text = REFERENCE.read_text(encoding="utf-8")
-    command = re.search(r"^   (git show <rev>:.*?)\n   ```$", text, re.MULTILINE | re.DOTALL)
+    command = re.search(r"^   (\(\n     entry=.*?\n   \))\n   ```$", text, re.MULTILINE | re.DOTALL)
     return re.sub(r"^   ", "", command[1], flags=re.MULTILINE)
 
 
-def check(source, target, parent="src/lib.rs", root=False):
-    """Run the command with `source` standing in for the parent at the pinned revision."""
-    command = documented_check()
-    command = command.replace("git show <rev>:<parent-path>", "cat")
+def git(repo, *args):
+    """Run Git in the fixture repository and return its trimmed output."""
+    return subprocess.run(["git", *args], cwd=repo, env=GIT_ENV, check=True, text=True,
+                          capture_output=True, timeout=30).stdout.strip()
+
+
+def commit_tree(repo, parent, source):
+    """Stage `source` at `parent` and return the tree to use as the pinned revision."""
+    path = repo / parent
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    git(repo, "add", "--", parent)
+    return git(repo, "write-tree")
+
+
+def run_check(cwd, rev, target, parent="src/lib.rs", root=False):
+    """Run the published command as written, with its placeholders filled in."""
+    command = documented_check().replace("<rev>", rev)
     command = command.replace("<parent-path>", parent).replace("<child-path>", target)
     if root:
         command = command.replace("-v root=0", "-v root=1")
-    return subprocess.run(["sh", "-c", command], input=source, text=True,
+    return subprocess.run(["sh", "-c", command], cwd=cwd, env=GIT_ENV, text=True,
                           capture_output=True, timeout=30)
 
 
+def fixture_repository(test):
+    """Create an empty repository that is removed after `test`, a case or a class."""
+    scratch = tempfile.TemporaryDirectory()
+    cleanup = test.addClassCleanup if isinstance(test, type) else test.addCleanup
+    cleanup(scratch.cleanup)
+    repo = Path(scratch.name)
+    git(repo, "init", "--quiet")
+    return repo
+
+
 class ParentDeclarationCheck(unittest.TestCase):
-    def assert_status(self, expected, source, target, **options):
-        result = check(source, target, **options)
-        with self.subTest(source=source, target=target, **options):
+    @classmethod
+    def setUpClass(cls):
+        cls.repo = fixture_repository(cls)
+
+    def assert_status(self, expected, source, target, parent="src/lib.rs", **options):
+        rev = commit_tree(self.repo, parent, source)
+        result = run_check(self.repo, rev, target, parent=parent, **options)
+        with self.subTest(source=source, target=target, parent=parent, **options):
             self.assertEqual((result.returncode, result.stderr), (expected, ""))
             self.assertEqual(result.stdout.startswith("unresolved: "), expected == UNRESOLVED)
 
@@ -130,6 +167,36 @@ class ParentDeclarationCheck(unittest.TestCase):
             self.assert_selects(child(), f"{folder}/child.rs", [f"{parent[:-3]}/child.rs"], parent=parent)
         self.assert_selects(child(), "src/outer/child.rs", ["src/outer/main/child.rs"],
                             parent="src/outer/main.rs", root=True)
+
+
+class ParentLookup(unittest.TestCase):
+    def setUp(self):
+        self.repo = fixture_repository(self)
+        self.rev = commit_tree(self.repo, "src/lib.rs", LIVE)
+
+    def assert_failed(self, rev):
+        result = run_check(self.repo, rev, "src/ledger.rs")
+        self.assertEqual((result.returncode, result.stdout), (FAILED, ""))
+        self.assertIn("fatal:", result.stderr)
+
+    def test_a_readable_tree_is_classified_from_any_directory(self):
+        for cwd in (self.repo, self.repo / "src"):
+            for expected, target, parent in (
+                (WIRED, "src/ledger.rs", "src/lib.rs"),
+                (UNWIRED, "src/other.rs", "src/lib.rs"),
+                (ABSENT, "src/outer/child.rs", "src/outer/mod.rs"),
+            ):
+                with self.subTest(cwd=cwd, parent=parent, target=target):
+                    result = run_check(cwd, self.rev, target, parent=parent)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (expected, "", ""))
+
+    def test_invalid_revision_is_a_failed_check(self):
+        self.assert_failed("no-such-revision")
+
+    def test_unreadable_parent_is_a_failed_check(self):
+        blob = git(self.repo, "rev-parse", f"{self.rev}:src/lib.rs")
+        (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.assert_failed(self.rev)
 
 
 if __name__ == "__main__":

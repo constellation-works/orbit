@@ -51,6 +51,8 @@ mod inline_publication;
 mod preflight;
 #[path = "source_repair/publication.rs"]
 mod publication;
+#[path = "source_repair/publication_quota.rs"]
+mod publication_quota;
 #[path = "source_repair/published_owner.rs"]
 mod published_owner;
 #[path = "source_repair/published_pull_hold.rs"]

@@ -214,3 +214,9 @@ rule = "STD-02@21 §R10"
 decision = "docs/design/auditability/4_decisions.md"
 kind = "waiver"
 scope = "is_automation_actor name-based writer class match"
+
+[[adopt.deviation]]
+rule = "STD-05@4 §R21"
+decision = "docs/design/plugins/4_decisions.md"
+kind = "waiver"
+scope = "Plugin grants: a changed program outside the plugin's folder that the running user can write is reported by orbit doctor, not refused, and the folder is compared just before the backend starts, not run from the verified bytes"

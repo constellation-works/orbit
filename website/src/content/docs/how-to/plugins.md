@@ -129,7 +129,23 @@ active:
 | `active` | Installed, enabled and serving its tools. | |
 | `disabled` | Not enabled on this machine, or switched off in this workspace. | Run the `enable` command `doctor` names. |
 | `missing` | Pinned by this checkout but not installed here. | `orbit plugin sync` |
-| `inactive` | Enabled but refused on load: the manifest no longer loads, its Orbit or host API requirements do not hold, its namespace collides with another plugin, or its settings fail its schema. | `orbit plugin show notes` names the reason. |
+| `inactive` | Enabled but refused on load: its files changed outside `orbit plugin add` or `upgrade`, the manifest no longer loads, its Orbit or host API requirements do not hold, its namespace collides with another plugin, or its settings fail its schema. | `orbit plugin show notes` names the reason. |
+
+A grant covers every file in the plugin's folder. If the reason says the files
+changed, find out who changed them first. Then grant them as they are, or
+reinstall the plugin from a source you trust:
+
+```bash
+orbit plugin enable notes                       # grant the files as they are
+orbit plugin add ../my-plugin --force           # or put trusted files back
+```
+
+`doctor` also reports two things that do not stop a plugin. Both are settled by
+`orbit plugin enable notes`, which keeps the recorded grants:
+
+- a program outside the plugin's folder that changed, such as one you updated in
+  `~/.cargo/bin`;
+- a grant given before Orbit recorded a digest of the plugin's files.
 
 A tool whose plugin requests a grant you have not given registers inactive, and
 calling it is refused. The refusal names the missing grant. Enable again with
@@ -228,7 +244,8 @@ orbit plugin upgrade notes ../my-plugin-v0.2
   orbit plugin upgrade notes ../my-plugin-v0.2 --grant fs,network
   ```
 
-- An unchanged or narrower request keeps the grants and enable state.
+- An unchanged or narrower request keeps the grants and enable state, and the
+  upgrade grants the new files. The output says when the plugin's code changed.
 - Secrets the new manifest still declares are kept.
 
 ## Remove

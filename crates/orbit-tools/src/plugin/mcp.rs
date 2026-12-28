@@ -203,6 +203,9 @@ impl McpBackend {
         let tool_name = record.tool;
         let timeout = Duration::from_millis(self.spec.timeout_ms());
         let deadline = Instant::now() + timeout;
+        // A live child runs the code it was started with, so a folder that no
+        // longer matches its grant ends every child, not only this call.
+        let files = self.spec.verify_files().inspect_err(|_| self.end_all())?;
         let prepared = self.spec.prepared_program_spec(ctx)?;
         let key = self.session_key(ctx, tool_name)?;
         // A shared child cannot be told in its environment which caller the
@@ -217,6 +220,7 @@ impl McpBackend {
             params: &params,
             deadline,
             spec: &prepared,
+            files: files.as_deref(),
         };
         let result = self.call_in_session(&call, ctx, tool_name, secrets);
         if key.decision.is_some() {
@@ -242,14 +246,14 @@ impl McpBackend {
             key,
             params,
             deadline,
-            spec: prepared,
+            ..
         } = *call;
         // At most one retry: the session this call found may have been ended
         // by another caller's failure between the lookup and the lock, and
         // that caller's broken wire is not this one's error.
         let mut retried = false;
         loop {
-            let handle = self.ensure_running(key, ctx, tool_name, deadline, prepared)?;
+            let handle = self.ensure_running(call, ctx)?;
             let outcome = {
                 let mut session = lock_for_call(&handle.session, ctx, deadline)?;
                 session.cancelled = ctx
@@ -319,13 +323,19 @@ impl McpBackend {
     /// does.
     fn ensure_running(
         &self,
-        key: &SessionKey,
+        call: &McpCall<'_>,
         ctx: &ToolContext,
-        tool_name: &str,
-        deadline: Instant,
-        spec: &PluginBackendSpec,
     ) -> Result<Arc<McpSessionHandle>, OrbitError> {
-        if let Some(handle) = self.live_session(key, spec)? {
+        let McpCall {
+            record,
+            key,
+            params: _,
+            deadline,
+            spec,
+            files,
+        } = *call;
+        let tool_name = record.tool;
+        if let Some(handle) = self.live_session(call)? {
             return Ok(handle);
         }
         // Serialize startup only for this key. Concurrent first calls must
@@ -335,7 +345,7 @@ impl McpBackend {
             Arc::clone(startups.entry(key.clone()).or_default())
         };
         let _startup = lock_for_call(&startup, ctx, deadline)?;
-        if let Some(handle) = self.live_session(key, spec)? {
+        if let Some(handle) = self.live_session(call)? {
             return Ok(handle);
         }
         let mut session = Self::spawn(spec, ctx, &key.cwd)?;
@@ -373,6 +383,7 @@ impl McpBackend {
         let handle = Arc::new(McpSessionHandle {
             pid,
             program_paths: spec.program_paths.clone(),
+            files: files.map(str::to_string),
             session: Mutex::new(session),
         });
         sessions.insert(key.clone(), Arc::clone(&handle));
@@ -380,25 +391,38 @@ impl McpBackend {
     }
 
     /// The published session for `key` when it is still alive, reaping a
-    /// child that exited on its own between calls.
+    /// child that exited on its own between calls, or that was started from
+    /// other files or programs than this call is granted.
     fn live_session(
         &self,
-        key: &SessionKey,
-        spec: &PluginBackendSpec,
+        call: &McpCall<'_>,
     ) -> Result<Option<Arc<McpSessionHandle>>, OrbitError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         match &mut *state {
             McpState::Refused(diagnostic) => Err(OrbitError::Execution(diagnostic.clone())),
-            McpState::Ready { sessions } => match sessions.get(key) {
-                Some(handle) if handle.program_paths == spec.program_paths && handle.is_live() => {
+            McpState::Ready { sessions } => match sessions.get(call.key) {
+                Some(handle)
+                    if handle.program_paths == call.spec.program_paths
+                        && handle.files.as_deref() == call.files
+                        && handle.is_live() =>
+                {
                     Ok(Some(Arc::clone(handle)))
                 }
                 Some(_) => {
-                    sessions.remove(key);
+                    sessions.remove(call.key);
                     Ok(None)
                 }
                 None => Ok(None),
             },
+        }
+    }
+
+    /// Drop every session. A child another caller is mid-call on ends when
+    /// that call releases its last reference.
+    fn end_all(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let McpState::Ready { sessions } = &mut *state {
+            sessions.clear();
         }
     }
 
@@ -463,6 +487,8 @@ struct McpCall<'a> {
     deadline: Instant,
     /// The spec with this call's program grants applied.
     spec: &'a PluginBackendSpec,
+    /// The digest of the plugin's files this call was checked against.
+    files: Option<&'a str>,
 }
 
 enum McpState {
@@ -511,6 +537,8 @@ struct SessionKey {
 struct McpSessionHandle {
     pid: u32,
     program_paths: BTreeMap<String, std::path::PathBuf>,
+    /// The digest of the plugin's files the child was started from.
+    files: Option<String>,
     session: Mutex<McpSession>,
 }
 

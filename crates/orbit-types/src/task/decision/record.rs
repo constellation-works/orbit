@@ -19,8 +19,8 @@ use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
     MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixAttempt,
-    PrAutoFixOutOfRunStart, PreservedPublication, SourceRepairAdmission, SourceRepairLink,
-    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
+    PrAutoFixOutOfRunStart, PrChecksRetrigger, PreservedPublication, SourceRepairAdmission,
+    SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -481,6 +481,11 @@ pub enum TaskDecision {
     /// Read it through [`PrAutoFixAttempt::from_entry`], which decodes legacy
     /// notes only when no decision is recorded.
     PrAutoFixAdmitted(PrAutoFixAttempt),
+    /// One check re-trigger requested for a pull request head, recorded on
+    /// [`PR_CHECKS_RETRIGGER_EVENT`](crate::workflow::PR_CHECKS_RETRIGGER_EVENT).
+    /// Read it through [`PrChecksRetrigger::from_ledger_entry`], which decodes
+    /// legacy notes only when no decision is recorded.
+    PrChecksRetrigger(PrChecksRetrigger),
     /// A pull request merged by Orbit's delivery completion path, recorded on
     /// the status transition into `done`. Read it through
     /// [`PullRequestDeliveryEvidence::from_history_entry`], which decodes
