@@ -49,7 +49,7 @@ Click **Ship** on the task. Orbit gives the task an isolated worktree and runs
 an agent in the sandbox to plan, make, and check the change. Click **View
 run** to follow each step live.
 
-![A synthetic successful task_pr_pipeline run for Update the dashboard walkthrough, with a Jobs › History back link and a 21-step timeline.](../../../assets/dashboard/dashboard-run-detail.png)
+![A synthetic successful task_pr_pipeline run with a made-up task summary, a Jobs › History back link, and the step timeline.](../../../assets/dashboard/dashboard-run-detail.png)
 
 In the default `pr` ship mode, the run ends by opening a pull request. Asking
 your agent to ship the task starts the same run.
