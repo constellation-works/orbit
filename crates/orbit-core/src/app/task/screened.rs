@@ -274,23 +274,48 @@ pub(crate) fn update_task_screened_with_note(
     identity: TaskUpdateIdentity,
     status_note: Option<String>,
 ) -> Result<ScreenedTaskWrite, OrbitError> {
+    update_task_screened_with_note_observed(
+        rt,
+        id,
+        params,
+        screen,
+        authority,
+        identity,
+        (status_note, None),
+    )
+}
+
+pub(in crate::app::task) fn update_task_screened_with_note_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    screen: &TaskWriteScreen,
+    authority: TaskUpdateAuthority,
+    identity: TaskUpdateIdentity,
+    (status_note, observed_landing): (
+        Option<String>,
+        Option<Option<super::what_landed::TaskLanding>>,
+    ),
+) -> Result<ScreenedTaskWrite, OrbitError> {
     write_screened_update(rt, id, params, screen, false, |params| match authority {
         TaskUpdateAuthority::Lifecycle => {
-            super::update::update_task_with_identity_and_note_applied(
+            super::update::update_task_with_identity_and_note_observed(
                 rt,
                 id,
                 params,
                 identity,
                 status_note,
+                observed_landing,
             )
         }
         TaskUpdateAuthority::Forced => {
-            super::update::force_update_task_with_identity_and_note_applied(
+            super::update::force_update_task_with_identity_and_note_observed(
                 rt,
                 id,
                 params,
                 identity,
                 status_note,
+                observed_landing,
             )
         }
     })
@@ -309,6 +334,30 @@ pub(crate) fn update_task_screened_for_tool(
     let owner = screen.owner_run_id().map(ToOwned::to_owned);
     write_screened_update(rt, id, params, screen, true, |params| {
         task::update_task_with_owner(rt, id, params, identity, note, owner)
+    })
+}
+
+/// Apply a resident update with landing evidence read before its audit lock.
+pub(in crate::app::task) fn update_task_screened_for_tool_observed(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    screen: &TaskWriteScreen,
+    identity: TaskUpdateIdentity,
+    note: Option<String>,
+    landing: Option<super::what_landed::TaskLanding>,
+) -> Result<ScreenedTaskWrite, OrbitError> {
+    let owner = screen.owner_run_id().map(ToOwned::to_owned);
+    write_screened_update(rt, id, params, screen, true, |params| {
+        super::update::update_task_with_owner_observed(
+            rt,
+            id,
+            params,
+            identity,
+            note,
+            owner,
+            Some(landing),
+        )
     })
 }
 

@@ -32,9 +32,10 @@ The `on-id` route matches only an exact `machine_id`, including for the local ho
 Each step runs before the next, and every refusal happens before any SSH process starts:
 
 1. The router's origin guard (Host and Origin, as for every `/api` route).
-2. An unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) without the operator session: 403 `authorization_denied` naming the governed dashboard operation `host.forward`. Nothing is sent.
-3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` or `on-id/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
-4. Host resolution: an unregistered host is 404 `unknown_host`. A host file that fails to load is reported with its own code.
+2. The press gate: an unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) without a valid press token from an enrolled browser, and not arriving on the owner-only forward socket (`AuthenticatedForward`), is refused — 403 `press_token_required` when it carries no (single) token the host's press key admits, or 503 `press_verification_unavailable` when this dashboard cannot check the token because its press key is unreadable. This runs on every dashboard, with or without `--operator`, after the origin guard and before the operator check below; `--operator` decides what an enrolled browser may do, never whether it must enrol. Nothing is sent.
+3. An unsafe method without the operator session: 403 `authorization_denied` naming the governed dashboard operation `host.forward`. Nothing is sent.
+4. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` or `on-id/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
+5. Host resolution: an unregistered host is 404 `unknown_host`. A host file that fails to load is reported with its own code.
 
 ## Forwarding
 
@@ -90,9 +91,13 @@ Error bodies are `{error, code, host}`.
 | Establish or request bound exceeded | 502 | `process_timeout` |
 | Remote `machine_id` differs from the host file | 409 | `host_identity_mismatch` |
 | Remote has no `/api/hosts` | 409 | `host_too_old` |
+| Unsafe method without a valid press token (and not on the forward socket) | 403 | `press_token_required` |
+| Unsafe method when this dashboard cannot check the press token (its press key is unreadable) | 503 | `press_verification_unavailable` |
 | Unsafe method without the operator session | 403 | `authorization_denied` |
 | Unsafe method when the remote offers no `~/.orbit/run` forward socket | 403 | `forward_socket_unavailable` |
 | Refused path | 400 | `invalid_input` |
+
+The two press-gate refusals happen in the router, before the forward handler runs; neither carries a host field, and each body is the gate's `{error, code, remedy}`.
 
 A forwarded request is bounded at 60 seconds, covering the response head and, except for an event stream, the whole body. An event stream (`text/event-stream`) has no deadline. It closes when the client goes away, when the remote ends it, or when the serving dashboard begins shutdown. An open stream holds its tunnel open against the idle timer.
 

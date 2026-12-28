@@ -651,8 +651,8 @@ env_vars! {
         "Unset. Orbit sets it for a worker whose host has a verified kit. The kit's `env.sh`, which host setup writes and smoke verification sources, exports it whether or not the kit is verified.",
     );
     const PYTHONDONTWRITEBYTECODE: pythondontwritebytecode = (
-        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it.",
-        "Orbit sets `1` for validation commands.",
+        "Python bytecode-write switch. Orbit sets `1` for a validation command that does not set it, and always for a plugin backend.",
+        "Orbit sets `1` for validation commands and plugin backends.",
     );
     const RUSTUP_HOME: rustup_home = (
         "Rustup installation and toolchain cache root forwarded to plugin builds.",

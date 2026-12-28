@@ -389,22 +389,26 @@ impl Activity {
         let Some(device) = self.ensure_device(key, login, now) else {
             return;
         };
-        login.clone_into(&mut device.login);
-        device.last_seen = now;
+        // A late older observation is counted, but the row keeps describing
+        // the latest one.
+        if now >= device.last_seen {
+            login.clone_into(&mut device.login);
+            device.last_seen = now;
+        }
         bump(&mut device.requests, REQUEST_WINDOW, now.timestamp());
     }
 
     fn open_stream(&mut self, key: String, login: &str, now: DateTime<Utc>) -> Option<u64> {
         let device = self.ensure_device(key, login, now)?;
         device.open_streams = device.open_streams.checked_add(1)?;
-        device.last_seen = now;
+        device.last_seen = device.last_seen.max(now);
         Some(device.generation)
     }
 
     fn refuse(&mut self, reason: RefusalReason, login: Option<String>, now: DateTime<Utc>) {
         let at = now.timestamp();
         let mut key = (reason, login);
-        let mut merged_counts: Option<VecDeque<(i64, u64)>> = None;
+        let mut folded_into_key: Option<Refusals> = None;
         if !self.refusals.contains_key(&key) && self.refusals.len() >= MAX_REFUSAL_KEYS {
             key.1 = None;
             if !self.refusals.contains_key(&key) && self.refusals.len() >= MAX_REFUSAL_KEYS {
@@ -447,7 +451,7 @@ impl Activity {
                     }
                 } else if let Some(evicted) = self.refusals.remove(&oldest) {
                     if oldest.0 == key.0 {
-                        merged_counts = Some(evicted.counts);
+                        folded_into_key = Some(evicted);
                     } else if let Some(overflow) = self.refusals.get_mut(&(oldest.0, None)) {
                         merge_buckets(&mut overflow.counts, &evicted.counts, REFUSAL_WINDOW, at);
                         overflow.last_at = overflow.last_at.max(evicted.last_at);
@@ -459,10 +463,11 @@ impl Activity {
             counts: VecDeque::new(),
             last_at: now,
         });
-        if let Some(evicted_counts) = merged_counts {
-            merge_buckets(&mut entry.counts, &evicted_counts, REFUSAL_WINDOW, at);
+        if let Some(evicted) = folded_into_key {
+            merge_buckets(&mut entry.counts, &evicted.counts, REFUSAL_WINDOW, at);
+            entry.last_at = entry.last_at.max(evicted.last_at);
         }
-        entry.last_at = now;
+        entry.last_at = entry.last_at.max(now);
         bump(&mut entry.counts, REFUSAL_WINDOW, at);
     }
 

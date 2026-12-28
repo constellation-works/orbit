@@ -15,6 +15,8 @@ mod attention_replica;
 mod bound_server;
 #[path = "../support/child_guard.rs"]
 mod child_guard;
+#[path = "../support/confined_answer.rs"]
+mod confined_answer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "../support/generation_fixture.rs"]
 mod generation_fixture;

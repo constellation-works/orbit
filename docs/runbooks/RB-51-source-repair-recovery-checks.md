@@ -233,6 +233,16 @@ The task history's `source_repair_publication_observed` entries retain the waiti
 
 Automation replays the typed `source_repair_publication` decision on each entry. Only older entries without a decision replay the diagnostic JSON note. Editing the note on a typed entry does not change its reservation. Original pipeline receipts are unchanged. A later exact candidate read can reconcile an exhausted wait without repeating the push.
 
+### Waiting for GitHub quota
+
+A read that GitHub quota refuses shows no identity, so it is not a refused one. This covers a refusal by the local quota guard and a rate-limit answer from GitHub. The run waits inside `pr_open` until the recorded reset. It then repeats every identity, authority and merge check before it writes to the PR. It does not push again, and it spends no requeue, final recovery or auto-fix attempt.
+
+One task comment per run says that the PR could not be read and when reads resume. Each wait adds a `source_repair_publication_observed` entry whose `quota_hold` names the resource, the reset, `not_before` and the attempt. These waits do not use the stale-metadata budget above.
+
+The waits of one `pr_open` step total at most two hours. When GitHub names no reset, or still refuses after the one it named, they back off from 60 to 300 seconds. If the next wait would pass the bound, the run ends `held` as [`delivery_forge_observation_unavailable`](../config/30-validation-holds.md#delivery_forge_observation_unavailable), without final recovery.
+
+An unreadable answer with no rate limit is refused at once. The error says that the PR could not be read, and the entry's `refusal_reason` is `pull_request_unreadable`.
+
 ### Refused PR identity
 
 If publication refuses the PR identity after pushing, the task history holds `source_repair_publication_refused` entries. Each entry retains a versioned JSON record. The record names the `mismatches`, each with its `field`, `expected` and `observed` values.

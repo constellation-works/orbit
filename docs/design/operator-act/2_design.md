@@ -361,7 +361,8 @@ approvers could approve each other into anything.
    command, a setting, an external or plugin tool, and a name that resolves to none. A new tool
    therefore starts with the operator, and an entry joins the list only once its call is traced
    to its end. The operator-only code floor stands ahead of the list, so a listed call that
-   carries `granted_tools` or `expected_enabled` is the operator's too, and a card names the
+   carries `granted_tools`, `expected_enabled` or `waive_batch`, or that switches off a review
+   Orbit ships, is the operator's too, and a card names the
    exact reason where there is one: granting rights, `acts.*`, `resident.*` and credential
    settings, a `resident_authority` answer, script grants, the apply-tool allowlist, channel
    registration, and plugin install and enable.

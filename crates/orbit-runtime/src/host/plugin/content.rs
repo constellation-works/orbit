@@ -1,0 +1,237 @@
+//! The digests that bind a grant to the code it was given for (STD-05 §R21).
+//!
+//! A grant covers the plugin's whole folder: the enabling, installing or
+//! upgrading command records one digest over every file in it, and Orbit
+//! compares the folder with that digest when it loads the plugin and again
+//! before each call. The folder may only change through those commands.
+//!
+//! Programs outside the folder (`requires.programs`, or a backend command
+//! given as an absolute path) belong to the operator, who updates them with
+//! their own tools. Their digests are recorded too, but a difference is only
+//! reported by the doctor; the plugin keeps running.
+//!
+//! The digests live in the grant witness, not in `orbit.db`: a confined
+//! backend can never write the witness (see [`super::grants`]).
+
+use orbit_common::OrbitError;
+use orbit_tools::plugin::{
+    LoadedPlugin, PluginBackendSpec, PluginFileGuard, PluginProgramGrants, manifest_digest,
+    plugin_program_digest, plugin_tree_digest,
+};
+use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use super::grants::{recorded_content, verify_install_path, verify_recorded_grants};
+
+/// The digest of a plugin's folder, and whether an operator granted it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginFilesConsent {
+    pub digest: String,
+    /// `false` after an install or upgrade that still needs `orbit plugin
+    /// enable`: the files are known, and nothing may run them yet.
+    pub granted: bool,
+}
+
+/// What the grant witness records about the code a grant covers. Both parts
+/// are empty in a witness written before Orbit recorded them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginContentConsent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<PluginFilesConsent>,
+    /// Digest of each consented program outside the folder, by its path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub program_digests: BTreeMap<PathBuf, String>,
+}
+
+impl PluginContentConsent {
+    /// Grant `files`, the digest of `plugin`'s folder, and the programs it
+    /// runs from outside that folder as they are now.
+    pub fn granting(files: String, plugin: &LoadedPlugin, programs: &PluginProgramGrants) -> Self {
+        let program_digests = outside_programs(plugin, programs)
+            .into_iter()
+            // A program that cannot be read has no digest to record; the
+            // doctor names it.
+            .filter_map(|path| {
+                let digest = plugin_program_digest(&path).ok()?;
+                Some((path, digest))
+            })
+            .collect();
+        Self {
+            files: Some(PluginFilesConsent {
+                digest: files,
+                granted: true,
+            }),
+            program_digests,
+        }
+    }
+
+    /// Move the recorded digests of followed programs to their new targets.
+    pub(super) fn follow_programs(
+        &mut self,
+        previous: &BTreeMap<String, PathBuf>,
+        current: &BTreeMap<String, PathBuf>,
+    ) {
+        for (program, path) in current {
+            let Some(old) = previous.get(program).filter(|old| *old != path) else {
+                continue;
+            };
+            if !current.values().any(|kept| kept == old) {
+                self.program_digests.remove(old);
+            }
+            if let Ok(digest) = plugin_program_digest(path) {
+                self.program_digests.insert(path.clone(), digest);
+            }
+        }
+    }
+}
+
+/// The call-time half of the check: reads the witness again, so a runtime
+/// that loaded the plugin long ago follows an upgrade or a revoked grant.
+pub(super) struct InstalledFileGuard;
+
+impl PluginFileGuard for InstalledFileGuard {
+    fn verify(&self, spec: &PluginBackendSpec) -> Result<Option<String>, OrbitError> {
+        let name = &spec.provenance.name;
+        let refuse = |reason: String| {
+            OrbitError::PolicyDenied(format!(
+                "plugin '{name}' is inactive: {reason}. Run `orbit plugin doctor` for the step \
+                 that makes it active"
+            ))
+        };
+        let content = recorded_content(&spec.global_root, name)
+            .ok_or_else(|| refuse("its authorization record is missing or unreadable".into()))?;
+        check_files(name, &spec.plugin_root, content).map_err(refuse)
+    }
+}
+
+/// The programs `plugin` runs that are not files of its own folder.
+fn outside_programs(plugin: &LoadedPlugin, programs: &PluginProgramGrants) -> BTreeSet<PathBuf> {
+    programs
+        .programs
+        .values()
+        .chain([&plugin.backend_command])
+        .filter(|path| !path.starts_with(&plugin.root))
+        // A backend command may be a link; its content is what runs.
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
+/// Compare an enabled row's folder with the digest it was granted with.
+///
+/// Runs after the grant and path checks, so the witness is readable and the
+/// folder is this host's install. `Err` is the operator-facing diagnostic.
+pub(super) fn verify_installed_files(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+) -> Result<(), String> {
+    let root = Path::new(&installed.install_path);
+    let content = recorded_content(global_root, &installed.name).unwrap_or_default();
+    check_files(&installed.name, root, content).map_err(|reason| {
+        // `enable` grants the files as they are, but it does not replace the
+        // recorded manifest digest, which only an install does.
+        let manifest_changed = std::fs::read(root.join(MANIFEST_FILE_NAME)).map_or(true, |raw| {
+            manifest_digest(&raw) != installed.manifest_digest
+        });
+        let name = &installed.name;
+        let remedy = if manifest_changed {
+            format!(
+                "Reinstall it from a source you trust with `orbit plugin add <source> --force`, \
+                 then run `orbit plugin enable {name}`."
+            )
+        } else {
+            format!(
+                "If you made this change, review the files and run `orbit plugin enable {name}` \
+                 to grant them; otherwise reinstall it from a source you trust with `orbit \
+                 plugin add <source> --force`."
+            )
+        };
+        format!("plugin '{name}' is refused: {reason}. {remedy}")
+    })?;
+    Ok(())
+}
+
+/// The digest `root` was granted with when it still matches, `None` when the
+/// grant recorded no digest, and otherwise why its files may not run.
+fn check_files(
+    name: &str,
+    root: &Path,
+    content: PluginContentConsent,
+) -> Result<Option<String>, String> {
+    let Some(files) = content.files else {
+        return Ok(None);
+    };
+    let current = plugin_tree_digest(root).map_err(|error| {
+        format!(
+            "its files at {} cannot be compared with the stored digest {}: {error}",
+            root.display(),
+            files.digest
+        )
+    })?;
+    if current != files.digest {
+        return Err(format!(
+            "its files changed outside `orbit plugin add` and `orbit plugin upgrade`; the digest \
+             {current} of the files at {} does not match the stored digest {}",
+            root.display(),
+            files.digest
+        ));
+    }
+    if !files.granted {
+        return Err(format!(
+            "its files changed in an upgrade that needs a new grant; run `orbit plugin enable \
+             {name}` to review it"
+        ));
+    }
+    Ok(Some(current))
+}
+
+/// What the doctor reports about the code one enabled plugin's grant covers,
+/// each entry naming the step that settles it. A row that is refused at load
+/// has its own finding and yields nothing here.
+pub fn plugin_content_findings(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+    plugin: &LoadedPlugin,
+    programs: &PluginProgramGrants,
+) -> Vec<String> {
+    if !installed.enabled
+        || verify_recorded_grants(global_root, installed).is_err()
+        || verify_install_path(global_root, installed).is_err()
+    {
+        return Vec::new();
+    }
+    let name = &installed.name;
+    let content = recorded_content(global_root, name).unwrap_or_default();
+    if content.files.is_none() {
+        return vec![format!(
+            "plugin '{name}' was granted before Orbit recorded a digest of its files, so Orbit \
+             cannot tell whether they changed; it keeps running. Run `orbit plugin enable \
+             {name}` to grant the files it has now; its recorded permissions stay as they are"
+        )];
+    }
+    outside_programs(plugin, programs)
+        .into_iter()
+        .filter_map(|path| {
+            let recorded = content.program_digests.get(&path);
+            let shown = path.display();
+            match (plugin_program_digest(&path), recorded) {
+                (Ok(current), Some(recorded)) if current == *recorded => None,
+                (Ok(current), Some(recorded)) => Some(format!(
+                    "plugin '{name}' runs {shown}, which changed after it was granted: its \
+                     digest was {recorded} and is now {current}; the plugin keeps running it. \
+                     If you updated it, run `orbit plugin enable {name}` to record the new one"
+                )),
+                (Ok(_), None) => Some(format!(
+                    "plugin '{name}' runs {shown}, but its grant records no digest of that \
+                     program; the plugin keeps running it. Run `orbit plugin enable {name}` to \
+                     record one"
+                )),
+                (Err(error), _) => Some(format!(
+                    "plugin '{name}' runs {shown}, which Orbit cannot read to compare with its \
+                     grant: {error}"
+                )),
+            }
+        })
+        .collect()
+}

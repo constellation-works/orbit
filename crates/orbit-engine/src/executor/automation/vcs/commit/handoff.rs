@@ -347,10 +347,24 @@ pub(in crate::executor::automation::vcs) fn record_failed_handoff<
             FailedHandoffPhase::StaleReviewGate => "the review no longer matches the candidate",
         }
     };
-    let message = format!(
-        "Pull request handoff failed because {reason}; inspect `orbit run show {} --json` before retrying.",
-        context.batch_id
+    let held = matches!(
+        error,
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+            ..
+        }
     );
+    let message = if held {
+        format!(
+            "Pull request handoff is held because the pull request could not be read; inspect `orbit run show {} --json` for when reads resume.",
+            context.batch_id
+        )
+    } else {
+        format!(
+            "Pull request handoff failed because {reason}; inspect `orbit run show {} --json` before retrying.",
+            context.batch_id
+        )
+    };
     // A claimed worker must not set Blocked here. That write, with or without
     // a summary, settles the claim, and the leaf's later Candidate-class Fail
     // then finds the claim already finished. The comment is enough: the owner

@@ -279,25 +279,31 @@ def participant_identity_regression(root, scratch, home, fixture_bin, sccache):
     fixture = scratch / "participant-identity"
     (fixture / "scratch").mkdir(parents=True)
     hook = fixture / "bash-env"
+    # Bash 3.2 reads BASH_ENV before $0 names the script, so each stand-in
+    # checks $0 when it is called and is the builtin in any other shell.
     hook.write_text(r'''
-if [[ "$0" == */test-compiler-cache-namespaces.sh ]]; then
-  kill() { printf 'SIGNAL %s\n' "$*" >>"$NS_IDENTITY_TRACE"; return 0; }
-  wait() {
-    if [[ "${1:-}" == 424242 ]]; then
-      printf 'wait foreign-number marker=%s\n' "$(test -f "${LOGFILES[0]}.cancel" && echo present)" >>"$NS_IDENTITY_TRACE"
-      return 127
-    fi
-    local status=0
-    builtin wait "$@" || status=$?
-    if [[ -z "${identity_reused:-}" ]]; then
-      identity_reused=1
-      PIDS[0]=424242
-      printf 'completed participant reaped; number now foreign\n' >>"$NS_IDENTITY_TRACE"
-      exit 1
-    fi
-    return "$status"
-  }
-fi
+in_namespace_script() { [[ "$0" == */test-compiler-cache-namespaces.sh ]]; }
+kill() {
+  in_namespace_script || { builtin kill "$@"; return; }
+  printf 'SIGNAL %s\n' "$*" >>"$NS_IDENTITY_TRACE"
+  return 0
+}
+wait() {
+  in_namespace_script || { builtin wait "$@"; return; }
+  if [[ "${1:-}" == 424242 ]]; then
+    printf 'wait foreign-number marker=%s\n' "$(test -f "${LOGFILES[0]}.cancel" && echo present)" >>"$NS_IDENTITY_TRACE"
+    return 127
+  fi
+  local status=0
+  builtin wait "$@" || status=$?
+  if [[ -z "${identity_reused:-}" ]]; then
+    identity_reused=1
+    PIDS[0]=424242
+    printf 'completed participant reaped; number now foreign\n' >>"$NS_IDENTITY_TRACE"
+    exit 1
+  fi
+  return "$status"
+}
 ''')
     env = dict(HOME=str(home), PATH=f"{fixture_bin}:/usr/bin:/bin",
                TMPDIR=str(fixture / "scratch"), ORBIT_COMPILER_CACHE_BIN=str(sccache),

@@ -419,8 +419,10 @@ next refresh without a restart. Each request compares the modification time and 
 host file, the legacy destinations file and the global `config.toml` with those of the last
 successful load and reloads only when one changed. A host file that fails to load shows an
 error banner on the view, and the last valid snapshot stays in use, as the registry snapshot
-does. The failed file is retried on the next request. Mutations never use the snapshot: they
-load the file themselves and refuse a concurrent edit, as the CLI does.
+does. After a failed load, every request retries until one succeeds, so the banner also
+clears when the files return to their last valid state (for example, when a retired file is
+removed). Mutations never use the snapshot: they load the file themselves and refuse a
+concurrent edit, as the CLI does.
 
 A dashboard reached through `orbit web connect <host>` edits that host's host file, not the
 caller's.

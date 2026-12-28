@@ -489,6 +489,28 @@ fn hosts_list_never_pairs_repaired_snapshot_with_older_load_error() {
             );
             assert!(host_names(&unchanged).contains(&"gamma"), "{unchanged}");
             assert_eq!(unchanged["load_error"], json!(null), "{unchanged}");
+
+            // Removing a retired file returns every file to the identity of
+            // the last valid load, which still has to clear the error.
+            let retired = fixture.global.join("mcp-destinations.toml");
+            std::fs::write(&retired, "schema_version = 1\n").unwrap();
+            let conflicted = get_hosts(&origin);
+            assert_eq!(
+                conflicted["load_error"]["code"],
+                json!("host_file_conflict"),
+                "{conflicted}"
+            );
+            assert_eq!(
+                conflicted["generation"].as_u64().unwrap(),
+                generation_v3,
+                "{conflicted}"
+            );
+            std::fs::remove_file(&retired).unwrap();
+            let restored = get_hosts(&origin);
+            assert_eq!(restored["load_error"], json!(null), "{restored}");
+            assert!(host_names(&restored).contains(&"gamma"), "{restored}");
+            let unchanged = get_hosts(&origin);
+            assert_eq!(unchanged["generation"], restored["generation"]);
         },
     );
 }

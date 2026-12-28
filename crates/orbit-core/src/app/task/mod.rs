@@ -315,6 +315,7 @@ pub(crate) use paths::{
 pub(crate) use pilot_note::{admitted_pilot_notes_at, resolve_pilot_note_at};
 pub(crate) use pilot_reservation::{PilotFingerprints, PilotTaskReservation, SUPERSEDED_BY_SOURCE};
 pub(crate) use port::agent_port::TaskAgentPort;
+pub(crate) use port::auto_task_port::TaskAutoTaskPort;
 pub(crate) use port::automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use port::ci_sweep_filing::FailedOperatorCover;
 pub(crate) use port::crew_draw::{

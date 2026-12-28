@@ -79,8 +79,12 @@ before calling `orbit.task.add` and again after filing:
 1. **Check parent existence and existing declarations at `<rev>`:**
 
    ```sh
-   git ls-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
-   git show <rev>:<parent-path> | LC_ALL=C awk -v root=0 -v parent=<parent-path> -v target=<child-path> '
+   git ls-tree --full-tree -r --name-only <rev> -- <crate>/src/lib.rs <crate>/src/main.rs <crate>/src/<parent>.rs <crate>/src/<parent>/mod.rs
+   (
+     entry=$(git ls-tree --full-tree --name-only <rev> -- <parent-path>) || exit 2
+     [ -n "$entry" ] || exit 4
+     blob=$(git cat-file blob <rev>:<parent-path>) || exit 2
+     printf '%s\n' "$blob" | LC_ALL=C awk -v root=0 -v parent=<parent-path> -v target=<child-path> '
    function norm(path,    n, i, k, part, kept, out) {
      n = split(path, part, "/")
      for (i = 1; i <= n; i++) {
@@ -209,6 +213,7 @@ before calling `orbit.task.add` and again after filing:
      print "unresolved: " parent " may declare " target ", depending on the build configuration or an unreadable path"
      exit 3
    }'
+   )
    ```
 
    `<parent-path>` and `<child-path>` are repository-relative. `<child-path>`
@@ -219,12 +224,16 @@ before calling `orbit.task.add` and again after filing:
    Cargo roots and `mod.rs` need no change.
 
    - Exit status 0: a live declaration in the parent resolves to `<child-path>`.
-   - Exit status 1: none does.
+   - Exit status 1: the parent was read and none does.
    - Exit status 3: unresolved. A declaration may resolve to `<child-path>`, but
      that depends on a `cfg_attr` predicate such as `unix` or `feature = "x"`, or
      on a `path` value the check cannot read (escaped, absolute or not a string
      literal).
-   - Any other status is a failed check, not an answer.
+   - Exit status 4: `<rev>` was read and holds no `<parent-path>`.
+   - Any other status is a failed check, not an answer: an invalid `<rev>` or an
+     unreadable Git object exits 2. Fix the lookup and rerun; do not classify the
+     parent as unwired or absent. Likewise, if the listing command fails, its
+     missing output does not show that a file is absent.
 
    The check counts a declaration only when all of these hold:
 
@@ -245,8 +254,8 @@ before calling `orbit.task.add` and again after filing:
    or above a `#[path = "..."]` that points elsewhere, would wrongly skip the
    parent's wiring.
 
-   An absent parent with exit status 1 requires either case 1 (new parent owned
-   here) or case 3 (verified predecessor); an existing parent with exit status 1
+   Exit status 4 (absent parent) requires either case 1 (new parent owned here)
+   or case 3 (verified predecessor); exit status 1 (existing, unwired parent)
    requires case 2 (existing `file:` selector).
 
    For exit status 3, neither omit nor add the parent selector on the status
