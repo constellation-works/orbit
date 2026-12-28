@@ -276,7 +276,7 @@ Completion stays at `review`, automatic repair is disabled, and this authorizati
 
 ## Repair a held run's published candidate
 
-When a task PR pipeline ends `held` after publication, for example at `complete_pr` because required-check evidence was unavailable, use explicit source repair if the candidate needs changes. The task can be in `review` or `blocked`, and it needs an execution plan.
+When a task PR pipeline ends `held` after publication, for example at `complete_pr` because required-check evidence was unavailable, use explicit source repair if the candidate needs changes. The task can be in `review` or `blocked`, and it needs an execution plan. The held run also needs a successful `pr_open` checkpoint; an explicit repair run that held before one is [refused](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded).
 
 1. On the owning host, use `orbit run` action `resume` with `source_repair.action: inspect` and the held publishing run's ID.
 2. Submit the exact returned binding with `source_repair.action: submit`, a fresh `request_key` and a concrete `diagnosis`.
