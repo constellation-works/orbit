@@ -19,7 +19,7 @@ and auto-tasks are, see [Schedule recurring work](/how-to/recurring-work/).
 
 ### Routines
 
-![Automation → Routines with the sweep clock, routine filter, Next hour timeline, two enabled routines, and the Paused group collapsed.](../../../../assets/dashboard/dashboard-automation.png)
+![Automation → Routines, with For you in the navigation rail, the sweep clock, routine filter, Next hour timeline, two enabled routines, and the Paused group collapsed.](../../../../assets/dashboard/dashboard-automation.png)
 
 Each routine's switch writes its `enabled` field; it does not start or stop
 the scheduler clock. Paused routines sit in the collapsed **Paused** group.
