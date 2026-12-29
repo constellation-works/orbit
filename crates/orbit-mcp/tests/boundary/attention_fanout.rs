@@ -345,6 +345,12 @@ fn an_item_from_an_older_host_waits_for_the_operator() {
         let response = attention(&mux, json!({"all": true, "awaits": [awaits]}));
         assert_eq!(kinds(&response), [kind], "{response}");
         assert_eq!(response["items"][0]["awaits"], awaits, "{response}");
+        let others = response["others"]["by_kind"].as_object().unwrap();
+        assert_eq!(
+            others.len(),
+            1,
+            "the other party's item is counted: {response}"
+        );
     }
     let hops = fleet.hops.lock().unwrap();
     assert!(hops.iter().all(|(_, call)| call.get("awaits").is_none()));
@@ -432,6 +438,10 @@ fn an_owner_that_drops_out_and_returns_does_not_reinject_seen_items() {
         "the owner of an in-scope workspace: {blind}"
     );
     assert_eq!(unhealthy["detail"]["cause"], "unreachable_destination");
+    assert_eq!(
+        unhealthy["awaits"], "operator",
+        "the work of the owner's workspace stands still: {blind}"
+    );
     assert_eq!(unhealthy["host"]["name"], "dk-server-2");
     assert_eq!(unhealthy["workspace"], json!({"id": null, "name": null}));
     assert!(
@@ -490,6 +500,22 @@ fn unreadable_destinations_become_items_within_the_budget() {
         assert_eq!(response["items"][0]["detail"]["cause"], cause, "{response}");
         assert_eq!(response["degraded"][0]["code"], cause, "{response}");
     }
+
+    // A host that owns nothing in scope leaves no work standing.
+    fleet.set(OWNER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Down);
+    let from_owner = FederatedMcpHost::new(
+        vec![
+            Destination::local(OWNER_MACHINE, "dk-server-2"),
+            Destination::ssh("follower.example", FOLLOWER_MACHINE),
+        ],
+        Arc::new(fleet.clone()),
+    );
+    let response = attention(&from_owner, json!({}));
+    assert_eq!(kinds(&response), ["host_unhealthy"], "{response}");
+    assert_eq!(response["items"][0]["awaits"], "agent", "{response}");
+    assert_eq!(response["degraded"][0]["awaits"], "operator", "{response}");
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
 
     fleet.set(OWNER_MACHINE, Behaviour::Slow(Duration::from_secs(5)));
     let started = Instant::now();

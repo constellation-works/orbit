@@ -10,6 +10,7 @@
 //! Each kind has one rule, read for its items and for a gap in its source, so
 //! a gap never names a narrower party than the items it could hide.
 
+use orbit_common::governance::attention::host::host_unhealthy;
 use orbit_types::record::NoticeKind;
 use orbit_types::tool::{AttentionAwaits, AttentionDegraded, AttentionItem, AttentionKind};
 use orbit_types::workflow::DeliveryRefusal;
@@ -39,6 +40,13 @@ pub(super) fn is_sign_in_check(check: &str) -> bool {
         check,
         "github-auth" | "claude-worker-token" | "env-pass-dropped"
     ) || check.starts_with("provider-auth")
+}
+
+/// Whether a failing host check leaves work standing until someone acts: every
+/// error, the pull drain that ended on a protocol skew, and pull settlements
+/// no timer delivers.
+pub(super) fn check_stops_work(check: &str, status: &str) -> bool {
+    status == "error" || matches!(check, "pull-protocol" | "pull-settlements")
 }
 
 /// Who `item` waits for.
@@ -151,21 +159,6 @@ fn rule(kind: AttentionKind) -> Rule {
                 Agent
             }
         }),
-    }
-}
-
-/// A doctor result waits for an agent only when every failing check is a
-/// warning and none is a sign-in. Any other host condition, such as an
-/// unreachable host, needs a person.
-fn host_unhealthy(detail: &Value) -> AttentionAwaits {
-    // Errors are listed first, so the capped list shows any error.
-    let warnings_only = detail["checks"]
-        .as_array()
-        .is_some_and(|checks| checks.iter().all(|check| check["status"] == "warning"));
-    if detail["cause"] == "doctor" && warnings_only && detail["sign_in_needed"] == false {
-        AttentionAwaits::Agent
-    } else {
-        AttentionAwaits::Operator
     }
 }
 

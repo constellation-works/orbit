@@ -325,12 +325,23 @@ impl FederatedMcpHost {
         let mut read_workspaces = Vec::new();
         let mut matched_selectors = BTreeSet::new();
         let mut noted_owners = BTreeSet::new();
+        let local_id = local_facts.as_ref().map(|facts| facts.machine_id.as_str());
         for (destination, outcome) in destinations.iter().zip(outcomes) {
             let host = AttentionHost {
                 machine_id: destination.machine_id.clone(),
                 name: settings.host_name(destination, outcome_snapshot(&outcome)),
             };
             let owns = owners.contains(&destination.machine_id);
+            // A skewed build stops work only between an owner and its
+            // follower: this host is the other side when it owns a workspace
+            // the destination follows.
+            let pulls = |snapshot: &DestinationSnapshot| {
+                owns || snapshot.workspaces.iter().any(|workspace| {
+                    in_scope(&selectors, &snapshot.machine_id, workspace)
+                        && workspace.owner_machine_id.as_deref() == local_id
+                        && local_id.is_some()
+                })
+            };
             match outcome {
                 HopOutcome::Failed {
                     cause,
@@ -392,9 +403,13 @@ impl FederatedMcpHost {
                 HopOutcome::OutOfScope { snapshot } => {
                     hosts.push(host_status(&host, "reachable"));
                     matched_selectors.extend(matched(&selectors, &snapshot));
-                    merged
-                        .items
-                        .extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
+                    merged.items.extend(skew_item(
+                        &host,
+                        &snapshot,
+                        local_facts.as_ref(),
+                        owns,
+                        pulls(&snapshot),
+                    ));
                     note_unread_owners(
                         &snapshot,
                         &selectors,
@@ -407,9 +422,13 @@ impl FederatedMcpHost {
                 HopOutcome::Answered { snapshot, bodies } => {
                     hosts.push(host_status(&host, "reachable"));
                     matched_selectors.extend(matched(&selectors, &snapshot));
-                    merged
-                        .items
-                        .extend(skew_item(&host, &snapshot, local_facts.as_ref(), owns));
+                    merged.items.extend(skew_item(
+                        &host,
+                        &snapshot,
+                        local_facts.as_ref(),
+                        owns,
+                        pulls(&snapshot),
+                    ));
                     for workspace in snapshot
                         .workspaces
                         .iter()
@@ -459,9 +478,12 @@ impl FederatedMcpHost {
         }
         // Aggregator-built items pass the same item filters the hops applied.
         items.retain(|item| {
-            filter.matches_awaits(item)
-                && (item.kind != AttentionKind::HostUnhealthy || filter.matches(item))
+            item.kind != AttentionKind::HostUnhealthy || filter.matches_but_awaits(item)
         });
+        let mut others = filter.others();
+        if let Some(others) = others.as_mut() {
+            filter.set_apart_others(&mut items, others);
+        }
 
         let mut echoed = input.clone();
         if let Some(object) = echoed.as_object_mut() {
@@ -474,6 +496,7 @@ impl FederatedMcpHost {
             AttentionPageInput {
                 filters: echoed,
                 items,
+                others,
                 degraded,
                 hosts,
                 acknowledged: acknowledged

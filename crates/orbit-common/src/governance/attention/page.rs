@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
-    AttentionHostStatus, AttentionItem,
+    AttentionHostStatus, AttentionItem, AttentionOthers,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,8 @@ pub struct AttentionPageInput {
     pub filters: Value,
     /// Every post-filter candidate, in any order.
     pub items: Vec<AttentionItem>,
+    /// What `awaits` left out, when the read selects it.
+    pub others: Option<AttentionOthers>,
     /// Sources and destinations that could not be read completely.
     pub degraded: Vec<AttentionDegraded>,
     /// Per-host reachability, present when more than the local host was in scope.
@@ -68,6 +70,7 @@ pub fn attention_public_page(
     let AttentionPageInput {
         filters,
         mut items,
+        others,
         degraded,
         hosts,
         acknowledged,
@@ -84,6 +87,16 @@ pub fn attention_public_page(
         .filter(|item| !seen.contains(&cursor::attention_seen_hash(item)))
         .collect::<Vec<_>>();
     let matching = delta.len();
+    let cut_places = others.as_ref().map_or_else(Vec::new, |_| {
+        delta
+            .iter()
+            .skip(cursor_input.limit)
+            .map(|item| item_place(item))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    });
     let returned = delta
         .into_iter()
         .take(cursor_input.limit)
@@ -143,6 +156,7 @@ pub fn attention_public_page(
             by_kind,
             by_severity,
             unchanged: (status == AttentionCursorStatus::Accepted).then_some(unchanged),
+            cut_places,
         },
         cursor: AttentionCursor {
             next: cursor::encode_attention_cursor(issued, &next_seen),
@@ -150,11 +164,20 @@ pub fn attention_public_page(
             truncated: cursor_truncated.then_some(true),
         },
         items: returned,
+        others,
         hosts,
         acknowledged,
         degraded,
         message,
     }
+}
+
+/// Where an item is: its workspace, or its host when it has none.
+fn item_place(item: &AttentionItem) -> &str {
+    [&item.workspace.name, &item.workspace.id, &item.host.name]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .map_or(item.host.machine_id.as_str(), String::as_str)
 }
 
 /// Hosts and workspaces this page actually read, for an empty result.

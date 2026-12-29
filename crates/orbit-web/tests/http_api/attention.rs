@@ -79,6 +79,19 @@ fn attention_lists_write_items_shows_card_and_runs_once_as_operator() {
                 .to_string();
             let input = item["next"]["also"][0]["input"].clone();
 
+            // `awaits` reads one party's items and counts the others.
+            let mine = json_ok(operator.get(&format!("/api/attention{WS}&awaits=operator")));
+            assert!(
+                mine["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == item_id.as_str()),
+                "{mine}"
+            );
+            let theirs = json_ok(operator.get(&format!("/api/attention{WS}&awaits=agent")));
+            assert_eq!(theirs["others"]["by_kind"]["notice_open"], 1, "{theirs}");
+
             // Read-only primary `next` refuses to open a write card (stays a command).
             let card_base = format!("/api/attention/items/{item_id}/next{WS}&kind=notice_open");
             let run_path = format!("/api/attention/items/{item_id}/next/run{WS}");
