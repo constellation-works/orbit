@@ -40,6 +40,7 @@ crate::scenario_table!(
     an_approval_does_not_accept_an_unreadable_report,
     a_fence_still_holds_an_approved_shortfall,
     a_withdrawn_approval_accepts_nothing,
+    an_approval_withdrawn_before_the_write_releases_no_hold,
     a_report_that_changes_before_the_write_is_weighed_in_it
 );
 
@@ -550,4 +551,41 @@ fn a_report_that_changes_before_the_write_is_weighed_in_it() {
     let merge = seen(PostHandoffEvidence::Merged);
     settle_through_store(&fx, &handoff, "current", merge).expect("the current report is met");
     assert_landed(&fx, &handoff, "current report");
+}
+
+/// The approval is read before the merge is, and revoked before the write.
+fn an_approval_withdrawn_before_the_write_releases_no_hold() {
+    for (config, hold) in [("", "recorded hold"), (GUARDED, "matching rule")] {
+        let (fx, handoff) = merged(Authority::ApprovedStopped, config, json!([]));
+        if config.is_empty() {
+            record_hold(&fx, &handoff);
+        }
+        let accepted = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+            .unwrap()
+            .handoff
+            .candidate;
+        let expected = ExpectedCandidate {
+            candidate_commit: accepted.candidate.commit,
+            base_commit: accepted.base.commit,
+        };
+        let runtime = fx.runtime.clone();
+        let handoff_id = handoff.handoff_id.clone();
+        fx.forge.0.lock().unwrap().during_merged_read = Some(Box::new(move || {
+            revoke_handoff_as_operator(
+                runtime.host(),
+                &handoff_id,
+                &expected,
+                "operator",
+                "withdrawn while the sweep reads",
+                "withdraw",
+                "withdraw",
+            )
+            .expect("the operator revokes the approval");
+        }));
+        let error = task::settle_externally_merged_task(&fx.runtime, &handoff.task)
+            .expect_err(hold)
+            .to_string();
+        assert!(error.contains("approval changed"), "{hold}: {error}");
+        review_handed_off(&fx, &handoff, hold);
+    }
 }

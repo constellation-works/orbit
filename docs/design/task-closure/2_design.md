@@ -166,11 +166,24 @@ A pull request built by hand has none, so the owner answers the same question el
 this design the rules are decided on the diff of the pull request that closes the task, as
 `pr_complete` decides them for a run.
 
-**A merge by hand releases no hold.** A follower's stopped or revoked handoff stays open after
-its pull request merges while an operator decision is open. Without the operator's standing
-approval of the handoff it also stays open while a completion hold is recorded or a
-`completion.hold` rule matches the accepted diff, whether or not its report owes anything. Where
-something is owed, a matching rule holds an approved handoff too.
+**A merge by hand releases no hold.** A merge made outside Orbit is not an approval. The task
+stays open after it while an operator decision is open, while a completion hold is recorded, or
+while a `completion.hold` rule matches the merged diff, whether a run delivered the pull request,
+a claim since released or recovered did, or nothing Orbit ran did. A blocked task's triage
+question is the one decision that does not count: it asks how to get the task going again, which
+the merge answers. The write that closes the task
+asks all three, so no route without a handoff passes them by. A follower's stopped or revoked
+handoff is held the same way on its accepted diff, whether or not its report owes anything. The
+operator's standing approval of the handoff releases the recorded hold and the rules, except that
+a rule still holds an approved handoff that owes something. An approval given or withdrawn while
+the merge is read refuses that pass. The owner landing job is outside this: a candidate it finds
+already merged is settled as that fact
+([review settings](../../config/11-review.md#holds-on-other-routes)).
+
+**What the linked route asks.** An operator's link names a head, and is the operator's approval of
+it, written before or after the merge. So it answers a matching rule. It does not answer a
+recorded hold or an open decision. Every session the host serves with operator authority writes an
+operator's link. A session's link answers none of the three.
 
 **An approval names what was read.** Between the first reading and the merge the head changed in
 about 14 of the first 23 hand-built tasks (the landing session's estimate): findings were

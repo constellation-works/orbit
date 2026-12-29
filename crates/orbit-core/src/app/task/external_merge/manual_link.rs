@@ -248,7 +248,7 @@ pub(super) struct ManualDeliveryLink {
 
 impl ManualDeliveryLink {
     /// Whether the operator wrote it, and not an agent session.
-    fn is_operators(&self) -> bool {
+    pub(super) fn is_operators(&self) -> bool {
         self.authority != ManualLinkAuthority::AgentSession && self.session.is_none()
     }
 
