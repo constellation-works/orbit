@@ -411,6 +411,9 @@ struct ForgeState {
     /// When set, the in-progress merge answer moves the landing clock to this
     /// value, so tests can model the response consuming the landing budget.
     in_progress_clock: Option<(Arc<AtomicU64>, u64)>,
+    /// Reading the task history moves the landing clock to this value, so
+    /// tests can model an attempt spent by the time it reads a reservation.
+    history_clock: Option<(Arc<AtomicU64>, u64)>,
     merge_commit: Option<String>,
     jobs: HashMap<String, FakeJob>,
     job_times: HashMap<u64, (String, String)>,
@@ -1094,6 +1097,9 @@ impl_test_host! {
         }
 
         fn get_task_history(&self, _: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            if let Some((clock, now_ms)) = &self.state.lock().unwrap().history_clock {
+                clock.store(*now_ms, Ordering::SeqCst);
+            }
             Ok(self.history.lock().unwrap().clone())
         }
     }
@@ -3949,11 +3955,14 @@ scenario_family! {
         a_base_that_moves_before_the_owner_merge_refuses_it,
         a_final_base_read_deadline_expiry_holds_budget_expired_not_stale,
         a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping,
+        a_spent_attempt_with_a_live_reservation_stays_retryable,
+        a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check,
 }
 
-/// A completion deadline expiring in `refresh_base` or `wait_for_current_gates`
-/// propagates to `settle_failure` and holds behind `ForgeObservationUnavailable`
-/// instead of being converted by `stop_on` into an unheld `OrbitError::Execution`.
+/// An expired persisted base-update reservation in `refresh_base` holds as
+/// `CompletionBudgetExpired` with no waiting gate, while a fresh attempt
+/// deadline expiring in `wait_for_current_gates` propagates to `settle_failure`
+/// and holds behind `ForgeObservationUnavailable`.
 fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping() {
     // 1. refresh_base: expired non-skipped base-update reservation.
     let (_sb, forge, head, base) = forge_fixture(false, false);
@@ -3974,23 +3983,31 @@ fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping()
         PR_BASE_UPDATE_RESERVED_EVENT,
         Some(serde_json::to_string(&expired).unwrap()),
     ));
-    let error = land_now(&forge).expect_err("refresh_base expiry holds");
+    let error = land_now(&forge).expect_err("refresh_base expired reservation holds");
     assert!(
         matches!(
             error,
             OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                refusal: DeliveryRefusal::CompletionBudgetExpired,
                 ..
             }
         ),
-        "refresh_base: expected ForgeObservationUnavailable hold, got {error:?}"
+        "refresh_base: expected CompletionBudgetExpired hold, got {error:?}"
     );
     let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
-    assert_eq!(
-        refusal.waiting_gate,
-        Some(LandingWaitGate::ForgeObservationUnavailable)
+    assert_eq!(refusal.waiting_gate, None);
+    assert_eq!(refusal.observation["base_update_reservation_expired"], true);
+    assert_eq!(refusal.observation["reservation_deadline_ms"], 1);
+    assert_eq!(refusal.observation["reservation_cause"], "absent_emission");
+    assert_contains(
+        &refusal.reason.value,
+        &[
+            "persisted base-update reservation",
+            "absent_emission",
+            "will not retry automatically",
+        ],
+        "refresh_base expired reservation reason",
     );
-    assert_eq!(refusal.observation["completion_budget_expired"], true);
     forge.assert_none(&["pr.merge"], "refresh_base expiry");
 
     // 2. wait_for_current_gates: adopted branch update hits expired ci.current_gates.
@@ -4019,6 +4036,110 @@ fn a_completion_deadline_in_refresh_or_current_gates_holds_instead_of_stopping()
     );
     assert_eq!(refusal.observation["completion_budget_expired"], true);
     forge.assert_none(&["pr.merge"], "wait_for_current_gates expiry");
+}
+
+/// A reservation that is still running does not turn a spent attempt into an
+/// expired reservation: the stop stays behind the forge gate and is retried.
+fn a_spent_attempt_with_a_live_reservation_stays_retryable() {
+    let (_sb, forge, head, base) = forge_fixture(false, false);
+    forge.job(&head, passed(1, 11));
+    push_reservation(&forge, "absent_emission", head, base, 10_000_000);
+    let clock = Arc::new(AtomicU64::new(1_000_000));
+    // Past the attempt's budget, well inside the reservation's.
+    forge.with_state(|s| s.history_clock = Some((clock.clone(), 2_000_000)));
+    let error = with_prerequisite_clock(
+        move || clock.load(Ordering::SeqCst),
+        |_, _| {},
+        || land_with(&forge, json!({"max_wait_seconds": 30})),
+    )
+    .expect_err("a spent attempt holds");
+    assert!(
+        matches!(
+            error,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
+    assert_eq!(
+        refusal.waiting_gate,
+        Some(LandingWaitGate::ForgeObservationUnavailable)
+    );
+    forge.assert_none(&["pr.merge"], "spent attempt");
+}
+
+/// A reservation that manages its own retries is not a missing one: only a
+/// pull request with no reservation is diagnosed for an absent check.
+fn a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check() {
+    for cause in ["base_inherited_refresh", "inherited", "auto_fix_landed"] {
+        let (_sb, forge, head, base) = forge_fixture(false, false);
+        forge.job(&head, passed(1, 11));
+        // Blocked on a required check this head has never reported.
+        let unreported = json!([{"context": "unreported", "app_id": null}]);
+        forge.with_state(|s| {
+            s.merge_states = ["BLOCKED"].into();
+            s.review_decision = Some("APPROVED");
+            s.gates = vec![json!({
+                "gates_passed": false,
+                "required": unreported,
+                "missing": unreported,
+            })]
+            .into();
+        });
+        push_reservation(&forge, cause, head, base, 1);
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let (now, waited) = (clock.clone(), clock);
+        let result = with_prerequisite_clock(
+            move || now.load(Ordering::SeqCst),
+            |_, _| {},
+            || {
+                with_vcs_retry_wait(
+                    move |wait| {
+                        waited.fetch_add(wait.as_millis() as u64, Ordering::SeqCst);
+                    },
+                    || {
+                        land_with(
+                            &forge,
+                            json!({"max_wait_seconds": 10, "poll_interval_seconds": 5}),
+                        )
+                    },
+                )
+            },
+        );
+        result.expect_err("a blocked pull request holds");
+        // The hold comes from watching the pull request's required checks,
+        // not from a failure before the gates were read.
+        let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
+        assert_eq!(
+            refusal.waiting_gate,
+            Some(LandingWaitGate::RequiredChecksPending),
+            "{cause}"
+        );
+        forge.assert_none(&["ci.emission_evidence", "pr.merge"], cause);
+    }
+}
+
+fn push_reservation(forge: &FakeForge, cause: &str, head: String, base: String, deadline_ms: u64) {
+    let candidate = &forge.context.candidate;
+    let reservation = PrBaseUpdateReservation {
+        execution: "handoff-0".into(),
+        repository: candidate.repository.clone(),
+        pr_number: "42".into(),
+        head_sha: head,
+        head_branch: candidate.source_branch.clone(),
+        base_branch: candidate.base_branch.clone(),
+        base_sha: base,
+        deadline_ms,
+        evidence: json!({ "cause": cause }),
+    };
+    forge.history.lock().unwrap().push(history_row(
+        "system",
+        PR_BASE_UPDATE_RESERVED_EVENT,
+        Some(serde_json::to_string(&reservation).unwrap()),
+    ));
 }
 
 /// The owner's merge rereads the base the verdict judged. A retarget or a

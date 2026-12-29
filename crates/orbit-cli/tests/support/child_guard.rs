@@ -38,9 +38,12 @@ impl ChildGuard {
             use std::os::unix::process::CommandExt;
             // An unreaped direct child reserves its PID and thus this group ID.
             // Keep stdin open; read is a shell builtin, not a polling subprocess.
+            // Only this process holds the write end, so end-of-file means it
+            // died without running Drop (its own group was killed), and the
+            // anchor then kills the owned group.
             let anchor = GroupAnchor(
                 Command::new("/bin/sh")
-                    .args(["-c", "read -r release"])
+                    .args(["-c", "read -r release; kill -KILL 0"])
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())

@@ -4,6 +4,7 @@
 //! alone. A decision of another kind is never read through the note.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ConsensusResolutionSource, ContextFilesWidening,
     ContextWideningStep, CouncilPanel, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
@@ -12,12 +13,13 @@ use orbit_types::task::{
     DecisionRequest, DecisionRequestState, DecisionResolution, FINDING_VERIFICATION_ACTOR,
     FINDING_VERIFICATION_SCHEMA_VERSION, FINDING_VERIFIED_EVENT, FindingEvidence, FindingRejection,
     FindingVerdict, FindingVerification, HostOs, MissingLauncher,
-    RECOVERY_CONTEXT_RECONCILED_EVENT, RecordedScheduleOverride, RejectionReason, RunFailureBlock,
-    TASK_ARTIFACT_SCHEMA_VERSION, TASK_FIELDS_UPDATED_EVENT, Task, TaskComplexity, TaskDecision,
-    TaskDocumentKind, TaskEventRowV2, TaskHistoryEntry, TaskStatus, TaskWriteProvenance,
-    TaskWriteSurface, VerdictConfidence, VerdictSource, VerifierVerdict,
-    decision_requests_from_history, missing_launcher_in, missing_launcher_message,
-    outstanding_recovery_selectors, schedule_overridden, task_fields_updated_note,
+    RECOVERY_CONTEXT_RECONCILED_EVENT, REVIEW_VERDICT_RECORDED_EVENT, RecordedReviewVerdict,
+    RecordedScheduleOverride, RejectionReason, RunFailureBlock, TASK_ARTIFACT_SCHEMA_VERSION,
+    TASK_FIELDS_UPDATED_EVENT, Task, TaskComplexity, TaskDecision, TaskDocumentKind,
+    TaskEventRowV2, TaskHistoryEntry, TaskStatus, TaskWriteProvenance, TaskWriteSurface,
+    VerdictConfidence, VerdictSource, VerifierVerdict, decision_requests_from_history,
+    missing_launcher_in, missing_launcher_message, outstanding_recovery_selectors,
+    schedule_overridden, task_fields_updated_note,
 };
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
@@ -467,6 +469,44 @@ fn check_finding_verification_history() {
     }
 }
 
+fn check_review_verdict_history() {
+    let verdict = RecordedReviewVerdict {
+        decision: DesktopReviewDecision::Accept,
+        head: "a".repeat(40),
+        pull_request: "https://github.com/owner/repository/pull/17".into(),
+        reviewer: "claude".into(),
+    };
+    let decision = TaskDecision::ReviewVerdict(verdict.clone());
+    let typed = entry(REVIEW_VERDICT_RECORDED_EVENT, None, Some(decision.clone()));
+    assert_eq!(
+        persisted(&typed, "review verdict")["decision"],
+        json!({
+            "kind": "review_verdict",
+            "decision": "accept",
+            "head": verdict.head,
+            "pull_request": verdict.pull_request,
+            "reviewer": "claude",
+        })
+    );
+    assert_eq!(RecordedReviewVerdict::from_entry(&typed), Some(&verdict));
+
+    // Neither the note, another event nor another decision is a verdict.
+    let note = json_note(&verdict);
+    for (case, row) in [
+        (
+            "a note alone",
+            entry(REVIEW_VERDICT_RECORDED_EVENT, note.clone(), None),
+        ),
+        ("another event", entry("commented", None, Some(decision))),
+        (
+            "another decision",
+            entry(REVIEW_VERDICT_RECORDED_EVENT, note, Some(other_kind())),
+        ),
+    ] {
+        assert_eq!(RecordedReviewVerdict::from_entry(&row), None, "{case}");
+    }
+}
+
 fn check_transient_infra_history() {
     let block = TransientInfraBlock {
         schema_version: 1,
@@ -519,6 +559,7 @@ fn check_transient_infra_history() {
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
     check_schedule_override_history();
     check_finding_verification_history();
+    check_review_verdict_history();
     check_transient_infra_history();
 
     Shapes {
@@ -1957,7 +1998,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::PrAutoFixOutOfRunStart(_)
         | TaskDecision::PrAutoFixAdmitted(_)
         | TaskDecision::PrChecksRetrigger(_)
-        | TaskDecision::PullRequestDelivered(_) => true,
+        | TaskDecision::PullRequestDelivered(_)
+        | TaskDecision::ReviewVerdict(_) => true,
     };
     assert!(!is_known_variant);
 

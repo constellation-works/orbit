@@ -85,14 +85,15 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if let Some(error) = self.expired(base_red_reason) {
             return Err(error);
         }
-        let limit_ms = if base_red_reason.is_some() {
-            self.checks
-                .red_base_hold
-                .as_ref()
-                .map(|hold| now_ms().map(|now| hold.reread_at_ms().saturating_sub(now)))
-                .transpose()?
-        } else {
-            None
+        // The reread cap only applies while the completion can still read in
+        // full. A reread at or past the deadline is no cap: a capped sleep is
+        // cut short of the deadline, so a sub-second cut can never land on the
+        // deadline with its last partial second uncharged.
+        let limit_ms = match (base_red_reason, self.checks.red_base_hold.as_ref()) {
+            (Some(_), Some(hold)) if hold.reread_at_ms() < self.budget.deadline_ms => {
+                Some(hold.reread_at_ms().saturating_sub(now_ms()?))
+            }
+            _ => None,
         };
         self.budget.sleep_unless_changed(seen, limit_ms);
         if let Some(error) = self.expired(base_red_reason) {

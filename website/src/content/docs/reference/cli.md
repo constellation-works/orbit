@@ -96,7 +96,7 @@ routing across hosts in full.
 
 | Command | Purpose |
 |---|---|
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step. `--status` follows the [transition rules](/concepts/tasks/#transition-rules) (see [human-crew rules](/concepts/tasks/#human-crew-tasks)) unless you pass `--force`. Set `--hold-reason` and `--hold-until` together to hold from drains; `--release-hold` clears it. `--delivery-pr` with `--delivery-head` links a pull request you opened by hand, so its merge settles the task (operator only by default; optional owning-host opt-in via `machine.delivery.agent_link` — see [Recover a failed delivery](/how-to/recover-delivery/#deliver-with-a-pull-request-you-opened)). |
 | `orbit task repilot <id>` | Request one new [task-pilot](/how-to/continuous-delivery/#1-prepare-proposed-work) assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve, and release the file locks that gate parallel dispatch. |
 | `orbit task review-reset <id> --lineage <lineage> --reason <text>` | Reset one review lineage's budget. |
@@ -112,7 +112,7 @@ routing across hosts in full.
 | Command | Purpose |
 |---|---|
 | `orbit task revoke-handoff <handoff_id>` | Operator only, on the owner: revoke an accepted handoff's completion authority. |
-| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request an operator linked with `orbit task update --delivery-pr`. `--recovered-claim` settles a follower delivery rescued by hand. |
+| `orbit task settle-merged [id]` | Settle tasks to `done` whose delivery pull request merged outside Orbit, or whose hand-opened pull request was linked with `orbit task update --delivery-pr` — by an operator by default, or by an identified agent session when the owning host enables `machine.delivery.agent_link` (see [settlement conditions](/how-to/recover-delivery/#when-the-linked-task-settles)). `--recovered-claim` settles a follower delivery rescued by hand. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. A live local run requires `--force`. Restore with `orbit task update <id> --status <status> --force`. |
 
 For when to use the recovery commands, see
@@ -148,7 +148,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit decision council-report` | Show how often the act council agreed with the operator, by request, act kind and ballot. Operator only. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-and-acts-an-agent-raises) on a human-crew task. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
-| `orbit decision reverse <id>` | Re-open a request that a precedent, model, or peer answer settled. Operator only. |
+| `orbit decision reverse <id>` | Re-open a request that a precedent or model answer settled. Operator only. |
 | `orbit decision channel list` \| `register <channel> --human <human> --plugin <plugin>` \| `rotate-key\|revoke <channel>` | List, register, rotate, and revoke this host's decision channels. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
 | `orbit decision apply-tool list` \| `allow\|revoke <ns>.<verb>` | Manage plugin tools a plugin decision answer may apply on this host. Each entry pins the plugin's manifest digest; upgrades suspend it until re-allowed. |

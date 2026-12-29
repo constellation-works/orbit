@@ -481,6 +481,8 @@ pub fn decision_request_shown(
             .into_iter()
             .find(|request| request.id == request_id)
             .map(|mut request| {
+                #[cfg(feature = "test-support")]
+                super::answering::answer_checkpoint::notify();
                 let mut resume_check = None;
                 if request.state == DecisionRequestState::Open
                     && request.gate == DecisionGate::BlockTriage

@@ -48,13 +48,26 @@ function drainNode(read, repaint) {
   return closingLine("for-you-drain", where ? `${where}: ${text}` : text, "Drain", "#tasks?dock=drain");
 }
 
+// Whether one read covers every host, workspace and source `hides` names. A cut
+// list leaves the others uncounted only on a host that ignores `awaits`.
+function bodyCovers(body, hides) {
+  return Boolean(body)
+    && (Boolean(body.others) || !body.counts?.truncated)
+    && !acknowledgedOf(body).length
+    && !unansweredHosts(body).length
+    && !degradedEntries(body).some(hides);
+}
+
+// Whether one read has complete open-incident notice evidence.
+export function bodyCoversIncidents(body) {
+  return bodyCovers(body, mayHideIncident);
+}
+
 // Whether the reads cover all that a line counts: every host and workspace
-// answered whole, and no source `hides` names was left out. A cut list leaves
-// the others uncounted only on a host that ignores `awaits`.
+// answered whole, and no source `hides` names was left out.
 function covers(read, hides, bodies = read.bodies) {
   if (read.pending || read.lost) return false;
-  return bodies.every((body) => (body.others || !body.counts?.truncated) && !acknowledgedOf(body).length
-    && !unansweredHosts(body).length && !degradedEntries(body).some(hides));
+  return bodies.every((body) => bodyCovers(body, hides));
 }
 
 // Kinds whose every item waits for the operator (awaited_party.rs Rule::All(Operator)).

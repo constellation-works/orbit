@@ -40,6 +40,7 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
 | `pr.required_fields` | `[]` | Line-oriented `Key: value` field names that must be non-empty and non-placeholder in the rendered PR body before ready publication. A gap follows `pr.missing_required_section`. See [Require line-oriented evidence fields](#require-line-oriented-evidence-fields) |
 | `pr.labels` | `[]` | Labels that `gh pr create` applies to each PR Orbit opens |
+| `pr.awaiting_approval_label` | unset | Label kept on a pull request while only a person's approval is missing ([details](#mark-pull-requests-that-wait-only-for-approval)) |
 | `pr.task_tag_labels` | `[]` | Allowlist of task tags mirrored as PR labels, matched exactly (case-sensitive) |
 | `pr.task_type_labels` | `{}` | Table mapping `feature`, `bug`, `refactor` or `chore` to a PR label name. Unknown types are refused |
 | `pr.reviewers` | `[]` | Reviewers, as logins or `org/team`, requested on each PR Orbit opens |
@@ -75,7 +76,7 @@ Set `pr.publish_held_task_text = true` to publish them like any other task's. Th
 
 ### Name the logins that author Orbit's PRs
 
-`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
+`pr.delivery_authors` is the delivery-login test for which PRs count as Orbit-authored. Orbit uses it to [close PRs](#find-out-which-pull-requests-orbit-closes) and to settle a task from its delivery PR merged outside Orbit. See [stuck job runs](../runbooks/RB-33-settle-merged-delivery-prs.md#a-delivery-pull-request-merged-outside-orbit). For that login test, authorship is decided by login alone: a PR you opened by hand under a delivery login counts as Orbit-authored — by default, your own `gh` login — and Orbit may close it when it also passes the [branch and body tests](#which-prs-orbit-may-close). It settles its task only after an operator [links it](../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand) — or, when the owning host turns on [`machine.delivery.agent_link`](02-machine.md#let-agent-sessions-link-pull-requests) (off by default), after an identified agent session links it while open and the merge meets the [agent-session settlement conditions](../runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link). An accepted follower handoff is the second way in: its PR needs no listed login, but closure still requires the branch and body tests, and delivery requires the handoff's recorded landing branch.
 
 Empty means the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. A follower is another machine that pulls work from this one, the owner. See the [distributed drain runbook](../runbooks/RB-39-owner-landing.md).
 
@@ -177,7 +178,30 @@ After Orbit creates or reuses a PR, it adds the union of two sets. One is the al
 
 Orbit creates missing labels and accepts existing ones without changing their color or description. Then it adds the labels. Label creation and application use normal transient retries.
 
-Any remaining failure is warned and recorded in the `pr_open` output, in `task_labels.applied` and `task_labels.failed` (label and reason). The PR step still succeeds with its original decision and PR identity. Orbit never removes labels or syncs later task edits.
+Any remaining failure is warned and recorded in the `pr_open` output, in `task_labels.applied` and `task_labels.failed` (label and reason). The PR step still succeeds with its original decision and PR identity. Orbit never removes these labels or syncs later task edits.
+
+### Mark pull requests that wait only for approval
+
+Set `pr.awaiting_approval_label` to a label name to find, in GitHub's own list, the pull requests that need only a person's yes:
+
+```toml
+[pr]
+awaiting_approval_label = "awaiting approval"
+```
+
+Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The scheduler pass on the owner host adds the label while all of these hold for the pull request's current head:
+
+1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet. An operator's `--delivery-pr` link approves the head it names; it does not end a hold.
+2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
+3. The required checks passed and the branch has no conflict.
+
+Orbit takes the label off after an approval, a new head, a merge or a close. It reads a pull request's head and checks at most every five minutes while the task's records stay the same, so a new head can keep the label that long. It sends a label request only when the state changes. It logs a failed request and tries again after 5 minutes, then waits twice as long each time, up to 2 hours. The delivery does not wait for it. The name must not be `.` or `..`, start with `-` or contain a control character. Changing it moves the label. After you remove the setting, take remaining labels off by hand.
+
+The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
+
+- A verdict needs a task in review with its pull request linked. Link one you opened by hand at its current head with `--delivery-pr` and `--delivery-head` before the review. An operator's own link already approves that head, so only an [agent session's link](02-machine.md) leads to the label. A pull request without a task never gets it.
+- Orbit refuses a verdict while a follower's claim on the task is open. Such a delivery gets the label only through Orbit's own review certificate.
+- "Someone other than the author" compares what the records say about who wrote and who reviewed. The sessions that started the task, moved it to review or linked its pull request count as the author's. If a part of the current attempt names no session, the reviewer must also have another name than the recorded implementer. When the author cannot be told, there is no label. Agents report their own names and sessions, so it is not proof of an independent review.
 
 ## Require sections in the pull request body
 

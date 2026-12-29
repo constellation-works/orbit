@@ -912,8 +912,19 @@ fn dispatch_tool(
     entry_point: ToolEntryPoint,
     session_context: ToolSessionContext,
 ) -> Result<Value, String> {
-    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let env = orbit_common::Env::capture();
+    dispatch_tool_in(runtime, env, tool, input, entry_point, session_context)
+}
+
+fn dispatch_tool_in(
+    runtime: &Run,
+    env: orbit_common::Env,
+    tool: &str,
+    input: Value,
+    entry_point: ToolEntryPoint,
+    session_context: ToolSessionContext,
+) -> Result<Value, String> {
+    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
     let rt = orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone());
     let tc = orbit_core::adapter::command::ToolCommandCall {
         name: &tool,
@@ -939,6 +950,18 @@ pub(super) fn call(
     // MCP names a family action through its family.
     let ctx = session(capability);
     dispatch_tool(runtime, tool, input, ToolEntryPoint::Mcp, ctx)
+}
+
+/// An agent's MCP call under `env`, for a fixture whose own environment guard
+/// already holds the process environment.
+pub(super) fn agent_call_in(
+    runtime: &Run,
+    env: orbit_common::Env,
+    tool: &str,
+    input: Value,
+) -> Result<Value, String> {
+    let ctx = session(McpCapability::Agent);
+    dispatch_tool_in(runtime, env, tool, input, ToolEntryPoint::Mcp, ctx)
 }
 
 /// The local `orbit tool run` route a resident shell uses: no session

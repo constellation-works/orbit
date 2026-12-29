@@ -108,13 +108,22 @@ impl TaskRegistryStore {
                      VALUES (?1, ?2, ?3) ON CONFLICT(request_id, task_id) DO UPDATE SET workspace_id = excluded.workspace_id",
                 ).map_err(sqlite_store_error)?;
                 for record in records {
-                    let payload = serde_json::to_string(record).map_err(|error| OrbitError::Store(error.to_string()))?;
-                    if upsert.execute(params![record.task_id, partition_id, payload]).map_err(sqlite_store_error)? == 0 {
+                    let payload = serde_json::to_string(record)
+                        .map_err(|error| OrbitError::Store(error.to_string()))?;
+                    if upsert
+                        .execute(params![record.task_id, partition_id, payload])
+                        .map_err(sqlite_store_error)?
+                        == 0
+                    {
                         continue;
                     }
-                    clear.execute(params![record.task_id, partition_id]).map_err(sqlite_store_error)?;
+                    clear
+                        .execute(params![record.task_id, partition_id])
+                        .map_err(sqlite_store_error)?;
                     for request in &record.requests {
-                        owner.execute(params![request.id, record.task_id, partition_id]).map_err(sqlite_store_error)?;
+                        owner
+                            .execute(params![request.id, record.task_id, partition_id])
+                            .map_err(sqlite_store_error)?;
                     }
                 }
             }

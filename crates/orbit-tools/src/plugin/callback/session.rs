@@ -116,15 +116,37 @@ impl PluginCallbackSession {
         ))
     }
 
-    /// The host descriptor the child must receive as [`PLUGIN_CALLBACK_FD`].
-    ///
-    /// Borrowed, not transferred: this session owns it and has to outlive the
-    /// spawn that maps it. Unix-only: no session is minted elsewhere.
-    #[cfg(unix)]
-    pub(crate) fn credential_fd(&self) -> i32 {
-        use std::os::fd::AsRawFd;
+    /// The open descriptors the child must receive, at the numbers it reads
+    /// them from: its credential, and its route to the host when
+    /// [`Self::open_host_route`] opened one. Borrowed: this session owns them.
+    /// Empty where no descriptor is inherited.
+    pub(crate) fn inherited_fds(&self) -> Vec<orbit_exec::InheritedFd<'_>> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
 
-        self.credential.as_raw_fd()
+            let route = self.host_route_fd().map(|source| orbit_exec::InheritedFd {
+                source,
+                target: super::PLUGIN_HOST_ROUTE_FD,
+            });
+            let credential = orbit_exec::InheritedFd {
+                source: self.credential.as_fd(),
+                target: PLUGIN_CALLBACK_FD,
+            };
+            std::iter::once(credential).chain(route).collect()
+        }
+        #[cfg(not(unix))]
+        Vec::new()
+    }
+
+    /// The host descriptor the child must receive as
+    /// `super::PLUGIN_HOST_ROUTE_FD`, when `Self::open_host_route` opened
+    /// one. Borrowed: this session owns it.
+    #[cfg(unix)]
+    pub fn host_route_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        self.host_route
+            .as_ref()
+            .map(super::host_route::HostRoute::child_fd)
     }
 
     /// Run `call` as this session's host does while it answers one call the
@@ -313,16 +335,6 @@ impl PluginCallbackSession {
         #[cfg(not(unix))]
         let _ = host;
         Ok(())
-    }
-
-    /// The host descriptor the child must receive as
-    /// `super::PLUGIN_HOST_ROUTE_FD`, when `Self::open_host_route` opened
-    /// one. Borrowed like `Self::credential_fd`.
-    #[cfg(unix)]
-    pub fn host_route_fd(&self) -> Option<i32> {
-        self.host_route
-            .as_ref()
-            .map(super::host_route::HostRoute::child_fd)
     }
 
     /// The ceiling this session was minted with, as it was recorded.

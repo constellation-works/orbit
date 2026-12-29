@@ -16,6 +16,7 @@ use crate::app::task::ActFailure;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::decision::act::checked_write_call;
 use crate::app::task::decision::act::operator_session;
+use crate::app::task::decision::admissibility::ensure_waiting_advice_holds;
 use crate::app::task::decision::answering::act::{
     ActCalled, complete_when_every_act_applied, preflight_acts, run_act_apply,
 };
@@ -294,6 +295,15 @@ pub(super) fn answer_decision_request_admitted(
     if provenance.as_deref() == Some("dashboard") {
         admit(&located)?;
     }
+    // Orbit's advice to keep the task blocked is checked again at the press:
+    // another answer may have become possible since it was shown. The check can
+    // read the forge, so it runs here, and only for a caller this request
+    // admits; its refusal waits for the locked admission, so request-state and
+    // caller refusals come first.
+    let mut advice_refusal = match admit(&located) {
+        Ok(()) => ensure_waiting_advice_holds(rt, &located, answer_id).err(),
+        Err(_) => None,
+    };
     // An answer derived from candidate, review or forge evidence is judged
     // eligible from fresh evidence now, with no lock held, whatever the
     // caller last saw; the lock below admits it only on unchanged inputs.
@@ -380,6 +390,9 @@ pub(super) fn answer_decision_request_admitted(
                     .ok_or_else(not_found)?;
             ensure_request_answerable(&request, answer_id)?;
             admit(&request)?;
+            if let Some(refusal) = advice_refusal.take() {
+                return Err(refusal);
+            }
             let chosen_option = request
                 .answers
                 .iter()

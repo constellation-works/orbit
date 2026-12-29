@@ -28,7 +28,8 @@ pub(crate) fn record_pr_open_quota_hold(
 ) {
     let message = format!(
         "Pull request handoff is held because the pull request could not be read; \
-         `graphql` reads may resume at {}; after the reset, run `orbit job resume {run_id}`.",
+         `graphql` reads may resume at {}; the clock resumes this run automatically after the \
+         reset, or run `orbit job resume {run_id}`.",
         github_quota_reset_text(reset_epoch_seconds)
     );
     for task_id in delivery_task_ids {

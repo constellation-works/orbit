@@ -159,6 +159,10 @@ pub(crate) struct ForgeState {
     /// The identity the forge answers for a pull request an operator links
     /// by hand; a number with none is one the forge cannot identify.
     pub(crate) identities: BTreeMap<u64, PullRequestIdentity>,
+    /// Every label request, as `+<number> <label>` or `-<number> <label>`.
+    pub(crate) label_requests: Vec<String>,
+    /// Reason the forge refuses every label request.
+    pub(crate) label_refusal: Option<String>,
     /// The required-check answer for a merged pull request's head; a number
     /// with none has no check evidence matching its merge.
     pub(crate) merged_checks: BTreeMap<u64, PullRequestBlockers>,
@@ -316,6 +320,11 @@ impl FakeForge {
         self.0.lock().unwrap().failing_merged_reads = count;
     }
 
+    /// The label requests since the last call.
+    pub(crate) fn take_label_requests(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap().label_requests)
+    }
+
     pub(crate) fn reads(&self) -> u32 {
         self.0.lock().unwrap().reads
     }
@@ -353,6 +362,15 @@ impl FakeForge {
             author,
             base,
         ));
+    }
+
+    fn label_request(&self, request: String) -> Result<(), OrbitError> {
+        let mut state = self.0.lock().unwrap();
+        state.label_requests.push(request);
+        match state.label_refusal.clone() {
+            Some(reason) => Err(OrbitError::Execution(reason)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -578,6 +596,19 @@ impl TaskPrForge for FakeForge {
         Ok(BOT.into())
     }
 
+    fn add_pull_request_label(&self, _: &Path, number: u64, label: &str) -> Result<(), OrbitError> {
+        self.label_request(format!("+{number} {label}"))
+    }
+
+    fn remove_pull_request_label(
+        &self,
+        _: &Path,
+        number: u64,
+        label: &str,
+    ) -> Result<(), OrbitError> {
+        self.label_request(format!("-{number} {label}"))
+    }
+
     fn close_pull_request(&self, _: &Path, number: u64, comment: &str) -> Result<(), OrbitError> {
         let mut state = self.0.lock().unwrap();
         state.open.remove(&number);
@@ -609,6 +640,8 @@ pub(crate) struct Fixture {
     /// `failed` result for it, recorded on the next claimed task before its
     /// claim binds: a bound claim refuses both writes.
     pub(crate) measured_before_claim: std::cell::RefCell<Option<(OwedCriterion, &'static str)>>,
+    /// What is recorded on the next claimed task before its claim binds.
+    pub(crate) update_before_claim: std::cell::RefCell<Option<TaskAutomationUpdate>>,
 }
 
 impl Fixture {
@@ -669,6 +702,7 @@ impl Fixture {
             handoff_unmet_criteria: std::cell::RefCell::new(Some(Vec::new())),
             handoff_owed_criteria: std::cell::RefCell::new(Vec::new()),
             measured_before_claim: std::cell::RefCell::new(None),
+            update_before_claim: std::cell::RefCell::new(None),
         }
     }
 
@@ -779,6 +813,11 @@ impl Fixture {
         }
         if let Some((owed, outcome)) = self.measured_before_claim.borrow_mut().take() {
             self.record_earlier_measurement(&task, owed, outcome);
+        }
+        if let Some(update) = self.update_before_claim.take() {
+            orbit_core::test_support::EngineHost::new(&self.runtime)
+                .apply_task_automation_update(&task, update)
+                .expect("record the earlier update");
         }
         let boundary = self.boundary();
         let ship = AdmissionShipContract {
@@ -1371,6 +1410,16 @@ impl RoutineWorkspaceProvider for TickProvider {
 }
 
 pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
+    tick_at(fx, dry_run, replica, Utc::now())
+}
+
+/// [`tick`] with the pass's clock at `now`.
+pub(crate) fn tick_at(
+    fx: &Fixture,
+    dry_run: bool,
+    replica: bool,
+    now: chrono::DateTime<Utc>,
+) -> SweepOutcome {
     orbit_core::test_support::run_sweep_at(
         &fx.runtime.base().global_root(),
         SweepOptions {
@@ -1385,7 +1434,7 @@ pub(crate) fn tick(fx: &Fixture, dry_run: bool, replica: bool) -> SweepOutcome {
             runtime: fx.runtime.clone(),
             replica,
         },
-        Utc::now(),
+        now,
     )
     .expect("the tick runs")
 }

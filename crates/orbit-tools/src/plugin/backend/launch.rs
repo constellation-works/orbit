@@ -14,8 +14,8 @@ use super::*;
 
 /// A backend child that is fully confined and validated but not yet started.
 ///
-/// Holds the live [`PluginCallbackSession`] the child's profile borrows its
-/// descriptors from, so it must outlive the spawn and, for `mcp`, the child.
+/// Holds the live [`PluginCallbackSession`] that lends the child its
+/// descriptors; an `mcp` caller keeps it for the child's life.
 pub(crate) struct PreparedPluginLaunch {
     callback: PluginCallbackSession,
     sandbox: PluginSandboxProfile,
@@ -28,7 +28,10 @@ impl PreparedPluginLaunch {
     /// The child is owned before `bind_pid` runs, so a failed bind kills it
     /// rather than leaking it.
     pub(crate) fn spawn_bound(&mut self) -> Result<OwnedChild, OrbitError> {
-        let child = OwnedChild::from_spawned(self.sandbox.spawn(&self.request)?);
+        let child = OwnedChild::from_spawned(
+            self.sandbox
+                .spawn_with(&self.request, &self.callback.inherited_fds())?,
+        );
         self.callback.bind_pid(child.pid())?;
         Ok(child)
     }
