@@ -37,6 +37,7 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, refuse_resident_comment_in_transition,
     run_ownership_recovery_for_caller,
 };
+use crate::app::task::update::hold_notice::claimed_hold_refusal;
 use crate::app::task::what_landed::{TaskLanding, admit_done, observe_for_done};
 use crate::app::task::{
     ClaimAdmittedEffect, SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort,
@@ -206,6 +207,7 @@ pub(super) fn update_task_applied_deferring_effects(
     // re-classified below and by the store, which refuses anything more.
     // Setting or releasing the hold alone is admitted the same way: a held
     // delivery would otherwise merge, or wait for a release nobody can give.
+    let changes_hold = params.hold.is_some();
     let claim_admitted = context.operator_decision_authority
         && !context.system_writer
         && context.agent.is_none()
@@ -247,7 +249,13 @@ pub(super) fn update_task_applied_deferring_effects(
             OrbitError::Execution("seat admission did not run the task update".into())
         })?
     } else {
-        write()?
+        write().map_err(|error| {
+            if changes_hold {
+                claimed_hold_refusal(rt.stored(), id, error)
+            } else {
+                error
+            }
+        })?
     };
     let LockedTaskUpdate {
         task: updated,

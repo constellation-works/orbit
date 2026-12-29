@@ -35,3 +35,20 @@ pub(crate) fn task_hold_notice(rt: &Stored, task: &Task) -> Result<Option<String
         task.id
     )))
 }
+
+/// `error`, with who can change the hold when an execution claim protects the
+/// task: under a claim that is the operator alone.
+pub(crate) fn claimed_hold_refusal(rt: &Stored, id: &str, error: OrbitError) -> OrbitError {
+    let claimed = task::inspect_task_execution_claims(rt, id).is_ok_and(|claims| {
+        claims
+            .iter()
+            .any(|claim| claim.claim.phase.protects_footprint())
+    });
+    match error {
+        OrbitError::InvalidInput(reason) if claimed => OrbitError::InvalidInput(format!(
+            "{reason}. Under an execution claim only the operator can set or release the hold, \
+             with nothing else in the same command; ask the operator"
+        )),
+        error => error,
+    }
+}

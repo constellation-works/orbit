@@ -617,6 +617,13 @@ fn an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim() {
         &before,
     );
 
+    let refused = fixture
+        .command(&["tool", "run", "orbit.task.update", "--input", &input])
+        .output()
+        .unwrap();
+    let refused = String::from_utf8_lossy(&refused.stderr);
+    assert!(refused.contains("ask the operator"), "{refused}");
+
     if crate::confined_answer::defer_confined_answer(
         "claimed_operator_comment::an_operator_sets_and_releases_a_hold_alone_under_an_execution_claim",
     ) {
