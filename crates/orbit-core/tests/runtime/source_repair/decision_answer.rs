@@ -812,6 +812,291 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
     );
 }
 
+/// Answering a decision request must never hold the task's write lock across
+/// forge calls (neither on reject PR closure nor on backlog-return candidate
+/// authentication), and an interrupted reject must leave either both the
+/// rejected status and the `decision_answered` record or neither.
+fn answering_decisions_calls_no_forge_under_task_lock_and_reject_is_atomic() {
+    use orbit_common::fs::io::{FileLockProbe, probe_file_lock};
+    use orbit_core::runtime::task_pr_forge::{ForgePullRequest, PullRequestBlockers, TaskPrForge};
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DecisionAnswer, DecisionOption, ExternalRef,
+        TASK_ENVELOPE_FILE_NAME,
+    };
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    fn lock_file_for(global_root: &Path, workspace_id: &str, task_id: &str) -> (PathBuf, PathBuf) {
+        let registry = TaskRegistryStore::open(&task_registry_path(global_root)).unwrap();
+        let bundle = registry
+            .canonical_task_bundle_path(workspace_id, task_id)
+            .unwrap();
+        let target = orbit_store::test_support::bundle_lock_target(&bundle);
+        let name = target.file_name().unwrap().to_str().unwrap();
+        let lock_path = target.with_file_name(format!(".{name}.lock"));
+        (bundle, lock_path)
+    }
+
+    #[derive(Clone)]
+    struct LockProbingForge {
+        lock_path: PathBuf,
+        open: ForgePullRequest,
+        blockers: PullRequestBlockers,
+        calls: Arc<Mutex<Vec<(&'static str, bool)>>>,
+        closed: Arc<Mutex<Vec<u64>>>,
+    }
+
+    impl LockProbingForge {
+        fn record(&self, method: &'static str) {
+            let held = matches!(probe_file_lock(&self.lock_path), Ok(FileLockProbe::Held));
+            self.calls.lock().unwrap().push((method, held));
+        }
+    }
+
+    impl TaskPrForge for LockProbingForge {
+        fn open_pull_requests(
+            &self,
+            _: &Path,
+        ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
+            self.record("open_pull_requests");
+            let closed = self.closed.lock().unwrap();
+            Ok((!closed.contains(&self.open.number))
+                .then(|| self.open.clone())
+                .into_iter()
+                .collect())
+        }
+
+        fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
+            self.record("authenticated_login");
+            Ok(self.open.author.clone())
+        }
+
+        fn close_pull_request(
+            &self,
+            _: &Path,
+            number: u64,
+            _: &str,
+        ) -> Result<(), orbit_common::OrbitError> {
+            self.record("close_pull_request");
+            self.closed.lock().unwrap().push(number);
+            Ok(())
+        }
+
+        fn pull_request_blockers(
+            &self,
+            _: &Path,
+            number: u64,
+        ) -> Result<Option<PullRequestBlockers>, orbit_common::OrbitError> {
+            self.record("pull_request_blockers");
+            Ok((number == self.open.number).then(|| self.blockers.clone()))
+        }
+    }
+
+    // 1. Backlog-return option answer on a published blocked run authenticates
+    // the PR through the forge without holding the task write lock.
+    {
+        let (mut f, _, _) = escalated_completion_fixture();
+        let workspace_id = f.runtime.base().workspace_id().unwrap();
+        let (_, lock_path) = lock_file_for(&f._root.path().join("global"), &workspace_id, &f.task);
+        let open_pr = ForgePullRequest {
+            number: 17,
+            head_branch: f.branch.clone(),
+            body: format!("Delivers {}.", f.task),
+            author: "orbit-bot".into(),
+        };
+        let forge = LockProbingForge {
+            lock_path,
+            open: open_pr.clone(),
+            blockers: PullRequestBlockers {
+                pull: open_pr,
+                head_sha: f.head.clone(),
+                conflicting: false,
+                failed_required_checks: Vec::new(),
+                pending_required_checks: Vec::new(),
+                passed_required_checks: vec!["Check/Clippy/Test".into()],
+                inconclusive_required_checks: Vec::new(),
+                unreported_required_checks: Vec::new(),
+                requires_status_checks: Some(true),
+                policy_read_failure: None,
+                merged_proof_gap: None,
+                merge_base: None,
+            },
+            calls: Arc::default(),
+            closed: Arc::default(),
+        };
+        f.runtime =
+            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+        let request = raise_block_triage(&f);
+        answer(&f, &request, "2").unwrap();
+        assert_eq!(status(&f), TaskStatus::Backlog);
+        let calls = forge.calls.lock().unwrap().clone();
+        assert!(
+            !calls.is_empty(),
+            "backlog return must check pull_request_blockers via the forge"
+        );
+        assert!(
+            calls.iter().all(|(_, held)| !held),
+            "no forge call may run while the task write lock is held: {calls:?}"
+        );
+    }
+
+    // 2. Rejecting a ReviewApproval decision and a ProposedApproval decision
+    // (both plain `reject` and option `DecisionAction::Reject`) calls the forge
+    // outside the task write lock, and an interrupted staged commit leaves
+    // neither the rejected status nor `decision_answered`.
+    for (case, gate, use_option) in [
+        (
+            "review_approval_plain_reject",
+            DecisionGate::ReviewApproval,
+            false,
+        ),
+        (
+            "proposed_approval_plain_reject",
+            DecisionGate::ProposedApproval,
+            false,
+        ),
+        (
+            "proposed_approval_option_reject",
+            DecisionGate::ProposedApproval,
+            true,
+        ),
+    ] {
+        let mut f = Fixture::new();
+        let workspace_id = f.runtime.base().workspace_id().unwrap();
+        let target_status = if gate == DecisionGate::ReviewApproval {
+            TaskStatus::Review
+        } else {
+            TaskStatus::Proposed
+        };
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                orbit_engine::TaskAutomationUpdate {
+                    status: Some(target_status),
+                    external_refs: vec![ExternalRef {
+                        system: "github-pr".into(),
+                        id: "17".into(),
+                        url: Some("https://github.com/o/r/pull/17".into()),
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let current = task::get_task(f.runtime.stored(), &f.task).unwrap();
+        let answers = if use_option {
+            let mut reject = DecisionAnswer::plain("1", "Reject it", "Reject the task.");
+            reject.option = Some(DecisionOption {
+                summary: "Reject it".into(),
+                rewrite: None,
+                action: Some(DecisionAction::Reject),
+            });
+            vec![reject]
+        } else {
+            vec![
+                DecisionAnswer::plain("approve", "Approve", "Approve the task."),
+                DecisionAnswer::plain("reject", "Reject", "Reject the task."),
+            ]
+        };
+        let answer_id = if use_option { "1" } else { "reject" };
+        let request = DecisionRequest::new(
+            f.task.clone(),
+            gate,
+            answers,
+            DecisionBinding::for_task(&current, None),
+            "decision_channel".into(),
+            Utc::now(),
+        );
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(
+                &f.task,
+                orbit_engine::TaskAutomationUpdate {
+                    append_history: vec![request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let (bundle, lock_path) =
+            lock_file_for(&f._root.path().join("global"), &workspace_id, &f.task);
+        let open_pr = ForgePullRequest {
+            number: 17,
+            head_branch: format!("orbit/{}-01234567", f.task),
+            body: format!("Delivers {}.", f.task),
+            author: "orbit-bot".into(),
+        };
+        let forge = LockProbingForge {
+            lock_path,
+            open: open_pr.clone(),
+            blockers: PullRequestBlockers {
+                pull: open_pr,
+                head_sha: f.head.clone(),
+                conflicting: false,
+                failed_required_checks: Vec::new(),
+                pending_required_checks: Vec::new(),
+                passed_required_checks: Vec::new(),
+                inconclusive_required_checks: Vec::new(),
+                unreported_required_checks: Vec::new(),
+                requires_status_checks: Some(false),
+                policy_read_failure: None,
+                merged_proof_gap: None,
+                merge_base: None,
+            },
+            calls: Arc::default(),
+            closed: Arc::default(),
+        };
+        f.runtime =
+            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(forge.clone()));
+
+        // Inject a failure before the envelope rename: neither status nor
+        // `decision_answered` may survive.
+        orbit_common::fs::io::fail_next_staged_commit(bundle.join(TASK_ENVELOPE_FILE_NAME), false);
+        let err = answer(&f, &request, answer_id).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("injected staged publication failure"),
+            "{case}: {err}"
+        );
+        assert_eq!(
+            status(&f),
+            target_status,
+            "{case}: status unchanged on failure"
+        );
+        assert!(
+            task::get_task_history(f.runtime.stored(), &f.task)
+                .unwrap()
+                .iter()
+                .all(|entry| entry.event != DECISION_ANSWERED_EVENT),
+            "{case}: no decision_answered entry may survive a failed reject"
+        );
+        assert!(
+            forge.calls.lock().unwrap().is_empty(),
+            "{case}: failed reject must not call the forge"
+        );
+
+        // Retrying succeeds atomically and closes the PR outside the task write lock.
+        answer(&f, &request, answer_id).unwrap();
+        assert_eq!(status(&f), TaskStatus::Rejected, "{case}");
+        assert_eq!(
+            orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
+                .unwrap()
+                .unwrap()
+                .state,
+            DecisionRequestState::Answered,
+            "{case}"
+        );
+        let calls = forge.calls.lock().unwrap().clone();
+        assert_eq!(
+            forge.closed.lock().unwrap().as_slice(),
+            &[17],
+            "{case}: PR closed after reject (calls={calls:?})"
+        );
+        assert!(
+            !calls.is_empty() && calls.iter().all(|(_, held)| !held),
+            "{case}: forge must never be called while task write lock is held: {calls:?}"
+        );
+    }
+}
+
 crate::scenario_table!(
     decision_answer_scenarios,
     a_rewrite_answer_discards_the_candidate_it_invalidates,
@@ -826,5 +1111,6 @@ crate::scenario_table!(
     a_rewrite_of_a_red_pipeline_publication_discards_instead_of_refusing,
     a_rewrite_of_a_held_handoff_discards_instead_of_refusing_on_the_specification,
     a_running_handoff_rewrite_refuses_because_the_run_is_live,
-    a_conflicting_held_pull_request_is_repaired_through_source_repair
+    a_conflicting_held_pull_request_is_repaired_through_source_repair,
+    answering_decisions_calls_no_forge_under_task_lock_and_reject_is_atomic
 );

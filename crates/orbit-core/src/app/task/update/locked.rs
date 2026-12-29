@@ -54,6 +54,49 @@ pub(super) struct ForgeObservations {
     asks_landing: bool,
 }
 
+/// Post-lock side effects of a task update: cascading resolves bookkeeping and
+/// pull-request closure on terminal or requeue transitions.
+#[must_use = "a task update's deferred effects must run after the caller's task lock"]
+pub(crate) struct DeferredTaskUpdateEffects {
+    previous_status: TaskStatus,
+    task: Task,
+    status_note: Option<String>,
+    attributed_requeue: bool,
+    discarded: bool,
+}
+
+/// Run the side effects a task update deferred until its caller released the
+/// task's write lock.
+pub(crate) fn run_deferred_task_update_effects(rt: &Run, effects: DeferredTaskUpdateEffects) {
+    let DeferredTaskUpdateEffects {
+        previous_status,
+        task: updated,
+        status_note,
+        attributed_requeue,
+        discarded,
+    } = effects;
+    // Cascading friction/task resolution touches *other* records, so it
+    // stays outside this task's lock.
+    task::record_resolves_side_effects(rt, previous_status, &updated);
+    // So does the forge round trip that closes the task's PRs.
+    task::close_task_prs_after_transition(
+        rt.host(),
+        previous_status,
+        &updated,
+        status_note.as_deref(),
+    );
+    if attributed_requeue {
+        task::close_task_prs_after_requeue(
+            rt.host(),
+            previous_status,
+            &updated,
+            status_note.as_deref(),
+            discarded,
+            false,
+        );
+    }
+}
+
 /// Apply an update, holding the task's write lock across the whole
 /// read-modify-write.
 ///
@@ -82,6 +125,20 @@ pub(super) fn update_task_applied(
     params: TaskUpdateParams,
     context: TaskUpdateContext,
 ) -> Result<AppliedTaskUpdate, OrbitError> {
+    let (applied, effects) = update_task_applied_deferring_effects(rt, id, params, context)?;
+    run_deferred_task_update_effects(rt, effects);
+    Ok(applied)
+}
+
+/// [`update_task_applied`], returning post-lock side effects (resolves and PR
+/// closure) to its caller so a caller holding an outer task write lock can run
+/// them only after releasing that lock.
+pub(super) fn update_task_applied_deferring_effects(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    context: TaskUpdateContext,
+) -> Result<(AppliedTaskUpdate, DeferredTaskUpdateEffects), OrbitError> {
     // An operator's or agent's own move back to backlog or someday may
     // also close the task's undelivered PRs; Orbit's own holds and
     // requeues keep them for the run that continues the candidate.
@@ -187,26 +244,6 @@ pub(super) fn update_task_applied(
         approval_warnings,
     } = locked;
 
-    // Cascading friction/task resolution touches *other* records, so it
-    // stays outside this task's lock.
-    task::record_resolves_side_effects(rt, previous_status, &updated);
-    // So does the forge round trip that closes the task's PRs.
-    task::close_task_prs_after_transition(
-        rt.host(),
-        previous_status,
-        &updated,
-        status_note.as_deref(),
-    );
-    if attributed_requeue {
-        task::close_task_prs_after_requeue(
-            rt.host(),
-            previous_status,
-            &updated,
-            status_note.as_deref(),
-            discarded,
-            false,
-        );
-    }
     // A status change can append history after this lock (resolves, pull
     // request closure). Keep the in-memory row only while that cannot
     // have happened, so a full response does not serve a stale sidecar.
@@ -215,11 +252,21 @@ pub(super) fn update_task_applied(
     } else {
         None
     };
-    Ok(AppliedTaskUpdate {
-        task: updated,
-        row,
-        approval_warnings,
-    })
+    let effects = DeferredTaskUpdateEffects {
+        previous_status,
+        task: updated.clone(),
+        status_note,
+        attributed_requeue,
+        discarded,
+    };
+    Ok((
+        AppliedTaskUpdate {
+            task: updated,
+            row,
+            approval_warnings,
+        },
+        effects,
+    ))
 }
 
 /// Whether `params` may reach the seat check in [`update_task_locked`]: a
@@ -349,6 +396,7 @@ pub(super) fn update_task_locked(
         tool_surface,
         asks_landing: _,
         observed_landing: _,
+        authenticated_backlog_preservation,
     } = context;
     let ForgeObservations {
         manual_delivery,
@@ -587,8 +635,13 @@ pub(super) fn update_task_locked(
         && !system_writer
         && !params.discard_candidate
     {
-        let preview = super::publication_preview(&task, &params, &crew_source);
-        task::authenticate_published_backlog_return(rt, &preview)?
+        match authenticated_backlog_preservation {
+            Some(pre_authenticated) => pre_authenticated,
+            None => {
+                let preview = super::publication_preview(&task, &params, &crew_source);
+                task::authenticate_published_backlog_return(rt, &preview)?
+            }
+        }
     } else {
         None
     };

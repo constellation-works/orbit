@@ -7,6 +7,7 @@ mod locked;
 pub(crate) use artifacts::{admit_agent_artifact, admit_task_artifact};
 pub(crate) use entry::TaskFieldWriter;
 pub(crate) use entry::task_field_writer;
+pub(crate) use entry::update_task_as_human_deferring_effects;
 pub(crate) use entry::{
     AppliedTaskUpdate, update_task, update_task_as_decision_automation, update_task_as_precedent,
     update_task_as_system, update_task_for_process, update_task_with_owner,
@@ -21,7 +22,10 @@ pub(crate) use field::{
     refuse_unauthorized_stable_tier_breaking_release, validate_and_normalize_task_field_edits,
 };
 pub(in crate::app::task) use locked::human_crew_close_refusal;
-pub(crate) use locked::{ensure_seat_admitted, may_publish_live_mandate};
+pub(crate) use locked::{
+    DeferredTaskUpdateEffects, ensure_seat_admitted, may_publish_live_mandate,
+    run_deferred_task_update_effects,
+};
 
 #[cfg(feature = "test-support")]
 pub use entry::{force_update_task_with_identity, update_task_with_identity};

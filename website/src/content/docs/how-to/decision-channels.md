@@ -182,7 +182,7 @@ above. These commands are CLI only:
 | Command | Effect |
 |---|---|
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
-| `orbit decision reverse <id>` | Re-opens a request that a precedent, model or peer answered, and restores the task status that answer recorded. Operator only. |
+| `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
 
 ## Existing plugin requests
 

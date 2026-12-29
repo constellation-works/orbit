@@ -54,7 +54,7 @@ pub(super) use listed::answer_listed;
 pub use listed::{ListedAnswer, ListedTask};
 pub(in crate::app::task) use reject::archive_task_with_identity;
 pub use reject::{delete_task_guarded, reject_task};
-pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};
+pub(crate) use reject::{reject_task_for_decision, reject_task_with_identity};
 pub(super) use reopen::reopen_from_dashboard;
 pub(crate) use requeue::INFRA_BLOCK_CLEARED_EVENT;
 pub use requeue::InfraBlockedTask;
