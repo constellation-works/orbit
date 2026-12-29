@@ -63,6 +63,8 @@ pub(crate) struct TaskRecordUpdateParams {
     /// comment-only update; the store admits it under an execution claim
     /// only when its sole effect is one comment [ORB-16723].
     pub(crate) operator_comment: bool,
+    /// The operator moves the task, which also answers a reopening of it.
+    pub(crate) answers_reopening: bool,
 }
 
 impl TaskRecordUpdateParams {

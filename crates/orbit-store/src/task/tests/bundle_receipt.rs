@@ -24,6 +24,7 @@ use crate::driver::file::task_bundle::{
     BundleWriteLedger, PENDING_WRITE_FILE_NAME, append_jsonl_rows, publish_envelope,
     read_bundle_at, read_envelope_at,
 };
+use crate::repository::task_bundle::StatusWrite;
 use crate::task::TaskV2Store;
 use crate::{AuditStepScope, Store};
 
@@ -243,7 +244,7 @@ fn bundle_writes_record_a_prepared_step_then_one_receipt_each() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     assert!(
         fixture.journal(),
@@ -272,7 +273,7 @@ fn bundle_writes_record_a_prepared_step_then_one_receipt_each() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     fixture.append_comment("unpublished");
     write.finish().expect("finish");
@@ -283,7 +284,7 @@ fn bundle_writes_record_a_prepared_step_then_one_receipt_each() {
     let write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     fixture.append_comment("rolled back");
     drop(write);
@@ -317,7 +318,7 @@ fn a_write_outside_a_reserved_call_takes_a_generation_and_records_no_step() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     write.finish().expect("finish");
     drop(write);
@@ -328,7 +329,7 @@ fn a_write_outside_a_reserved_call_takes_a_generation_and_records_no_step() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     write.finish().expect("finish");
     drop(write);
@@ -349,7 +350,7 @@ fn an_interrupted_write_is_settled_by_the_next_writer_before_it_changes_anything
         let write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture.append_comment("never committed");
         std::mem::forget(write);
@@ -374,7 +375,7 @@ fn an_interrupted_write_is_settled_by_the_next_writer_before_it_changes_anything
         let mut write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture.append_comment("published");
         fixture
@@ -410,7 +411,7 @@ fn a_receipt_that_cannot_be_stored_keeps_the_journal_and_the_commit() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     fixture.append_comment("committed in place");
     fixture.refuse_receipts();
@@ -456,7 +457,7 @@ fn a_rollback_whose_receipt_cannot_be_stored_keeps_the_journal() {
         let write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture.append_comment("never committed");
         std::mem::forget(write);
@@ -491,7 +492,7 @@ fn repeated_recovery_accepts_the_same_receipt_once_and_refuses_another() {
         let mut write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture
             .tasks
@@ -557,7 +558,7 @@ fn an_envelope_the_journal_does_not_know_is_unknown_and_kept_as_found() {
         let mut write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture
             .tasks
@@ -603,7 +604,7 @@ fn a_call_with_a_step_awaiting_its_receipt_is_not_pruned() {
         let write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         std::mem::forget(write);
     }
@@ -714,7 +715,7 @@ fn an_envelope_failure_after_the_manifest_leaves_the_artifact_committed_and_show
     let write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     fixture.append_comment("rolled back");
     drop(write);
@@ -824,7 +825,7 @@ fn a_deletion_settles_a_leftover_write_before_its_journal_goes() {
         let write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture.append_comment("never committed");
         std::mem::forget(write);
@@ -846,7 +847,7 @@ fn a_deletion_that_cannot_settle_a_leftover_write_keeps_the_bundle() {
         let mut write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         fixture
             .tasks
@@ -880,7 +881,7 @@ fn a_bundle_put_back_from_an_older_copy_never_reuses_a_generation() {
         let mut write = fixture
             .tasks
             .bundle_store
-            .begin_pending_write(&fixture.id)
+            .begin_pending_write(&fixture.id, StatusWrite::Kept)
             .expect("begin");
         write.finish().expect("finish");
     }
@@ -891,7 +892,7 @@ fn a_bundle_put_back_from_an_older_copy_never_reuses_a_generation() {
     let mut write = fixture
         .tasks
         .bundle_store
-        .begin_pending_write(&fixture.id)
+        .begin_pending_write(&fixture.id, StatusWrite::Kept)
         .expect("begin");
     write.finish().expect("finish");
     let generations: Vec<i64> = fixture

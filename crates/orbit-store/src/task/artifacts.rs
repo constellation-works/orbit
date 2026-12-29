@@ -5,6 +5,7 @@ use super::*;
 use crate::claim::{coverage_witness, reject_reserved_artifact, review_report_history};
 use crate::driver::file::task_bundle::artifact_blob;
 use crate::driver::file::task_bundle::artifact_blob::BlobReadError;
+use crate::repository::task_bundle::StatusWrite;
 
 /// One initial artifact blob staged into a new task bundle: its blob path
 /// and its bytes.
@@ -252,7 +253,9 @@ impl TaskV2Store {
             manifest_write.finish()?;
             drop(manifest_write);
 
-            let mut pending = self.bundle_store.begin_pending_write(id)?;
+            let mut pending = self
+                .bundle_store
+                .begin_pending_write(id, StatusWrite::Kept)?;
             let context_files = bundle.envelope.context_files.clone();
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
             let creation_sealed_at = append_creation_grant(

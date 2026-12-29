@@ -491,7 +491,7 @@ pub(crate) use transient_infra::requeue_cleared_transient_infra_blocks_among;
 pub(crate) use transient_infra::{
     requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
 };
-pub use transition::{DashboardClose, InfraBlockedTask};
+pub use transition::{DashboardClose, InfraBlockedTask, ListedAnswer, ListedTask};
 pub(crate) use transition::{
     DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
     approve_task_for_dashboard, approve_task_guarded_deferring_effects,
