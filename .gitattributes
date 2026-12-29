@@ -12,5 +12,5 @@
 *.whl binary
 *.wasm binary
 
-# Preserve the upstream parser bundle byte for byte.
+# Keep the parser bundle as released, except for the local patch named in its README.md.
 scripts/rust-style/source_style/vendor/web-tree-sitter.cjs -text whitespace=-blank-at-eol
