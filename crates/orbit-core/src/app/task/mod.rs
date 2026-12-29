@@ -120,7 +120,10 @@ mod write;
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
-pub use awaiting_approval::{AwaitedApproval, awaited_approval, refresh_awaiting_approval_labels};
+pub use awaiting_approval::{
+    AwaitedApproval, AwaitingApprovalCache, awaited_approval, awaiting_approval_state_map,
+    cached_awaited_approval, refresh_awaiting_approval, refresh_awaiting_approval_labels,
+};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;

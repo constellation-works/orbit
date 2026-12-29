@@ -441,8 +441,10 @@ pub(super) fn read(runtime: &Run, read: Read) -> Result<Outcome, OrbitError> {
                 delivery_attention,
                 run_branches,
             } = TaskJob(runtime).task_page_run_reads(&rows)?;
+            let awaiting_approval = task::awaiting_approval_state_map(runtime, &rows);
             let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
+                .with_awaiting_approval(awaiting_approval)
                 .with_run_branches(run_branches)
                 .with_riskiness(riskiness);
             rows.iter()
@@ -495,6 +497,7 @@ fn pages(
                 delivery_attention,
                 run_branches,
             } = TaskJob(runtime).task_page_run_reads(&page.items)?;
+            let awaiting_approval = task::awaiting_approval_state_map(runtime, &page.items);
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
@@ -502,6 +505,7 @@ fn pages(
                 .map(|row| task::observe_dependency_status_index(runtime.stored(), [&row.task]));
             let projection = TaskListProjection::new(runtime.host())
                 .with_delivery_attention(delivery_attention)
+                .with_awaiting_approval(awaiting_approval)
                 .with_run_branches(run_branches)
                 .with_riskiness(render.riskiness.clone());
             let items = page

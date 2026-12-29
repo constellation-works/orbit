@@ -517,9 +517,10 @@ function buildPaneHead(task, pinned, context) {
   const key = `pane-head-${taskShared.taskDispatchIdentity(task)}`;
   // The head carries only the id and title; status, crew, run and dates live in
   // the detail's Details section, which edits them.
-  const baseHash = `${taskShared.taskDispatchIdentity(task)}-${task.title}-${pinned}-${page}-${showNav}-${hasPrev}-${hasNext}`;
+  const baseHash = `${taskShared.taskDispatchIdentity(task)}-${task.title}-${pinned}-${page}-${showNav}-${hasPrev}-${hasNext}-${JSON.stringify(task.awaiting_approval || null)}`;
   const title = el("h2", { class: "task-pane-title", id: "task-pane-title", text: task.title || task.id });
   title.tabIndex = -1;
+  const waiting = taskReadiness.buildWaitingForYouHead(task);
   const id = makeCopyButton(task.id, { class: "id mono", description: "Copy task ID" });
   const spacer = el("span", { class: "task-pane-spacer" });
   const head = el("div", { class: "task-pane-head" }, [
@@ -527,7 +528,8 @@ function buildPaneHead(task, pinned, context) {
       ? [id, spacer, back]
       : [id, spacer, prev, next, full, close]),
     title,
-  ]);
+    waiting,
+  ].filter(Boolean));
   head.dataset.key = key;
   head.dataset.hash = baseHash;
   head.dataset.baseHash = baseHash;
