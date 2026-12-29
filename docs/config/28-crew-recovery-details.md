@@ -403,10 +403,13 @@ base before a repair is admitted.
 1. Orbit reads the latest push run of the same workflow on the exact base tip.
 2. When that run lists no such job, ended it cancelled, skipped or neutral, as a
    docs-only or change-scoped commit does, or still has the job running,
-   Orbit reads back along the base branch's first-parent history. It reads past at most
-   eight silent commits — omitted, cancelled, skipped or neutral — passes a commit whose
-   same job is still running without counting it toward those eight, and reads at most
-   20 commits in all.
+   Orbit reads back along the base branch's first-parent history. It reads at most eight
+   commits where the same job is not running, including the starting commit and any
+   decisive success or failure. It can pass at most seven silent commits — omitted,
+   cancelled, skipped or neutral — before a decisive result; after eight silent commits,
+   it stops before reading another commit. A commit whose same job is still running is
+   passed without counting toward those eight. The whole history read is capped at 20
+   commits, including commits with a running job.
 3. It stops at the newest commit whose same job ran to success or failure. A same job
    that ended without that verdict (`timed_out`, `startup_failure`, or any other
    non-verdict conclusion), a commit listing the job more than once, or an unreadable
@@ -532,16 +535,25 @@ of the pull request. The refresh applies when all of these hold:
 - the base tip is not already in the head.
 
 The fork point's result is the newest success or failure of that job on its first-parent
-history, read back the same way as the base tip: past at most eight silent commits — no
-such job listed, or the job ended cancelled, skipped or neutral — and past commits whose
-job is still running, at most 20 commits in all. A job that ended without a verdict
-(`timed_out`, `startup_failure`, or any other non-verdict conclusion), a job listed more
-than once, and an unreadable listing or history stop the search with no result. A result
-behind a still-running job at the fork point is rejected. The newer base pass counts
-under the same containment rule: at the tip directly, behind the tip only when its commit
-contains every recorded red commit, and behind a still-running job only as proof the base
-was repaired. With no conclusive fork-point failure within those bounds, the refresh is
-held.
+history, read back under the same bounds as the base tip. Each read examines at most eight
+commits where the same job is not running, including the fork point and any decisive
+result, so it can pass at most seven silent commits before a decisive result. Missing,
+cancelled, skipped or neutral jobs are silent; a still-running job does not count toward
+eight. After eight silent commits, the search stops before reading another commit. It
+examines at most 20 commits total. A completed job without a verdict (`timed_out`,
+`startup_failure`, or another non-verdict conclusion), a job listed more than once, or an
+unreadable listing or history stops the search with no result. A result behind a newer
+still-running job at the fork point is rejected.
+
+A success at the fork point marks that failed check as candidate-owned and adds no
+refresh evidence. A base success at the tip counts directly; an older success counts only
+when its commit contains every red commit recorded for this head. A success behind a
+still-running base job counts only as proof the base was repaired: its commit must contain
+every recorded red commit and the fork point's red commit when known, at least one of
+those red commits must be known, and the head must not already contain the green commit.
+A red result behind a still-running base job is no evidence. The refresh is held when a
+base pass does not meet its applicable containment rule or when the comparison has no
+conclusive base evidence.
 
 **The write.**
 
