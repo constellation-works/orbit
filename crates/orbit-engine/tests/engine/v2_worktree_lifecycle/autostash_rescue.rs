@@ -408,13 +408,23 @@ fn a_non_utf8_checkout_path_is_preserved() {
     let admin = PathBuf::from(OsStr::from_bytes(&admin_bytes));
     fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
 
-    let prune_dry = Command::new("git")
-        .args(["worktree", "prune", "--dry-run", "--verbose"])
+    let prune_present = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
         .current_dir(repo)
         .output()
         .unwrap();
-    assert!(prune_dry.status.success(), "{prune_dry:?}");
-    assert!(prune_dry.stdout.is_empty(), "{prune_dry:?}");
+    assert!(prune_present.status.success(), "{prune_present:?}");
+    assert!(prune_present.stdout.is_empty(), "{prune_present:?}");
+    assert!(
+        prune_present.stderr.is_empty(),
+        "Git must not select the present checkout: {prune_present:?}"
+    );
     assert!(checkout.join(".git").is_file());
 
     for delete in [false, true] {
@@ -429,6 +439,28 @@ fn a_non_utf8_checkout_path_is_preserved() {
     }
 
     fs::remove_dir_all(&checkout).unwrap();
+    let prune_missing = Command::new("git")
+        .args([
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--verbose",
+            "--expire=now",
+        ])
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(prune_missing.status.success(), "{prune_missing:?}");
+    assert!(prune_missing.stdout.is_empty(), "{prune_missing:?}");
+    let selected = b"Removing worktrees/checkout-\xff-bytes:";
+    assert!(
+        prune_missing
+            .stderr
+            .windows(selected.len())
+            .any(|window| window == selected),
+        "Git must select the missing native-byte checkout on stderr: {prune_missing:?}"
+    );
+
     let dry = stopped.collect(false);
     serde_json::to_string(&dry).unwrap();
     let dry_report = dry
