@@ -319,4 +319,80 @@ fn fresh_processes_reuse_decision_proofs() {
     run_phase(root, "corrupt");
 }
 
-crate::scenario_table!(mutable_scenarios, fresh_processes_reuse_decision_proofs);
+fn corrupt_unrelated_task_does_not_block_decision_raise() {
+    let fx = Fixture::new();
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&fx.global),
+    )
+    .unwrap();
+    let ws_id = fx.runtime.base().workspace_id().unwrap();
+
+    // 1. Corrupt an unrelated task's artifact blob AND another unrelated task's envelope.
+    let broken_artifact = fx.task("Unrelated missing artifact", "sol");
+    task::update_task_with_identity(
+        &fx.runtime,
+        &broken_artifact,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "checks/fixture.log",
+                "passed",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    let art_bundle = registry
+        .canonical_task_bundle_path(&ws_id, &broken_artifact)
+        .unwrap();
+    let art_file = task::get_task_artifact_manifest(fx.runtime.stored(), &broken_artifact)
+        .unwrap()
+        .remove(0);
+    std::fs::remove_file(art_bundle.join("artifacts").join(art_file.blob)).unwrap();
+
+    let broken_envelope = fx.task("Unrelated corrupt envelope", "sol");
+    let env_bundle = registry
+        .canonical_task_bundle_path(&ws_id, &broken_envelope)
+        .unwrap();
+    std::fs::write(
+        env_bundle.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+        ":::not valid yaml:::\n\t[",
+    )
+    .unwrap();
+
+    // 2. Raising on healthy human-crew tasks still succeeds, deduplicates, and
+    // enforces the per-filer cap (5 open requests).
+    let mut holders = Vec::new();
+    for i in 0..5 {
+        let holder = fx.task(&format!("Healthy decision {i}"), "dk");
+        let raised = fx
+            .raise("codex", raise_input(&holder, &format!("Question {i}?")))
+            .expect("corrupt unrelated task must not block decision raise");
+        assert_eq!(raised["deduplicated"], false, "{raised}");
+        holders.push((holder, raised["id"].as_str().unwrap().to_string()));
+    }
+
+    // Duplicate check still returns the existing open request.
+    let dup = fx
+        .raise("codex", raise_input(&holders[0].0, "Question 0?"))
+        .unwrap();
+    assert_eq!(dup["deduplicated"], true, "{dup}");
+    assert_eq!(dup["id"], holders[0].1, "{dup}");
+
+    // Per-filer cap (5) still refuses a 6th distinct raise from the same filer.
+    let sixth = fx.task("Sixth decision over cap", "dk");
+    let capped = fx
+        .raise("codex", raise_input(&sixth, "Question 6?"))
+        .expect_err("per-filer cap must still apply across readable open requests");
+    assert!(
+        capped.to_string().contains("cap 5"),
+        "expected per-filer cap refusal, got: {capped}"
+    );
+}
+
+crate::scenario_table!(
+    mutable_scenarios,
+    fresh_processes_reuse_decision_proofs,
+    corrupt_unrelated_task_does_not_block_decision_raise,
+);

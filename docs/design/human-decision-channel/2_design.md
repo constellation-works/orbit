@@ -355,7 +355,8 @@ per request:
 - **Agent request** ([ORB-20736], `orbit.decision` action `raise`): an agent puts a multiple-choice question
   on a task assigned to a human crew. It carries two to four plain answers `1`..`4` (one-line
   label and consequence), the one the agent recommends first as `1`, and no rewrite or action.
-  It is task-scoped: no store, table or precedent lookup; the record is the task's history.
+  It is task-scoped: no separate store or table; the record is the task's history, and a
+  matching current operator-approved corpus rule can auto-answer it as precedent.
   Raising is bounded: the same open question (case- and spacing-insensitive, same topic)
   returns the existing request, a task holds one open request, and all open agent-raised
   requests—plain requests and act requests—are capped independently at 20 per workspace and

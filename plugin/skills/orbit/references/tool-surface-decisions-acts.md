@@ -145,6 +145,9 @@ The raise is refused, naming the act, when:
 - the tool is not registered, is a read, or is `orbit.decision.answer`;
 - the input fails the tool's own validation, or carries a field it does not take;
 - a task the input names is not in this workspace's store;
+- an `orbit.task.update` call returning a `blocked` or `review` task to `backlog`
+  is refused by the task's held delivery (for example, an unauthenticated
+  published candidate or a run held on a forge observation);
 - the act repeats another act of the same option;
 - a `script` act's script is not in the catalogue, its input fails the
   manifest's input schema, its granted interpreter changed

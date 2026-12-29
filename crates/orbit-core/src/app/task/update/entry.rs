@@ -65,6 +65,10 @@ pub(super) struct TaskUpdateContext {
     pub(super) asks_landing: bool,
     /// Landing observed before an enclosing resident audit lock, including an absent observation.
     pub(super) observed_landing: Option<Option<TaskLanding>>,
+    /// Published backlog-return preservation authenticated before an enclosing
+    /// task write lock (for decision answers), so no forge or remote Git call
+    /// runs under the lock.
+    pub(super) authenticated_backlog_preservation: Option<Option<TaskHistoryEntry>>,
 }
 
 /// What an applied update established for its caller.
@@ -149,6 +153,24 @@ impl ActCouncils<'_> {
             machine_act_holder_context(orbit_types::task::ACT_COUNCIL_ACTOR),
         )
     }
+
+    /// [`Self::write_holder`] for a caller holding the task's write lock,
+    /// returning post-lock side effects to run after the lock is released.
+    pub(crate) fn write_holder_deferring_effects(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+            rt,
+            id,
+            params,
+            machine_act_holder_context(orbit_types::task::ACT_COUNCIL_ACTOR),
+        )?;
+        Ok((applied.task, effects))
+    }
 }
 
 impl ActAllows<'_> {
@@ -169,6 +191,24 @@ impl ActAllows<'_> {
             params,
             machine_act_holder_context(orbit_types::task::ACT_ALLOW_ACTOR),
         )
+    }
+
+    /// [`Self::write_holder`] for a caller holding the task's write lock,
+    /// returning post-lock side effects to run after the lock is released.
+    pub(crate) fn write_holder_deferring_effects(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+    ) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+        let rt = self.0;
+        rt.stored().ensure_coordination_task_write_permitted()?;
+        let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+            rt,
+            id,
+            params,
+            machine_act_holder_context(orbit_types::task::ACT_ALLOW_ACTOR),
+        )?;
+        Ok((applied.task, effects))
     }
 }
 
@@ -274,6 +314,35 @@ pub fn update_task_as_human(
     actor_label: String,
 ) -> Result<Task, OrbitError> {
     update_task_with_label(rt, id, params, actor_label, true)
+}
+
+/// [`update_task_as_human`] for a caller holding the task's write lock (a
+/// decision answer): uses `authenticated_backlog_preservation` when the caller
+/// already authenticated a published backlog return before the lock, and
+/// returns post-lock side effects (resolves and PR closure) to run after the
+/// caller releases the lock.
+pub(crate) fn update_task_as_human_deferring_effects(
+    rt: &Run,
+    id: &str,
+    params: TaskUpdateParams,
+    actor_label: String,
+    authenticated_backlog_preservation: Option<Option<TaskHistoryEntry>>,
+) -> Result<(Task, super::locked::DeferredTaskUpdateEffects), OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (applied, effects) = super::locked::update_task_applied_deferring_effects(
+        rt,
+        id,
+        params,
+        TaskUpdateContext {
+            actor_override: Some(actor_label),
+            status_authority: StatusAuthority::Lifecycle,
+            operator_decision_authority: true,
+            unproven_caller: false,
+            authenticated_backlog_preservation,
+            ..Default::default()
+        },
+    )?;
+    Ok((applied.task, effects))
 }
 
 /// Comment on a task from the dashboard. The comment keeps its author's label
