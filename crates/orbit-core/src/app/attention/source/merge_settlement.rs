@@ -80,8 +80,12 @@ pub(super) fn merge_settlement_refused_item(
     if let Some(act) = operator_act {
         state[OPERATOR_ACT] = json!(act);
     }
+    let pr_number = refusal.pull_request.to_string();
     let mut attention = subject.item(KIND, since, &reason, detail, next);
-    attention.refs["pr_number"] = json!(refusal.pull_request.to_string());
+    attention.refs["pr_number"] = json!(pr_number);
+    if let Some(page) = item::pull_request_url(subject.task, &pr_number) {
+        attention.refs["pr_url"] = json!(page);
+    }
     Ok(Some(item::finalize_attention_item(
         attention, state, None, subject, false,
     )))
