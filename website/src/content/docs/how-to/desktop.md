@@ -81,12 +81,18 @@ The app checks GitHub releases one minute after launch and every 24 hours.
   becomes **Install Orbit X.Y.Z…**.
 - Choosing it opens a confirmation dialog. Nothing is downloaded or applied
   until you confirm.
+- On macOS and with an AppImage, the app replaces itself and restarts. If it
+  cannot, it opens the verified disk image, or saves the AppImage to Downloads.
+- With a `.deb`, it saves the verified package to Downloads and shows the
+  `sudo apt install` command.
 
 ## Notifications
 
 Every 20 seconds the app checks this host and every registered remote host for
 active drains, runs that failed in the last 24 hours and tasks in review.
 
+- It also notifies you when a drain finishes, when a drain is held, and when
+  a task waits for a red base branch to pass.
 - One failed task produces one notification and one tray entry, however many
   runs failed under it. More than three new items of one kind in a single
   check arrive as one summary notification that opens the newest.
