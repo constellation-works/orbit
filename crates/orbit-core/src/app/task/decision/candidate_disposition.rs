@@ -34,6 +34,7 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
         {
             continue;
         }
+        let mut rewrites = Vec::new();
         for answer in &mut request.answers {
             let Some(rewrite) = answer
                 .option
@@ -42,16 +43,21 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
             else {
                 continue;
             };
-            if task::rewrite_strands_candidate_with(
+            let discards = task::rewrite_strands_candidate_with(
                 rt,
                 task,
                 Some(history),
                 rewrite.description.as_deref(),
                 rewrite.acceptance_criteria.as_deref(),
                 false,
-            )? {
+            )?;
+            if discards {
                 disclose_discard(answer);
             }
+            rewrites.push((answer.id.clone(), discards));
+        }
+        for (answer, discards) in rewrites {
+            request.mark_undo(&answer, Some(discards));
         }
         if request
             .answers

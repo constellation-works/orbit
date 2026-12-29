@@ -31,6 +31,7 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::decision::act::moved_bindings;
+use crate::app::task::decision::admissibility::unmakeable_acts;
 use crate::app::task::decision::backlog_return::refused_backlog_returns;
 use crate::app::task::decision::{ActAllows, ActCouncils};
 use crate::runtime::Run;
@@ -76,7 +77,8 @@ impl Drop for OperatorPressGuard {
 
 /// What an act answer's admission reads before the holder's write lock is
 /// taken, because it asks the remote and the forge: each backlog return the
-/// task's delivery now refuses. Empty when the request is not open (the
+/// task's delivery now refuses and, for a person's press, each call this host
+/// can no longer make as approved. Empty when the request is not open (the
 /// admission under the lock refuses it as it reads there), when it is not an
 /// act request, or when its approver or answer is refused (the admission
 /// reports that first), so no caller reaches the forge or the held run for it.
@@ -84,7 +86,7 @@ impl Drop for OperatorPressGuard {
 /// A task that changes between this read and the lock moves the act's task
 /// binding, which the admission re-reads; the call itself re-checks the
 /// delivery under its own lock.
-pub(super) fn preflight_backlog_returns(
+pub(super) fn preflight_acts(
     rt: &Run,
     request: &DecisionRequest,
     answer_id: &str,
@@ -93,22 +95,28 @@ pub(super) fn preflight_backlog_returns(
     if request.state != DecisionRequestState::Open || request.gate != DecisionGate::ActRequest {
         return Ok(Vec::new());
     }
-    if !matches!(actor_label, ACT_COUNCIL_ACTOR | ACT_ALLOW_ACTOR)
-        && ensure_operator_approver(rt.base(), request).is_err()
-    {
+    let pressed = !matches!(actor_label, ACT_COUNCIL_ACTOR | ACT_ALLOW_ACTOR);
+    if pressed && ensure_operator_approver(rt.base(), request).is_err() {
         return Ok(Vec::new());
     }
     let Some(answer) = request.answer(answer_id) else {
         return Ok(Vec::new());
     };
-    refused_backlog_returns(rt, &answer.acts)
+    let mut refusals = refused_backlog_returns(rt, &answer.acts)?;
+    // An answer is final once recorded, so a person's press whose calls can no
+    // longer be made is refused before that. Council and pre-approved answers
+    // are admitted by their own entries, and a failed call fails its row.
+    if pressed && moved_bindings(rt.stored(), &answer.acts)?.is_empty() {
+        refusals.extend(unmakeable_acts(rt, &answer.acts));
+    }
+    Ok(refusals)
 }
 
 /// Phase 1, under the holder's write lock. Refuses an approver who is not
 /// the operator, and refuses `request_superseded` when anything an act binds
-/// has moved since the raise or `backlog_refusals` (from
-/// [`preflight_backlog_returns`]) names a backlog return the delivery
-/// refuses; either refusal writes nothing. Reads local records only. Returns the
+/// has moved since the raise or `act_refusals` (from
+/// [`preflight_acts`]) names a call that
+/// would be refused; either refusal writes nothing. Reads local records only. Returns the
 /// holder's update for the caller to write, and what phase 2 will call. An
 /// option with no acts completes the holder at once, as an agent request's
 /// does.
@@ -119,7 +127,7 @@ pub(super) fn admit_act_answer(
     note: Option<&str>,
     actor_label: &str,
     via: &str,
-    backlog_refusals: Vec<String>,
+    act_refusals: Vec<String>,
 ) -> Result<(TaskUpdateParams, DecisionAnswerEffects), OrbitError> {
     // A council's approval was admitted against the host's table, and a
     // pre-approved line against its entry, by their own entries, the only
@@ -140,7 +148,7 @@ pub(super) fn admit_act_answer(
     let mut moved = moved_bindings(rt.stored(), &answer.acts)?;
     // A backlog return the task's delivery refuses now was read again, ahead
     // of this lock, since no binding records what held it at the raise.
-    moved.extend(backlog_refusals);
+    moved.extend(act_refusals);
     if !moved.is_empty() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::RequestSuperseded,

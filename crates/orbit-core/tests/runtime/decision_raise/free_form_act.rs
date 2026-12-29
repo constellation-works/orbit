@@ -7,6 +7,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
+use orbit_core::test_support::with_decision_answer_checkpoint;
 use orbit_runtime::stored::audit::run::RunScriptExecution;
 use orbit_types::task::{DecisionActState, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::JobRunState;
@@ -18,7 +19,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::Fixture;
-use super::script_act::{approve, install_worker, only_row, press, settled, status};
+use super::script_act::{
+    approve, assert_press_refused, install_worker, only_row, press, settled, status,
+};
 use crate::git_test_support;
 
 /// The one name the fixture host lets a line ask for, and its value in the
@@ -795,7 +798,24 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let shown = card(&fx, &request_id);
     assert_eq!(shown["at_head_matches"], false, "{shown}");
     assert_eq!(shown["head"], head(&cwd).as_str(), "{shown}");
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "the checkout moved to another commit");
+    // A move only after the press was checked fails the run instead.
+    let reset = |dir: &Path, to: &str| {
+        assert!(
+            git_test_support::command()
+                .args(["reset", "-q", "--hard", to])
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let (dir, moved) = (cwd.clone(), head(&cwd));
+    reset(&cwd, "HEAD~1");
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || reset(&dir, &moved),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
@@ -832,7 +852,13 @@ fn a_line_that_fails_or_cannot_start_records_why() {
         script_refusal::ACT_UNAVAILABLE,
         "{shown}"
     );
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "is no longer in this host's");
+    allow_passed(&fx);
+    let config = fx.global.join("config.toml");
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || std::fs::write(config, "[acts]\nenv_pass = []\n").unwrap(),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),
@@ -856,7 +882,12 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let holder = fx.task("Rebuild the build directory", "dk");
     let request_id = raised(&fx, &holder, line_act(&marked("true"), &gone));
     std::fs::remove_dir(&gone).unwrap();
-    let (row, run_id) = approve_and_settle(&fx, &holder, &request_id);
+    assert_press_refused(&fx, &request_id, "cannot run as approved");
+    std::fs::create_dir(&gone).unwrap();
+    let (row, run_id) = with_decision_answer_checkpoint(
+        move || std::fs::remove_dir(gone).unwrap(),
+        || approve_and_settle(&fx, &holder, &request_id),
+    );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
     assert_eq!(
         row.code.as_deref(),

@@ -11,7 +11,7 @@ use orbit_core::app::task::{
 use orbit_core::runtime::Run;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::{EngineHost, run_sweep_at};
-use orbit_types::task::DecisionRequestState;
+use orbit_types::task::{DecisionRecommendationSource, DecisionRequestState};
 use orbit_types::workflow::{FinalRecoveryAfter, FinalRecoveryDecision, JobRunState};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
@@ -20,6 +20,7 @@ use super::*;
 use crate::task_delivery::source_repair::assert_card_is_plain;
 use crate::task_delivery::source_repair::escalated_publication::green_forge;
 use crate::task_delivery::source_repair::handoff_requeue;
+use crate::task_delivery::source_repair::held_backlog_act::UnreadableChecksForge;
 use crate::task_delivery::source_repair::published_owner;
 use crate::task_delivery::source_repair::requeue_command::assert_displayed_requeue_commands;
 
@@ -190,6 +191,24 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
     let ids: Vec<_> = request.answers.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["done", "dismiss"], "{request:?}");
     assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    // Waiting is Orbit's own advice, checked against the red pull request.
+    let recommendation = |rt: &Run| {
+        let read = task::get_task_decision_requests(rt, &f.task).unwrap();
+        assert_eq!(read[0].recommended.as_deref(), Some("dismiss"));
+        read[0].marks.recommendation.clone()
+    };
+    let checked = recommendation(&f.runtime).unwrap();
+    assert_eq!(checked.answer, "dismiss");
+    assert_eq!(checked.source, DecisionRecommendationSource::OrbitChecked);
+    assert!(checked.checked_at.is_some(), "{checked:?}");
+    // A forge that cannot be read proves nothing about the other answer.
+    let unreadable = orbit_core::runtime::with_task_pr_forge(
+        f.runtime.clone(),
+        std::sync::Arc::new(UnreadableChecksForge(forge.clone())),
+    );
+    let unchecked = recommendation(&unreadable).unwrap();
+    assert_eq!(unchecked.source, DecisionRecommendationSource::NotChecked);
+    assert_eq!(unchecked.checked_at, None);
     assert_card_is_plain(request);
     let action = request.operator_detail.as_deref().unwrap_or_default();
     assert!(action.contains("required check"), "{action}");
@@ -220,6 +239,11 @@ pub(crate) fn expired_published_base_wait_settles_through_its_options() {
 
     // Its checks pass on the recorded head after a rerun.
     forge.set(&f.head, &[], &[], &["native"]);
+    assert_eq!(
+        recommendation(&f.runtime),
+        None,
+        "once the pull request can go on, keeping it blocked is not recommended"
+    );
     let kept = preservations(&f);
     let answered = answer("done").unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);

@@ -6,12 +6,18 @@
 //! failure-handoff receipt keeping its pull request, this also attaches the
 //! exact `orbit job resume` route (or reports that resumability could not be
 //! checked without side effects instead of guessing).
+//!
+//! The same check says where a recommendation comes from. It tells a refusal
+//! from a check that could not be made, so only an answer Orbit recommends and
+//! has just checked reads as checked. `recommended` itself is cleared on a
+//! refusal alone: who may answer a request reads it.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::task::task_id_alias_str;
 use orbit_types::task::{
-    DecisionAct, DecisionAction, DecisionAnswer, DecisionGate, DecisionRequest,
-    DecisionRequestState, OrbitAct, PilotAdmissionVerdict, Task, TaskHistoryEntry, TaskStatus,
+    DecisionAct, DecisionAction, DecisionAnswer, DecisionGate, DecisionRecommendation,
+    DecisionRecommendationSource, DecisionRequest, DecisionRequestState, OrbitAct,
+    PilotAdmissionVerdict, Task, TaskHistoryEntry, TaskStatus,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +50,34 @@ const RESUME_INSTEAD_OF_DISCARD: &str = "The run can still be resumed with its c
 const RESUME_CHECK_UNAVAILABLE: &str = "Orbit could not check without side effects whether this \
     run can be resumed. Inspect the run before discarding its change.";
 
+/// What Orbit's own check of one answer found.
+pub(super) enum AnswerCheck {
+    /// Orbit would take the answer now.
+    Accepted,
+    /// Orbit would refuse the answer now. The answer itself says why.
+    Refused,
+    /// A read the check needs failed, so it says nothing about the answer.
+    NotChecked,
+}
+
+impl AnswerCheck {
+    fn refused_if(refused: bool) -> Self {
+        if refused {
+            Self::Refused
+        } else {
+            Self::Accepted
+        }
+    }
+
+    /// An acceptance that rests on a read that failed is no check.
+    fn unless_unread(self, unread: bool) -> Self {
+        match self {
+            Self::Accepted if unread => Self::NotChecked,
+            other => other,
+        }
+    }
+}
+
 /// Recheck every open request on `task` without side effects:
 /// - enrich a missing-receipt block-triage decision with the exact resume
 ///   command when the run can still be resumed (or note when the check was
@@ -67,12 +101,168 @@ pub(super) fn recheck_open_decision_requests(
         {
             enrich_missing_receipt_decision(request, run_id, check);
         }
-        if let Some(rec_id) = request.recommended.clone()
-            && recommended_answer_refused(rt, task, history, request, &rec_id)
-        {
-            request.recommended = None;
+        if let Some(rec_id) = request.recommended.clone() {
+            let check = check_answer(rt, task, history, request, &rec_id);
+            if matches!(check, AnswerCheck::Refused) {
+                request.recommended = None;
+            } else {
+                request.marks.recommendation =
+                    recommendation(rt, task, history, request, &rec_id, &check);
+            }
         }
     }
+}
+
+/// Mark whether each open answer can be undone, keeping a mark an earlier step
+/// made from better evidence. `has_finished_change` says whether the task holds
+/// a finished change that rejecting it gives up; it is read at most once, and
+/// only for a request that offers a rejection.
+pub(super) fn mark_undo(
+    requests: &mut [DecisionRequest],
+    has_finished_change: &dyn Fn() -> Option<bool>,
+) {
+    let mut finished_change = None;
+    for request in requests
+        .iter_mut()
+        .filter(|request| request.state == DecisionRequestState::Open)
+    {
+        let answers: Vec<(String, bool)> = request
+            .answers
+            .iter()
+            .filter(|answer| !request.marks.undo.contains_key(&answer.id))
+            .map(|answer| {
+                let rejects = request.gate == DecisionGate::BlockTriage
+                    && answer
+                        .option
+                        .as_ref()
+                        .is_some_and(|option| option.action == Some(DecisionAction::Reject));
+                (answer.id.clone(), rejects)
+            })
+            .collect();
+        for (answer, rejects) in answers {
+            let loses_change = rejects
+                .then(|| *finished_change.get_or_insert_with(has_finished_change))
+                .flatten();
+            request.mark_undo(&answer, loses_change);
+        }
+    }
+}
+
+/// Whether `task` holds a finished change: a pull request, or a candidate a
+/// later run could go on with. `None` when that could not be read.
+pub(super) fn task_has_finished_change(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Option<bool> {
+    if task.github_pr_number().is_some() {
+        return Some(true);
+    }
+    task::preserved_candidate_bound_with(rt, task, Some(history), true).ok()
+}
+
+/// The recommendations of requests read from local records alone: nothing was
+/// checked, so none reads as checked.
+pub(super) fn mark_unchecked_recommendations(requests: &mut [DecisionRequest]) {
+    for request in requests
+        .iter_mut()
+        .filter(|request| request.state == DecisionRequestState::Open)
+    {
+        request.marks.recommendation = request
+            .recommended
+            .clone()
+            .filter(|answer| may_be_recommended(request, answer))
+            .map(|answer| unchecked(request, answer));
+    }
+}
+
+/// Whether the recommended `answer_id` is Orbit's own: final recovery and the
+/// pilot-warning triage name their own answers `done` and `dismiss`, and
+/// number the options an agent proposed.
+fn recommended_by_orbit(request: &DecisionRequest, answer_id: &str) -> bool {
+    matches!(
+        request.raised_by.as_str(),
+        "final_recovery" | "pilot_warning_triage"
+    ) && matches!(answer_id, "done" | "dismiss")
+}
+
+/// A merge is the operator's to judge, so approving a review or landing a
+/// pull request is never recommended, whoever marked it.
+fn may_be_recommended(request: &DecisionRequest, answer_id: &str) -> bool {
+    request.gate != DecisionGate::ReviewApproval
+        && request.answer(answer_id).is_some_and(|answer| {
+            !answer
+                .option
+                .as_ref()
+                .is_some_and(|option| option.action == Some(DecisionAction::Land))
+        })
+}
+
+fn unchecked(request: &DecisionRequest, answer: String) -> DecisionRecommendation {
+    // A request recorded before categories does not say who recommended it.
+    let (source, reason) = if request.category.is_none() || recommended_by_orbit(request, &answer) {
+        (
+            DecisionRecommendationSource::NotChecked,
+            "Orbit could not check this now.",
+        )
+    } else {
+        (
+            DecisionRecommendationSource::AgentOpinion,
+            "This is the opinion of the agent that asked.",
+        )
+    };
+    DecisionRecommendation {
+        answer,
+        source,
+        reason: reason.to_string(),
+        checked_at: None,
+    }
+}
+
+/// Where the recommendation of `answer_id`, which `check` did not refuse,
+/// comes from; `None` when the request should show none.
+fn recommendation(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    request: &DecisionRequest,
+    answer_id: &str,
+    check: &AnswerCheck,
+) -> Option<DecisionRecommendation> {
+    if !may_be_recommended(request, answer_id) {
+        return None;
+    }
+    let mut found = unchecked(request, answer_id.to_string());
+    if found.source != DecisionRecommendationSource::NotChecked
+        || request.category.is_none()
+        || !matches!(check, AnswerCheck::Accepted)
+    {
+        return Some(found);
+    }
+    let reason = if answer_id == "dismiss" {
+        // Waiting is right only while no other answer can go through.
+        let mut unread = false;
+        for other in request.answers.iter().filter(|other| other.id != answer_id) {
+            match check_answer(rt, task, history, request, &other.id) {
+                AnswerCheck::Refused => {}
+                AnswerCheck::Accepted => return None,
+                AnswerCheck::NotChecked => unread = true,
+            }
+        }
+        if unread {
+            return Some(found);
+        }
+        "No other answer can go through now, and this one changes nothing."
+    } else if request.human_action.is_some() {
+        found.reason = "Orbit cannot see whether the action was taken.".to_string();
+        return Some(found);
+    } else {
+        "The task is still blocked, and it can go back to the backlog now."
+    };
+    found.source = DecisionRecommendationSource::OrbitChecked;
+    found.reason = reason.to_string();
+    found.checked_at = Some(chrono::Utc::now());
+    Some(found)
 }
 
 /// Optional `resume_check` projection for `GET /api/decisions/{id}` /
@@ -103,25 +293,32 @@ pub(super) fn decision_resume_check_json(
     }
 }
 
-/// Whether `card` (an attached act card in shown JSON) indicates that Orbit
-/// refuses this act right now.
-pub(super) fn act_card_refused(card: &Value) -> bool {
+/// Why `card` (an attached act card in shown JSON) says that Orbit refuses
+/// this act right now, or `None`.
+fn act_card_refusal(card: &Value) -> Option<String> {
     if card.pointer("/admission/allowed").and_then(Value::as_bool) == Some(false) {
-        return true;
+        let denial = card.pointer("/admission/denial").and_then(Value::as_str);
+        return Some(denial.unwrap_or("the call is not allowed").to_string());
     }
-    if card.get("unavailable").is_some_and(|v| !v.is_null()) {
-        return true;
+    if let Some(unavailable) = card.get("unavailable").filter(|value| !value.is_null()) {
+        let message = unavailable.get("message").and_then(Value::as_str);
+        return Some(message.unwrap_or("it is not available").to_string());
     }
     if card.get("bytes_changed").and_then(Value::as_bool) == Some(true) {
-        return true;
+        return Some("the script changed since it was asked".to_string());
     }
     if card.get("at_head_matches").and_then(Value::as_bool) == Some(false) {
-        return true;
+        return Some("the checkout moved to another commit".to_string());
     }
-    if card.get("args").is_some_and(|v| !v.is_array()) {
-        return true;
+    if card.get("args").is_some_and(|args| !args.is_array()) {
+        return Some("its arguments cannot be read".to_string());
     }
-    false
+    None
+}
+
+/// Whether `card` says that Orbit refuses this act right now.
+pub(super) fn act_card_refused(card: &Value) -> bool {
+    act_card_refusal(card).is_some()
 }
 
 /// Whether `act` discards a task's candidate while that task's bound run can
@@ -231,53 +428,66 @@ fn prepend_operator_detail(request: &mut DecisionRequest, marker: &str, note: &s
     }
 }
 
-fn recommended_answer_refused(
+fn check_answer(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     request: &DecisionRequest,
     answer_id: &str,
-) -> bool {
+) -> AnswerCheck {
     let Some(answer) = request.answer(answer_id) else {
-        return true;
+        return AnswerCheck::Refused;
     };
+    let not_held_by_a_person =
+        || AnswerCheck::refused_if(!rt.host().is_human_crew(task.crew.as_deref()));
     match request.gate {
-        DecisionGate::BlockTriage => block_triage_answer_refused(rt, task, history, answer),
-        DecisionGate::ProposedApproval => proposed_approval_answer_refused(rt, task, answer),
-        DecisionGate::PilotAdmission => pilot_admission_answer_refused(rt, task, answer_id),
-        DecisionGate::AgentRequest => !rt.host().is_human_crew(task.crew.as_deref()),
-        DecisionGate::ActRequest => {
-            !rt.host().is_human_crew(task.crew.as_deref()) || act_answer_refused(rt, answer)
-        }
+        DecisionGate::BlockTriage => check_block_triage_answer(rt, task, history, answer),
+        DecisionGate::ProposedApproval => check_proposed_approval_answer(rt, task, answer),
+        DecisionGate::PilotAdmission => check_pilot_admission_answer(rt, task, answer_id),
+        DecisionGate::AgentRequest => not_held_by_a_person(),
+        DecisionGate::ActRequest => match not_held_by_a_person() {
+            AnswerCheck::Accepted => check_acts(rt, answer),
+            refused => refused,
+        },
         DecisionGate::ModelAnswerReview
         | DecisionGate::ConsensusDecision
-        | DecisionGate::ConsensusCall => true,
+        | DecisionGate::ConsensusCall => AnswerCheck::Refused,
         DecisionGate::ReviewApproval
         | DecisionGate::ResidentAuthority
         | DecisionGate::PluginRequest
-        | DecisionGate::ScriptGrant => false,
+        | DecisionGate::ScriptGrant => AnswerCheck::NotChecked,
     }
 }
 
-fn block_triage_answer_refused(
+/// The task-pilot preflight of a re-pilot option: its refusal, or whether it
+/// could not be read.
+fn check_pilot_preflight(rt: &Run, task: &Task) -> AnswerCheck {
+    match TaskJob(rt).decision_pilot_preflight(&task.id) {
+        Ok(()) => AnswerCheck::Accepted,
+        Err(TaskPilotSubmitError::Refused(_)) => AnswerCheck::Refused,
+        Err(TaskPilotSubmitError::Runtime(_)) => AnswerCheck::NotChecked,
+    }
+}
+
+fn check_block_triage_answer(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     answer: &DecisionAnswer,
-) -> bool {
+) -> AnswerCheck {
     if task.status != TaskStatus::Blocked {
-        return true;
+        return AnswerCheck::Refused;
     }
     let Some(option) = answer.option.as_ref() else {
-        return answer.id != "dismiss";
+        return AnswerCheck::refused_if(answer.id != "dismiss");
     };
-    if matches!(option.action, Some(DecisionAction::RePilot))
-        && matches!(
-            TaskJob(rt).decision_pilot_preflight(&task.id),
-            Err(TaskPilotSubmitError::Refused(_))
-        )
-    {
-        return true;
+    let mut unread = false;
+    if matches!(option.action, Some(DecisionAction::RePilot)) {
+        match check_pilot_preflight(rt, task) {
+            AnswerCheck::Accepted => {}
+            AnswerCheck::NotChecked => unread = true,
+            refusal => return refusal,
+        }
     }
     let rewritten_desc = option
         .rewrite
@@ -291,10 +501,10 @@ fn block_triage_answer_refused(
         .filter(|criteria| *criteria != task.acceptance_criteria.as_slice());
     let rewrites = rewritten_desc.is_some() || rewritten_criteria.is_some();
     if option.action.is_none() && !rewrites {
-        return true;
+        return AnswerCheck::Refused;
     }
     if !option_returns_blocked_task_to_backlog(&option.action) {
-        return false;
+        return AnswerCheck::Accepted.unless_unread(unread);
     }
     let discards = rewrites
         && task::rewrite_strands_candidate_with(
@@ -305,63 +515,82 @@ fn block_triage_answer_refused(
             rewritten_criteria,
             true,
         )
-        .unwrap_or(false);
+        .unwrap_or_else(|_| {
+            unread = true;
+            false
+        });
     if discards {
-        return task.job_run_id.as_deref().is_some_and(|run_id| {
+        return AnswerCheck::refused_if(task.job_run_id.as_deref().is_some_and(|run_id| {
             !matches!(
                 TaskJob(rt).observe_run_resumable(run_id),
                 RunResumableCheck::NotResumable(_)
             )
-        });
+        }))
+        .unless_unread(unread);
     }
-    if !rewrites
-        && matches!(
-            TaskReview(rt).owner_question_evidence(&task.id),
-            Ok(OwnerQuestionEvidence::Pending)
-        )
-    {
-        return false;
+    if !rewrites {
+        match TaskReview(rt).owner_question_evidence(&task.id) {
+            Ok(OwnerQuestionEvidence::Pending) => {
+                return AnswerCheck::Accepted.unless_unread(unread);
+            }
+            Ok(_) => {}
+            Err(_) => unread = true,
+        }
     }
-    if matches!(TaskJob(rt).held_forge_observation_resume(task), Ok(Some(_))) {
-        return true;
+    match TaskJob(rt).held_forge_observation_resume(task) {
+        Ok(Some(_)) => return AnswerCheck::Refused,
+        Ok(None) => {}
+        Err(_) => unread = true,
     }
     let mut preview = task.clone();
-    if matches!(task::unsettled_run_with(rt, task, true), Ok(None)) {
-        if let Some(desc) = rewritten_desc {
-            preview.description = desc.to_string();
+    match task::unsettled_run_with(rt, task, true) {
+        Ok(None) => {
+            if let Some(desc) = rewritten_desc {
+                preview.description = desc.to_string();
+            }
+            if let Some(criteria) = rewritten_criteria {
+                preview.acceptance_criteria = criteria.to_vec();
+            }
         }
-        if let Some(criteria) = rewritten_criteria {
-            preview.acceptance_criteria = criteria.to_vec();
-        }
+        Ok(Some(_)) => {}
+        Err(_) => unread = true,
     }
     match task::authenticate_published_backlog_return_with(rt, &preview, Some(history), true) {
-        Ok(_) => false,
+        Ok(_) => AnswerCheck::Accepted.unless_unread(unread),
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::SourceRepairRunStateRefused { .. }
             | OrbitError::JobValidation(_)
             | OrbitError::DecisionRefused { .. },
-        ) => true,
+        ) => AnswerCheck::Refused,
         // Operational / forge outage errors are not refusals of the option.
-        Err(_) => false,
+        Err(_) => AnswerCheck::NotChecked,
     }
 }
 
-fn proposed_approval_answer_refused(rt: &Run, task: &Task, answer: &DecisionAnswer) -> bool {
+fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
+    match ensure_proposal_admissible(rt.host(), &task.id) {
+        Ok(()) => AnswerCheck::Accepted,
+        Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
+        Err(_) => AnswerCheck::NotChecked,
+    }
+}
+
+fn check_proposed_approval_answer(rt: &Run, task: &Task, answer: &DecisionAnswer) -> AnswerCheck {
     if task.status != TaskStatus::Proposed {
-        return true;
+        return AnswerCheck::Refused;
     }
     if let Some(option) = answer.option.as_ref() {
         if matches!(option.action, Some(DecisionAction::Land)) {
-            return true;
+            return AnswerCheck::Refused;
         }
-        if matches!(option.action, Some(DecisionAction::RePilot))
-            && matches!(
-                TaskJob(rt).decision_pilot_preflight(&task.id),
-                Err(TaskPilotSubmitError::Refused(_))
-            )
-        {
-            return true;
+        let mut unread = false;
+        if matches!(option.action, Some(DecisionAction::RePilot)) {
+            match check_pilot_preflight(rt, task) {
+                AnswerCheck::Accepted => {}
+                AnswerCheck::NotChecked => unread = true,
+                refusal => return refusal,
+            }
         }
         let rewrites = option.rewrite.as_ref().is_some_and(|rewrite| {
             rewrite
@@ -374,7 +603,7 @@ fn proposed_approval_answer_refused(rt: &Run, task: &Task, answer: &DecisionAnsw
                     .is_some_and(|criteria| criteria != task.acceptance_criteria.as_slice())
         });
         if option.action.is_none() && !rewrites {
-            return true;
+            return AnswerCheck::Refused;
         }
         let approves = matches!(
             option.action,
@@ -384,23 +613,21 @@ fn proposed_approval_answer_refused(rt: &Run, task: &Task, answer: &DecisionAnsw
                     | DecisionAction::Split { .. }
             )
         );
-        return approves
-            && matches!(
-                ensure_proposal_admissible(rt.host(), &task.id),
-                Err(OrbitError::DecisionRefused { .. })
-            );
+        return if approves {
+            check_proposal_admissible(rt, task)
+        } else {
+            AnswerCheck::Accepted
+        }
+        .unless_unread(unread);
     }
     match answer.id.as_str() {
-        "approve" => matches!(
-            ensure_proposal_admissible(rt.host(), &task.id),
-            Err(OrbitError::DecisionRefused { .. })
-        ),
-        "reject" => false,
-        _ => true,
+        "approve" => check_proposal_admissible(rt, task),
+        "reject" => AnswerCheck::Accepted,
+        _ => AnswerCheck::Refused,
     }
 }
 
-fn pilot_admission_answer_refused(rt: &Run, task: &Task, answer_id: &str) -> bool {
+fn check_pilot_admission_answer(rt: &Run, task: &Task, answer_id: &str) -> AnswerCheck {
     let verdict = match answer_id {
         value if value == PilotAdmissionVerdict::ApproveAnyway.as_str() => {
             PilotAdmissionVerdict::ApproveAnyway
@@ -409,48 +636,65 @@ fn pilot_admission_answer_refused(rt: &Run, task: &Task, answer_id: &str) -> boo
         value if value == PilotAdmissionVerdict::Evaluated.as_str() => {
             PilotAdmissionVerdict::Evaluated
         }
-        _ => return true,
+        _ => {
+            return AnswerCheck::Refused;
+        }
     };
-    matches!(
-        pilot_admission_hold(rt.host(), &task.id),
-        Ok(Some(hold)) if !hold.accepts_decision_answer(verdict)
-    )
+    match pilot_admission_hold(rt.host(), &task.id) {
+        Ok(hold) => {
+            AnswerCheck::refused_if(hold.is_some_and(|hold| !hold.accepts_decision_answer(verdict)))
+        }
+        Err(_) => AnswerCheck::NotChecked,
+    }
 }
 
-fn act_answer_refused(rt: &Run, answer: &DecisionAnswer) -> bool {
-    if matches!(moved_bindings(rt.stored(), &answer.acts), Ok(moved) if !moved.is_empty()) {
-        return true;
-    }
-    if matches!(refused_backlog_returns(rt, &answer.acts), Ok(refused) if !refused.is_empty()) {
-        return true;
-    }
-    let session = operator_session(rt.base());
-    let jobs = TaskJob(rt);
-    for act in &answer.acts {
-        match act {
-            DecisionAct::Orbit(orbit_act) => {
-                if checked_write_call(rt.host(), &orbit_act.tool, &orbit_act.input).is_err() {
-                    return true;
-                }
-                match rt.dry_run_tool(&orbit_act.tool, &orbit_act.input, session.clone()) {
-                    Ok(found) if found.allowed && found.missing.is_empty() => {}
-                    _ => return true,
-                }
-                if orbit_act_discards_resumable_candidate(rt, orbit_act) {
-                    return true;
-                }
-            }
-            DecisionAct::Script(script_act) => {
-                if act_card_refused(&jobs.script_act_card(script_act)) {
-                    return true;
-                }
-            }
-            DecisionAct::FreeForm(free_form_act) => {
-                if act_card_refused(&jobs.free_form_act_card(free_form_act)) {
-                    return true;
-                }
-            }
+fn check_acts(rt: &Run, answer: &DecisionAnswer) -> AnswerCheck {
+    let mut unread = false;
+    for found in [
+        moved_bindings(rt.stored(), &answer.acts),
+        refused_backlog_returns(rt, &answer.acts),
+    ] {
+        match found {
+            Ok(refusals) if refusals.is_empty() => {}
+            Ok(_) => return AnswerCheck::Refused,
+            Err(_) => unread = true,
         }
     }
-    false
+    if !unmakeable_acts(rt, &answer.acts).is_empty() {
+        return AnswerCheck::Refused;
+    }
+    let discards = answer.acts.iter().any(|act| {
+        matches!(act, DecisionAct::Orbit(act) if orbit_act_discards_resumable_candidate(rt, act))
+    });
+    AnswerCheck::refused_if(discards).unless_unread(unread)
+}
+
+/// The calls among `acts` that this host cannot make as written now, each
+/// with the reason. Makes no call.
+pub(super) fn unmakeable_acts(rt: &Run, acts: &[DecisionAct]) -> Vec<String> {
+    let session = operator_session(rt.base());
+    let jobs = TaskJob(rt);
+    let mut refusals = Vec::new();
+    for act in acts {
+        let refusal = match act {
+            DecisionAct::Orbit(act) => match checked_write_call(rt.host(), &act.tool, &act.input) {
+                Err(why) => Some(why),
+                Ok(_) => match rt.dry_run_tool(&act.tool, &act.input, session.clone()) {
+                    Ok(found) if found.allowed && found.missing.is_empty() => None,
+                    Ok(found) => Some(
+                        found
+                            .denial
+                            .unwrap_or_else(|| format!("it lacks {}", found.missing.join(", "))),
+                    ),
+                    Err(error) => Some(error.to_string()),
+                },
+            },
+            DecisionAct::Script(act) => act_card_refusal(&jobs.script_act_card(act)),
+            DecisionAct::FreeForm(act) => act_card_refusal(&jobs.free_form_act_card(act)),
+        };
+        if let Some(why) = refusal {
+            refusals.push(format!("`{}` cannot run as approved: {why}", act.target()));
+        }
+    }
+    refusals
 }

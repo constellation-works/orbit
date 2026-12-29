@@ -239,6 +239,12 @@ pub mod test_support {
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     pub use crate::app::task::install_candidate_selection_checkpoint;
+
+    /// Why a resident may not settle `request`, by the rule its answers and
+    /// its delivery recovery both read.
+    pub fn resident_triage_refusal(request: &orbit_types::task::DecisionRequest) -> Option<String> {
+        crate::app::task::resident_triage_refusal(request)
+    }
     pub use crate::app::task::with_artifact_put_after_write_hook;
     pub use crate::app::task::{
         with_decision_answer_checkpoint, with_decision_channel_store_write_hook,

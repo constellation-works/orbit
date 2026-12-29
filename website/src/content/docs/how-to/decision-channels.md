@@ -143,7 +143,16 @@ A matching command alone is insufficient.
 ### Answer a raised decision
 
 `orbit decision show '<request-id>'` lists each option with its answer ID. The
-recommended option is always `1`:
+raiser's recommended option is always `1`. While the request is open, the JSON
+output also says:
+
+- `undo` on each answer: `state` is `yes`, `no` or `not_stated`, with one
+  `sentence`. Treat `not_stated` as final.
+- `recommendation`: the recommended answer and its `source`. `orbit_checked` means
+  Orbit recommends the answer and has just checked it, with a `reason` and
+  `checked_at`. `agent_opinion` is the pick of the agent that asked.
+  `not_checked` means Orbit could not check it.
+
 
 ```bash
 orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
@@ -151,8 +160,9 @@ orbit decision answer '<request-id>' 1 --note 'Confirmed with billing.'
 
 You can also press the matching button on the task's dashboard detail.
 Answering records the selected option. If it has no acts, the holder completes
-immediately and unblocks any task waiting on it. If it carries acts, the
-request is recorded as answered while Orbit runs them, but the holder completes
+immediately and unblocks any task waiting on it. If one of its acts can no longer
+run as approved, Orbit refuses the answer, says why and keeps the request open.
+Otherwise, if it carries acts, the request is recorded as answered while Orbit runs them, but the holder completes
 and unblocks dependents only after every selected act succeeds. If an act
 fails, the holder task stays incomplete and dependent tasks stay blocked. Use
 `orbit decision show` to inspect the recorded result of each act. If the task

@@ -208,7 +208,11 @@ routine.
 Each act stores a digest of its call and, for a task it names, the task's
 description, acceptance criteria and status at the raise. If any of those has
 changed when the operator answers, the answer is refused `request_superseded`,
-naming what changed, and nothing is called. Raise the acts again.
+naming what changed, and nothing is called. Raise the acts again. The operator's
+answer is refused the same way, and the request stays open, when a call can no
+longer be made as approved: a tool that no longer admits it, script bytes or a
+grant that changed, a checkout not at `at_head`, a directory that is gone, or an
+`env` name that left `acts.env_pass`.
 
 An accepted answer is final at once. Orbit then calls each tool once, in order,
 as the operator, and stops at the first call a tool refuses. The request's
@@ -226,7 +230,7 @@ as the operator, and stops at the first call a tool refuses. The request's
 A `script` act's row gains the run's `run_id` at the press. When the run ends,
 the row reads `applied` with the script's JSON `output`, or `failed` with the
 script step's code, such as `grant_stale` when the script's bytes changed after
-the raise, in which case nothing ran.
+the answer was admitted, in which case nothing ran.
 
 A `free_form` act's row gains its `run_id` the same way. When the run ends it
 reads `applied` with `output` `{"exit_code": 0, …}`, or `failed` with

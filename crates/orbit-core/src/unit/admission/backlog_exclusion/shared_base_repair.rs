@@ -81,7 +81,7 @@ pub(crate) const SHARED_BASE_REPAIR_WAIT_EVENT: &str = "shared_base_repair_wait"
 pub(crate) const SHARED_BASE_REPAIR_DECISION_TAG: &str = "shared-base-repair-decision";
 
 /// The filer the decision request is raised as.
-const SHARED_BASE_REPAIR_FILER: &str = "orbit-admission";
+const SHARED_BASE_REPAIR_FILER: &str = orbit_types::task::ADMISSION_FILER;
 
 const SUPERSEDED_WAIT_EVENT: &str = "shared_base_repair_decision_superseded";
 

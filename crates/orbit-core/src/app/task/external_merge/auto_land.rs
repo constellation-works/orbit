@@ -84,7 +84,7 @@ pub const LANDING_FOLLOW_UP_EVENT: &str = "landing_follow_up";
 
 /// Who records the follow-up and settles the merge in task history, and the
 /// filer a landing stop's decision request is raised as.
-pub(super) const AUTO_LAND_ACTOR: &str = "owner-landing";
+pub(super) const AUTO_LAND_ACTOR: &str = orbit_types::task::OWNER_LANDING_FILER;
 
 /// The audit step an owner sweep's automatic landing names. Its row's run is
 /// the completion-authorised delivery run the merge acts on.

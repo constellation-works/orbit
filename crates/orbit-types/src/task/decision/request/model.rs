@@ -642,6 +642,10 @@ pub struct DecisionRequest {
     /// the raise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act_council: Option<Box<ActCouncil>>,
+    /// Undo marks and the recommendation's source. Worked out at each read;
+    /// a stored request neither writes nor supplies them.
+    #[serde(skip)]
+    pub marks: super::marks::DecisionMarks,
 }
 
 impl DecisionRequest {
@@ -737,6 +741,7 @@ impl DecisionRequest {
             consensus_decision: None,
             addressed_seats: Vec::new(),
             act_council: None,
+            marks: Default::default(),
         }
     }
 

@@ -109,6 +109,7 @@ mod decision_channel;
 mod decision_precedent;
 mod decision_raise;
 mod decision_requested;
+mod decision_resident_rule;
 mod default_catalog;
 mod delivery_holds;
 mod desktop_review_verdict;
