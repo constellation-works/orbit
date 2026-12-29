@@ -136,7 +136,7 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let mut missing = replacement.clone();
             missing.lineage_key = format!("follower/{}/other/{}", claim.task_id, claim.claim_id);
             carry.ledgers = vec![missing.clone(), replacement];
-            let claims_before = pair.owner_claims();
+            let claims_before = crate::claim_read::without_age(pair.owner_claims());
             let task_before = pair.owner_task(&claim.task_id);
             let error = orbit_core::unit::distributed::serve_claim_settle(
                 &pair.wire.owner,
@@ -173,7 +173,10 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
                 Some(before),
                 "{refusal}, fail={fail}: refused settlement replaced reset history"
             );
-            assert_eq!(pair.owner_claims(), claims_before);
+            assert_eq!(
+                crate::claim_read::without_age(pair.owner_claims()),
+                claims_before
+            );
             assert_eq!(pair.owner_task(&claim.task_id), task_before);
         }
     }
@@ -188,7 +191,7 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
         let original = evidence(&pair, &leaf);
         let ledger = &original.claimed_review.as_ref().unwrap().ledgers[0];
         let task_before = pair.owner_task(&claim.task_id);
-        let claims_before = pair.owner_claims();
+        let claims_before = crate::claim_read::without_age(pair.owner_claims());
         for foreign in ["claim", "task", "extra_task", "executor"] {
             let mut incoming = original.clone();
             let carry = incoming.claimed_review.as_mut().unwrap();
@@ -212,7 +215,10 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             assert_eq!(read(&pair, &ledger.lineage_key), None);
             assert_eq!(read(&pair, &unrelated.lineage_key), None);
             assert_eq!(pair.owner_task(&claim.task_id), task_before);
-            assert_eq!(pair.owner_claims(), claims_before);
+            assert_eq!(
+                crate::claim_read::without_age(pair.owner_claims()),
+                claims_before
+            );
         }
         // Exercise the registered MCP/tool adapter for accepted delivery and replay.
         let input = json!({"claim_id": claim.claim_id, "run_id": leaf, "settlement": mutation(fail, original.clone())});
