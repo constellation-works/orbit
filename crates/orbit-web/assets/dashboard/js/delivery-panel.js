@@ -150,7 +150,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     };
     const warning = lastConsole?.claims?.length
       ? buildDeliveryWarning(lastConsole.claims, {
-        ...lastConsole, hold, pullRequest, readError, reading, onAction: retryRead,
+        ...lastConsole, hold, pullRequest, readError, reading, onAction: retryRead, idPrefix: "delivery-state",
       })
       : null;
     if (warning) {
