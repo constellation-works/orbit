@@ -30,6 +30,7 @@ jobs:
   wiki:
     name: Copy docs/wiki to the wiki
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -70,6 +71,7 @@ jobs:
             fi
             args+=(--publish)
           fi
+          export GIT_TERMINAL_PROMPT=0
           # The token travels in git's environment, never in a URL or a file.
           basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$basic"
