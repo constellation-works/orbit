@@ -641,18 +641,18 @@ render_features() {
 # - docs/INDEX.md: this generated index itself; its frontmatter is by construction.
 # - docs/config/AGENTS.md, docs/config/CLAUDE.md: agent instruction files (§R15
 #   exempts them; STD-11 governs them).
-# - docs/wiki/: the hand-written wiki page is moving outside docs/ and must not be
-#   touched here; exempt until the move lands, then delete this exception.
 # Also exempt from both audits: docs/runbooks/README.md (the runbooks folder
 # list) and docs/runbooks/_template* (templates), mirroring the render exemptions
 # above. Frontmatter-only: docs/design/FEATURES.md (generated here).
 check_docs_coverage() {
   python3 - "$repo_root" "$tmp_dir/INDEX.md" "$tmp_dir/FEATURES.md" <<'PY'
+import html
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 root = Path(sys.argv[1])
 rendered_index, rendered_features = sys.argv[2], sys.argv[3]
@@ -675,16 +675,156 @@ candidates = sorted(
 )
 candidate_set = set(candidates)
 
-LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+INLINE_LINK = re.compile(
+    r"(?P<bang>!)?\[(?:[^\[\]\\]|\\.|\[[^\[\]]*\])*\]"
+    r"\(\s*(?:<(?P<angle>[^>\n]+)>|"
+    r"(?P<plain>(?:[^\s()\\]|\\.|\([^()]*\))+))"
+    r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
+)
+REFERENCE_DEF = re.compile(
+    r"^ {0,3}\[(?P<label>(?:[^\[\]\\]|\\.)+)\]:"
+    r"[ \t]*(?:\n[ \t]*)?(?:<(?P<angle>[^>\n]+)>|(?P<plain>\S+))"
+    r"(?:[ \t]+(?:\n[ \t]*)?(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?[ \t]*$",
+    re.MULTILINE,
+)
+REFERENCE_USE = re.compile(
+    r"(?P<bang>!)?\[(?P<text>(?:[^\[\]\\]|\\.)+)\]"
+    r"(?:\[(?P<label>(?:[^\[\]\\]|\\.)*)\])?"
+)
+YAML_NULLS = {"", "null", "Null", "NULL", "~"}
+BLOCK_SCALAR_HEADERS = {"|", ">", "|-", ">-", "|+", ">+"}
+
+
+def blank(match):
+    return re.sub(r"[^\n]", " ", match.group())
+
+
+def blank_code_spans(text):
+    out = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] == "`":
+            out.append(ch)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if ch == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            ticks = text[i:j]
+            k = j
+            found = -1
+            while k < n:
+                if text[k] == "`":
+                    end = k
+                    while end < n and text[end] == "`":
+                        end += 1
+                    if end - k == len(ticks):
+                        found = end
+                        break
+                    k = end
+                else:
+                    k += 1
+            if found != -1:
+                out.append(re.sub(r"[^\n]", " ", text[i:found]))
+                i = found
+                continue
+            out.append(ticks)
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def prose(text):
+    """Mask HTML comments, closed YAML frontmatter, and fenced/indented code blocks."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"<!--.*?-->", blank, text, flags=re.DOTALL)
+    if text.startswith("---\n"):
+        text = re.sub(
+            r"\A---[ \t]*\n(?:.*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)",
+            blank, text, count=1, flags=re.DOTALL,
+        )
+    lines = text.splitlines(keepends=True)
+    fence = None
+    list_indent = None
+    indented_code = False
+    previous_blank = True
+    for index, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" \t"))
+        item = re.match(r"^( *)(?:[-+*]|\d+[.)])\s+", line)
+        if item:
+            list_indent = len(item[1])
+        elif line.strip() and list_indent is not None and indent <= list_indent:
+            list_indent = None
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", line)
+        if fence:
+            lines[index] = re.sub(r"[^\n]", " ", line)
+            if re.match(
+                r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}[ \t]*\n?$",
+                line,
+            ):
+                fence = None
+        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
+            fence = (marker[1][0], len(marker[1]))
+            lines[index] = re.sub(r"[^\n]", " ", line)
+        elif line.startswith(("    ", "\t")) and list_indent is None:
+            if previous_blank or indented_code:
+                lines[index] = re.sub(r"[^\n]", " ", line)
+                indented_code = True
+        elif line.strip():
+            indented_code = False
+        previous_blank = not line.strip()
+    return "".join(lines)
+
+
+def normalize_label(label):
+    return " ".join(label.strip().split()).casefold()
+
+
+def normalize_target(raw_destination, base):
+    destination = html.unescape(re.sub(r"\\(.)", r"\1", raw_destination))
+    target = destination.split("#", 1)[0].strip()
+    if not target:
+        return None
+    url = urlsplit(target)
+    if url.scheme or url.netloc or target.startswith("/"):
+        return None
+    return os.path.normpath(os.path.join(base, target))
 
 
 def link_targets(text, base):
-    targets = []
-    for match in LINK.finditer(text):
-        target = match.group(1).split("#")[0].strip().strip("<>")
-        if not target or target.startswith(("http://", "https://", "mailto:", "#", "/")):
+    links = blank_code_spans(prose(text))
+    links = re.sub(r"\\\\|\\!|\\\[", blank, links)
+    destinations = []
+    for match in INLINE_LINK.finditer(links):
+        if match["bang"]:
             continue
-        targets.append(os.path.normpath(os.path.join(base, target)))
+        destinations.append(match["angle"] or match["plain"])
+    definitions = {}
+    for match in REFERENCE_DEF.finditer(links):
+        key = normalize_label(match["label"])
+        if key and key not in definitions:
+            definitions[key] = match["angle"] or match["plain"]
+    if definitions:
+        ref_uses = REFERENCE_DEF.sub(blank, links)
+        ref_uses = INLINE_LINK.sub(blank, ref_uses)
+        for match in REFERENCE_USE.finditer(ref_uses):
+            if match["bang"]:
+                continue
+            label_raw = match["label"] if match["label"] else match["text"]
+            key = normalize_label(label_raw)
+            if key in definitions:
+                destinations.append(definitions[key])
+    targets = []
+    for raw in destinations:
+        normalized = normalize_target(raw, base)
+        if normalized is not None:
+            targets.append(normalized)
     return targets
 
 
@@ -695,7 +835,7 @@ def feature_non_entry(path):
     return len(parts) > 4 and parts[:3] == ["docs", "design", "_archived"]
 
 
-COVERAGE_PREFIXES = ("docs/standards/", "docs/agents/corpus/", "docs/wiki/",
+COVERAGE_PREFIXES = ("docs/standards/", "docs/agents/corpus/",
                      "docs/design/_templates/")
 COVERAGE_EXACT = {"docs/INDEX.md", "docs/design/_archived/README.md",
                   "docs/config/AGENTS.md", "docs/config/CLAUDE.md",
@@ -716,19 +856,71 @@ def frontmatter_exempt(path):
     return False
 
 
-def frontmatter_value(path, key):
+def strip_yaml_comment(value):
+    in_quote = None
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if in_quote:
+            if in_quote == '"' and ch == "\\" and i + 1 < len(value):
+                i += 2
+                continue
+            if ch == in_quote:
+                if in_quote == "'" and i + 1 < len(value) and value[i + 1] == "'":
+                    i += 2
+                    continue
+                in_quote = None
+        else:
+            if ch in ('"', "'"):
+                in_quote = ch
+            elif ch == "#" and (i == 0 or value[i - 1] in (" ", "\t")):
+                return value[:i].rstrip(" \t")
+        i += 1
+    return value.rstrip(" \t")
+
+
+def frontmatter_missing(path):
     lines = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
-    if not lines or lines[0] != "---":
-        return ""
-    for line in lines[1:]:
-        if line == "---":
+    if not lines or lines[0].rstrip(" \t") != "---":
+        return ["type", "summary"], "missing YAML frontmatter"
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip(" \t") == "---":
+            end = idx
             break
-        if line.startswith(key + ":"):
-            value = line[len(key) + 1:].lstrip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            return value
-    return ""
+    if end is None:
+        return ["type", "summary"], "missing closing frontmatter fence"
+    fm_lines = lines[1:end]
+    found = {}
+    idx = 0
+    while idx < len(fm_lines):
+        line = fm_lines[idx]
+        for key in ("type", "summary"):
+            if line.startswith(key + ":") and (
+                len(line) == len(key) + 1 or line[len(key) + 1] in (" ", "\t")
+            ):
+                raw = line[len(key) + 1:].lstrip(" \t")
+                value = strip_yaml_comment(raw)
+                if value in BLOCK_SCALAR_HEADERS:
+                    body = []
+                    j = idx + 1
+                    while j < len(fm_lines) and (
+                        not fm_lines[j].strip() or fm_lines[j][0] in (" ", "\t")
+                    ):
+                        body.append(fm_lines[j])
+                        j += 1
+                    idx = j - 1
+                    found[key] = "\n".join(body).strip()
+                elif len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                    found[key] = value[1:-1].strip()
+                elif value in YAML_NULLS:
+                    found[key] = ""
+                else:
+                    found[key] = value
+                break
+        idx += 1
+    missing = [key for key in ("type", "summary") if not found.get(key)]
+    return missing, None
 
 
 seen = set()
@@ -755,12 +947,14 @@ for path in candidates:
               file=sys.stderr)
         failed = True
     if not frontmatter_exempt(path):
-        missing = [key for key in ("type", "summary")
-                   if not frontmatter_value(path, key)]
+        missing, reason = frontmatter_missing(path)
         if missing:
-            print("error: %s needs %s frontmatter (missing: %s)"
+            detail = "missing: %s" % ", ".join(missing)
+            if reason:
+                detail = "%s; %s" % (detail, reason)
+            print("error: %s needs %s frontmatter (%s)"
                   % (path, " and ".join(missing) if len(missing) == 2 else missing[0],
-                     ", ".join(missing)), file=sys.stderr)
+                     detail), file=sys.stderr)
             failed = True
 
 sys.exit(1 if failed else 0)
