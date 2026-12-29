@@ -1725,11 +1725,13 @@ fn a_spawn_bind_collision_still_spawns_operator_matched_remote() {
 }
 
 /// A transient foreign listener leaves before the held first attach child
-/// binds. The successful attach/spawn pair needs no collision retry.
+/// binds. Nothing keeps the port free afterwards, so an ambient collision may
+/// still cost a retry; `successful_attach_spawn_trace_needs_no_collision_retry`
+/// covers the exact two-call trace without ports.
 #[test]
-fn a_released_foreign_listener_allows_first_attach_spawn_pair() {
+fn a_released_foreign_listener_still_spawns_operator_matched_remote() {
     spawned_remote_scenario(
-        "host_forward::a_released_foreign_listener_allows_first_attach_spawn_pair",
+        "host_forward::a_released_foreign_listener_still_spawns_operator_matched_remote",
         false,
         false,
         true,
@@ -1737,10 +1739,24 @@ fn a_released_foreign_listener_allows_first_attach_spawn_pair() {
     );
 }
 
-/// Each scenario plans at most one collision (`preoccupied` models who
-/// holds the reserved port; `take_reserved` chooses whether the reserved
-/// port is taken at all), so one ambient collision on top of the planned
-/// one still leaves the product's third allocation to succeed on.
+/// Deterministic form of that collision: another listener takes the released
+/// port before the held first attach child binds it, and keeps it.
+#[test]
+fn a_retaken_released_port_still_spawns_operator_matched_remote() {
+    spawned_remote_scenario(
+        "host_forward::a_retaken_released_port_still_spawns_operator_matched_remote",
+        true,
+        false,
+        true,
+        true,
+    );
+}
+
+/// Each scenario plans at most one collision (`take_reserved` chooses whether
+/// the reserved port is taken at all; `preoccupied` adds an unrelated holder,
+/// which with `release_reserved_before_bind` takes the port after its
+/// release), so one ambient collision on top of the planned one still leaves
+/// the product's third allocation to succeed on.
 fn spawned_remote_scenario(
     test_name: &str,
     preoccupied: bool,
@@ -1789,21 +1805,18 @@ fn spawned_remote_scenario(
             let first = stub.calls()[0].clone();
             let reserved = forwarded_port(&first);
             let mut foreign_probes = Vec::new();
-            let released_foreign_listener = if release_reserved_before_bind {
-                assert!(
-                    take_reserved && !preoccupied,
-                    "a released foreign listener needs an unoccupied reserved port"
-                );
-                Some(hold_port(reserved).unwrap_or_else(|| {
-                    panic!("could not hold reserved port {reserved} for the release trace")
-                }))
-            } else {
-                None
-            };
-            if take_reserved && !release_reserved_before_bind {
-                let foreign_identity = Some(json!({"hosts": [{
-                    "local": true, "machine_id": b.machine_id(),
-                }]}));
+            let foreign_identity = Some(json!({"hosts": [{
+                "local": true, "machine_id": b.machine_id(),
+            }]}));
+            if release_reserved_before_bind {
+                assert!(take_reserved, "only a taken port can be released");
+                // `None` means another process keeps the port: `ssh` loses it
+                // and the product reallocates, as for any local collision.
+                drop(hold_port(reserved));
+                if preoccupied && let Some(retaken) = hold_port(reserved) {
+                    foreign_probes.push(serve_dashboard(retaken, foreign_identity));
+                }
+            } else if take_reserved {
                 let preoccupying_probes = if preoccupied {
                     match TcpListener::bind((Ipv4Addr::LOCALHOST, reserved)) {
                         Ok(unrelated) => Some(serve_dashboard(unrelated, foreign_identity.clone())),
@@ -1832,7 +1845,6 @@ fn spawned_remote_scenario(
                     foreign_probes.push(probes);
                 }
             }
-            drop(released_foreign_listener);
             fs::write(
                 stub.bin()
                     .join(format!("release-{}", first["pid"].as_i64().unwrap())),
@@ -1864,15 +1876,10 @@ fn spawned_remote_scenario(
                     port_held,
                     expected,
                 );
-            if release_reserved_before_bind {
-                assert_eq!(
-                    calls.len(),
-                    2,
-                    "the released foreign listener must allow the first attach/spawn pair: {calls:?}, {events:?}"
-                );
-                assert_eq!(
-                    (successful_attach_index, spawn_index, retried_spawns),
-                    (0, 1, 0)
+            if release_reserved_before_bind && preoccupied && port_held {
+                assert!(
+                    successful_attach_index >= 1,
+                    "the retaken port must cost the first attach its bind: {calls:?}, {events:?}"
                 );
             }
             if fail_first_spawn_bind {
