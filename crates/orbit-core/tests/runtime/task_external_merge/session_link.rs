@@ -87,6 +87,15 @@ fn settlement_attention(fx: &Fixture, task: &str, case: &str) -> Value {
     items[0].clone()
 }
 
+/// The item of an operator's own link, which an earlier hold still refuses.
+fn assert_operator_refusal(fx: &Fixture, task: &str, act: &str, case: &str) -> Value {
+    let item = settlement_attention(fx, task, case);
+    assert_eq!(item["detail"]["code"], "settlement_refused", "{item}");
+    assert_eq!(item["detail"]["operator_act"], act, "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    item
+}
+
 fn also_commands(item: &Value) -> Vec<&str> {
     item["next"]["also"]
         .as_array()
@@ -403,6 +412,7 @@ fn a_session_link_written_late_closes_nothing() {
     assert_doubt(&fx, &task, "not_approved", why, "written after the merge");
     let item = settlement_attention(&fx, &task, "written after the merge");
     assert_eq!(item["detail"]["code"], "not_approved", "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
     assert!(item["next"]["tool"].is_null(), "{item}");
     assert!(
         item["next"]["command"].as_str().unwrap().contains(&format!(
@@ -469,6 +479,7 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     assert_doubt(&fx, &task, code, remedy, "its remedy");
     let item = settlement_attention(&fx, &task, "missing review certificate");
     assert_eq!(item["detail"]["code"], code, "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
     let cmd = item["next"]["command"].as_str().unwrap();
     assert!(cmd.contains(&format!("gh pr view {REVIEW_PR}")), "{item}");
     assert!(!cmd.contains("--delivery-pr"), "{item}");
@@ -496,8 +507,8 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
     for route in Route::ALL {
         route.refusal(&fx, &task, "review also holds an operator's link");
     }
-    let op_item = settlement_attention(&fx, &task, "operator link missing review");
-    assert_eq!(op_item["detail"]["code"], "settlement_refused", "{op_item}");
+    let case = "operator link missing review";
+    let op_item = assert_operator_refusal(&fx, &task, "review_certificate", case);
     assert!(
         op_item["next"]["command"]
             .as_str()
@@ -572,6 +583,12 @@ fn a_session_link_stands_over_no_hold_decision_or_review() {
                 .any(|alt| alt.contains(&format!("task show {task}"))),
         "{item}"
     );
+    link(&fx, &task, REVIEW_PR, REVIEW_HEAD).expect("the operator links the head");
+    for route in Route::ALL {
+        route.refusal(&fx, &task, "the decision also holds an operator's link");
+    }
+    let case = "operator link under an open decision";
+    assert_operator_refusal(&fx, &task, "open_decision", case);
 }
 
 /// A workspace with a `paths` hold rule on `guarded`, whose pull request
@@ -734,8 +751,8 @@ fn a_recorded_task_hold_keeps_a_session_link_open() {
             "the hold also stands against an operator's link",
         );
     }
-    let op_item = settlement_attention(&fx, &task, "operator link recorded hold");
-    assert_eq!(op_item["detail"]["code"], "settlement_refused", "{op_item}");
+    let case = "operator link recorded hold";
+    let op_item = assert_operator_refusal(&fx, &task, "completion_hold", case);
     assert_eq!(op_item["next"]["tool"], "orbit.task.update", "{op_item}");
     assert!(
         op_item["next"]["command"]

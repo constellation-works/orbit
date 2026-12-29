@@ -118,5 +118,8 @@ mod poll;
 mod reviewed;
 mod run;
 
-pub(crate) use mutation::forge_observation_hold_message;
+pub(crate) use mutation::{
+    adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
+    source_repair_forge_observation_hold_message,
+};
 pub(in crate::executor::automation) use run::pr_complete;

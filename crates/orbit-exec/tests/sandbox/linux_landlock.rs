@@ -8,12 +8,12 @@
 
 use orbit_common::OrbitError;
 use orbit_exec::{
-    EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
-    WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
+    EnvironmentMode, ExecRequest, LandlockBoundary, LandlockPathGrant, NETWORK_LANDLOCK_ABI,
+    StdinMode, WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, probe_landlock,
     spawn_under_linux_landlock_boundary,
 };
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1277,10 +1277,97 @@ fn a_relative_xdg_config_home_is_refused_and_absolute_or_unset_grant_git_state()
     );
 }
 
+/// `HOME` and `CARGO_HOME` in the child's environment decide where tool state
+/// is granted, so a relative one is refused at the boundary entry. Absolute,
+/// the state beneath each is granted. Unset or empty, `CARGO_HOME` defaults to
+/// `$HOME/.cargo`, and without a `HOME` there is no default at all.
+#[test]
+fn a_relative_home_or_cargo_home_is_refused_and_absolute_or_unset_keep_their_grants() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let cargo = fixture.host_root().join("cargo");
+    let named_state = cargo.join("config.toml");
+    let default_state = home.join(".cargo/config.toml");
+    for path in [&named_state, &default_state] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create tool state");
+        fs::write(path, "TOOL_STATE_SENTINEL").expect("write tool state");
+    }
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let compile = |variables: &[(&str, &Path)]| {
+        let mut environment = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        environment.extend(
+            variables
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.display().to_string())),
+        );
+        let request = ExecRequest {
+            environment_mode: EnvironmentMode::ClearAndSet(environment),
+            ..fixture_request(&fixture)
+        };
+        linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+    };
+
+    for variable in ["HOME", "CARGO_HOME"] {
+        let error = compile(&[(variable, Path::new("relative/state"))])
+            .expect_err("a relative value is refused");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput for a relative {variable}, got: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(variable) && error.to_string().contains("relative/state"),
+            "the refusal should name the variable and its value: {error}"
+        );
+    }
+
+    for (label, variables, named, default) in [
+        (
+            "both absolute",
+            vec![("HOME", home.as_path()), ("CARGO_HOME", cargo.as_path())],
+            true,
+            false,
+        ),
+        (
+            "CARGO_HOME unset",
+            vec![("HOME", home.as_path())],
+            false,
+            true,
+        ),
+        (
+            "CARGO_HOME empty",
+            vec![("HOME", home.as_path()), ("CARGO_HOME", Path::new(""))],
+            false,
+            true,
+        ),
+        (
+            "HOME unset",
+            vec![("CARGO_HOME", cargo.as_path())],
+            true,
+            false,
+        ),
+        ("both unset", Vec::new(), false, false),
+    ] {
+        let grants = compile(&variables).expect(label);
+        assert_eq!(
+            grants_read(&grants, &named_state),
+            named,
+            "{label}: {grants:?}"
+        );
+        assert_eq!(
+            grants_read(&grants, &default_state),
+            default,
+            "{label}: {grants:?}"
+        );
+    }
+}
+
 /// The same refusal holds at the spawn entry: a relative value returns an error
 /// and no child is ever started.
 #[test]
-fn a_relative_xdg_config_home_refuses_the_spawn_before_a_child_starts() {
+fn a_relative_state_root_refuses_the_spawn_before_a_child_starts() {
     if unenforceable() {
         return;
     }
@@ -1289,23 +1376,279 @@ fn a_relative_xdg_config_home_refuses_the_spawn_before_a_child_starts() {
         read: vec![fixture.root()],
         ..LandlockBoundary::default()
     };
+    for variable in ["HOME", "CARGO_HOME", "XDG_CONFIG_HOME"] {
+        let request = ExecRequest {
+            environment_mode: EnvironmentMode::ClearAndSet(vec![
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                (variable.to_string(), "relative/state".to_string()),
+            ]),
+            ..fixture_request(&fixture)
+        };
+
+        let error = spawn_under_linux_landlock_boundary(
+            &orbit_common::Env::capture(),
+            &request,
+            &boundary,
+            &[],
+        )
+        .expect_err("a relative value refuses the spawn");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput before any {variable} child starts, got: {error:?}"
+        );
+    }
+}
+
+/// Grants for a child whose environment is `variables`, with only the
+/// workspace in the boundary, so any other read comes from a host grant.
+fn grants_for(
+    fixture: &Fixture,
+    variables: &[(&str, String)],
+) -> Result<Vec<LandlockPathGrant>, OrbitError> {
     let request = ExecRequest {
-        environment_mode: EnvironmentMode::ClearAndSet(vec![
-            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
-            ("XDG_CONFIG_HOME".to_string(), "relative/xdg".to_string()),
-        ]),
+        program: "sentinel-tool".to_string(),
+        environment_mode: EnvironmentMode::ClearAndSet(
+            variables
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.clone()))
+                .collect(),
+        ),
+        ..fixture_request(fixture)
+    };
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+}
+
+/// `path` as this process's working directory would spell it.
+fn relative_to_working_directory(path: &Path) -> String {
+    let depth = std::env::current_dir()
+        .expect("working directory")
+        .components()
+        .count()
+        - 1;
+    let from_root = path.strip_prefix("/").expect("absolute path");
+    format!("{}{}", "../".repeat(depth), from_root.display())
+}
+
+#[test]
+fn a_relative_path_entry_yields_no_grant_and_the_child_still_starts() {
+    let mut fixture = Fixture::new();
+    let tools = fixture.host_root().join("tools");
+    let tool = tools.join("sentinel-tool");
+    fs::create_dir_all(&tools).expect("create tools");
+    fs::write(&tool, "#!/bin/sh\n").expect("write tool");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("make executable");
+    let search_path = format!("{}:/usr/bin:/bin", relative_to_working_directory(&tools));
+
+    let grants = grants_for(&fixture, &[("PATH", search_path.clone())])
+        .expect("a relative entry is skipped");
+    assert!(!grants_read(&grants, &tool), "{grants:?}");
+
+    let absolute = format!("{}:/usr/bin:/bin", tools.display());
+    let grants = grants_for(&fixture, &[("PATH", absolute)]).expect("compile");
+    assert!(grants_read(&grants, &tool), "{grants:?}");
+
+    if unenforceable() {
+        return;
+    }
+    fixture.environment = vec![("PATH".to_string(), search_path)];
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let output = spawn_bounded(&fixture, &boundary, "echo STARTED");
+    output.assert_returned("STARTED");
+}
+
+#[test]
+fn a_relative_temporary_directory_or_tool_state_variable_is_refused() {
+    let fixture = Fixture::new();
+    for variable in [
+        "TMPDIR",
+        "RUSTUP_HOME",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GH_CONFIG_DIR",
+        "SSL_CERT_FILE",
+        "NVM_DIR",
+        "NPM_CONFIG_PREFIX",
+        "VIRTUAL_ENV",
+        "ORBIT_ROOT",
+        "ORBIT_REGISTRY_ROOT",
+        "ORBIT_BIN",
+    ] {
+        let error =
+            grants_for(&fixture, &[(variable, "relative/state".to_string())]).expect_err(variable);
+        assert!(
+            matches!(&error, OrbitError::InvalidInput(message) if message.contains(variable)),
+            "expected {variable} to be refused by name, got: {error:?}"
+        );
+        grants_for(&fixture, &[(variable, String::new())]).expect("an empty value is unset");
+    }
+}
+
+#[test]
+fn a_host_grant_is_judged_on_the_path_it_resolves_to() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let secret = home.join(".ssh/id_ed25519");
+    let beside_home = fixture.host_root().join("elsewhere/notes");
+    let narrow = fixture.host_root().join("narrow/config");
+    for path in [&secret, &beside_home, &narrow] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(path, "SENTINEL").expect("write file");
+    }
+    fs::create_dir(home.join("sub")).expect("create sub");
+    let link = |name: &str, target: &Path| {
+        let link = fixture.host_root().join(name);
+        symlink(target, &link).expect("create link");
+        link.display().to_string()
+    };
+    let broad = [
+        format!("{}/sub/..", home.display()),
+        format!("{}/elsewhere/..", fixture.host_root().display()),
+        link("home-link", &home),
+        link("root-link", Path::new("/")),
+    ];
+    let narrow_link = link("narrow-link", narrow.parent().expect("parent"));
+    let home = ("HOME", home.display().to_string());
+
+    for value in &broad {
+        for variable in ["PATH", "CARGO_HOME", "TMPDIR"] {
+            let grants =
+                grants_for(&fixture, &[home.clone(), (variable, value.clone())]).expect("compile");
+            assert!(
+                !grants_read(&grants, &secret) && !grants_read(&grants, &beside_home),
+                "{variable}={value}: {grants:?}"
+            );
+        }
+    }
+    for variable in ["PATH", "CARGO_HOME", "TMPDIR"] {
+        let grants = grants_for(&fixture, &[home.clone(), (variable, narrow_link.clone())])
+            .expect("compile");
+        assert!(grants_read(&grants, &narrow), "{variable}: {grants:?}");
+    }
+}
+
+#[test]
+fn a_directory_list_variable_skips_relative_entries_and_grants_the_narrow_ones() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let secret = home.join(".ssh/id_ed25519");
+    let skipped = fixture.host_root().join("skipped/module");
+    let first = fixture.host_root().join("first/module");
+    let second = fixture.host_root().join("second/module");
+    for path in [&secret, &skipped, &first, &second] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+        fs::write(path, "SENTINEL").expect("write file");
+    }
+    let list = [
+        relative_to_working_directory(skipped.parent().expect("parent")),
+        first.parent().expect("parent").display().to_string(),
+        home.display().to_string(),
+        second.parent().expect("parent").display().to_string(),
+    ]
+    .join(":");
+    let home = ("HOME", home.display().to_string());
+
+    for variable in ["NODE_PATH", "SSL_CERT_DIR"] {
+        let grants = grants_for(&fixture, &[home.clone(), (variable, list.clone())])
+            .expect("a list is never refused");
+        assert!(
+            grants_read(&grants, &first) && grants_read(&grants, &second),
+            "{variable}: {grants:?}"
+        );
+        assert!(
+            !grants_read(&grants, &skipped) && !grants_read(&grants, &secret),
+            "{variable}: {grants:?}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_orbit_bin_is_neither_refused_nor_granted() {
+    let fixture = Fixture::new();
+    // A file of that name in this process's working directory.
+    let beside_orbit = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Cargo.toml")
+        .canonicalize()
+        .expect("manifest");
+
+    let grants = grants_for(&fixture, &[("ORBIT_BIN", "Cargo.toml".to_string())])
+        .expect("a bare program name is not a path");
+    assert!(!grants_read(&grants, &beside_orbit), "{grants:?}");
+
+    let grants = grants_for(
+        &fixture,
+        &[("ORBIT_BIN", beside_orbit.display().to_string())],
+    )
+    .expect("an absolute path");
+    assert!(grants_read(&grants, &beside_orbit), "{grants:?}");
+
+    let error = grants_for(&fixture, &[("ORBIT_BIN", "./Cargo.toml".to_string())])
+        .expect_err("a relative path is refused");
+    assert!(
+        matches!(&error, OrbitError::InvalidInput(message) if message.contains("ORBIT_BIN")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_relative_program_path_is_refused() {
+    let fixture = Fixture::new();
+    let request = ExecRequest {
+        program: "bin/tool".to_string(),
         ..fixture_request(&fixture)
     };
 
-    let error = spawn_under_linux_landlock_boundary(
+    let error = linux_landlock_boundary_grants(
         &orbit_common::Env::capture(),
         &request,
-        &boundary,
-        &[],
+        &LandlockBoundary::default(),
     )
-    .expect_err("a relative XDG_CONFIG_HOME refuses the spawn");
+    .expect_err("a relative program path is refused");
     assert!(
-        matches!(error, OrbitError::InvalidInput(_)),
-        "expected InvalidInput before any child starts, got: {error:?}"
+        matches!(&error, OrbitError::InvalidInput(message) if message.contains("bin/tool")),
+        "{error:?}"
     );
+}
+
+/// The file that starts is the one that was granted, not what `exec` would find
+/// by searching the child's `PATH` from its working directory.
+#[test]
+fn a_bare_program_starts_from_an_absolute_path_entry() {
+    if unenforceable() {
+        return;
+    }
+    let fixture = Fixture::new();
+    for name in ["uname", "only-in-workspace"] {
+        let path = fixture.write(name, "#!/bin/sh\necho FROM_WORKSPACE\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("make executable");
+    }
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let spawn = |program: &str| {
+        let request = ExecRequest {
+            program: program.to_string(),
+            args: Vec::new(),
+            environment_mode: EnvironmentMode::ClearAndSet(vec![(
+                "PATH".to_string(),
+                ".:/usr/bin:/bin".to_string(),
+            )]),
+            ..fixture_request(&fixture)
+        };
+        spawn_under_linux_landlock_boundary(&orbit_common::Env::capture(), &request, &boundary, &[])
+    };
+
+    let output = Output::of(spawn("uname").expect("spawn"));
+    output.assert_returned("Linux");
+    output.assert_withheld("FROM_WORKSPACE");
+
+    let error = spawn("only-in-workspace").expect_err("no absolute entry holds it");
+    assert!(matches!(error, OrbitError::InvalidInput(_)), "{error:?}");
 }

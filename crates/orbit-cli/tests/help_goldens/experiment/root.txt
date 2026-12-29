@@ -22,7 +22,7 @@ Change:
 Finish:
   conclude  Conclude an experiment with the chosen arm, or none
   abandon   Abandon an experiment without a conclusion
-  remove    Remove a finished experiment that never applied a treatment
+  remove    Remove an eligible draft, concluded or abandoned experiment
 
 Options:
   -h, --help  Print help

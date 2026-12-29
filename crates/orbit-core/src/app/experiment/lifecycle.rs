@@ -335,7 +335,7 @@ pub fn change_experiment(
     )
 }
 
-/// Delete a finished experiment that never applied a treatment, with its
+/// Delete an eligible draft, concluded or abandoned experiment, with its
 /// arms, events and assignments.
 ///
 /// Only a draft, concluded or abandoned experiment qualifies, and only

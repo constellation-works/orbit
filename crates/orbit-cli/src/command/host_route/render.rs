@@ -1,10 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::notice::NoticeVerb;
-use orbit_core::app::task::TaskArtifactRead;
+use orbit_core::app::task::{TaskArtifactRead, TaskWriteMetadata};
 use orbit_registry::hosts::HostEntry;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+use crate::command::task::output::warn_task_write;
 use crate::command::task::review_reset::REVIEW_RESET_TEXT;
 use crate::command::task::{open_decisions_error_text, operation, reconcile_review};
 use crate::command::tool::{self};
@@ -13,7 +14,8 @@ use crate::output::notice;
 
 pub(super) enum Render {
     TaskShow { fields: Vec<String> },
-    TaskWrite { verb: &'static str },
+    TaskUpdate,
+    ArtifactPut,
     ArtifactGet { out: Option<PathBuf> },
     Notice { verb: NoticeVerb },
     DecisionRaise,
@@ -35,6 +37,13 @@ fn with_host(mut value: Value, holder: &HostEntry) -> Value {
         object.insert("host".into(), host_json(holder));
     }
     value
+}
+
+/// A routed write's acknowledgement over the holder's record.
+fn write_output(verb: &str, value: Value, holder: &HostEntry) -> CommandOut {
+    let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
+    let text = format!("{verb} task '{id}' on host '{}'", holder.name);
+    Ok(Payload::detail(with_host(value, holder), text).into())
 }
 
 pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
@@ -80,11 +89,12 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
             // Prose, like the local `task show`: a terminal word-wraps it.
             Ok(Payload::blocks(doc, vec![Block::prose(text)]).into())
         }
-        Render::TaskWrite { verb } => {
-            let id = value.get("id").and_then(Value::as_str).unwrap_or_default();
-            let text = format!("{verb} task '{id}' on host '{}'", holder.name);
-            Ok(Payload::detail(with_host(value, holder), text).into())
+        Render::TaskUpdate => {
+            // The holder's answer already carries the write's advisories.
+            warn_task_write(&TaskWriteMetadata::from_tool_answer(&value), &value);
+            write_output("Updated", value, holder)
         }
+        Render::ArtifactPut => write_output("Stored an artifact on", value, holder),
         Render::ArtifactGet { out } => artifact_output(value, out, holder),
         Render::ReviewReset => {
             Ok(Payload::detail(with_host(value, holder), REVIEW_RESET_TEXT).into())

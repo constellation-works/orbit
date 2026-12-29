@@ -282,7 +282,7 @@ holds that arise after submission, and retry held tasks when ready.
 | `orbit experiment update\|start\|pause\|resume\|reweight <id>` | Edit or move an experiment through its lifecycle (operator only). `start` needs `experiments.enabled`; `pause` and `reweight` need `--reason <text>`. |
 | `orbit experiment assign <id> --task <task> --arm <arm>` | Force a task into an active arm of a running experiment. |
 | `orbit experiment conclude\|abandon <id>` | Finish an experiment (operator only). `conclude --arm <arm>` records the winner; both need `--reason <text>`. |
-| `orbit experiment remove <id> --reason <text>` | Remove a finished experiment that never applied a treatment. |
+| `orbit experiment remove <id> --reason <text>` | Remove an eligible draft, concluded or abandoned experiment; refused if it ran live and assigned tasks or concluded with an arm (even shadow). [Complete removal restrictions](/how-to/experiments/#remove-a-finished-experiment). |
 
 ### Residents
 
