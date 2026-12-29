@@ -86,10 +86,13 @@ impl Stored {
         let stores = OrbitStores::new(
             task_backends,
             lexical_index,
+            global_root.to_path_buf(),
             task_reservation_store,
             job_runs,
-            executor_def_store,
-            policy_def_store,
+            super::stores::DefStores {
+                executor: executor_def_store,
+                policy: policy_def_store,
+            },
             store,
         );
         let mut stored = Self::new(base, stores, layout_report);
