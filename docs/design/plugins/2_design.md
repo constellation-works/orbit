@@ -1496,7 +1496,9 @@ removed. A typed task field would do the same job as the tag but change the pers
   `orbit <word>`, including a host-disabled plugin's namespace, is clap's unknown-subcommand
   error. A plugin switched off in the current workspace keeps its group, and a call refuses
   through the audited dispatch with `plugin_disabled_in_workspace`.
-  `orbit --help` lists groups under `Plugins:`; `orbit <ns> --help` lists verbs. Those rows and
+  `orbit --help` lists groups under one `Plugins:` heading; with more than ten groups, the
+  heading splits into numbered sections, `Plugins 1:`, `Plugins 2:` and so on, each holding up
+  to ten. `orbit <ns> --help` lists verbs. Those rows and
   each `-h` line show only the first sentence of the manifest description, cut to one line; the
   full description is in `--help` and `orbit plugin show`. A flag's schema description is cut
   to fit its one help line of 100 columns; `orbit tool show <ns>.<verb> --parameter
