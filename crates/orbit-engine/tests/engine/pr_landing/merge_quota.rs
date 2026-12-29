@@ -16,7 +16,11 @@ use super::*;
 /// Core calls left when the merge is requested: exactly the delivery reserve.
 const RESERVE_AFTER_POLL: u64 = 100;
 
+/// Named by the job input and owned by another run: no part of the delivery.
 const JOB_ONLY_TASK: &str = "ORB-JOB-ONLY";
+
+/// The delivery's second task, so that a binding covers the whole set.
+const PEER_TASK: &str = "ORB-PEER";
 
 #[derive(Clone, Copy)]
 enum PrList {
@@ -25,6 +29,8 @@ enum PrList {
     Claimed,
     ClaimedAfterRecovery,
     OtherFailure,
+    /// The step names a task that another run owns.
+    ForeignTask,
 }
 
 /// The run has not settled when its job returns, so a held run's comment is
@@ -38,6 +44,26 @@ fn assert_no_hold_comment(comments: &[TaskComment]) {
     );
 }
 
+/// Add an in-progress task that job run `run_id` owns.
+fn seed_task(host: &DeliveryHost, id: &str, run_id: &str) {
+    let mut seeded = task(TaskStatus::InProgress);
+    seeded.id = id.to_string();
+    seeded.job_run_id = Some(run_id.to_string());
+    locked(&host.tasks).insert(id.to_string(), seeded);
+}
+
+/// The idempotency keys of the comments whose message contains `text`.
+fn operation_ids<'a>(comments: &'a [TaskComment], text: &str) -> Vec<Option<&'a str>> {
+    comments
+        .iter()
+        .filter(|c| c.message.contains(text))
+        .map(|c| c.operation_id.as_deref())
+        .collect()
+}
+
+/// The `pr_open` quota-hold boundary: the step finishes `held`, no hold comment
+/// precedes run settlement, the quota lookup comment has its own idempotency
+/// key, and only the delivery's validated tasks are bound.
 #[test]
 fn local_graphql_pr_list_refusal_holds_the_owner_run() {
     isolated(
@@ -49,8 +75,11 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                 PrList::Claimed,
                 PrList::ClaimedAfterRecovery,
                 PrList::OtherFailure,
+                PrList::ForeignTask,
             ] {
                 let (fx, host) = fx_host(sandbox);
+                seed_task(&host, PEER_TASK, RUN_ID);
+                seed_task(&host, JOB_ONLY_TASK, "jrun-other");
                 let now = u64::try_from(Utc::now().timestamp()).unwrap();
                 let reset = now + 300;
                 let store = GithubQuotaStore::new(fx.forge.join("graphql-quota"));
@@ -71,7 +100,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                 };
                 let list_failure = fx.forge.join("pr-list-failure");
                 match case {
-                    PrList::Owner | PrList::Claimed => exhaust(),
+                    PrList::Owner | PrList::Claimed | PrList::ForeignTask => exhaust(),
                     PrList::OtherFailure => {
                         fx.write_forge("pr-list-failure", "HTTP 403: forbidden");
                     }
@@ -98,7 +127,11 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         "diagnosis": "agent was called", "human_action": "inspect"
                     }),
                 );
-                let input = fx.open_input(&fx.candidate, &fx.base_sha);
+                let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+                input["completed_task_ids"] = match case {
+                    PrList::ForeignTask => json!([TASK_ID, JOB_ONLY_TASK]),
+                    _ => json!([TASK_ID, PEER_TASK]),
+                };
                 let recovery = matches!(
                     case,
                     PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery
@@ -184,8 +217,29 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                     .collect();
                 assert!(!fx.forge_calls().iter().any(|call| call == "pr create"));
                 let ran = |action: &str| locked(&host.scripted_inputs).contains_key(action);
-                let comments = host.comments(TASK_ID);
+                // Quota lookup and generic handoff comments per delivery task.
+                let (quota_comments, generic_comments) = match case {
+                    PrList::Owner | PrList::Claimed => (1, 0),
+                    PrList::OwnerAfterRecovery | PrList::ClaimedAfterRecovery => (1, 1),
+                    PrList::OtherFailure => (0, 1),
+                    PrList::ForeignTask => (0, 0),
+                };
+                for task_id in [TASK_ID, PEER_TASK] {
+                    let comments = host.comments(task_id);
+                    // The run has not settled, whichever way the step ended.
+                    assert_no_hold_comment(&comments);
+                    let quota = operation_ids(&comments, "Pull request lookup was refused locally");
+                    let generic = operation_ids(&comments, "handoff failed");
+                    assert_eq!(quota.len(), quota_comments, "{task_id}: {comments:?}");
+                    assert_eq!(generic.len(), generic_comments, "{task_id}: {comments:?}");
+                    // A shared key would let one comment suppress the other.
+                    assert!(
+                        quota.iter().all(|id| id.is_some() && !generic.contains(id)),
+                        "{task_id}: {comments:?}"
+                    );
+                }
                 assert!(host.comments(JOB_ONLY_TASK).is_empty(), "{result:?}");
+                let comments = host.comments(TASK_ID);
                 match case {
                     PrList::Owner | PrList::OwnerAfterRecovery => {
                         let Err(
@@ -213,7 +267,7 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                             *cause,
                             Some(HeldStepCause::PrOpenGraphqlQuota {
                                 reset_epoch_seconds: reset,
-                                delivery_task_ids: vec![TASK_ID.to_string()],
+                                delivery_task_ids: vec![TASK_ID.to_string(), PEER_TASK.to_string()],
                             })
                         );
                         let reset =
@@ -264,7 +318,6 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         assert!(!ran("test_failure"));
                         assert_eq!(ran("test_recovery"), recovery);
                         assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
-                        assert_no_hold_comment(&comments);
                         assert!(
                             comments.iter().any(|c| {
                                 c.message
@@ -272,19 +325,9 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                                     && c.message.contains(&reset)
                                     && c.message
                                         .contains(&format!("orbit run show {RUN_ID} --json"))
-                                    && !c.message.contains("is held")
-                                    && !c.message.contains("resume")
                             }),
                             "{comments:?}"
                         );
-                        if recovery {
-                            assert!(
-                                comments
-                                    .iter()
-                                    .any(|c| c.message.contains("handoff failed")),
-                                "{comments:?}"
-                            );
-                        }
                     }
                     PrList::Claimed => {
                         let Err(
@@ -356,12 +399,19 @@ fn local_graphql_pr_list_refusal_holds_the_owner_run() {
                         );
                         assert!(ran("test_final_decision"));
                         assert!(ran("test_failure"));
-                        assert!(
-                            comments
-                                .iter()
-                                .any(|c| c.message.contains("handoff failed")),
-                            "{comments:?}"
-                        );
+                    }
+                    // Handoff admission refuses before the lookup, so no hold
+                    // can bind the other run's task.
+                    PrList::ForeignTask => {
+                        let Err(DispatchError::DeterministicActionFailed {
+                            action, message, ..
+                        }) = &result
+                        else {
+                            panic!("expected an admission refusal: {result:?}");
+                        };
+                        assert_eq!(action, "pr_open");
+                        assert!(message.contains(JOB_ONLY_TASK), "{message}");
+                        assert_eq!(step_outcome, "error");
                     }
                 }
             }
