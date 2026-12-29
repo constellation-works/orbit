@@ -141,7 +141,7 @@ A delivery pull request has an `orbit/<task-id>-…` head branch and a body nami
 - For a task outside backlog, the pull request may also have merged at the authenticated final candidate of an accepted, complete review. When that candidate is not the published head, it is a replacement under [Recover a changed publication](#recover-a-changed-publication).
 - It may also merge after either that candidate or the published head was brought up to its base (such as with `gh pr update-branch`). Every added commit must be a clean merge of commits already on the target branch before this merge. The landing note then names the verified starting head and the merged head.
 - A merged head carrying any other commit does not settle the task, unless it is an authenticated replacement under [Recover a changed publication](#recover-a-changed-publication).
-- A pull request you opened yourself is not a delivery pull request, whatever its branch, title or body says. It counts only through an operator's link. See [A pull request you opened by hand](#a-pull-request-you-opened-by-hand).
+- A pull request you opened yourself is not a delivery pull request, whatever its branch, title or body says. It counts only through an operator's link, or through an agent session's link written while it is open, when the owning host turns on `machine.delivery.agent_link` (off by default). See [A pull request you opened by hand](#a-pull-request-you-opened-by-hand).
 
 ### Recover a changed publication
 
