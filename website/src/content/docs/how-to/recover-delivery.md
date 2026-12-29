@@ -596,9 +596,24 @@ delivery. Until you link yours, `orbit task settle-merged` refuses with
    Leave out `--status review` when the task is already `blocked` or
    `in-progress`. `--delivery-head` takes the full 40-character commit.
 
-Only an operator can link a pull request. Run the command yourself, or use an
-MCP session the operator started with operator authority. Agent sessions,
-managed runs and automation are refused.
+By default, only an operator can link a pull request. Run the command
+yourself, or use an MCP session the operator started with operator authority
+that identifies its agent. Managed runs, follower workers, routines, plugin
+backends, automation, unattributed callers, and — by default — agent sessions
+are refused.
+
+When the operator turns on
+[`machine.delivery.agent_link`](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md#let-agent-sessions-link-pull-requests)
+on the task's owning host (`false` by default; only the operator's own
+`orbit config set --global machine.delivery.agent_link true` changes it), an
+identified agent session that holds `agent` authority (not `operator`), reports
+its agent and model, is bound to no run, and is not a follower worker, routine
+or plugin backend may also link with `orbit.task.update` (`delivery_pr` and
+`delivery_head`). The setting opens that one operation and nothing else. A
+session's link never replaces an operator's link, and it must be written while
+the pull request is open for the merge to settle on it; see
+[When the linked task settles](#when-the-linked-task-settles) and
+[the settlement runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link).
 
 The link checks these before it writes:
 
@@ -613,12 +628,14 @@ The link checks these before it writes:
 
 The same command cannot also change the task's description, acceptance
 criteria or run, or attach artifacts. Make those changes in an earlier update,
-then link in a second one. Linking the same head again records nothing only
-when the existing link is unchanged and still stands. If the link has gone
-stale — for example, the description or acceptance criteria changed since it
-was recorded — linking the same head again records a new link. Linking
-another head or pull request likewise records a new link and names the one it
-replaces.
+then link in a second one. Linking the same head again records nothing only when the existing link is
+unchanged and still stands. An agent session repeating a link for the same pull
+request and head after the merge also records nothing when its earlier link was
+written while open and still stands, so that earlier link is kept. If the link
+has gone stale — for example, the description or acceptance criteria changed
+since it was recorded — linking the same head again records a new link.
+Linking another head or pull request likewise records a new link and names the
+one it replaces.
 
 ### When the linked task settles
 
@@ -649,6 +666,25 @@ The task settles only when all of these hold:
   head was reviewed does not count.
 - No completion hold or open decision request stands. Unmet acceptance criteria
   and post-deploy criteria still hold the task, as they do for any task.
+
+An agent session's link is narrower than an operator's — it does not approve
+the head — and leaves the task open with a recorded `merge_settlement_refused`
+when:
+
+- the link was not written while the pull request was open (`not_approved`,
+  including when the merge time is not after the link time — the operator must
+  read and link the merged head);
+- a [`completion.hold`](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#completionhold--keep-risky-completions-in-review)
+  rule matches the linked diff (`approval_insufficient` — the operator must
+  read and link the merged head);
+- a hold is recorded on the task, a decision request is open, or a required
+  review does not cover the head (`approval_insufficient` — those apply to an
+  operator's link too).
+
+If Orbit cannot read what a session's link is held to (such as the pull
+request's diff), it records nothing and retries on a later pass. See
+[A session the host lets link](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-33-settle-merged-delivery-prs.md#a-session-the-host-lets-link)
+for the full settlement conditions and mixed-version compatibility note.
 
 ### When Orbit may close a pull request you opened
 
