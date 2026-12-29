@@ -208,9 +208,10 @@ routine.
 Each act stores a digest of its call and, for a task it names, the task's
 description, acceptance criteria and status at the raise. If any of those has
 changed when the operator answers, the answer is refused `request_superseded`,
-naming what changed, and nothing is called. Raise the acts again. The operator's
-answer is refused the same way, and the request stays open, when a call can no
-longer be made as approved: a tool that no longer admits it, script bytes or a
+naming what changed, and nothing is called. Raise the acts again.
+
+The operator's answer is refused the same way, and the request stays open, when
+a call can no longer be made as approved: a tool that no longer admits it, script bytes or a
 grant that changed, a checkout not at `at_head`, a directory that is gone, or an
 `env` name that left `acts.env_pass`.
 
