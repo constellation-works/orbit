@@ -15,7 +15,7 @@ use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::identity::{is_named_session, is_same_session};
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
-use orbit_types::workflow::handoff::HandoffDelivery;
+use orbit_types::workflow::handoff::{HandoffDelivery, LandingStartState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -149,7 +149,7 @@ fn pull_request_awaiting_a_person(
         return Ok(number.filter(|_| asked));
     };
     let tasks = rt.stored().stores().tasks();
-    let Some(accepted) = tasks.find_accepted_handoff(&claim.claim.claim_id)? else {
+    let Some(accepted) = tasks.observe_accepted_handoff(&claim.claim.claim_id)? else {
         return Ok(None);
     };
     let HandoffDelivery::PullRequest { number } = accepted.handoff.candidate.delivery else {
@@ -157,13 +157,15 @@ fn pull_request_awaiting_a_person(
     };
     // The start request exists once the landing is authorized, by the owner's
     // policy or by an operator's approval.
-    let asked = if tasks
+    let asked = match tasks
         .observe_landing_start_request(&accepted.handoff_id)?
-        .is_none()
+        .map(|start| start.state)
     {
-        held || asks_for_every_landing
-    } else {
-        held && !task::operator_approved(rt.stored(), &accepted)
+        None => held || asks_for_every_landing,
+        Some(LandingStartState::Pending) => {
+            held && !task::operator_approved(rt.stored(), &accepted)
+        }
+        Some(LandingStartState::Revoked | LandingStartState::Completed) => false,
     };
     Ok(asked.then_some(number))
 }

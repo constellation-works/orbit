@@ -24,6 +24,8 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    a_revoked_handoff_with_a_hold_loses_the_label,
+    a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread,
     a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head,
     an_operators_link_approves_its_head_and_a_sessions_link_does_not,
     landing_and_closing_take_the_label_off,
@@ -556,6 +558,206 @@ fn an_approved_handoff_loses_the_label() {
     .expect("the operator approves the handoff");
     assert_eq!(labels(), [REMOVED], "the approval is no longer missing");
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
+}
+
+fn a_revoked_handoff_with_a_hold_loses_the_label() {
+    let fx = Fixture::with_config(RULES_ONLY);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+        }),
+    ));
+    let hold = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT).with_decision(
+        Some(TaskDecision::CompletionHeld(CompletionHold {
+            rule: "guarded".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "shared.txt".into(),
+            matched: "shared.txt".into(),
+            matched_task_id: None,
+            run_id: "jrun-held".into(),
+        })),
+    );
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Authorized);
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    mutate(
+        &fx,
+        &operator,
+        "dispatch",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .expect("the owner dispatches the landing");
+    mutate(
+        &fx,
+        &operator,
+        "record-hold",
+        ClaimMutation::RecordLandingCompletionHold {
+            handoff_id: handoff.handoff_id.clone(),
+            history: hold,
+            comment: "held for review".into(),
+        },
+    )
+    .expect("the owner records the completion hold");
+    mutate(
+        &fx,
+        &operator,
+        "stop-hold",
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .expect("the owner stops the held landing");
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
+        fx.forge.take_label_requests()
+    };
+    assert_eq!(labels(), [ADDED], "the held handoff waits for a person");
+
+    orbit_core::app::review::revoke_handoff_as_operator(
+        fx.runtime.host(),
+        &handoff.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: head,
+            base_commit: "c".repeat(40),
+        },
+        "operator",
+        "no longer landing",
+        "operator-revoke",
+        "revoke",
+    )
+    .expect("the operator revokes the handoff");
+    let task = task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    assert_eq!(
+        task::awaited_approval(&fx.runtime, &task).unwrap(),
+        None,
+        "a revoked handoff no longer waits for approval even with a hold"
+    );
+    assert_eq!(labels(), [REMOVED], "revocation takes the label off");
+    fx.assert_status(&handoff.task, Review, "the task stays in review");
+}
+
+fn a_shared_pull_request_keeps_its_label_while_a_sibling_task_is_unread() {
+    let delivery = Delivery::new(EVERY_LANDING);
+    let sibling_id = delivery
+        .fx
+        .add_task("Shared sibling", TaskStatus::Backlog, &[LAND_PR]);
+    let move_task = |id: &str, status: TaskStatus| {
+        as_session(AUTHOR, || {
+            task::update_task_as_human(
+                &delivery.fx.runtime,
+                id,
+                task::TaskUpdateParams {
+                    status: Some(status),
+                    execution_summary: Some("Delivered.".into()),
+                    ..Default::default()
+                },
+                "claude".into(),
+            )
+        })
+        .unwrap();
+    };
+    let verdict_for = |id: &str, decision: DesktopReviewDecision, session: &str| {
+        let runtime = &delivery.fx.runtime;
+        let access = ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        };
+        let task = task::get_task(runtime.stored(), id).unwrap();
+        let evidence = vec!["execution_summary".to_string()];
+        let request = DesktopTaskRequest {
+            request_id: format!("{id}-{session}-{decision:?}"),
+            operation: DesktopTaskOperation::Review {
+                id: id.into(),
+                expected_revision: task::desktop_task_snapshot(runtime, id, &access)
+                    .unwrap()
+                    .revision,
+                complete: false,
+                verdict: DesktopReviewVerdict {
+                    decision,
+                    rationale: "Read the change.".into(),
+                    criteria: task
+                        .acceptance_criteria
+                        .iter()
+                        .map(|criterion| DesktopCriterionOutcome {
+                            criterion: criterion.clone(),
+                            met: true,
+                            evidence: evidence.clone(),
+                        })
+                        .collect(),
+                    evidence,
+                    expected_run_id: task.job_run_id.clone(),
+                    expected_head: Some(LAND_HEAD.into()),
+                },
+            },
+        };
+        as_session(session, || {
+            task::desktop_task_write(runtime, request, None, None, &access).map(|_| ())
+        })
+        .unwrap();
+    };
+    move_task(&sibling_id, InProgress);
+    move_task(&sibling_id, Review);
+    delivery.accept(LAND_HEAD, REVIEWER);
+    verdict_for(&sibling_id, DesktopReviewDecision::Accept, REVIEWER);
+    delivery.sends(
+        &[ADDED, ADDED],
+        "both waiting siblings add the shared label",
+    );
+
+    delivery
+        .verdict(
+            DesktopReviewDecision::ChangesRequested,
+            LAND_HEAD,
+            "second-reviewer",
+        )
+        .unwrap();
+    delivery
+        .fx
+        .forge
+        .script_land(&sibling_id, &delivery.fx.base, &[Unknown], Mergeable);
+    delivery.sends(
+        &[],
+        "an unread sibling keeps the shared label on the pull request",
+    );
+    delivery.sends(&[], "recovery keeps the shared label without re-adding it");
+    verdict_for(
+        &sibling_id,
+        DesktopReviewDecision::ChangesRequested,
+        "second-reviewer",
+    );
+    delivery.sends(
+        &[REMOVED],
+        "the last waiting sibling removes the shared label",
+    );
 }
 
 fn a_pull_request_opened_by_hand_is_reviewed_at_its_linked_head() {
