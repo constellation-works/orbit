@@ -100,7 +100,7 @@ floor (resident writes are refused).
 | Key | Default | Allowed | Purpose |
 |---|---|---|---|
 | `acts.host_workspace` | unset | Owned name or `ws_*` | Holds raises with no task or owned workspace (unbound MCP, replica, or `host` without task/workspace). Missing/unowned refused. |
-| `acts.env_pass` | `[]` | Env names (no `ORBIT_*`) | Names a `free_form` act may pass. Unlisted names refuse raise; later removal fails as `script_act_unavailable`. Values are redacted. |
+| `acts.env_pass` | `[]` | Env names (no `ORBIT_*`) | Names a `free_form` act may pass. Unlisted names refuse raise; removal seen at an operator press refuses `request_superseded` (request stays open, card marks `script_act_unavailable`), while removal seen by the worker fails the answered act row as `script_act_unavailable` (nothing runs). Values are redacted. |
 | `acts.machine_approval` | `off` | `off`, `shadow`, `on` | `off`: operator only. `shadow`: record council ballots beside operator answer. `on`: council releases at threshold. |
 | `acts.orbit` | `single` | `single`, `quorum`, `all` | Threshold for `orbit` acts that add or update an auto-task; the operator approves every other (`single`: 1 approve, 0 decline; `quorum`: majority; `all`: unanimous). |
 | `acts.script` | `single` | `single`, `quorum`, `all` | Threshold for `script` acts. |

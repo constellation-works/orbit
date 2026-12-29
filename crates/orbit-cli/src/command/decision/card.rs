@@ -336,7 +336,7 @@ fn line_lines(out: &mut String, act: &Value) {
         let _ = write!(out, "\n    runs only at head: {}", safe_str(at_head));
         if card["at_head_matches"].as_bool() == Some(false) {
             out.push_str(
-                " — the directory is not at it now; approving it fails as script_act_head_moved and runs nothing",
+                " — the directory is not at it now; approving refuses the press (request_superseded) and leaves the request open. If the head moves after preflight, the failed row records script_act_head_moved",
             );
         }
     }
@@ -422,7 +422,7 @@ fn script_card_lines(out: &mut String, card: &Value) {
     if card["bytes_changed"].as_bool() == Some(true) {
         let _ = write!(
             out,
-            "\n    the script changed since the act was raised; approving it fails as grant_stale and runs nothing"
+            "\n    the script changed since the act was raised; approving refuses the press (request_superseded) and leaves the request open. If it changes after preflight, the failed row records grant_stale"
         );
     }
     if card["grant_and_run"].as_bool() != Some(true) {
