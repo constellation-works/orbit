@@ -6850,3 +6850,236 @@ esac
     assert_eq!(blocked["candidate_discarded"], json!(false));
     assert!(blocked["discard_closure"].is_null());
 }
+
+#[test]
+fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
+    let workspace = McpWorkspace::init();
+    let config_path = workspace.work.join(".orbit/config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    config.push_str("\n[experiments]\nenabled = true\n");
+    std::fs::write(&config_path, config).expect("enable experiments");
+
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "experiments"]);
+    let start_fresh = |client: &mut McpClient, name: &str| -> String {
+        let arms = json!([
+            { "name": "control", "control": true },
+            { "name": "treatment" }
+        ]);
+        let created = client.call_tool_ok(
+            "orbit_experiment_create",
+            json!({
+                "name": name,
+                "arms": arms,
+                "primary_metric": "total_tokens",
+            }),
+        );
+        let id = created["id"].as_str().expect("experiment id").to_string();
+        let started = client.call_tool_ok(
+            "orbit_experiment_start",
+            json!({ "id": &id, "reason": "start" }),
+        );
+        assert_eq!(started["status"], json!("running"), "{started}");
+        id
+    };
+    let task_count = |client: &mut McpClient| -> usize {
+        client.call_tool_ok("orbit_task_list", json!({}))["tasks"]
+            .as_array()
+            .expect("tasks array")
+            .len()
+    };
+    let assert_unchanged = |client: &mut McpClient, id: &str, expected_tasks: usize| {
+        let shown = client.call_tool_ok("orbit_experiment_show", json!({ "id": id }));
+        assert_eq!(shown["status"], json!("running"), "{shown}");
+        assert!(shown["concluded_arm"].is_null(), "{shown}");
+        assert!(
+            shown["events"]
+                .as_array()
+                .expect("events")
+                .iter()
+                .all(|event| event["kind"] != "concluded"),
+            "{shown}"
+        );
+        assert_eq!(task_count(client), expected_tasks);
+    };
+    let run_cli = |args: &[&str]| -> std::process::Output {
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(args)
+            .output()
+            .expect("run orbit CLI")
+    };
+
+    let base_tasks = task_count(&mut client);
+
+    // Native CLI rejections leave no event, status change or promotion task.
+    let cli_refuse_id = start_fresh(&mut client, "cli-refuse");
+    for blank_arm in ["", "   "] {
+        let output = run_cli(&[
+            "experiment",
+            "conclude",
+            &cli_refuse_id,
+            "--arm",
+            blank_arm,
+            "--reason",
+            "done",
+            "--json",
+        ]);
+        assert!(!output.status.success(), "{output:?}");
+        let err_text = format!("{}{}", stderr(&output), stdout(&output));
+        assert!(err_text.contains("`arm` must not be empty"), "{err_text}");
+        assert_unchanged(&mut client, &cli_refuse_id, base_tasks);
+    }
+    let cli_blank_reason = run_cli(&[
+        "experiment",
+        "conclude",
+        &cli_refuse_id,
+        "--reason",
+        "   ",
+        "--json",
+    ]);
+    assert!(!cli_blank_reason.status.success(), "{cli_blank_reason:?}");
+    let cli_blank_reason_text =
+        format!("{}{}", stderr(&cli_blank_reason), stdout(&cli_blank_reason));
+    assert!(
+        cli_blank_reason_text.contains("conclude needs a reason; it is recorded with the decision"),
+        "{cli_blank_reason_text}"
+    );
+    assert_unchanged(&mut client, &cli_refuse_id, base_tasks);
+    let cli_missing_reason = run_cli(&["experiment", "conclude", &cli_refuse_id, "--json"]);
+    assert_eq!(cli_missing_reason.status.code(), Some(2));
+    assert_unchanged(&mut client, &cli_refuse_id, base_tasks);
+
+    // Native CLI omission and trimmed winner.
+    let cli_omitted_id = start_fresh(&mut client, "cli-omitted");
+    let cli_omitted = run_cli(&[
+        "experiment",
+        "conclude",
+        &cli_omitted_id,
+        "--reason",
+        "  no winner  ",
+        "--json",
+    ]);
+    assert!(cli_omitted.status.success(), "{cli_omitted:?}");
+    let cli_omitted_json: Value = serde_json::from_slice(&cli_omitted.stdout).unwrap();
+    assert_eq!(cli_omitted_json["status"], json!("concluded"));
+    assert!(cli_omitted_json["concluded_arm"].is_null());
+    let omitted_event = cli_omitted_json["events"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(omitted_event["reason"], json!("no winner"));
+    assert!(omitted_event["detail"].get("promotion_task").is_none());
+    assert_eq!(task_count(&mut client), base_tasks);
+
+    let cli_win_id = start_fresh(&mut client, "cli-win");
+    let cli_win = run_cli(&[
+        "experiment",
+        "conclude",
+        &cli_win_id,
+        "--arm",
+        "  treatment  ",
+        "--reason",
+        "  clear win  ",
+        "--json",
+    ]);
+    assert!(cli_win.status.success(), "{cli_win:?}");
+    let cli_win_json: Value = serde_json::from_slice(&cli_win.stdout).unwrap();
+    assert_eq!(cli_win_json["status"], json!("concluded"));
+    assert_eq!(cli_win_json["concluded_arm"], json!("treatment"));
+    let cli_win_event = cli_win_json["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(cli_win_event["reason"], json!("clear win"));
+    assert!(cli_win_event["detail"]["promotion_task"].is_string());
+    assert_eq!(task_count(&mut client), base_tasks + 1);
+
+    // MCP and `orbit tool run` rejections and accepted cases.
+    let mcp_tasks = base_tasks + 1;
+    let mcp_refuse_id = start_fresh(&mut client, "mcp-refuse");
+    for blank_arm in ["", "   "] {
+        let refused = client.assert_tool_error(
+            "orbit_experiment_conclude",
+            json!({ "id": &mcp_refuse_id, "arm": blank_arm, "reason": "done" }),
+            "invalid_input",
+        );
+        assert!(
+            refused["message"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("`arm` must not be empty")),
+            "{refused}"
+        );
+        assert_unchanged(&mut client, &mcp_refuse_id, mcp_tasks);
+    }
+    let tool_cli_blank = run_cli(&[
+        "tool",
+        "run",
+        "orbit.experiment.conclude",
+        "--input",
+        &json!({ "id": &mcp_refuse_id, "arm": "   ", "reason": "done" }).to_string(),
+    ]);
+    assert!(!tool_cli_blank.status.success(), "{tool_cli_blank:?}");
+    let tool_cli_blank_text = format!("{}{}", stderr(&tool_cli_blank), stdout(&tool_cli_blank));
+    assert!(
+        tool_cli_blank_text.contains("`arm` must not be empty"),
+        "{tool_cli_blank_text}"
+    );
+    assert_unchanged(&mut client, &mcp_refuse_id, mcp_tasks);
+
+    let mcp_blank_reason = client.assert_tool_error(
+        "orbit_experiment_conclude",
+        json!({ "id": &mcp_refuse_id, "reason": "   " }),
+        "invalid_input",
+    );
+    assert!(
+        mcp_blank_reason["message"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("conclude needs a reason")),
+        "{mcp_blank_reason}"
+    );
+    assert_unchanged(&mut client, &mcp_refuse_id, mcp_tasks);
+    let mcp_missing_reason = client.assert_tool_error(
+        "orbit_experiment_conclude",
+        json!({ "id": &mcp_refuse_id }),
+        "invalid_input",
+    );
+    assert!(
+        mcp_missing_reason["message"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("missing `reason`")),
+        "{mcp_missing_reason}"
+    );
+    assert_unchanged(&mut client, &mcp_refuse_id, mcp_tasks);
+
+    let mcp_omitted_id = start_fresh(&mut client, "mcp-omitted");
+    let mcp_omitted = client.call_tool_ok(
+        "orbit_experiment_conclude",
+        json!({ "id": &mcp_omitted_id, "reason": "  omitted  " }),
+    );
+    assert_eq!(mcp_omitted["status"], json!("concluded"));
+    assert!(mcp_omitted["concluded_arm"].is_null());
+    assert_eq!(
+        mcp_omitted["events"].as_array().unwrap().last().unwrap()["reason"],
+        json!("omitted")
+    );
+    assert_eq!(task_count(&mut client), mcp_tasks);
+
+    let mcp_null_id = start_fresh(&mut client, "mcp-null");
+    let mcp_null = client.call_tool_ok(
+        "orbit_experiment_conclude",
+        json!({ "id": &mcp_null_id, "arm": Value::Null, "reason": "null win" }),
+    );
+    assert_eq!(mcp_null["status"], json!("concluded"));
+    assert!(mcp_null["concluded_arm"].is_null());
+    assert_eq!(task_count(&mut client), mcp_tasks);
+
+    let mcp_win_id = start_fresh(&mut client, "mcp-win");
+    let mcp_win = client.call_tool_ok(
+        "orbit_experiment_conclude",
+        json!({ "id": &mcp_win_id, "arm": "  treatment  ", "reason": "  clear win  " }),
+    );
+    assert_eq!(mcp_win["status"], json!("concluded"));
+    assert_eq!(mcp_win["concluded_arm"], json!("treatment"));
+    let mcp_win_event = mcp_win["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(mcp_win_event["reason"], json!("clear win"));
+    assert!(mcp_win_event["detail"]["promotion_task"].is_string());
+    assert_eq!(task_count(&mut client), mcp_tasks + 1);
+}

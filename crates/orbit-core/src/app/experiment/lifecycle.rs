@@ -212,6 +212,19 @@ pub fn change_experiment(
     change: ExperimentChange,
     by: ExperimentActor,
 ) -> Result<ExperimentView, OrbitError> {
+    let (change, by) = match change {
+        ExperimentChange::Conclude { arm } => {
+            let (arm, reason) = validate_conclusion(arm, by.reason)?;
+            (
+                ExperimentChange::Conclude { arm },
+                ExperimentActor {
+                    actor: by.actor,
+                    reason: Some(reason),
+                },
+            )
+        }
+        other => (other, by),
+    };
     let record = experiment_record(rt.stored(), id_or_name)?;
     let current = &record.experiment;
     let mut experiment = current.clone();
@@ -862,6 +875,31 @@ fn event_row(
         reason: by.reason.clone(),
         detail_json: detail.to_string(),
     }
+}
+
+fn validate_conclusion(
+    arm: Option<String>,
+    reason: Option<String>,
+) -> Result<(Option<String>, String), OrbitError> {
+    let reason = reason
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(
+                "conclude needs a reason; it is recorded with the decision".into(),
+            )
+        })?;
+    let arm = match arm {
+        None => None,
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(OrbitError::InvalidInput("`arm` must not be empty".into()));
+            }
+            Some(trimmed.to_string())
+        }
+    };
+    Ok((arm, reason))
 }
 
 fn experiment_random_hex(chars: usize) -> Result<String, OrbitError> {

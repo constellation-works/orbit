@@ -316,11 +316,21 @@ function dialogFor(key, claim, state, run) {
 
 // --- the state --------------------------------------------------------------
 
+/// `shown` laid over a hidden copy of `replaced`, so a line that changes while a
+/// read is in flight keeps its height and nothing below it moves.
+export function inPlaceOf(replaced, shown) {
+  return el("span", { class: "delivery-in-place" }, [
+    el("span", { class: "delivery-replaced", text: replaced }),
+    el("span", { text: shown }),
+  ]);
+}
+
 /// The state block: a dot and a line, or a box when a person must act. With
 /// `warning` it is the short form above the other tabs.
-function buildStateBlock(claim, state, offers, { pullRequest, press, told = new Set(), warning = false }) {
+function buildStateBlock(claim, state, offers, { pullRequest, press, told = new Set(), warning = false, readError = null, reading = false }) {
   const { needs } = state;
-  const asks = needs === "person" || offers[needs]?.allowed === true;
+  const readFailed = Boolean(readError);
+  const asks = readFailed || needs === "person" || offers[needs]?.allowed === true;
   const url = pullRequestUrl(claim, pullRequest);
   const buttons = [];
   if (state.failedCheck && url) buttons.push(externalLink("View failing checks", `${url}/checks`, "delivery-button link"));
@@ -328,12 +338,28 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
   const offered = (key, text, className) => {
     if (offers[key]?.allowed) buttons.push(actionButton(key, text, (button) => press(key, button), className));
   };
-  if (needs === "approve") offered("approve", "Approve for landing", "go");
-  if (state.kind === "stopped" || state.kind === "uncertain") offered("retry", "Try landing again…");
-  if (state.kind === "withdrawn") offered("end", "End this attempt…", "recover");
-  if (state.kind === "failed") offered("end", "Move the task…");
+  if (readFailed) {
+    const retry = actionButton("read-retry", reading ? "Reading…" : "Retry read", (button) => press("read-retry", button));
+    if (reading) {
+      retry.disabled = true;
+      retry.setAttribute("aria-busy", "true");
+    }
+    buttons.push(retry);
+  } else {
+    if (needs === "approve") offered("approve", "Approve for landing", "go");
+    if (state.kind === "stopped" || state.kind === "uncertain") offered("retry", "Try landing again…");
+    if (state.kind === "withdrawn") offered("end", "End this attempt…", "recover");
+    if (state.kind === "failed") offered("end", "Move the task…");
+  }
   const boxed = state.kind === "uncertain" ? ["retry"] : [needs];
-  const refusals = refusalTexts(offers, boxed, told);
+  const refusals = readFailed ? [] : refusalTexts(offers, boxed, told);
+  let readErrorLine = null;
+  if (readFailed) {
+    const failure = `Last-known state. ${sentence(`Delivery state could not be read: ${readError?.message || readError}`)} Retry the read to confirm actions.`;
+    readErrorLine = el("p", { class: "delivery-why delivery-read-error", role: reading ? "status" : "alert" }, [
+      reading ? inPlaceOf(failure, "Last-known state. Reading delivery state…") : failure,
+    ]);
+  }
   const id = `${warning ? "delivery-warning" : "delivery-state"}-${claim.claim_id || "claim"}`;
   const started = whenNode(claim.created_at);
   const block = el("section", {
@@ -352,11 +378,13 @@ function buildStateBlock(claim, state, offers, { pullRequest, press, told = new 
       ])]),
       state.why?.some(Boolean) && !(refusals.length && needs === "approve")
         ? el("p", { class: "delivery-why" }, partsNodes(state.why, claim, pullRequest)) : null,
+      readErrorLine,
       ...refusals.map((text) => el("p", { class: "delivery-why", text })),
       buttons.length ? el("div", { class: "delivery-buttons" }, buttons) : null,
     ]),
   ]);
   block.dataset.state = state.kind;
+  if (readFailed) block.dataset.readError = "true";
   return block;
 }
 
@@ -561,9 +589,11 @@ const WARNINGS = new Set(["uncertain", "stopped", "held", "withdrawn"]);
 
 /// The warning above the other tabs, or `null` when nothing needs a person.
 /// Its buttons go to the section, which has the one place that sends a request.
-export function buildDeliveryWarning(claims, { capabilities, completion, hold, pullRequest, onAction }) {
+/// When `readError` is set, last-known warning facts remain visible and claim
+/// actions are replaced with read recovery.
+export function buildDeliveryWarning(claims, { capabilities, completion, hold, pullRequest, readError = null, reading = false, onAction }) {
   const claim = currentClaim(claims);
   const state = claim ? deliveryState(claim, { completion, hold }) : null;
   if (!state || !WARNINGS.has(state.kind)) return null;
-  return buildStateBlock(claim, state, offersFor(claim, capabilities), { pullRequest, press: onAction, warning: true });
+  return buildStateBlock(claim, state, offersFor(claim, capabilities), { pullRequest, press: onAction, warning: true, readError, reading });
 }

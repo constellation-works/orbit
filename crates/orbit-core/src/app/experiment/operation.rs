@@ -17,21 +17,22 @@ pub(super) fn dispatch(
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<Value, OrbitError> {
+    let actor = agent
+        .or(model)
+        .unwrap_or_else(|| runtime.base().actor_label())
+        .to_string();
     let by = || -> Result<ExperimentActor, OrbitError> {
         Ok(ExperimentActor {
-            actor: agent
-                .or(model)
-                .unwrap_or_else(|| runtime.base().actor_label())
-                .to_string(),
+            actor: actor.clone(),
             reason: input.optional_string("reason")?,
         })
     };
-    let change = |change: ExperimentChange| -> Result<Value, OrbitError> {
+    let change = |change: ExperimentChange, by: ExperimentActor| -> Result<Value, OrbitError> {
         view_json(super::change_experiment(
             runtime,
             &input.required_string("id")?,
             change,
-            by()?,
+            by,
         )?)
     };
     match verb {
@@ -53,13 +54,16 @@ pub(super) fn dispatch(
             &input.required_string("name")?,
             by()?,
         )?),
-        ExperimentVerb::Start => change(ExperimentChange::Start),
-        ExperimentVerb::Pause => change(ExperimentChange::Pause),
-        ExperimentVerb::Resume => change(ExperimentChange::Resume),
-        ExperimentVerb::Reweight => change(ExperimentChange::Reweight {
-            weights: input.as_value().get("weights").cloned(),
-            retire: input.optional_string_list("retire")?.unwrap_or_default(),
-        }),
+        ExperimentVerb::Start => change(ExperimentChange::Start, by()?),
+        ExperimentVerb::Pause => change(ExperimentChange::Pause, by()?),
+        ExperimentVerb::Resume => change(ExperimentChange::Resume, by()?),
+        ExperimentVerb::Reweight => change(
+            ExperimentChange::Reweight {
+                weights: input.as_value().get("weights").cloned(),
+                retire: input.optional_string_list("retire")?.unwrap_or_default(),
+            },
+            by()?,
+        ),
         ExperimentVerb::Assign => Ok(
             json!({"experiments": super::force_experiment_assignment(runtime.host(),
             &input.required_string("id")?,
@@ -67,10 +71,16 @@ pub(super) fn dispatch(
             &input.required_string("arm")?,
         )?}),
         ),
-        ExperimentVerb::Conclude => change(ExperimentChange::Conclude {
-            arm: input.optional_string("arm")?,
-        }),
-        ExperimentVerb::Abandon => change(ExperimentChange::Abandon),
+        ExperimentVerb::Conclude => change(
+            ExperimentChange::Conclude {
+                arm: input.optional_raw_string("arm")?,
+            },
+            ExperimentActor {
+                actor,
+                reason: input.optional_raw_string("reason")?,
+            },
+        ),
+        ExperimentVerb::Abandon => change(ExperimentChange::Abandon, by()?),
         ExperimentVerb::Delete => {
             super::delete_experiment(runtime.stored(), &input.required_string("id")?, by()?)
         }

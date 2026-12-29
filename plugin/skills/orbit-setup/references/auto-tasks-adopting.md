@@ -94,11 +94,16 @@ Re-read immediately before applying; if the snapshot changed, review again.
    and need a separate reviewed action if still active.
 
 For a stale `friction-curation` fork, listing and group queries must use
-`orbit.search` (`kind: friction`, `status: friction:open` for the open set).
-Keep the bundled 1000-hit truncation guidance and tag narrowing. Review local
-resolution wording and criteria too; replacing only the description may leave
-older criteria forked. `orbit.friction.list` stays inactive; its refusal points
-to search.
+`orbit.search` (`kind: friction`, `status: friction:open`, `scope: workspace`
+for the open set). Start at `limit: 1000` and `offset: 0` with no `tag` filter
+so untagged records are included, and advance `offset` by `limit` while `notes`
+reports truncation; never narrow by tag.
+
+Finish every page before any status change, deduplicate by `canonical_id` (else
+`id`), and record incomplete coverage if a page fails, stops early, or `notes`
+reports `incomplete friction coverage`. Review local resolution wording and
+criteria too; replacing only the description may leave older criteria forked.
+`orbit.friction.list` stays inactive; its refusal points to search.
 
 After delivery the operator still approves the recorded custom-body decisions,
 applies the reviewed patch on the owner, and verifies settings and sync. A

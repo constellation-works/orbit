@@ -198,7 +198,7 @@ pub(in crate::app::attention) fn finalize_attention_item(
 /// The step that shows `request`: `orbit decision show`. Its `also` starts
 /// empty; each caller sets it (an act failure adds the task, an open request
 /// adds its answers).
-fn decision_show_next(
+pub(super) fn decision_show_next(
     subject: &Subject<'_>,
     request: &DecisionRequest,
     summary: &str,

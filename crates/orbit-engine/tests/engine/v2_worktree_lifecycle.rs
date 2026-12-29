@@ -1062,6 +1062,50 @@ fn a_conflicting_candidate_is_handed_to_the_implementer_with_its_conflict() {
     let unmerged = git(&checkout, &["diff", "--name-only", "--diff-filter=U"]);
     assert!(unmerged.is_empty(), "no merge state is left behind");
     assert_resume_recorded(&preserved, "resumed_repaired");
+
+    let quoted_file = "résumé\tcase.txt";
+    let git_quoted_spelling = "\"r\\303\\251sum\\303\\251\\tcase.txt\"";
+    let (fixture, host) = Fixture::hosted();
+    commit_file(&fixture.repo, quoted_file, "v1\n");
+    git(&fixture.repo, &["push", "origin", BASE]);
+    let (_, candidate_checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
+    let candidate = commit_file(&candidate_checkout.path, quoted_file, "candidate\n");
+    host.add_run(job_run(
+        FAILED_RUN,
+        JobRunState::Failed,
+        json!({ "task_ids": [RESUME_TASK] }),
+    ));
+    let preserved = PreservedCandidate {
+        fixture,
+        host,
+        candidate,
+        branch: candidate_checkout.branch,
+    };
+    preserved.preserve_step("validate");
+    preserved.host.set_status(RESUME_TASK, TaskStatus::Backlog);
+    let base = commit_file(&preserved.fixture.repo, quoted_file, "v2\n");
+    preserved.require(&["exit 99"]);
+    let (setup, resumed) = preserved.resumed();
+    assert_resumed("quoted-conflict", &resumed, "resumed_repaired", true);
+    assert_eq!(resumed["repair"]["trigger"], "conflict");
+    assert_eq!(resumed["repair"]["conflicting_paths"], json!([quoted_file]));
+    assert_ne!(
+        resumed["repair"]["conflicting_paths"],
+        json!([git_quoted_spelling]),
+        "quoted Git display text must not be reported as the pathname: {resumed}"
+    );
+    let checkout = workspace(&setup);
+    assert_eq!(head(&checkout), base);
+    let conflicted = read(checkout.join(quoted_file));
+    assert!(
+        conflicted.contains("<<<<<<<")
+            && conflicted.contains("candidate")
+            && conflicted.contains("v2"),
+        "the implementer starts from both sides: {conflicted}"
+    );
+    let unmerged = git(&checkout, &["diff", "--name-only", "--diff-filter=U", "-z"]);
+    assert!(unmerged.is_empty(), "no merge state is left behind");
+    assert_resume_recorded(&preserved, "resumed_repaired");
 }
 
 /// A carried candidate is judged at the final gate; a candidate failure
@@ -1332,6 +1376,51 @@ fn blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh() {
         assert_eq!(
             outcome.pipeline["prepare_branch"]["base_sha"],
             setup.advanced_base
+        );
+    }
+}
+
+/// A present but malformed `resume_refresh` receipt is refused before the
+/// preparation refresh runs; only an absent receipt starts at zero.
+fn malformed_resume_refresh_receipt_is_refused_on_preparation_refresh() {
+    let malformed = [
+        Value::Null,
+        json!({
+            "kind": "other",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": 1,
+            "max_attempts": 1,
+        }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": "  ",
+            "previous_base_sha": "abc",
+            "attempt": 1,
+            "max_attempts": 1,
+        }),
+        json!({
+            "kind": "stale_delivery_checkpoint",
+            "source_run_id": FAILED_RUN,
+            "previous_base_sha": "abc",
+            "attempt": 0,
+            "max_attempts": 1,
+        }),
+    ];
+    for receipt in malformed {
+        let mut setup = setup_sync_base_refresh_fixture("blocked_pr_refused", None);
+        setup.resume.step_outputs.get_mut(&2).unwrap()["resume_refresh"] = receipt;
+        let err = run_resumed_task_pr_pipeline(&setup.host, NEXT_RUN, &setup.job, &setup.resume)
+            .expect_err("malformed resume_refresh must fail");
+        assert!(
+            matches!(
+                &err,
+                DispatchError::WorktreeIntegrity {
+                    code: "resume_preservation_unverified",
+                    ..
+                }
+            ),
+            "{err:?}"
         );
     }
 }
@@ -3807,5 +3896,6 @@ worktree_families! {
         blocked_pr_refused_preservation_commit_resumes_through_git_commit,
         blocked_pr_refused_sync_base_failure_refreshes_prepare_branch,
         blocked_pr_decisions_still_enforce_pr_number_on_preparation_refresh,
+        malformed_resume_refresh_receipt_is_refused_on_preparation_refresh,
     ],
 }

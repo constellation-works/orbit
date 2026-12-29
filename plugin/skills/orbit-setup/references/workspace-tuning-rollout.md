@@ -20,12 +20,11 @@
    and show each new value with source `workspace`; a bad crew name, empty
    type pool, unknown type or invalid regex fails the load and names the key.
    Run `orbit doctor` for toolchain and disabled-crew warnings.
-3. **Copy the compared settings to followers.** Each follower needs the owner's
+3. **Copy the compared settings to followers.** Claims capture the owner's
    `workflow.required_validation_commands`, `review.baseline_commands` and
-   `pr.required_fields`; `orbit config get <key>` on the owner prints each.
-   Claims capture the first two, not the third. The follower's `orbit doctor`
-   `pull-gates` row compares them, but a drain record from an older build can
-   omit `pr.required_fields`.
+   pull request settings, so a follower's own copies apply only to a claim from
+   an older owner. The follower's `orbit doctor` `pull-gates` row names each
+   that differs; `orbit config get <key>` on the owner prints its value.
 4. **Restart readers.** Paths, lock modes and classification lists are read
    when a process opens the workspace: start a new drain and restart `orbit
    web serve`. An already-admitted claim keeps the validation lists it

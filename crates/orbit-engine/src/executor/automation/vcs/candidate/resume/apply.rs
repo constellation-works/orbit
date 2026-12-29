@@ -14,7 +14,8 @@ use super::{
 };
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::git::{
-    git_command_success, git_output, git_run, git_success, timeout_recovery_error,
+    ExactPaths, git_command_success, git_output, git_output_exact_paths, git_run, git_success,
+    timeout_recovery_error,
 };
 
 /// What squash-merging a candidate onto a clean base checkout left behind.
@@ -80,14 +81,36 @@ pub(super) fn apply(
             ),
         ));
     }
-    let conflicting_paths = git_output(
+    let conflicting: ExactPaths = git_output_exact_paths(
         process_env,
         workspace_path,
-        &["diff", "--name-only", "--diff-filter=U"],
-    )?
-    .lines()
-    .map(str::to_string)
-    .collect::<Vec<_>>();
+        &["diff", "--name-only", "--diff-filter=U", "-z"],
+    )?;
+    if !conflicting.unrepresentable.is_empty() {
+        // Keep the unmerged index and working-tree conflict evidence intact;
+        // escaped byte renderings are diagnostic-only and must not become
+        // conflict pathnames or fall through to the clean/reset-hard branch.
+        let escaped = conflicting
+            .unrepresentable
+            .iter()
+            .map(|path| format!("`{path}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let utf8_note = if conflicting.paths.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (other conflicting paths: {})",
+                conflicting.paths.join(", ")
+            )
+        };
+        return Err(OrbitError::Execution(format!(
+            "candidate_resume: squash merge of {target} onto base {base_sha} left unmerged paths \
+             whose names are not valid UTF-8 (bytes shown escaped): {escaped}{utf8_note}. \
+             Conflict markers and the unmerged index were preserved; refusing to reset the \
+             checkout or report an empty conflict list."
+        )));
+    }
     let applied = !git_command_success(
         process_env,
         workspace_path,
@@ -97,7 +120,7 @@ pub(super) fn apply(
     // included — and drop the merge state, so the implementer and the commit
     // step see a plain dirty checkout.
     git_success(process_env, workspace_path, &["reset", "--quiet"])?;
-    if !merge.success && conflicting_paths.is_empty() {
+    if !merge.success && conflicting.paths.is_empty() {
         // Refused before touching the checkout; put back exactly what was
         // verified clean above.
         git_success(
@@ -110,9 +133,9 @@ pub(super) fn apply(
             merge.stderr.trim()
         )));
     }
-    if !conflicting_paths.is_empty() {
+    if !conflicting.paths.is_empty() {
         return Ok(Applied::Conflict {
-            paths: conflicting_paths,
+            paths: conflicting.paths,
             output: format!("{}\n{}", merge.stdout.trim(), merge.stderr.trim()),
         });
     }

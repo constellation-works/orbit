@@ -4043,6 +4043,28 @@
     {
       "comments": [
         "## Pass",
+        "## Records Canon owns",
+        "## Rules and command surfaces"
+      ],
+      "digest": "22e9e0ab2809a50abca1b09430cb99e594f1e154b899596b161df7e888786a67",
+      "revision": "d30decc700a83b6f6a1bcefeaeda87752baab246",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "15 7 * * *"
+        },
+        "tags": [
+          "friction-curation",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
         "## Rules and command surfaces"
       ],
       "digest": "36adf8144c5fa043fefcafb564e428d3a28154616893ab250fe7d8c9186b7b18",

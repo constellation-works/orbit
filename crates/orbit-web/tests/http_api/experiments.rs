@@ -839,3 +839,139 @@ fn experiment_dashboard_writes_are_authorized_and_audited_by_the_app() {
         },
     );
 }
+
+#[test]
+fn experiment_conclude_validates_arm_and_reason_and_normalizes_winner() {
+    isolated(
+        "experiments::experiment_conclude_validates_arm_and_reason_and_normalizes_winner",
+        || {
+            let fixture = Fixture::new();
+            let config = fixture.work.join("config.toml");
+            let mut text = fs::read_to_string(&config).unwrap_or_default();
+            text.push_str("\n[experiments]\nenabled = true\n");
+            fs::write(&config, text).unwrap();
+
+            let server = fixture.server(true);
+            let start_fresh = |name: &str| {
+                let mut body = draft();
+                body["name"] = json!(name);
+                body["primary_metric"] = json!("first_pass_acceptance");
+                let created = json_ok(server.send("POST", &route(""), body));
+                let id = created["id"].as_str().expect("experiment id").to_string();
+                let started = json_ok(server.send(
+                    "POST",
+                    &route(&format!("/{id}/start")),
+                    json!({ "reason": "start" }),
+                ));
+                assert_eq!(started["status"], json!("running"), "{started}");
+                id
+            };
+            let task_count = || {
+                orbit_core::app::task::list_tasks(fixture.runtime.stored())
+                    .unwrap()
+                    .len()
+            };
+            let assert_unchanged = |id: &str, before_tasks: usize| {
+                let shown = json_ok(server.get(&route(&format!("/{id}"))));
+                assert_eq!(shown["status"], json!("running"), "{shown}");
+                assert!(shown["concluded_arm"].is_null(), "{shown}");
+                assert!(
+                    shown["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|event| event["kind"] != "concluded"),
+                    "{shown}"
+                );
+                assert_eq!(task_count(), before_tasks);
+            };
+
+            let before_tasks = task_count();
+
+            // Blank arm and blank reason are refused without mutating state.
+            let refused_id = start_fresh("conclude-refusals");
+            let refused_url = route(&format!("/{refused_id}/conclude"));
+            for blank_arm in ["", "   "] {
+                let message = refusal(
+                    server.send(
+                        "POST",
+                        &refused_url,
+                        json!({ "arm": blank_arm, "reason": "done" }),
+                    ),
+                    400,
+                );
+                assert_eq!(message, "`arm` must not be empty");
+                assert_unchanged(&refused_id, before_tasks);
+            }
+            for blank_reason in ["", "   "] {
+                let message = refusal(
+                    server.send("POST", &refused_url, json!({ "reason": blank_reason })),
+                    400,
+                );
+                assert_eq!(
+                    message,
+                    "conclude needs a reason; it is recorded with the decision"
+                );
+                assert_unchanged(&refused_id, before_tasks);
+            }
+
+            // Omitted arm and JSON null conclude with no winner or promotion task.
+            let omitted_id = start_fresh("conclude-omitted");
+            let omitted = json_ok(server.send(
+                "POST",
+                &route(&format!("/{omitted_id}/conclude")),
+                json!({ "reason": "  no winner  " }),
+            ));
+            assert_eq!(omitted["status"], json!("concluded"), "{omitted}");
+            assert!(omitted["concluded_arm"].is_null(), "{omitted}");
+            let omitted_event = omitted["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(omitted_event["kind"], json!("concluded"));
+            assert_eq!(omitted_event["actor"], json!("dashboard"));
+            assert_eq!(omitted_event["reason"], json!("no winner"));
+            assert!(omitted_event["detail"].get("promotion_task").is_none());
+            assert_eq!(task_count(), before_tasks);
+
+            let null_id = start_fresh("conclude-null");
+            let nulled = json_ok(server.send(
+                "POST",
+                &route(&format!("/{null_id}/conclude")),
+                json!({ "arm": Value::Null, "reason": "null winner" }),
+            ));
+            assert_eq!(nulled["status"], json!("concluded"), "{nulled}");
+            assert!(nulled["concluded_arm"].is_null(), "{nulled}");
+            let null_event = nulled["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(null_event["kind"], json!("concluded"));
+            assert_eq!(null_event["actor"], json!("dashboard"));
+            assert_eq!(null_event["reason"], json!("null winner"));
+            assert!(null_event["detail"].get("promotion_task").is_none());
+            assert_eq!(task_count(), before_tasks);
+
+            // Trimmed winner and reason keep promotion and response shape.
+            let winner_id = start_fresh("conclude-winner");
+            let won = json_ok(server.send(
+                "POST",
+                &route(&format!("/{winner_id}/conclude")),
+                json!({ "arm": "  treatment  ", "reason": "  clear win  " }),
+            ));
+            assert_eq!(won["status"], json!("concluded"), "{won}");
+            assert_eq!(won["concluded_arm"], json!("treatment"), "{won}");
+            let win_event = won["events"].as_array().unwrap().last().unwrap();
+            assert_eq!(win_event["kind"], json!("concluded"));
+            assert_eq!(win_event["actor"], json!("dashboard"));
+            assert_eq!(win_event["reason"], json!("clear win"));
+            assert_eq!(win_event["detail"]["arm"], json!("treatment"));
+            let promotion_id = win_event["detail"]["promotion_task"]
+                .as_str()
+                .expect("promotion task id");
+            let promotion = task::get_task(fixture.runtime.stored(), promotion_id).unwrap();
+            assert!(
+                promotion
+                    .title
+                    .contains("Promote experiment conclude-winner arm treatment"),
+                "{}",
+                promotion.title
+            );
+            assert_eq!(task_count(), before_tasks + 1);
+        },
+    );
+}

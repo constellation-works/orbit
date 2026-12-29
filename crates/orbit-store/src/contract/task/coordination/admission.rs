@@ -64,6 +64,9 @@ pub struct AdmissionOrdering {
     /// The owner's validation gates, captured in the receipt
     /// ([`AdmissionReceipt::gates`]) [ORB-15622].
     pub gates: Option<orbit_types::workflow::ValidationGates>,
+    /// The `[pr]` settings the owner decides, captured in the receipt
+    /// ([`AdmissionReceipt::pull_request_settings`]).
+    pub pull_request_settings: Option<orbit_types::workflow::PullRequestSettings>,
     /// The owner's tag instructions, captured in the receipt
     /// ([`AdmissionReceipt::tag_instructions`]).
     pub tag_instructions: Option<orbit_types::workflow::CapturedTagInstructions>,
@@ -662,6 +665,13 @@ pub struct AdmissionReceipt {
     /// leaf falls back to the replica's configuration with a warning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gates: Option<orbit_types::workflow::ValidationGates>,
+    /// The `[pr]` settings the owner decides, when it admitted this request.
+    /// The claimed leaf opens its pull request by these, never by its own
+    /// configuration. Like `gates`, a response field outside the request's
+    /// fingerprint and its compared ship contract: an older follower ignores
+    /// it, and a leaf of an older owner uses the replica's own settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request_settings: Option<orbit_types::workflow::PullRequestSettings>,
     /// Every tag instruction the owner applies, resolved when it admitted
     /// this request. The claimed leaf's activities receive these, never its
     /// replica's configuration or files, so one task gets the same guidance

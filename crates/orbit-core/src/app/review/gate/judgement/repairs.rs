@@ -45,7 +45,7 @@ impl Judgement {
             .collect::<Vec<_>>();
         // The commit is published with the branch, and its message opens with
         // the review's summary. A withheld task's keeps the generic subject.
-        let summary = if context.withholds_task_text(runtime) {
+        let summary = if context.withholds_task_text() {
             ""
         } else {
             &self.summary

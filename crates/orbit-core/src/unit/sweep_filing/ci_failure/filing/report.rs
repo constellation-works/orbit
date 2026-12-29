@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 
 use super::file_clusters::{DependencyFold, FiledClusters};
 use super::snapshot::{FilingSnapshot, empty_snapshot_detail};
-use super::{OUTCOME_CURRENT_FAILURES, OUTCOME_DEFERRED, OUTCOME_NO_CURRENT_FAILURE};
+use super::{
+    FilingDeferral, FilingOutcome, OUTCOME_CURRENT_FAILURES, OUTCOME_DEFERRED,
+    OUTCOME_NO_CURRENT_FAILURE,
+};
 use crate::unit::sweep_filing::ci_failure::branch_observation::BranchRetention;
 use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::dependency_fold;
@@ -24,7 +27,7 @@ use crate::unit::sweep_filing::ci_failure::fields::{text, value_string};
 pub(super) fn empty_clusters_outcome(
     snapshot: FilingSnapshot,
     retention: BranchRetention,
-) -> Result<Value, OrbitError> {
+) -> Result<FilingOutcome, OrbitError> {
     let FilingSnapshot {
         capability,
         audit,
@@ -112,32 +115,42 @@ pub(super) fn empty_clusters_outcome(
     let mut final_audit = pending_audit(audit, &pending_supersession);
     final_audit["folded_count"] = json!(folded.len());
     final_audit["folded"] = json!(folded);
-    Ok(json!({
-        "outcome": outcome,
-        "capability": capability,
-        "clusters": 0,
-        "filed_count": 0,
-        "filed": [],
-        "pilot_candidate_count": 0,
-        "pilot_candidates": [],
-        "skipped_existing": [],
-        "withheld": [],
-        "folded_count": folded.len(),
-        "folded": folded,
-        "skipped_over_cap": [],
-        "deferred_count": deferred.len(),
-        "deferred": deferred,
-        "evidence_incomplete": evidence_incomplete,
-        "inconclusive": inconclusive,
-        "infrastructure": infrastructure,
-        "already_repaired": already_repaired,
-        "pending_supersession": pending_supersession,
-        "attributed": retention.attributed,
-        "deferred_attribution": retention.deferred_attribution,
-        "excluded_branch_failures": excluded_branch_failures,
-        "audit": final_audit,
-        "detail": detail,
-    }))
+    let deferral = (!deferred.is_empty()).then(|| FilingDeferral::RunEvidenceIncomplete {
+        deferred_count: deferred.len(),
+        run_ids: deferred
+            .iter()
+            .map(|entry| entry.row.run.run_id.clone())
+            .collect(),
+    });
+    Ok(FilingOutcome {
+        report: json!({
+            "outcome": outcome,
+            "capability": capability,
+            "clusters": 0,
+            "filed_count": 0,
+            "filed": [],
+            "pilot_candidate_count": 0,
+            "pilot_candidates": [],
+            "skipped_existing": [],
+            "withheld": [],
+            "folded_count": folded.len(),
+            "folded": folded,
+            "skipped_over_cap": [],
+            "deferred_count": deferred.len(),
+            "deferred": deferred,
+            "evidence_incomplete": evidence_incomplete,
+            "inconclusive": inconclusive,
+            "infrastructure": infrastructure,
+            "already_repaired": already_repaired,
+            "pending_supersession": pending_supersession,
+            "attributed": retention.attributed,
+            "deferred_attribution": retention.deferred_attribution,
+            "excluded_branch_failures": excluded_branch_failures,
+            "audit": final_audit,
+            "detail": detail,
+        }),
+        deferral,
+    })
 }
 
 pub(super) fn current_failures_outcome(
@@ -148,7 +161,7 @@ pub(super) fn current_failures_outcome(
     attributed: Vec<Value>,
     deferred_attribution: Vec<Value>,
     repair_assessments: Vec<Value>,
-) -> Result<Value, OrbitError> {
+) -> Result<FilingOutcome, OrbitError> {
     let FilingSnapshot {
         capability,
         max_tasks,
@@ -262,33 +275,36 @@ pub(super) fn current_failures_outcome(
     final_audit["deferred_attribution"] = json!(deferred_attribution);
     final_audit["folded_count"] = json!(folded.len());
     final_audit["folded"] = json!(folded);
-    Ok(json!({
-        "outcome": OUTCOME_CURRENT_FAILURES,
-        "capability": capability,
-        "clusters": clusters.len(),
-        "filed_count": filed.len(),
-        "filed": filed,
-        "pilot_candidate_count": pilot_candidates.len(),
-        "pilot_candidates": pilot_candidates,
-        "skipped_existing": skipped_existing,
-        "withheld": withheld,
-        "folded_count": folded.len(),
-        "folded": folded,
-        "repair_assessments": repair_assessments,
-        "attributed": attributed,
-        "deferred_attribution": deferred_attribution,
-        "excluded_branch_failures": excluded_branch_failures,
-        "skipped_over_cap": skipped_over_cap,
-        "deferred_count": deferred.len(),
-        "deferred": deferred,
-        "evidence_incomplete": evidence_incomplete,
-        "inconclusive": inconclusive,
-        "infrastructure": infrastructure,
-        "already_repaired": already_repaired,
-        "pending_supersession": pending_supersession,
-        "max_tasks": max_tasks,
-        "audit": final_audit,
-    }))
+    Ok(FilingOutcome {
+        report: json!({
+            "outcome": OUTCOME_CURRENT_FAILURES,
+            "capability": capability,
+            "clusters": clusters.len(),
+            "filed_count": filed.len(),
+            "filed": filed,
+            "pilot_candidate_count": pilot_candidates.len(),
+            "pilot_candidates": pilot_candidates,
+            "skipped_existing": skipped_existing,
+            "withheld": withheld,
+            "folded_count": folded.len(),
+            "folded": folded,
+            "repair_assessments": repair_assessments,
+            "attributed": attributed,
+            "deferred_attribution": deferred_attribution,
+            "excluded_branch_failures": excluded_branch_failures,
+            "skipped_over_cap": skipped_over_cap,
+            "deferred_count": deferred.len(),
+            "deferred": deferred,
+            "evidence_incomplete": evidence_incomplete,
+            "inconclusive": inconclusive,
+            "infrastructure": infrastructure,
+            "already_repaired": already_repaired,
+            "pending_supersession": pending_supersession,
+            "max_tasks": max_tasks,
+            "audit": final_audit,
+        }),
+        deferral: None,
+    })
 }
 
 fn incomplete_waiter_folded_entries(
