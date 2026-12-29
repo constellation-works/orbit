@@ -248,40 +248,60 @@ pub fn plugin_content_findings(
     }
     let name = &installed.name;
     let content = recorded_content(global_root, name).unwrap_or_default();
+    let mut findings: Vec<String> = inspected
+        .iter()
+        .filter(|status| status.follow_link.is_some())
+        .filter_map(|status| {
+            if let Some(problem) = &status.problem {
+                return Some(problem.clone());
+            }
+            let path = status.path.as_deref()?;
+            plugin_program_digest(path).err().map(|error| {
+                format!(
+                    "plugin '{name}' cannot read followed program '{}' at {}: {error}",
+                    status.name,
+                    path.display()
+                )
+            })
+        })
+        .collect();
     if content.files.is_none() {
-        return vec![format!(
+        findings.push(format!(
             "plugin '{name}' was granted before Orbit recorded a digest of its files, so Orbit \
              cannot tell whether they changed; it keeps running. Run `orbit plugin enable \
              {name}` to grant the files it has now; its recorded permissions stay as they are"
-        )];
+        ));
+        return findings;
     }
-    outside_programs(plugin, programs)
-        .into_iter()
-        .filter_map(|path| {
-            let recorded = content.program_digests.get(&path);
-            let shown = path.display();
-            match (plugin_program_digest(&path), recorded) {
-                (Ok(current), Some(recorded)) if current == *recorded => None,
-                (Ok(current), Some(recorded)) => Some(format!(
-                    "plugin '{name}' runs {shown}, which changed after it was granted: its \
+    findings.extend(
+        outside_programs(plugin, programs)
+            .into_iter()
+            .filter_map(|path| {
+                let recorded = content.program_digests.get(&path);
+                let shown = path.display();
+                match (plugin_program_digest(&path), recorded) {
+                    (Ok(current), Some(recorded)) if current == *recorded => None,
+                    (Ok(current), Some(recorded)) => Some(format!(
+                        "plugin '{name}' runs {shown}, which changed after it was granted: its \
                      digest was {recorded} and is now {current}; the plugin keeps running it. \
                      If you updated it, run `orbit plugin enable {name}` to record the new one"
-                )),
-                (Ok(_), None) => Some(format!(
-                    "plugin '{name}' runs {shown}, but its grant records no digest of that \
+                    )),
+                    (Ok(_), None) => Some(format!(
+                        "plugin '{name}' runs {shown}, but its grant records no digest of that \
                      program; the plugin keeps running it. Run `orbit plugin enable {name}` to \
                      record one"
-                )),
-                (Err(_), _)
-                    if is_superseded_followed_program(&path, plugin, programs, inspected) =>
-                {
-                    None
-                }
-                (Err(error), _) => Some(format!(
-                    "plugin '{name}' runs {shown}, which Orbit cannot read to compare with its \
+                    )),
+                    (Err(_), _)
+                        if is_superseded_followed_program(&path, plugin, programs, inspected) =>
+                    {
+                        None
+                    }
+                    (Err(error), _) => Some(format!(
+                        "plugin '{name}' runs {shown}, which Orbit cannot read to compare with its \
                      grant: {error}"
-                )),
-            }
-        })
-        .collect()
+                    )),
+                }
+            }),
+    );
+    findings
 }

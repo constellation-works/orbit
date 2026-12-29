@@ -261,6 +261,40 @@ fn doctor_checks_what_a_followed_link_leads_to() {
         .home
         .join(".orbit/state/plugins/other/tool");
     write_executable(&not_permitted, "#!/bin/sh\nprintf other\n");
+    let original = std::fs::read(&followed.first).expect("original program");
+    let host_link = followed
+        .fixture
+        .home
+        .join(".orbit/plugins/.programs/linkfollow/followprog");
+    let original_host_link = std::fs::read_link(&host_link).ok();
+    for (target, cause) in [
+        (not_executable.as_path(), "executable"),
+        (not_permitted.as_path(), "unreadable"),
+        (versions, "regular file"),
+        (versions.join("missing").as_path(), "No such file"),
+    ] {
+        followed.relink(target);
+        let row = followed.plugin_files_row();
+        assert_eq!(row["status"], "warning", "{}: {row}", target.display());
+        let message = row["message"].as_str().expect("message");
+        assert!(
+            message.contains("linkfollow") && message.contains(cause),
+            "{message}"
+        );
+        assert_eq!(followed.witness(), recorded);
+        assert_eq!(
+            std::fs::read(&followed.first).expect("original program"),
+            original
+        );
+        assert_eq!(
+            std::fs::read_link(&followed.link).expect("follow link"),
+            target
+        );
+        assert_eq!(std::fs::read_link(&host_link).ok(), original_host_link);
+    }
+    followed.relink(&followed.second);
+    assert_eq!(followed.plugin_files_row()["status"], "ok");
+    assert_eq!(followed.witness(), recorded);
     std::fs::remove_file(&followed.first).expect("remove old executable");
 
     for target in [
