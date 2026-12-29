@@ -345,7 +345,7 @@ pub(super) fn read_base_branch_checks(
     };
     Ok(Some(super::BaseBranchChecks {
         tip_sha,
-        green: checks_green(checks, &required),
+        green: commit_state(checks, &required) == Some(CheckState::Passed),
     }))
 }
 
