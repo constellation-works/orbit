@@ -120,14 +120,21 @@ order; the question wording and `topic` are ignored. The bindings record, at the
 raise, each named task's revision and status and each written setting's value.
 With `task_id`, the match is limited to that holder.
 
+Without `task_id`, Orbit returns a current exact match before scanning for
+stale requests. Any stale request with the same filer and ordered act digests
+stays open when that match is reused.
+
 When the filer and act digests match an open request but its bindings have moved:
 
 - With `task_id` naming its holder, the new request replaces it on that holder,
-  provided every open agent-raised request there is such a stale one.
+  only when every open agent-raised request there is a stale act request from
+  the same filer with the same ordered act digests.
 - Without `task_id`, Orbit supersedes the stale requests on holders it filed
   itself, archives each of those holders whose requests have all been superseded
-  or have expired, and files a new holder. A stale request on any other task
-  stays open.
+  or have expired, and then checks admission for a new holder. Caps and the
+  requirement for a configured human crew can refuse that holder after the
+  stale requests have been superseded. A stale request on any other task stays
+  open.
 
 Otherwise, a supplied `task_id` that already holds a different open
 `agent_request` or `act_request` refuses the raise until it is answered. An open
