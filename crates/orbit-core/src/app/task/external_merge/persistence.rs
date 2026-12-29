@@ -16,7 +16,7 @@ use super::candidate::{
 use super::handoff::{
     check_handoff_fences, external_handoff_settlement_context, stopped_handoff_evidence,
 };
-use super::interrupted::standing_hold;
+use super::interrupted::write_hold;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, HeadObservedEvidence};
 use super::refusal::{
     MERGE_SETTLEMENT_REFUSED_EVENT, MergeSettlementRefusal, MergeSettlementRefusalCode,
@@ -585,7 +585,7 @@ fn write_external_merge_settlement_checked(
             }
         }
         let history = task::get_task_history(rt.stored(), id)?;
-        let held = standing_hold(&task, &history)
+        let held = write_hold(&task, &history)
             .map(|why| (MergeSettlementRefusalCode::SettlementRefused, why))
             .or_else(|| {
                 let why = rule_hold.clone()?;

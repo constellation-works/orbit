@@ -169,7 +169,9 @@ this design the rules are decided on the diff of the pull request that closes th
 **A merge by hand releases no hold.** A merge made outside Orbit is not an approval. The task
 stays open after it while an operator decision is open, while a completion hold is recorded, or
 while a `completion.hold` rule matches the merged diff, whether a run delivered the pull request,
-a claim since released or recovered did, or nothing Orbit ran did. The write that closes the task
+a claim since released or recovered did, or nothing Orbit ran did. A blocked task's triage
+question is the one decision that does not count: it asks how to get the task going again, which
+the merge answers. The write that closes the task
 asks all three, so no route without a handoff passes them by. A follower's stopped or revoked
 handoff is held the same way on its accepted diff, whether or not its report owes anything. The
 operator's standing approval of the handoff releases the recorded hold and the rules, except that

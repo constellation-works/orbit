@@ -124,7 +124,7 @@ A task settles only when all of these hold:
 
 ### Holds
 
-Merging a pull request by hand is not an approval, however it was delivered. The task stays open while an operator decision is open, a completion hold is recorded or a `completion.hold` rule matches the merged diff. The sweep and `settle-merged` refuse alike.
+Merging a pull request by hand is not an approval, however it was delivered. The task stays open while an operator decision is open, a completion hold is recorded or a `completion.hold` rule matches the merged diff. The sweep and `settle-merged` refuse alike. A blocked task's triage question is not such a decision: the merged delivery answers it.
 
 - For a recorded hold, review the merged change, then run `orbit task update <task-id> --approve`.
 - For a rule, approve the task the same way, or [link the merged head](#a-pull-request-you-opened-by-hand), which approves that head.

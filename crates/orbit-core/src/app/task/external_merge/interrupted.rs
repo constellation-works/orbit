@@ -5,7 +5,8 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::try_with_exclusive_file_lock;
 use orbit_types::task::{
-    DecisionRequestState, Task, TaskHistoryEntry, decision_requests_from_history,
+    DecisionGate, DecisionRequest, DecisionRequestState, Task, TaskHistoryEntry, TaskStatus,
+    decision_requests_from_history,
 };
 use orbit_types::workflow::{JobRun, JobRunState, current_completion_hold};
 
@@ -82,9 +83,29 @@ pub(super) fn standing_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option
 
 /// The refusal an unanswered operator decision on `task` gives.
 pub(super) fn open_decision(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
+    open_decision_where(task, history, |_| true)
+}
+
+/// [`standing_hold`] as the write that settles without a handoff asks it. A
+/// blocked task's triage question does not count there: it asks how to get the
+/// task going again, which its merged delivery answers.
+pub(super) fn write_hold(task: &Task, history: &[TaskHistoryEntry]) -> Option<String> {
+    if let Some(hold) = current_completion_hold(task.status, history) {
+        return Some(hold.summary());
+    }
+    open_decision_where(task, history, |request| {
+        task.status != TaskStatus::Blocked || request.gate != DecisionGate::BlockTriage
+    })
+}
+
+fn open_decision_where(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    counts: impl Fn(&DecisionRequest) -> bool,
+) -> Option<String> {
     decision_requests_from_history(task, history, None, chrono::Utc::now())
         .iter()
-        .any(|request| request.state == DecisionRequestState::Open)
+        .any(|request| request.state == DecisionRequestState::Open && counts(request))
         .then(|| "an operator decision is still open".to_string())
 }
 
