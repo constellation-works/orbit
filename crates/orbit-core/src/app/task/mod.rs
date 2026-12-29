@@ -662,6 +662,11 @@ pub use mutation_audit::with_task_write_provenance;
 pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use records::search_index_checkpoint::{
+    with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use requeue::{
     OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
