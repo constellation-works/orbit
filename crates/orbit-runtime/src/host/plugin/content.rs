@@ -257,10 +257,17 @@ pub fn plugin_content_findings(
             }
             let path = status.path.as_deref()?;
             plugin_program_digest(path).err().map(|error| {
+                let fix = if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    "make that file readable by the user running Orbit (for example `chmod a+r`)"
+                } else {
+                    "fix the read error"
+                };
                 format!(
-                    "plugin '{name}' cannot read followed program '{}' at {}: {error}",
+                    "plugin '{name}' cannot read followed program '{}' at {}: {error}; {fix}, \
+                     then run `orbit plugin enable {name} --follow {}` to record its digest",
                     status.name,
-                    path.display()
+                    path.display(),
+                    status.name,
                 )
             })
         })
