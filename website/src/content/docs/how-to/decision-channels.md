@@ -152,7 +152,9 @@ output also says:
   Orbit recommends the answer and has just checked it, with a `reason` and
   `checked_at`. `agent_opinion` is the pick of the agent that asked.
   `not_checked` means Orbit could not check it, or has not: a list never checks
-  advice to keep a task blocked, but `show` does.
+  advice to keep a task blocked, but `show` does. Answering with that advised option
+  checks again: once another answer can go through, Orbit refuses it, says why and
+  keeps the request open.
 
 
 ```bash

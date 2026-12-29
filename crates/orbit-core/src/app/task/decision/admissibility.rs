@@ -12,8 +12,8 @@
 //! has just checked reads as checked. `recommended` itself is cleared on a
 //! refusal alone: who may answer a request reads it.
 
-use orbit_common::OrbitError;
 use orbit_common::governance::task::task_id_alias_str;
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     DecisionAct, DecisionAction, DecisionAnswer, DecisionGate, DecisionRecommendation,
     DecisionRecommendationSource, DecisionRequest, DecisionRequestState, OrbitAct,
@@ -38,6 +38,9 @@ use crate::runtime::Run;
 /// failure-handoff receipt keeping its pull request.
 const MISSING_RECEIPT_PHRASE: &str =
     "the run's failure handoff recorded no receipt keeping its pull request";
+
+/// The answer that keeps a task waiting and changes nothing.
+const WAIT_ANSWER_ID: &str = "dismiss";
 
 /// Plain-language card text when a blocked run lacks a requeue receipt but can
 /// still be resumed from its checkpoints.
@@ -80,6 +83,14 @@ impl AnswerCheck {
             other => other,
         }
     }
+}
+
+/// What checking every answer but the advised wait found.
+enum OtherAnswers<'a> {
+    /// Orbit would take this one now.
+    Accepted(&'a DecisionAnswer),
+    Refused,
+    NotChecked,
 }
 
 /// Recheck every open request on `task` without side effects:
@@ -266,47 +277,115 @@ fn mark_checked(found: &mut DecisionRecommendation, reason: &str) {
 /// can go through. Each other answer that returns the task to the backlog can
 /// read the forge, so only the read of one request makes this check: a list
 /// never waits for it. The first read that fails ends the check.
+///
+/// The request and the advised answer are confirmed on the same `task` and
+/// `history` the other answers are judged against: they can be newer than the
+/// read `request` came from, and every answer of a task that has left that
+/// block is refused.
 pub(super) fn check_waiting_recommendation(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     request: &mut DecisionRequest,
 ) {
-    let waits = request.category.is_some()
-        && recommended_by_orbit(request, "dismiss")
-        && request.marks.recommendation.as_ref().is_some_and(|found| {
-            found.answer == "dismiss" && found.source == DecisionRecommendationSource::NotChecked
-        });
-    if !waits {
+    if !waiting_is_advised(request) {
         return;
     }
-    let mut checked = AnswerCheck::Accepted;
-    for other in request.answers.iter().filter(|other| other.id != "dismiss") {
+    let still_applies =
+        orbit_types::task::decision_requests_from_history(task, history, None, chrono::Utc::now())
+            .iter()
+            .any(|now| now.id == request.id && now.state == DecisionRequestState::Open)
+            && matches!(
+                check_answer(rt, task, history, request, WAIT_ANSWER_ID),
+                AnswerCheck::Accepted
+            );
+    if !still_applies {
+        request.marks.recommendation = None;
+        return;
+    }
+    match check_other_answers(rt, task, history, request) {
+        OtherAnswers::Accepted(_) => request.marks.recommendation = None,
+        OtherAnswers::Refused => {
+            if let Some(found) = request.marks.recommendation.as_mut() {
+                mark_checked(
+                    found,
+                    "No other answer can go through now, and this one changes nothing.",
+                );
+            }
+        }
+        OtherAnswers::NotChecked => {
+            if let Some(found) = request.marks.recommendation.as_mut() {
+                found.reason = "Orbit could not check this now.".to_string();
+            }
+        }
+    }
+}
+
+/// Refuse a press of Orbit's advice to wait once another answer can go
+/// through: recording it would close the request on advice that no longer
+/// holds. `request` is the local read that located the request, and
+/// `answer_id` the answer pressed. Call it with no task lock held, because the
+/// check can read the forge. A check that cannot be made refuses nothing, and
+/// a request that no longer applies is left to the locked admission.
+pub(super) fn ensure_waiting_advice_holds(
+    rt: &Run,
+    request: &DecisionRequest,
+    answer_id: &str,
+) -> Result<(), OrbitError> {
+    if answer_id != WAIT_ANSWER_ID
+        || request.gate != DecisionGate::BlockTriage
+        || request.state != DecisionRequestState::Open
+        || !waiting_is_advised(request)
+    {
+        return Ok(());
+    }
+    let task = task::observe_task(rt.stored(), &request.task_id)?;
+    if task.status != TaskStatus::Blocked {
+        return Ok(());
+    }
+    let history = task::get_task_history(rt.stored(), &request.task_id)?;
+    let OtherAnswers::Accepted(other) = check_other_answers(rt, &task, &history, request) else {
+        return Ok(());
+    };
+    Err(OrbitError::decision_refused(
+        DecisionRefusalCode::AnswerNotApplicable,
+        format!(
+            "keeping task {} blocked is no longer recommended, because `{}` (answer `{}`) can \
+             go through now; nothing was applied and the request stays open. Refresh the \
+             decision and choose that answer, or leave the request open to keep the task blocked",
+            task.id, other.label, other.id
+        ),
+    ))
+}
+
+/// Whether `request` carries Orbit's own advice to wait, not yet checked.
+fn waiting_is_advised(request: &DecisionRequest) -> bool {
+    request.category.is_some()
+        && recommended_by_orbit(request, WAIT_ANSWER_ID)
+        && request.marks.recommendation.as_ref().is_some_and(|found| {
+            found.answer == WAIT_ANSWER_ID
+                && found.source == DecisionRecommendationSource::NotChecked
+        })
+}
+
+fn check_other_answers<'a>(
+    rt: &Run,
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    request: &'a DecisionRequest,
+) -> OtherAnswers<'a> {
+    for other in request
+        .answers
+        .iter()
+        .filter(|other| other.id != WAIT_ANSWER_ID)
+    {
         match check_answer(rt, task, history, request, &other.id) {
             AnswerCheck::Refused | AnswerCheck::RefusedByChecksOrConflict => {}
-            AnswerCheck::Accepted => {
-                checked = AnswerCheck::Refused;
-                break;
-            }
-            AnswerCheck::NotChecked => {
-                checked = AnswerCheck::NotChecked;
-                break;
-            }
+            AnswerCheck::Accepted => return OtherAnswers::Accepted(other),
+            AnswerCheck::NotChecked => return OtherAnswers::NotChecked,
         }
     }
-    match (checked, request.marks.recommendation.as_mut()) {
-        (AnswerCheck::Refused | AnswerCheck::RefusedByChecksOrConflict, _) => {
-            request.marks.recommendation = None;
-        }
-        (AnswerCheck::Accepted, Some(found)) => mark_checked(
-            found,
-            "No other answer can go through now, and this one changes nothing.",
-        ),
-        (AnswerCheck::NotChecked, Some(found)) => {
-            found.reason = "Orbit could not check this now.".to_string();
-        }
-        (_, None) => {}
-    }
+    OtherAnswers::Refused
 }
 
 /// Optional `resume_check` projection for `GET /api/decisions/{id}` /
