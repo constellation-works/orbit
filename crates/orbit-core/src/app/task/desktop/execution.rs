@@ -252,7 +252,7 @@ pub(super) fn handoff_pull_request(
 }
 
 /// `https://github.com/<owner>/<repo>/pull/<n>` → `n`.
-pub(super) fn pull_number(url: &str) -> Option<u64> {
+pub(crate) fn pull_number(url: &str) -> Option<u64> {
     let (_, number) = url.trim_end_matches('/').rsplit_once("/pull/")?;
     number.parse().ok()
 }

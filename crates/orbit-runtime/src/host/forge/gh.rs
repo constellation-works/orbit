@@ -424,6 +424,38 @@ impl TaskPrForge for GhTaskPrForge {
         .map(|_| ())
     }
 
+    fn add_pull_request_label(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        label: &str,
+    ) -> Result<(), OrbitError> {
+        task_forge_gh_request(
+            &self.env,
+            orbit_tools::github_cli::add_pull_request_label_request(number, label),
+            repo_root,
+            "PR label add",
+        )
+        .map(|_| ())
+    }
+
+    fn remove_pull_request_label(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        label: &str,
+    ) -> Result<(), OrbitError> {
+        match task_forge_gh_request(
+            &self.env,
+            orbit_tools::github_cli::remove_pull_request_label_request(number, label)?,
+            repo_root,
+            "PR label remove",
+        ) {
+            Err(error) if error.to_string().contains("(HTTP 404)") => Ok(()),
+            answer => answer.map(|_| ()),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn with_env(&self, env: &orbit_common::Env) -> Option<Arc<dyn TaskPrForge>> {
         Some(Arc::new(Self {

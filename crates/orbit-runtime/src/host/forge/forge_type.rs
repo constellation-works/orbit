@@ -496,6 +496,32 @@ pub trait TaskPrForge: Send + Sync {
         comment: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Put `label` on pull request `number`, keeping its other labels. A
+    /// repeat changes nothing. The default refuses before a request.
+    fn add_pull_request_label(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        _label: &str,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::Execution(format!(
+            "this forge cannot label pull request #{number}"
+        )))
+    }
+
+    /// Take `label` off pull request `number`, open or not. A label that is
+    /// not there is success. The default refuses before a request.
+    fn remove_pull_request_label(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+        _label: &str,
+    ) -> Result<(), OrbitError> {
+        Err(OrbitError::Execution(format!(
+            "this forge cannot label pull request #{number}"
+        )))
+    }
+
     /// This forge over another environment snapshot, when it reads one. A
     /// fixture that injects its own environment rebinds the real `gh` forge,
     /// because `gh` gets only the snapshot's variables; substitutes answer

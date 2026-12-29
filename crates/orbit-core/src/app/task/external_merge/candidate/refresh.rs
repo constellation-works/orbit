@@ -822,7 +822,7 @@ pub(in crate::app::task::external_merge) fn revoked_handoff_with_claims(
 
 /// Whether the handoff's standing completion authority is an operator's own
 /// approval. Absent, revoked or unreadable authority is not.
-fn operator_approved(rt: &Stored, accepted: &AcceptedHandoff) -> bool {
+pub(crate) fn operator_approved(rt: &Stored, accepted: &AcceptedHandoff) -> bool {
     rt.stores()
         .task_coordination()
         .current_landing_authorization(accepted)

@@ -295,7 +295,7 @@ fn with_waiter<T>(
 
 /// Once an operator submitted a merge, no automatic landing may submit
 /// another one. External settlement can still verify the observed merge.
-pub(super) fn manual_merge_pending(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
+pub(crate) fn manual_merge_pending(rt: &Run, task: &Task) -> Result<bool, OrbitError> {
     let Some(number) = task.github_pr_number() else {
         return Ok(false);
     };
