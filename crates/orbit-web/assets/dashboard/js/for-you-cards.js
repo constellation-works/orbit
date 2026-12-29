@@ -8,6 +8,7 @@
 
 import { captureWorkspaceVisit, el, formatClock, isHttpUrl, refusalText } from './common.js';
 import {
+  bindItemNavLink,
   buildAttentionDetailParts,
   buildNextPressButton,
   canDismissCardWithoutOpenRequest,
@@ -237,13 +238,21 @@ function signInCard(item, hooks) {
   };
 }
 
-/// Residents that cannot wake: the page where a person sees to them.
-function residentCard(item, action) {
+/// Residents that cannot wake: the page where a person sees to them. Where its
+/// next step can be made here, the card offers that press; otherwise it leads
+/// to the residents.
+function residentCard(item, action, hooks) {
+  const why = [["The routine that wakes the residents is off. What agents would settle stays open until it is on again."]];
+  if (action.press) {
+    const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
+    return { why, choices: [{ id: "lead", node, does: item.next?.summary || "" }] };
+  }
+  const node = action.node || bindItemNavLink(el("a", { class: "delivery-button", text: "Open residents" }), "#tasks/residents", item);
   return {
-    why: [["The routine that wakes the residents is off. What agents would settle stays open until it is on again."]],
+    why,
     choices: [{
       id: "lead",
-      node: action.node,
+      node,
       does: "Leads to the page of the residents.",
       undo: { state: "yes", sentence: "Changes nothing." },
     }],
@@ -257,7 +266,7 @@ function contentOf(item, action, hooks) {
   if (waiting === "approval" && item.refs.claim_id) return approvalCard(item, hooks.redrawDetail);
   if (waitsMerged(item)) return mergedCard(item);
   if (item.kind === "host_unhealthy" && item.detail?.sign_in_needed === true) return signInCard(item, hooks);
-  if (nobodyOnDuty(item)) return residentCard(item, action);
+  if (nobodyOnDuty(item)) return residentCard(item, action, hooks);
   return plainCard(item, action, hooks);
 }
 
