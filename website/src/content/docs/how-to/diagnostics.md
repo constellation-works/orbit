@@ -220,11 +220,22 @@ orbit agent ci-failures --window all --class unknown --json
 ```
 
 The default window is `30d`. `--window` accepts `all` or a duration using
-`m`, `h`, `d` or `w`; `--until` accepts an RFC 3339 instant or a duration ago
-and defaults to now. A duration window selects from `until - window` up to,
-but not including, `until`; with `--window all`, all records before `until`
-are included. `--task` selects one task ID. `--class` selects the current
-class: `code`, `flaky`,
+`m`, `h`, `d` or `w`; `--until` accepts an RFC 3339 instant or a duration ago.
+
+With a duration window, the report selects failures recorded from
+`until - window` up to, but not including, `until`. An explicit `--until`
+is that exclusive upper cutoff: a failure recorded at or after it is not
+selected. With `--window all` and an explicit `--until`, all records before
+the cutoff are included.
+
+When `--until` is omitted, there is no upper cutoff. The JSON report shows
+`"until": null`, and the report can include a failure recorded after the
+command started. The current time is used only to work out a duration
+window's start (`now - window`) when `--until` is omitted. To request a
+fixed cutoff, pass a nonfuture RFC 3339 instant, for example
+`--until 2026-12-01T00:00:00Z`.
+`--task` selects one task ID. `--class` selects the current class: `code`,
+`flaky`,
 `infrastructure` or `unknown`. These filters combine. The per-class counts
 still cover every class in the selected window and task, even when `--class`
 filters the listed records.
@@ -237,8 +248,10 @@ and its audit trail:
 
 - `head_sha`, `check`, `producing_run_id` and `signature` identify the
   candidate, check, Orbit run that produced the candidate and failure
-  signature. A check is named as `workflow / job`, or by its check name when
-  it is outside a workflow.
+  signature. `producing_run_id` can be null: a record may name no producing
+  run. `pr_number` is present only when a pull request was recorded. A check
+  is named as `workflow / job`, or by its check name when it is outside a
+  workflow.
 - `evidence` explains why the initial class was assigned. `class` is the
   current class, `recorded_class` is the initial class, and `landing_class`
   is the landing classification it came from.
@@ -252,12 +265,15 @@ Interpret the classes as follows:
 |---|---|
 | `code` | The failure cites a file changed by the candidate head, or that same head failed the same check again on a rerun. |
 | `flaky` | The same head later passed the same check without a new commit. |
-| `infrastructure` | A declared infrastructure signature, the runner or network failed the check, or the base failed the same check. |
+| `infrastructure` | The landing classification was `inherited` or `transient`: the base fails the same check, a declared infrastructure signature or the runner or network failed the check, the provider stopped the job (`cancelled` or `timed_out`, classified from the conclusion without reading a log), or a configured dependency-handoff step failed. The record's `landing_class` and `evidence` name which cause applied. |
 | `unknown` | The available evidence did not establish one of the other causes. |
 
-The report is not the check log. Use the task, exact head, check and
-`producing_run_id` to locate the corresponding delivery and check results,
-then compare them with the JSON `evidence` and `changes`. An `unknown` class
+The report is not the check log. Use the task, full head, check and, when
+present, `pr_number` and `producing_run_id` to locate the corresponding
+delivery and check results, then compare them with the JSON `evidence` and
+`changes`. When `producing_run_id` is null, correlate the record by the
+task, full head and check together, with `pr_number` where present; no
+producing run is named to start from. An `unknown` class
 means the cause is unresolved; it does not by itself show that the candidate
 is at fault.
 
