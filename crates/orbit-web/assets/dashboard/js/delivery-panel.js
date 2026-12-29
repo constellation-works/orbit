@@ -3,8 +3,8 @@
 // above the state.
 
 import { captureWorkspaceVisit, el } from './common.js';
-import { approveHandoff, consoleGeneration, invalidateDistributedConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
-import { buildDeliverySection } from './delivery-section.js';
+import { approveHandoff, consoleGeneration, invalidateDistributedConsole, lastKnownConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
+import { buildDeliverySection, buildDeliveryWarning } from './delivery-section.js';
 import { sentence } from './delivery-state.js';
 
 const FEEDBACK_TTL_MS = 20000;
@@ -51,6 +51,7 @@ function feedbackNode({ text, kind, remedy }) {
 export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole, onConsoleError, hold, pullRequest } = {}) {
   const container = el("div", { class: "delivery-panel" });
   const visit = captureWorkspaceVisit();
+  let lastConsole = lastKnownConsole(taskId);
   const announce = (shown) => {
     container.hidden = !shown;
     onContent?.(shown);
@@ -82,7 +83,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   // a keyboard or screen-reader user lands where the result is.
   const focusOutcome = () => {
     if (!isShown()) return;
-    const target = [".delivery-feedback", ".delivery-button", ".delivery-now"]
+    const target = [".delivery-feedback", "button.delivery-button", ".delivery-button", ".delivery-now"]
       .map((selector) => container.querySelector(selector)).find(Boolean);
     if (target && !target.matches("a, button")) target.tabIndex = -1;
     target?.focus();
@@ -114,6 +115,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
   const render = (payload) => {
     if (!isShown()) return;
     const console = taskConsole(payload, taskId);
+    lastConsole = console;
     container.replaceChildren();
     onConsole?.(console);
     if (!console.claims.length) {
@@ -135,18 +137,35 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
 
   // A failed read is one line with a way to try again. After an action it also
   // carries the outcome, so an error never hides that the action went through.
+  // When the last read left a warning, keep those facts visible and offer read
+  // recovery instead of unavailable claim actions.
   const failed = (error) => {
     if (!isShown()) return;
     const outcome = recentOutcome();
-    const detail = sentence(`Delivery state could not be read: ${error?.message || error}`);
-    const retry = el("button", { class: "delivery-button", type: "button", text: "Retry" });
-    retry.addEventListener("click", () => {
-      retry.disabled = true;
+    const readError = error || "unknown error";
+    const retryRead = (button) => {
+      if (button) button.disabled = true;
       refresh(outcome).then(focusOutcome);
-    });
-    const note = feedbackNode({ text: [outcome?.text, detail].filter(Boolean).join(" "), kind: "error" });
-    container.replaceChildren(note, retry);
-    if (outcome) carryFocus(note);
+    };
+    const warning = lastConsole?.claims?.length
+      ? buildDeliveryWarning(lastConsole.claims, {
+        ...lastConsole, hold, pullRequest, readError,
+        onAction: (_action, button) => retryRead(button),
+      })
+      : null;
+    if (warning) {
+      const outcomeNote = outcome ? feedbackNode(outcome) : null;
+      container.replaceChildren(...(outcomeNote ? [outcomeNote] : []), warning);
+      if (outcomeNote) carryFocus(outcomeNote);
+    } else {
+      const detail = sentence(`Delivery state could not be read: ${readError?.message || readError}`);
+      const retry = el("button", { class: "delivery-button", type: "button", text: "Retry" });
+      retry.dataset.action = "read-retry";
+      retry.addEventListener("click", () => retryRead(retry));
+      const note = feedbackNode({ text: [outcome?.text, detail].filter(Boolean).join(" "), kind: "error" });
+      container.replaceChildren(note, retry);
+      if (outcome) carryFocus(note);
+    }
     onConsoleError?.(error);
     announce(true);
   };
