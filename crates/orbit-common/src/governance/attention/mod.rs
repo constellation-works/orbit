@@ -4,6 +4,7 @@
 
 pub mod cursor;
 pub mod filter;
+pub mod host;
 pub mod page;
 mod refusals;
 mod registry;
