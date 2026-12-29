@@ -8,8 +8,11 @@ uses), compare quoted multi-word labels in changed files under
 `crates/orbit-web/assets/dashboard/**`, drop any label the changed files or
 the dashboard still render, and
 fail when the label is still present in current-state docs, the website or
-shipped skills. Removed, added and remaining labels are read by one rule
-(`labels_in`), so a label that survives only in a comment, a class list or a
+shipped skills. A label counts only as a complete phrase at a word
+boundary, so a longer word that merely contains it is not a mention while
+punctuation next to a standalone label is. Removed, added and remaining
+labels are read by one rule (`labels_in`), so a label that survives only in
+a comment, a class list or a
 property name is still a removal. JavaScript strings come from the parser Node
 ships (`dashboard-js-strings.cjs`), never from a scan of the source text, so a
 source the parser refuses fails the guard. A label used as the prefix
@@ -276,8 +279,19 @@ def doc_paths():
     return paths
 
 
+def label_pattern(label):
+    """A whole-label match at word boundaries on both sides.
+
+    Neither neighbour may be a word character, so a longer word that
+    merely contains the label does not count; whitespace, punctuation
+    and the line edges are boundaries.
+    """
+    return re.compile(r"(?<!\w)" + re.escape(label) + r"(?!\w)")
+
+
 def doc_hits(labels):
     hits = {label: [] for label in labels}
+    patterns = {label: label_pattern(label) for label in labels}
     for path in doc_paths():
         relative = path.relative_to(ROOT).as_posix()
         lines = path.read_text(errors="replace").splitlines()
@@ -300,8 +314,8 @@ def doc_hits(labels):
                 fenced_code = False
             inline_spans = [(match.start(), match.end())
                             for match in MARKDOWN_CODE_SPAN.finditer(line)]
-            for label in labels:
-                for occurrence in re.finditer(re.escape(label), line):
+            for label, pattern in patterns.items():
+                for occurrence in pattern.finditer(line):
                     code_suffix = None
                     if fenced_code:
                         code_suffix = line[occurrence.end():]
