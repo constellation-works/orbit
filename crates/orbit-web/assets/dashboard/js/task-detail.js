@@ -261,6 +261,11 @@ export function buildTaskDetail(task, context, drain = null) {
       holdRow.note.textContent = `Hold recorded on run ${runId}. Delivery state could not be read; see Delivery to retry.`;
       return;
     }
+    if (!console?.ownerRead) {
+      holdRow.node.hidden = false;
+      holdRow.note.textContent = `Hold recorded on run ${runId}. Check delivery state in the owner workspace.`;
+      return;
+    }
     const claims = console?.claims || [];
     holdRow.node.hidden = deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
     const claim = currentClaim(claims);
