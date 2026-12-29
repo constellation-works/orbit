@@ -184,7 +184,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     let mut reads = ReadHold::new(input);
     if let Some(binding) = &publication {
-        verify_publication(host, context, binding, head, base, &mut reads)
+        verify_publication(host, input, context, binding, head, base, &mut reads)
             .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     }
 
@@ -324,7 +324,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
                     .map_err(|e| Box::new((FailedHandoffPhase::PrView, e)))?,
             }
             // The pull request may have changed during the wait.
-            verify_publication(host, context, binding, head, base, &mut reads)
+            verify_publication(host, input, context, binding, head, base, &mut reads)
                 .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
         };
         draft_recovery::recover_section_gap_draft(

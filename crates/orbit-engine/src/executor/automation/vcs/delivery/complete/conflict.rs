@@ -101,6 +101,7 @@ where
     let synced =
         rebase_conflicting_pr_branch(host, input, workspace_path, pr_number, pull_request)?;
     let push_input = json!({
+        "run_id": input.get("run_id").cloned().unwrap_or(Value::Null),
         "job_run_id": input.get("job_run_id").cloned().unwrap_or(Value::Null),
         "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or(Value::Null),
         "workspace_path": workspace_path,

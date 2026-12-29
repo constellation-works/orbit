@@ -14,7 +14,7 @@ use crate::app::run::get_job_run_backend;
 use crate::app::run::read_run_state;
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
 use crate::app::run::resume::source_repair::adoption::admitted_repair_crew;
-use crate::app::run::resume::source_repair::adoption::admitted_task_matches;
+use crate::app::run::resume::source_repair::adoption::admitted_task_matches_lineage;
 use crate::app::run::resume::source_repair::adoption::task_matches_preserved_publication;
 use crate::app::run::resume::source_repair::observation::authenticated_checkpoint;
 use crate::app::run::resume::source_repair::successor::PUBLICATION_KEYS;
@@ -25,6 +25,10 @@ use crate::app::task::FinalRecoveryOutcome;
 use crate::app::task::RetainedCandidate;
 use crate::runtime::Host;
 use crate::runtime::Run;
+
+/// Maximum `retry_source_run_id` hops walked from an executing resume run
+/// back to the adopting owner run bound on the task.
+const MAX_ADOPTION_LINEAGE_HOPS: usize = 64;
 
 pub(crate) fn owner_published_candidate(
     rt: &Run,
@@ -79,6 +83,76 @@ pub(crate) fn read_owner_publication_binding_with(
     };
     owner_source_identity_with(rt.stored(), &run, &task, observational)?;
     let job = source_repair_definition(rt, &run)?;
+    if !authenticated_adoption_checkpoint(&job, &state, &run, output)?
+        || (active
+            && (!matches!(run.state, JobRunState::Pending | JobRunState::Running)
+                || !matches!(task.status, TaskStatus::InProgress | TaskStatus::Review)))
+    {
+        return Err(refuse("published adoption authority changed"));
+    }
+    let (owner, lineage) = if active {
+        let (owner, lineage) =
+            resolve_active_adoption_owner(rt, &run, &state, &task, output, observational)?;
+        (Some(owner), lineage)
+    } else {
+        (None, vec![run_id.to_string()])
+    };
+    if let Some(owner) = &owner {
+        // This run's (or its retry lineage's) commit may widen the task's
+        // selectors to files the adopted candidate changed (an auto-fix repair
+        // the task did not declare); only those system widenings are set aside.
+        let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
+        let lineage_refs: Vec<&str> = lineage.iter().map(String::as_str).collect();
+        if !admitted_task_matches_lineage(
+            &task,
+            &entries,
+            &lineage_refs,
+            owner.created_at,
+            &binding.task_digest,
+            owner.created_at,
+            admitted_repair_crew(owner),
+        )? {
+            return Err(refuse("published adoption authority changed"));
+        }
+    }
+    if binding.schema_version != 1
+        || lineage.iter().any(|id| id == &binding.source_run_id)
+        || output["phase"] != "candidate_resume"
+        || !matches!(
+            output["outcome"].as_str(),
+            Some("resumed_carried" | "resumed_repaired")
+        )
+        || output["source_branch"] != binding.branch
+        || output["source_sha"] != binding.candidate_head()
+        || output["base_sha"] != state.pipeline["worktree"]["base_sha"]
+        || output["prior_pull_request_head"] != binding.branch
+        || output["reused_branch"] != binding.branch
+        || output["reused_head_sha"] != binding.head_sha
+        || output["prior_pull_request"] != binding.pull_request
+        || output["source_run_id"] != binding.source_run_id
+    {
+        return Err(refuse("published adoption authority changed"));
+    }
+    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
+        .ok_or_else(|| refuse("source disappeared"))?;
+    let source_state = read_run_state(rt.stored(), &binding.source_run_id)?
+        .ok_or_else(|| refuse("source checkpoints disappeared"))?;
+    let definition = source_repair_definition(rt, &source)?;
+    if binding.workspace_id != rt.base().workspace_id()?
+        || rt.stored().automation_machine_identity() != Some(binding.machine_id.as_str())
+        || run_evidence_digest(&source, &source_state, &definition)? != binding.source_digest
+    {
+        return Err(refuse("immutable published source changed"));
+    }
+    Ok(Some(binding))
+}
+
+fn authenticated_adoption_checkpoint(
+    job: &JobV2,
+    state: &PipelineState,
+    run: &JobRun,
+    output: &Value,
+) -> Result<bool, OrbitError> {
     let index = job
         .steps
         .iter()
@@ -89,59 +163,74 @@ pub(crate) fn read_owner_publication_binding_with(
         JobV2StepBody::Target(t) if t.activity_name.as_deref() == Some("candidate_resume")
             && t.spec.deterministic_action() == Some("candidate_resume")
     );
-    if !authenticated
-            || state.run_id != run_id
-            || state.job_id != run.job_id
-            || state.step_states.get(&(index as u32)) != Some(&JobRunState::Success)
-            || state.step_output(index as u32) != Some(output)
-            || (active
-                && (!matches!(run.state, JobRunState::Pending | JobRunState::Running)
-                    || task.job_run_id.as_deref() != Some(run_id)
-                    || !matches!(task.status, TaskStatus::InProgress | TaskStatus::Review)))
-            || binding.schema_version != 1
-            || binding.source_run_id == run_id
-            // This run's commit may widen the task's selectors to files the
-            // adopted candidate changed (an auto-fix repair the task did not
-            // declare); only those system widenings are set aside.
-            || (active && {
-                let entries = task::given_or_read_history(rt.stored(), &task.id, history)?;
-                !admitted_task_matches(
-                    &task,
-                    &entries,
-                    run_id,
-                    run.created_at,
-                    &binding.task_digest,
-                    run.created_at,
-                    admitted_repair_crew(&run),
-                )?
-            })
-            || output["phase"] != "candidate_resume"
-            || !matches!(
-                output["outcome"].as_str(),
-                Some("resumed_carried" | "resumed_repaired")
-            )
-            || output["source_branch"] != binding.branch
-            || output["source_sha"] != binding.candidate_head()
-            || output["base_sha"] != state.pipeline["worktree"]["base_sha"]
-            || output["prior_pull_request_head"] != binding.branch
-            || output["reused_branch"] != binding.branch
-            || output["reused_head_sha"] != binding.head_sha
-            || output["prior_pull_request"] != binding.pull_request
-            || output["source_run_id"] != binding.source_run_id
+    Ok(authenticated
+        && state.run_id == run.run_id
+        && state.job_id == run.job_id
+        && state.step_states.get(&(index as u32)) == Some(&JobRunState::Success)
+        && state.step_output(index as u32) == Some(output)
+        && state.pipeline.get("resume_candidate") == Some(output))
+}
+
+/// Resolve the adopting owner run and its bounded same-job retry chain
+/// `[run, ..., owner]` when `run` is either the task's bound run itself or a
+/// retry descendant of that bound run.
+fn resolve_active_adoption_owner(
+    rt: &Host,
+    run: &JobRun,
+    state: &PipelineState,
+    task: &Task,
+    output: &Value,
+    observational: bool,
+) -> Result<(JobRun, Vec<String>), OrbitError> {
+    let owner_id = task
+        .job_run_id
+        .as_deref()
+        .ok_or_else(|| refuse("published adoption authority changed"))?;
+    if owner_id == run.run_id {
+        return Ok((run.clone(), vec![run.run_id.clone()]));
+    }
+    let mut chain = vec![run.run_id.clone()];
+    let mut seen = BTreeSet::from([run.run_id.clone()]);
+    let mut current = run.clone();
+    let owner = loop {
+        if chain.len() > MAX_ADOPTION_LINEAGE_HOPS {
+            return Err(refuse("published adoption authority changed"));
+        }
+        let parent_id = current
+            .retry_source_run_id
+            .as_deref()
+            .ok_or_else(|| refuse("published adoption authority changed"))?;
+        if !seen.insert(parent_id.to_string()) {
+            return Err(refuse("published adoption authority changed"));
+        }
+        let parent = get_job_run_backend(rt.stored(), parent_id)?
+            .ok_or_else(|| refuse("published adoption authority changed"))?;
+        if parent.run_id != parent_id || parent.job_id != run.job_id || !parent.state.is_terminal()
+        {
+            return Err(refuse("published adoption authority changed"));
+        }
+        owner_source_identity_with(rt.stored(), &parent, task, observational)?;
+        chain.push(parent.run_id.clone());
+        if parent.run_id == owner_id {
+            break parent;
+        }
+        current = parent;
+    };
+    let owner_state = read_run_state(rt.stored(), &owner.run_id)?
+        .ok_or_else(|| refuse("published adoption authority changed"))?;
+    let owner_job = source_repair_definition(rt, &owner)?;
+    let owner_worktree =
+        authenticated_checkpoint(&owner_job, &owner_state, "worktree", "worktree_setup").ok();
+    if !authenticated_adoption_checkpoint(&owner_job, &owner_state, &owner, output)?
+        || owner_worktree != state.pipeline.get("worktree")
+        || owner_worktree
+            .and_then(|worktree| worktree.get("job_run_id"))
+            .and_then(Value::as_str)
+            != Some(owner.run_id.as_str())
     {
         return Err(refuse("published adoption authority changed"));
     }
-    let source = get_job_run_backend(rt.stored(), &binding.source_run_id)?
-        .ok_or_else(|| refuse("source disappeared"))?;
-    let source_state = read_run_state(rt.stored(), &binding.source_run_id)?
-        .ok_or_else(|| refuse("source checkpoints disappeared"))?;
-    let definition = source_repair_definition(rt, &source)?;
-    if binding.workspace_id != rt.base().workspace_id()?
-        || run_evidence_digest(&source, &source_state, &definition)? != binding.source_digest
-    {
-        return Err(refuse("immutable published source changed"));
-    }
-    Ok(Some(binding))
+    Ok((owner, chain))
 }
 
 fn resolve_owner_published_candidate(
