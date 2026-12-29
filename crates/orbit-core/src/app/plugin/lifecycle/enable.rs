@@ -114,6 +114,11 @@ fn enable_plugin_checked(
              {previous} and is now {files}; review them and run `orbit plugin enable {name}`"
         )));
     }
+    if preserve_consent && recorded.files.as_ref().is_some_and(|files| !files.granted) {
+        return Err(OrbitError::PolicyDenied(format!(
+            "plugin '{name}' has files that have not been granted; review them and run `orbit plugin enable {name}`"
+        )));
+    }
     // `requested` needs the manifest, so it is resolved before the writes
     // below rather than deferred to `set_enabled`; an invalid `--grant` then
     // fails closed with nothing yet touched, as it always has.
@@ -193,14 +198,9 @@ fn enable_plugin_checked(
     // Only CLI enable can bind page-action consent to this load. A dashboard
     // re-enable carries forward the last recorded binding verbatim.
     let page_actions = (!preserve_consent).then(|| PageActionConsent::from_plugin(&plugin));
-    // The dashboard grants the files it just compared, and otherwise carries
-    // the CLI's record: it never records a digest for the first time.
+    // The dashboard carries the CLI's record unchanged.
     let content = if preserve_consent {
-        let mut content = recorded;
-        if let Some(files) = &mut content.files {
-            files.granted = true;
-        }
-        content
+        recorded
     } else {
         PluginContentConsent::granting(files.clone(), &plugin, &programs)
     };
