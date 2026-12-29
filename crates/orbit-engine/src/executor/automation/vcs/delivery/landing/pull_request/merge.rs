@@ -245,7 +245,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
              (cause `{cause}`, execution `{}`, deadline_ms {}) is already expired; {no_write}, so \
              the candidate stays in review; the reservation keeps its original deadline, so the \
              owner waiting-gate sweep will not retry automatically while it remains expired \
-             (an already-merged exact head can still settle through readback; otherwise inspect \
+             (a merge past the reserved head can still settle through readback; otherwise inspect \
              the pull request and reservation before explicit recovery with `orbit task \
              recover-claim`)",
             self.pr_number, reservation.execution, reservation.deadline_ms

@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::{
-    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence, LandingWaitGate,
+    HandoffDelivery, LandingAttempt, LandingRetryRequest, LandingStopEvidence,
 };
 use orbit_types::workflow::latest_pr_base_update_reservation;
 
@@ -14,7 +14,9 @@ use super::retry;
 use crate::app::task::{EngineHostPort, get_task_history};
 use crate::runtime::Run;
 
-fn has_expired_base_update_reservation(
+/// Whether a persisted base-update reservation past its deadline keeps the
+/// sweep from opening another attempt, whatever gate the stop waits on.
+fn parked_by_expired_reservation(
     rt: &Run,
     context: &orbit_engine::HandoffLandingContext,
     now: DateTime<Utc>,
@@ -24,20 +26,29 @@ fn has_expired_base_update_reservation(
     };
     let history = get_task_history(rt.stored(), &context.task_id)?;
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
-    match latest_pr_base_update_reservation(&history, &context.candidate.repository, number) {
-        Ok(Some(prior)) => Ok(prior.bounds_later_attempts() && prior.deadline_ms <= now_ms),
-        Ok(None) => Ok(false),
-        Err(why) => {
-            tracing::warn!(
-                task_id = %context.task_id,
-                handoff_id = %context.handoff_id,
-                reason = %why,
-                "owner landing sweep: skipping waiting-gate retry with unreadable base-update \
-                 reservation history"
-            );
-            Ok(true)
-        }
-    }
+    let reserved_head =
+        match latest_pr_base_update_reservation(&history, &context.candidate.repository, number) {
+            Ok(Some(prior)) if prior.bounds_later_attempts() && prior.deadline_ms <= now_ms => {
+                prior.head_sha
+            }
+            Ok(_) => return Ok(false),
+            Err(why) => {
+                tracing::warn!(
+                    task_id = %context.task_id,
+                    handoff_id = %context.handoff_id,
+                    reason = %why,
+                    "owner landing sweep: skipping waiting-gate retry with unreadable \
+                     base-update reservation history"
+                );
+                return Ok(true);
+            }
+        };
+    // A merge of a later head is the one delivery an attempt can still settle.
+    Ok(!orbit_engine::landing_merged_past_head(
+        &rt.engine_host(),
+        context,
+        &reserved_head,
+    ))
 }
 
 pub(super) fn retry_waiting_landing(
@@ -66,9 +77,7 @@ pub(super) fn retry_waiting_landing(
         return Ok(None);
     };
     let context = context::handoff_landing_context(rt.stored(), &attempt.handoff_id)?;
-    if gate == LandingWaitGate::ForgeObservationUnavailable
-        && has_expired_base_update_reservation(rt, &context, now)?
-    {
+    if parked_by_expired_reservation(rt, &context, now)? {
         return Ok(None);
     }
     if !orbit_engine::landing_wait_gate_cleared(&rt.engine_host(), &context, gate)? {

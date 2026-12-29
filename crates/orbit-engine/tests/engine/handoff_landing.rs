@@ -4110,6 +4110,14 @@ fn a_reservation_that_retries_on_its_own_is_never_diagnosed_as_an_absent_check()
             },
         );
         result.expect_err("a blocked pull request holds");
+        // The hold comes from watching the pull request's required checks,
+        // not from a failure before the gates were read.
+        let refusal: OwnerLandingRefusal = serde_json::from_str(&forge.last_evidence()).unwrap();
+        assert_eq!(
+            refusal.waiting_gate,
+            Some(LandingWaitGate::RequiredChecksPending),
+            "{cause}"
+        );
         forge.assert_none(&["ci.emission_evidence", "pr.merge"], cause);
     }
 }

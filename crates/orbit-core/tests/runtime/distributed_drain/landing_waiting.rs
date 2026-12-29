@@ -212,6 +212,88 @@ impl WaitingOwner {
         attempt
     }
 
+    /// Store a stop that waits on `gate` with the completion budget spent,
+    /// and end its worker.
+    fn record_expired_stop(&self, gate: LandingWaitGate) -> LandingAttempt {
+        use orbit_types::workflow::handoff::{
+            LandingRefusalReason, OwnerLandingRefusal, OwnerLandingRefusalKind,
+        };
+
+        let mut stopped = self.attempt();
+        let run = stopped.job_run_id.clone().unwrap();
+        stopped.state = LandingAttemptState::Stopped;
+        stopped.evidence = Some(
+            serde_json::to_string(&OwnerLandingRefusal {
+                schema_version: 1,
+                kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
+                reason: LandingRefusalReason {
+                    value: "pull request #42 could not be landed: completion deadline expired"
+                        .into(),
+                    original_chars: 0,
+                    truncated: false,
+                },
+                repairable: false,
+                waiting_gate: Some(gate),
+                accepted: json!({}),
+                owner_owed: json!([]),
+                observation: json!({"completion_budget_expired": true, "passes": 1}),
+                workflow_prerequisites: json!({"state": "not_collected"}),
+                emission_proof: json!({"state": "not_collected"}),
+                requeue: None,
+            })
+            .unwrap(),
+        );
+        let runtime = &self.owner.pair.wire.owner;
+        runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .with_transaction(|tx| {
+                let changed = tx
+                    .connection()
+                    .execute(
+                        "UPDATE task_coordination_rows SET payload_json=?1 \
+                         WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' \
+                         AND row_id=?3",
+                        rusqlite::params![
+                            serde_json::to_string(&stopped).unwrap(),
+                            runtime.base().workspace_id().unwrap(),
+                            self.handoff
+                        ],
+                    )
+                    .unwrap();
+                assert_eq!(changed, 1);
+                Ok(())
+            })
+            .unwrap();
+        self.owner
+            .finish_landing_worker(&run, JobRunState::Cancelled);
+        stopped
+    }
+
+    /// Advance the base, merge it into the candidate branch as a provider
+    /// branch update does, then land that head and report it merged.
+    fn merge_past_the_candidate(&self) {
+        let path = self.forge.join("candidate.json");
+        let mut candidate: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let repo = &self.owner.pair.owner_repo;
+        let branch = candidate["source_branch"].as_str().unwrap().to_string();
+        std::fs::write(repo.join("base_change.txt"), "later base work\n").unwrap();
+        git(repo, &["add", "base_change.txt"]);
+        git(repo, &["commit", "-q", "-m", "base advances"]);
+        git(repo, &["push", "-q", "origin", "main"]);
+        git(repo, &["checkout", "-q", &branch]);
+        git(repo, &["merge", "-q", "--no-ff", "--no-edit", "main"]);
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["push", "-q", "origin", &branch]);
+        git(repo, &["checkout", "-q", "main"]);
+        git(repo, &["merge", "-q", "--ff-only", &branch]);
+        git(repo, &["push", "-q", "origin", "main"]);
+        candidate["candidate"]["commit"] = json!(head);
+        std::fs::write(&path, serde_json::to_vec(&candidate).unwrap()).unwrap();
+        std::fs::write(self.forge.join("merged"), "merged upstream").unwrap();
+    }
+
     fn dispatch(
         &self,
         now: chrono::DateTime<Utc>,
@@ -1152,7 +1234,6 @@ print(json.dumps(out))
 
 fn an_expired_absent_emission_reservation_stays_in_review_without_automatic_retries() {
     use orbit_engine::ReviewGate;
-    use orbit_types::workflow::handoff::{OwnerLandingRefusal, OwnerLandingRefusalKind};
     use orbit_types::workflow::{DeliveryRefusal, PrBaseUpdateAdmission, PrBaseUpdateReservation};
 
     let admit_expired = |fixture: &WaitingOwner| {
@@ -1248,80 +1329,50 @@ fn an_expired_absent_emission_reservation_stays_in_review_without_automatic_retr
         0
     );
 
-    // 2. A stop persisted before this fix with `waiting_gate:
-    // forge_observation_unavailable` and `completion_budget_expired: true`
-    // alongside the same expired reservation also stays parked on the sweep.
-    let legacy = WaitingOwner::new();
-    admit_expired(&legacy);
-    legacy.phase("green");
-    let mut legacy_stopped = legacy.attempt();
-    let legacy_run = legacy_stopped.job_run_id.clone().unwrap();
-    legacy_stopped.state = LandingAttemptState::Stopped;
-    legacy_stopped.evidence = Some(
-        serde_json::to_string(&OwnerLandingRefusal {
-            schema_version: 1,
-            kind: OwnerLandingRefusalKind::OwnerLandingRefusal,
-            reason: orbit_types::workflow::handoff::LandingRefusalReason {
-                value: "pull request #42 could not be landed: completion deadline expired".into(),
-                original_chars: 0,
-                truncated: false,
-            },
-            repairable: false,
-            waiting_gate: Some(LandingWaitGate::ForgeObservationUnavailable),
-            accepted: json!({}),
-            owner_owed: json!([]),
-            observation: json!({"completion_budget_expired": true, "passes": 1}),
-            workflow_prerequisites: json!({"state": "not_collected"}),
-            emission_proof: json!({"state": "not_collected"}),
-            requeue: None,
-        })
-        .unwrap(),
-    );
-    let runtime = &legacy.owner.pair.wire.owner;
-    runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
-        .with_transaction(|tx| {
-            let changed = tx
-                .connection()
-                .execute(
-                    "UPDATE task_coordination_rows SET payload_json=?1 \
-                     WHERE workspace_id=?2 AND kind='distributed-landing-attempt-v1' \
-                     AND row_id=?3",
-                    rusqlite::params![
-                        serde_json::to_string(&legacy_stopped).unwrap(),
-                        runtime.base().workspace_id().unwrap(),
-                        legacy.handoff
-                    ],
-                )
-                .unwrap();
-            assert_eq!(changed, 1);
-            Ok(())
-        })
-        .unwrap();
-    legacy
-        .owner
-        .finish_landing_worker(&legacy_run, JobRunState::Cancelled);
-    let due = legacy_stopped.updated_at + TimeDelta::seconds(60);
-    assert!(legacy.dispatch(due).is_empty());
-    assert!(legacy.dispatch(due + TimeDelta::hours(1)).is_empty());
-    assert_eq!(legacy.attempt(), legacy_stopped);
-    assert_eq!(
-        task::get_task(runtime.stored(), &legacy.task)
-            .unwrap()
-            .status,
-        TaskStatus::Review
-    );
-    assert!(!legacy.forge.join("merged").exists());
-    let history = task::get_task_history(runtime.stored(), &legacy.task).unwrap();
-    assert_eq!(
-        history
-            .iter()
-            .filter(|entry| entry.event == "landing_retry_reserved")
-            .count(),
-        0
-    );
+    // 2. A stop with a waiting gate and `completion_budget_expired: true`
+    // alongside the same expired reservation also stays parked on the sweep:
+    // the forge gate as persisted before this fix, and required checks, which
+    // a stop can still record while its reservation runs out.
+    for gate in [
+        LandingWaitGate::ForgeObservationUnavailable,
+        LandingWaitGate::RequiredChecksPending,
+    ] {
+        let legacy = WaitingOwner::new();
+        admit_expired(&legacy);
+        legacy.phase("green");
+        let stopped = legacy.record_expired_stop(gate);
+        let due = stopped.updated_at + TimeDelta::seconds(60);
+        assert!(legacy.dispatch(due).is_empty(), "{gate:?}");
+        assert!(legacy.dispatch(due + TimeDelta::hours(1)).is_empty());
+        assert_eq!(legacy.attempt(), stopped);
+        let runtime = &legacy.owner.pair.wire.owner;
+        assert_eq!(
+            task::get_task(runtime.stored(), &legacy.task)
+                .unwrap()
+                .status,
+            TaskStatus::Review
+        );
+        assert!(!legacy.forge.join("merged").exists());
+        let history = task::get_task_history(runtime.stored(), &legacy.task).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "landing_retry_reserved")
+                .count(),
+            0
+        );
+    }
+
+    // 3. A merge of a head past the reserved one can still be settled, so the
+    // sweep opens the attempt that reads it back.
+    let merged = WaitingOwner::new();
+    admit_expired(&merged);
+    merged.phase("green");
+    let stopped = merged.record_expired_stop(LandingWaitGate::ForgeObservationUnavailable);
+    merged.merge_past_the_candidate();
+    let retried = merged.dispatch(stopped.updated_at + TimeDelta::seconds(60));
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0].attempt, 2);
 }
 
 crate::scenario_table!(

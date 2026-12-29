@@ -49,7 +49,7 @@ pub(in crate::executor::automation::vcs) use gate::{
     confirm_merge_base,
 };
 pub(in crate::executor::automation) use landing::pr_checks_watch;
-pub use landing::{handoff_land, landing_wait_gate_cleared};
+pub use landing::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub(in crate::executor::automation) use merge::git_merge;
 pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
 pub(in crate::executor::automation) use open::pr_open;
