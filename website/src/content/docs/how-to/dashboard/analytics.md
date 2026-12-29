@@ -41,6 +41,44 @@ On the **Implementation time** tab, **Actors within a complexity** always
 covers the last 30 days. On **Tasks completed**, **Outcome by complexity**
 shows the all-time distribution.
 
+Four trends count events rather than averaging runs — **Tasks completed**,
+**Defects**, **Tokens** (the total, not **Tokens per task**), and **Lines
+changed** — and each offers a **Count view** control with three readings of
+the same buckets. The other trends (**Implementation time**, **Tokens per
+task**, **Turns to first edit**, **Delivery friction**) have no such
+control. Switching views redraws the buckets already loaded and refetches
+nothing; the choice is remembered per trend in the address, so a shared
+link reopens the same view.
+
+- **Per bucket** plots each bucket on its own: how much landed between one
+  bucket boundary and the next.
+- **Cumulative** plots a running total from the start of the window. Each
+  series' last point is its sum since the window started, and empty buckets
+  stay flat; read the slope for the rate in any stretch and the last point
+  for the window total.
+- **Per day** plots the trailing 24 hours ending at each bucket's close,
+  which smooths bursty short buckets (5-minute or hourly) into a daily rate
+  you can compare across the window.
+
+A window opens on **Per day** at `7d` and `30d` and on **Cumulative**
+otherwise (`1h`, `24h`, `all`), unless you have already picked a view for
+that trend, which wins whenever the window can still draw it. **Per day**
+is offered only when the buckets tile a day evenly and are no wider than a
+day — the 5-minute, 1-hour, 6-hour, and 1-day widths. Longer **all**
+histories widen to weekly (or wider) buckets, so **Per day** drops out
+there; at 1-day buckets it reads the same as **Per bucket**, one day per
+point. In every view the last bucket is still in progress, so its point is
+partial.
+
+The host can send the buckets just before the window so the first
+**Per day** points already sum a full 24 hours. When it sends none — an
+older host, or history that starts inside the window — the leading points
+sum less than 24 hours and draw hollow (the chart notes "hollow = fewer
+than 24h of history", and the tip says why) until a full day of buckets
+sits behind them. Treat a hollow leading point as a floor, not a reading.
+Activity in the day before the window can still draw a **Per day** chart
+when the window itself holds nothing.
+
 **Turns to first edit by provider** compares providers on the same turn
 count. Each row shows measured tasks, median and mean turns, and the
 measured rate (measured tasks over that provider's tasks). A starred row
