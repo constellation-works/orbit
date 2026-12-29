@@ -4,6 +4,7 @@
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use orbit_engine::{RunLifecycle, RuntimeHostRunSettings};
+use orbit_types::task::Task;
 use orbit_types::workflow::{DeliveryConventions, PR_SECTIONS_ARTIFACT};
 
 use super::*;

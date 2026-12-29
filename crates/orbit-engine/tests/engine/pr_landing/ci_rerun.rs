@@ -12,6 +12,7 @@ mod unreadable_log;
 
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{HostEnvironment, ReviewGate, RuntimeHostRunSettings};
+use orbit_types::task::Task;
 use orbit_types::workflow::{CI_RERUN_RESERVED_EVENT, CiRerunPlan, CiRerunRoot};
 
 use super::*;
