@@ -96,7 +96,6 @@ pub use executor::automation::vcs::candidate::claim::{
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
-pub use executor::automation::vcs::landing_wait_gate_cleared;
 pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
 pub use executor::automation::vcs::run_private_operation as run_private_vcs_operation;
@@ -123,6 +122,7 @@ pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_M
 pub use executor::automation::vcs::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };
+pub use executor::automation::vcs::{landing_merged_past_head, landing_wait_gate_cleared};
 pub use orbit_agent::{ANTIGRAVITY_THIRD_PARTY_FAMILIES, provider_supports_continuity};
 
 #[cfg(test)]
