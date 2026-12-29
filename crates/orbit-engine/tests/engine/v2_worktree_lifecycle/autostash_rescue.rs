@@ -361,6 +361,73 @@ fn a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune() {
     }
 }
 
+/// Git prunes an entry whose `gitdir` it cannot follow to a file, so such a
+/// record must not count as a checkout that is still there.
+fn an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune() {
+    for (case, record) in [
+        ("empty", ""),
+        ("blank", "\n"),
+        ("itself", ".\n"),
+        ("padded", " PADDED\n"),
+    ] {
+        let stopped = Stopped::new("merge");
+        let repo = &stopped.fixture.repo;
+        let path = &stopped.checkout.path;
+        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let gitdir = admin.join("gitdir");
+        // Git keeps a leading space as part of the path it looks for.
+        let kept_elsewhere = path.join(".git").display().to_string();
+        fs::write(&gitdir, record.replace("PADDED", &kept_elsewhere)).unwrap();
+        if case != "padded" {
+            fs::remove_dir_all(path).unwrap();
+        }
+
+        let result = stopped.collect(true);
+        let report = result
+            .reports
+            .iter()
+            .find(|report| report.action == "saved_autostash")
+            .unwrap_or_else(|| panic!("{case}: {result:?}"));
+        let recovery = report.recovery.clone().unwrap();
+        expire_unreachable_objects(repo);
+        let base = format!("{}^1", recovery.location);
+        assert_restores(repo, &base, &recovery.location, case);
+    }
+}
+
+/// Finder's `.DS_Store` and the like are not worktree entries.
+fn a_stray_file_among_the_entries_stops_no_sweep() {
+    let stopped = Stopped::new("merge");
+    let repo = &stopped.fixture.repo;
+    let stray = repo.join(".git/worktrees/.DS_Store");
+    fs::write(&stray, "not an entry").unwrap();
+    fs::remove_dir_all(&stopped.checkout.path).unwrap();
+
+    for (delete, action) in [(false, "would_save_autostash"), (true, "saved_autostash")] {
+        let reports = stopped.collect(delete).reports;
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].action, action, "{reports:?}");
+    }
+}
+
+/// A link in place of the state directory is no better than one in place of
+/// the file.
+fn a_linked_rebase_state_directory_keeps_the_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let state = stopped.autostash.parent().unwrap().to_path_buf();
+        let elsewhere = stopped.fixture.repo.parent().unwrap().join("state");
+        fs::rename(&state, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &state).unwrap();
+
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(report.action, "skipped:branch_unknown", "{report:?}");
+            assert!(stopped.checkout.path.exists(), "{backend}");
+        }
+    }
+}
+
 /// `head-name` and `orig-head` are read under the same limits as the
 /// autostash: a read that follows links and takes the whole file would accept
 /// each of these.
@@ -440,6 +507,18 @@ fn autostash_gc_contracts() {
             (
                 "a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune",
                 a_hand_deleted_worktree_with_an_unprovable_autostash_survives_every_prune,
+            ),
+            (
+                "an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune",
+                an_entry_that_does_not_name_its_checkout_is_saved_before_the_prune,
+            ),
+            (
+                "a_stray_file_among_the_entries_stops_no_sweep",
+                a_stray_file_among_the_entries_stops_no_sweep,
+            ),
+            (
+                "a_linked_rebase_state_directory_keeps_the_worktree",
+                a_linked_rebase_state_directory_keeps_the_worktree,
             ),
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",

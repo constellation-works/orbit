@@ -35,14 +35,14 @@ pub(super) fn keep_put_aside_edits(
     };
     let mut reports = Vec::new();
     for entry in entries {
-        let admin = entry.map_err(failed)?.path();
-        // Where the checkout's `.git` file was. An entry whose own record of
-        // it cannot be read is one a prune drops too.
-        let link = match state_file::read(&admin.join("gitdir"), NAME_LIMIT) {
-            Ok(Some(text)) => Some(admin.join(text.trim())),
-            _ => None,
-        };
-        if link.as_deref().is_some_and(exists) {
+        let entry = entry.map_err(failed)?;
+        // A stray file, or a link, is not a worktree entry.
+        if !entry.file_type().map_err(failed)?.is_dir() {
+            continue;
+        }
+        let admin = entry.path();
+        let link = recorded_link(&admin);
+        if link.as_deref().is_some_and(is_file) {
             continue;
         }
         let names: Vec<&str> = REBASE_FILES
@@ -62,12 +62,19 @@ pub(super) fn keep_put_aside_edits(
     Ok(reports)
 }
 
-/// Anything but a plain absence counts as present.
-fn exists(path: &Path) -> bool {
-    !matches!(
-        fs::symlink_metadata(path),
-        Err(error) if error.kind() == ErrorKind::NotFound
-    )
+/// Where the entry says its checkout's `.git` file is, read as Git reads it:
+/// only the line ending is not part of the path. `None` for a record Git
+/// cannot follow.
+fn recorded_link(admin: &Path) -> Option<PathBuf> {
+    let text = state_file::read(&admin.join("gitdir"), NAME_LIMIT).ok()??;
+    let path = text.trim_end_matches(['\n', '\r']);
+    (!path.is_empty() && !path.contains(['\n', '\0'])).then(|| admin.join(path))
+}
+
+/// A checkout is there only when its `.git` file is: anything else, such as a
+/// record that names a directory, is treated as gone.
+fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
 /// One entry's report: its commits pinned to refs, so a prune loses nothing,

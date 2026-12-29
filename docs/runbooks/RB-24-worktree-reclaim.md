@@ -299,10 +299,12 @@ whatever `--run` names:
   deleting sweep locks the entry against every prune. Recover what it holds,
   then delete its `locked` file.
 
+An entry whose `gitdir` record does not lead to a file counts as deleted too.
 A prune that runs before the first sweep still drops the entry.
 
 Collection reads these files, `head-name`, `orig-head` and the lock reason
-without following links or blocking, and only when short.
+without following a link to the file or its directory, without blocking, and
+only when short.
 
 Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
 

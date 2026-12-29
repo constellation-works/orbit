@@ -43,7 +43,10 @@ fn snapshot(env: &dyn VcsEnvironment, path: &Path, branch: &str) -> Result<Snaps
     let rebase_dir = ["rebase-merge", "rebase-apply"]
         .into_iter()
         .map(|name| Path::new(&admin).join(name))
-        .find(|dir| dir.join("head-name").is_file())
+        .find(|dir| {
+            std::fs::symlink_metadata(dir.join("head-name"))
+                .is_ok_and(|metadata| metadata.is_file())
+        })
         .ok_or_else(|| "rebase metadata disappeared".to_string())?;
     let original = state_file::read(&rebase_dir.join("orig-head"), OBJECT_ID_LIMIT)
         .map_err(|error| format!("cannot read rebase original head: {error}"))?

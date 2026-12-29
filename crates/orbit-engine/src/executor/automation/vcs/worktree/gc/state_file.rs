@@ -2,7 +2,7 @@
 //! can write there, so a link, a pipe or a long file is refused unread.
 
 use orbit_common::fs::io::apply_no_follow_flags;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
@@ -14,6 +14,14 @@ pub(super) const NAME_LIMIT: u64 = 4096;
 
 /// The text of a state file, `None` when there is none.
 pub(super) fn read(path: &Path, limit: u64) -> std::io::Result<Option<String>> {
+    // Opening without following covers the file alone, not the state
+    // directory that holds it.
+    let linked = path.parent().is_some_and(|parent| {
+        fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_symlink())
+    });
+    if linked {
+        return Err(std::io::Error::other("its directory is a link"));
+    }
     let mut options = OpenOptions::new();
     options.read(true);
     apply_no_follow_flags(&mut options);
