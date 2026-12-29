@@ -13,10 +13,12 @@
 //!   matches its job name), or a base-red hold that named no check, which
 //!   covers the whole head it held. Any other failure is unrelated and takes
 //!   the ordinary repair path;
-//! - the base branch's required checks are green on its current tip. While
-//!   they are not, the pass waits and spends no repair attempt; when the
-//!   forge cannot tell, the ordinary path decides;
-//! - a pull request that does not conflict is refreshed onto that tip
+//! - the base branch was repaired: its required checks are green on its
+//!   current tip, or on its newest finished commit when that contains every
+//!   commit recorded red for the head ([`base_wait`]). While it is not, the
+//!   pass waits and spends no repair attempt; when the forge cannot tell, the
+//!   ordinary path decides;
+//! - a pull request that does not conflict is refreshed onto the current tip
 //!   through the audited refresh, at most once per head and base tip
 //!   ([`PR_INHERITED_REFRESH_EVENT`], reserved before the forge write). The
 //!   pass records the seconds from the last inherited-failure record of the
@@ -37,12 +39,14 @@ use orbit_types::workflow::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
+use super::base_wait::{BaseWait, base_wait};
 use super::{PassReads, RepairAuthority, Verdict};
 use crate::app::task;
 use crate::app::task::{EngineHostPort, SYSTEM_ACTOR_LABEL};
-use crate::runtime::task_pr_forge::{BaseBranchChecks, PullRequestBlockers};
+use crate::runtime::task_pr_forge::PullRequestBlockers;
 use crate::runtime::{Host, Run};
 
 /// Task history event of a drain's refresh of a pull request whose inherited
@@ -51,7 +55,7 @@ use crate::runtime::{Host, Run};
 pub(super) const PR_INHERITED_REFRESH_EVENT: &str = "pr_inherited_refresh";
 
 /// How long one pass waits for a base branch's check answer.
-const BASE_READ_BUDGET: Duration = Duration::from_secs(30);
+pub(super) const BASE_READ_BUDGET: Duration = Duration::from_secs(30);
 
 /// What the inherited evidence of a pull request's head decides.
 pub(super) enum InheritedRoute {
@@ -77,6 +81,8 @@ pub(in crate::app::run::resume::pr_repair) struct InheritedRefresh {
     pub(super) base_branch: String,
     pub(super) head_sha: String,
     pub(super) base_sha: String,
+    /// The green base commit that ended the wait: the tip, or one behind it.
+    pub(super) green_base_sha: String,
     pub(super) failed_checks: Vec<String>,
     /// The last time a delivery recorded the head's failure as inherited.
     pub(super) inherited_since: DateTime<Utc>,
@@ -95,6 +101,7 @@ impl InheritedRefresh {
             "head_sha": self.head_sha,
             "base_branch": self.base_branch,
             "base_sha": self.base_sha,
+            "green_base_sha": self.green_base_sha,
             "failed_checks": self.failed_checks,
             "held_successor": self.held_successor,
         })
@@ -108,6 +115,7 @@ impl InheritedRefresh {
             "head_branch": self.head_branch,
             "base_branch": self.base_branch,
             "base_sha": self.base_sha,
+            "green_base_sha": self.green_base_sha,
             "failed_checks": self.failed_checks,
             "inherited_since": self.inherited_since,
             "held_successor": self.held_successor,
@@ -127,6 +135,8 @@ struct InheritedEvidence {
     /// A base-red hold of this head named no check, so it held the whole
     /// head's failure as inherited.
     whole_head: bool,
+    /// The base commits the records name as red.
+    red_commits: BTreeSet<String>,
     since: DateTime<Utc>,
 }
 
@@ -221,25 +231,24 @@ pub(super) fn inherited_route(
     let Some(base_branch) = base.map(|base| base.strip_prefix("origin/").unwrap_or(base)) else {
         return InheritedRoute::Ordinary("the delivery recorded no base branch".to_string());
     };
-    let checks = match read_base_checks(rt, base_branch, reads) {
-        Ok(Some(checks)) => checks,
-        Ok(None) => {
+    let (tip_sha, green_sha) = match base_wait(rt, base_branch, &evidence.red_commits, reads) {
+        BaseWait::Cleared { tip_sha, green_sha } => (tip_sha, green_sha),
+        BaseWait::Unknown => {
             return InheritedRoute::Ordinary(format!(
                 "the forge cannot tell whether '{base_branch}' is green"
             ));
         }
-        Err(error) => return InheritedRoute::Wait("forge_unreadable", error),
+        BaseWait::Unreadable(error) => return InheritedRoute::Wait("forge_unreadable", error),
+        BaseWait::Red(why) => {
+            return InheritedRoute::Wait(
+                "base_red",
+                format!(
+                    "#{number} head {head} fails as its base does and {why}; it waits for a \
+                     green base and spends no repair attempt"
+                ),
+            );
+        }
     };
-    if !checks.green {
-        return InheritedRoute::Wait(
-            "base_red",
-            format!(
-                "#{number} head {head} fails as its base does and '{base_branch}' is still \
-                 red at {}; it waits for a green base and spends no repair attempt",
-                checks.tip_sha
-            ),
-        );
-    }
     if blockers.conflicting {
         return InheritedRoute::RepairConflict;
     }
@@ -251,7 +260,8 @@ pub(super) fn inherited_route(
         head_branch: blockers.pull.head_branch.clone(),
         base_branch: base_branch.to_string(),
         head_sha: head.to_string(),
-        base_sha: checks.tip_sha,
+        base_sha: tip_sha,
+        green_base_sha: green_sha,
         failed_checks: blockers.failed_required_checks.clone(),
         inherited_since: evidence.since,
         held_successor: successor.map(str::to_string),
@@ -337,6 +347,7 @@ pub(in crate::app::run::resume::pr_repair) fn start_inherited_refresh(
                 "new_head_sha": head_sha,
                 "base_branch": refresh.base_branch,
                 "base_sha": refresh.base_sha,
+                "green_base_sha": refresh.green_base_sha,
                 "failed_checks": refresh.failed_checks,
                 "held_successor": refresh.held_successor,
                 "inherited_since": refresh.inherited_since,
@@ -419,7 +430,7 @@ fn inherited_evidence(
 ) -> Option<InheritedEvidence> {
     let mut found: Option<InheritedEvidence> = None;
     for entry in history {
-        let (checks, whole_head) = if let Some(record) = PrAutoFixBaseRed::from_entry(entry) {
+        let (checks, whole_head, red) = if let Some(record) = PrAutoFixBaseRed::from_entry(entry) {
             if record.failed_head != head {
                 continue;
             }
@@ -429,7 +440,12 @@ fn inherited_evidence(
                 .map(str::to_string)
                 .collect();
             let whole_head = names.is_empty();
-            (names, whole_head)
+            let red = record
+                .red_commits()
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            (names, whole_head, red)
         } else if entry.event == CI_BASE_SUSPECT_EVENT
             && let Some(record) = CiBaseSuspectRecord::from_history_note(entry.note.as_deref())
         {
@@ -443,17 +459,19 @@ fn inherited_evidence(
             let Some(check) = record.check else {
                 continue;
             };
-            (vec![check], false)
+            (vec![check], false, Vec::from_iter(record.base))
         } else {
             continue;
         };
         let evidence = found.get_or_insert_with(|| InheritedEvidence {
             checks: Vec::new(),
             whole_head: false,
+            red_commits: BTreeSet::new(),
             since: entry.at,
         });
         evidence.checks.extend(checks);
         evidence.whole_head |= whole_head;
+        evidence.red_commits.extend(red);
         evidence.since = evidence.since.max(entry.at);
     }
     found
@@ -469,34 +487,6 @@ fn names_same_check(recorded: &str, failed: &str) -> bool {
         || failed
             .strip_suffix(recorded)
             .is_some_and(|prefix| prefix.ends_with(" / "))
-}
-
-/// The base branch's check answer, read once per pass and branch. A genuine
-/// forge failure is latched for the pass, as for pull request reads.
-fn read_base_checks(
-    rt: &Host,
-    branch: &str,
-    reads: &mut PassReads,
-) -> Result<Option<BaseBranchChecks>, String> {
-    if let Some(answer) = reads.bases.get(branch) {
-        return answer.clone();
-    }
-    if let Some(error) = &reads.forge_error {
-        return Err(format!(
-            "not read after this pass's earlier forge failure: {error}"
-        ));
-    }
-    let repo_root = rt.base().paths().repo_root.clone();
-    let answer = rt
-        .task_pr_forge()
-        .base_branch_checks(&repo_root, branch, Instant::now() + BASE_READ_BUDGET)
-        .map_err(|error| {
-            let error = error.to_string();
-            reads.forge_error = Some(error.clone());
-            error
-        });
-    reads.bases.insert(branch.to_string(), answer.clone());
-    answer
 }
 
 /// Reserve `refresh` under the task's write lock. `false` when this head was

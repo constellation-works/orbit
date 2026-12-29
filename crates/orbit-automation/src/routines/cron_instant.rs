@@ -24,7 +24,7 @@ use std::cmp::Ordering;
 
 /// A chrono instant as croner searches it.
 #[derive(Clone)]
-pub(super) struct CronInstant<Tz: TimeZone>(pub(super) DateTime<Tz>);
+pub(crate) struct CronInstant<Tz: TimeZone>(pub(crate) DateTime<Tz>);
 
 impl<Tz: TimeZone> CronDateTime for CronInstant<Tz> {
     fn to_civil(&self) -> CivilDateTime {

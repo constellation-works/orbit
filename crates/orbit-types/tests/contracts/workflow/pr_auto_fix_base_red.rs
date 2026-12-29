@@ -11,6 +11,7 @@ fn rich(job_log: &str) -> PrAutoFixBaseRed {
     PrAutoFixBaseRed {
         failed_head: "a".repeat(40),
         reason: None,
+        red_base: None,
         landed_base: Some("4d4b9eb0123456789".into()),
         base_branch: Some("agent-main".into()),
         source: Some("latest_push".into()),
@@ -67,6 +68,28 @@ fn minimal_hold_note_is_clipped_and_legacy_json_notes_still_decode() {
         .with_note(Some(note))
         .with_decision(Some(TaskDecision::PrAutoFixBaseRed(minimal.clone())));
     assert_eq!(PrAutoFixBaseRed::from_entry(&typed), Some(minimal));
+}
+
+/// A wait ends only on a green commit that contains every recorded red one, so
+/// each storage shape must name a commit at or after the red it stands for.
+#[test]
+fn red_commits_name_the_proven_base_then_the_poll_base_then_the_tip() {
+    let mut both = proven(&[("test", "broken_base")], "4d4b9eb");
+    both.checks.as_mut().unwrap().push(json!({
+        "failed_job": {"name": "lint"}, "passing_job": {"name": "lint"},
+        "base_commit": "5e5e5e5"}));
+    assert_eq!(both.red_commits(), ["4d4b9eb"], "a passing job is not red");
+
+    let mut minimal = PrAutoFixBaseRed::for_failed_head("a".repeat(40), "base_red".into());
+    assert!(minimal.red_commits().is_empty());
+    minimal.landed_base = Some("tip".into());
+    assert_eq!(
+        minimal.red_commits(),
+        ["tip"],
+        "an older hold names its tip"
+    );
+    minimal.red_base = Some("red".into());
+    assert_eq!(minimal.red_commits(), ["red"]);
 }
 
 fn proven(checks: &[(&str, &str)], base: &str) -> PrAutoFixBaseRed {

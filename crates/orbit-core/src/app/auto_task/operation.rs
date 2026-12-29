@@ -81,12 +81,18 @@ pub(super) fn dispatch(
 ) -> Result<Value, OrbitError> {
     let runtime = core.run()?;
     match verb {
-        AutoTaskVerb::Add => add(runtime, input, None),
+        AutoTaskVerb::Add => {
+            review_stop::admit_add(runtime, caller, &input.required_string("name")?)?;
+            add(runtime, input, None)
+        }
         AutoTaskVerb::List => list(runtime, input),
         AutoTaskVerb::Show => show(runtime, input),
         AutoTaskVerb::Update => update(runtime, input, caller),
         AutoTaskVerb::Toggle => toggle(runtime, input, caller),
-        AutoTaskVerb::Delete => delete(runtime, input),
+        AutoTaskVerb::Delete => {
+            review_stop::admit_delete(runtime, caller, &input.required_string("name")?)?;
+            delete(runtime, input)
+        }
         AutoTaskVerb::Restore => to_json(&super::delete::auto_task_restore(
             runtime.stored(),
             &input.required_string("name")?,
@@ -257,7 +263,10 @@ fn update(runtime: &Run, input: &OperationInput, caller: &Caller) -> Result<Valu
         review_stop::admit_switch_off(runtime, caller, &name)?;
     }
     let waived = params.waive_batch.is_some();
-    let (definition, forked) = super::crud::auto_task_update_with_fork(runtime, &name, params)?;
+    let (definition, forked) =
+        super::crud::auto_task_update_with_fork(runtime, &name, params, |before, after| {
+            review_stop::admit_edit(runtime, caller, before, after)
+        })?;
     let mut response = to_json(&definition)?;
     response["effective_enabled"] =
         json!(automation::auto_task_enabled(runtime.base(), &definition));

@@ -143,6 +143,7 @@ pub(in crate::executor::automation::vcs) fn classify_watched_failures<
             why,
             tip_passes,
             signature,
+            ..
         } = match classify_logged_job(&mut comparison, job, &log) {
             Ok(classified) => classified,
             Err(deferred) => {
