@@ -447,17 +447,9 @@ impl DestinationSession {
     /// other peer methods are explicitly refused. Sending uses the current
     /// absolute deadline, so servicing requests never renews the call budget.
     fn answer_peer(&mut self, id: &Value, method: &Value) -> Result<(), OrbitError> {
-        let response = match method.as_str() {
-            Some("ping") => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
-            Some(_) => json!({
-                "jsonrpc": "2.0", "id": id,
-                "error": {"code": -32601, "message": "Method not found"},
-            }),
-            None => json!({
-                "jsonrpc": "2.0", "id": id,
-                "error": {"code": -32600, "message": "Invalid request"},
-            }),
-        };
+        let response = orbit_common::json_rpc_peer_request_response(id, method, |_| {
+            "Method not found".to_string()
+        });
         self.send("peer response", &response, unreachable)
     }
 }
