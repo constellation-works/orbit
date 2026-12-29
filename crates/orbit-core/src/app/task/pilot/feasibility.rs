@@ -6,7 +6,7 @@ use orbit_types::tool::is_claimed_owner_tool;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-use crate::app::task::validation_tool::{blank_quoted_regions, names_tool, sentences};
+use crate::app::task::validation_tool::{blank_quoted_regions, sentences};
 
 pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibility_rules";
 
@@ -22,13 +22,32 @@ const DECISION_RAISE_TOOL_MENTIONS: [&str; 3] = [
     "orbit.decision",
 ];
 
-const NON_RAISE_DECISION_TOOLS: [&str; 5] = [
+const NON_RAISE_DECISION_TOOLS: [&str; 10] = [
     "orbit.decision.submit",
     "orbit.decision.answer",
     "orbit.decision.digest",
     "orbit.decision.list",
     "orbit.decision.show",
+    "orbit.decision:submit",
+    "orbit.decision:answer",
+    "orbit.decision:digest",
+    "orbit.decision:list",
+    "orbit.decision:show",
 ];
+
+const NON_RAISE_DECISION_ACTIONS: [&str; 5] = ["submit", "answer", "digest", "list", "show"];
+
+const CUE_DETERMINERS: &[&str] = &[
+    "a", "an", "the", "this", "that", "these", "those", "its", "our", "your", "their", "existing",
+    "new", "same",
+];
+
+const CUE_CLAUSE_BREAKERS: &[&str] = &[
+    "that", "which", "who", "whose", "when", "where", "while", "whereas", "although", "because",
+    "since", "before", "after", "until", "unless", "and", "or", "but", "then",
+];
+
+const ROUTE_PREPOSITIONS: &[&str] = &["with", "via", "through", "to", "by", "using"];
 
 const TOOL_RAISE_CUES: &[&str] = &[
     "ask",
@@ -320,14 +339,6 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
     {
         return None;
     }
-    if NON_RAISE_DECISION_TOOLS
-        .iter()
-        .any(|tool| names_tool(&lower, tool))
-        && !names_tool(&lower, "orbit.decision.raise")
-        && !names_tool(&lower, "orbit.decision:raise")
-    {
-        return None;
-    }
     for clause in lower.split(',') {
         let trimmed = clause.trim();
         if trimmed.is_empty()
@@ -339,7 +350,7 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
         if let Some(tool) = clause_delegates_decision_tool(trimmed) {
             return Some(tool);
         }
-        if clause_delegates_prose_decision_raise(trimmed) {
+        if !has_non_raise_decision_tool(trimmed) && clause_delegates_prose_decision_raise(trimmed) {
             return Some(DECISION_RAISE_TOOL);
         }
     }
@@ -349,11 +360,48 @@ fn sentence_delegates_decision_raise(sentence: &str) -> Option<&'static str> {
         if let Some(tool) = clause_delegates_decision_tool(&lower) {
             return Some(tool);
         }
-        if clause_delegates_prose_decision_raise(&lower) {
+        if !has_non_raise_decision_tool(&lower) && clause_delegates_prose_decision_raise(&lower) {
             return Some(DECISION_RAISE_TOOL);
         }
     }
     None
+}
+
+fn has_non_raise_decision_tool(text: &str) -> bool {
+    NON_RAISE_DECISION_TOOLS
+        .iter()
+        .any(|tool| names_decision_tool(text, tool))
+}
+
+fn names_decision_tool(text: &str, tool: &str) -> bool {
+    !decision_tool_mentions(text, tool).is_empty()
+}
+
+/// Byte spans of exact decision tool mentions in `text`.
+///
+/// Unlike `validation_tool::names_tool`, this treats `:<action>` as part of
+/// the tool name so bare `orbit.decision` does not match inside colon-qualified
+/// actions such as `orbit.decision:list` or `orbit.decision:raise`, while still
+/// matching prose like `orbit.decision: list`.
+fn decision_tool_mentions(text: &str, tool: &str) -> Vec<(usize, usize)> {
+    text.match_indices(tool)
+        .filter_map(|(index, _)| {
+            let end = index + tool.len();
+            let before_ok = !text[..index]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'));
+            let mut after = text[end..].chars();
+            let after_ok = match after.next() {
+                Some(ch) if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') => false,
+                Some(':') => !after
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')),
+                _ => true,
+            };
+            (before_ok && after_ok).then_some((index, end))
+        })
+        .collect()
 }
 
 fn is_denial_or_past_clause(clause: &str) -> bool {
@@ -377,27 +425,114 @@ fn has_affirmed_resolution(clause: &str) -> bool {
 }
 
 fn clause_delegates_decision_tool(clause: &str) -> Option<&'static str> {
-    let tool = DECISION_RAISE_TOOL_MENTIONS
-        .iter()
-        .copied()
-        .find(|tool| names_tool(clause, tool))?;
-    if tool == "orbit.decision" && is_read_only_decision_action(clause) {
-        return None;
+    let clause_read_only = is_read_only_decision_action(clause);
+    for tool in DECISION_RAISE_TOOL_MENTIONS {
+        if tool == "orbit.decision" && clause_read_only {
+            continue;
+        }
+        for (start, end) in decision_tool_mentions(clause, tool) {
+            let before_words = normalized_words(&clause[..start]);
+            let after_words = normalized_words(&clause[end..]);
+            if tool == "orbit.decision" && is_non_raise_action_after(&after_words) {
+                continue;
+            }
+            if mention_delegates_decision_tool(&before_words, &after_words) {
+                return Some(tool);
+            }
+        }
     }
-    let words = normalized_words(clause);
-    let cue_at = words
-        .iter()
-        .position(|word| TOOL_RAISE_CUES.contains(&word.as_str()));
-    let has_action_raise = words
+    None
+}
+
+fn is_non_raise_action_after(after_words: &[String]) -> bool {
+    after_words.len() >= 2
+        && after_words[0] == "action"
+        && NON_RAISE_DECISION_ACTIONS.contains(&after_words[1].as_str())
+}
+
+fn mention_delegates_decision_tool(before_words: &[String], after_words: &[String]) -> bool {
+    if let Some(action_idx) = after_words
         .windows(2)
-        .any(|pair| pair[0] == "action" && pair[1] == "raise");
-    let Some(cue_idx) = cue_at else {
-        return has_action_raise.then_some(tool);
+        .enumerate()
+        .take(3)
+        .find(|(_, pair)| pair[0] == "action" && pair[1] == "raise")
+        .map(|(idx, _)| idx)
+    {
+        return !is_negated_before(before_words, before_words.len())
+            && !is_negated_before(after_words, action_idx);
+    }
+    let Some(cue_idx) = governing_cue_index(before_words) else {
+        return false;
     };
-    if is_negated_before(&words, cue_idx) {
+    !is_negated_before(before_words, cue_idx)
+}
+
+fn governing_cue_index(before_words: &[String]) -> Option<usize> {
+    let len = before_words.len();
+    if before_words
+        .last()
+        .is_some_and(|word| DECISION_NEGATION_TOKENS.contains(&word.as_str()))
+    {
         return None;
     }
-    Some(tool)
+    let has_route_prep = has_route_preposition_before(before_words);
+    let mut coordinated_tool = false;
+    for idx in (len.saturating_sub(6)..len).rev() {
+        let word = before_words[idx].as_str();
+        let distance = len - idx;
+        if CUE_CLAUSE_BREAKERS.contains(&word) {
+            if matches!(word, "and" | "or")
+                && before_words[idx.saturating_sub(3)..idx]
+                    .iter()
+                    .any(|prev| prev == "decision")
+            {
+                coordinated_tool = true;
+                continue;
+            }
+            break;
+        }
+        if !TOOL_RAISE_CUES.contains(&word)
+            || is_open_adjective(before_words, idx)
+            || is_preceded_by_determiner(before_words, idx)
+        {
+            continue;
+        }
+        let governs = match distance {
+            1 => true,
+            2 => {
+                let between = before_words[idx + 1].as_str();
+                ROUTE_PREPOSITIONS.contains(&between)
+                    || matches!(between, "a" | "an" | "the" | "it" | "this")
+            }
+            _ => has_route_prep || coordinated_tool,
+        };
+        if governs {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn has_route_preposition_before(before_words: &[String]) -> bool {
+    let Some(last) = before_words.last().map(String::as_str) else {
+        return false;
+    };
+    if ROUTE_PREPOSITIONS.contains(&last) {
+        return true;
+    }
+    matches!(last, "a" | "an" | "the")
+        && before_words
+            .len()
+            .checked_sub(2)
+            .and_then(|idx| before_words.get(idx))
+            .is_some_and(|prev| ROUTE_PREPOSITIONS.contains(&prev.as_str()))
+}
+
+fn is_preceded_by_determiner(words: &[String], index: usize) -> bool {
+    index
+        .checked_sub(1)
+        .and_then(|prev| words.get(prev))
+        .is_some_and(|prev| CUE_DETERMINERS.contains(&prev.as_str()))
 }
 
 fn is_read_only_decision_action(clause: &str) -> bool {
@@ -420,6 +555,7 @@ fn clause_delegates_prose_decision_raise(clause: &str) -> bool {
         if !PROSE_RAISE_VERBS.contains(&word.as_str())
             || is_negated_before(&words, idx)
             || is_open_adjective(&words, idx)
+            || is_preceded_by_determiner(&words, idx)
         {
             continue;
         }
@@ -427,7 +563,15 @@ fn clause_delegates_prose_decision_raise(clause: &str) -> bool {
         let Some(decision_off) = rest.iter().position(|token| token == "decision") else {
             continue;
         };
-        if let Some(after) = rest.get(decision_off + 1)
+        let decision_idx = idx + 1 + decision_off;
+        if decision_idx
+            .checked_sub(1)
+            .and_then(|prev| words.get(prev))
+            .is_some_and(|prev| prev == "orbit")
+        {
+            continue;
+        }
+        if let Some(after) = words.get(decision_idx + 1)
             && DECISION_META_AFTER_NOUNS.contains(&after.as_str())
         {
             continue;

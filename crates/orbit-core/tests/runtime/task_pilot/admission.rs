@@ -2711,6 +2711,30 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             }]}),
             "orbit.decision",
         ),
+        (
+            "Unnegated call after negated earlier verb",
+            "Do not run migrations before calling `orbit.decision.raise`.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Colon non-raise paired with colon raise",
+            "Call `orbit.decision:list` and `orbit.decision:raise` if no request exists.",
+            json!({}),
+            "orbit.decision:raise",
+        ),
+        (
+            "Colon non-raise paired with prose raise",
+            "Call `orbit.decision:list` to inspect existing requests, and raise an owner decision if none exist.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Colon non-raise paired with action raise",
+            "Call `orbit.decision:list` to inspect requests, and call `orbit.decision` action `raise` if none exist.",
+            json!({}),
+            "orbit.decision",
+        ),
     ] {
         let task_ws = Workspace::new();
         let task = add_fixture_task(
@@ -2781,6 +2805,56 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "If the owner decision is unresolved, call `orbit.task.show` through the \
              bridge to inspect the task.",
             "The task snapshot is read through the bridge.",
+        ),
+        (
+            "Colon-qualified list action",
+            "Call `orbit.decision:list` to inspect existing requests.",
+            "Existing requests are listed.",
+        ),
+        (
+            "Colon-qualified show action",
+            "Call `orbit.decision:show` to inspect the existing request.",
+            "The existing request is shown.",
+        ),
+        (
+            "Colon-qualified answer action",
+            "Call `orbit.decision:answer` to record the council ballot.",
+            "The ballot is recorded.",
+        ),
+        (
+            "Colon-qualified submit action",
+            "Call `orbit.decision:submit` to submit the channel decision.",
+            "The channel decision is submitted.",
+        ),
+        (
+            "Colon-qualified digest action",
+            "Call `orbit.decision:digest` to read the decision digest.",
+            "The decision digest is read.",
+        ),
+        (
+            "Negated call after earlier verb",
+            "Run the script without calling `orbit.decision`.",
+            "The script runs without escalating.",
+        ),
+        (
+            "Negated raise after earlier use",
+            "Use the existing helper and do not call `orbit.decision.raise`.",
+            "The existing helper is used.",
+        ),
+        (
+            "Negated action raise",
+            "Never `orbit.decision` action `raise` during this check.",
+            "The check completes locally.",
+        ),
+        (
+            "Noun subject mention with file cue",
+            "Update the file that parses `orbit.decision.raise`.",
+            "The parser handles valid inputs.",
+        ),
+        (
+            "Meta-noun after end of 6-word window",
+            "Create a new owner pilot routing decision test.",
+            "The routing decision test passes.",
         ),
     ] {
         let task_ws = Workspace::new();
