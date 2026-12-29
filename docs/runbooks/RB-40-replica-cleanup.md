@@ -1,7 +1,7 @@
 ---
 id: RB-40-replica-cleanup
 type: runbook
-summary: Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store.
+summary: "Clean up after a distributed drain: reconcile leftover epic, child, review and reservation state, retire the ship-sweep routine, and garbage-collect replica worktrees and the replica store."
 reader: "an operator with leftover epic state, a retired ship-sweep routine, or a follower whose worktrees or store keep growing"
 question: "how do I reconcile leftover state and keep a replica host clean?"
 tags: [operations, distributed-drain, multi-host, cleanup]
