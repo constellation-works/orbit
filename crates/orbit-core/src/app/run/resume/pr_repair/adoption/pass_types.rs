@@ -3,8 +3,7 @@ use orbit_types::workflow::{JobRun, PrAutoFixBlocker};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use crate::runtime::task_pr_forge::BaseBranchChecks;
-use crate::runtime::task_pr_forge::PullRequestBlockers;
+use crate::runtime::task_pr_forge::{BaseBranchChecks, BaseCommitChecks, PullRequestBlockers};
 
 /// Delivery leaves read for one candidate task, newest first, to find the
 /// newest one that carries only that task. A leaf that carries several tasks
@@ -81,6 +80,9 @@ pub(in crate::app::run::resume::pr_repair) struct PassReads {
     pub(super) catalog: Option<Result<(), String>>,
     /// Each base branch's check answer, once read.
     pub(super) bases: std::collections::BTreeMap<String, Result<Option<BaseBranchChecks>, String>>,
+    /// Each base branch's newest commits, once read.
+    pub(super) base_histories:
+        std::collections::BTreeMap<String, Result<Option<Vec<BaseCommitChecks>>, String>>,
 }
 
 impl PassReads {

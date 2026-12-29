@@ -251,6 +251,100 @@ fn a_change_during_a_red_base_wait_is_read_in_full() {
     );
 }
 
+/// A base that moves faster than its checks finish always has a running tip.
+/// The wait then rests on the newest finished commit behind it: a green one
+/// that contains the recorded red commit refreshes the head onto the running
+/// tip, and the refreshed head merges only on its own required checks. A newer
+/// red one, or a green one older than the recorded red, keeps the wait.
+#[test]
+fn a_green_commit_behind_a_running_tip_ends_the_wait() {
+    auto_fix_table(
+        "auto_fix::red_base_wait::a_green_commit_behind_a_running_tip_ends_the_wait",
+        "repaired repaired_behind_cancelled refreshed_head_fails newer_red green_before_recorded_red",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            fs::write(fx.forge.join("serve-base-checks"), "").unwrap();
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
+            plant_commit_ci(&fx, &fx.local_tip(BASE), 21, "failure", SHARED);
+            if case == "green_before_recorded_red" {
+                let green = land_on_base(&fx, "green for a while");
+                plant_commit_ci(&fx, &green, 26, "success", "");
+            }
+            let red = land_on_base(&fx, "red");
+            plant_commit_ci(&fx, &red, 31, "failure", SHARED);
+            if case == "green_before_recorded_red" {
+                // The recorded red commit is running again from the poll that
+                // first sees the new tip, so an older green one is the newest
+                // finished commit.
+                stage_commit_jobs(&fx, &red, 5, Some(&[("test", "")]));
+            }
+            let refreshes = case.starts_with("repaired") || case == "refreshed_head_fails";
+            // Five polls, and the publication's own read of the old head.
+            let mut states = vec!["failure"; if refreshes { 6 } else { 5 }];
+            match case {
+                _ if case.starts_with("repaired") => states.extend(["pending", "success"]),
+                "refreshed_head_fails" => states.extend(["pending", "failure"]),
+                _ => {}
+            }
+            fx.script_checks(&states);
+            let (fx, host) = (Rc::new(fx), Rc::new(host));
+            let (changing, change) = (Rc::clone(&fx), case.to_string());
+            let input = waited_auto_fix_input(&fx, 300, Some(30));
+            let (result, waits) = complete_recording_waits(&host, &input, move |wait| {
+                if wait != 4 {
+                    return;
+                }
+                if change != "green_before_recorded_red" {
+                    let fixed = land_on_base(&changing, "fix the base");
+                    plant_commit_ci(&changing, &fixed, 41, "success", "");
+                }
+                match change.as_str() {
+                    "newer_red" => {
+                        let red = land_on_base(&changing, "red again");
+                        plant_commit_ci(&changing, &red, 51, "failure", SHARED);
+                    }
+                    "repaired_behind_cancelled" => {
+                        let replaced = land_on_base(&changing, "its queued run was replaced");
+                        plant_commit_ci(&changing, &replaced, 51, "cancelled", "");
+                    }
+                    _ => {}
+                }
+                let running = land_on_base(&changing, "still running");
+                plant_commit_ci(&changing, &running, 61, "", "");
+            });
+            let tip = fx.remote_tip(BASE);
+            assert_eq!(waits[..4], [30, 30, 30, 60], "{case}");
+            let head = fx.remote_tip(BRANCH);
+            if refreshes {
+                let parents = git(&fx.repo, &["rev-list", "--parents", "-n", "1", &head]);
+                assert_eq!(
+                    parents.split_whitespace().collect::<Vec<_>>(),
+                    [head.as_str(), fx.candidate.as_str(), tip.as_str()],
+                    "{case}: one clean merge of the running tip: {result:?}"
+                );
+            } else {
+                assert_eq!(head, fx.candidate, "{case}: the head is not refreshed");
+            }
+            if case.starts_with("repaired") {
+                let output = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+                assert_eq!(output["merge"]["head_sha"], head, "{case}");
+                assert!(
+                    waits.len() > 4,
+                    "{case}: the merge waited for the new head's pending checks: {waits:?}"
+                );
+                assert!(repair_attempts(&host).is_empty(), "{case}");
+                return;
+            }
+            let error = result.expect_err("nothing may merge");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+            if case != "refreshed_head_fails" {
+                assert!(error.contains("base_red"), "{case}: {error}");
+                assert!(repair_attempts(&host).is_empty(), "{case}");
+            }
+        },
+    );
+}
+
 /// Completion's pending wait sleeps longer while no check changes, as landing
 /// does, and ends on the first poll that sees them pass. This holds as well
 /// when no operator can be offered the merge: on a watch without merge

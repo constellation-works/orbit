@@ -2047,7 +2047,9 @@ refresh ran:
 - Every required failure is red-then-fixed on the base branch since the PR's base:
   `base_tip_check_evidence` reads, along the base branch's first-parent history
   from its current tip, the newest commit whose same job ran to a result, and
-  classes the set as `base_refresh`. That means each failed job passed on that
+  classes the set as `base_refresh`. A newer commit still running the job does not
+  hide that result when it is green on a commit that contains every base commit
+  recorded red for the head and the fork point's red one, and that the head lacks. That means each failed job passed on that
   newer base commit, no required sibling fails on the base the same way
   (`known_red_base`), and the base tip is not already in the head. The
   `base_refresh` class alone does not need the fork point to have failed; this
