@@ -1277,10 +1277,97 @@ fn a_relative_xdg_config_home_is_refused_and_absolute_or_unset_grant_git_state()
     );
 }
 
+/// `HOME` and `CARGO_HOME` in the child's environment decide where tool state
+/// is granted, so a relative one is refused at the boundary entry. Absolute,
+/// the state beneath each is granted. Unset or empty, `CARGO_HOME` defaults to
+/// `$HOME/.cargo`, and without a `HOME` there is no default at all.
+#[test]
+fn a_relative_home_or_cargo_home_is_refused_and_absolute_or_unset_keep_their_grants() {
+    let fixture = Fixture::new();
+    let home = fixture.host_root().join("home");
+    let cargo = fixture.host_root().join("cargo");
+    let named_state = cargo.join("config.toml");
+    let default_state = home.join(".cargo/config.toml");
+    for path in [&named_state, &default_state] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("create tool state");
+        fs::write(path, "TOOL_STATE_SENTINEL").expect("write tool state");
+    }
+    let boundary = LandlockBoundary {
+        read: vec![fixture.root()],
+        ..LandlockBoundary::default()
+    };
+    let compile = |variables: &[(&str, &Path)]| {
+        let mut environment = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
+        environment.extend(
+            variables
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.display().to_string())),
+        );
+        let request = ExecRequest {
+            environment_mode: EnvironmentMode::ClearAndSet(environment),
+            ..fixture_request(&fixture)
+        };
+        linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
+    };
+
+    for variable in ["HOME", "CARGO_HOME"] {
+        let error = compile(&[(variable, Path::new("relative/state"))])
+            .expect_err("a relative value is refused");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput for a relative {variable}, got: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(variable) && error.to_string().contains("relative/state"),
+            "the refusal should name the variable and its value: {error}"
+        );
+    }
+
+    for (label, variables, named, default) in [
+        (
+            "both absolute",
+            vec![("HOME", home.as_path()), ("CARGO_HOME", cargo.as_path())],
+            true,
+            false,
+        ),
+        (
+            "CARGO_HOME unset",
+            vec![("HOME", home.as_path())],
+            false,
+            true,
+        ),
+        (
+            "CARGO_HOME empty",
+            vec![("HOME", home.as_path()), ("CARGO_HOME", Path::new(""))],
+            false,
+            true,
+        ),
+        (
+            "HOME unset",
+            vec![("CARGO_HOME", cargo.as_path())],
+            true,
+            false,
+        ),
+        ("both unset", Vec::new(), false, false),
+    ] {
+        let grants = compile(&variables).expect(label);
+        assert_eq!(
+            grants_read(&grants, &named_state),
+            named,
+            "{label}: {grants:?}"
+        );
+        assert_eq!(
+            grants_read(&grants, &default_state),
+            default,
+            "{label}: {grants:?}"
+        );
+    }
+}
+
 /// The same refusal holds at the spawn entry: a relative value returns an error
 /// and no child is ever started.
 #[test]
-fn a_relative_xdg_config_home_refuses_the_spawn_before_a_child_starts() {
+fn a_relative_state_root_refuses_the_spawn_before_a_child_starts() {
     if unenforceable() {
         return;
     }
@@ -1289,23 +1376,25 @@ fn a_relative_xdg_config_home_refuses_the_spawn_before_a_child_starts() {
         read: vec![fixture.root()],
         ..LandlockBoundary::default()
     };
-    let request = ExecRequest {
-        environment_mode: EnvironmentMode::ClearAndSet(vec![
-            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
-            ("XDG_CONFIG_HOME".to_string(), "relative/xdg".to_string()),
-        ]),
-        ..fixture_request(&fixture)
-    };
+    for variable in ["HOME", "CARGO_HOME", "XDG_CONFIG_HOME"] {
+        let request = ExecRequest {
+            environment_mode: EnvironmentMode::ClearAndSet(vec![
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                (variable.to_string(), "relative/state".to_string()),
+            ]),
+            ..fixture_request(&fixture)
+        };
 
-    let error = spawn_under_linux_landlock_boundary(
-        &orbit_common::Env::capture(),
-        &request,
-        &boundary,
-        &[],
-    )
-    .expect_err("a relative XDG_CONFIG_HOME refuses the spawn");
-    assert!(
-        matches!(error, OrbitError::InvalidInput(_)),
-        "expected InvalidInput before any child starts, got: {error:?}"
-    );
+        let error = spawn_under_linux_landlock_boundary(
+            &orbit_common::Env::capture(),
+            &request,
+            &boundary,
+            &[],
+        )
+        .expect_err("a relative value refuses the spawn");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput before any {variable} child starts, got: {error:?}"
+        );
+    }
 }
