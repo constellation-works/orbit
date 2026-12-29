@@ -256,6 +256,22 @@ pub(in crate::executor::automation::vcs) fn execute(
     )
 }
 
+/// Run a single-shot `gh` command (such as PR creation or draft recovery
+/// mutations) without blind retries, keeping GitHub's authenticated rate limit
+/// typed on [`PrivateVcsFailure::read_throttle`].
+pub(in crate::executor::automation::vcs) fn execute_gh_throttled(
+    process_env: &dyn VcsEnvironment,
+    args: Vec<String>,
+    current_dir: Option<&Path>,
+    timeout_ms: u64,
+    operation: &str,
+) -> Result<orbit_exec::ExecutionResult, OrbitError> {
+    succeeded_read(
+        run_vcs_process(process_env, "gh", args, current_dir, timeout_ms)?,
+        operation,
+    )
+}
+
 fn build_unbound_gh_request(
     program: &str,
     args: Vec<String>,
@@ -420,6 +436,64 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
         &request,
         resources,
     ))
+}
+
+/// The latest GitHub-observed exhausted reset among `resources` for the
+/// delivery environment at `workspace`. Checks the host's shared quota record
+/// first (observed resets only, never an invented fallback hold interval), and
+/// otherwise reads GitHub's free `rate_limit` endpoint once. Returns `None`
+/// when no authenticated exhausted reset is known.
+pub(in crate::executor::automation::vcs) fn observed_exhausted_quota_reset(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    resources: &[&str],
+) -> Option<(String, u64)> {
+    const UNAUTHENTICATED_LIMIT: u64 = 60;
+    if process_env.forge_transport().is_none()
+        && let Ok(request) = build_vcs_request(
+            process_env,
+            "gh",
+            vec!["api".into(), "rate_limit".into()],
+            Some(workspace),
+            super::DEFAULT_TIMEOUT_MS,
+        )
+        && let Some(observed) = orbit_tools::github_quota::observed_exhausted_reset(
+            process_env.command_inputs(),
+            &request,
+            resources,
+        )
+    {
+        return Some(observed);
+    }
+    let result = run_vcs_process(
+        process_env,
+        "gh",
+        vec!["api".into(), "rate_limit".into()],
+        Some(workspace),
+        super::DEFAULT_TIMEOUT_MS,
+    )
+    .ok()?;
+    if !result.success {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&result.stdout).ok()?;
+    let core_limit = parsed.pointer("/resources/core/limit")?.as_u64()?;
+    if core_limit <= UNAUTHENTICATED_LIMIT {
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    resources
+        .iter()
+        .filter_map(|name| {
+            let entry = parsed.pointer(&format!("/resources/{name}"))?;
+            let remaining = entry.get("remaining")?.as_u64()?;
+            let reset = entry.get("reset")?.as_u64()?;
+            (remaining == 0 && reset > now).then(|| ((*name).to_string(), reset))
+        })
+        .max_by_key(|(_, reset)| *reset)
 }
 
 pub(in crate::executor::automation::vcs) fn succeeded(

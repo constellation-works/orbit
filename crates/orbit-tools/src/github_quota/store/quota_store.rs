@@ -54,6 +54,33 @@ impl GithubQuotaStore {
         }
     }
 
+    /// The latest GitHub-observed exhausted reset among `resources`
+    /// (`remaining == 0` and `reset > now`), ignoring any local hold whose
+    /// reset was not observed from GitHub's rate-limit endpoint.
+    pub fn observed_exhausted_reset(
+        &self,
+        account: &str,
+        resources: &[&str],
+        now: u64,
+    ) -> Option<(String, u64)> {
+        let record = match Self::load(&self.record_path(account)) {
+            Ok(record) => record,
+            Err(error) => {
+                tracing::warn!(target: "orbit_tools::github_quota", %error,
+                    "GitHub quota record unreadable; treating observed exhausted reset as unknown");
+                return None;
+            }
+        };
+        resources
+            .iter()
+            .filter_map(|name| {
+                let entry = record.resources.get(*name)?;
+                let (_, remaining, reset) = entry.current(now)?;
+                (remaining == 0).then(|| ((*name).to_string(), reset))
+            })
+            .max_by_key(|(_, reset)| *reset)
+    }
+
     /// The lock acquisition policy: the helper's default, shortened to what is
     /// left of the request's budget (none left tries the lock once).
     fn lock_options(&self) -> orbit_common::fs::io::FileLockOptions {
