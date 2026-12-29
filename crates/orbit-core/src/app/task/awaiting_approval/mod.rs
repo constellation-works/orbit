@@ -14,13 +14,12 @@ use orbit_store::contract::ExecutionClaimPhase;
 use orbit_types::desktop::DesktopReviewDecision;
 use orbit_types::task::{RecordedReviewVerdict, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::current_completion_hold;
-use orbit_types::workflow::handoff::{HandoffAuthorizationSource, HandoffDelivery};
+use orbit_types::workflow::handoff::HandoffDelivery;
 
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task::desktop::pull_number;
 use crate::app::task::{self, DeliveryCompletion, TaskReviewPort, TaskRunReadPort};
 use crate::runtime::Run;
-use crate::unit::distributed::admission_claims;
 
 pub use label::refresh_awaiting_approval_labels;
 
@@ -117,8 +116,8 @@ fn pull_request_awaiting_a_person(
             .filter(|_| asked)
             .and_then(|number| number.parse().ok()));
     };
-    let claims = admission_claims(rt.stored())?;
-    let Some(accepted) = claims.find_accepted_handoff(&claim.claim.claim_id)? else {
+    let tasks = rt.stored().stores().tasks();
+    let Some(accepted) = tasks.find_accepted_handoff(&claim.claim.claim_id)? else {
         return Ok(None);
     };
     let HandoffDelivery::PullRequest { number } = accepted.handoff.candidate.delivery else {
@@ -126,19 +125,13 @@ fn pull_request_awaiting_a_person(
     };
     // The start request exists once the landing is authorized, by the owner's
     // policy or by an operator's approval.
-    let asked = if rt
-        .stored()
-        .stores()
-        .tasks()
+    let asked = if tasks
         .observe_landing_start_request(&accepted.handoff_id)?
         .is_none()
     {
         held || asks_for_every_landing
     } else {
-        held && !matches!(
-            claims.current_landing_authorization(&accepted)?.source,
-            HandoffAuthorizationSource::Operator
-        )
+        held && !task::operator_approved(rt.stored(), &accepted)
     };
     Ok(asked.then_some(number))
 }
