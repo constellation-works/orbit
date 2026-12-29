@@ -4,10 +4,11 @@
 //! scripted probe supplies destination answers without SSH.
 
 mod workspace_route {
-    use super::*;
     use orbit_tools::OwnerCoordinator;
     use orbit_types::task::ExecutionLocation;
     use orbit_types::tool::WorkerInvocation;
+
+    use super::*;
 
     fn destinations() -> Vec<Destination> {
         vec![
@@ -1084,8 +1085,9 @@ mod task_route {
 }
 
 mod notice_aggregation {
-    use super::*;
     use orbit_types::workspace::WorkspaceStatus;
+
+    use super::*;
 
     const OTHER_MACHINE: &str = "hm_other";
 

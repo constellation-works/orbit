@@ -5,16 +5,14 @@
 /// another process may commit to while this process only observes it.
 #[cfg(unix)]
 mod read_only_observation {
+    use orbit_common::StorageLayer;
+    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
+    use rusqlite::Connection;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
-
-    use rusqlite::Connection;
-
-    use orbit_common::StorageLayer;
-    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
 
     const SQLITE_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
