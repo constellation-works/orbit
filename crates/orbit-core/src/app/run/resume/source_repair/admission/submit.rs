@@ -465,6 +465,7 @@ impl SourceRepairSubmission<'_> {
             ancestors,
             review_checkpoints: BTreeMap::new(),
             checkpoint_batch_id: None,
+            quota_delivery_task_ids: Default::default(),
             merge_quota_recovery: None,
             pinned_definition: None,
             completion_repair: false,

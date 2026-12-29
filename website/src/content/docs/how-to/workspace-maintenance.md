@@ -1,6 +1,6 @@
 ---
 title: Maintain and remove workspaces
-description: "Inspect a workspace, sync shipped defaults after an upgrade, apply migrations, rename a workspace, rebind a moved checkout or Git remote, and remove or tear down a workspace."
+description: "Inspect a workspace, sync shipped defaults after an upgrade, apply migrations, inspect and compact owner admission receipt storage, rename a workspace, rebind a moved checkout or Git remote, and remove or tear down a workspace."
 reader: "an operator who maintains registered Orbit workspaces"
 question: "how do I keep a workspace current, move or rename it, and remove it?"
 ---
@@ -256,6 +256,74 @@ orbit migrate --backfill-claimed-effort --workspace my-project
 
 The owner records an effort only for claims that follower ran and never
 replaces one it already holds.
+
+## Maintain owner admission receipt storage
+
+In a [distributed drain](/how-to/distributed-drain/) setup, the owner keeps a
+receipt for every admission request a follower makes, so a repeated request
+replays its original outcome instead of admitting work twice. Full receipts
+carry the whole request and outcome, so on a long-lived owner they are the
+part of the store that keeps growing. Inspect them, and compact the ones
+that no longer need to stay full, with one operator command:
+
+```bash
+orbit doctor admission-receipts            # inspect; change nothing
+orbit doctor admission-receipts --compact  # replace eligible receipts with tombstones
+orbit doctor admission-receipts --json
+```
+
+Run it on the owner's checkout. A replica checkout is refused: admission
+receipts live only on the owner. Inspection is read-only and never recovers
+an interrupted task commit, so it is refused while a pending commit still
+waits to be recovered; run the command that recovers it, then inspect again.
+
+The report leads with how many receipts the invocation compacted (0 without
+`--compact`), then counts and logical payload bytes for three separately
+accounted categories: full admission receipts, permanent tombstones, and
+claim-mutation receipts. The byte counts are the receipts' payloads only.
+They exclude row keys, indexes, free pages and the WAL, so they track how
+much full receipt content the store holds, not the disk usage of the store
+file. Inspect first; compact when the full-receipt count or bytes are the
+growth you are chasing, not as part of routine upgrades.
+
+### What compaction keeps protected
+
+`--compact` replaces each eligible full receipt with a permanent tombstone
+that keeps the receipt's machine, request ID and input digest. No identity
+is deleted, and a tombstone never expires. A replay of a compacted request
+still matches its original input: the same request answers as expired and
+admits no new claim, changed input is refused as a mismatch, and a receipt
+lookup reports the outcome as expired with no replacement permitted.
+Running `--compact` again compacts nothing new.
+
+Eligible receipts are idle ones, whose request admitted nothing, and
+receipts whose claim has settled. Everything else stays full:
+
+- a receipt for an unsettled claim — claimed, running, handed off, or
+  waiting on a repair — replays its live outcome unchanged;
+- a receipt for a failed or revoked claim whose preserved candidate kept a
+  pull request, because its original ship contract is still the authority
+  that lets that pull request settle externally after a later merge;
+- a receipt whose claim state cannot be read: a missing claim row is not
+  proof of settlement, so the receipt is left alone.
+
+Malformed claim state fails the whole compaction before anything is
+written. Compaction and admission share one boundary, so a receipt cannot
+compact underneath an admission that is deciding on it.
+
+### Claim-mutation receipts are accounted separately
+
+The claim-mutation line in the report counts a different receipt family:
+the stored outcomes of claim mutations, such as settling or failing a
+claim. Admission receipt maintenance never prunes them, whatever
+`--compact` does to admission receipts. They are pruned on their own
+schedule instead: when a mutation settles a claim, the settled claims'
+mutation receipts from more than seven days earlier are deleted, and a
+pruning failure is logged and retried at the next settlement rather than
+undoing the mutation. Once settled, a claim refuses every later mutation
+but an operator recovery of a failed claim, and the retained claim row —
+not its mutation receipts — is what keeps an old mutation ID from acting
+again.
 
 ## Rebind a moved checkout
 

@@ -1,14 +1,14 @@
 //! Plugin tools over the real MCP server process: an enabled plugin's tool is
 //! advertised and callable; a disabled one is absent.
 
-use super::*;
-
 #[cfg(unix)]
 #[path = "plugins_agent_callable.rs"]
 mod agent_callable;
 
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
+
+use super::*;
 
 #[cfg(unix)]
 macro_rules! require_plugin_sandbox {

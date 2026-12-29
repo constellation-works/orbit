@@ -1256,10 +1256,20 @@ those checks as required. This grants another observation, never a merge: the pr
 report a mergeable state and all required and owner-owed checks must pass. Persistent pending checks
 stop at the original deadline. A stopped authorized handoff with typed `waiting_gate` evidence
 resumes through the owner clock sweep after a fresh observation confirms the gate has cleared,
-subject to fresh candidate and authority checks. The sweep allows at most three automatic retries
+subject to fresh candidate and authority checks and to the persisted base-update reservation check:
+before probing the waiting gate or reserving another attempt, the sweep parks the handoff whenever
+reservation history is unreadable or the latest persisted reservation for the repository and PR
+bounds later attempts (causes other than `base_inherited_refresh`, `inherited`, and
+`auto_fix_landed`) and has passed its original absolute deadline, regardless of which
+`waiting_gate` the stop recorded. The one exception is a readable `Merged` PR status whose
+`head_sha` differs from the reserved head, allowing a readback attempt to verify and settle that
+delivery. While parked (unmerged, unreadable, or merged at the unchanged reserved head), the
+attempt and automatic retry budget remain intact; operators inspect the PR and reservation before
+explicit recovery (`orbit task recover-claim`). The sweep allows at most three automatic retries
 (landing attempts 2–4) with minimum 60/120/240-second backoffs; explicit retries count toward that
 ceiling. Other stops and stops after the automatic retry budget is exhausted use the operator's
-**Try landing again** or `orbit task retry-handoff` procedure. Pre-write transient forge-observation
+**Try landing again** or `orbit task retry-handoff` procedure (an expired bounding reservation
+keeps its original deadline and requires inspection and `orbit task recover-claim`). Pre-write transient forge-observation
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.

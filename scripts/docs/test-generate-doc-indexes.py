@@ -207,14 +207,154 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             self.assertIn("docs/new-area/page.md", result.stderr)
             self.assertIn("not covered", result.stderr)
 
+    def test_reference_link_covers_page_and_code_example_does_not(self):
+        cases = [
+            (
+                "full reference link",
+                "See [New Area][new-area].\n\n[new-area]: ../new-area/page.md\n",
+                True,
+            ),
+            (
+                "collapsed reference link",
+                "See [New Area][].\n\n[new area]: ../new-area/page.md\n",
+                True,
+            ),
+            (
+                "shortcut reference link",
+                "See [New Area].\n\n[new area]: ../new-area/page.md\n",
+                True,
+            ),
+            (
+                "inline link in fenced code block",
+                "Example:\n\n```markdown\n[New Area](../new-area/page.md)\n```\n",
+                False,
+            ),
+            (
+                "inline link in code span",
+                "Example: `[New Area](../new-area/page.md)`.\n",
+                False,
+            ),
+            (
+                "unused reference definition",
+                "No rendered link here.\n\n[new-area]: ../new-area/page.md\n",
+                False,
+            ),
+            (
+                "tilde fence in a block quote",
+                "> ~~~\n> [New Area](../new-area/page.md)\n> ~~~\n",
+                False,
+            ),
+            (
+                "tilde fence in a list item",
+                "- Example:\n\n  ~~~\n  [New Area](../new-area/page.md)\n  ~~~\n",
+                False,
+            ),
+            (
+                "fence opening a list item in a quote",
+                "> 1. ```\n>    [New Area](../new-area/page.md)\n>    ```\n",
+                False,
+            ),
+            (
+                "link after a quoted fence ends with its quote",
+                "> ```\n> example\n\n[New Area](../new-area/page.md)\n",
+                True,
+            ),
+            (
+                "literal backticks in separate paragraphs",
+                "A ` mark.\n\n[New Area](../new-area/page.md)\n\nA ` mark.\n",
+                True,
+            ),
+            (
+                "literal backticks in separate list items",
+                "- A ` mark.\n- [New Area](../new-area/page.md)\n- A ` mark.\n",
+                True,
+            ),
+            (
+                "code spans spelling comment delimiters",
+                "Open with `<!--`.\n\n[New Area](../new-area/page.md)\n\n"
+                "Close with `-->`.\n",
+                True,
+            ),
+            (
+                "link in a comment block",
+                "<!--\n\n[New Area](../new-area/page.md)\n-->\n",
+                False,
+            ),
+            (
+                "reference defined in a block quote",
+                "See [New Area][ref].\n\n> [ref]: ../new-area/page.md\n",
+                True,
+            ),
+            (
+                "definition-shaped line inside a paragraph",
+                "See [New Area][ref].\n\nSome text\n[ref]: ../new-area/page.md\n",
+                False,
+            ),
+        ]
+        for name, body, should_pass in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory(
+                prefix="doc-indexes-links-", dir=SCRATCH_ROOT
+            ) as directory:
+                repo = make_repo(directory)
+                config_dir = repo / "docs/config"
+                config_dir.mkdir()
+                (config_dir / "README.md").write_text(
+                    "---\ntype: context\nsummary: Start page.\n---\n\n# Start\n\n" + body,
+                    encoding="utf-8",
+                )
+                new_area = repo / "docs/new-area"
+                new_area.mkdir()
+                (new_area / "page.md").write_text(
+                    "---\ntype: context\nsummary: New area page.\n---\n\n# New Area\n",
+                    encoding="utf-8",
+                )
+                commit_all(repo)
+                written = run_generator(repo)
+                self.assertEqual(
+                    written.returncode, 0, written.stdout + written.stderr
+                )
+                result = run_generator(repo, "--check")
+                if should_pass:
+                    self.assertEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("docs/new-area/page.md", result.stderr)
+                    self.assertIn("not covered", result.stderr)
+
     def test_covered_file_without_type_or_summary_fails_check(self):
         cases = [
             ("missing type",
-             "---\nsummary: Fixture guide.\n---\n\n# Guide\n", "type"),
+             "---\nsummary: Fixture guide.\n---\n\n# Guide\n", "missing: type"),
             ("missing summary",
-             "---\ntype: context\n---\n\n# Guide\n", "summary"),
+             "---\ntype: context\n---\n\n# Guide\n", "missing: summary"),
+            ("comment-only values",
+             "---\ntype: # note\nsummary: # note\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("yaml null values",
+             "---\ntype: null\nsummary: ~\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("empty quoted values",
+             "---\ntype: \"\"\nsummary: '   '\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("tagged null values",
+             "---\ntype: !!null null\nsummary: !!null null\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("empty block scalars",
+             "---\ntype: |-\nsummary: >2-\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("aliased null value",
+             "---\ntype: &none ~\nsummary: *none\n---\n\n# Guide\n",
+             "missing: type, summary"),
+            ("invalid yaml",
+             "---\ntype: context\nsummary: Guide: setup\n---\n\n# Guide\n",
+             "invalid YAML frontmatter"),
+            ("unclosed frontmatter fence",
+             "---\ntype: context\nsummary: Fixture guide.\n\n# Guide\n",
+             "missing closing frontmatter fence"),
         ]
-        for name, content, key in cases:
+        for name, content, expected in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory(
                 prefix="doc-indexes-frontmatter-", dir=SCRATCH_ROOT
             ) as directory:
@@ -229,7 +369,93 @@ class GenerateDocIndexesFixture(unittest.TestCase):
                 result = run_generator(repo, "--check")
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("docs/design-patterns/guide.md", result.stderr)
-                self.assertIn(f"missing: {key}", result.stderr)
+                self.assertIn(expected, result.stderr)
+
+    def test_indented_frontmatter_values_pass_check(self):
+        with tempfile.TemporaryDirectory(
+            prefix="doc-indexes-indented-", dir=SCRATCH_ROOT
+        ) as directory:
+            repo = make_repo(directory)
+            config_dir = repo / "docs/config"
+            config_dir.mkdir()
+            (config_dir / "README.md").write_text(
+                "---\ntype:\n  context\nsummary:\n  Start page written\n"
+                "  over two lines.\n---\n\n# Start\n",
+                encoding="utf-8",
+            )
+            written = run_generator(repo)
+            self.assertEqual(written.returncode, 0, written.stdout + written.stderr)
+            result = run_generator(repo, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_entry_docs_need_frontmatter_and_other_design_docs_do_not(self):
+        cases = [
+            ("active", "valid-feature", "1_overview.md"),
+            ("archived overview", "_archived/old", "1_overview.md"),
+            ("archived scope", "_archived/old", "1_scope.md"),
+        ]
+        for name, folder, entry in cases:
+            for field in ("type", "summary"):
+                with self.subTest(case=name, missing=field), tempfile.TemporaryDirectory(
+                    prefix="doc-indexes-entry-", dir=SCRATCH_ROOT
+                ) as directory:
+                    repo = make_repo(directory)
+                    design = write_design(repo, folder, "DS-02", entry=entry)
+                    for other in ("2_design.md", "specs/detail.md"):
+                        (design / other).parent.mkdir(exist_ok=True)
+                        (design / other).write_text("# Detail\n", encoding="utf-8")
+                    commit_all(repo)
+                    written = run_generator(repo)
+                    self.assertEqual(
+                        written.returncode, 0, written.stdout + written.stderr
+                    )
+                    complete = run_generator(repo, "--check")
+                    self.assertEqual(
+                        complete.returncode, 0, complete.stdout + complete.stderr
+                    )
+                    page = design / entry
+                    lines = page.read_text(encoding="utf-8").splitlines(keepends=True)
+                    page.write_text(
+                        "".join(l for l in lines if not l.startswith(field + ":")),
+                        encoding="utf-8",
+                    )
+                    run_generator(repo)
+                    result = run_generator(repo, "--check")
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(
+                        f"docs/design/{folder}/{entry} needs {field} frontmatter",
+                        result.stderr,
+                    )
+                    self.assertNotIn("2_design.md", result.stderr)
+                    self.assertNotIn("detail.md", result.stderr)
+
+    def test_docs_wiki_is_audited_and_root_wiki_stays_outside(self):
+        with tempfile.TemporaryDirectory(
+            prefix="doc-indexes-wiki-", dir=SCRATCH_ROOT
+        ) as directory:
+            repo = make_repo(directory)
+            root_wiki = repo / "wiki"
+            root_wiki.mkdir()
+            (root_wiki / "Home.md").write_text("# Root Wiki\n", encoding="utf-8")
+            commit_all(repo)
+            self.assertEqual(run_generator(repo).returncode, 0)
+            root_only = run_generator(repo, "--check")
+            self.assertEqual(
+                root_only.returncode, 0, root_only.stdout + root_only.stderr
+            )
+
+            docs_wiki = repo / "docs/wiki"
+            docs_wiki.mkdir()
+            (docs_wiki / "page.md").write_text("# Unindexed Wiki Page\n", encoding="utf-8")
+            commit_all(repo)
+            result = run_generator(repo, "--check")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("docs/wiki/page.md is not covered", result.stderr)
+            self.assertIn(
+                "docs/wiki/page.md needs type and summary frontmatter",
+                result.stderr,
+            )
+            self.assertNotIn("wiki/Home.md", result.stderr)
 
     def test_vendored_standards_file_is_excepted(self):
         with tempfile.TemporaryDirectory(

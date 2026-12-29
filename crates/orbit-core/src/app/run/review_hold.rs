@@ -78,6 +78,9 @@ pub struct ReviewHold {
     pub next_summary: String,
     /// Open `handed_off` claim blocking ordinary approval of a completion hold.
     pub handed_off_claim: Option<HandedOffReviewClaim>,
+    /// True when the held delivery run carries explicit operator source-repair
+    /// admission (`SOURCE_REPAIR_KEY`), which generic `orbit job resume` refuses.
+    pub source_repair: bool,
 }
 
 impl ReviewHold {
@@ -85,7 +88,8 @@ impl ReviewHold {
     /// handed-off claim approves the task after the pull request is merged;
     /// with an open handed-off claim, approval is refused, so it names
     /// `settle-merged` (or `recover-claim` for a non-PR local candidate).
-    /// Forge-observation and unsent merge quota holds resume their runs.
+    /// Forge-observation and unsent merge quota holds resume their runs unless
+    /// an explicit source repair admitted the run.
     #[must_use]
     pub fn next_command(&self, workspace_id: &str, task_id: &str) -> String {
         match self.kind {
@@ -181,13 +185,39 @@ impl ReviewHold {
     }
 
     fn resumes_completion(&self) -> bool {
-        matches!(
-            self.code
-                .as_deref()
-                .and_then(DeliveryRefusal::from_error_code),
-            Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
-        )
+        !self.source_repair
+            && matches!(
+                self.code
+                    .as_deref()
+                    .and_then(DeliveryRefusal::from_error_code),
+                Some(
+                    DeliveryRefusal::ForgeObservationUnavailable
+                        | DeliveryRefusal::MergeQuotaUnsent
+                )
+            )
     }
+}
+
+/// True when `run` was admitted by explicit operator source-repair authority,
+/// which covers one attempt only and is always refused by generic resume.
+pub(crate) fn is_source_repair_run(run: &JobRun) -> bool {
+    run.input.as_ref().is_some_and(|input| {
+        input
+            .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
+            .is_some()
+    })
+}
+
+/// Next-step guidance for a held explicit source-repair run whose refusal
+/// would otherwise direct the operator to resume.
+pub(crate) fn source_repair_hold_next_step(run_id: &str) -> String {
+    format!(
+        "Inspect run {run_id}; operator source-repair authority covers one attempt only, so do \
+         not resume this held run. Submit a new explicit source-repair request (if this attempt \
+         published a new head), review and merge the pull request and run `orbit task \
+         settle-merged <task-id>`, or discard it with `orbit task update <task-id> --status \
+         backlog --discard-candidate`."
+    )
 }
 
 /// The task's open `handed_off` claim, if one is active on this owner.
@@ -269,6 +299,16 @@ pub fn current_review_hold(
         && let Some(refusal) = delivery_refusal_code(run)
     {
         let code = refusal.error_code();
+        let source_repair = is_source_repair_run(run);
+        let next_summary = if source_repair
+            && matches!(
+                refusal,
+                DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent
+            ) {
+            source_repair_hold_next_step(&run.run_id)
+        } else {
+            refusal.operator_next_step(&run.run_id)
+        };
         return Ok(Some(ReviewHold {
             kind: ReviewHoldKind::DeliveryHold,
             code: Some(code.to_string()),
@@ -280,8 +320,9 @@ pub fn current_review_hold(
             pr_number: task.github_pr_number().map(str::to_string),
             since: run.finished_at.unwrap_or(run.recency_at()),
             reason: code.to_string(),
-            next_summary: refusal.operator_next_step(&run.run_id),
+            next_summary,
             handed_off_claim: None,
+            source_repair,
         }));
     }
     let Some(hold) = current_completion_hold(task.status, history) else {
@@ -308,6 +349,7 @@ pub fn current_review_hold(
         reason: hold.summary(),
         next_summary: next_summary.to_string(),
         handed_off_claim,
+        source_repair: false,
     }))
 }
 

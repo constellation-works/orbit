@@ -21,6 +21,13 @@ pub enum HeldStepCause {
         /// tasks the job's input names.
         delivery_task_ids: Vec<String>,
     },
+    /// Completion held on a local quota refusal with a known reset (such as
+    /// `gh pr view` hitting the exhausted `graphql` guard or a throttled base
+    /// read without a local `core` hold). Carries that distinction to the job
+    /// executor so source-repair guidance mentions the reset only when one
+    /// exists. Never stored.
+    #[serde(skip)]
+    CompletionQuotaObservation,
 }
 
 /// A deliberate delivery refusal that parks a run. Only the raising boundary

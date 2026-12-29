@@ -17,7 +17,7 @@ use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, TaskHistoryEntry};
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal,
     GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, OrbitBuild, PROVIDER_LIMIT_ERROR_CODE,
-    ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
+    PROVIDER_UNAVAILABLE_ERROR_CODE, ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
 };
 use serde::Serialize;
 use std::collections::HashMap;
@@ -204,6 +204,9 @@ pub enum SettlementOutcome {
     DeliveryHold,
     /// A provider usage limit released the claim for a later admission.
     ProviderLimitHold,
+    /// An unavailable provider released the claim for a later admission and
+    /// excluded that crew for the drain window.
+    ProviderUnavailableHold,
     /// The executor's Git object store has an external hard link.
     GitObjectLinkHold,
     /// A required check failed on the base as well. The claim is released
@@ -300,19 +303,31 @@ impl SettlementAccounting {
                 Self::of(Outcome::BaselineRed, "baseline_red")
             }
             "unrecorded" => Self::of(Outcome::Unrecorded, "unrecorded"),
-            // A recorded provider limit is a designed wait only on a provider
-            // release. Other provider failures and absent root evidence count.
-            _ if settlement.kind == Some(ClaimSettlementKind::Release)
-                && class == Some(ClaimFailureClass::Provider)
-                && settlement.evidence == "provider_unavailable"
-                && settlement
+            // An authenticated provider release is a designed wait: the owner
+            // returned the task to backlog and excluded the crew or held
+            // admission. A recorded `provider_limit` root code keeps its more
+            // specific outcome; other provider releases with typed
+            // `provider_unavailable` evidence are unavailable-provider holds.
+            // Incompatible kinds, classes or absent typed evidence stay
+            // counted failures.
+            "provider_unavailable"
+                if settlement.kind == Some(ClaimSettlementKind::Release)
+                    && class == Some(ClaimFailureClass::Provider) =>
+            {
+                if settlement
                     .run_evidence
                     .root_cause
                     .as_ref()
                     .and_then(|cause| cause.code.as_deref())
-                    == Some(PROVIDER_LIMIT_ERROR_CODE) =>
-            {
-                Self::of(Outcome::ProviderLimitHold, PROVIDER_LIMIT_ERROR_CODE)
+                    == Some(PROVIDER_LIMIT_ERROR_CODE)
+                {
+                    Self::of(Outcome::ProviderLimitHold, PROVIDER_LIMIT_ERROR_CODE)
+                } else {
+                    Self::of(
+                        Outcome::ProviderUnavailableHold,
+                        PROVIDER_UNAVAILABLE_ERROR_CODE,
+                    )
+                }
             }
             // The leaf's own recorded step code, on the class an interrupted
             // leaf settles under. A follower that sent no run record, or any

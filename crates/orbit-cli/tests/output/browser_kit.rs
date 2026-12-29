@@ -4,10 +4,11 @@
 
 #[cfg(target_os = "linux")]
 mod verification_errors {
-    use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::Command;
+
+    use super::*;
 
     /// Refuse process creation only in this CLI child. Threads remain available
     /// for logging; clone3 falls back to clone so its flags can be inspected.
@@ -151,8 +152,9 @@ mod verification_errors {
 
 #[cfg(target_os = "linux")]
 mod library_recovery {
-    use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
 
     fn executable(bin: &Path, name: &str, body: &str) {
         let path = bin.join(name);

@@ -2,9 +2,10 @@
 
 #[cfg(feature = "test-support")]
 mod fixture {
-    use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    use super::*;
 
     pub(super) type Clock = Rc<(Box<dyn Fn() -> Instant>, Box<dyn Fn(Duration)>)>;
 

@@ -253,6 +253,8 @@ six contain index stages 0 through 3 as trees. This preserves unmerged
 versions and edits as well as the branch's unpublished commits. A dry run
 reports `would_remove` without creating the ref.
 
+Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
+
 A rebase run with `--autostash` puts the staged and unstaged edits aside before
 it starts, and records them only in a file under the rebase state directory.
 Collection saves that stash commit as the recovery ref's parent 7 (and a second
@@ -274,7 +276,37 @@ For a worktree back on its branch, run `git rebase --quit` in it: Git moves the
 edits to the stash list, which the repository keeps, and the next sweep can
 collect the worktree.
 
-Inspect the reported ref with `git show <ref>:<path>` for working content, `git show <ref>^2` for the original branch, or `git show <ref>^<stage-parent>:<path>` for an index version (parent 3 is stage 0, through parent 6 for stage 3). This is a recovery snapshot, not a resumable rebase. Keep the ref until its content is no longer needed; delete it explicitly with `git update-ref -d <ref>` when finished. If the snapshot cannot preserve the candidate or changes during collection, GC retains the worktree. In particular, an ignored path in the index keeps it: a scratch index could miss that path’s separate working version.
+### Interrupted merges
+
+`git merge --autostash` records the edits it put aside only in
+`MERGE_AUTOSTASH`, and `git gc` can expire that commit even while the worktree
+stands. A settled worktree holding the file is kept as
+`skipped:autostash_unsaved`, and a deleting sweep saves the commit under
+`refs/orbit/autostash/<commit>`. Run `git merge --abort` in it to reapply the
+edits, or `git merge --quit` to move them to the stash list; the next sweep can
+then collect it.
+
+### Checkouts deleted by hand
+
+Any `git worktree prune` drops the entry of a deleted checkout, with the edits
+a rebase or merge put aside there. Every sweep looks for such entries first,
+whatever `--run` names:
+
+- A deleting sweep saves each commit under `refs/orbit/autostash/<commit>` and
+  reports `saved_autostash`; a dry run reports `would_save_autostash`. The
+  entry can then be pruned. Restore with
+  `git worktree add --detach <directory> '<ref>^1'` and
+  `git -C <directory> stash apply --index '<ref>'`.
+- Edits that cannot be proven saved report `skipped:autostash_unsaved`, and a
+  deleting sweep locks the entry against every prune. Recover what it holds,
+  then delete its `locked` file.
+
+An entry whose `gitdir` record does not lead to a file counts as deleted too.
+A prune that runs before the first sweep still drops the entry.
+
+Collection reads these files, `head-name`, `orig-head` and the lock reason
+without following a link to the file or its directory, without blocking, and
+only when short.
 
 ### Restore from a rescue patch and manage patch storage
 

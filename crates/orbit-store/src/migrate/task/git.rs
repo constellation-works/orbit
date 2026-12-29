@@ -221,6 +221,16 @@ impl<'a> GitRunner<'a> {
             "origin",
         ])?;
         if remotes_match(expected_remote, &observed) {
+            if observed != expected_remote {
+                self.run(&[
+                    "--git-dir",
+                    path_str(git_dir, self.label)?,
+                    "remote",
+                    "set-url",
+                    "origin",
+                    expected_remote,
+                ])?;
+            }
             return Ok(());
         }
         Err(self.error(format!(

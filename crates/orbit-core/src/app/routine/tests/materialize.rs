@@ -8,7 +8,6 @@
 mod confinement {
     use std::os::unix::fs::symlink;
     use std::path::Path;
-
     use tempfile::tempdir;
 
     use super::{

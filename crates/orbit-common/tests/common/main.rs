@@ -88,11 +88,12 @@ mod counting_allocator {
 /// gives it no chance to run its own cleanup.
 #[cfg(unix)]
 mod orphaned_fixture_children {
-    use super::*;
     use orbit_common::test_env::{PsRun, ps_stat, report_ps_denied, run_child_test_within};
     use std::io::Write;
     use std::path::Path;
     use std::time::Instant;
+
+    use super::*;
 
     const DIR_ENV: &str = "ORBIT_ORPHAN_FIXTURE_DIR";
 
@@ -445,16 +446,15 @@ mod orphaned_fixture_children {
 /// kernel is observable without a power cut.
 #[cfg(unix)]
 mod durability_syncs {
-    use std::ffi::OsStr;
-    use std::fs::File;
-    use std::os::fd::OwnedFd;
-    use std::process::Command;
-
     use orbit_common::fs::io::{
         RELAXED_DURABILITY_ENV, relaxed_durability_requested, sqlite_synchronous, sync_file,
         sync_file_data,
     };
     use orbit_common::test_env::{assert_child_test_passed, require_durable_syncs, run_child_test};
+    use std::ffi::OsStr;
+    use std::fs::File;
+    use std::os::fd::OwnedFd;
+    use std::process::Command;
 
     const CHILD: &str = "durability_syncs::sync_probe_child";
 

@@ -16,6 +16,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::landing::settlement_hold_detail;
+use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
 use crate::app::task::HandoffReceipt;
 use crate::app::task::ensure_post_deploy_criteria_met;
@@ -34,6 +35,7 @@ use crate::app::task::external_merge::refusal::{
     MergeSettlementRefusalCode, hold_refusal_already_recorded,
 };
 use crate::app::task::unsettled_claim_reason;
+use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::MergedPullRequest;
@@ -359,7 +361,7 @@ pub(in crate::app::task::external_merge) fn settlement_candidate(
 /// unrecorded, when `stage` is [`SettlementStage::PostMerge`]. Nor does a
 /// hold refuse what the merged head's checks decide where the write reads
 /// them: an interrupted completion or a preserved backlog delivery after the
-/// merge, and a linked delivery in a targeted settlement. A
+/// merge, an authenticated replacement, and a linked delivery in a targeted settlement. A
 /// [`SettlementStage::PreMerge`] selection refuses every hold, so a landing
 /// never merges an open pull request that leaves any criterion open. The
 /// write rechecks against the evidence it actually observed. A stopped
@@ -424,7 +426,25 @@ pub(in crate::app::task::external_merge) fn settlement_candidate_with_claims(
     // what those checks decide waits for that read. The sweep anticipates
     // nothing for a linked task: it already keeps a held one, below, until
     // that hold is recorded.
-    let reads_after_merge = interrupted_completion || backlog_delivery.is_some();
+    // A replacement is only a possibility at this point. The merge and its
+    // current publication/review authority are verified before any write.
+    let replacement = stage != SettlementStage::PreMerge
+        && revoked.is_none()
+        && backlog_delivery.is_none()
+        && !interrupted_completion
+        && TaskJob(rt)
+            .stopped_publication_identity(&task)
+            .ok()
+            .flatten()
+            .is_some_and(|proof| {
+                proof.replaced_head.is_some()
+                    || TaskReview(rt)
+                        .accepted_review_candidate(&task, &proof)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|cert| cert.final_candidate.commit != proof.head)
+            });
+    let reads_after_merge = interrupted_completion || backlog_delivery.is_some() || replacement;
     let reads_merged_checks = match stage {
         SettlementStage::PreMerge => false,
         SettlementStage::PostMerge => reads_after_merge || matches!(linked, Ok(Some(_))),

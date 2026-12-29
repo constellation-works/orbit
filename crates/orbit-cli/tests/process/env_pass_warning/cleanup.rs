@@ -43,6 +43,7 @@ impl Fixture {
     fn finish_worker(&mut self, connection: &Connection, run: &str) -> Result<(), String> {
         let started = Instant::now();
         let mut cancelled = false;
+        let mut cancel_failure: Option<String> = None;
         loop {
             let (state, pid, identity) = connection
                 .query_row(
@@ -79,15 +80,26 @@ impl Fixture {
                     .output()
                     .map_err(|error| error.to_string())?;
                 if !output.status.success() {
-                    return Err(format!("cancellation failed: {output:?}"));
+                    // The worker may have exited between the read above and
+                    // this cancel. Keep polling: the loop re-reads the run
+                    // and only succeeds once it is terminal with the worker
+                    // exited. Otherwise the deadline error below reports
+                    // this cancel's output and Drop keeps the roots.
+                    cancel_failure = Some(format!("cancellation failed: {output:?}"));
+                    cancelled = true;
+                    continue;
                 }
                 cancelled = true;
                 continue;
             }
             if started.elapsed() >= test_env::FIXTURE_STEP_DEADLINE {
+                let cancel_note = cancel_failure
+                    .as_deref()
+                    .map(|failure| format!("; {failure}"))
+                    .unwrap_or_default();
                 return Err(format!(
                     "worker did not release ownership: state={state}, pid={pid:?}, \
-                     liveness={liveness:?} ({})",
+                     liveness={liveness:?} ({}){cancel_note}",
                     test_env::host_load()
                 ));
             }

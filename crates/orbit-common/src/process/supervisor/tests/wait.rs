@@ -8,9 +8,8 @@
 #[cfg(unix)]
 mod escaped {
     use std::path::PathBuf;
-    use std::time::{Duration, Instant};
-
     use std::process::Child;
+    use std::time::{Duration, Instant};
 
     use super::{DRAIN_BUDGET, OUTPUT_LIMIT, command};
     use crate::process::supervisor::Stdin;

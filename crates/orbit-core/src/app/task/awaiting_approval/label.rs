@@ -213,35 +213,51 @@ fn remove_ended(
     let forge = rt.host().task_pr_forge();
     let ids: Vec<String> = state.labels.keys().cloned().collect();
     for id in ids.into_iter().filter(|id| !unread.contains(id)) {
-        let Some(asked) = state.labels.get_mut(&id) else {
-            continue;
+        let (pull_request, asked_label) = {
+            let Some(asked) = state.labels.get_mut(&id) else {
+                continue;
+            };
+            if wanted
+                .get(&id)
+                .is_some_and(|pull_request| asked.names(*pull_request, label))
+            {
+                continue;
+            }
+            asked.end();
+            if !asked.is_due(now) {
+                continue;
+            }
+            (asked.pull_request, asked.label.clone())
         };
-        if wanted
-            .get(&id)
-            .is_some_and(|pull_request| asked.names(*pull_request, label))
-        {
-            continue;
-        }
-        asked.end();
-        if !asked.is_due(now) {
-            continue;
-        }
-        // Another task may still want the same label on a shared pull request.
-        let shared = wanted.values().any(|pull| asked.names(*pull, label));
+        // Another task may still want the same label on a shared pull request,
+        // including an unread sibling whose entry has not started ending.
+        let shared = wanted
+            .values()
+            .any(|pull| *pull == pull_request && asked_label == label)
+            || unread.iter().any(|other| {
+                other != &id
+                    && state.labels.get(other).is_some_and(|entry| {
+                        !entry.ending && entry.names(pull_request, &asked_label)
+                    })
+            });
         let removed = if shared {
             Ok(())
         } else {
             forge.remove_pull_request_label(
                 &rt.base().paths().repo_root,
-                asked.pull_request,
-                &asked.label,
+                pull_request,
+                &asked_label,
             )
         };
         match removed {
             Ok(()) => {
                 state.labels.remove(&id);
             }
-            Err(error) => asked.fail(&id, now, &error),
+            Err(error) => {
+                if let Some(asked) = state.labels.get_mut(&id) {
+                    asked.fail(&id, now, &error);
+                }
+            }
         }
         write_state(path, state)?;
     }

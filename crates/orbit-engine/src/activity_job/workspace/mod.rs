@@ -10,11 +10,6 @@ mod rebase_recovery;
 mod rebase_repairs;
 mod recovery;
 
-pub(crate) use declared_pair::WorktreeDispatch;
-
-#[cfg(test)]
-mod tests;
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,8 +20,12 @@ use rebase_recovery::RebaseRecoveryCheckpoint;
 
 pub(crate) use cwd::canonicalize_dir;
 pub use cwd::resolve_subprocess_cwd;
+pub(crate) use declared_pair::WorktreeDispatch;
 pub(crate) use declared_pair::validate_declared_worktree_pair;
 pub(crate) use rebase_recovery::allocate_resolution_intent;
+
+#[cfg(test)]
+mod tests;
 
 /// A pipeline-declared linked-worktree assignment that has been validated
 /// against the runtime's registered primary checkout before provider setup.
