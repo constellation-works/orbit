@@ -136,7 +136,7 @@ The task keeps the state the refusing action left it in, and gate or auto parent
 
 ### Forge-read and check-evidence holds
 
-In auto-fix, a permanent required-check evidence read failure, including a credential or permission refusal, holds as `delivery_check_evidence_inconclusive` before or after a completion mutation. It admits neither a repair agent nor a merge.
+In auto-fix's primary observation, a permanent required-check evidence read failure, including a credential or permission refusal, holds as `delivery_check_evidence_inconclusive` before or after a completion mutation. It admits neither a repair agent nor a merge. A credential or permission refusal on the auto-fix base-tip or repair-admission recheck of required checks is instead an unheld `auto_fix_stopped` failure.
 
 Permanent forge-read failures at other boundaries, including non-transport subprocess timeouts, remain failures. Eligible transient transport failures may use the [read-only recovery](./RB-26-resume-and-replay-runs.md#an-unchanged-published-completion-observation).
 
@@ -144,7 +144,7 @@ Completion's primary read transport failures that outlast its bounded retries ho
 
 In completion's primary observation, after a merge mutation in this invocation, or recorded merge, auto-merge, or unclassified completion-mutation provenance, a transient auto-fix required-check read holds as `delivery_check_evidence_inconclusive`. Failures at other post-merge-mutation observation boundaries remain failures.
 
-The auto-fix base-tip comparison and repair-admission recheck of required checks is a separate route. A read that persists through the provider's bounded retries holds as `delivery_check_evidence_inconclusive` with or without mutation provenance. No in-run observation retry follows, and the next auto-fix pass hands it back to completion.
+The auto-fix base-tip comparison and repair-admission recheck of required checks is a separate route. A transient transport error or throttle that persists through the provider's bounded retries holds as `delivery_forge_observation_unavailable`, keeping a local `core` quota hold when one applies, with or without mutation provenance. An empty, truncated or unparsed answer that persists holds as `delivery_check_evidence_inconclusive`. No in-run observation retry follows, and the next auto-fix pass hands it back to completion.
 
 ### Resume eligibility across holds
 
